@@ -26,7 +26,6 @@ from rasm.mahak.views.matching import worded
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _SHARE: Final = 0.75
-_MOVING: Final[Mapping[str, float]] = {"drift": 0.03, "flicker": 0.01}
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -294,7 +293,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             *self.unfinished(),
             *(f"{judge} moved {scores.repeat:.1f} points on pictures seen twice" for judge, scores in self.scores.items() if scores.repeat is not None and scores.repeat > 1.0),
             *(f"{side} states no {', '.join(origin.lacking)}" for side, origin in comparison.origins.items() if origin.lacking),
-            *(f"{name} {comparison.motion[name] / limit:.1f} times its limit" for name, limit in _MOVING.items() if comparison.motion.get(name, 0.0) > limit),
+            *(f"{name} {comparison.motion[name] / limit:.1f} times its limit" for name, limit in (("drift", 0.03), ("flicker", 0.01)) if comparison.motion.get(name, 0.0) > limit),
             *(self.lacking() if alone else comparison.omitted),
             *((f"spread of the judges reaches {score - within:.1f}",) if score is not None and within is not None and score >= PASS and score - within <= HALVES else ()),
         )

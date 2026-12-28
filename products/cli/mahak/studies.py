@@ -1,6 +1,5 @@
 """Studies: comparisons kept by a name, each taken from the words that name its sides to a recorded grade."""
 
-from collections import ChainMap
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 import copy
 from dataclasses import dataclass, field, fields, replace
@@ -92,7 +91,7 @@ class Settings:
         return replace(
             self,
             reference=None if self.reference is None else _lasting(self.reference),
-            judge=tuple(self.judge),
+            judge=(*self.judge,),
             sources=replace(sources, library=tuple(map(_placed, sources.library)), source=None if sources.source is None else _placed(sources.source)),
         )
 
@@ -129,7 +128,7 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
                 case Some(own):
                     judges = settings.judge if isinstance(settings.judge, Typed) or not called else own.settings.judge or settings.judge
                     base = typed.settings if candidates else _over(own.settings, typed.settings)
-                    return Ok(cls(name=own.name, candidates=typed.candidates or own.candidates, settings=replace(base, judge=tuple(judges))))
+                    return Ok(cls(name=own.name, candidates=typed.candidates or own.candidates, settings=replace(base, judge=(*judges,))))
                 case _ if candidates:
                     return Ok(typed)
                 case _:
@@ -397,10 +396,9 @@ def _resumed(row: Prepared, held: Comparison | None, /) -> Prepared:
 
     if row.kept is not None or held is None or stated(held) != stated(now) or not shown(now) <= shown(held) or not all(same(side, held) for side in now.sources):
         return row
+    files = {source: file for evidence in row.captured.values() for source, file in evidence.rasters.items()}
     origins = {**held.origins, **{side: now.origins[side] for side in row.captured}}
-    kept = copy.replace(
-        held, subject=now.subject, families=now.families, missing=now.missing, origins=origins, rasters={**held.rasters, **ChainMap(*(evidence.rasters for evidence in row.captured.values()))}
-    )
+    kept = copy.replace(held, subject=now.subject, families=now.families, missing=now.missing, origins=origins, rasters={**held.rasters, **files})
     seen = all(path.is_file() for session in Questions.of(kept).blind for path in session.files(Path(kept.home) / "pictures").values())
     resumed = copy.replace(row, comparison=kept, kept=kept, drawings={})
     return resumed if seen or resumed.whole else row
