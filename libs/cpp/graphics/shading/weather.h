@@ -94,6 +94,14 @@ static_assert(sizeof(shading_weather_drops) == 8U && sizeof(shading_weather_pace
 
 // --- [PROFILE]
 
+MEANING("Velocity of a wind of so many meters a second that comes from a bearing, clockwise from north, as a weather station reports it. North lies in the scene this far from -z toward x, as its sky "
+        "states it") static inline packed_float3
+shading_weather_wind_from(const float speed, const float bearing, const float north) {
+    const float turned = bearing + north;
+    const packed_float3 velocity = {-speed * __builtin_sinf(turned), 0.0F, speed * __builtin_cosf(turned)};
+    return velocity;
+}
+
 static inline packed_float3 shading_weather_wind_at(const shading_weather_wind wind, const float height) {
     const float above = height > 0.0F ? height : 0.0F;
     const float share = __builtin_logf(1.0F + above / wind.roughness) / __builtin_logf(1.0F + 10.0F / wind.roughness);

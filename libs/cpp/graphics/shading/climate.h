@@ -99,7 +99,8 @@ static inline float shading_climate_evaporation(const float temperature, const f
 
 // --- [FACES]
 
-static inline float shading_climate_light_on(const shading_climate_light light, const packed_float3 normal) {
+MEANING("Light of a year on a face, whose normal is stated to the north, up and to the east") static inline float shading_climate_light_on(
+    const shading_climate_light light, const packed_float3 normal) {
     const float north = normal.x;
     const float up = normal.y;
     const float east = normal.z;
@@ -110,7 +111,8 @@ static inline float shading_climate_light_on(const shading_climate_light light, 
     return (struck > 0.0F ? struck : 0.0F) + 0.5F * (light.sky * (1.0F + up) + light.ground * (1.0F - up));
 }
 
-static inline float shading_climate_drying_on(const shading_climate_year year, const packed_float3 normal) {
+MEANING("Meters of water the air takes in a year from a wet face, whose normal is stated to the north, up and to the east") static inline float shading_climate_drying_on(
+    const shading_climate_year year, const packed_float3 normal) {
     const float warmed = year.drying_light * shading_climate_light_on(year.light, normal) - 0.5F * year.drying_sky * (1.0F + normal.y);
     return year.drying + (warmed > 0.0F ? warmed : 0.0F);
 }
@@ -151,8 +153,9 @@ shading_climate_rain_on(const shading_climate climate, const packed_float3 norma
 [[gnu::nothrow]] MEANING("What a year brings to a place, summed over its months: light from every side, how fast water dries, frosts and wet hours") shading_climate_year shading_climate_year_of(
     const shading_climate* _Nonnull climate);
 
-[[gnu::nothrow]] MEANING("The storm of one day of rain in its mean year, at midsummer for a season of 1 and midwinter for -1") shading_weather_spell shading_climate_storm_of(
-    const shading_climate* _Nonnull climate, float season, uint32_t seed);
+[[gnu::nothrow]]
+MEANING("The storm of one day of rain in its mean year, at midsummer for a season of 1 and midwinter for -1, in a scene where north lies this far from -z toward x") shading_weather_spell
+shading_climate_storm_of(const shading_climate* _Nonnull climate, float season, float north, uint32_t seed);
 
 #endif
 

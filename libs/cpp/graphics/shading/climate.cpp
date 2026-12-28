@@ -9,6 +9,8 @@
 #include <numbers>
 #include <ranges>
 
+#include "weather.h"
+
 namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -182,7 +184,7 @@ auto shading_climate_year_of(const shading_climate* const climate) noexcept -> s
     };
 }
 
-auto shading_climate_storm_of(const shading_climate* const climate, float season, std::uint32_t seed) noexcept -> shading_weather_spell {
+auto shading_climate_storm_of(const shading_climate* const climate, float season, float north, std::uint32_t seed) noexcept -> shading_weather_spell {
     constexpr auto melting = 274.15F;
     constexpr auto hours = 8766.0F;
     const auto year = shading_climate_year_of(climate);
@@ -190,7 +192,7 @@ auto shading_climate_storm_of(const shading_climate* const climate, float season
     const auto depth = climate->rain_days > 0.0F ? climate->rain / climate->rain_days : 0.0F;
     return {
         .wind =
-            {.velocity = {-climate->rain_wind * std::cos(climate->rain_bearing), 0.0F, -climate->rain_wind * std::sin(climate->rain_bearing)},
+            {.velocity = shading_weather_wind_from(climate->rain_wind, climate->rain_bearing, north),
                 .roughness = climate->roughness,
                 .gustiness = 0.2F,
                 .gust_length = 20.0F,
