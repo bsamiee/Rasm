@@ -12,7 +12,7 @@ private enum MeshDraw: String, CaseIterable, Sendable {
     case xray
     case layeredTransparency
 
-    func pass(_ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, behind depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    func pass(_ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: Camera, behind depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
         switch self {
         case .xray: try mesh.xray(density: 0.45, rimExponent: 2.2, minimumDensity: 0.1, depthBias: 0.02, behind: depth, camera: camera, into: target, load: .clear)
         case .layeredTransparency: try mesh.layeredTransparency(tint: SIMD4(0.75, 0.88, 1, 0.5), depthBias: 0.02, behind: depth, camera: camera, into: target, load: .clear)
@@ -23,7 +23,7 @@ private enum MeshDraw: String, CaseIterable, Sendable {
 private let splatCounts: [(count: Int, degree: ViewportGaussian.Harmonics.Degree)] = [(4_096, .linear), (16_384, .cubic)]
 
 extension Resolution {
-    fileprivate func geometry(on device: any MTLDevice, shift: Float = 0.08) async throws(RenderingError) -> (cameras: [ViewportCamera], positions: any MTLTexture, depth: any MTLTexture) {
+    fileprivate func geometry(on device: any MTLDevice, shift: Float = 0.08) async throws(RenderingError) -> (cameras: [Camera], positions: any MTLTexture, depth: any MTLTexture) {
         let cameras = try [0, shift].map { offset throws(RenderingError) in try defaultViewportCamera(width: width, height: height, shift: offset) }
         let positions = try worldPositionTexture(device: device, width: width, height: height, frame: 0)
         return try await (cameras, positions, cameras[0].depth(of: positions))
@@ -35,7 +35,7 @@ private struct VisibilityFrame {
     let depth: any MTLTexture
     let selected: any MTLTexture
     let color: any MTLTexture
-    let camera: ViewportCamera
+    let camera: Camera
     let ground: ViewportPlane
     let depthPyramid: any MTLTexture
     let colorPyramid: any MTLTexture
@@ -98,7 +98,7 @@ private struct StyleFrame {
     let labels: any MTLTexture
     let sphere: any MTLTexture
     let ramp: any MTLTexture
-    let camera: ViewportCamera
+    let camera: Camera
     let plane: ViewportPlane
     let rotation: Float
 }

@@ -130,7 +130,7 @@ internal func depthFloatTexture(device: any MTLDevice, width: Int, height: Int, 
     }
 }
 
-extension ViewportCamera {
+extension Camera {
     internal func depth(of positions: any MTLTexture) async throws(RenderingError) -> any MTLTexture {
         try await prepareOnGPU(on: positions.device, label: "Depth") { graph throws(RenderingError) in
             let (texture, pass) = try depth(of: positions, in: &graph)
@@ -259,13 +259,13 @@ internal func rayDirections(device: any MTLDevice, width: Int, height: Int) thro
 
 // --- [VIEWPORT]
 
-internal func defaultViewportCamera(width: Int, height: Int, shift: Float = 0) throws(RenderingError) -> ViewportCamera {
+internal func defaultViewportCamera(width: Int, height: Int, shift: Float = 0) throws(RenderingError) -> Camera {
     let aspect = Float(width) / Float(max(1, height))
     let focal: Float = 1.732_050_8
     let near: Float = 0.1
     let far: Float = 100
     let projection = simd_float4x4(columns: (SIMD4(focal / aspect, 0, 0, 0), SIMD4(0, focal, 0, 0), SIMD4(0, 0, far / (near - far), -1), SIMD4(shift, 0, (far * near) / (near - far), 0)))
-    return switch ViewportCamera(clipFromWorld: projection) {
+    return switch Camera(clipFromScene: projection) {
     case let camera?: camera
     case nil: throw RenderingError.unmet(.parameters)
     }

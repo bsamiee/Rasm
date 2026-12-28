@@ -20,7 +20,7 @@ private enum DepthStorage: String, CaseIterable, Sendable {
     case float
     case native
 
-    func makeTexture(device: any MTLDevice, resolution: Resolution, camera: ViewportCamera, frame: UInt32) async throws(RenderingError) -> any MTLTexture {
+    func makeTexture(device: any MTLDevice, resolution: Resolution, camera: Camera, frame: UInt32) async throws(RenderingError) -> any MTLTexture {
         switch self {
         case .float: try depthFloatTexture(device: device, width: resolution.width, height: resolution.height, frame: frame)
         case .native: try await camera.depth(of: worldPositionTexture(device: device, width: resolution.width, height: resolution.height, frame: frame))
@@ -388,6 +388,11 @@ internal enum SimulationSuite {
                 let density = try scalarR16Texture(device: output.device, width: 256, height: 256, frame: 1)
                 let depth = try makeTexture(device: output.device, width: resolution.width, height: resolution.height, pixelFormat: .depth32Float, usage: .renderTarget, storageMode: .private)
                 let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)
+                let clipFromScene =
+                    switch camera.clipFromScene {
+                    case let clipFromScene?: clipFromScene
+                    case nil: throw RenderingError.unmet(.parameters)
+                    }
                 let attachments = MTL4RenderPassDescriptor.color(output, load: .clear)
                 attachments.depthAttachment.texture = depth
                 attachments.depthAttachment.loadAction = .clear
@@ -404,7 +409,7 @@ internal enum SimulationSuite {
                 return WorkloadDescriptor(label: "Sim.groundCover", outputTexture: output, inputs: [terrain, density, depth]) { frame, graph throws(RenderingError) in
                     try graph.encode(clear)
                     try graph.encode(
-                        cover.passes(terrain: terrain, density: density, clipFromWorld: camera.clipFromWorld, camera: SIMD3(0, 1.5, 2), time: Double(frame) * 0.5 + 0.1, into: output, depth: depth))
+                        cover.passes(terrain: terrain, density: density, clipFromWorld: clipFromScene, camera: SIMD3(0, 1.5, 2), time: Double(frame) * 0.5 + 0.1, into: output, depth: depth))
                 }
             }
         }

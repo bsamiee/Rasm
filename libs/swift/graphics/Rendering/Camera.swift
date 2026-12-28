@@ -18,109 +18,199 @@ public enum DepthOrder: Equatable, Sendable {
     }
 }
 
-public enum CameraLens: Equatable, Sendable {
-    case perspective(height: Float)
-    case parallel(height: Float)
-}
-
 @MemberwiseInit(.public) public struct BoundingBox: Equatable, Sendable {
     public static let empty = Self(minimum: SIMD3(repeating: .infinity), maximum: SIMD3(repeating: -.infinity))
 
-    public let minimum: SIMD3<Float>
-    public let maximum: SIMD3<Float>
+    public let minimum: SIMD3<Double>
+    public let maximum: SIMD3<Double>
 
-    public init(_ points: some Sequence<SIMD3<Float>>) { self = points.reduce(.empty) { held, point in Self(minimum: simd_min(held.minimum, point), maximum: simd_max(held.maximum, point)) } }
+    public init(_ points: some Sequence<SIMD3<Double>>) { self = points.reduce(.empty) { held, point in Self(minimum: simd_min(held.minimum, point), maximum: simd_max(held.maximum, point)) } }
 
     public var isEmpty: Bool { any(minimum .> maximum) }
 
-    public var center: SIMD3<Float> { (minimum + maximum) / 2 }
+    public var center: SIMD3<Double> { (minimum + maximum) / 2 }
 
-    public var corners: [SIMD3<Float>] {
+    public var corners: [SIMD3<Double>] {
         isEmpty ? [] : (0..<8).map { corner in minimum.replacing(with: maximum, where: [corner & 1 != 0, corner & 2 != 0, corner & 4 != 0]) }
+    }
+
+    public func span(along axis: SIMD3<Double>) -> (least: Double, most: Double) {
+        let middle = simd_dot(center, axis)
+        let reach = simd_dot((maximum - minimum) / 2, simd_abs(axis))
+        return (middle - reach, middle + reach)
     }
 
     public func union(_ other: Self) -> Self { Self(minimum: simd_min(minimum, other.minimum), maximum: simd_max(maximum, other.maximum)) }
 
-    public func transformed(by placement: simd_float4x4) -> Self { Self(corners.map { corner in simd_make_float3(placement * SIMD4(corner, 1)) }) }
+    public func transformed(by placement: simd_double4x4) -> Self { Self(corners.map { corner in simd_make_double3(placement * SIMD4(corner, 1)) }) }
+}
+
+// --- [LENSES] --------------------------------------------------------------------------
+
+public struct CameraLens: Equatable, Sendable {
+    public var projection: metal_projection_parameters
+
+    public init(_ projection: metal_projection_parameters) { self.projection = projection }
+
+    private init(_ kind: metal_projection_code, height: Double) {
+        projection = metal_projection_parameters()
+        projection.kind = kind
+        projection.size.y = Float(height)
+    }
+
+    public static func perspective(height angle: Double) -> Self { Self(.rectilinear, height: 2 * tan(angle / 2)) }
+
+    public static func parallel(height: Double) -> Self { Self(.orthographic, height: height) }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.projection, rhs.projection) }
+
+    public var isParallel: Bool { projection.kind == .orthographic }
+
+    public var height: Double { Double(projection.size.y) }
+
+    public var shift: SIMD2<Double> {
+        get { center / height }
+        set { projection.center = SIMD2<Float>(newValue * height) }
+    }
+
+    var center: SIMD2<Double> { SIMD2<Double>(projection.center) }
+
+    func scaled(by share: Double) -> Self {
+        var lens = self
+        lens.projection.size *= Float(share)
+        lens.projection.center *= Float(share)
+        return lens
+    }
 }
 
 // --- [POSES] ---------------------------------------------------------------------------
 
 public struct CameraPose: Equatable, Sendable {
-    public var target: SIMD3<Float>
-    public var lens: CameraLens
-    public private(set) var distance: Float
-    private var turn: simd_quatf
+    private static let heights = 1e-9...1e12
 
-    public init?(eye: SIMD3<Float>, target: SIMD3<Float>, up: SIMD3<Float> = SIMD3(0, 0, 1), lens: CameraLens = .perspective(height: 0.6)) {
+    public var target: SIMD3<Double>
+    public var lens: CameraLens
+    public private(set) var distance: Double
+    private var turn: simd_quatd
+
+    public init?(eye: SIMD3<Double>, target: SIMD3<Double>, up: SIMD3<Double> = SIMD3(0, 0, 1), lens: CameraLens = .perspective(height: 0.6)) {
         let distance = simd_distance(eye, target)
         let backward = (eye - target) / distance
-        let across = [simd_normalize(up), SIMD3(0, 1, 0), SIMD3(1, 0, 0)].lazy.map { level in simd_cross(level, backward) }.first { axis in simd_length(axis) > 1e-3 }
-        switch across {
+        let levels: [SIMD3<Double>] = [simd_normalize(up), SIMD3(0, 1, 0), SIMD3(1, 0, 0)]
+        switch levels.lazy.map({ level in simd_cross(level, backward) }).first(where: { axis in simd_length(axis) > 1e-3 }) {
         case let across?:
-            let right = simd_normalize(across)
             (self.target, self.lens, self.distance) = (target, lens, distance)
-            turn = simd_quatf(simd_float3x3(columns: (right, simd_cross(backward, right), backward)))
+            turn = Self.turn(right: simd_normalize(across), backward: backward)
         case nil: return nil
         }
     }
 
-    public var right: SIMD3<Float> { turn.act(SIMD3(1, 0, 0)) }
-    public var up: SIMD3<Float> { turn.act(SIMD3(0, 1, 0)) }
-    public var forward: SIMD3<Float> { turn.act(SIMD3(0, 0, -1)) }
-    public var eye: SIMD3<Float> { target - forward * distance }
+    private static func turn(right: SIMD3<Double>, backward: SIMD3<Double>) -> simd_quatd { simd_quatd(simd_double3x3(right, simd_cross(backward, right), backward)) }
 
-    public var visibleHeight: Float {
-        switch lens {
-        case .perspective(let height): 2 * distance * tan(height / 2)
-        case .parallel(let height): height
-        }
+    public var right: SIMD3<Double> { turn.act(SIMD3(1, 0, 0)) }
+    public var up: SIMD3<Double> { turn.act(SIMD3(0, 1, 0)) }
+    public var forward: SIMD3<Double> { turn.act(SIMD3(0, 0, -1)) }
+    public var eye: SIMD3<Double> { target - forward * distance }
+    public var visibleHeight: Double { visibleHeight(at: target) }
+
+    public func visibleHeight(at point: SIMD3<Double>) -> Double { lens.height * (lens.isParallel ? 1 : simd_dot(point - eye, forward)) }
+
+    public func point(at place: SIMD2<Double>, aspect: Double) -> SIMD3<Double> {
+        let window: SIMD2<Double> = SIMD2(aspect, -1) * lens.height
+        let image: SIMD2<Double> = lens.center + (place - 0.5) * window
+        return target + across(image) * (lens.isParallel ? 1 : distance)
     }
 
-    public func point(at place: SIMD2<Float>, aspect: Float) -> SIMD3<Float> {
-        let offset = (place - 0.5) * SIMD2(aspect, -1) * visibleHeight
-        return target + right * offset.x + up * offset.y
+    public func origin(keeping held: SIMD3<Double>? = nil) -> SIMD3<Double> {
+        let center = lens.isParallel ? target : eye
+        let reach = 4 * visibleHeight
+        return held.flatMap { held in simd_distance(held, center) <= reach ? held : nil } ?? center
     }
 
     // --- [MOVEMENT]
 
-    public func orbited(by angles: SIMD2<Float>, around pivot: SIMD3<Float>? = nil, vertical: SIMD3<Float> = SIMD3(0, 0, 1)) -> Self {
+    public func orbited(by angles: SIMD2<Double>, around pivot: SIMD3<Double>? = nil, vertical: SIMD3<Double> = SIMD3(0, 0, 1)) -> Self {
         turned(by: -angles, around: pivot ?? target, vertical: vertical)
     }
 
-    public func looked(by angles: SIMD2<Float>, vertical: SIMD3<Float> = SIMD3(0, 0, 1)) -> Self { turned(by: angles, around: eye, vertical: vertical) }
+    public func looked(by angles: SIMD2<Double>, vertical: SIMD3<Double> = SIMD3(0, 0, 1)) -> Self { turned(by: angles, around: eye, vertical: vertical) }
 
-    public func panned(by offset: SIMD2<Float>) -> Self { with { pose in pose.target += (up * offset.y - right * offset.x) * visibleHeight } }
+    public func panned(by offset: SIMD2<Double>, holding point: SIMD3<Double>? = nil) -> Self {
+        let held = point.map { point in visibleHeight(at: point) } ?? 0
+        let height = held > 0 ? held : visibleHeight
+        return with { pose in pose.target += across(SIMD2(-offset.x, offset.y)) * height }
+    }
 
-    public func dollied(by factor: Float, toward point: SIMD3<Float>? = nil) -> Self {
-        with { pose in
-            let pivot = point ?? target
-            pose.target = pivot + (target - pivot) * factor
-            pose.distance *= factor
-            pose.lens =
-                switch lens {
-                case .perspective: lens
-                case .parallel(let height): .parallel(height: height * factor)
-                }
+    public func dollied(by factor: Double, toward point: SIMD3<Double>? = nil) -> Self {
+        let pivot = point ?? target
+        let height = min(max(visibleHeight * factor, Self.heights.lowerBound), Self.heights.upperBound)
+        let share = height / visibleHeight
+        return with { pose in
+            pose.target = pivot + (target - pivot) * share
+            pose.distance *= share
+            pose.lens = lens.isParallel ? lens.scaled(by: share) : lens
         }
     }
 
-    public func fitted(to bounds: BoundingBox, aspect: Float, filling share: Float = 0.9) -> Self {
-        let corners = bounds.corners.map { corner in turn.inverse.act(corner - bounds.center) }
-        let reaches = corners.map { corner in (side: max(abs(corner.x) / aspect, abs(corner.y)) / share, toward: corner.z) }
-        let widest = reaches.lazy.map(\.side).max() ?? 0
-        return widest > 0
-            ? with { pose in
-                pose.target = bounds.center
-                switch lens {
-                case .perspective(let height): pose.distance = reaches.lazy.map { reach in reach.side / tan(height / 2) + reach.toward }.max() ?? distance
-                case .parallel: (pose.lens, pose.distance) = (.parallel(height: 2 * widest), simd_distance(bounds.minimum, bounds.maximum))
-                }
-            } : self
+    // --- [FRAMING]
+
+    public func fitted(to bounds: BoundingBox, aspect: Double, filling share: Double = 0.9) -> Self {
+        let half: SIMD2<Double> = SIMD2(aspect, 1) * (lens.height * share / 2)
+        let (low, high) = (lens.center - half, lens.center + half)
+        let slope: Double = lens.isParallel ? 0 : 1
+        let edges = bounds.corners.map { corner in
+            let place = turn.inverse.act(corner - bounds.center)
+            let (side, toward) = (SIMD2(place.x, place.y), place.z * slope)
+            return (least: side + low * toward, most: side + high * toward)
+        }
+        let least = edges.reduce(SIMD2(repeating: Double.infinity)) { held, edge in simd_min(held, edge.least) }
+        let most = edges.reduce(SIMD2(repeating: -Double.infinity)) { held, edge in simd_max(held, edge.most) }
+        let reach = simd_reduce_max((most - least) / (high - low))
+        let middle: SIMD2<Double> = (most + least) / 2
+        return switch reach {
+        case Double.leastNonzeroMagnitude...Double.greatestFiniteMagnitude:
+            with { pose in
+                pose.target = bounds.center + across(middle - lens.center * reach)
+                (pose.lens, pose.distance) = lens.isParallel ? (lens.scaled(by: reach), simd_distance(bounds.minimum, bounds.maximum)) : (lens, reach)
+            }
+        case 0: with { pose in pose.target = bounds.center }
+        default: self
+        }
     }
 
-    private func turned(by angles: SIMD2<Float>, around pivot: SIMD3<Float>, vertical: SIMD3<Float>) -> Self {
-        let rotation = simd_quatf(angle: angles.x, axis: simd_normalize(vertical)) * simd_quatf(angle: angles.y, axis: right)
+    public func framed(through lens: CameraLens) -> Self {
+        let share = visibleHeight / lens.height
+        return with { pose in (pose.lens, pose.distance) = lens.isParallel ? (lens.scaled(by: share), distance) : (lens, share) }
+    }
+
+    public func twoPointPerspective(vertical: SIMD3<Double> = SIMD3(0, 0, 1)) -> Self? {
+        let axis = simd_normalize(vertical)
+        let rise = simd_dot(forward, axis)
+        let level = forward - axis * rise
+        let run = simd_length(level)
+        return switch run {
+        case _ where lens.isParallel: self
+        case 1e-3...:
+            with { pose in
+                let ahead = level / run
+                pose.turn = Self.turn(right: simd_cross(ahead, axis), backward: -ahead)
+                pose.distance = distance * run
+                pose.target = eye + ahead * pose.distance
+                pose.lens = lens.scaled(by: 1 / run)
+                pose.lens.projection.center.y += Float(rise / run)
+            }
+        default: nil
+        }
+    }
+
+    // --- [STEPS]
+
+    private func across(_ image: SIMD2<Double>) -> SIMD3<Double> { right * image.x + up * image.y }
+
+    private func turned(by angles: SIMD2<Double>, around pivot: SIMD3<Double>, vertical: SIMD3<Double>) -> Self {
+        let axis = simd_normalize(vertical)
+        let sense: Double = simd_dot(up, axis) < -1e-9 ? -1 : 1
+        let rotation = simd_quatd(angle: sense * angles.x, axis: axis) * simd_quatd(angle: angles.y, axis: right)
         return with { pose in
             pose.target = pivot + rotation.act(target - pivot)
             pose.turn = (rotation * turn).normalized
@@ -137,71 +227,166 @@ public struct CameraPose: Equatable, Sendable {
 // --- [CAMERAS] -------------------------------------------------------------------------
 
 public struct Camera: Equatable, Sendable {
-    public let clipFromWorld: simd_float4x4
-    public let order: DepthOrder
+    public let origin: SIMD3<Double>
+    private let placement: metal_camera_parameters
+    private let depth: metal_depth_coding
 
-    public init?(clipFromWorld: simd_float4x4, order: DepthOrder? = nil) {
-        let columns = clipFromWorld.columns
-        let rows = simd_double4x4(simd_double(columns.0), simd_double(columns.1), simd_double(columns.2), simd_double(columns.3)).transpose
-        let (across, up, stored, weight) = rows.columns
-        let (x, y, z, w) = (simd_make_double3(across), simd_make_double3(up), simd_make_double3(stored), simd_make_double3(weight))
-        let normal = simd_cross(x, y)
-        let divisor = simd_length_squared(w)
-        let start: Double =
-            switch divisor {
-            case 0: simd_dot(z, normal) * weight.w
-            case _ where simd_dot(w, normal) == 0: 0
-            default: (stored.w * divisor).addingProduct(-simd_dot(z, w), weight.w)
-            }
-        let finite = [across, up, stored, weight].allSatisfy { row in row.indices.allSatisfy { row[$0].isFinite } }
+    private init(origin: SIMD3<Double>, placement: metal_camera_parameters, depth: metal_depth_coding) { (self.origin, self.placement, self.depth) = (origin, placement, depth) }
+
+    private init?(
+        origin: SIMD3<Double>, right: SIMD3<Double>, up: SIMD3<Double>, forward: SIMD3<Double>, eye: SIMD3<Double>, lens: metal_projection_parameters, depth: metal_depth_coding
+    ) {
+        let (right, up, backward, eye) = (SIMD3<Float>(right), SIMD3<Float>(up), SIMD3<Float>(-forward), SIMD3<Float>(eye))
+        let camera = Self(
+            origin: origin, placement: metal_camera_parameters(view_to_world: metal_packed_float4x4(rows: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(backward, 0), SIMD4(eye, 1))), lens: lens), depth: depth)
+        switch camera.drawable {
+        case let camera?: self = camera
+        case nil: return nil
+        }
+    }
+
+    public init?(clipFromWorld: simd_double4x4, from origin: SIMD3<Double> = .zero, order: DepthOrder? = nil) {
+        var clipFromScene = clipFromWorld
+        clipFromScene.columns.3 = clipFromWorld * SIMD4(origin, 1)
+        let rows = clipFromScene.transpose
+        let divisor = simd_make_double3(rows.columns.3)
+        let divides = simd_length_squared(divisor) > 0
+        let (x, y, z, w) = (rows * (1 / (divides ? simd_length(divisor) : rows.columns.3.w))).columns
+        let (across, up, stored, ahead) = (simd_make_double3(x), simd_make_double3(y), simd_make_double3(z), simd_make_double3(w))
+        let sides = simd_double3x3(across, up, divides ? ahead : stored).transpose.inverse
+        func place(_ third: Double) -> SIMD3<Double> { sides * SIMD3(-x.w, -y.w, third) }
+        let start = divides ? simd_dot(stored, place(-w.w)) + z.w : simd_dot(stored, simd_cross(across, up))
+        let order: DepthOrder = order ?? (start > 0 ? .reversed : .forward)
+        let near = 1 - Double(order.test.clear)
+        let forward = simd_normalize(divides ? ahead : stored * (1 - 2 * near))
+        func aligned(_ row: SIMD3<Double>) -> (axis: SIMD3<Double>, scale: Double, shift: Double) {
+            let shift = simd_dot(row, forward)
+            let lateral = row - forward * shift
+            return (simd_normalize(lateral), simd_length(lateral), shift)
+        }
+        let (right, top, line) = (aligned(across), aligned(up), aligned(stored))
+        let slant = SIMD2(right.shift / right.scale, top.shift / top.scale)
+        let coding: SIMD2<Double> = divides ? SIMD2(1, -line.shift) / start : SIMD2(1, -near) / line.shift
+        let isSquare = abs(simd_dot(right.axis, top.axis)) < Self.skew && line.scale <= Self.skew * simd_length(stored) && (divides || simd_reduce_max(simd_abs(slant)) < Self.skew)
+        var lens = metal_projection_parameters()
+        lens.kind = divides ? .rectilinear : .orthographic
+        lens.size = SIMD2<Float>(SIMD2(2 / right.scale, 2 / top.scale))
+        lens.center = divides ? SIMD2<Float>(-slant) : .zero
         switch start {
-        case _ where finite && start != 0:
-            let inferred: DepthOrder =
-                switch start.sign {
-                case .minus: .forward
-                case .plus: .reversed
-                }
-            self.clipFromWorld = clipFromWorld
-            self.order = order ?? inferred
+        case _ where isSquare && start != 0:
+            self.init(
+                origin: origin, right: right.axis, up: top.axis, forward: forward, eye: place(divides ? -w.w : near - z.w), lens: lens,
+                depth: metal_depth_coding(scale: Float(coding.x), offset: Float(coding.y), empty: order.test.clear, reciprocal: divides ? 1 : 0))
         default: return nil
         }
     }
 
-    public init?(_ pose: CameraPose, aspect: Float, holding bounds: BoundingBox = .empty) {
-        let eye = SIMD3<Double>(pose.eye)
-        func row(_ axis: SIMD3<Float>) -> SIMD4<Double> {
-            let direction = SIMD3<Double>(axis)
-            return SIMD4(direction, -simd_dot(direction, eye))
-        }
-        func clip(halfHeight: Double, stored: SIMD4<Double>, weight: SIMD4<Double>) -> simd_float4x4 {
-            simd_float4x4(rows: [row(pose.right) / (halfHeight * Double(aspect)), row(pose.up) / halfHeight, stored, weight].map { row in SIMD4<Float>(row) })
-        }
-        let ahead = row(pose.forward)
-        let target = Double(pose.distance)
-        switch pose.lens {
-        case .perspective(let height): self.init(clipFromWorld: clip(halfHeight: tan(Double(height) / 2), stored: SIMD4(0, 0, 0, target / 1_000), weight: ahead), order: .reversed)
-        case .parallel(let height):
-            let depths = bounds.corners.map { corner in simd_dot(ahead, SIMD4(SIMD3<Double>(corner), 1)) }
-            let nearest = depths.reduce(target, min) - Double(height)
-            let farthest = depths.reduce(target, max) + Double(height)
-            let stored = (SIMD4(0, 0, 0, farthest) - ahead) / (farthest - nearest)
-            self.init(clipFromWorld: clip(halfHeight: Double(height) / 2, stored: stored, weight: SIMD4(0, 0, 0, 1)), order: .reversed)
+    public init?(clipFromScene: simd_float4x4, from origin: SIMD3<Double> = .zero, order: DepthOrder? = nil) {
+        let (a, b, c, d) = clipFromScene.columns
+        let camera = Self(clipFromWorld: simd_double4x4(simd_double(a), simd_double(b), simd_double(c), simd_double(d)), order: order)
+        switch camera {
+        case let camera?: self.init(origin: origin, placement: camera.placement, depth: camera.depth)
+        case nil: return nil
         }
     }
 
+    public init?(_ pose: CameraPose, aspect: Double, from origin: SIMD3<Double> = .zero, holding boxes: [BoundingBox] = []) {
+        let (right, up, forward) = (pose.right, pose.up, pose.forward)
+        var lens = pose.lens.projection
+        lens.size.x = lens.size.y * Float(aspect)
+        let (eye, depth): (SIMD3<Double>, metal_depth_coding) =
+            switch pose.lens.isParallel {
+            case true: Self.parallelDepth(of: pose, through: lens, holding: boxes)
+            case false: (pose.eye, metal_depth_coding(scale: Float(0x1p20 / pose.distance), offset: 0, empty: 0, reciprocal: 1))
+            }
+        self.init(origin: origin, right: right, up: up, forward: forward, eye: eye - origin, lens: lens, depth: depth)
+    }
+
+    private static func parallelDepth(of pose: CameraPose, through lens: metal_projection_parameters, holding boxes: [BoundingBox]) -> (eye: SIMD3<Double>, depth: metal_depth_coding) {
+        func meets(_ box: BoundingBox, _ axis: SIMD3<Double>, center: Float, size: Float) -> Bool {
+            let span = box.span(along: axis)
+            let middle = simd_dot(pose.target, axis) + Double(center)
+            let half = Double(size) / 2
+            return span.least <= middle + half && span.most >= middle - half
+        }
+        let depths = boxes.filter { box in
+            !box.isEmpty && meets(box, pose.right, center: lens.center.x, size: lens.size.x) && meets(box, pose.up, center: lens.center.y, size: lens.size.y)
+        }.map { box in box.span(along: pose.forward) }
+        let place = simd_dot(pose.target, pose.forward)
+        let nearest = (depths.lazy.map(\.least).min() ?? place) - pose.lens.height
+        let farthest = (depths.lazy.map(\.most).max() ?? place) + pose.lens.height
+        return (pose.target + pose.forward * (nearest - place), metal_depth_coding(scale: Float(farthest - nearest), offset: 0, empty: 1, reciprocal: 0))
+    }
+
+    private static let skew = 1e-3
+
+    private var drawable: Self? {
+        let (right, up, backward, eye) = placement.view_to_world.rows
+        let rows = [right, up, backward, eye, SIMD4(lowHalf: placement.lens.center, highHalf: placement.lens.size), SIMD4(depth.scale, depth.offset, 0, 0)]
+        let isFinite = rows.allSatisfy { row in row.indices.allSatisfy { lane in row[lane].isFinite } }
+        return isFinite && placement.lens.size.min() > 0 && depth.scale != 0 ? self : nil
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.origin == rhs.origin && identical(lhs.placement, rhs.placement) && identical(lhs.depth, rhs.depth) }
+
+    public var order: DepthOrder { depth.empty == DepthOrder.reversed.test.clear ? .reversed : .forward }
+
     public func view(width: Int, height: Int, jitter: SIMD2<Float> = .zero) throws(RenderingError) -> metal_depth_view {
-        try metal_depth_view(clipFromWorld: clipFromWorld, width: width, height: height, cleared: order.test.clear, jitter: jitter)
+        switch (UInt32(exactly: width), UInt32(exactly: height)) {
+        case (let width?, let height?) where min(width, height) > 0:
+            var seen = placement
+            (seen.lens.width, seen.lens.height) = (width, height)
+            return metal_depth_view(camera: seen, depth: depth, jitter: jitter)
+        default: throw .unmet(.parameters)
+        }
     }
 
     package func view(of target: any MTLTexture) throws(RenderingError) -> metal_depth_view { try view(width: target.width, height: target.height) }
 
-    // --- [JITTER]
+    public var clipFromScene: simd_float4x4? {
+        let lens = placement.lens
+        let isMatrix = [.rectilinear, .orthographic].contains(lens.kind) && identical(lens.distortion, metal_lens_distortion_parameters())
+        let (right, up, backward, position) = placement.view_to_world.rows
+        let eye = SIMD3<Double>(simd_make_float3(position))
+        func row(_ axis: SIMD4<Float>) -> SIMD4<Double> {
+            let direction = SIMD3<Double>(simd_make_float3(axis))
+            return SIMD4(direction, -simd_dot(direction, eye))
+        }
+        let (ahead, one) = (-row(backward), SIMD4<Double>(0, 0, 0, 1))
+        let (weight, line) = depth.reciprocal == 0 ? (one, ahead) : (ahead, one)
+        func side(_ axis: SIMD4<Float>, center: Float, size: Float) -> SIMD4<Double> { (row(axis) - weight * Double(center)) * (2 / Double(size)) }
+        let stored = (line - weight * Double(depth.offset)) / Double(depth.scale)
+        let rows = [side(right, center: lens.center.x, size: lens.size.x), side(up, center: lens.center.y, size: lens.size.y), stored, weight]
+        return isMatrix ? simd_float4x4(rows: rows.map { row in SIMD4<Float>(row) }) : nil
+    }
 
-    public func jittered(pixels: SIMD2<Float>, extent: SIMD2<Float>) -> Self? {
-        let offset = pixels * SIMD2(2, -2) / extent
-        let (a, b, c, d) = clipFromWorld.columns
-        let translation = SIMD4(offset.x, offset.y, 0, 0)
-        return Self(clipFromWorld: simd_float4x4(columns: (a + translation * a.w, b + translation * b.w, c + translation * c.w, d + translation * d.w)), order: order)
+    // --- [PLACES]
+
+    public func scene(_ place: SIMD3<Double>) -> SIMD3<Float> { SIMD3<Float>(place - origin) }
+
+    public func scene(_ placement: simd_double4x4) -> simd_float4x4 {
+        let (x, y, z, place) = placement.columns
+        return simd_float4x4(SIMD4<Float>(x), SIMD4<Float>(y), SIMD4<Float>(z), SIMD4(scene(simd_make_double3(place)), 1))
+    }
+
+    public func world(_ point: SIMD3<Float>) -> SIMD3<Double> { origin + SIMD3<Double>(point) }
+
+    public func measured(from origin: SIMD3<Double>) -> Self {
+        var moved = placement
+        let eye = world(simd_make_float3(placement.view_to_world.rows.3))
+        moved.view_to_world.rows.3 = SIMD4(SIMD3<Float>(eye - origin), 1)
+        return Self(origin: origin, placement: moved, depth: depth)
+    }
+
+    // --- [PICTURES]
+
+    public func cropped(to corner: SIMD2<Double>, size share: SIMD2<Double>) -> Self? {
+        var part = placement
+        let size = SIMD2<Double>(placement.lens.size)
+        let offset: SIMD2<Double> = (corner + share / 2 - 0.5) * size
+        part.lens.center += SIMD2<Float>(SIMD2(offset.x, -offset.y))
+        part.lens.size = SIMD2<Float>(size * share)
+        return Self(origin: origin, placement: part, depth: depth).drawable
     }
 
     public static func jitter(sample: UInt32) -> SIMD2<Float> {

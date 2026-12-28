@@ -92,20 +92,20 @@ extension viewport_marks: CameraRecord {
         marks.reach = 100
     }
 
-    private func laying(_ rows: [viewport_mark], from camera: ViewportCamera, in target: any MTLTexture) throws(RenderingError) -> Self {
+    private func laying(_ rows: [viewport_mark], from camera: Camera, in target: any MTLTexture) throws(RenderingError) -> Self {
         try RenderingError.require(1...Int(viewport_most_marks) ~= rows.count, .capacity(rows.count, limit: Int(viewport_most_marks)))
         try RenderingError.require(unit > 0 && growth >= 2 && gamma > 0 && sharpness.isFinite, .parameters)
         return try seen(from: camera, in: target).with { $0.count = UInt32(rows.count) }
     }
 
     public func pass(
-        _ rows: [viewport_mark], over surface: ViewportSurfaces, tone: (any MTLTexture)? = nil, identities: (any MTLTexture)? = nil, camera: ViewportCamera, into target: any MTLTexture
+        _ rows: [viewport_mark], over surface: ViewportSurfaces, tone: (any MTLTexture)? = nil, identities: (any MTLTexture)? = nil, camera: Camera, into target: any MTLTexture
     ) throws(RenderingError) -> Pass {
         try laying(rows, from: camera, in: target)
             .pass(into: target, reading: [surface.worldPosition], tables: [tone, surface.worldNormal, identities], arguments: [.array(rows)])
     }
 
-    public func pass(_ rows: [viewport_mark], on plane: ViewportPlane, behind positions: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public func pass(_ rows: [viewport_mark], on plane: ViewportPlane, behind positions: any MTLTexture, camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try laying(rows, from: camera, in: target).with { $0.frame = plane.uniforms }.pass("viewport_plane_marked", into: target, reading: [positions], arguments: [.array(rows)])
     }
 }
@@ -129,7 +129,7 @@ extension viewport_measure: CameraRecord {
     public static let standard = Self(
         camera: .init(), reading: .angle, axis: packed_float3(x: 0, y: 0, z: 1), north: packed_float3(x: 0, y: 1, z: 0), origin: .init(), tolerance: 0.02, reach: 0.01, faceted: 0)
 
-    public func pass(_ surface: ViewportSurfaces, behind scene: (any MTLTexture)? = nil, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public func pass(_ surface: ViewportSurfaces, behind scene: (any MTLTexture)? = nil, camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let direction = try viewportDirection(axis)
         return try seen(from: camera, in: target).with { $0.axis = direction }.pass(into: target, reading: surface.textures, tables: [scene])
     }
@@ -140,7 +140,7 @@ extension viewport_light: CameraRecord {
 
     public static let standard = Self(camera: .init(), ground: packed_float3(x: 0, y: 0, z: 1), ambient: 0, aspect: 1, lamps: 0)
 
-    public func pass(_ surface: ViewportSurfaces, lamps lights: [metal_light], camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public func pass(_ surface: ViewportSurfaces, lamps lights: [metal_light], camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try RenderingError.require(1...Int(metal_most_lamps) ~= lights.count, .capacity(lights.count, limit: Int(metal_most_lamps)))
         return try seen(from: camera, in: target).with { $0.lamps = UInt32(lights.count) }.pass(into: target, reading: surface.textures, arguments: [.array(lights)])
     }
@@ -164,7 +164,7 @@ extension shader_angle_bands: ViewportRecord { public static let function = "vie
     public var bands: Int = 12
     public var isFaceted: Bool = false
 
-    public func passes(_ surface: ViewportSurfaces, palette: any MTLTexture, camera: ViewportCamera, through angles: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+    public func passes(_ surface: ViewportSurfaces, palette: any MTLTexture, camera: Camera, through angles: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let up = try viewportDirection(axis)
         let (reading, against, north, shift, period): (viewport_reading, SIMD3<Float>, SIMD3<Float>, Float, Float) =
             switch measure {
@@ -202,7 +202,7 @@ extension viewport_tone_table: CameraRecord {
 
     public func pass(
         _ surface: ViewportSurfaces, table: (any MTLTexture)? = nil, object: (any MTLTexture)? = nil, colors: [SIMD4<Float>] = [], identities: (any MTLTexture)? = nil,
-        measure: (any MTLTexture)? = nil, camera: ViewportCamera, into target: any MTLTexture
+        measure: (any MTLTexture)? = nil, camera: Camera, into target: any MTLTexture
     ) throws(RenderingError) -> Pass {
         let direction = try viewportDirection(light)
         let record = try seen(from: camera, in: target).with { table in
@@ -219,11 +219,11 @@ extension viewport_relief: CameraRecord {
     public static let creased = Self(camera: .init(), ridge: 0.6, valley: 0.8, edge: 0, reach: 0.5, near_radius: 1, far_radius: 1, far_share: 0)
     public static let edged = Self(camera: .init(), ridge: 0, valley: 0, edge: 1.4, reach: .infinity, near_radius: 2, far_radius: 8, far_share: 0.45)
 
-    public func pass(_ surface: ViewportSurfaces, color: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public func pass(_ surface: ViewportSurfaces, color: any MTLTexture, camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try seen(from: camera, in: target).pass(into: target, reading: [color] + surface.textures)
     }
 
-    public func pass(depth: any MTLTexture, color: any MTLTexture, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public func pass(depth: any MTLTexture, color: any MTLTexture, camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try seen(from: camera, in: target).pass(into: target, reading: [color], tables: [nil, nil, depth])
     }
 }
@@ -233,7 +233,7 @@ extension shader_reflection_lines: CameraRecord {
 
     public static let standard = Self(camera: .init(), axis: SIMD3(0, 0, 1), dark: SIMD3(repeating: 0.08), light: SIMD3(repeating: 0.95), cycles: 12, softness: 0.12, opacity: 1)
 
-    public func pass(_ surface: ViewportSurfaces, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
+    public func pass(_ surface: ViewportSurfaces, camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let stripes = try viewportDirection(axis)
         return try seen(from: camera, in: target).with { $0.axis = stripes }.pass(into: target, reading: surface.textures)
     }

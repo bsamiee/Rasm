@@ -13,7 +13,7 @@ internal import simd
 @Suite(.gpu) struct ViewportTests {
     @Test func aContactShadowFadesInOverTheDepthItsCallerStates() async throws {
         let device = try GPU.current.device
-        let camera = try #require(ViewportCamera(clipFromWorld: matrix_identity_float4x4))
+        let camera = try #require(Camera(clipFromScene: matrix_identity_float4x4))
         let (width, height) = (16, 4)
         let positions = try device.texture(.rgba32, width, height) { x, y in SIMD4<Float>((Float(x) + 0.5) / 8 - 1, 1 - (Float(y) + 0.5) / 2, x < 8 ? 0.7 : 0.8, 1) }
         let normals = try device.texture(.rgba32, width, height) { _, _ in SIMD4<Float>(0, 0, -1, 0) }
@@ -37,7 +37,7 @@ internal import simd
 
     @Test func anXrayOfNothingInViewLeavesThePictureAsItWas() async throws {
         let device = try GPU.current.device
-        let camera = try #require(ViewportCamera(clipFromWorld: matrix_identity_float4x4))
+        let camera = try #require(Camera(clipFromScene: matrix_identity_float4x4))
         let beside = [SIMD3<Float>(2, 2, 0.5), SIMD3(3, 2, 0.5), SIMD3(2, 3, 0.5)].map { ViewportMeshVertex(position: $0, normal: SIMD3(0, 0, -1), color: .one) }
         let depth = try device.texture(MTLPixelFormat.depth32Float, 2, 2, usage: .renderTarget, storage: .private)
         let picture = SIMD4<Float>(0.5, 0.25, 0.125, 1)
@@ -49,7 +49,7 @@ internal import simd
     @Test func aStillViewIsTheMeanOfItsSamplesAndAMovedSurfaceStartsAgain() async throws {
         let device = try GPU.current.device
         let colors: [Float] = [0.25, 1, 0.5]
-        let camera = try #require(ViewportCamera(clipFromWorld: matrix_identity_float4x4))
+        let camera = try #require(Camera(clipFromScene: matrix_identity_float4x4))
         let depths = try [Float(0.2), 0.9].map { moved in try device.texture(.r32, 2, 1) { x, _ in x == 0 ? 0.2 : moved } }
         func sample(_ value: Float) throws -> any MTLTexture { try device.texture(.rgba32, 2, 1) { _, _ in SIMD4<Float>(value, value, value, 1) } }
         let views = try colors.map { _ in try AccumulatedView(color: device.output(.rgba32, 2, 1), state: device.output(.rgba32, 2, 1), surface: device.output(Texels<SIMD2<UInt32>>(.rg32Uint), 2, 1))

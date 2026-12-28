@@ -32,7 +32,7 @@ extension ViewportRecord where Self: BitwiseCopyable {
 protocol CameraRecord: ViewportRecord { var camera: metal_depth_view { get set } }
 
 extension CameraRecord {
-    func seen(from camera: ViewportCamera, in target: any MTLTexture) throws(RenderingError) -> Self {
+    func seen(from camera: Camera, in target: any MTLTexture) throws(RenderingError) -> Self {
         let view = try camera.view(of: target)
         return with { $0.camera = view }
     }
@@ -40,7 +40,11 @@ extension CameraRecord {
 
 // --- [DEPTH] ---------------------------------------------------------------------------
 
-extension ViewportCamera {
+extension Camera {
+    func depthState(on device: any MTLDevice, clip: MTLDepthClipMode = .clip) throws(RenderingError) -> RenderState {
+        RenderState(depthStencil: try viewportDepthState(on: device, comparing: order.test.compare), depthClip: clip)
+    }
+
     public func depth(of positions: any MTLTexture, in graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {
         let texture = try graph.effectTexture(like: positions, format: .depth32Float, label: "Viewport.Depth", usage: [.renderTarget, .shaderRead])
         let descriptor = MTL4RenderPassDescriptor()
