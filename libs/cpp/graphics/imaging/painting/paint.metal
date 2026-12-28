@@ -264,9 +264,8 @@ inline auto paint_column(const float prominence, const float depth) -> float {
     return 1.0F - safe_div(prominence * depth, around * around);
 }
 
-MEANING("Share of each pigment that comes to rest at a place. What travels lies as deep as the water, what sank and slides as deep as the paint is when its grains crowd too close to move. What is "
-        "fine "
-        "stays where it sank") inline auto
+MEANING("Share of each pigment that comes to rest at a place, by the depth of the water for what travels and by that of crowded grains for what sank and slides. Fine grains stay where they "
+        "sank") inline auto
 paint_resting(const Paints paints, const float rise, const float cell, const Paint_film film, const float water, const float column, const imaging_paint_water liquid) -> Paint_film {
     const float resolved = 1.0F - metal::smoothstep(grain_surroundings, 2.0F * grain_surroundings, cell);
     const float sunk = metal::mix(column, paint_column(rise, metal::min(crowding * paints.depth(film), water)), resolved);
