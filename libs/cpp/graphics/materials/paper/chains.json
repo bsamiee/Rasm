@@ -177,6 +177,7 @@
             "fields": { "tips": { "stage": "field_pressing", "base": "c_flute" } },
             "stages": [
                 { "stage": "material_paper", "base": "kraft", "seed": 8 },
+                { "stage": "material_corrugation", "base": "washboard_c", "liner": "single_face", "residue": 0.75 },
                 { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.0, "outline": { "field": { "stage": "field_ramp", "start": [0.11, 0.15, 0.0], "end": [0.01937, 0.19226, 0.0] } }, "step": 0.00769, "stepping": 1.5708, "stray": 0.0012, "seed": 8 },
                 {
                     "stage": "material_mounting",

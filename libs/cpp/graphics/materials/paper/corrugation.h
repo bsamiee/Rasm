@@ -8,10 +8,17 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef enum __attribute__((enum_extensibility(closed))) material_liner : uint32_t {
+    material_liner_double_backer MEANING("Liner glued on last, at the seams of the medium"),
+    material_liner_single_face MEANING("Liner glued on first, half a pitch from those seams")
+} material_liner;
+
 typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_corrugation {
-    field_pressing flutes
-        MEANING("Flutes in meters, their seams level with the sheet. A depth below 0 hangs it from the tips it is glued to: the whole flute for the medium between two liners, 0.01 to 0.1 mm "
-                "for a liner, whose fillet is the radius it bends to across its glue line");
+    field_pressing flutes MEANING("Section of the medium or sag of a liner in meters. A depth below 0 hangs the sheet from the tips, by 0.01 to 0.1 mm for a liner");
+    packed_float2 glue PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Widths of the glue lines that round the crests of the two liners, up to half a pitch. Leave both at 0 for the medium")
+        LANES("double_backer", "single_face");
+    material_liner liner;
+    float residue PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Extra light scattered by glue and torn fibers on an exposed liner, over what the liner scatters");
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of that depth from flute to flute over its mean") USUAL(0.0F, 0.3F);
     uint32_t seed SEED("Draw of the flutes");
 #ifdef __METAL_VERSION__
@@ -57,6 +64,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_book_block {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
@@ -72,8 +80,22 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_book_block {
 
 [[gnu::always_inline]] inline auto material_corrugation::operator()(const Surface_state held) const -> Surface_state {
     constexpr float straightest = 64.0F;
-    const auto varied = [&] { return undulation(lay_axes(flutes.turn + M_PI_2_F, straightest) * held.stock, 2.0F * flutes.pitch[0], seed) * unevenness + 1.0F; };
-    return held.raised(flutes(held.stock, held.period, flutes.corners.first) * (unevenness * flutes.pitch[0] > 0.0F ? varied() : Dual<2>(1.0F)));
+    const float pitch = flutes.pitch.x;
+    const float sag = metal::abs(flutes.depth);
+    const bool back = liner == material_liner_single_face;
+    const float width = metal::min(back ? glue.y : glue.x, 0.5F * pitch);
+    const float2 heading = bearing(flutes.turn);
+    const float2 origin = float2(flutes.origin) + (back ? 0.5F * pitch : 0.0F) * heading;
+    const float radius = width * sag > 0.0F ? width * (pitch * pitch + 4.0F * sag * sag) / (8.0F * sag * pitch) : flutes.fillet;
+    const field_pressing section = with<&field_pressing::origin, &field_pressing::fillet>(flutes, packed_float2(origin), radius);
+    const auto varied = [&] { return undulation(lay_axes(flutes.turn + M_PI_2_F, straightest) * held.stock, 2.0F * pitch, seed) * unevenness + 1.0F; };
+    const auto exposed = [&]() __attribute__((always_inline)) {
+        const auto axes = metal::transpose(repeating(section.steps(), held.period.on(held.stock)).stated);
+        const Dual<2> across = plane_axis(held.stock, axes[0]) - metal::dot(origin, heading);
+        return turbid(held.surface, residue * periodic_coverage(across, pitch, width).value);
+    };
+    return held.with<&Surface_state::surface>(residue * width > 0.0F ? exposed() : held.surface)
+        .raised(section(held.stock, held.period, section.corners.first) * (unevenness * pitch > 0.0F ? varied() : Dual<2>(1.0F)));
 }
 
 [[gnu::always_inline]] inline auto material_board_edge::operator()(const Surface_state held) const -> Surface_state {

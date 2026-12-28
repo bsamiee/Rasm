@@ -8,9 +8,12 @@
     "material_corrugation": {
         "medium_b": { "flutes": "b_flute", "unevenness": 0.04, "seed": 2 },
         "medium_c": { "flutes": "c_flute", "unevenness": 0.04, "seed": 1 },
-        "washboard_b": { "source": "Liner over a B flute, sinking 10 to 100 um, Holmvall and Uesaka. 35 um chosen. Glue over 16 to 20 percent of the pitch, US20080317940A1", "flutes": { "pitch": [0.00667, 0.0], "depth": -3.5e-5, "fillet": 0.0286 }, "unevenness": 0.2, "seed": 4 },
-        "washboard_c": { "source": "Liner over a C flute, sinking 10 to 100 um, Holmvall and Uesaka. 45 um chosen. Glue over 15 to 19 percent of the pitch, US20080317940A1", "flutes": { "pitch": [0.00769, 0.0], "depth": -4.5e-5, "fillet": 0.0282 }, "unevenness": 0.2, "seed": 3 },
-        "washboard_e": { "source": "Liner over an E flute, 15 um chosen from the same range. Glue over 19 to 24 percent of the pitch, US20080317940A1", "flutes": { "pitch": [0.00345, 0.0], "depth": -1.5e-5, "fillet": 0.0213 }, "unevenness": 0.2, "seed": 5 }
+        "washboard_a": { "source": "Liner sinking 10 to 100 um, Holmvall and Uesaka. 55 um chosen. Widths estimated within 15 to 18 percent of A pitch, US20080317940A1", "flutes": { "pitch": [0.00909, 0.0], "depth": -5.5e-5 }, "glue": [0.0014, 0.0016], "unevenness": 0.2, "seed": 6 },
+        "washboard_b": { "source": "B flute, 35 um chosen. Widths estimated within 16 to 20 percent of the pitch, US20080317940A1", "base": "washboard_a", "flutes": { "pitch": [0.00667, 0.0], "depth": -3.5e-5 }, "glue": [0.0012, 0.00133], "seed": 4 },
+        "washboard_c": { "source": "C flute, 45 um chosen. Widths estimated within 15 to 19 percent of the pitch, US20080317940A1", "base": "washboard_a", "flutes": { "pitch": [0.00769, 0.0], "depth": -4.5e-5 }, "glue": [0.00132, 0.00146], "seed": 3 },
+        "washboard_e": { "source": "E flute, 15 um chosen. Widths estimated within 19 to 24 percent of the pitch, US20080317940A1", "base": "washboard_a", "flutes": { "pitch": [0.00345, 0.0], "depth": -1.5e-5 }, "glue": [0.00074, 0.00082], "seed": 5 },
+        "double_backer": { "source": "Widths on iodine-stained board, Popil and Johnson 2015, doi.org/10.1016/j.ijadhadh.2015.02.003, read in summary. C flute assumed", "base": "washboard_c", "glue": [0.001, 0.0016] },
+        "single_face": { "base": "double_backer", "liner": "single_face" }
     },
     "material_flute": {
         "a": { "source": "Billerud Flute S, 2026: 0.19 mm at 112 g/m2 and 0.215 mm at 125", "flutes": "a_flute", "caliper": 0.0002 },
