@@ -230,8 +230,7 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
     const auto nearing = [&](const float reach) __attribute__((always_inline)) { return exp(squared(near.away * (1.0F / reach)) * -0.5F); };
     const auto accompanied = [&]() __attribute__((always_inline)) {
         const auto own = with<&material_strands::seed>(companions, branch(companions.seed, near.name));
-        const auto beside = [&](const int way) { return own.relief(Strand_guide{near.run[way], near.away, false}); };
-        const Dual<2> lines = beside(0) * (1.0F - near.turned) + (near.turned > 0.0F ? beside(1) * near.turned : Dual<2>());
+        const Dual<2> lines = own.relief(Strand_guide{near.run, near.away, false});
         return lines * nearing(companion_reach) * (companion_gap > 0.0F ? 1.0F - nearing(companion_gap) : Dual<2>(1.0F)) * near.sharpness;
     };
     const auto kinked = [&] {
