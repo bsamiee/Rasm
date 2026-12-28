@@ -72,7 +72,7 @@ internal static class WarpMaps {
 
     [Description("How far a pixel reads through maps, which the numbers of the chain bound before any picture stands")]
     internal static Fin<EffectReach> Reach(STMap map, PixelExtent whole)
-        => Chained(map.Warp, new Picture.Frame(), Some(map.Source)).Bind(record => Stated(record.Bytes, None, map.Source, imaging_warp_role.places, default).Reach(whole, map.GetType()));
+        => Chained(map.Warp, new Picture.Frame(), Some(map.Source)).Bind(record => Stated(record.Bytes, None, map.Source, imaging_warp_role.places, default).Reach(whole, typeof(STMap)));
 
     // --- [CHAINS]
 
@@ -100,12 +100,12 @@ internal static class WarpMaps {
     private static Fin<BoundRecord> Chained(Warp warp, Picture input, Option<PixelExtent> source = default)
         => warp.Moments.Traverse(maps => Within(maps, warp.Sampler, input).Traverse(map => Step(map, input, warp.Window.Map(static held => held.Extent) || source)).As()
                .Map(static steps => s_moment.Followed(steps))).As().Bind(chains => BoundRecord.Of(bind => new imaging_warp_sampling {
-               softened = warp.Softened.Map<shading_texture_table>(picture => bind(picture)).IfNone(default(shading_texture_table)),
-               sampling = warp.Sampler.Sampling, reach = warp.Sampler.Sampling.Reach, overshoot = 0.75f, across = warp.Sampler.Across, down = warp.Sampler.Down, sides = warp.Sides,
-               share = warp.Share.Value, feather = warp.Seam, dispersion = warp.Dispersion, axis = warp.Fringe.Map(static lens => lens.Axis).IfNone(Vector2.Zero),
-               fringe = warp.Fringe.Map(static lens => lens.Amount).IfNone(0f), fringe_power = warp.Fringe.Map(static lens => lens.Power).IfNone(0f), taps = (uint)warp.Taps,
-               shutter = warp.Shutter.Parameters(), moments = (uint)warp.Moments.Count, frames = (uint)warp.Earlier.Count + 1u,
-           }).Followed(chains).Following(warp.Share, static (ref held) => ref held.share, static (ref imaging_warp_sampling held) => ref held.fields));
+                   softened = warp.Softened.Map<shading_texture_table>(picture => bind(picture)).IfNone(default(shading_texture_table)),
+                   sampling = warp.Sampler.Sampling, reach = warp.Sampler.Sampling.Reach, overshoot = 0.75f, across = warp.Sampler.Across, down = warp.Sampler.Down, sides = warp.Sides,
+                   share = warp.Share.Value, feather = warp.Seam, dispersion = warp.Dispersion, axis = warp.Fringe.Map(static lens => lens.Axis).IfNone(Vector2.Zero),
+                   fringe = warp.Fringe.Map(static lens => lens.Amount).IfNone(0f), fringe_power = warp.Fringe.Map(static lens => lens.Power).IfNone(0f), taps = (uint)warp.Taps,
+                   shutter = warp.Shutter.Parameters(), moments = (uint)warp.Moments.Count, frames = (uint)warp.Earlier.Count + 1u,
+               }).Followed(chains).Following(warp.Share, static (ref held) => ref held.share, static (ref imaging_warp_sampling held) => ref held.fields));
 
     [Description("A chain the kernel can walk, the first maps of a longer one held as a picture of the places they reach")]
     private static Seq<WarpMap> Within(Seq<WarpMap> maps, Sampler sampler, Picture input)
