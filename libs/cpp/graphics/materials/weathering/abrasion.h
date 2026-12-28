@@ -278,7 +278,7 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
         .effaced = 0.8F,
         .seed = path.key
     };
-    return grooves.relief<material_strand_tooled, true>(path.guide);
+    return grooves.relief(path.guide);
 }
 
 [[gnu::always_inline]] inline auto Abrasion::operator()(const Abrasion_contact& contact) const -> Abraded {
