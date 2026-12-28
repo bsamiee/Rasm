@@ -634,8 +634,8 @@ private:
             constexpr uint rounds = 3U;
             const float2 heading = metal::any(rise != 0.0F) ? metal::normalize(rise) : float2(1.0F, 0.0F);
             const float start = metal::copysign(M_PI_2_F - 0.5F * metal::powr(6.0F * M_PI_F * (1.0F - metal::abs(level)), 1.0F / 3.0F), level);
-            const float turn =
-                fold(Steps<rounds>(), start, [&](const uint, const float held) { return held - (2.0F * held + metal::sin(2.0F * held) - M_PI_F * level) / (2.0F + 2.0F * metal::cos(2.0F * held)); });
+            const float turn = fold(
+                Steps<rounds>(), start, [&](const uint, const float angle) { return angle - (2.0F * angle + metal::sin(2.0F * angle) - M_PI_F * level) / (2.0F + 2.0F * metal::cos(2.0F * angle)); });
             const float2 middle = metal::sin(turn) * heading;
             const float2 half_chord = metal::cos(turn) * float2(-heading.y, heading.x);
             return Strip{middle - half_chord, middle + half_chord, M_PI_2_F / (metal::cos(turn) * float(count)) * heading};
