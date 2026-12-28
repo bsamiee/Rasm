@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
@@ -13,7 +14,6 @@ using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Render.Frames;
 
@@ -291,19 +291,9 @@ public sealed class RenderFrame : IRenderedFrame {
     private static IO<Unit> Destroy(Guid session) => unitIO.Bind(_ => Native.Available ? IO.lift(() => HostNative.rhino_render_window_destroy(session)) : IO.fail<Unit>(Native.Unavailable));
 
     private static unsafe rhino_status Created(RhinoDoc doc, ViewInfo view, Size pixels, Guid* session) {
-        rhino_render_view held = Viewed(view);
+        rhino_render_view held = Captures.Viewed(view);
         return HostNative.rhino_render_window_create(doc.RuntimeSerialNumber, &held, pixels.Width, pixels.Height, session);
     }
-
-    internal static unsafe rhino_render_view Viewed(ViewInfo view)
-        => new() {
-            viewport = (void*)Interop.NativeNonConstPointer(view.Viewport),
-            blur = (rhino_focal_blur)view.FocalBlurMode,
-            blur_distance = view.FocalBlurDistance,
-            blur_aperture = view.FocalBlurAperture,
-            blur_jitter = view.FocalBlurJitter,
-            blur_samples = view.FocalBlurSampleCount,
-        };
 
     private static unsafe rhino_status Ran(RenderWindow window, EffectRun run, rhino_pixels* pixels) {
         rhino_effect_run spec = new() {

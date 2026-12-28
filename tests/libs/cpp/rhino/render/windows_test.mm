@@ -48,17 +48,15 @@ TEST_CASE("Window creation and overlays require the main thread before document 
         .mode = {},
         .document = CRhinoDoc::NullRuntimeSerialNumber,
         .features = rhino_overlay_features_flags_none,
-        .format = rhino_overlay_format_rgba,
         .width = 1,
-        .height = 1,
-        .reserved = 0U
+        .height = 1
     };
     auto session = std::bit_cast<rhino_uuid>(ON_max_uuid);
     const rhino_pixels output{};
     CHECK(test::off_main_thread(rhino_render_window_create, overlay.document, &overlay.view, 1, 1, &session) == rhino_status_declined);
     CHECK(ON_UuidIsNil(std::bit_cast<ON_UUID>(session)));
     CHECK(rhino_render_window_create(overlay.document, &overlay.view, 1, 1, &session) == rhino_status_missing);
-    CHECK(test::worker_then_caller(rhino_render_overlay_read, &overlay, &output) == std::array{rhino_status_declined, rhino_status_missing});
+    CHECK(test::worker_then_caller(rhino_render_overlay_combine, &overlay, &output) == std::array{rhino_status_declined, rhino_status_missing});
 }
 
 TEST_CASE("A renderer thread can resolve a channel independently of document access", "[rhino][render]") {

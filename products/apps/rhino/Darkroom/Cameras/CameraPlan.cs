@@ -172,8 +172,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
     private static IO<ReadOnlyMemory<byte>> DrawLines(RhinoDoc doc, Cache cache, CameraView camera, long revision)
         => cache.Lines.ValueIO.Bind(prior => prior.Filter(held => held.Revision == revision && held.Camera.SameProjection(camera))
             .Map(static held => IO.pure(held.Lines)).IfNone(() =>
-                from raster in FrameOverlay.Draw(doc, camera, DisplayModeDescription.ShadedId,
-                    OverlayFeatures.Edges | OverlayFeatures.Curves | OverlayFeatures.SubDWires, new OverlayFormat.Coverage())
+                from raster in LineWork.Coverage(doc, camera, DisplayModeDescription.ShadedId, OverlayFeatures.Edges | OverlayFeatures.Curves | OverlayFeatures.SubDWires)
                 from lines in IO.lift(raster.TryGetMemory(out Memory<byte> coverage)
                     ? Fin.Succ((ReadOnlyMemory<byte>)coverage) : Fault.Of(RhinoReason.Mismatched, camera.Pixels))
                 from cached in cache.Lines.SwapIO(prior => prior.Exists(held => held.Revision > revision) ? prior : Some((camera, revision, lines)))

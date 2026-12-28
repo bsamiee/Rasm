@@ -235,7 +235,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
             }).Strict();
             HashSet<Guid> defined = toHashSet(presets.Map(static choice => choice.Id));
             return (presets + catalog.Filter(mode => mode.InMenu
-                    && (!comparison || mode.SupportsViewportCapture) && !defined.Contains(mode.Id))
+                    && (!comparison || !mode.HostsRenderer) && !defined.Contains(mode.Id))
                 .Map(static mode => new ViewportStyleChoice(mode.Id, mode.Name, None) {
                     IsTechnical = mode.IsTechnical,
                     AllowObjectAssignment = mode.AllowObjectAssignment,

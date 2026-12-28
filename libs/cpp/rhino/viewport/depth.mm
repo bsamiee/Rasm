@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -267,7 +268,7 @@ auto capture_snapshot(CRhinoDoc& doc, const CRhinoViewport& source, rhino_uuid v
                     return read_snapshot(drawn, doc.RuntimeSerialNumber(), viewport, request).transform([&](Depth_snapshot sample) { held.emplace(std::move(sample)); });
                 };
                 return values::require(ON_UuidIsNil(attributes.RealtimeDisplayId()) && attributes.Id() != CRhinoDisplayAttrsMgr::RaytracedModeId(), values::Rhino_error::unsupported)
-                    .and_then([&] { return target.draw(doc, source, camera, attributes, std::nullopt, {}, std::nullopt, take); })
+                    .and_then([&] { return target.draw(doc, source, {.camera = camera, .attributes = attributes, .in_frame = take}); })
                     .and_then([&](const CRhinoDib& picture) {
                         return held ? deliver(*held, picture, request, receive) : std::expected<void, values::Rhino_error>{std::unexpected{values::Rhino_error::missing}};
                     });
@@ -304,6 +305,23 @@ extern "C" rhino_status rhino_depth_view_sample(uint32_t document, rhino_uuid vi
         },
         values::borrowed(request),
         values::receiver_of(snapshots));
+}
+
+auto camera_distances(CRhinoDisplayPipeline& pipeline, ON_2iSize size) -> std::expected<std::vector<float>, values::Rhino_error> {
+    const auto frame = pipeline.GetFrameSize();
+    const auto measure = [&pipeline](Depth_area area, const ON_Xform& to_camera) {
+        return area.samples(pipeline).transform([&](const ON_SimpleArray<float>& depths) {
+            const auto distance = [&to_camera](float depth) {
+                return hit(depth) ? static_cast<float>(-(to_camera * ON_3dPoint{0.0, 0.0, static_cast<double>(depth)}).z) : std::numeric_limits<float>::infinity();
+            };
+            return area.rows(depths) | std::views::join | std::views::transform(distance) | std::ranges::to<std::vector>();
+        });
+    };
+    return values::require(frame.cx == size.cx && frame.cy == size.cy, values::Rhino_error::mismatched).and_then([&] {
+        return values::build_from(measure, Depth_area::of(frame, frame.cy, full_region(frame)), buffer_projection(pipeline.VP()).and_then([](const ON_Viewport& camera) static {
+            return projection_of(camera, ON::screen_cs, ON::camera_cs);
+        }));
+    });
 }
 
 // --- [VISIBILITY]
