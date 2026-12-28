@@ -1,0 +1,97 @@
+#pragma once
+
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/simulation/domain.h"
+#ifndef __METAL_VERSION__
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { simulation_reaction_constant_model = 0, simulation_reaction_tile = 16, simulation_reaction_rings = 4, simulation_reaction_padded = 24 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum __attribute__((enum_extensibility(closed))) simulation_reaction_model : uint32_t {
+    simulation_reaction_model_gray_scott MEANING("Spots that divide, worms, mazes and holes, which come to rest"),
+    simulation_reaction_model_fitzhugh_nagumo MEANING("Pulses that travel as rings and spirals and leave the ground as it was")
+} simulation_reaction_model;
+
+typedef struct simulation_reaction_parameters {
+    simulation_reaction_model model;
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance between neighboring marks of a grown pattern, or between the arms of a spiral");
+    float speed PARAMETER(parameter_unit_meter_per_second, 0.0F, __FLT_MAX__, "Speed at which it takes bare ground");
+    packed_float2 rates PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Feed and kill of Gray and Scott, or the threshold a pulse has to pass and how fast the ground recovers behind it")
+        LANES("feed or threshold", "kill or recovery");
+    float ratio PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the slower substance over that of the faster") USUAL(0.25F, 0.5F);
+    packed_float2 grain PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction stripes run along, right and down. Its length is the share of the stretch it has");
+    float stretch PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Spread along the grain over that across it. 1.5 already lays every stripe along it") USUAL(1.0F, 3.0F);
+    float height PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Height of a full mark");
+    float period PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time from one start to the next, which sends rings from it. 0 starts once");
+} simulation_reaction_parameters;
+
+typedef struct simulation_reaction_step {
+    simulation_domain domain;
+    uint32_t cells PARAMETER(parameter_unit_one, 1, simulation_most_side, "Cells along each axis, 1 through the sheet")[3];
+    simulation_reaction_parameters parameters;
+    float time PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Moment the frame ends at");
+    float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time the frame covers");
+    uint32_t begins MEANING("1 for the first frame of a scene, which lays its start");
+} simulation_reaction_step;
+
+typedef struct simulation_reaction_leg {
+    simulation_domain domain;
+    simulation_reaction_parameters parameters;
+    float unit MEANING("Meters to one unit of length of the equations");
+    float interval MEANING("Units of time in one step");
+    float start MEANING("Seconds at which the leg starts");
+    float duration MEANING("Seconds it covers");
+    uint32_t steps;
+} simulation_reaction_leg;
+
+typedef enum simulation_reaction_role : uint32_t {
+    simulation_reaction_role_state MEANING(
+        "Amount that forms the marks, the substance beside it, when the front came in seconds and how far it had traveled in meters, kept from one frame to the next"),
+    simulation_reaction_role_raised MEANING("Where it starts, from 0 to 1, and in a second value the ground a pulse cannot enter yet"),
+    simulation_reaction_role_rates MEANING("The two rates at each place"),
+    simulation_reaction_role_pace MEANING("Share of the speed at each place, from 0 to 1"),
+    simulation_reaction_role_grain MEANING("The grain at each place"),
+    simulation_reaction_role_openness MEANING("Share of each cell that is open, in the fourth value. Nothing passes where it is a half or less")
+} simulation_reaction_role;
+
+static_assert(sizeof(simulation_reaction_parameters) == 44U && alignof(simulation_reaction_parameters) == 4U && __builtin_offsetof(simulation_reaction_parameters, grain) == 24U);
+static_assert(sizeof(simulation_reaction_leg) == sizeof(simulation_domain) + 64U && __builtin_offsetof(simulation_reaction_leg, unit) == sizeof(simulation_domain) + 44U);
+
+#ifndef __METAL_VERSION__
+
+#pragma clang assume_nonnull begin
+
+typedef enum __attribute__((enum_extensibility(closed))) simulation_reaction_quantity : uint32_t {
+    simulation_reaction_quantity_amount MEANING("What forms the marks, from 0 to 1"),
+    simulation_reaction_quantity_second MEANING("What the marks live on, or what quiets a pulse"),
+    simulation_reaction_quantity_height MEANING("Height of the marks in meters"),
+    simulation_reaction_quantity_arrival MEANING("When the front came, in seconds. The present time where it has not"),
+    simulation_reaction_quantity_age MEANING("Seconds since the front came. 0 where it has not"),
+    simulation_reaction_quantity_distance MEANING("How far the front had traveled from its start, in meters. Negative where it has not come"),
+    simulation_reaction_quantities
+} simulation_reaction_quantity;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING("Divides a frame into steps short enough to be stable, so the same time gives the same pattern at any frame rate") size_t
+    simulation_reaction_plan(const simulation_reaction_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+
+#pragma clang assume_nonnull end
+
+#endif

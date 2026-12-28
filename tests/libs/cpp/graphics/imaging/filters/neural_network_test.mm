@@ -25,7 +25,7 @@ namespace {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto evaluated(const metal_neural_network& network, std::span<const float> weights, std::vector<float> features) -> std::vector<float> {
+auto evaluated(const imaging_neural_network& network, std::span<const float> weights, std::vector<float> features) -> std::vector<float> {
     const auto columns = std::size_t{neural_columns(network)};
     return std::ranges::fold_left(std::views::indices(network.hidden + 1UZ), std::move(features), [&](const std::vector<float>& held, std::size_t product) {
         const auto first = product == 0U ? 0U : network.inputs + (product - 1U) * network.width;

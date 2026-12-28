@@ -12,6 +12,8 @@
 
 enum { material_history_slot = 8, material_readings_limit = 4096 };
 
+enum { material_reading_second = 1U << 0U, material_reading_fresh = 1U << 1U };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum Material_loss : uint32_t {
@@ -35,14 +37,16 @@ typedef struct Stored_loss {
 
 typedef struct Material_history {
 #ifdef __METAL_VERSION__
-    device Differential* top;
+    device Differential* kept;
+    const device Differential* top;
     const device Differential* base;
     const device Differential* worn;
     const device Stored_loss* taken;
     const device Surface_state* found;
     const device uchar* reached;
 #else
-    uint64_t top MEANING("GPU address of the height this stage left in the first forming, 0 where nobody asks");
+    uint64_t kept MEANING("GPU address this step keeps the height it leaves at, 0 where nobody asks");
+    uint64_t top MEANING("Of the height the stage left before, 0 in the first forming");
     uint64_t base MEANING("Of the height the surface before it left there, 0 for the start");
     uint64_t worn MEANING("Of the depth later events take below it, 0 in the first forming");
     uint64_t taken MEANING("Of the depth this event takes, 0 for any other stage");
@@ -55,11 +59,11 @@ typedef struct Material_reading {
     uint32_t reader MEANING("Reading of the surface made from this one, counted from 1, 0 for the surface the program ends on");
     uint32_t top MEANING("Entry of the height this surface left");
     uint32_t loss MEANING("Entry of the depth its reader takes, counted from 1, 0 where the reader takes none");
-    uint32_t second MEANING("1 where its reader lays it on another surface");
+    uint32_t flags MEANING("material_reading_second where its reader lays it on another surface, material_reading_fresh where no forming shows the loss yet");
 } Material_reading;
 
 static_assert(sizeof(Stored_loss) == 28U && alignof(Stored_loss) == 4U);
-static_assert(sizeof(Material_history) == 48U && alignof(Material_history) == 8U);
+static_assert(sizeof(Material_history) == 56U && alignof(Material_history) == 8U);
 static_assert(sizeof(Material_reading) == 16U && alignof(Material_reading) == 4U);
 
 #ifdef __METAL_VERSION__
@@ -103,6 +107,12 @@ template <typename Event>
 template <typename Event>
 [[gnu::always_inline]] static inline auto worn_by(const Surface_state held, const Event event) -> Surface_state {
     return finished(event, held, event.lost(held));
+}
+
+static inline auto bury(const Dual<2> ground, const Dual<2> loose, device Surface_state& after) -> void {
+    const Dual<2> face = after.coat;
+    const bool covers = loose.value > 0.0F && after.surroundings.loose.value == loose.value;
+    covers ? void(after.surroundings.loose = max(loose - max(face - ground, 0.0F), 0.0F)) : void();
 }
 
 // --- [PLACES]
@@ -157,7 +167,8 @@ struct Stage_history {
             finished ? void() : leveled();
             after.stock = carried(stock, given, after.stock);
         };
-        entry.worn != nullptr ? settled() : entry.top != nullptr ? void(entry.top[texel] = Differential(coat)) : void();
+        entry.worn != nullptr ? settled() : void();
+        entry.kept != nullptr ? void(entry.kept[texel] = Differential(after.coat)) : void();
     }
 };
 

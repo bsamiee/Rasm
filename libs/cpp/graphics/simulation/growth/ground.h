@@ -29,7 +29,6 @@ typedef struct simulation_growth_girth {
     float thickening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius gained for each meter back from the tip") USUAL(0.0F, 0.01F);
 } simulation_growth_girth;
 
-static_assert(sizeof(simulation_growth_ground) == 64U && alignof(simulation_growth_ground) == 8U && __builtin_offsetof(simulation_growth_ground, openness) == 48U);
 static_assert(sizeof(simulation_growth_tip) == 28U && alignof(simulation_growth_tip) == 4U && sizeof(simulation_growth_girth) == 16U);
 
 #pragma clang assume_nonnull end

@@ -21,7 +21,7 @@
 #include <vector>
 
 #include "appearance.hpp"
-#include "graphics/materials/materials.h"
+#include "graphics/materials/interface.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/shading/kernel.h"
 #include "metal/compute.hpp"

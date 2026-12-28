@@ -1,8 +1,8 @@
 {
     "material_pointing": {
-        "floor_dirt": { "mortar": { "body": { "color": [0.03, 0.02, 0.013], "roughness": 0.9 } }, "joint": "floor" },
-        "cladding_dirt": { "mortar": { "body": { "color": [0.03, 0.02, 0.013], "roughness": 0.9 } }, "joint": "cladding" },
-        "glue_line": { "mortar": { "body": { "color": [0.12, 0.08, 0.05], "roughness": 0.6 } }, "joint": "floor" }
+        "floor_dirt": { "mortar": { "matrix": { "body": { "color": [0.03, 0.02, 0.013], "roughness": 0.9 } } }, "joint": "floor" },
+        "cladding_dirt": { "mortar": { "matrix": { "body": { "color": [0.03, 0.02, 0.013], "roughness": 0.9 } } }, "joint": "cladding" },
+        "glue_line": { "mortar": { "matrix": { "body": { "color": [0.12, 0.08, 0.05], "roughness": 0.6 } } }, "joint": "floor" }
     },
     "chains": {
         "oak_plank_floor": {
@@ -876,7 +876,7 @@
                 { "stage": "material_log", "wood": "walnut", "stem": "broadleaf", "grain": "straight", "trees": 12 },
                 { "stage": "material_tooling", "base": "sanded" },
                 { "stage": "material_filling", "base": "dark_putty", "least": 0.0 },
-                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "french_polish" }] }
+                { "stage": "material_paint", "base": "shellac" }
             ]
         }
     }

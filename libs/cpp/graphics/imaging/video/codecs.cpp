@@ -22,6 +22,7 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::buffer;
+using scheduling::every;
 using scheduling::Field_chain;
 using scheduling::Plan;
 using scheduling::plane;
@@ -63,8 +64,7 @@ auto accepted(const imaging_codec& clip, const scheduling_request& request) -> s
     const auto divided = [](const char* control, std::uint32_t side, double most) {
         return within(control, side, cell, most).and_then([&] { return within(control, side, std::bit_floor(side), std::bit_floor(side)); });
     };
-    return within("width", request.width, 1.0, widest)
-        .and_then([&] { return within("height", request.height, 1.0, widest); })
+    return every(within("width", request.width, 1.0, widest), within("height", request.height, 1.0, widest))
         .and_then([&] { return within("fields", Field_chain::of(clip.fields).pictures, 0.0, most_pictures); })
         .and_then([&] { return divided("stream.partition.largest", stream.partition.largest, imaging_codec_limit_block); })
         .and_then([&] { return divided("stream.partition.smallest", stream.partition.smallest, stream.partition.largest); });
@@ -78,7 +78,7 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
     const auto columns = codec_cells(request.width);
     const auto rows = codec_cells(request.height);
     Plan plan{request, imaging_codec_role_shown};
-    const auto picture = plan.required(imaging_codec_role_picture, plane(scheduling_format_any, request.width, request.height));
+    const auto picture = plan.required(imaging_codec_role_picture, plan.picture(scheduling_format_any));
     const auto older = plan.supplied(imaging_codec_role_older, {.kind = scheduling_resource_kind_planes, .extent = {request.width, request.height}});
     const auto moved = [&](imaging_codec_role role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };
     const auto shown = plan.kept(imaging_codec_pair_shown, as_role(imaging_codec_role_shown, image));

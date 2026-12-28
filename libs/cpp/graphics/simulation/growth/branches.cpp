@@ -30,6 +30,10 @@ namespace graphics::simulation {
 namespace {
 
 using data::outcomes::iterate;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
+using scheduling::unlimited;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -300,23 +304,23 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto grown(const simulation_branch_scene& scene) -> std::expected<std::vector<field_branch_station>, scheduling_refusal> {
-    constexpr auto least = double{std::numeric_limits<float>::min()};
-    constexpr auto unbounded = double{std::numeric_limits<float>::max()};
     const auto& asked = scene.parameters;
     const auto& size = scene.ground.domain.size;
-    return within("parameters.step", double{asked.step}, least, unbounded)
+    return within("parameters.step", double{asked.step}, least_normal, greatest_finite)
         .and_then([&] { return bounded(scene.ground, asked.step); })
         .and_then([&] {
             const auto share = double{size.x} * double{size.y} / double{most_places};
-            return within("parameters.spacing", double{asked.spacing}, size.z < asked.step ? std::sqrt(share) : std::cbrt(share * double{size.z}), unbounded);
+            return within("parameters.spacing", double{asked.spacing}, size.z < asked.step ? std::sqrt(share) : std::cbrt(share * double{size.z}), greatest_finite);
         })
-        .and_then([&] { return within("parameters.clearance", double{asked.clearance}, double{asked.step} / 2.0, unbounded); })
-        .and_then([&] { return within("parameters.reach", double{asked.reach}, double{asked.clearance}, unbounded); })
-        .and_then([&] { return within("parameters.speed", double{asked.speed}, least, unbounded); })
-        .and_then([&] { return within("parameters.duration", double{asked.duration}, 0.0, std::numeric_limits<double>::infinity()); })
-        .and_then([&] { return within("parameters.persistence", double{asked.persistence}, 0.0, unbounded); })
-        .and_then([&] { return within("parameters.generations", asked.generations, 1.0, 8.0); })
-        .and_then([&] { return within("parameters.forking", double{asked.forking}, 0.0, 1.0); })
+        .and_then([&] {
+            return every(within("parameters.clearance", double{asked.clearance}, double{asked.step} / 2.0, greatest_finite),
+                within("parameters.reach", double{asked.reach}, double{asked.clearance}, greatest_finite),
+                within("parameters.speed", double{asked.speed}, least_normal, greatest_finite),
+                within("parameters.duration", double{asked.duration}, 0.0, unlimited),
+                within("parameters.persistence", double{asked.persistence}, 0.0, greatest_finite),
+                within("parameters.generations", asked.generations, 1.0, 8.0),
+                within("parameters.forking", double{asked.forking}, 0.0, 1.0));
+        })
         .and_then([&] { return within("parameters.most", asked.most, 1.0, double{1U << 22U}); })
         .and_then([&] { return within("tip_count", static_cast<double>(scene.tip_count), 1.0, double{asked.most}); })
         .and_then([&] { return bounded(asked.girth); })

@@ -28,13 +28,11 @@ struct Slot {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto surfaces(scheduling::Plan& plan, const scheduling_request& request) -> Surfaces {
-    const auto picture = [&](scheduling_format format) { return scheduling::plane(format, request.width, request.height); };
-    const auto depths = plan.supplied(viewport_surface_role_depths, picture(scheduling_format_any));
+    const auto depths = plan.supplied(viewport_surface_role_depths);
     return {
-        .positions = depths == scheduling::Resource::none ? plan.required(viewport_surface_role_positions, picture(scheduling_format_any))
-                                                          : plan.supplied(viewport_surface_role_positions, picture(scheduling_format_any)),
-        .normals = plan.supplied(viewport_surface_role_normals, picture(scheduling_format_any)),
-        .identities = plan.supplied(viewport_surface_role_identities, picture(scheduling_format_rg32_uint)),
+        .positions = depths == scheduling::Resource::none ? plan.required(viewport_surface_role_positions, plan.picture(scheduling_format_any)) : plan.supplied(viewport_surface_role_positions),
+        .normals = plan.supplied(viewport_surface_role_normals),
+        .identities = plan.supplied(viewport_surface_role_identities, plan.picture(scheduling_format_rg32_uint)),
         .depths = depths
     };
 }

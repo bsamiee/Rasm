@@ -416,7 +416,7 @@ inline auto selective_color_from(const float3 color, const Selective_color_param
     const float high = metal::max3(light.r, light.g, light.b);
     const float low = metal::min3(light.r, light.g, light.b);
     const float purity = high > 0.0F ? 1.0F - low / high : 0.0F;
-    const float stops = metal::log2(metal::max(metal::dot(light, float3(parameters.luminance)), FLT_MIN) / parameters.middle) / parameters.reach;
+    const float stops = (light_stops(metal::dot(light, float3(parameters.luminance))) - metal::log2(parameters.middle)) / parameters.reach;
     const auto density = [](const Ink_change change) { return float3(change.ink) + change.black; };
     const float2 ends = metal::smoothstep(0.0F, 1.0F, float2(stops, -stops));
     const float3 neutral = metal::mix(metal::mix(density(parameters.neutrals), density(parameters.whites), ends.x), density(parameters.blacks), ends.y);

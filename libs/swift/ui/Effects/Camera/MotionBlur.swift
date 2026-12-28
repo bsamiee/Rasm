@@ -3,6 +3,7 @@ internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+public import ReconstructionLayout
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
@@ -91,6 +92,44 @@ internal enum CameraFunction: String, EffectFunction {
         try RenderingError.require(motion == nil || textures.picture != nil, .requiredInput)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, motion: motion == nil ? nil : textures.picture, into: output))]
+        }
+    }
+}
+
+@MemberwiseInit(.public) public struct CameraMotionBlur: ComputeEffect {
+    @MemberwiseInit(.public) public struct Moved: Sendable {
+        public var identifiers: any MTLTexture
+        public var objects: [Object_motion]
+    }
+
+    public var depth: any MTLTexture
+    public var camera: Camera
+    public var previous: Camera
+    public var interval: Double = 1 / 24
+    public var shutter: imaging_shutter = .cine
+    public var moved: Moved? = nil
+    public var reach: EffectLength = .share(0.06)
+    public var taps: UInt32 = 24
+    public var discontinuity: Float = 0.01
+    public var behind: (any MTLTexture)? = nil
+    public var draw: UInt32 = 0
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let source = try textures.content()
+        try textures.destination.requireExtent(of: [depth, moved?.identifiers, behind].compactMap(\.self))
+        try RenderingError.require(interval.isFinite && interval > 0, .parameters)
+        let (view, poses) = try Frame_motion(camera, after: previous, covering: source).parted(over: shutter, after: Float(interval))
+        let motion = try graph.effectTexture(like: source, format: .rgba16Float, label: "Camera.Motion")
+        let record = imaging_motion_blur(
+            through: shutter, following: motion_field_displacement(-Float(interval)), depth: view.current.depth, discontinuity: max(discontinuity, .ulpOfOne),
+            reach: Float(frame.points(reach) / (Double(min(source.width, source.height)) * Double(frame.context.pixelLength))), taps: taps,
+            seed: metal_seed_parameters(seed: 0, draw: draw, stream: 0))
+        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+            input, output, _ throws(RenderingError) in
+            [
+                .plan(Frame_history.live.plan(seeing: view, reading: [.depth: depth, .identifiers: moved?.identifiers], moved: moved?.objects ?? [], writing: [.motion: motion])),
+                .plan(record.plan(of: input, turning: poses, reading: [.motion: motion, .depth: depth, .behind: behind], into: output))
+            ]
         }
     }
 }

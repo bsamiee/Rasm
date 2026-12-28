@@ -2,6 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -10,7 +11,6 @@ enum { material_condensation_grades = 10 };
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/coverage.h"
-constexpr constant float wind_waves = 1.0F;
 #endif
 
 typedef enum __attribute__((enum_extensibility(closed))) material_liquid_constituent : uint32_t {
@@ -41,8 +41,7 @@ typedef struct ROLE(wear, 1.0F) material_liquid {
     material_foam foam;
     float level PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Height the liquid stands at over the same zero as the ground, adding to what flowed there");
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Film left on ground above that level") USUAL(0.0F, 0.0002F);
-    float wave PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Height of the waves on it, 0 for a still one");
-    float wavelength PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of the longest wave");
+    material_roughness waves MEANING("Waves on it where it stands deep enough, none for a still one");
     float contact PARAMETER(parameter_unit_radian, 0.0F, 1.57F, "Angle its edge meets the ground at");
     float capillary PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height surface tension lifts its edge over, 0.0027 for water");
     float rise PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Height above the level that pores draw it to") USUAL(0.0F, 0.1F);
@@ -115,12 +114,7 @@ static inline auto submerged(const metal_surface_properties bed, const material_
 inline auto material_foam::operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state {
     constexpr float ripened_area = 2.0F / 3.0F;
     const auto floating = [&] {
-        const auto scattered = [&] {
-            const Wander rafts = wander(wet.site.point, raft, brownian, 1.0F, wet.site.footprint(), branch(seed, 1U));
-            return along(rafts.relief(0), wet.site) * (parting / rafts.deviation) - 0.5F * parting * parting * rafts.seen;
-        };
-        const Dual<2> spread = parting > 0.0F && raft > 0.0F ? scattered() : Dual<2>();
-        const Dual<2> dense = min(max(amount * exp(spread - depth * safe_div(1.0F, reach)), FLT_EPSILON), 1.0F);
+        const Dual<2> dense = min(max(amount * uneven(wet.site, raft, parting, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), FLT_EPSILON), 1.0F);
         const auto torn = [](const Dual<2> wall, const Boolean_element<2> place) { return wall * (1.0F - shape_coverage(length(place.local) - metal::sqrt(1.0F - place.draw.x * place.draw.x))); };
         const auto laced = [&] {
             return boolean_fold<2>(Boolean_model{.share = -metal::log(dense.value) / ripened_area, .size = hole},
@@ -149,6 +143,7 @@ inline auto material_foam::operator()(const Surface_state wet, const Dual<2> dep
 }
 
 inline auto material_liquid::operator()(const Surface_state held) const -> Surface_state {
+    constexpr float shallows = 0.23F;
     const Dual<2> water = held.surroundings.water;
     const Dual<2> above = held.coat - level;
     const Dual<2> ground = select(above, min(above, 0.0F) - water, water.value > 0.0F);
@@ -162,8 +157,8 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     };
     const Dual<2> meniscus = capillary > 0.0F ? wetted_edge() : Dual<2>();
     const Dual<2> standing = meniscus - ground;
-    const Dual<2> waves = swelled(held.site, 0.0F, material_swell{.height = wave, .width = wavelength}, wind_waves, seed) * saturate(standing * safe_div(0.5F, wave));
-    const Dual<2> depth = max(standing + waves, film);
+    const Dual<2> swell = waves(held.site, seed) * saturate(standing * safe_div(shallows, waves.amplitude));
+    const Dual<2> depth = max(standing + swell, film);
     const bool flooded = standing.value > film;
     const Dual<2> damp = flooded || rise <= 0.0F ? Dual<2>(float(flooded)) : 1.0F - smootherstep(saturate(ground / rise));
     const auto imbibed = [&] {
@@ -174,7 +169,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     const auto poured = [&] {
         const auto liquid = submerged(soaked.surface, body, roughness, depth.value);
         const Dual<2> still = water.value > 0.0F ? max(held.coat, level) + water : Dual<2>(level);
-        const Dual<2> top = max(still + meniscus + waves, held.coat + film);
+        const Dual<2> top = max(still + meniscus + swell, held.coat + film);
         const float cover = metal::max(float(film > 0.0F), shape_coverage(-depth).value);
         const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat, &Surface_state::pores>(phase_mixed(soaked.surface, liquid, cover),
             flooded ? uint(material_liquid_constituent_liquid) : held.constituent,
@@ -202,7 +197,6 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     };
 
     const Surface_location at = held.site;
-    const float pixel = at.footprint();
     const float widest = 0.5F * largest;
     const float cap = 1.0F / metal::tan(contact);
     const auto left = [&](const float base) { return metal::saturate(1.0F - dried * (widest / base) * (widest / base)); };
@@ -247,8 +241,9 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
 
     const float margin = 1.15F + farthest_deviation * unevenness;
     const float border = 1.0F - 1.0F / (margin * margin);
-    const Wander outline = wander(at.point, largest, brownian, 1.0F, pixel, branch(seed, 1U));
-    const auto strayed = Dual_vector<2, 2>::made([&](const int lane) { return along(outline.relief(lane), at) * (unevenness / (outline.deviation * margin)); });
+    const auto strayed = Dual_vector<2, 2>::made([&](const int lane) {
+        return unevenness > 0.0F ? rough(at, largest, brownian, branch(branch(seed, 1U), uint(lane))).without_unresolved_variance() * (unevenness / margin) : Dual<2>();
+    });
     const float steepness = -metal::log(metal::cos(contact)) * (1.0F + cap * cap) - 0.5F;
     const float crowd = -metal::log(metal::max(1.0F - coverage, FLT_EPSILON)) * margin * margin * float(grades);
     const auto grown = [&](const Drops over, const Boolean_element<2> place) {

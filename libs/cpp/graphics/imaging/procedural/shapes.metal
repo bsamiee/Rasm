@@ -167,7 +167,7 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
         };
         return seen ? kept() : held;
     };
-    const uint found = scatter_fold(parameters.elements, at, reach, pixel, varied_across(extent), 0U, near);
+    const uint found = scatter_fold(parameters.elements, at, reach, pixel, Scatter_frame::across(extent), 0U, near);
     const uint count = metal::min(found, copies_most);
     const auto place = [&](const uint age) { return (found - 1U - age) % copies_most; };
     const auto facing_of = [&](const uint slot) { return Facing(scatter_attitude(parameters.elements, copies.latest[slot].element, float2(0.0F)), parameters.thinness); };

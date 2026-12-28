@@ -1,35 +1,13 @@
 #pragma once
 
-#include "graphics/shading/camera.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/camera.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#endif
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
-
-typedef struct effect_scene_part {
-    shading_camera_view view MEANING("Camera with y up, in meters. Its lens states the whole picture");
-    packed_float2 corner MEANING("Pixel of the whole picture at the corner of this one");
-    packed_float2 pitch MEANING("Pixels of the whole picture along one of this one");
-    packed_float4 seen MEANING("First pixel and size of the piece of the whole picture whose light and depth a mirror or a drop shows");
-} effect_scene_part;
-
-static_assert(sizeof(effect_scene_part) == 192U && alignof(effect_scene_part) == 4U && __builtin_offsetof(effect_scene_part, corner) == 160U);
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-}
-#endif
-
-#ifdef __METAL_VERSION__
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -38,12 +16,12 @@ constexpr constant metal::sampler scene_light(metal::coord::normalized, metal::a
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Scene_picture {
-    effect_scene_part part;
-    float2 size MEANING("Pixels of this picture");
+    shading_camera_view view MEANING("Camera of this picture, its lens sized to it");
+    shading_camera_view seen MEANING("Camera of the picture whose light and depth a mirror or a drop shows, this one or the whole it is a tile of");
     float level MEANING("Height of the ground where no depth is given");
     metal::texture2d<float, metal::access::read> depth;
-    metal::texture2d<float> light MEANING("Light of the seen piece with its smaller levels");
-    metal::texture2d<float, metal::access::read> beyond MEANING("Depth of the seen piece");
+    metal::texture2d<float> light MEANING("Light of the seen picture with its smaller levels");
+    metal::texture2d<float, metal::access::read> beyond MEANING("Depth of the seen picture");
 
     static auto stored(const metal::texture2d<float, metal::access::read> depths, const float2 at) -> uint2 {
         const uint2 extent = texture_extent(depths);
@@ -52,7 +30,7 @@ struct Scene_picture {
 
     // --- [SURFACES]
 
-    auto ray(const float2 position) const -> Ray { return world_ray(part.view, metal::fma(position, float2(part.pitch), float2(part.corner))); }
+    auto ray(const float2 position) const -> Ray { return world_ray(view, position); }
 
     auto pixel(const float2 position) const -> float {
         const float3 ahead = ray(position).direction;
@@ -62,7 +40,7 @@ struct Scene_picture {
     auto distance(const Ray sight, const float2 position) const -> float {
         const float fallen = level - sight.origin.y;
         const auto leveled = [&] { return fallen * sight.direction.y > 0.0F ? fallen / sight.direction.y : INFINITY; };
-        return metal::is_null_texture(depth) ? leveled() : shading::surface_distance(part.view, sight, depth, stored(depth, position / size));
+        return metal::is_null_texture(depth) ? leveled() : shading::surface_distance(view, sight, depth, stored(depth, position / extent_of(view.camera.lens)));
     }
 
     auto met(const float2 position) const -> float3 {
@@ -84,13 +62,13 @@ struct Scene_picture {
 
     // --- [SEEN_LIGHT]
 
-    auto place(const Projected at) const -> float2 { return (at.point - float4(part.seen).xy) / float4(part.seen).zw; }
+    auto place(const Projected at) const -> float2 { return at.point / extent_of(seen.camera.lens); }
 
     static auto holds(const float2 place) -> bool { return present(place) && metal::all(place > 0.0F && place < 1.0F); }
 
     auto shown(const float2 place, const float angle, const float pixel) const -> float4 {
         const auto blurred = [&] {
-            const float texel = pixel / part.pitch.x * part.seen.z / float(light.get_width());
+            const float texel = pixel * (seen.camera.lens.size.x / float(light.get_width())) / (view.camera.lens.size.x / float(view.camera.lens.width));
             return light.sample(scene_light, place, metal::level(metal::log2(metal::max(angle / metal::max(texel, FLT_MIN), 1.0F))));
         };
         return metal::is_null_texture(light) ? float4(0.0F) : blurred();
@@ -118,17 +96,17 @@ static inline auto reflected(const thread Scene_picture& picture,
         bool left;
     };
 
-    const shading_camera_depth coding = picture.part.view.depth;
-    const auto placed = [&](const float travelled) { return camera_pixel(picture.part.view, float4(point + heading * travelled, 1.0F)); };
+    const shading_camera_depth coding = picture.seen.depth;
+    const auto placed = [&](const float travelled) { return camera_pixel(picture.seen, float4(point + heading * travelled, 1.0F)); };
     const auto surface = [&](const float2 place) { return coding(picture.beyond.read(Scene_picture::stored(picture.beyond, place)).x); };
     const float first = metal::max(2.0F * footprint, 0.01F);
     const float growth = metal::powr(reach / first, 1.0F / float(steps));
     const auto step = [&](const uint index, const Walk held) {
         const float travelled = first * metal::powr(growth, float(index));
-        const Projected seen = placed(travelled);
-        const float2 place = picture.place(seen);
+        const Projected reached = placed(travelled);
+        const float2 place = picture.place(reached);
         const bool visible = Scene_picture::holds(place);
-        const float gap = visible ? seen.depth - surface(place) : -INFINITY;
+        const float gap = visible ? reached.depth - surface(place) : -INFINITY;
         const bool met = gap > 0.0F && gap < metal::max(1.5F * (travelled - held.at), 0.05F);
         return Walk{met ? held.at : travelled, travelled, met, !visible};
     };
@@ -137,14 +115,14 @@ static inline auto reflected(const thread Scene_picture& picture,
     const auto struck = [&] {
         const float2 span = fold(Steps<halvings>(), float2(walk.before, walk.at), [&](const uint, const float2 held) {
             const float middle = 0.5F * (held.x + held.y);
-            const Projected seen = placed(middle);
-            return seen.depth > surface(picture.place(seen)) ? float2(held.x, middle) : float2(middle, held.y);
+            const Projected reached = placed(middle);
+            return reached.depth > surface(picture.place(reached)) ? float2(held.x, middle) : float2(middle, held.y);
         });
-        const Projected seen = placed(span.y);
-        return picture.shown(picture.place(seen), cone * span.y / seen.depth, pixel).rgb;
+        const Projected reached = placed(span.y);
+        return picture.shown(picture.place(reached), cone * span.y / reached.depth, pixel).rgb;
     };
     const auto missed = [&] {
-        const float2 place = picture.place(camera_pixel(picture.part.view, float4(heading, 0.0F)));
+        const float2 place = picture.place(camera_pixel(picture.seen, float4(heading, 0.0F)));
         const bool open = Scene_picture::holds(place) && (metal::is_null_texture(picture.beyond) || !metal::isfinite(surface(place)));
         const auto past = [&] {
             constexpr float unknown = 32.0F;

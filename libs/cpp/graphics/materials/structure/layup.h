@@ -237,7 +237,8 @@ template <typename Form>
         const uint line = metal::min(own.index, beside);
         return covered(section, unfilled(line, missed(at, held.element, line, parting)), glued);
     };
-    return (glued.value > 0.0F ? bonded() : section).with<&Surface_state::unit>(held.unit);
+    const Surface_state cured = glued.value > 0.0F ? bonded() : section;
+    return cured.with<&Surface_state::unit>(held.unit);
 }
 
 #endif

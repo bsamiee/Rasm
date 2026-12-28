@@ -100,17 +100,17 @@ struct Tow_section {
 
 // --- [WETTING]
 
-static inline auto wetted_fibers(const float3 dry, const material_fiber fiber, const float index, const float load, const float3 ground) -> float3 {
+static inline auto wetted_fibers(const Band_spectrum dry, const material_fiber fiber, const float index, const float load, const Band_spectrum ground) -> Band_spectrum {
     const auto turned = [&](const float outside) {
         const float ratio = fiber.ior / outside;
         return 8.0F * M_1_PI_F * load / fiber.diameter * mean_dielectric_fresnel(metal::max(ratio, 1.0F / ratio));
     };
-    return kubelka_munk_reflectance(turned(1.0F) * kubelka_munk_ratio(dry), float3(turned(index)), ground);
+    return Pigment{Pigment::from(dry).absorption * turned(1.0F), turned(index)}.over(ground);
 }
 
-static inline auto cut_fibers(const material_fiber fiber, const float3 color, const Surface_location at, const float3 axis, const float roughness) -> metal_surface_properties {
+static inline auto cut_fibers(const material_fiber fiber, const Band_spectrum color, const Surface_location at, const float3 axis, const float roughness) -> metal_surface_properties {
     const float packing = 0.5F * fiber.roundness * fiber.roundness;
-    const auto exposed = Cloth_sample::lying(fiber, color, axis * surface_axes(at), float3(0.0F, 0.0F, 1.0F), 0.0F, packing, 0U).lit(dielectric_surface());
+    const auto exposed = Cloth_sample::lying(fiber, color.color(), axis * surface_axes(at), float3(0.0F, 0.0F, 1.0F), 0.0F, packing, 0U).lit(dielectric_surface());
     return with<&metal_surface_properties::roughness, &metal_surface_properties::thin_wall>(beneath(exposed, color), metal::max(exposed.roughness, roughness), 0.0F);
 }
 
@@ -291,7 +291,9 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
     const bool bundled = first.ply.body == material_ply_body_mat && chopped.chips.active();
     const bool aired = air.volume * air.grading.coarsest() > 0.0F;
     const auto matrix = layup.adhesive.surface();
-    const auto wet = [&](const float3 dry, const material_fiber fiber, const float load) { return wetted_fibers(dry, fiber, resin.index(), load, float3(layup.adhesive.color)); };
+    const auto wet = [&](const Band_spectrum dry, const material_fiber fiber, const float load) {
+        return wetted_fibers(dry, fiber, resin.index(), load, Band_spectrum::reflecting(float3(layup.adhesive.color)));
+    };
     const auto scattered = [&](const float coarsening, const float density, const uint seed) {
         const float scale = metal::exp2(coarsening);
         return with<&material_chips::chips>(chopped,
@@ -346,7 +348,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
 
         const material_fiber fiber = !woven ? chopped.fiber : weft_shows(cloth, site.point.xy) ? cloth.weft.yarn.fiber : cloth.warp.yarn.fiber;
         const auto exposed = with<&metal_surface_properties::opacity, &metal_surface_properties::thin_wall>(fibers.state.surface, 1.0F, 0.0F);
-        const auto soaked = beneath(exposed, wet(exposed.base.rgb, fiber, fiber_volume * first.ply.depth()));
+        const auto soaked = beneath(exposed, wet(Band_spectrum::reflecting(exposed.base.rgb, exposed.metamerism), fiber, fiber_volume * first.ply.depth()));
         const auto embedded = phase_mixed(bed.surface, soaked, share);
         const auto seen = trapped > 0.0F ? phase_mixed(embedded, metallic_beneath(embedded, float3(1.0F), silvered, 0.0F), trapped) : embedded;
         const float polish = sanded > 0.0F ? layup.adhesive.roughness : roughness;
@@ -387,7 +389,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
                 return fold(Steps<2U>(), body, [&](const uint side, const Surface_state crossed) {
                     const material_yarn yarn = side == 0U ? cloth.warp.yarn : cloth.weft.yarn;
                     const Tow_section found = tow_section(cloth, seat, rise, ply.ply.thickness, int(side));
-                    const auto face = cut_fibers(yarn.fiber, wet(float3(yarn.color), yarn.fiber, load), seat, found.axis, layup.adhesive.roughness);
+                    const auto face = cut_fibers(yarn.fiber, wet(Band_spectrum::reflecting(float3(yarn.color)), yarn.fiber, load), seat, found.axis, layup.adhesive.roughness);
                     return crossed.replaced(face, found.area, 1U).with<&Surface_state::element>(found.area.value > 0.5F ? branch(body.element, found.number) : crossed.element);
                 });
             };
@@ -396,7 +398,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
                 reinforce(layer, false, ply.ply.coarsening, -metal::log(1.0F - metal::min(fiber_volume / packing, fullest)), body.element);
                 const auto bare = layer.state.surface;
                 const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::thin_wall>(
-                    beneath(bare, wet(bare.base.rgb, chopped.fiber, load)), metal::max(bare.roughness, layup.adhesive.roughness), 0.0F);
+                    beneath(bare, wet(Band_spectrum::reflecting(bare.base.rgb, bare.metamerism), chopped.fiber, load)), metal::max(bare.roughness, layup.adhesive.roughness), 0.0F);
                 const Dual<2> taken = layer.opacity * shape_coverage(above);
                 return body.replaced(face, taken, 1U).with<&Surface_state::element>(taken.value > 0.5F ? layer.state.element : body.element);
             };

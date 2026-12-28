@@ -311,7 +311,7 @@
             "synonyms": ["ground concrete", "burnished concrete floor"],
             "stages": [
                 { "stage": "material_concrete", "base": "trowelled" },
-                { "stage": "material_abrasion", "passes": [{ "base": "first_grind", "removal": 0.0016 }, "second_grind", "honed", "fine_honed", "polished"], "load": 1.0 }
+                { "stage": "material_abrasion", "passes": [{ "base": "first_grind", "tool": { "removal": 0.0016 } }, "second_grind", "honed", "fine_honed", "polished"], "load": 1.0 }
             ]
         },
         "trowelled_concrete_floor": {

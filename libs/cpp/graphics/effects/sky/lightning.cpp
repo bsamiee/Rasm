@@ -26,14 +26,15 @@ namespace graphics::effects {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
+using scheduling::unlimited;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto unbounded = std::numeric_limits<double>::max();
 constexpr auto channel_forks = 7U;
 constexpr auto faintest = 0x1p-10;
 
@@ -298,21 +299,21 @@ auto lamps_of(const effect_lightning& lightning, std::size_t capacity) -> std::v
 auto drawable(const effect_lightning& lightning) -> std::expected<void, scheduling_refusal> {
     const auto count = scheduling::listed(lightning.way, lightning.way_count).size();
     const auto pieces = std::bit_width(std::size_t{field_tree_leaf_limit} / (4U * std::max(count, 1UZ)));
-    return within("way_count", static_cast<double>(count), 2.0, static_cast<double>(field_tree_leaf_limit) / 4.0)
-        .and_then([&] { return within("channel.width", double{lightning.channel.width}, 0.0, unbounded); })
-        .and_then([&] { return within("channel.forks", lightning.channel.forks, 0.0, effect_lightning_fork_limit); })
-        .and_then([&] { return within("channel.bends.depth", lightning.channel.bends.depth, 0.0, std::min(static_cast<double>(pieces - 1), 12.0)); })
-        .and_then([&] { return within("flash.strokes", lightning.flash.strokes, 1.0, effect_lightning_stroke_limit); })
-        .and_then([&] { return within("light", double{lightning.light}, 0.0, unbounded); })
-        .and_then([&] { return within("glow", double{lightning.glow}, 0.0, unbounded); })
-        .and_then([&] { return within("air", double{lightning.air}, 0.0, std::numeric_limits<double>::infinity()); })
-        .and_then([&] { return within("shutter", double{lightning.shutter}, 0.0, unbounded); });
+    return every(within("way_count", static_cast<double>(count), 2.0, static_cast<double>(field_tree_leaf_limit) / 4.0),
+        within("channel.width", double{lightning.channel.width}, 0.0, greatest_finite),
+        within("channel.forks", lightning.channel.forks, 0.0, effect_lightning_fork_limit),
+        within("channel.bends.depth", lightning.channel.bends.depth, 0.0, std::min(static_cast<double>(pieces - 1), 12.0)),
+        within("flash.strokes", lightning.flash.strokes, 1.0, effect_lightning_stroke_limit),
+        within("light", double{lightning.light}, 0.0, greatest_finite),
+        within("glow", double{lightning.glow}, 0.0, greatest_finite),
+        within("air", double{lightning.air}, 0.0, unlimited),
+        within("shutter", double{lightning.shutter}, 0.0, greatest_finite));
 }
 
 auto planned(const effect_lightning& lightning, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return drawable(lightning).transform([&] {
         Plan plan{request, effect_lightning_role_picture};
-        const auto content = plane(scheduling_format_any, request.width, request.height);
+        const auto content = plan.picture(scheduling_format_any);
         const auto scene = plan.supplied(effect_lightning_role_scene, content);
         const auto depth = plan.supplied(effect_lightning_role_depth, content);
         plan.output({.function = "effect_lightning", .weight = 4.0F}, as_role(effect_lightning_role_picture, content), {.resources = {scene, depth}, .records = {block_of(lightning)}});

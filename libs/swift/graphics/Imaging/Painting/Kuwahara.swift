@@ -40,7 +40,7 @@ internal import ShadingLayout
         let ratio = Float(min(picture.width, picture.height)) / Float(min(source.width, source.height))
         let isDirect = halvings == 0 && impasto == 0
         let tensor = try ImageGPU.surface(picture)
-        let structure = try [ImageGPU.kernel("imaging_structure_tensor", into: tensor, reading: [picture])] + ImageConvolution.smooth(Double(uniformity * ratio), in: tensor)
+        let structure = imaging_structure(deviation: uniformity * ratio).plan(of: [.picture: picture], into: tensor)
         let settings = Pass.attach(
             Kuwahara_sectors_parameters(radius: .init(coverage: .init(), value: radius * ratio, least: least), sharpness: sharpness, eccentricity: eccentricity, finish: isDirect ? finish : .init()),
             [(\.radius.coverage, coverage)])
@@ -53,7 +53,7 @@ internal import ShadingLayout
             library: .imaging, constants: [Int(region_constant_numbers): .uint32(regions == nil || isLabeled ? 0 : 1), Int(region_constant_labels): .uint32(isLabeled ? 1 : 0)])
         let strokes = Brush_resolve_parameters(finish: finish, impasto: impasto, length: 2 * peak, bristle: max(1, peak / 4))
         let resolved = isDirect ? [] : [ImageGPU.kernel("brush_resolve", into: target, reading: [source, paint, tensor], buffers: [.value(strokes)])]
-        return reduced.passes + structure + [painted] + resolved
+        return reduced.passes + [.plan(structure), painted] + resolved
     }
 }
 

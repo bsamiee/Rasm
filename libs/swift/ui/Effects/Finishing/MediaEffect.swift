@@ -235,12 +235,12 @@ public enum MediaEffect: Sendable {
     }
 
     @MemberwiseInit(.public) public struct Halftone: ComputeEffect {
-        public var print: ImagePrint
+        public var screens: ImagePrint.Screens
         public var corner: SIMD2<Float>? = nil
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            let step = ColorDrawing.Step(UInt32.zero) { _ in .halftone(print, corner: corner) }
+            let step = ColorDrawing.Step(UInt32.zero) { _ in .halftone(screens, corner: corner) }
             try ColorDrawing("halftone", in: .linear, steps: [step]).encode(source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
         }
     }

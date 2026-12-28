@@ -24,8 +24,6 @@
 #include "measurement.hpp"
 #include "pyramids.h"
 #include "pyramids.hpp"
-#include "ranks.h"
-#include "ranks.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -34,6 +32,7 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -442,12 +441,10 @@ auto accepted(const imaging_lighting& lighting, const scheduling_request& reques
     constexpr auto widest = 16384.0;
     const auto asks = [](std::uint64_t among, imaging_light_role role) static { return static_cast<double>(among >> std::uint32_t{role} & 1U); };
     const auto shapes = asks(request.held, imaging_light_role_subject) + asks(request.held, imaging_light_role_normals) + asks(request.held, imaging_light_role_depth);
-    return within("width", request.width, 1.0, widest)
-        .and_then([&] { return within("height", request.height, 1.0, widest); })
+    return every(within("width", request.width, 1.0, widest), within("height", request.height, 1.0, widest))
         .and_then([&] { return within("scene", asks(request.held, imaging_light_role_scene), 1.0, 1.0); })
         .and_then([&] { return within("facings", shapes, asks(request.wanted, imaging_light_role_facings), 3.0); })
-        .and_then([&] { return within("likeness", lighting.likeness, 0.001F, 1.0F); })
-        .and_then([&] { return within("settling", lighting.settling, 0.0F, 60.0F); });
+        .and_then([&] { return every(within("likeness", lighting.likeness, 0.001F, 1.0F), within("settling", lighting.settling, 0.0F, 60.0F)); });
 }
 
 auto scene_rows(const Light_weights& light, std::uint32_t width, std::uint32_t height) -> std::array<Imaging_measured, imaging_light_row_count> {
@@ -511,8 +508,8 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
     const auto height = pyramid_level_side(request.height, halvings);
     const Record record{lighting};
     const auto small = [&](imaging_light_role role, scheduling_format format) {
-        const auto held = plan.supplied(role, plane(scheduling_format_any, request.width, request.height));
-        return held == Resource::none ? held : reduced(plan, held, plane(format, request.width, request.height), halvings, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture});
+        const auto held = plan.supplied(role);
+        return held == Resource::none ? held : reduced(plan, held, plan.picture(format), halvings, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture});
     };
     const auto steadied = [&](imaging_light_role role, std::uint32_t pair, const scheduling_resource& content, std::invocable<const scheduling_resource&> auto made) {
         const auto finished = as_role(role, content);
@@ -533,7 +530,8 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
     const auto readings = [&](const scheduling_resource& content) {
         const auto pixels = plane(scheduling_format_rgba32_float, width, height);
         const auto levels = plan.run({.function = "imaging_quantities"}, pixels, {.resources = {scene, Resource::none, subject}, .records = {Record{light_alone(rows.front())}}});
-        const auto ranks = ranked(plan, levels, pixels, {.shares = shares.data(), .count = shares.size(), .order = imaging_ranks_order_red, .colors = 0U});
+        const imaging_ranks wanted{.shares = shares.data(), .count = shares.size(), .order = imaging_ranks_order_first, .lanes = 0U};
+        const auto ranks = ranked(plan, levels, pixels, wanted, rank_table(wanted));
         const auto slopes = plan.run({.function = "imaging_light_slopes"}, plane(scheduling_format_rgba16_float, width, height), {.resources = {present}, .records = {record}});
         const std::span all{rows};
         const auto table = measured_rows(plan, {.picture = scene, .selection = subject, .ranks = ranks}, all.first(imaging_light_row_present), content);

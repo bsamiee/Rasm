@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <numbers>
 #include <ranges>
 #include <utility>
@@ -22,8 +21,10 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
@@ -31,7 +32,6 @@ using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto unbounded = std::numeric_limits<double>::max();
 constexpr auto widest_tents = 8.0;
 constexpr auto widened_texels = 0.7;
 constexpr auto normal_reach = 3.0;
@@ -75,8 +75,8 @@ struct Ending {
 auto repeats(imaging_blur_edge edge) -> bool { return edge == imaging_blur_edge_periodic || edge == imaging_blur_edge_mirror; }
 
 auto pictures(Plan& plan, const scheduling_request& request, const imaging_blur_frame& frame, imaging_blur_edge edge, Weighing weighing) -> Pictures {
-    const auto any = plane(scheduling_format_any, request.width, request.height);
-    const auto between = plane(frame.exact != 0U ? scheduling_format_rgba32_float : scheduling_format_rgba16_float, request.width, request.height);
+    const auto any = plan.picture(scheduling_format_any);
+    const auto between = plan.picture(frame.exact != 0U ? scheduling_format_rgba32_float : scheduling_format_rgba16_float);
     const auto scene = plan.supplied(imaging_blur_role_scene, any);
     const imaging_blur_pass pass{
         .extent = {frame.pixel * static_cast<float>(request.width), frame.pixel * static_cast<float>(request.height)},
@@ -112,9 +112,8 @@ auto last(const Pictures& held) -> Ending {
 }
 
 auto carried(const imaging_blur_frame& frame, float softness, const char* control, double reach) -> std::expected<void, scheduling_refusal> {
-    constexpr auto least = double{std::numeric_limits<float>::min()};
-    return within("frame.pixel", frame.pixel, least, unbounded).and_then([&] { return within("blur.softness", softness, least, unbounded); }).and_then([&] {
-        return within(control, reach, 0.0, unbounded);
+    return every(within("frame.pixel", frame.pixel, least_normal, greatest_finite), within("blur.softness", softness, least_normal, greatest_finite)).and_then([&] {
+        return within(control, reach, 0.0, greatest_finite);
     });
 }
 

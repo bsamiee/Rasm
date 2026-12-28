@@ -356,10 +356,25 @@ struct Scatter_even {
     auto share(const float2) const -> float { return 1.0F; }
 };
 
+struct Scatter_numbers {
+    float density;
+    float size;
+    float gain;
+    float attractor;
+};
+
 struct Scatter_frame {
     metal::float3x2 within;
 
-    auto operator()(const metal_varying_parameters number, const float2 site) const -> float { return varied(number, within * float3(site, 1.0F)); }
+    static auto across(const float2 extent) -> Scatter_frame {
+        const float2 share = metal::max(metal::min(extent.x, extent.y), 0.0F) / metal::max(extent, FLT_MIN);
+        return {metal::float3x2(float2(share.x, 0.0F), float2(0.0F, share.y), float2(0.5F))};
+    }
+
+    [[gnu::always_inline]] auto operator()(const thread metal_scatter_parameters& scatter, const float2 site) const -> Scatter_numbers {
+        const float2 uv = within * float3(site, 1.0F);
+        return {varied(scatter.density, uv), varied(scatter.size, uv), varied(scatter.gain, uv), varied(scatter.attractor, uv)};
+    }
 
     auto operator()(const metal_table_texture stream, const float2 site) const -> float2 {
         const float2 uv = metal::saturate(within * float3(site, 1.0F));
@@ -367,29 +382,12 @@ struct Scatter_frame {
     }
 };
 
-struct Scatter_numbers {
-    float held;
-    float2 drawn;
-    float attractor;
-
-    auto density() const -> float { return held; }
-
-    auto values() const -> float2 { return drawn; }
-};
-
 struct Scatter_plain {
-    auto operator()(const metal_varying_parameters number, const float2) const -> float { return number.value; }
-};
+    auto operator()(const thread metal_scatter_parameters& scatter, const float2) const -> Scatter_numbers {
+        return {scatter.density.value, scatter.size.value, scatter.gain.value, scatter.attractor.value};
+    }
 
-template <typename Read>
-struct Scatter_there {
-    const thread metal_scatter_parameters& scatter;
-    const thread Read& read;
-    float2 site;
-
-    [[gnu::always_inline]] auto density() const -> float { return scatter_density(scatter, read, site); }
-
-    [[gnu::always_inline]] auto values() const -> float2 { return scatter_values(scatter, read, site); }
+    auto operator()(const metal_table_texture, const float2) const -> float2 { return float2(0.0F); }
 };
 
 struct Scatter_everywhere {
@@ -474,13 +472,8 @@ static inline auto scatter_heading(const metal_scatter_parameters scatter, const
 }
 
 template <typename Read>
-static inline auto scatter_stream(const metal_scatter_parameters scatter, const Read read, const float2 site) -> decltype(read(scatter.stream, site)) {
+static inline auto scatter_stream(const metal_scatter_parameters scatter, const Read read, const float2 site) -> float2 {
     return scatter.alignment > 0.0F && !metal::is_null_texture(scatter.stream) ? read(scatter.stream, site) : float2(0.0F);
-}
-
-template <typename Read, typename... Site>
-static inline auto scatter_stream(const metal_scatter_parameters, const Read, const Site...) -> float2 {
-    return float2(0.0F);
 }
 
 [[gnu::always_inline]] static inline auto scatter_attitude(const metal_scatter_parameters scatter, const Scattered element, const float2 stream) -> float4 {
@@ -519,36 +512,16 @@ struct Facing {
 template <typename Read>
 [[gnu::always_inline]] static inline auto scatter_pull(const metal_scatter_parameters scatter, const Read read, const float2 site) -> float2 {
     const auto drawn = [&] {
-        const float2 slope = central_difference([&](const float2 at) { return read(scatter.attractor, at); }, site, scatter.spacing) / (2.0F * scatter.spacing);
+        const float2 slope = central_difference([&](const float2 at) { return read(scatter, at).attractor; }, site, scatter.spacing) / (2.0F * scatter.spacing);
         const float steep = metal::length(slope);
         const auto pulled = [&] {
-            const float level = read(scatter.attractor, site);
+            const float level = read(scatter, site).attractor;
             const float remaining = scatter.attraction > 0.0F ? 1.0F - level : level;
             return slope * (metal::copysign(metal::min(metal::abs(scatter.attraction), remaining / steep), scatter.attraction) / steep);
         };
         return steep > 0.0F ? pulled() : float2(0.0F);
     };
     return scatter.attraction != 0.0F && scatter.attractor.least != 1.0F && scatter.attractor.value != 0.0F ? drawn() : float2(0.0F);
-}
-
-template <typename Read>
-[[gnu::always_inline]] static inline auto scatter_density(const metal_scatter_parameters scatter, const Read read, const float2 site) -> float {
-    return read(scatter.density, site);
-}
-
-template <typename Read>
-[[gnu::always_inline]] static inline auto scatter_values(const metal_scatter_parameters scatter, const Read read, const float2 site) -> float2 {
-    return float2(read(scatter.size, site), read(scatter.gain, site));
-}
-
-template <typename Read>
-[[gnu::always_inline]] static inline auto scatter_there(const thread metal_scatter_parameters& scatter, const thread Read& read, const float2 site) -> Scatter_there<Read> {
-    return {scatter, read, site};
-}
-
-template <typename Read>
-[[gnu::always_inline]] static inline auto scatter_drive(const metal_scatter_parameters scatter, const Read read, const float2 site) -> metal::float2x2 {
-    return metal::float2x2(scatter_pull(scatter, read, site), scatter_stream(scatter, read, site));
 }
 
 [[gnu::noinline]] static inline auto wander_offset(const float time, const float rate, const uint key) -> float2 {
@@ -574,21 +547,22 @@ template <typename Read, typename Keep = Scatter_everywhere, typename Place = Sc
     const float2 raw = metal::fma(float2(lattice.cell), float2(cell) + 0.5F + offset.xy, lattice.origin);
     const auto moved = [&] {
         const float2 placed = place(raw);
-        const metal::float2x2 driven = scatter_drive(scatter, read, placed);
-        const auto flown = [&] { return (scatter.launch * age) * bearing(scatter_heading(scatter, driven[1], unit_draws(words.x, 0U, 1U).x)) + age * age * float2(scatter.fall); };
+        const auto flown = [&] {
+            return (scatter.launch * age) * bearing(scatter_heading(scatter, scatter_stream(scatter, read, placed), unit_draws(words.x, 0U, 1U).x)) + age * age * float2(scatter.fall);
+        };
         const float2 wandered = scatter.wander > 0.0F ? scatter.wander * wander_offset(scatter.time, scatter.wander_rate, words.x) : float2(0.0F);
-        return placed + driven[0] + lattice.scale * ((living ? flown() : float2(0.0F)) + wandered);
+        return placed + scatter_pull(scatter, read, placed) + lattice.scale * ((living ? flown() : float2(0.0F)) + wandered);
     };
     const float open = offset.z < drawn.density ? place.share(raw) : 0.0F;
     const float2 site = open <= 0.0F ? raw : lattice.margin == 0.0F ? place(raw) : moved();
-    const auto standing = [&](const float excess, const auto there) __attribute__((always_inline)) -> Scattered {
+    const auto standing = [&](const float excess, const Scatter_numbers there) __attribute__((always_inline)) -> Scattered {
         const float2 tails = scatter_tails(scatter, lattice.depth);
         const float tail = metal::mix(tails.x, tails.y, draws.w);
         const uint4 second = pcg(words);
         const float4 draw = unit_draws(second);
         const float4 ranks(scatter.ranks);
         const float4 own = metal::any(metal::abs(ranks.xy) < 1.0F) || metal::any(float2(scatter.variation) != 0.0F) ? unit_draws(pcg(second)) : float4(0.5F);
-        const float2 values = metal::max(there.values(), 0.0F) * metal::fast::exp2((2.0F * own.zw - 1.0F) * float2(scatter.variation));
+        const float2 values = metal::max(float2(there.size, there.gain), 0.0F) * metal::fast::exp2((2.0F * own.zw - 1.0F) * float2(scatter.variation));
         const float4 places = correlated(tail, float4(own.xy, 1.0F - draw.xy), ranks);
         const float2 scaled = values * float2(scatter_drawn(drawn.size, places.x) * lattice.scale, scatter_drawn(drawn.gain, places.y));
         const float size = metal::max(scaled.x, finest);
@@ -599,8 +573,8 @@ template <typename Read, typename Keep = Scatter_everywhere, typename Place = Sc
         return Scattered{float4(1.0F - places.zw, draw.zw), site, size, scaled.y * kept * kept, -0.5F * metal::log2(tail), held * envelope * lattice.share, age, words.x};
     };
     const auto entered = [&]() __attribute__((always_inline)) {
-        const auto there = scatter_there(scatter, read, site);
-        const float excess = there.density() * open - offset.z;
+        const Scatter_numbers there = read(scatter, site);
+        const float excess = there.density * open - offset.z;
         return excess > 0.0F ? standing(excess, there) : Scattered{};
     };
     return open > 0.0F && keep(site) ? entered() : Scattered{};
@@ -869,7 +843,7 @@ template <uint Most = metal_population_budget,
     const uint strata = scatter_strata(field.scatter);
     const uint knots = Steps<metal_cluster_knots>(shape.knots > 0.0F ? shape.knot_count : 0U).count;
     const float rim = knots > 0U ? 1.0F + shape.knot_radius : 1.0F;
-    const float dense = scatter_presence(field.scatter, scatter_density(field.scatter, read, view.at));
+    const float dense = scatter_presence(field.scatter, read(field.scatter, view.at).density);
     const uint groups = strata > 0U ? scatter_strata(centers.scatter) : 0U;
     const float phase = scatter_phase(field.scatter);
     const uint flying = uint(phase > 0.0F);

@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <expected>
 #include <iterator>
-#include <limits>
 #include <numeric>
 #include <ranges>
 #include <span>
@@ -25,6 +24,9 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
@@ -48,8 +50,6 @@ auto carried(const imaging_match& match, const scheduling_request& request) -> s
     constexpr double most_rounds = 256.0;
     constexpr double longest_table = 128.0;
     constexpr double most_smoothing = 64.0;
-    constexpr auto smallest = double{std::numeric_limits<float>::min()};
-    constexpr auto greatest = double{std::numeric_limits<float>::max()};
     const auto& fit = match.fit;
     const auto regions = listed(match.regions, match.region_count);
     const auto holds = [&](std::uint32_t role) { return (request.held >> role & 1U) != 0U; };
@@ -61,18 +61,19 @@ auto carried(const imaging_match& match, const scheduling_request& request) -> s
             });
         });
     };
-    return within("width", request.width, 1.0, longest_side)
-        .and_then([&] { return within("height", request.height, 1.0, longest_side); })
+    return every(within("width", request.width, 1.0, longest_side), within("height", request.height, 1.0, longest_side))
         .and_then([&] { return within("scene", holds(imaging_match_role_scene) ? 1.0 : 0.0, 1.0, 1.0); })
         .and_then([&] { return within("region_count", regions.size(), 1.0, imaging_match_regions); })
         .and_then(referred)
         .and_then([&] { return within("regions.references", firsts(regions, &imaging_match_region::references).back(), 0.0, imaging_match_references); })
-        .and_then([&] { return within("anchor_count", listed(match.anchors, match.anchor_count).size(), firsts(regions, &imaging_match_region::anchors).back(), greatest); })
-        .and_then([&] { return within("fit.rounds", fit.rounds, 1.0, most_rounds); })
-        .and_then([&] { return within("fit.side", fit.side, 2.0, longest_table); })
-        .and_then([&] { return within("fit.smoothing", fit.smoothing, 0.0, most_smoothing); })
-        .and_then([&] { return within("fit.span", fit.span, smallest, greatest); })
-        .and_then([&] { return within("fit.peak", fit.peak, smallest, greatest); });
+        .and_then([&] { return within("anchor_count", listed(match.anchors, match.anchor_count).size(), firsts(regions, &imaging_match_region::anchors).back(), greatest_finite); })
+        .and_then([&] {
+            return every(within("fit.rounds", fit.rounds, 1.0, most_rounds),
+                within("fit.side", fit.side, 2.0, longest_table),
+                within("fit.smoothing", fit.smoothing, 0.0, most_smoothing),
+                within("fit.span", fit.span, least_normal, greatest_finite),
+                within("fit.peak", fit.peak, least_normal, greatest_finite));
+        });
 }
 
 // --- [TABLES]
@@ -134,13 +135,13 @@ auto planned(const imaging_match& match, const scheduling_request& request) -> s
 
         // --- [REGIONS]
 
-        std::vector reads{plan.supplied(imaging_match_role_scene, plane(scheduling_format_any, request.width, request.height)), part(imaging_match_role_kept)};
+        std::vector reads{plan.supplied(imaging_match_role_scene), part(imaging_match_role_kept)};
         reads.append_range(std::views::indices(std::uint32_t{imaging_match_regions})
                            | std::views::transform([&](std::uint32_t region) { return region < count ? part(imaging_match_role_mattes + region) : Resource::none; }));
         reads.append_range(changes);
         reads.push_back(moves);
         plan.output({.function = "imaging_match_applied", .weight = static_cast<float>(count)},
-            as_role(imaging_match_role_picture, plane(scheduling_format_any, request.width, request.height)),
+            as_role(imaging_match_role_picture, plan.picture(scheduling_format_any)),
             {.resources = std::move(reads), .records = {record}});
         return plan;
     });

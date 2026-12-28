@@ -8,7 +8,7 @@
         "sanded": {
             "tools": [
                 {
-                    "grit": { "grooves": { "length": 0.012, "length_spread": 1.0, "width": 6e-5, "width_spread": 0.8, "depth": -2.5e-6, "depth_spread": 0.8, "orientation_spread": 0.06, "density": 0.5, "taper": 0.8, "displaced": 0.3, "seed": 21 }, "mesh": 180.0, "abundance": 1.0, "grades": 2 },
+                    "grit": { "grooves": { "length": 0.012, "length_spread": 1.0, "width": 6e-5, "width_spread": 0.8, "depth": -2.5e-6, "depth_spread": 0.8, "orientation_spread": 0.06, "density": 0.5, "taper": 0.8, "displaced": 0.3, "seed": 21 }, "mesh": 180.0, "abundance": 1.0, "grades": 2, "bite": [0.8, 0.034] },
                     "share": 1.0,
                     "removal": 2e-5
                 }
@@ -22,7 +22,8 @@
                         "grooves": { "length": 0.006, "length_spread": 1.0, "width": 6e-5, "width_spread": 0.8, "depth": -2.5e-6, "depth_spread": 0.8, "orientation_spread": 3.1416, "density": 0.35, "taper": 0.8, "displaced": 0.3, "seed": 23, "curvature": 400.0, "curvature_spread": 100.0 },
                         "mesh": 180.0,
                         "abundance": 1.0,
-                        "grades": 2
+                        "grades": 2,
+                        "bite": [0.8, 0.034]
                     },
                     "share": 1.0,
                     "removal": 2e-5
@@ -108,11 +109,29 @@
         "seasoned": { "source": "Fresh color, split along the rays by drying", "checks": { "pitch": 0.045, "height": 0.16, "width": 0.0011, "spread": 1.4 }, "mildew": [0.05, 0.035, 0.025], "opening": 6.0 }
     },
     "material_abrasive": {
-        "wire_on_wood": { "removal": 0.0006, "reference": 0.16, "selectivity": 2.0, "pad": 0.02, "unevenness": 0.25, "hardness": 0.55, "roughness": 0.75, "seed": 51 },
-        "sanding_block": { "removal": 8e-5, "reference": 0.16, "selectivity": 1.7, "bridging": 0.03, "pad": 0.07, "unevenness": 0.15, "grit": 150.0, "hardness": 0.95, "bite": 0.05, "roughness": 0.55, "scratches": 0.6, "stroke": 0.05, "fan": 0.1, "seed": 52 },
-        "orbital_sander": { "base": "sanding_block", "bridging": 0.02, "pad": 0.125, "stroke": 0.006, "swirl": 0.0025, "fan": 3.1416, "seed": 53 }
+        "wire_on_wood": { "tool": { "grit": { "unevenness": 0.25, "pad": 0.02 }, "share": 1.0, "removal": 0.0006, "reference": 0.16, "selectivity": 2.0 }, "roughness": 0.75 },
+        "sanding_block": {
+            "tool": {
+                "grit": {
+                    "grooves": { "length": 0.05, "length_spread": 1.0, "width_spread": 1.0, "depth_spread": 1.0, "density": 0.6, "orientation_spread": 0.1, "taper": 0.5, "displaced": 0.15, "effaced": 0.8 },
+                    "mesh": 150.0,
+                    "bite": [0.44721, 0.05],
+                    "hardness": 0.95,
+                    "unevenness": 0.15,
+                    "pad": 0.07,
+                    "lap": 1.0,
+                    "grades": 1
+                },
+                "share": 1.0,
+                "removal": 8e-5,
+                "reference": 0.16,
+                "selectivity": 1.7,
+                "bridging": 0.03
+            },
+            "roughness": 0.55
+        },
+        "orbital_sander": { "base": "sanding_block", "tool": { "grit": { "grooves": { "length": 0.006, "curvature": 400.0, "curvature_spread": 100.0, "orientation_spread": 3.1416 }, "pad": 0.125 }, "bridging": 0.02 } }
     },
-    "material_abrasion": { "wire_brushed": { "passes": ["wire_on_wood"], "load": 1.0 }, "block_sanded": { "passes": ["sanding_block"], "load": 1.0 }, "orbital_sanded": { "passes": ["orbital_sander"], "load": 1.0 } },
-    "material_fading": { "sunned_pine": { "undyed": [0.52, 0.26, 0.1], "years": 3.0, "brightness": 0.17, "filtered": 0.5, "lightfastness": 3.6, "unevenness": 0.1, "reach": 0.6, "seed": 54 } },
-    "material_coating": { "french_polish": { "base": "lacquer", "film": { "thickness": 2e-5, "leveling": 0.01, "cling": 0.9, "roughness": 0.03, "ior": 1.52 } } }
+    "material_abrasion": { "wire_brushed": { "passes": ["wire_on_wood"], "load": 1.0, "seed": 1 }, "block_sanded": { "passes": ["sanding_block"], "load": 1.0, "seed": 2 }, "orbital_sanded": { "passes": ["orbital_sander"], "load": 1.0, "seed": 3 } },
+    "material_fading": { "sunned_pine": { "undyed": [0.52, 0.26, 0.1], "years": 3.0, "brightness": 0.17, "filtered": 0.5, "lightfastness": 3.6, "unevenness": 0.1, "reach": 0.6, "seed": 54 } }
 }

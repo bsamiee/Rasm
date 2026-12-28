@@ -168,7 +168,8 @@ inline auto stroke_order(const uint turn) -> int2 {
         const float load = mark.load * metal::exp(-mark.along / brush.spending) * (1.0F + brush.streaking * strays.x * resolved);
         const float ploughed = metal::max(1.0F + brush.furrow * ridge + brush.bead * metal::exp(-metal::max(inside, 0.0F) / (2.0F * brush.bristle)), 0.0F);
         const float light = brush.lifting * (0.5F + 0.5F * strays.z) * resolved;
-        const float pressed = metal::saturate((mark.pressure - light) / (1.0F - light)) * ended;
+        const float pressure = mark.pressure * (1.0F - brush.rounding * mark.across * mark.across);
+        const float pressed = metal::saturate((pressure - light) / (1.0F - light)) * ended;
         const float laid = film * load * pressed;
         const float touching =
             mark.cover * metal::saturate(0.5F + inside / sheet.pixel) * float(pressed > 0.0F) * paint_contact(prominence, 2.0F * laid + micrometers * brush.bristle * 0.25F * pressed);

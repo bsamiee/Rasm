@@ -20,6 +20,9 @@ namespace graphics::effects {
 namespace {
 
 using scheduling::buffer;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -41,15 +44,14 @@ auto places(const metal_population_parameters& population, float reach, float ma
 }
 
 auto accepted(const effect_population& asked, const scheduling_request& request, std::uint32_t deep) -> std::expected<void, scheduling_refusal> {
-    constexpr auto widest = double{std::numeric_limits<float>::max()};
     constexpr auto most = std::numeric_limits<std::uint32_t>::max() - 1.0;
     const auto& emission = asked.emission;
     const bool emits = request.wanted == 0U || (request.wanted >> std::uint32_t{effect_population_role_elements} & 1U) != 0U;
-    return within("emission.tile", double{emission.tile}, double{std::numeric_limits<float>::min()}, widest)
-        .and_then([&] { return within("emission.tiles", emission.tiles, 1.0, std::floor(std::sqrt(most / deep))); })
-        .and_then([&] { return within("emission.clearance", double{emission.clearance}, 0.0, widest); })
-        .and_then([&] { return within("emission.contact", double{emission.contact}, 0.0, 1.0); })
-        .and_then([&] { return within("capacity", asked.capacity, emits ? 1.0 : 0.0, most); });
+    return every(within("emission.tile", double{emission.tile}, least_normal, greatest_finite),
+        within("emission.tiles", emission.tiles, 1.0, std::floor(std::sqrt(most / deep))),
+        within("emission.clearance", double{emission.clearance}, 0.0, greatest_finite),
+        within("emission.contact", double{emission.contact}, 0.0, 1.0),
+        within("capacity", asked.capacity, emits ? 1.0 : 0.0, most));
 }
 
 auto planned(const effect_population& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

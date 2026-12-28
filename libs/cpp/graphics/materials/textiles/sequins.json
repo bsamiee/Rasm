@@ -29,7 +29,7 @@
         },
         "reversible": { "source": "Pieces of two colors that a hand turns over row by row, half turned until a stroke drives them", "base": "gold", "face": "rose", "back": "silver", "brushed": 0.35, "seat": 0.7, "seed": 2 },
         "iridescent": { "base": "gold", "face": "iridescent", "back": "iridescent", "lean": 0.12, "seed": 3 },
-        "cupped": { "source": "The cup and its facets are estimates", "base": "gold", "face": "silver", "back": "silver", "radius": 0.003, "pitch": [0.0062, 0.0054], "hole": 0.2, "seat": 0.0, "cup": 0.32, "facets": 12, "lean": 0.07, "seed": 4 },
+        "cupped": { "source": "Cups of 6 mm with a hole of 1.6 mm, from a summary of the SequinsUSA listings. The depth of the cup, its facets and the spacing are estimates", "base": "gold", "face": "silver", "back": "silver", "radius": 0.003, "pitch": [0.0062, 0.0054], "hole": 0.267, "seat": 0.0, "cup": 0.32, "facets": 12, "lean": 0.07, "seed": 4 },
         "paillette": { "source": "The size and spacing are estimates", "base": "gold", "face": "black", "back": "black", "radius": 0.009, "pitch": [0.0165, 0.0105], "hole": 0.07, "seat": 0.82, "lean": 0.12, "thickness": 0.00018, "seed": 5 },
         "drops": { "source": "The size and spacing are estimates", "base": "paillette", "face": "gold", "back": "gold", "radius": 0.004, "elongation": 1.8, "pitch": [0.0086, 0.0095], "seed": 6 },
         "tiles": { "source": "Squares of 5 mm, thesustainablesequincompany.com", "base": "gold", "face": "silver", "back": "silver", "squareness": 0.92, "pitch": [0.0053, 0.0043], "stagger": 0.0, "seed": 7 },
@@ -57,13 +57,13 @@
             "shade": 0.05
         },
         "bugles": {
-            "source": "Tubes of 6 mm. The diameter and the spacing are estimates",
+            "source": "Hexagonal tubes of 1.8 by 6 mm with a hole of 0.8 mm, miyuki-beads.co.jp/english/seedbeads/seedgrain.html. The spacing is an estimate",
             "base": "seed_beads",
-            "string": { "lines": { "pitch": [0.0023, 0.0], "stagger": [0.5, 0.0] }, "size": [0.0063, 0.0], "seed": 2 },
+            "string": { "lines": { "pitch": [0.002, 0.0], "stagger": [0.5, 0.0] }, "size": [0.0063, 0.0], "seed": 2 },
             "bead": "silver_lined",
             "length": 0.006,
-            "diameter": 0.002,
-            "hole": 0.45,
+            "diameter": 0.0018,
+            "hole": 0.444,
             "rounding": 0.05,
             "facets": 6,
             "size_spread": 0.02

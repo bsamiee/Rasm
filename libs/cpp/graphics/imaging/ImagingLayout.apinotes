@@ -16,7 +16,6 @@ Tags:
     - { Name: Tearing_limit, EnumKind: CFClosedEnum }
     - { Name: Fastener_kind, EnumKind: CFClosedEnum }
     - { Name: Span_place, EnumKind: CFClosedEnum }
-    - { Name: Reduction, EnumKind: CFClosedEnum }
     - { Name: Measured_band, EnumKind: CFClosedEnum }
     - { Name: Measured_column, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reduction, EnumKind: CFClosedEnum }
@@ -66,9 +65,6 @@ Enumerators:
     - { Name: sort_row_texels, SwiftName: Spans_parameters.rowLimit }
     - { Name: sort_view_run, SwiftName: Spans_parameters.viewRun }
     - { Name: sort_walk_taps, SwiftName: Spans_parameters.walkTaps }
-    - { Name: radix_digits, SwiftName: Radix_pass.digits }
-    - { Name: radix_threads, SwiftName: Radix_pass.threads }
-    - { Name: radix_block, SwiftName: Radix_pass.block }
     - { Name: hue_curve_kind_code_hue_hue, SwiftName: hueVsHue }
     - { Name: hue_curve_kind_code_hue_sat, SwiftName: hueVsSaturation }
     - { Name: hue_curve_kind_code_hue_lum, SwiftName: hueVsLuma }
@@ -100,6 +96,10 @@ Enumerators:
     - { Name: film_stock_code_ektachrome_100d, SwiftName: ektachrome100 }
 Globals:
     - { Name: imaging_flow_footage, SwiftName: Imaging_flow.footage }
+    - { Name: imaging_shutter_focal_plane, SwiftName: imaging_shutter.focalPlane }
+    - { Name: imaging_shutter_leaf, SwiftName: imaging_shutter.leaf }
+    - { Name: imaging_shutter_electronic, SwiftName: imaging_shutter.electronic }
+    - { Name: imaging_shutter_cine, SwiftName: imaging_shutter.cine }
     - { Name: imaging_codec_motion_picture, SwiftName: imaging_codec_motion.picture }
     - { Name: imaging_codec_motion_clip, SwiftName: imaging_codec_motion.clip }
     - { Name: imaging_codec_partition_quadtree, SwiftName: imaging_codec_partition.quadtree }

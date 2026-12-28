@@ -102,13 +102,15 @@ constexpr auto usual_side = 512U;
 constexpr auto usual_filtered_side = 128U;
 constexpr std::array maps_of_light{&metal_light::picture, &metal_light::profile};
 constexpr auto plane_count = sizeof(material_picture) / sizeof(void*);
+constexpr auto first_guide = offsetof(material_picture, normals) / sizeof(void*);
+constexpr auto depth_plane = offsetof(material_picture, depths) / sizeof(void*);
 constexpr auto traced_side = 8UZ;
 constexpr auto rays_at_surface = 3U;
 constexpr auto most_samples = 65536U;
 constexpr auto depth_span = 100.0F;
 constexpr auto least_radius = 1.0e-6F;
-constexpr auto least_turn = 1.0e-12F;
 constexpr auto least_distance = 1.01F;
+constexpr auto least_lean = 0.9999F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -1368,34 +1370,25 @@ auto clip_matrices(const shading_camera_view& view) -> Clip_matrices {
 }
 
 auto framed(const material_bounds& bounds, const material_view& view, float aspect) -> shading_camera_view {
-    const auto toward = loaded(view.toward);
-    const auto share = view.share > 0.0F ? view.share : 1.0F;
+    const auto given = [](packed_float3 held, simd_float3 absent) static { return simd_length_squared(loaded(held)) > 0.0F ? simd_normalize(loaded(held)) : absent; };
     const auto low = loaded(bounds.least);
     const auto high = loaded(bounds.most);
     const auto middle = simd_mix(low, high, simd_float3(0.5F));
     const auto radius = std::max(0.5F * simd_distance(low, high), least_radius);
-    const simd_float3 upright{0.0F, 0.0F, 1.0F};
-    const auto back = simd_length_squared(toward) > 0.0F ? simd_normalize(toward) : upright;
-    const auto across = [&](simd_float3 above) { return simd_cross(above, back); };
-    const auto sideways = std::array{across(loaded(view.up)), across(upright), across(simd_float3{0.0F, 1.0F, 0.0F})};
-    const auto right = simd_normalize(*std::ranges::find_if(sideways, [](simd_float3 side) static { return simd_length_squared(side) > least_turn; }));
-    const auto up = simd_cross(back, right);
+    const auto toward = given(view.toward, {0.0F, 0.0F, 1.0F});
+    const auto above = given(view.up, std::abs(toward.z) < least_lean ? simd_float3{0.0F, 0.0F, 1.0F} : simd_float3{0.0F, 1.0F, 0.0F});
     const bool parallel = !(view.distance > 0.0F);
     const auto away = radius * (parallel ? 2.0F : std::max(view.distance, least_distance));
-    const auto eye = middle + away * back;
+    const auto eye = middle + away * toward;
+    auto camera = shading_camera_look_at(stored(eye), stored(middle), stored(above), {.kind = parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear});
+    const auto axis = [&](std::size_t at) { return simd_float3{camera.view_to_world.rows[at].x, camera.view_to_world.rows[at].y, camera.view_to_world.rows[at].z}; };
     const auto reach = [&](std::uint32_t at) {
         const auto offset = simd_float3{(at & 1U) != 0U ? high.x : low.x, (at & 2U) != 0U ? high.y : low.y, (at & 4U) != 0U ? high.z : low.z} - eye;
-        const auto depth = parallel ? 1.0F : -simd_dot(offset, back);
-        return std::max(std::abs(simd_dot(offset, right)) / aspect, std::abs(simd_dot(offset, up))) / depth;
+        return std::max(std::abs(simd_dot(offset, axis(0U))) / aspect, std::abs(simd_dot(offset, axis(1U)))) / (parallel ? 1.0F : -simd_dot(offset, toward));
     };
-    const auto height = 2.0F * share * std::ranges::max(std::views::indices(8U) | std::views::transform(reach));
-    const auto row = [](simd_float3 axis, float weight) static { return packed_float4{axis.x, axis.y, axis.z, weight}; };
-    return {
-        .camera =
-            {.view_to_world = {.rows = {row(right, 0.0F), row(up, 0.0F), row(back, 0.0F), row(eye, 1.0F)}},
-                .lens = {.kind = parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear, .size = {aspect * height, height}}},
-        .depth = parallel ? shading_camera_depth{.scale = -2.0F * away, .offset = 2.0F * away} : shading_camera_depth{.scale = depth_span / away, .reciprocal = 1U}
-    };
+    const auto height = 2.0F * (view.share > 0.0F ? view.share : 1.0F) * std::ranges::max(std::views::indices(8U) | std::views::transform(reach));
+    camera.lens.size = {aspect * height, height};
+    return {.camera = camera, .depth = parallel ? shading_camera_depth{.scale = -2.0F * away, .offset = 2.0F * away} : shading_camera_depth{.scale = depth_span / away, .reciprocal = 1U}};
 }
 
 // --- [LAMPS]
@@ -1659,8 +1652,8 @@ auto accepted(const Library& library, std::span<const material_shot> shots, std:
                : shot.sampling.samples == 0U || shot.sampling.samples > most_samples ? refused(place, "takes 1 to 65,536 samples")
                : shot.sampling.bounces > material_most_bounces || shot.sampling.scatterings == 0U || shot.sampling.scatterings > material_most_scatterings
                    ? refused(place, "takes up to 64 bounces and 1 to 256 scattering events")
-               : !(shot.sampling.scale >= 0.0F) || !std::isfinite(shot.sampling.scale)            ? refused(place, "has a negative or endless scale")
-               : !coded && (planes[5] != nil || shot.sampling.method == material_method_denoised) ? refused(place, "codes no depth, which its picture needs")
+               : !(shot.sampling.scale >= 0.0F) || !std::isfinite(shot.sampling.scale)                      ? refused(place, "has a negative or endless scale")
+               : !coded && (planes[depth_plane] != nil || shot.sampling.method == material_method_denoised) ? refused(place, "codes no depth, which its picture needs")
                : shot.sampling.method == material_method_denoised && (!is_flat(shot.view) || is_parallel(shot.view) == (shot.view.depth.reciprocal != 0U))
                    ? refused(place, "has a lens or depth coding no projection matrix can state, which a denoised picture needs", Cause::unsupported)
                : shot.sampling.method == material_method_denoised && reconstruction_support_read(library.device()).denoised_enlargement.metal4 == 0U
@@ -1673,7 +1666,7 @@ auto accepted(const Library& library, std::span<const material_shot> shots, std:
            : reflected != nil && takes(material_method_denoised) ? failure(Cause::unsupported, "a denoised picture keeps no mirrored light apart")
            : ((takes(material_method_shaded) || takes(material_method_traced)) && !gathers(radiance)) || (reflected != nil && !gathers(reflected))
                ? failure(Cause::invalid, "light gathers in a readable and writable RGBA texture, of 32-bit floats for traced light and 16 or 32 for shaded")
-           : !std::ranges::all_of(planes.subspan(2U, plane_count - 3U), written) || !identified || !std::ranges::all_of(planes, matches)
+           : !std::ranges::all_of(planes.subspan(first_guide, plane_count - first_guide - 1U), written) || !identified || !std::ranges::all_of(planes, matches)
                ? failure(Cause::invalid, "the planes beside the light must be writable at its size, floating point but for the RG32Uint identities")
                : each(std::views::enumerate(shots), stated);
 }
@@ -1725,10 +1718,10 @@ auto draw_shot(const Drawing& drawing,
         return material_scene::Drawn_shot{.shot = shot, .lighting = lighting, .reflected = handle(planes[1]), .edit = edit, .samples = samples, .frames = frames, .denoiser = std::move(denoiser)};
     };
     const auto guide = [&] -> std::expected<void, Failure> {
-        const auto beside = planes.subspan(2U);
+        const auto beside = planes.subspan(first_guide);
         auto view = view_at(size);
         view.centered = 1U;
-        std::vector<id<MTLTexture> _Nullable> chosen{nil, nil};
+        std::vector<id<MTLTexture> _Nullable> chosen(first_guide);
         chosen.append_range(beside);
         const bool wanted = start == 0U && std::ranges::any_of(beside, [](id<MTLTexture> _Nullable plane) static { return plane != nil; });
         return wanted ? shade(drawing, schedule, view, openings, std::move(chosen)) : std::expected<void, Failure>{};
@@ -1817,7 +1810,7 @@ auto render(material_scene& scene,
         });
     };
     const auto open = [&](Lamps lamps) {
-        const bool guides = std::ranges::any_of(planes | std::views::drop(2U), [](id<MTLTexture> _Nullable plane) static { return plane != nil; });
+        const bool guides = std::ranges::any_of(planes | std::views::drop(first_guide), [](id<MTLTexture> _Nullable plane) static { return plane != nil; });
         const bool shades = (takes(material_method_shaded) && !shapes->plane) || takes(material_method_denoised) || (guides && traces);
         return !shapes->rays ? drawn(nil, nil, std::move(lamps)) : lined(*shapes->rays, traced_kernel(), traces).and_then([&](id<MTLBuffer> _Nullable traced) {
             return lined(*shapes->rays, shaded_kernel(), shades).and_then([&](id<MTLBuffer> _Nullable shaded) { return drawn(traced, shaded, std::move(lamps)); });

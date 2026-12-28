@@ -40,6 +40,11 @@ typedef struct effect_ripples {
     uint32_t pinned MEANING("1 holds the edges of the picture still, 0 lets them ride the waves");
 } effect_ripples;
 
+typedef struct effect_sort {
+    Spans_parameters spans;
+    effect_plane headings MEANING("Ways the runs follow, in rows behind the record, each as long as it is sure. 0 wide for straight lines");
+} effect_sort;
+
 typedef struct effect_emboss {
     packed_float2 facing MEANING("Unit direction, right and down, in which a rise in light turns bright");
     float strength MEANING("Light added for each unit of that rise, below 0 to press in") USUAL(0.0F, 4.0F);
@@ -51,6 +56,7 @@ typedef struct effect_emboss {
 static_assert(sizeof(effect_warp) == 176U && alignof(effect_warp) == 16U && __builtin_offsetof(effect_warp, sampling) == 64U && __builtin_offsetof(effect_warp, numbers) == 168U);
 static_assert(sizeof(effect_plane) == 16U && alignof(effect_plane) == 4U);
 static_assert(sizeof(effect_ripples) == 8U && alignof(effect_ripples) == 4U);
+static_assert(sizeof(effect_sort) == 88U && alignof(effect_sort) == 4U && __builtin_offsetof(effect_sort, headings) == 72U);
 static_assert(sizeof(effect_emboss) == 24U && alignof(effect_emboss) == 4U);
 
 #ifdef __METAL_VERSION__
@@ -109,6 +115,7 @@ struct Layer_strengths {
 template <typename Layer>
 struct Layer_texels {
     const thread Layer_site<Layer>* at;
+    bool numbers;
 
     auto size() const -> float2 { return metal::max(metal::rint(at->site.extent() / at->site.pixel), 1.0F); }
 
@@ -121,10 +128,12 @@ struct Layer_texels {
     auto read(const uint2 texel) const -> float4 { return light(float2(texel) + 0.5F); }
 
     [[gnu::always_inline]] auto operator()(const float2 point, const Texture_filter filter) const -> float4 {
+        const auto even = [&] { return texture_slopes(*this, point, filter.across, filter.down, Catmull_rom{}).value; };
         const float2 whole = size();
         const float3 place = filter.wrapped(point, whole);
         const bool2 joins = bool2(filter.across == metal_wrap_mode_code_periodic, filter.down == metal_wrap_mode_code_periodic) && (place.xy < 0.5F || place.xy > whole - 0.5F);
-        return filter.sampling == metal_sampling_code_linear && !metal::any(joins) ? place.z * light(place.xy) : sampled(*this, point, filter);
+        const bool direct = filter.sampling == metal_sampling_code_linear && !metal::any(joins);
+        return direct ? place.z * light(place.xy) : numbers && filter.sampling == metal_sampling_code_cubic ? even() : sampled(*this, point, filter);
     }
 };
 
@@ -179,7 +188,7 @@ template <typename Layer, typename Read>
     });
     const bool shrinks = metal::min(metal::length_squared(place.stretch[0]), metal::length_squared(place.stretch[1])) > sharpened * sharpened * site.pixel * site.pixel;
     const Texture_filter filter = shrinks && sampling.sampling != metal_sampling_code_nearest ? with<&Texture_filter::sampling>(sampling.filter(), metal_sampling_code_linear) : sampling.filter();
-    const Layer_texels<Layer> texels{&at};
+    const Layer_texels<Layer> texels{&at, record.numbers != 0U};
     const auto content = [&](const float2 point) __attribute__((always_inline)) { return texels(point / site.pixel, filter); };
     const bool seamed = sampling.feather > 0.0F && sampling.across == metal_wrap_mode_code_periodic;
     const auto read = [&](const float2 point, const float, const metal::float2x2)
@@ -202,22 +211,44 @@ template <typename Layer, typename Read>
     return lit_surface(site.encoding, record.pinned != 0U ? at.clamped(seen) : at.sample(seen), float3(mask.amount * crest.z));
 }
 
-// --- [LINES]
+// --- [RUNS]
 
 template <typename Layer, typename Read>
-[[gnu::always_inline]] static inline auto drawn(const thread Spans_parameters& record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_sort& record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
     const Site site = at;
+    const Spans_parameters stated = record.spans;
     const uint2 picture = uint2(metal::max(metal::ceil(site.extent() / site.pixel), 1.0F));
     const int2 pixel = int2(metal::floor(site.texel()));
-    const float2 heading = metal::abs(bearing(record.angle));
-    const auto lines = sorting::Lines::over(record.angle, picture, heading.y > heading.x);
-    const int2 place = lines.place(pixel);
-    const int line = lines.line(place);
-    const auto way = [&](const int index) { return site.pixel * float2(lines.pixel(int2(index, place.y)) - pixel); };
-    const auto light = [&](const int index) __attribute__((always_inline)) { return lines.line(int2(index, place.y)) == line ? site.linear(at.tap(way(index))) : float4(0.0F); };
+    const auto light = [&](const int2 place) __attribute__((always_inline)) { return site.linear(at.tap(site.pixel * float2(place - pixel))); };
+    const auto lined = [&]() __attribute__((always_inline)) {
+        const float2 heading = metal::abs(bearing(stated.angle));
+        const auto lines = sorting::Lines::over(stated.angle, picture, heading.y > heading.x);
+        const int2 place = lines.place(pixel);
+        const int line = lines.line(place);
+        const auto along = [&](const int index) __attribute__((always_inline)) {
+            const int2 next(index, place.y);
+            return lines.line(next) == line ? light(lines.pixel(next)) : float4(0.0F);
+        };
+        const int chosen = sorting::Spans::of(stated, lines.reversed).sorted_place(int2(place.x, line), int(lines.upright ? picture.y : picture.x), along);
+        return float2(lines.pixel(int2(chosen, place.y)) - pixel);
+    };
+    const auto walked = [&]() __attribute__((always_inline)) {
+        const auto spans = sorting::Spans::of(stated, false);
+        const Layer_plane<Layer> headings{&at, site.payload, record.headings};
+        const float2 cells = float2(texture_extent(headings)) / float2(picture);
+        const auto ordered = [&](const float2 place) __attribute__((always_inline)) {
+            const float level = shading::inside_extent(place, picture) ? spans.level(light(int2(place))) : NAN;
+            return spans.order(level, spans.holds(level));
+        };
+        const auto heading = [&](const float2 place) __attribute__((always_inline)) {
+            const float2 way = bilinear(headings, place * cells).xy;
+            return shading::Motion{way, metal::length(way), 0.0F};
+        };
+        return spans.walked(shading::sample_position(uint2(pixel)), uint(sort_walk_taps), ordered, heading);
+    };
     const bool moves = mask.amount != 0.0F && metal::all(pixel >= 0 && pixel < int2(picture));
-    const int chosen = moves ? sorting::Spans::of(record, lines.reversed).sorted_place(int2(place.x, line), int(lines.upright ? picture.y : picture.x), light) : place.x;
-    return chosen == place.x ? at.center() : at.tap(record.share * mask.amount * way(chosen));
+    const float2 way = !moves ? float2(0.0F) : record.headings.width > 0U ? walked() : lined();
+    return metal::all(way == 0.0F) ? at.center() : at.tap(stated.share * mask.amount * site.pixel * way);
 }
 
 // --- [RELIEF]

@@ -2,7 +2,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 
 #include "cells.h"
 #include "flow.h"
@@ -18,6 +17,9 @@ namespace graphics::charts {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -42,12 +44,12 @@ auto planned(const chart_scaled_drawing& drawing, const scheduling_request& requ
     constexpr auto taps = 5.0F;
     const auto side = double{UINT16_MAX};
     const auto needs_ranks = scaled.scale.transfer == value_transfer_ranked;
-    return within("scaled.lattice.columns", scaled.lattice.columns, 1.0, side)
-        .and_then([&] { return within("scaled.lattice.rows", scaled.lattice.rows, 1.0, side); })
-        .and_then([&] { return within("ranks", drawing.ranks, needs_ranks ? 2.0 : 0.0, chart_most_ranks); })
+    return every(within("scaled.lattice.columns", scaled.lattice.columns, 1.0, side),
+        within("scaled.lattice.rows", scaled.lattice.rows, 1.0, side),
+        within("ranks", drawing.ranks, needs_ranks ? 2.0 : 0.0, chart_most_ranks))
         .transform([&] {
             Plan plan{request, chart_scaled_role_picture};
-            const auto any = plane(scheduling_format_any, request.width, request.height);
+            const auto any = plan.picture(scheduling_format_any);
             const auto cells = plane(scheduling_format_any, scaled.lattice.columns, scaled.lattice.rows);
             const auto values = plan.supplied(chart_scaled_role_values, cells);
             const auto table = needs_ranks ? ranked(plan, values, scaled, drawing.ranks) : Resource::none;
@@ -69,9 +71,8 @@ auto planned(const chart_scaled_drawing& drawing, const scheduling_request& requ
 auto planned(const chart_bins_drawing& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [across, up, columns, rows, first, cell] = drawing.binning.lattice;
     const auto side = double{UINT16_MAX};
-    return within("binning.lattice.columns", columns, 1.0, side)
-        .and_then([&] { return within("binning.lattice.rows", rows, 1.0, side); })
-        .and_then([&] { return within("binning.categories", drawing.binning.categories, 0.0, chart_most_categories); })
+    return every(
+        within("binning.lattice.columns", columns, 1.0, side), within("binning.lattice.rows", rows, 1.0, side), within("binning.categories", drawing.binning.categories, 0.0, chart_most_categories))
         .transform([&] {
             Plan plan{request, chart_bins_role_picture};
             const Record settings{drawing.binning};
@@ -91,7 +92,7 @@ auto planned(const chart_bins_drawing& drawing, const scheduling_request& reques
 
 auto planned(const chart_series_drawing& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto count = drawing.buckets.count;
-    return within("buckets.count", count, 1.0, chart_most_buckets).and_then([&] { return within("count", drawing.count, 1.0, UINT16_MAX); }).transform([&] {
+    return every(within("buckets.count", count, 1.0, chart_most_buckets), within("count", drawing.count, 1.0, UINT16_MAX)).transform([&] {
         Plan plan{request, chart_series_role_runs};
         const auto rows = [&](chart_series_role role, std::size_t each, std::size_t size) { return as_role(role, scheduling::buffer(std::uint64_t{drawing.count} * each * size)); };
         const auto joints = std::size_t{count} * chart_joints_per_bucket;
@@ -118,11 +119,10 @@ auto planned(const chart_flow_drawing& drawing, const scheduling_request& reques
     const auto arrows = chart_flow_arrows_over(flow, static_cast<float>(request.width), static_cast<float>(request.height));
     const auto rows = static_cast<std::uint32_t>(arrows.y);
     flow.columns = static_cast<std::uint32_t>(arrows.x);
-    const auto most = double{std::numeric_limits<float>::max()};
-    return within("flow.steps", flow.steps, 1.0, chart_flow_most_steps)
-        .and_then([&] { return within("flow.reference", flow.reference, double{std::numeric_limits<float>::min()}, most); })
-        .and_then([&] { return within("flow.grain", flow.grain, 0.5, most); })
-        .and_then([&] { return within("flow.spacing", flow.spacing, 1.0, most); })
+    return every(within("flow.steps", flow.steps, 1.0, chart_flow_most_steps),
+        within("flow.reference", flow.reference, least_normal, greatest_finite),
+        within("flow.grain", flow.grain, 0.5, greatest_finite),
+        within("flow.spacing", flow.spacing, 1.0, greatest_finite))
         .transform([&] {
             Plan plan{request, chart_flow_role_streaks};
             const Record settings{flow};
@@ -133,7 +133,7 @@ auto planned(const chart_flow_drawing& drawing, const scheduling_request& reques
             });
             const auto field = plan.run({.function = "chart_flow_field"}, plane(scheduling_format_rgba16_float, drawing.width, drawing.height), {.resources = {vectors}, .records = {settings}});
             plan.output({.function = "chart_flow_streaks", .cut = scheduling_axis_flags_all, .weight = static_cast<float>(4U * flow.steps)},
-                as_role(chart_flow_role_streaks, plane(scheduling_format_rgba32_float, request.width, request.height)),
+                as_role(chart_flow_role_streaks, plan.picture(scheduling_format_rgba32_float)),
                 {.resources = {field, noise}, .records = {settings}});
             plan.output({.function = "chart_flow_arrows", .grid = {flow.columns, rows, 1U}},
                 as_role(chart_flow_role_arrows, scheduling::buffer(std::uint64_t{flow.columns} * rows * sizeof(chart_arrow))),

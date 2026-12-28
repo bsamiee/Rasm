@@ -15,7 +15,7 @@ private let relights = [2, 8].map { count in
                 place: .init(x: cos(angle), y: sin(angle), z: 0.7), range: 0, radiance: .init(x: 0.9, y: 0.85, z: 0.8), angular_radius: 0.08, shadow_distance: 0.5, rim: 0.2)
         }
         return try Relight(
-            depth: surfaces.depth().texture, camera: defaultViewportCamera(width: surfaces.width, height: surfaces.height), lamps: lamps, level: SIMD3(repeating: 0.35), discontinuity: 0.02,
+            depth: surfaces.depth(), camera: defaultViewportCamera(width: surfaces.width, height: surfaces.height), lamps: lamps, level: SIMD3(repeating: 0.35), discontinuity: 0.02,
             roughness: 0.4)
     }
 }

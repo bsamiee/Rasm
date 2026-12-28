@@ -1,20 +1,21 @@
 {
+    "material_roughness": { "melt": { "hurst": 2.0, "ductility": 1.0, "direction": 1.5708 } },
     "material_face": {
-        "poured": { "swell": { "height": 0.0007, "width": 0.045 }, "roughness": 0.3 },
-        "buffed": { "swell": { "height": 0.0001, "width": 0.03 }, "roughness": 0.12 },
-        "floated": { "swell": { "height": 8e-7, "width": 0.06 }, "draw": 5.0 },
-        "rolled": { "swell": { "height": 2e-5, "width": 0.03 }, "draw": 1.0 },
-        "reeded": { "figures": [{ "pitch": [0.0127, 0.0], "depth": 0.0016, "rounding": 0.1, "spread": 0.01 }], "swell": { "height": 2e-5, "width": 0.03 } },
-        "fluted": { "figures": [{ "pitch": [0.025, 0.0], "depth": -0.0022, "rounding": 0.15, "spread": 0.01 }], "swell": { "height": 2e-5, "width": 0.03 } },
-        "hammered": { "figures": [{ "pitch": [0.0085, 0.0085], "depth": -0.00045, "rounding": 0.35, "scatter": 0.85, "spread": 0.35 }], "swell": { "height": 4e-5, "width": 0.03 } },
+        "poured": { "swell": { "base": "melt", "amplitude": 0.000289, "wavelength": 0.045 }, "roughness": 0.3 },
+        "buffed": { "swell": { "base": "melt", "amplitude": 4.14e-5, "wavelength": 0.03 }, "roughness": 0.12 },
+        "floated": { "swell": { "base": "melt", "amplitude": 3.31e-7, "wavelength": 0.06, "stretch": 6 } },
+        "rolled": { "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.03, "stretch": 2 } },
+        "reeded": { "figures": [{ "pitch": [0.0127, 0.0], "depth": 0.0016, "rounding": 0.1, "spread": 0.01 }], "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.03 } },
+        "fluted": { "figures": [{ "pitch": [0.025, 0.0], "depth": -0.0022, "rounding": 0.15, "spread": 0.01 }], "swell": { "base": "melt", "amplitude": 8.27e-6, "wavelength": 0.03 } },
+        "hammered": { "figures": [{ "pitch": [0.0085, 0.0085], "depth": -0.00045, "rounding": 0.35, "scatter": 0.85, "spread": 0.35 }], "swell": { "base": "melt", "amplitude": 1.65e-5, "wavelength": 0.03 } },
         "rain": {
             "figures": [
                 { "pitch": [0.0042, 0.024], "depth": 0.00042, "stagger": 0.5, "rounding": 0.45, "scatter": 0.95, "spread": 0.5 },
                 { "pitch": [0.0021, 0.0036], "depth": 6e-5, "rounding": 0.6, "scatter": 1.0, "spread": 0.8 }
             ],
-            "swell": { "height": 5e-5, "width": 0.03 }
+            "swell": { "base": "melt", "amplitude": 2.07e-5, "wavelength": 0.03 }
         },
-        "wavy": { "swell": { "height": 0.00022, "width": 0.024 }, "draw": 0.6 },
+        "wavy": { "swell": { "base": "melt", "amplitude": 9.1e-5, "wavelength": 0.024, "stretch": 1.6 } },
         "acid_etched": {
             "figures": [
                 { "pitch": [4e-5, 4e-5], "depth": -2.2e-6, "rounding": 0.2, "scatter": 1.0, "spread": 0.4 },
@@ -34,14 +35,14 @@
                 { "pitch": [0.03, 0.045], "depth": -0.0009, "rounding": 0.6, "scatter": 1.0, "spread": 0.8 },
                 { "pitch": [0.004, 0.0055], "depth": -6e-5, "rounding": 0.6, "scatter": 1.0, "spread": 0.9 }
             ],
-            "swell": { "height": 0.0008, "width": 0.07 }
+            "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.07 }
         },
         "scalloped": {
             "figures": [
                 { "pitch": [0.16, 0.13], "depth": -0.022, "rounding": 0.12, "scatter": 0.8, "spread": 0.35 },
                 { "pitch": [0.011, 0.011], "depth": -0.00025, "rounding": 0.4, "scatter": 1.0, "spread": 0.8 }
             ],
-            "swell": { "height": 0.02, "width": 0.7 },
+            "swell": { "base": "melt", "amplitude": 0.00827, "wavelength": 0.7 },
             "roughness": 0.09
         }
     },
@@ -64,6 +65,11 @@
             "groove": 0.0004
         },
         "healed": { "base": "quenched", "cracks": "calcite_veins", "depth": 0.006, "air": 0.06, "groove": 4e-5 }
+    },
+    "material_backing": {
+        "lake_water": { "color": [0.0044, 0.0103, 0.0176], "share": 1.0, "source": "Water below clear ice, read from a photograph of Lake Baikal" },
+        "rink_pad": { "color": [0.82, 0.84, 0.85], "share": 1.0, "source": "Chosen for a painted pad" },
+        "river_bed": { "color": [0.012, 0.014, 0.011], "share": 1.0, "source": "Chosen for silty water" }
     },
     "material_layering": {
         "agate": {
@@ -104,7 +110,7 @@
             "faces": ["buffed", "buffed"],
             "thickness": 0.012
         },
-        "crackle_glass": { "matrix": "green_glass", "inclusions": ["drawn_seeds", "stones"], "clefts": ["quenched"], "faces": ["cast", "wavy"], "cords": { "height": 0.0001, "width": 0.012 }, "thickness": 0.022 },
+        "crackle_glass": { "matrix": "green_glass", "inclusions": ["drawn_seeds", "stones"], "clefts": ["quenched"], "faces": ["cast", "wavy"], "cords": { "base": "melt", "amplitude": 4.14e-5, "wavelength": 0.012, "stretch": 1.6 }, "thickness": 0.022 },
         "jade": {
             "synonyms": ["nephrite", "jadeite"],
             "matrix": { "absorption": [48.0, 14.0, 34.0], "scattering": [420.0, 480.0, 540.0], "ior": 1.62 },

@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <span>
 #include <utility>
 
@@ -19,13 +18,14 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::each_row;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
-
-constexpr auto unbounded = std::numeric_limits<double>::max();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,27 +35,22 @@ auto scatters_in_air(const imaging_glare& glare) -> bool { return std::max({glar
 
 // --- [REFUSALS]
 
-auto carried(const imaging_glare_lobe& lobe) -> std::expected<void, scheduling_refusal> {
-    return within("spread.lobes.core", lobe.core, std::numeric_limits<float>::min(), unbounded).and_then([&] {
-        return within("spread.lobes.reach", lobe.reach, lobe.slope > 2.0F ? 0.0 : std::numeric_limits<float>::min(), unbounded);
-    });
+auto carried(const imaging_glare_lobe& lobe, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
+    return every(within("spread.lobes.core", lobe.core, least_normal, greatest_finite, row), within("spread.lobes.reach", lobe.reach, lobe.slope > 2.0F ? 0.0 : least_normal, greatest_finite, row));
 }
 
 auto carried(const imaging_glare& glare) -> std::expected<void, scheduling_refusal> {
-    return within("spread.count", glare.spread.count, scatters_in_air(glare) ? 0.0 : 1.0, imaging_glare_lobe_limit)
-        .and_then([&] { return within("spread.scale", glare.spread.scale, glare.spread.count > 0U ? std::numeric_limits<float>::min() : 0.0, unbounded); })
-        .and_then([&] { return within("air.scale", glare.air.scale, scatters_in_air(glare) ? std::numeric_limits<float>::min() : 0.0, unbounded); })
-        .and_then([&] {
-            return std::ranges::fold_left(
-                lobes(glare), std::expected<void, scheduling_refusal>{}, [](const auto& held, const imaging_glare_lobe& lobe) { return held.and_then([&] { return carried(lobe); }); });
-        });
+    return every(within("spread.count", glare.spread.count, scatters_in_air(glare) ? 0.0 : 1.0, imaging_glare_lobe_limit),
+        within("spread.scale", glare.spread.scale, glare.spread.count > 0U ? least_normal : 0.0, greatest_finite))
+        .and_then([&] { return within("air.scale", glare.air.scale, scatters_in_air(glare) ? least_normal : 0.0, greatest_finite); })
+        .and_then([&] { return each_row(lobes(glare), [](const imaging_glare_lobe& lobe, std::uint32_t row) static { return carried(lobe, row); }); });
 }
 
 // --- [SPREADING]
 
 auto farthest(const imaging_glare& glare) -> double {
-    return std::ranges::fold_left(lobes(glare), scatters_in_air(glare) ? unbounded : 0.0, [&](double held, const imaging_glare_lobe& lobe) {
-        return std::max(held, lobe.reach > 0.0F ? double{lobe.reach} * double{glare.spread.scale} : unbounded);
+    return std::ranges::fold_left(lobes(glare), scatters_in_air(glare) ? greatest_finite : 0.0, [&](double held, const imaging_glare_lobe& lobe) {
+        return std::max(held, lobe.reach > 0.0F ? double{lobe.reach} * double{glare.spread.scale} : greatest_finite);
     });
 }
 
@@ -78,19 +73,18 @@ auto planned(const imaging_glare& glare, const scheduling_request& request) -> s
     Plan plan{request, imaging_glare_role_picture};
     const auto spreads = !plan.holds(imaging_glare_role_spread);
     return (spreads ? carried(glare) : within("spread.count", glare.spread.count, 0.0, imaging_glare_lobe_limit)).transform([&] {
-        const auto light = plane(scheduling_format_rgba16_float, request.width, request.height);
-        const auto supplied = [&](imaging_glare_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
-        const auto scene = supplied(imaging_glare_role_scene);
-        const auto distance = supplied(imaging_glare_role_distance);
+        const auto light = plan.picture(scheduling_format_rgba16_float);
+        const auto scene = plan.supplied(imaging_glare_role_scene);
+        const auto distance = plan.supplied(imaging_glare_role_distance);
         const auto moves = glare.spread.count > 0U || scatters_in_air(glare);
         const auto source = moves ? plan.run({.function = "imaging_glare_source"},
                                         as_role(imaging_glare_role_source, light),
-                                        {.resources = {scene, supplied(imaging_glare_role_coverage), distance}, .records = {Record{glare}}})
+                                        {.resources = {scene, plan.supplied(imaging_glare_role_coverage), distance}, .records = {Record{glare}}})
                                   : Resource::none;
-        const auto arriving = spreads ? gathered(plan, glare, source, light, 0U, halvings(glare, light)) : supplied(imaging_glare_role_spread);
+        const auto arriving = spreads ? gathered(plan, glare, source, light, 0U, halvings(glare, light)) : plan.supplied(imaging_glare_role_spread);
         plan.output({.function = "imaging_glare_join"},
-            as_role(imaging_glare_role_picture, plane(scheduling_format_any, request.width, request.height)),
-            {.resources = {scene, arriving, source, distance, supplied(imaging_glare_role_dirt)}, .records = {Record{glare}}});
+            as_role(imaging_glare_role_picture, plan.picture(scheduling_format_any)),
+            {.resources = {scene, arriving, source, distance, plan.supplied(imaging_glare_role_dirt)}, .records = {Record{glare}}});
         return std::move(plan);
     });
 }

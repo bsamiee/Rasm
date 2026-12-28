@@ -1,4 +1,5 @@
 internal import Algorithms
+public import Color
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -63,6 +64,13 @@ extension imaging_deconvolution {
 }
 
 extension imaging_guided_filter {
+    public init(
+        radius: Int, tolerance: Float, reduction: Int = 0, color: Float = 1, black: Float = 0, averagesRedAlone isScalar: Bool = false, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
+    ) {
+        self.init(
+            guide: .init(light: .init(luminance), color: color, black: black), tolerance: tolerance, radius: UInt32(clamping: radius), reduction: UInt32(clamping: reduction), scalar: isScalar ? 1 : 0)
+    }
+
     public func plan(of picture: any MTLTexture, guide: (any MTLTexture)? = nil, weights: (any MTLTexture)? = nil, into smoothed: any MTLTexture) -> Pass.Plan {
         let reading: [imaging_guided_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .guide: guide.map { .texture($0) }, .weights: weights.map { .texture($0) }]
         return Pass.Plan(imaging_guided_filter_plan, self, reading: reading, writing: [.smoothed: .texture(smoothed)], library: .imaging)

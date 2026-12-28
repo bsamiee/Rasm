@@ -15,7 +15,7 @@
                     "share": 0.8
                 },
                 "inclusions": [{ "content": 0.0 }, { "content": 0.0 }],
-                "faces": [{ "swell": { "height": 0.0002, "width": 0.02 }, "roughness": 0.17 }, { "swell": { "height": 0.0, "width": 0.0 } }],
+                "faces": [{ "swell": { "base": "melt", "amplitude": 8.27e-5, "wavelength": 0.02 }, "roughness": 0.17 }, { "swell": { "amplitude": 0.0 } }],
                 "thickness": 0.02
             }
         ]
@@ -36,7 +36,7 @@
                     "share": 0.8
                 },
                 "inclusions": [{ "content": 0.0 }, { "content": 0.0 }],
-                "faces": [{ "swell": { "height": 0.0002, "width": 0.02 }, "roughness": 0.17 }, { "swell": { "height": 0.0, "width": 0.0 } }],
+                "faces": [{ "swell": { "base": "melt", "amplitude": 8.27e-5, "wavelength": 0.02 }, "roughness": 0.17 }, { "swell": { "amplitude": 0.0 } }],
                 "thickness": 0.02
             }
         ]

@@ -17,6 +17,7 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::every;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
@@ -71,12 +72,11 @@ auto coded(Plan& plan, const imaging_jpeg_save& save, Resource picture, const sc
 
 auto accepted(const imaging_jpeg_history& history, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
-    return within("width", request.width, 1.0, widest)
-        .and_then([&] { return within("height", request.height, 1.0, widest); })
+    return every(within("width", request.width, 1.0, widest), within("height", request.height, 1.0, widest))
         .and_then([&] { return within("copy_count", static_cast<double>(listed(history.copies, history.copy_count).size()), 1.0, widest); })
         .and_then([&] {
             return each_row(listed(history.copies, history.copy_count), [&](const auto& copy, std::uint32_t row) {
-                return within("copies.save.coding.quality", copy.save.coding.quality, 1.0, 100.0, row).and_then([&] { return within("copies.width", copy.width, 0.0, widest, row); }).and_then([&] {
+                return every(within("copies.save.coding.quality", copy.save.coding.quality, 1.0, 100.0, row), within("copies.width", copy.width, 0.0, widest, row)).and_then([&] {
                     return within("copies.height", copy.height, 0.0, widest, row);
                 });
             });
@@ -85,8 +85,8 @@ auto accepted(const imaging_jpeg_history& history, const scheduling_request& req
 
 auto planned(const imaging_jpeg_history& history, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_jpeg_role_saved};
-    const auto finished = as_role(imaging_jpeg_role_saved, plane(scheduling_format_any, request.width, request.height));
-    const Saved first{.picture = plan.required(imaging_jpeg_role_picture, plane(scheduling_format_any, request.width, request.height)), .width = request.width, .height = request.height};
+    const auto finished = as_role(imaging_jpeg_role_saved, plan.picture(scheduling_format_any));
+    const Saved first{.picture = plan.required(imaging_jpeg_role_picture, plan.picture(scheduling_format_any)), .width = request.width, .height = request.height};
     const auto copies = listed(history.copies, history.copy_count);
     const auto last = std::ranges::fold_left(std::views::enumerate(copies), first, [&](const Saved& before, const auto& row) {
         const auto& [index, copy] = row;
