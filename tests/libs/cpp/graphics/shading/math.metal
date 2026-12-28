@@ -5,8 +5,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
@@ -343,23 +343,18 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
 
 // --- [OPTICS]
 
-[[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device metal_lens_glass* glasses [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const metal_lens_glass glass = glasses[index];
-    const auto ramp = [](const float2 position) { return metal::saturate(0.75F + position.x * 0.05F); };
-    const auto colored = [&](const float2 position) {
-        const float alpha = ramp(position);
-        return float4(float3(0.25F, 0.5F, 0.75F) * alpha, alpha);
-    };
-    const auto neutral = [&](const float2 position) { return float4(float3(ramp(position)), 1.0F); };
-    const auto bent = [&](const auto picture) { return lens_light(picture, [&](const float at) { return Lens_surface{float3(0.6F, 0.0F, 0.8F), 12.0F}.crossing(at).xy; }, glass, 1.0F); };
+[[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device metal_refractive_index* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const metal_refractive_index curve = curves[index];
+    const float middle = curve({float4(fraunhofer_wavelengths.y), 0.0F}).x;
+    const auto ramp = [&](const float length) { return metal::saturate(0.75F + 5.0F * (middle - curve({float4(length), 0.0F}).x)); };
     output[index] = packed_float4([&]() -> float4 {
         switch (shading_spectral_case(probe_case)) {
         case shading_spectral_case_indices:
-            return glass.curve({fraunhofer_wavelengths.zyxx, 0.0F});
+            return curve({fraunhofer_wavelengths.zyxx, 0.0F});
         case shading_spectral_case_colored:
-            return bent(colored);
+            return dispersed(visible_light.count, [&](const float length) { return float4(0.25F, 0.5F, 0.75F, 1.0F) * ramp(length); });
         case shading_spectral_case_neutral:
-            return bent(neutral);
+            return dispersed(visible_light.count, [&](const float length) { return float4(float3(ramp(length)), 1.0F); });
         }
     }());
 }

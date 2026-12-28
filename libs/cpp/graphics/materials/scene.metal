@@ -576,9 +576,9 @@ struct Scene {
                 const float3 mirroring = source.lamp.lit(share * scattered.mirrored, float4(0.0F));
                 const Seen_light found{scattering + mirroring + (surface.fluorescence.a > 0.0F ? glow() : float3(0.0F)), mirroring};
                 const auto reaching = [&] { return found * visible(at.lifted(light.direction), light.direction, light.distance * (1.0F - 0x1p-10F)); };
-                return metal::any(found.radiance != 0.0F) ? reaching() : Seen_light{float3(0.0F), float3(0.0F)};
+                return metal::any(found.radiance != 0.0F) ? reaching() : Seen_light{};
             };
-            return light.density > 0.0F && at.agrees(light.direction) && !at.is_straight_transmission(light.direction) ? seen() : Seen_light{float3(0.0F), float3(0.0F)};
+            return light.density > 0.0F && at.agrees(light.direction) && !at.is_straight_transmission(light.direction) ? seen() : Seen_light{};
         };
         return (... + shone(sources));
     }
