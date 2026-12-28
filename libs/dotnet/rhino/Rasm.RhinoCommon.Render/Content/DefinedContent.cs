@@ -256,7 +256,7 @@ public sealed record ContentSection(HostView.Section View, ContentScope Scope) {
                 .Within(args => IO.lift(() => { args.ExpandableContentUI.AddSection(new DefinedContentSection(this)); }))).As();
 }
 
-internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsibleSection {
+file sealed class DefinedContentSection : EtoContentUISection3, ICollapsibleSection {
     private readonly ContentSection _section;
     private readonly HostedSection _hosted;
 
@@ -364,7 +364,7 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
             None: () => RenderNative.rhino_content_data_remove((CRhRdkContent*)content.CppPointer, key)), content)).Map(_ => content).OnMainThread;
 }
 
-internal sealed class DefinedContentSerializer(ContentSerializer row)
+file sealed class DefinedContentSerializer(ContentSerializer row)
     : RenderContentSerializer(row.FileExtension.Name, row.ContentKind, row.Read.IsSome || row.Load.IsSome, row.Write.IsSome) {
 
     // --- [DESCRIPTIONS]

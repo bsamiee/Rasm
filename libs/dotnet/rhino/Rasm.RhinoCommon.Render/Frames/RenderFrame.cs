@@ -146,9 +146,9 @@ public sealed class RenderFrame : IRenderedFrame {
     public IO<Unit> Add(params Seq<RenderChannel> channels)
         => Use(window =>
             from missing in Fin.Succ(channels.Filter(channel => !window.IsChannelAvailable(channel.Id)).Distinct().Strict())
-            let wired = _owner.Filter(_ => missing.Exists(static channel => channel.Wireframe))
-            from wires in wired.Traverse(held => Wired(window, held.Document, held.Camera)).As()
-            from added in Calls.Each(missing.Filter(channel => wired.IsNone || !channel.Wireframe), (channel, index) => Added(window, channel, index))
+            let wireframeOwner = _owner.Filter(_ => missing.Exists(static channel => channel.Wireframe))
+            from wires in wireframeOwner.Traverse(held => AddWireframe(window, held.Document, held.Camera)).As()
+            from added in Calls.Each(missing.Filter(channel => wireframeOwner.IsNone || !channel.Wireframe), (channel, index) => Added(window, channel, index))
             select unit).OnMainThread;
 
     public IO<Unit> Show(RenderChannel channel)
@@ -264,7 +264,7 @@ public sealed class RenderFrame : IRenderedFrame {
     private static unsafe Fin<Unit> Set(RenderWindow window, RenderChannel channel, rhino_render_channel stated)
         => Native.Value<Unit>(channel, _ => Native.Sent<rhino_render_channel, rhino_status>(stated, row => RenderNative.rhino_render_window_channel_set(window.SessionId, row)), window);
 
-    private static Fin<Unit> Wired(RenderWindow window, RhinoDoc doc, CameraView camera)
+    private static Fin<Unit> AddWireframe(RenderWindow window, RhinoDoc doc, CameraView camera)
         => camera.Projection().Bind(projection => Try.lift(() => {
             using (projection)
                 return window.AddWireframeChannel(doc, projection, camera.Pixels, new Rectangle(System.Drawing.Point.Empty, camera.Pixels));

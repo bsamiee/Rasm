@@ -122,11 +122,6 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
             from current in IO.lift(() => Stamp.Traverse(held => FileStamp.Of(file.SafeFileHandle, Path).Bind(now => Fault.Unless(now == held, RhinoReason.Unreadable, Path))).As())
             select result).Bracket().MapFail(error => error.IsExceptional ? Fault.Of(RhinoReason.Unreadable, Path, inner: error) : error);
 
-    public void Dispose() {
-        _gate.Dispose();
-        Source?.Dispose();
-    }
-
     // --- [XML]
 
     private static Fin<FrameFile> Decoded(FilePath path, XElement xml, FileStream file, Fin<FileStamp> stamp)
@@ -172,4 +167,11 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
     private static Option<string> Text(XElement parent, XName part) => Optional((string?)parent.Attribute(part) ?? (string?)parent.Element(part));
 
     private static Fin<T> Parsed<T>(string text) where T : IParsable<T> => T.TryParse(text, CultureInfo.InvariantCulture, out T? value) ? value : Fault.Of(RhinoReason.Unqualified, text);
+
+    // --- [CLEANUP]
+
+    public void Dispose() {
+        _gate.Dispose();
+        Source?.Dispose();
+    }
 }

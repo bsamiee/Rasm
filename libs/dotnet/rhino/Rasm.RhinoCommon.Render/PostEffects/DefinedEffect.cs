@@ -253,14 +253,14 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     }
 }
 
-internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, ICollapsibleSection, ICollapsibleSection2, ICollapsibleSection3 where TState : notnull {
+file sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, ICollapsibleSection, ICollapsibleSection2, ICollapsibleSection3 where TState : notnull {
     private readonly PostEffectType _stage;
     private readonly EffectDefinition<TState> _definition;
     private readonly Func<RhinoDoc, StateSource<TState>, HostView.Section> _build;
     private Option<(HostView.Section View, HostedSection Hosted)> _built;
     private Option<ICollapsibleSectionHolder2> _holder;
 
-    public EffectSection(PostEffect effect, EffectDefinition<TState> definition, Func<RhinoDoc, StateSource<TState>, HostView.Section> build)
+    internal EffectSection(PostEffect effect, EffectDefinition<TState> definition, Func<RhinoDoc, StateSource<TState>, HostView.Section> build)
         => (PostEffectId, _stage, _definition, _build) = (effect.Id, effect.PostEffectType, definition, build);
 
     private Option<(HostView.Section View, HostedSection Hosted)> Built => _built = _built || Resolved();

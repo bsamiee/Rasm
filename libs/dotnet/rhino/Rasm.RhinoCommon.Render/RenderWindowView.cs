@@ -21,8 +21,8 @@ namespace Rasm.RhinoCommon.Render;
 // --- [VALUES] --------------------------------------------------------------------------
 
 internal static class Provider {
-    public static readonly ProviderId<RhinoSettings> RhinoSettings = new(ProviderIds.RhinoSettings);
-    public static readonly ProviderId<IDisposable> PostEffects = new(ProviderIds.RdkRenderingPostEffects);
+    internal static readonly ProviderId<RhinoSettings> RhinoSettings = new(ProviderIds.RhinoSettings);
+    internal static readonly ProviderId<IDisposable> PostEffects = new(ProviderIds.RdkRenderingPostEffects);
 }
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -98,16 +98,16 @@ internal abstract class RenderWindowFrame : HostFrame, IHelp {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class SectionModels {
-    public static IO<Unit> Mount(Seq<HostView.Section> views, ICollection<ICollapsibleSection> into)
+    internal static IO<Unit> Mount(Seq<HostView.Section> views, ICollection<ICollapsibleSection> into)
         => IO.lift(() => views.Choose(static view => view.Built(held =>
             Read(held, Provider.RhinoSettings, static settings =>
                     IO.lift(() => Conversions.Required(Optional(settings.ActiveView()).Map(static active => active.Document))))
                 .Map(document => new RowScope(view.Identity, Some(document))))).Iter(section => into.Add(section)));
 
-    public static IO<TResult> Read<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> read) where T : class
+    internal static IO<TResult> Read<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> read) where T : class
         => With(section, provider, read, write: false);
 
-    public static IO<TResult> Write<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> edit) where T : class
+    internal static IO<TResult> Write<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> edit) where T : class
         => With(section, provider, edit, write: true);
 
     private static IO<TResult> With<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> useData, bool write) where T : class
@@ -119,7 +119,7 @@ internal static class SectionModels {
             from committed in when(write, IO.lift(() => model.Commit(provider.Id))).As()
             select result).BracketFail().OnMainThread;
 
-    public static HostEvent<Unit> DataChanged(EtoCollapsibleSection section, Guid provider)
+    internal static HostEvent<Unit> DataChanged(EtoCollapsibleSection section, Guid provider)
         => HostEvent.Of<Rhino.UI.Controls.DataSource.EventArgs>(h => section.DataChanged += h, h => section.DataChanged -= h)
             .Choose(args => Conversions.Present(args.DataType == provider, unit));
 }
