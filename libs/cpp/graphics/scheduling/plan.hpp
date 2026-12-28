@@ -76,6 +76,8 @@ struct Reach {
 
 inline constexpr auto stands_whole = std::numeric_limits<std::uint32_t>::max();
 
+inline constexpr auto hands_on = std::numeric_limits<std::uint32_t>::max();
+
 struct Reads {
     std::vector<Resource> resources{};
     std::vector<Record> records{};
@@ -545,14 +547,17 @@ private:
         };
         const auto swept = [&](std::vector<std::uint32_t> pictures, auto) {
             std::ranges::for_each(std::views::indices(resources_.size()) | std::views::filter([&](std::size_t index) { return resources_[index].source == scheduling_source_previous; }),
-                [&](std::size_t index) { pictures[index + 1U] = resources_[index].earlier != 0U ? resources_[index].earlier : pictures[written(resources_[index].pair) + 1U] + 1U; });
+                [&](std::size_t index) {
+                    const auto stated = resources_[index].earlier;
+                    pictures[index + 1U] = stated == hands_on ? 0U : stated != 0U ? stated : pictures[written(resources_[index].pair) + 1U] + 1U;
+                });
             std::ranges::for_each(std::views::indices(steps_.size()) | std::views::filter([&](std::size_t index) { return selection.steps[index] != 0U; }), [&](std::size_t index) {
                 std::uint32_t decided{};
                 touches(steps_[index], [&](std::uint32_t resource, scheduling_access access) { decided = access != scheduling_access_written ? std::max(decided, pictures[resource]) : decided; });
                 touches(steps_[index], [&](std::uint32_t resource, scheduling_access access) {
                     const bool writes = resource != 0U && access != scheduling_access_read;
                     const auto stated = writes && resources_[resource - 1U].source == scheduling_source_next ? resources_[resource - 1U].earlier : 0U;
-                    pictures[resource] = !writes ? pictures[resource] : stated != 0U ? stated - 1U : std::max(pictures[resource], decided);
+                    pictures[resource] = !writes ? pictures[resource] : stated == hands_on ? 0U : stated != 0U ? stated - 1U : std::max(pictures[resource], decided);
                 });
             });
             return pictures;
@@ -564,6 +569,13 @@ private:
             const auto& resource = resources_[index];
             const bool shown = (resource.source == scheduling_source_caller || resource.source == scheduling_source_next) && !holds(resource.role) && wants(resource.role);
             return !shown || held == 0U ? held : after[index + 1U] != settled[index + 1U] ? 0U : std::max(held, settled[index + 1U] + 1U);
+        });
+    }
+
+    auto carried(const Selection& selection) const -> std::uint64_t {
+        return std::ranges::fold_left(std::views::indices(resources_.size()), std::uint64_t{}, [&](std::uint64_t held, std::size_t index) {
+            const auto& resource = resources_[index];
+            return resource.source == scheduling_source_previous && resource.earlier == hands_on && selection.places[index + 1U] != 0U ? held | bit(resource.pair) : held;
         });
     }
 
@@ -590,7 +602,8 @@ private:
             .shape = digest(false),
             .reach = {reach[0], reach[1]},
             .step = spacing,
-            .earlier = earlier(selection)
+            .earlier = earlier(selection),
+            .carried = carried(selection)
         };
     }
 
@@ -643,6 +656,11 @@ constexpr auto as_role(std::uint32_t role, scheduling_resource content) -> sched
 constexpr auto forgetting(scheduling_resource content, double pictures) -> scheduling_resource {
     constexpr auto farthest = 1.0e6;
     content.earlier = pictures < farthest ? 1U + static_cast<std::uint32_t>(std::ceil(std::max(pictures, 0.0))) : 0U;
+    return content;
+}
+
+constexpr auto handing_on(scheduling_resource content) -> scheduling_resource {
+    content.earlier = hands_on;
     return content;
 }
 

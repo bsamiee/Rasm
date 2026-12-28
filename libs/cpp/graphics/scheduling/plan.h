@@ -72,7 +72,8 @@ typedef struct scheduling_resource {
     uint32_t step
         MEANING("Pixels of the finished picture that one texel spans along a side, at its first level. 0 counts as 1, and UINT32_MAX says that all of it stands in every window, as a table or a small "
                 "copy of the whole picture does, so that no read of it widens one");
-    uint32_t earlier MEANING("For a kept pair that forgets: pictures that decide its state to a step of its format, counted back from the one that wrote it, which is 1. 0 where the passes tell");
+    uint32_t earlier MEANING("For a kept pair that forgets: pictures that decide its state to a step of its format, counted back from the one that wrote it, which is 1. 0 where the passes tell, and "
+                             "UINT32_MAX where this picture writes the state before it on unchanged");
 } scheduling_resource;
 
 // --- [PASSES]
@@ -232,6 +233,7 @@ struct scheduling_plan {
     uint32_t earlier MEANING("Pictures that decide this one, counted back from it: 1 where it decides itself, 2 where the one before counts too, 0 where all of them do. It holds for a request with "
                              "every pair kept and for "
                              "the settings of this picture alone, so scheduling_first_frame asks each earlier picture for its own");
+    uint64_t carried MEANING("Pairs whose state this picture writes on unchanged, a bit for each pair number. The last picture that changed one decides it, and earlier leaves them out");
 };
 
 // --- [REQUEST]
@@ -258,10 +260,12 @@ typedef size_t (*scheduling_planner MEANING("Answers the bytes a plan takes, and
                                             "Equal requests write equal bytes into storage at one address, which is a multiple of 16"))(
     const void* record, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-typedef uint32_t (*scheduling_frame_reader MEANING("Answers earlier of the plan of a frame, asked with every pair kept"))(void* _Nullable context, uint64_t frame);
+typedef uint32_t (*scheduling_frame_reader MEANING("Answers earlier of the plan of a frame, asked with every pair kept, and writes its carried where it has any. While a pair is "
+                                                  "carried it is asked back to the first frame, so a caller keeps the answers of settings that stand still"))(
+    void* _Nullable context, uint64_t frame, uint64_t* carried);
 
 static_assert(sizeof(scheduling_resource) == 72U && sizeof(scheduling_argument) == 56U && sizeof(scheduling_constant) == 12U && sizeof(scheduling_target) == 40U);
-static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_chain) == 40U && sizeof(scheduling_pass) == 136U && sizeof(scheduling_plan) == 56U && sizeof(scheduling_request) == 32U
+static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_chain) == 40U && sizeof(scheduling_pass) == 136U && sizeof(scheduling_plan) == 64U && sizeof(scheduling_request) == 32U
               && sizeof(scheduling_refusal) == 40U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -27,7 +27,7 @@ internal struct SimulationMemory: Sendable {
             return Double(
                 unsafe withUnsafePointer(to: counted) { counted in
                     unsafe scheduling_first_frame(
-                        UInt64(target), UInt64(held), { counted, tick in unsafe counted?.assumingMemoryBound(to: ((UInt64) -> UInt32).self).pointee(tick) ?? 0 },
+                        UInt64(target), UInt64(held), { counted, tick, _ in unsafe counted?.assumingMemoryBound(to: ((UInt64) -> UInt32).self).pointee(tick) ?? 0 },
                         UnsafeMutableRawPointer(mutating: counted))
                 })
         }
