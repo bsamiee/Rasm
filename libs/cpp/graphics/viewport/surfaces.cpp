@@ -66,6 +66,7 @@ struct Picture {
     std::uint32_t role{};
     bool required{};
     bool any_size{};
+    scheduling_format format{scheduling_format_any};
 };
 
 struct Seat {
@@ -100,8 +101,7 @@ auto drawn(const scheduling_request& request, const Kernel& kernel, std::initial
     Plan plan{request, kernel.result};
     auto resources = surface_of(plan);
     std::ranges::transform(pictures, std::back_inserter(resources), [&](const Picture& picture) {
-        const auto stated = plan.picture(scheduling_format_any);
-        const auto content = picture.any_size ? scheduling::any_size(stated) : stated;
+        const auto content = picture.any_size ? scheduling::any_size(plan.picture(picture.format)) : plan.picture(picture.format);
         return picture.required ? plan.required(picture.role, content) : plan.supplied(picture.role, content);
     });
     plan.output(
@@ -149,6 +149,20 @@ auto planned(const viewport_toning& toning, const scheduling_request& request) -
                 {{.role = viewport_tone_role_table, .any_size = true}, {.role = viewport_tone_role_color}, {.role = viewport_tone_role_measure}, {.role = viewport_tone_role_tint}},
                 {Record{table}, listed(colors, std::array{1.0F, 1.0F, 1.0F, 1.0F})});
         });
+}
+
+auto planned(const viewport_lighting& lighting, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    constexpr auto taps = 4.0F;
+    return every(flat("camera.camera.lens", lighting.camera), within_limits(lighting)).transform([&] {
+        return drawn(request,
+            {.function = "viewport_lit", .result = viewport_lit_role_picture, .weight = 1.0F + (2.0F * taps)},
+            {{.role = viewport_lit_role_light, .required = true, .any_size = true},
+                {.role = viewport_lit_role_light_depths, .required = true, .any_size = true},
+                {.role = viewport_lit_role_light_identities, .any_size = true, .format = scheduling_format_rg32_uint},
+                {.role = viewport_lit_role_tint},
+                {.role = viewport_lit_role_scene}},
+            {Record{lighting}});
+    });
 }
 
 auto planned(const viewport_relief& relief, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -339,6 +353,15 @@ auto planned(const viewport_texturing& texturing, const scheduling_request& requ
         });
 }
 
+auto planned(const viewport_board& board, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(flat("camera.camera.lens", board.camera), within_limits(board)).transform([&] {
+        return drawn(request,
+            {.function = "viewport_boarded", .result = viewport_board_role_result},
+            {{.role = viewport_board_role_picture, .required = true, .any_size = true}, {.role = viewport_board_role_scene}, {.role = viewport_board_role_nearest}},
+            {Record{board}});
+    });
+}
+
 // --- [VISIBILITY]
 
 auto rounds_of(const metal_occlusion_filter& filter, const scheduling_request& request) -> std::vector<metal_occlusion_filter> {
@@ -430,8 +453,16 @@ extern "C" auto viewport_tone_plan(const viewport_toning* toning, const scheduli
     return scheduling::stated([&] { return planned(*toning, *request); }, storage, size, refusal);
 }
 
+extern "C" auto viewport_lit_plan(const viewport_lighting* lighting, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*lighting, *request); }, storage, size, refusal);
+}
+
 extern "C" auto viewport_texture_plan(const viewport_texturing* texturing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*texturing, *request); }, storage, size, refusal);
+}
+
+extern "C" auto viewport_board_plan(const viewport_board* board, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*board, *request); }, storage, size, refusal);
 }
 
 extern "C" auto viewport_relief_plan(const viewport_relief* relief, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
