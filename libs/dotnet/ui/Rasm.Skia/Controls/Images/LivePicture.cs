@@ -33,10 +33,6 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
         }).IfNone(() => Backing.Stated(content)));
     }
 
-    internal static View Pictured(ItemPicture picture, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures,
-        Option<SKSize> footprint = default, Option<FootprintPolicy> policy = default)
-        => Pictured(picture is ItemPicture.Live live ? live with { Arrived = live.Arrived || pictures(live) } : picture, footprint, policy);
-
     internal static View Pictured(ItemPicture picture, Option<SKSize> footprint = default, Option<FootprintPolicy> policy = default)
         => ImageRegistration.Whole.Place(picture, s_cover with { Footprint = footprint, FootprintPolicy = policy.IfNone(s_cover.FootprintPolicy) });
 

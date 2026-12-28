@@ -132,7 +132,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
             Key = new Key.Named(nameof(Response<double>.Blend)).Under(Value.Key),
             Name = Readout.Words.Write(format.Culture, "Curve.Blend"),
         };
-        return new Flex(PhysicalAxis.Horizontal, Seq<View>(new ChoiceField<ResponseBlend>(new Chosen<ResponseBlend>.One(blend))) + Tools
+        return new Flex(PhysicalAxis.Horizontal, Seq<View>(new ChoiceField<ResponseBlend>(blend)) + Tools
             + Fitting(held, format).ToSeq()
             + Distribution.Map(spread => (View)new Text(Readout.Words.Write(format.Culture, "Curve.Acts", ("share", format.Write(Scale.Percent.Notation, Acting(held, spread, up))))) {
                 Role = TypeRole.Note, MaxLines = 1, Style = StyleRole.Caption,

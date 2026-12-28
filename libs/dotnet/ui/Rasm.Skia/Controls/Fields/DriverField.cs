@@ -44,7 +44,7 @@ public sealed record DriverField<T>(Bound<Driven<T>> Value) : View.Component whe
             Key = new Key.Named(nameof(Driver)).Under(Value.Key),
         };
         string number = Readout.Words.Write(context.Format.Culture, "Driver.Number");
-        return new(new Chosen<Option<Key>>.One(source)) {
+        return new(source) {
             Kind = ControlKind.Menu,
             Offered = Option<Key>.None.Cons(drivers.Map(static driver => Some(driver.Key))),
             Identity = Some<Func<Option<Key>, Key>>(static chosen => chosen.IfNone(static () => new Key.Slot(nameof(Driven<T>.Value)))),
@@ -56,11 +56,11 @@ public sealed record DriverField<T>(Bound<Driven<T>> Value) : View.Component whe
     private View Answering(Following<T> held, Driver driver, QuantityFormat format) {
         bool valued = held.Response.Measure == ResponseMeasure.Value;
         Scale along = valued ? driver.Scale with { Usual = driver.Reach } : Scale.Percent;
-        Seq<View> tools = driver.Distribution.IsSome && Value.Settable ? Seq<View>(new ChoiceField<ResponseMeasure>(new Chosen<ResponseMeasure>.One(
+        Seq<View> tools = driver.Distribution.IsSome && Value.Settable ? Seq<View>(new ChoiceField<ResponseMeasure>(
             Value.Focused(static driven => driven.Following.Map(static following => following.Response.Measure), (driven, measure) => driven.Measured(driver, measure)) with {
                 Key = new Key.Named(nameof(ResponseMeasure)).Under(Value.Key),
                 Name = Readout.Words.Write(format.Culture, "Curve.Measure"),
-            }))) : [];
+            })) : [];
         return Value.Response.Curve.Map<View>(curve => new CurveEditor(curve) {
             Kind = Kind,
             Along = along,
@@ -89,11 +89,11 @@ public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : V
             Face = (key, _) => Stopped(held, key, along, format),
         }.Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), Painted(held, along))).IfNone(Bound.Blank).Grown();
         Seq<View> tools = Value.Settable && Response<T>.Blends.Count > 1
-            ? Seq<View>(new ChoiceField<ResponseBlend>(new Chosen<ResponseBlend>.One(Value.Focused(static held => Some(held.Blend), static (held, blend) => held with { Blend = blend },
+            ? Seq<View>(new ChoiceField<ResponseBlend>(Value.Focused(static held => Some(held.Blend), static (held, blend) => held with { Blend = blend },
                 new Domain<ResponseBlend>.Offered(Response<T>.Blends)) with {
                 Key = new Key.Named(nameof(Response<T>.Blend)).Under(Value.Key),
                 Name = Readout.Words.Write(format.Culture, "Curve.Blend"),
-            })) { Kind = ControlKind.Menu }) + Tools
+            }) { Kind = ControlKind.Menu }) + Tools
             : Tools;
         return new Flex(PhysicalAxis.Horizontal, track.Cons(tools)) {
             Gap = Gap.Row,

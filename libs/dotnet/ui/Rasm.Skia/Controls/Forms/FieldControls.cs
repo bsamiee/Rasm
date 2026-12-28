@@ -128,7 +128,7 @@ internal sealed record FieldControls {
         : IShapeReader<View> where T : notnull {
         public View Read<TItem>() where TItem : notnull
             => Values switch {
-                Bound<HashSet<TItem>> values => Controls.Offered(new Chosen<TItem>.Many(values), values, Kind, Arrangement),
+                Bound<HashSet<TItem>> values => Controls.Offered<TItem>(values, values, Kind, Arrangement),
                 _ => new Readout<T>(Values),
             };
     }
@@ -160,10 +160,7 @@ internal sealed record FieldControls {
             None: () => masked && bound is Bound<string> text
                 ? new TextField(text) { Kind = kind.IfNone(ControlKind.Text) }
                 : Chosen(bound, kind, Results || arrangement, face, numeric, samples, nested));
-        View control = (drawn is Slider slider ? slider with {
-            Behind = slider.Behind + samples.Bind(held => held.Shown(bound)).ToSeq(),
-            SharedColumns = SharedColumns,
-        } : drawn).Showing(bound);
+        View control = (drawn is ISlider slider ? slider.Placed(behind: samples.Bind(held => held.Shown(bound)).ToSeq(), columns: SharedColumns) : drawn).Showing(bound);
         return (control with {
             Key = bound.Key,
             Behavior = control.Behavior with {
@@ -210,7 +207,7 @@ internal sealed record FieldControls {
             _ when DrivenValues.InnerShape(typeof(T)) is { IsSome: true } inner => inner.Bind(shape => shape.Read(new Driving<T>(this, bound, kind, arrangement, samples)))
                 .IfNone(() => new Readout<T>(bound)),
             Bound<bool> flag => new Toggle(flag) { Kind = kind.IfNone(ControlKind.ToggleSwitch) },
-            { Domain: Domain<T>.Offered } => Offered(new Chosen<T>.One(bound), bound, kind, arrangement, face),
+            { Domain: Domain<T>.Offered } => Offered<T>(bound, bound, kind, arrangement, face),
             Bound<Unicolour> color => new ColorPicker(color) { Kind = kind.IfNone(ControlKind.Bar) },
             Bound<ColorRamp> ramp => new GradientEditor(ramp),
             Bound<ResponseCurve> curve => new CurveEditor(curve) { Kind = kind.IfNone(ControlKind.Bar) },
@@ -223,12 +220,12 @@ internal sealed record FieldControls {
             _ when bound.Domain is Domain<T>.File || typeof(T).IsAssignableTo(typeof(FileSystemInfo))
                 => new FileField<T>(bound) { Kind = kind.IfNone(ControlKind.Text) },
             Bound<string> text => new TextField(text) { Kind = kind.IfNone(ControlKind.Text) },
-            Bound<Seq<string>> texts => new TokenField<string>(texts),
+            Bound<Seq<string>> texts => new ChoiceField<string>(texts),
             Bound<NodaTime.LocalDate> or Bound<NodaTime.LocalTime> or Bound<NodaTime.LocalDateTime> or Bound<NodaTime.DateInterval> or Bound<NodaTime.YearMonth>
                 => new DateField<T>(bound) { Kind = kind.IfNone(ControlKind.Text) },
             Bound<Shortcut> chord => new ShortcutField(chord),
             _ => StateShape.Of<T>() switch {
-                StateShape.Choice => Offered(new Chosen<T>.One(bound), bound, kind, arrangement, face),
+                StateShape.Choice => Offered<T>(bound, bound, kind, arrangement, face),
                 StateShape.Sequence { Element: StateShape.Choice item, Set: true }
                     => item.Read(new Many<T>(this, bound, kind, arrangement)),
                 StateShape.Maybe maybe => maybe.Inner.Read(new Present<T>(bound, kind.IfNone(ControlKind.ToggleSwitch), maybe.Instance)),

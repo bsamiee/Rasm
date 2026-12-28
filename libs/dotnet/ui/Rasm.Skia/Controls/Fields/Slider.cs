@@ -16,7 +16,51 @@ namespace Rasm.Skia.Controls.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public abstract record Slider : View.Component {
+[SmartEnum]
+public sealed partial class CaptionPlace {
+    public static readonly CaptionPlace Within = new(None, leads: false);
+    public static readonly CaptionPlace Hidden = new(None, leads: false);
+    public static readonly CaptionPlace Above = new(PhysicalAxis.Vertical, leads: true);
+    public static readonly CaptionPlace Below = new(PhysicalAxis.Vertical, leads: false);
+    public static readonly CaptionPlace Leading = new(PhysicalAxis.Horizontal, leads: true);
+    public static readonly CaptionPlace Trailing = new(PhysicalAxis.Horizontal, leads: false);
+
+    internal Option<PhysicalAxis> Beside { get; }
+    internal bool Leads { get; }
+
+    public bool ShowsName => Beside == Some(PhysicalAxis.Vertical);
+}
+
+public sealed record SliderStyle : Monoid<SliderStyle> {
+    public static SliderStyle Empty { get; } = new();
+
+    public Option<CaptionPlace> Caption { get; init; }
+    public Option<bool> MarksDefault { get; init; }
+    public Option<bool> ShowsArrows { get; init; }
+    public Option<AxisRange> Band { get; init; }
+    public Option<BoxSizing> Thumb { get; init; }
+
+    public SliderStyle Combine(SliderStyle rhs)
+        => new() {
+            Caption = rhs.Caption | Caption,
+            MarksDefault = rhs.MarksDefault | MarksDefault,
+            ShowsArrows = rhs.ShowsArrows | ShowsArrows,
+            Band = rhs.Band | Band,
+            Thumb = rhs.Thumb | Thumb,
+        };
+}
+
+internal interface ISlider {
+    bool ShowsName(Context context);
+
+    View Placed(Option<View> label = default, Seq<View> behind = default, Option<Key> columns = default);
+}
+
+public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T : notnull {
+    private static readonly StyleSheet s_span = Inked(StyleRole.Span, new ColorValue.Hue(HueRole.Mark));
+    private static readonly StyleSheet s_soft = Inked(StyleRole.Handle, new ColorValue.Ink(Ink.Soft));
+    private static readonly StyleSheet s_mark = Inked(StyleRole.Handle, new ColorValue.Hue(HueRole.Mark));
+
     public ControlKind Kind { get; init; } = ControlKind.Bar;
     public Option<ValueTrack> Track { get; init; }
     public Option<View> Label { get; init; }
@@ -27,19 +71,14 @@ public abstract record Slider : View.Component {
     public Option<double> Neutral { get; init; }
     public Option<Factor> Fine { get; init; }
     public Option<(Factor Pitch, Factor Spacing, Seq<Factor> Steps)> Ladder { get; init; }
-    internal Option<Key> SharedColumns { get; init; }
-
-    private protected Slider() { }
+    private Option<Key> SharedColumns { get; init; }
 
     public bool ShowsName(Context context)
         => Kind == ControlKind.Scrub || ((Kind == ControlKind.Bar || Kind == ControlKind.Dial)
             && context.Style<SliderStyle>().Combine(Style.Rules.Of<SliderStyle>()).Caption.Exists(static place => place.ShowsName));
-}
 
-public sealed record Slider<T>(Bound<T> Value) : Slider where T : notnull {
-    private static readonly StyleSheet s_span = Inked(StyleRole.Span, new ColorValue.Hue(HueRole.Mark));
-    private static readonly StyleSheet s_soft = Inked(StyleRole.Handle, new ColorValue.Ink(Ink.Soft));
-    private static readonly StyleSheet s_mark = Inked(StyleRole.Handle, new ColorValue.Hue(HueRole.Mark));
+    View ISlider.Placed(Option<View> label, Seq<View> behind, Option<Key> columns)
+        => this with { Label = Label || label, Behind = Behind + behind, SharedColumns = columns || SharedColumns };
 
     private static StyleSheet Inked(StyleRole role, ColorValue color) => new([(role, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(color)) })]);
 

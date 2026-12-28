@@ -77,7 +77,7 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
                           from pair in Paired(key, numbers)
                           select (Accessible.Derived with {
                               Role = AccessRole.Handle,
-                              Label = MeasurementViews.Numbered(Value, measured.Format.Culture, pair, numbers.Count / 2),
+                              Label = EditingViews.Numbered(Value, measured.Format.Culture, pair, numbers.Count / 2),
                               Value = new AccessValue.Text(measured.Format.Write(scale.Notation, numbers.Skip(2 * pair).Take(2))),
                           }).Describing(Value)).IfNone(Accessible.Derived),
             },

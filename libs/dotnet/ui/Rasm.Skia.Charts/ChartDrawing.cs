@@ -394,7 +394,7 @@ internal sealed class ChartDrawing {
     }
 
     private Option<View> Saved
-        => _navigation.Filter(_ => !_chart.Saved.IsEmpty).Map<View>(navigation => new ChoiceField<PlotPlane>(new Chosen<PlotPlane>.One(navigation.Plane)) {
+        => _navigation.Filter(_ => !_chart.Saved.IsEmpty).Map<View>(navigation => new ChoiceField<PlotPlane>(navigation.Plane) {
             Offered = _chart.Saved.Map(static saved => saved.Plane),
             Face = plane => new Item<PlotPlane>(_chart.Saved.Find(saved => saved.Plane == plane).Map(static saved => saved.Name).IfNone(() => plane.Spoken(plane.Center, _format))),
         });

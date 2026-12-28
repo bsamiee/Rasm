@@ -20,6 +20,9 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
     public Seq<View> Actions { get; init; }
     public Option<Func<Option<T>, IO<Unit>>> Submitted { get; init; }
 
+    public PickerField(Bound<T> value, Func<SKRect, IO<Option<T>>> pick)
+        : this(value.Mapped(static current => Some(current), chosen => chosen.ToFin(Fault.Of(EditingReason.Missing, value.Key))), pick) => Clears = false;
+
     public override View Drawn(Context context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         Option<T> held = Value.Mixed ? None : Value.Value.Flatten();
@@ -54,11 +57,4 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
 
         IO<Unit> Apply(Option<T> next) => Value.Write(EditPhase.Commit, next) >> Submitted.Map(submit => submit(next)).IfNone(unitIO);
     }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class PickerField {
-    public static PickerField<T> Of<T>(Bound<T> value, Func<SKRect, IO<Option<T>>> pick) where T : notnull
-        => new(value.Mapped(static current => Some(current), chosen => chosen.ToFin(Fault.Of(EditingReason.Missing, value.Key))), pick) { Clears = false };
 }

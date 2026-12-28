@@ -24,9 +24,9 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
     public Option<ValueTrack> Track { get; init; }
     public Option<ColorRamp> Thresholds { get; init; }
     public Option<T> Prior { get; init; }
-    public Option<Polarity> Polarity { get; init; }
+    public Option<StyleState> Rise { get; init; }
     public Option<Seq<double>> Trend { get; init; }
-    public Option<ColorMode> Coloring { get; init; } = ColorMode.Value;
+    public Option<StyleRole> Colored { get; init; } = StyleRole.Stat;
 
     public override View Drawn(Context context) {
         QuantityFormat format = Value.Formatted(context.Format);
@@ -91,9 +91,10 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
                      select (View)new Text(written) {
                          Role = TypeRole.Note,
                          Style = new(StyleRole.Label) {
-                             States = Polarity.Map(polarity => double.Sign(change) * polarity.Sign).IfNone(0) switch {
-                                 > 0 => [StyleState.Good],
-                                 < 0 => [StyleState.Refused],
+                             States = double.Sign(change) switch {
+                                 > 0 => toHashSet(Rise.ToSeq()),
+                                 < 0 when Rise == Some(StyleState.Good) => [StyleState.Refused],
+                                 < 0 when Rise == Some(StyleState.Refused) => [StyleState.Good],
                                  _ => [],
                              },
                          },
@@ -107,7 +108,11 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
 
         Flex Card(Seq<View> content)
             => new(PhysicalAxis.Vertical, content) {
-                Style = new(StyleRole.Card) { Rules = (from mode in Coloring from color in figures.Tint select mode.Sheet(color)).IfNone(StyleSheet.Empty) },
+                Style = new(StyleRole.Card) {
+                    Rules = (from role in Colored
+                             from color in figures.Tint
+                             select new StyleSheet([(role, role == StyleRole.Card ? ViewStyle.Contrasting(color) : ViewStyle.Empty with { Text = Some(color) })])).IfNone(StyleSheet.Empty),
+                },
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
                 Spoken = Accessible.Derived with { Role = AccessRole.Group },
             };
@@ -123,23 +128,6 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
            })) {
                BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
            };
-}
-
-[SmartEnum]
-public sealed partial class Polarity {
-    public static readonly Polarity Positive = new(1);
-    public static readonly Polarity Negative = new(-1);
-
-    internal int Sign { get; }
-}
-
-[SmartEnum]
-public sealed partial class ColorMode {
-    public static readonly ColorMode Value = new(static color => new StyleSheet([(StyleRole.Stat, ViewStyle.Empty with { Text = Some(color) })]));
-    public static readonly ColorMode Background = new(static color => new StyleSheet([(StyleRole.Card, ViewStyle.Contrasting(color))]));
-
-    [UseDelegateFromConstructor]
-    internal partial StyleSheet Sheet(ColorValue color);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

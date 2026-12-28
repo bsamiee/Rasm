@@ -74,7 +74,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         };
 
     private ChoiceField<Unicolour> Choices(Seq<Unicolour> offered)
-        => new(new Chosen<Unicolour>.One(Value)) {
+        => new(Value) {
             Kind = ControlKind.Swatches,
             Offered = offered,
             Face = static color => new Item<Unicolour>(ColorText.Written(color, ColourSpace.Rgb)).Styled(picture: new ItemPicture.Drawn(Patch(color))),

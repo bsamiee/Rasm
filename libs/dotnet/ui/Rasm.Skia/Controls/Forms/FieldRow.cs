@@ -64,7 +64,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
     }
 
     internal Seq<Seq<View>> Rows(Tracks columns, Context context) {
-        Option<Slider> named = Control is Slider slider && slider.ShowsName(context) ? Some(slider) : None;
+        Option<ISlider> named = Control is ISlider slider && slider.ShowsName(context) ? Some(slider) : None;
         bool within = named.IsSome || Placement == LabelPlacement.Within;
         bool replaced = !within && Validation == ValidationPlacement.Inline && Refused.IsSome;
         View label = Quieted(Refusal.Filter(_ => replaced).IfNone(() => new Text(Highlight.Marked(Label, context.Format.Culture)) { Key = Subject.Caption() }) with {
@@ -72,7 +72,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
             MaxLines = 1,
             Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(Help) },
         });
-        View control = Shown(named.Map<View>(slider => slider with { Label = slider.Label || Some(label) }).IfNone(Control), label.Key.Filter(_ => !within && !replaced));
+        View control = Shown(named.Map(slider => slider.Placed(label)).IfNone(Control), label.Key.Filter(_ => !within && !replaced));
         Seq<Seq<View>> lines = (within, Placement == LabelPlacement.Above, Tools.IsEmpty) switch {
             (true, _, true) => [[Spanned(control, columns)]],
             (true, _, false) => [[Spanned(Tooled(control), columns)]],

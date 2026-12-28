@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -10,13 +11,48 @@ using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
+using Rasm.Skia.Text;
+using Rasm.Traversals;
 using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Fields;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class MeasurementViews {
+public static class EditingViews {
+    extension<T>(Content<T> content) where T : notnull {
+        public HashSet<StyleState> States
+            => content switch {
+                Content<T>.Pending => [StyleState.Busy],
+                Content<T>.Ready or Content<T>.Empty => [],
+                Content<T>.Failed => [StyleState.Refused],
+            };
+
+        public View Drawn(Func<T, View> ready)
+            => content switch {
+                Content<T>.Pending pending => pending.Prior.Map(value => ready(value).WithState(StyleState.Busy))
+                    .IfNone(() => new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting()))),
+                Content<T>.Ready held => ready(held.Value),
+                Content<T>.Empty or Content<T>.Failed => content.Message.Map(static text => (View)new View.Text(text) { Role = TypeRole.Note }).IfNone(static () => new View.Layers()) with {
+                    Style = ElementStyle.None with { States = content.States },
+                    Spoken = Accessible.Derived with { Role = AccessRole.Status },
+                },
+            };
+    }
+
+    extension(Search search) {
+        public Seq<Span> Marked(string text, CultureInfo culture) => search.Marked(text, [text], [], culture);
+
+        internal Seq<Span> Marked(string text, Seq<Span> runs, Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> under, CultureInfo culture)
+            => (under + search.Ranges(text, culture).Map(static hit => (At: hit, Role: Some(StyleRole.Mark), States: HashSet<StyleState>()))).Strict() switch {
+                { IsEmpty: true } => runs.Filter(static run => run.Text.Length > 0),
+                var marks => Span.Cut(runs, marks.Bind(static mark => Seq(mark.At.Start.Value, mark.At.End.Value)))
+                    .Offsets(0, static (at, piece) => at + piece.Text.Length, (piece, at) => marks
+                        .Filter(mark => mark.At.Start.Value <= at && mark.At.End.Value >= at + piece.Text.Length)
+                        .Fold(piece, static (held, mark) => held with { Role = mark.Role | held.Role, States = held.States.Union(mark.States) })),
+            };
+    }
+
     extension<T>(Measurement<T> measured) where T : notnull {
         public View Reading
             => measured.Text.Map<View>(text => new View.Text(text) {

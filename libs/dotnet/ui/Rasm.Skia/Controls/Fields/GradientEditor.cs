@@ -45,7 +45,7 @@ public sealed record GradientEditor(Bound<ColorRamp> Value) : View.Component {
             Snaps = Snaps,
             Face = (key, at) => Stopped(placed.Face(key, at) with { Style = StyleRole.Stop }, key, format, context),
         }).Drawn(track.Plane, Painted(ramp))).IfNone(Bound.Blank).Grown();
-        return (new Flex(PhysicalAxis.Horizontal, Seq(bar) + (offered.IsEmpty ? [] : Seq<View>(new ChoiceField<ColorRamp>(new Chosen<ColorRamp>.One(Value)) {
+        return (new Flex(PhysicalAxis.Horizontal, Seq(bar) + (offered.IsEmpty ? [] : Seq<View>(new ChoiceField<ColorRamp>(Value) {
             Kind = ControlKind.Menu,
             Offered = offered.Map(static preset => preset.Value),
             Face = ramp => new Item<ColorRamp>(names.Find(ramp).IfNone(() => Item.Named(unit, ramp).Name)).Styled(picture: new ItemPicture.Drawn(Painted(ramp))),

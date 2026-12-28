@@ -31,7 +31,7 @@ public sealed record ColorPair(ColorSource Display, ColorSource Print);
 public static class Picker {
     public static Field<TState, T> Of<TState, T>(
         Expression<Func<TState, T>> member, Func<Bound<T>, RhinoDoc, IO<T>> pick, Func<T, string>? named = null) where TState : notnull where T : notnull
-        => Row.Of(member).Drawn(bound => PickerField.Of(bound, _ => new DocumentSource.Modeless()
+        => Row.Of(member).Drawn(bound => new PickerField<T>(bound, _ => new DocumentSource.Modeless()
             .Use(doc => (StockDialog.Attended >> pick(bound, doc)).OnMainThread)
             .Map(static chosen => Some(chosen))
             | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<T>.None))) with {
