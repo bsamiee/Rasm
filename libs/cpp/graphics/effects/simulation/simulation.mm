@@ -2,7 +2,7 @@
 
 #include <filesystem>
 
-#include "graphics/effects/simulation/interface_digest.h"
+#include "interface_digest.h"
 
 using graphics::scheduling::Cause;
 using graphics::scheduling::each;

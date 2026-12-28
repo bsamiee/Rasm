@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Metal/MTLTypes.h>
+#import <Metal/MTLTypes.h>
 #include <dispatch/dispatch.h>
 #include <objc/objc.h>
 #include <simd/simd.h>

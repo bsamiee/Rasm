@@ -1,7 +1,7 @@
 #pragma once
 
 #include <MacTypes.h>
-#include <Metal/MTLTypes.h>
+#import <Metal/MTLTypes.h>
 #include <objc/objc.h>
 #include <simd/packed.h>
 

@@ -1,15 +1,15 @@
 #pragma once
 
-#include "graphics/materials/slots.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "slots.h"
 #include "texel.h"
 #ifdef __METAL_VERSION__
 #include "bake.h"
 #include "graphics/imaging/relief/domain.h"
-#include "graphics/shading/kernel.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
 #include "stage.h"
 #endif
 

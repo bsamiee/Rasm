@@ -2,9 +2,9 @@
 
 #import <Foundation/Foundation.h>
 #include <MacTypes.h>
-#include <Metal/MTLPixelFormat.h>
-#include <Metal/MTLTexture.h>
-#include <Metal/MTLTypes.h>
+#import <Metal/MTLPixelFormat.h>
+#import <Metal/MTLTexture.h>
+#import <Metal/MTLTypes.h>
 #import <Metal/Metal.h>
 #include <objc/objc.h>
 

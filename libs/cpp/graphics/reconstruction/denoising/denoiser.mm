@@ -34,8 +34,8 @@
 #include <unordered_map>
 #include <utility>
 
-#include "graphics/reconstruction/denoising/interface_digest.h"
 #include "graphics/scheduling/transients.hpp"
+#include "interface_digest.h"
 #include "status.hpp"
 
 namespace {

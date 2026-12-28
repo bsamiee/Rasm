@@ -1,8 +1,8 @@
 #pragma once
 
-#include <Metal/MTLPixelFormat.h>
+#import <Metal/MTLPixelFormat.h>
 #import <Metal/MTLTexture.h>
-#include <Metal/MTLTypes.h>
+#import <Metal/MTLTypes.h>
 #import <MetalFX/MetalFX.h>
 #include <objc/objc.h>
 #include <simd/simd.h>

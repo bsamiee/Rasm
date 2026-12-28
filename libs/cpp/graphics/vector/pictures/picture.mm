@@ -1,6 +1,6 @@
 #include "picture.h"
 
-#import <objc/runtime.h>
+#include <objc/runtime.h>
 #include <simd/simd.h>
 
 #include <atomic>
@@ -15,7 +15,7 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/vector/contours.h"
-#include "graphics/vector/pictures/interface_digest.h"
+#include "interface_digest.h"
 
 #pragma clang assume_nonnull begin
 
