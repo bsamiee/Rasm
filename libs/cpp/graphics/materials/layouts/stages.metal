@@ -81,7 +81,7 @@ struct Search_frame {
 
 static inline auto stands_in(const float4 whole, const float4 piece) -> float2 { return metal::clamp(0.5F * (whole.xy + whole.zw), piece.xy, piece.zw); }
 
-static inline auto bond_listed(
+[[gnu::always_inline]] static inline auto bond_listed(
     const material_units laid, const material_unit_object wall, const uint object, const constant material_unit_search& search, const Search_frame frame, const Unit_rows rows) -> void {
     const Set_out_wall set = laid.set_out(wall, laid.bond.module(laid.sides(), Pattern_period()));
     const float3 start(laid.start(wall), 0.0F);
@@ -125,7 +125,7 @@ static inline auto bond_listed(
     fold(Steps<4U>(), uint4(0U), probed);
 }
 
-static inline auto cell_listed(
+[[gnu::always_inline]] static inline auto cell_listed(
     const material_units laid, const material_unit_object wall, const uint object, const constant material_unit_search& search, const Search_frame frame, const Unit_rows rows) -> void {
     struct Walk {
         uint part;
@@ -136,8 +136,6 @@ static inline auto cell_listed(
     const float2 middle = frame.low + (float2(frame.square) + 0.5F) * frame.cell - start;
     const Surface_location at{float3(middle, 0.0F), float3(0.0F), float3(0.0F)};
     const Unit_layout<Unit_distortion> layout{laid, laid.module(Pattern_period()), at, 0.5F * metal::max(frame.cell.x, frame.cell.y), {}, {}, object, start};
-    const bool2 ended = float3(wall.high).xy > float3(wall.low).xy;
-    const float4 edges(metal::select(float2(-INFINITY), float3(wall.low).xy + laid.margin, ended), metal::select(float2(INFINITY), float3(wall.high).xy - laid.margin, ended));
 
     const auto entered = [&](const uint, const Walk held) {
         const auto part = layout.part_at(held.part, held.first);
@@ -152,7 +150,7 @@ static inline auto cell_listed(
             const auto rectangle = [&] {
                 const float2 half_extent = place.half_extent - 0.5F * float2(laid.joint);
                 const float4 whole(center - half_extent, center + half_extent);
-                const float4 piece(metal::max(whole.xy, edges.xy), metal::min(whole.zw, edges.zw));
+
                 const bool level = place.axis.x > 0.0F;
                 const auto listed = [&] {
                     rows.write(search,
@@ -167,10 +165,10 @@ static inline auto cell_listed(
                             place.rise,
                             laid.sides().z,
                             laid.sides().z},
-                        piece,
+                        whole,
                         whole);
                 };
-                metal::all(piece.zw > piece.xy) && frame.holds(stands_in(whole, piece)) ? listed() : void();
+                metal::all(half_extent > 0.0F) && frame.holds(center) ? listed() : void();
             };
             const auto outlined = [&] {
                 const auto corner = [&](const uint index) {
@@ -232,14 +230,14 @@ static inline auto cell_listed(
     fold(Steps<material_cell_units>(), Walk{0U, 0U}, entered, [](const Walk held) { return held.first < material_cell_corners; });
 }
 
-static inline auto listing_of(const material_units laid, const material_unit_object wall) -> material_unit_listing {
+[[gnu::always_inline]] static inline auto listing_of(const material_units laid, const material_unit_object wall) -> material_unit_listing {
     const bool2 ended = float3(wall.high).xy > float3(wall.low).xy;
-    const auto shaped = [&] { return fold(Steps<material_cell_units>(), false, [&](const uint index, const bool held) { return held || laid.cell.parts[index].sides > 2U; }); };
+
     return !metal::all(laid.size > 0.0F)                                       ? material_unit_listing_undivided
            : laid.angle != 0.0F                                                ? material_unit_listing_turned
            : laid.arch.span > 0.0F && laid.arch.rise > 0.0F                    ? material_unit_listing_arched
            : !laid.bonded() && laid.tessellation != material_tessellation_cell ? material_unit_listing_drawn
-           : !laid.bonded() && metal::any(ended) && shaped()                   ? material_unit_listing_crossed
+           : wall.edges.count > 0U || (!laid.bonded() && metal::any(ended))    ? material_unit_listing_loose
                                                                                : material_unit_listing_whole;
 }
 
@@ -258,8 +256,19 @@ MATERIAL_STAGE(material_shade_variation);
     const material_unit_object wall = laid.owner(object);
     const bool3 ended = float3(wall.high) > float3(wall.low);
     const float3 smallest = laid.bonded() ? laid.bond.smallest(laid.bond.module(laid.sides(), Pattern_period())) : float3(laid.pitch(), laid.sides().z);
-    measure =
-        material_unit_measure{listing_of(laid, wall), smallest, metal::select(float3(-INFINITY, -INFINITY, 0.0F), float3(wall.low), ended), metal::select(float3(INFINITY), float3(wall.high), ended)};
+    const auto longer = [&](const uint index, const float held) {
+        return metal::max(held, metal::max3(laid.bond.sizes.first[index].size[0], laid.bond.sizes.first[index].size[1], laid.bond.sizes.first[index].size[2]));
+    };
+    const float side = fold(Steps<field_rows_limit>(laid.bond.sizes.count), metal::max3(laid.sides().x, laid.sides().y, laid.sides().z), longer);
+    const auto reached = [&](const uint index, const float2 held) {
+        const float4 reach = metal::abs(float4(laid.cell.corners[index].reach));
+        return metal::max(held, float2(metal::dot(reach.xy, laid.pitch()), metal::dot(reach.zw, laid.pitch())));
+    };
+    const float2 cell = fold(Steps<material_cell_corners>(), float2(side), reached);
+    const float3 largest = laid.bonded() ? float3(side) : float3(2.0F * metal::max(cell.x, cell.y));
+    measure = material_unit_measure{
+        listing_of(laid, wall), smallest, largest, metal::select(float3(-INFINITY, -INFINITY, 0.0F), float3(wall.low), ended), metal::select(float3(INFINITY), float3(wall.high), ended)
+    };
 }
 
 [[kernel, host_name("material_units_units_listed")]] void units_listed(const device material_units& stated [[buffer(0)]],

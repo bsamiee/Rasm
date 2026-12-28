@@ -31,6 +31,8 @@ struct Layout_record {
     std::string kernels;
     std::vector<Address> objects;
     std::vector<Address> choices;
+    std::vector<material_set_corner> edges;
+
     std::vector<const char* _Nullable> kinds;
     std::map<std::uint32_t, const char* _Nullable> lots;
 };
@@ -48,16 +50,20 @@ struct Set_units {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto layout_record(const material_design& design, std::span<const material_node> given, std::size_t node, const std::function<bool(std::string_view)>& published)
+auto layout_record(const material_design& design, std::span<const material_node> given, std::uint32_t object, std::size_t node, const std::function<bool(std::string_view)>& published)
     -> std::expected<Layout_record, scheduling::Failure>;
+
+auto faces(const Layout_record& record, const material_unit_request& request, const material_unit_measure& measure) -> std::vector<material_unit_region>;
 
 auto landed(Layout_record record, material_landing along, material_landing up) -> Layout_record;
 
-auto searches(const material_unit_request& request, const material_unit_measure& measure) -> std::expected<std::vector<Unit_search>, scheduling::Failure>;
+auto searches(std::span<const material_unit_region> faces, const material_unit_measure& measure, material_unit_state state) -> std::expected<std::vector<Unit_search>, scheduling::Failure>;
 
 auto expected_units(std::span<const Unit_search> searches) -> material_unit_totals;
 
 auto arranged(std::span<const material_set_unit> units, std::span<const material_set_corner> corners) -> Set_units;
+
+auto cut_out(const Layout_record& record, const Set_units& whole, std::span<const material_unit_region> faces, const material_unit_measure& measure) -> Set_units;
 
 auto start_of(const Set_units& found, const Unit_count& count, material_landing along, material_landing up) -> material_unit_start;
 
