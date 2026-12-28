@@ -158,23 +158,21 @@ public closed record GradientShape {
 
     public sealed record Radial(UnitPoint Center) : GradientShape {
         public Factor Radius { get; init; } = Factor.Unit;
+        public Option<UnitPoint> Focus { get; init; }
+        public Fraction FocalRadius { get; init; }
     }
 
     public sealed record Sweep(UnitPoint Center, float Start) : GradientShape {
         public float Span { get; init; } = 360f;
     }
 
-    public sealed record Conical(UnitPoint From, Fraction FromRadius, UnitPoint To, Fraction ToRadius) : GradientShape;
-
     internal SKShader? Shader(SKRect frame, SKColorF[] colors, SKColorSpace space, float[] positions, SKShaderTileMode tile, SKMatrix local) {
         Vector2 size = new(frame.Width, frame.Height);
         return this switch {
             Linear { Angle: var angle } => Directed(angle),
             Axial { Axis: var axis } => SKShader.CreateLinearGradient(Point(axis.From), Point(axis.To), colors, space, positions, tile, local),
-            Radial { Center: var center, Radius: var radius } => SKShader.CreateRadialGradient(Point(center), (float)radius * Reach(center), colors, space, positions, tile, local),
+            Radial { Center: var center, Radius: var radius, Focus: var focus, FocalRadius: var inner } => Focused(focus.IfNone(center), inner, center, radius),
             Sweep { Center: var center, Start: var start, Span: var span } => Swept(Point(center), start, span),
-            Conical { From: var from, FromRadius: var first, To: var to, ToRadius: var last } => SKShader.CreateTwoPointConicalGradient(
-                Point(from), (float)first * Reach(from), Point(to), (float)last * Reach(to), colors, space, positions, tile, local),
         };
 
         SKPoint Point(UnitPoint at) => new(frame.Left + size.X * (float)at.X, frame.Top + size.Y * (float)at.Y);
@@ -186,6 +184,10 @@ public closed record GradientShape {
             Vector2 half = new Vector2(cos, sin) * (Vector2.Dot(Vector2.Abs(new(cos, sin)), size) / 2f);
             return SKShader.CreateLinearGradient((SKPoint)(-half), (SKPoint)half, colors, space, positions, tile, SKMatrix.CreateTranslation(frame.MidX, frame.MidY).PostConcat(local));
         }
+
+        SKShader? Focused(UnitPoint focus, Fraction inner, UnitPoint center, Factor outer)
+            => SKShader.CreateTwoPointConicalGradient(
+                Point(focus), (float)inner * Reach(focus), Point(center), (float)outer * Reach(center), colors, space, positions, tile, local);
 
         SKShader? Swept(SKPoint center, float start, float span)
             => SKShader.CreateSweepGradient(center, colors, space, positions, tile, 0f, float.Abs(span),
