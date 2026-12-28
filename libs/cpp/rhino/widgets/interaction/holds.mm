@@ -621,7 +621,7 @@ auto sample_of(const List& list, std::ranges::input_range auto&& columns) -> Edi
     return {.components = std::move(components), .requested = std::move(requested), .values = std::move(values), .contact = {}};
 }
 
-auto terminal(const Holding& held, rhino_display_event_kind kind, std::optional<void*&> replacement = {}) -> Event {
+auto terminal(const Holding& held, rhino_display_event_kind kind, std::optional<CRhinoObject*&> replacement = {}) -> Event {
     auto contact = contact_of(held);
     std::ranges::for_each(contact, [&](rhino_display_contact& ended) {
         ended.sampled = held.accepted.and_then(&Edit_sample::contact).transform([](const rhino_display_contact& sample) static { return sample.sampled; }).value_or(ended.sampled);
@@ -693,7 +693,7 @@ auto Cancel_hold::operator()(Holding* _Nonnull held) const noexcept -> void {
     });
 }
 
-auto drop(Hold held, Clock::time_point now, std::optional<void*&> replacement) -> std::expected<void, values::Rhino_error> {
+auto drop(Hold held, Clock::time_point now, std::optional<CRhinoObject*&> replacement) -> std::expected<void, values::Rhino_error> {
     return values::require(owns(*held), values::Rhino_error::declined).and_then([&] {
         const std::unique_ptr<Holding> owned{held.release()};
         auto& list = *owned->list;

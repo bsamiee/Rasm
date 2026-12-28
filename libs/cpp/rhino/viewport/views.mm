@@ -227,17 +227,17 @@ auto match_perspective(std::uint32_t serial, std::span<const rhino_point> world,
 
 }
 
-extern "C" rhino_status rhino_perspective_match(uint32_t view, const rhino_point* world, const rhino_screen_point* screen, size_t count, void* viewport) noexcept {
+extern "C" rhino_status rhino_perspective_match(uint32_t view, const rhino_point* world, const rhino_screen_point* screen, size_t count, ON_Viewport* viewport) noexcept {
     return values::boundary(
         [=](ON_Viewport& target) {
             return values::require_main_thread()
                 .and_then([=] { return values::build_from(std::bind_front<match_perspective>(view), values::elements_of(world, count), values::elements_of(screen, count)); })
                 .transform([&target](const ON_Viewport& matched) { target = matched; });
         },
-        borrowed(static_cast<ON_Viewport*>(viewport)));
+        borrowed(viewport));
 }
 
-extern "C" rhino_status rhino_viewport_camera_set(uint32_t document, rhino_uuid viewport, const void* projection, bool record) noexcept {
+extern "C" rhino_status rhino_viewport_camera_set(uint32_t document, rhino_uuid viewport, const ON_Viewport* projection, bool record) noexcept {
     return values::boundary(
         [=](const ON_Viewport& camera) {
             return writable_viewport_at(document, viewport).and_then([&](CRhinoViewport& target) {
@@ -246,10 +246,10 @@ extern "C" rhino_status rhino_viewport_camera_set(uint32_t document, rhino_uuid 
                 });
             });
         },
-        borrowed(static_cast<const ON_Viewport*>(projection)));
+        borrowed(projection));
 }
 
-extern "C" rhino_status rhino_viewport_state_restore(void* viewport, const void* snapshot) noexcept {
+extern "C" rhino_status rhino_viewport_state_restore(CRhinoViewport* viewport, const CRhinoViewport* snapshot) noexcept {
     return values::boundary(
         [](CRhinoViewport& target, const CRhinoViewport& source) static {
             return values::require_main_thread().and_then([&] { return values::require(source.View().m_vp.IsValid(), values::Rhino_error::invalid); }).and_then([&] {
@@ -260,13 +260,13 @@ extern "C" rhino_status rhino_viewport_state_restore(void* viewport, const void*
                 return values::require(target.ViewportId() == identity, values::Rhino_error::mismatched);
             });
         },
-        borrowed(static_cast<CRhinoViewport*>(viewport)),
-        borrowed(static_cast<const CRhinoViewport*>(snapshot)));
+        borrowed(viewport),
+        borrowed(snapshot));
 }
 
 // --- [CONSTRUCTION_PLANES]
 
-extern "C" rhino_status rhino_construction_z_axis_set(void* viewport, bool visible) noexcept {
+extern "C" rhino_status rhino_construction_z_axis_set(CRhinoViewport* viewport, bool visible) noexcept {
     return values::boundary(
         [visible](CRhinoViewport& target) {
             return values::require_main_thread().and_then([&] {
@@ -279,7 +279,7 @@ extern "C" rhino_status rhino_construction_z_axis_set(void* viewport, bool visib
                 return values::require(target.View().m_bShowConstructionZAxis == visible || apply(), values::Rhino_error::declined);
             });
         },
-        borrowed(static_cast<CRhinoViewport*>(viewport)));
+        borrowed(viewport));
 }
 
 // --- [CAPTURES]
@@ -517,8 +517,7 @@ auto capture_view(const rhino_view_capture& request, const rhino_rows& receiver)
         return values::build_from([&](CRhinoDoc& document, const ON_3dmView& view, const CDisplayPipelineAttributes& style) { return capture_layer(document, view, style, request, receiver); },
             values::document_of(request.document),
             render::view_of(request.view),
-            request.draft == nullptr ? values::display_attributes_of(request.mode)
-                                     : values::present<const CDisplayPipelineAttributes>(static_cast<const DisplayAttrsMgrListDesc*>(request.draft)->m_pAttrs, values::Rhino_error::missing));
+            request.draft == nullptr ? values::display_attributes_of(request.mode) : values::present<const CDisplayPipelineAttributes>(request.draft->m_pAttrs, values::Rhino_error::missing));
     });
 }
 
@@ -549,7 +548,7 @@ auto draw_tile(const CRhinoPrintInfo& info, CDisplayPipelineAttributes used, con
 
 }
 
-extern "C" rhino_status rhino_print_tile_read(const void* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels) noexcept {
+extern "C" rhino_status rhino_print_tile_read(const CRhinoPrintInfo* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels) noexcept {
     return values::boundary(
         [mode, &tile](const CRhinoPrintInfo& info, const rhino_rows& receiver) {
             return values::require_main_thread().and_then([&tile] { return rectangle(tile); }).and_then([&](const ON_4iRect& area) {
@@ -557,7 +556,7 @@ extern "C" rhino_status rhino_print_tile_read(const void* print_info, const rhin
                                        : values::display_attributes_of(*mode).and_then([&](const CDisplayPipelineAttributes& style) { return draw_tile(info, style, area, receiver); });
             });
         },
-        borrowed(static_cast<const CRhinoPrintInfo*>(print_info)),
+        borrowed(print_info),
         values::receiver_of(pixels));
 }
 

@@ -199,7 +199,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
         private unsafe Fin<Unit> Reported(int rows)
             => Native.Available
-                ? Native.Value<bool>(pipeline, proceed => HostNative.rhino_post_effect_report((void*)Pipelines.Pointer(pipeline), rows, proceed), pipeline)
+                ? Native.Value<bool>(pipeline, proceed => HostNative.rhino_post_effect_report((IRhRdkPostEffectPipeline*)Pipelines.Pointer(pipeline), rows, proceed), pipeline)
                     .Bind(static resumed => resumed ? Fin.Succ(unit) : Errors.Cancelled)
                 : Try.lift(() => ((IProgress<int>)pipeline).Report(rows)).Run();
     }

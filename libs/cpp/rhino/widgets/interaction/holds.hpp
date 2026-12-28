@@ -130,7 +130,7 @@ auto resolve(Holding& held, std::span<const std::uint32_t> components, std::span
 
 // --- [ENDING]
 
-auto drop(Hold held, Clock::time_point now, std::optional<void*&> replacement = std::nullopt) -> std::expected<void, values::Rhino_error>;
+auto drop(Hold held, Clock::time_point now, std::optional<CRhinoObject*&> replacement = std::nullopt) -> std::expected<void, values::Rhino_error>;
 
 auto dismiss(Hold held, Clock::time_point now) -> void;
 

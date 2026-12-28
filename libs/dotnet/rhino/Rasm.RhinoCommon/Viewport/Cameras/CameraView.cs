@@ -446,7 +446,7 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
             using ViewportInfo projection = new(row.Viewport);
             return Projected(projection)
                 .Bind(_ => row.View is not RhinoPageView && Native.Available
-                    ? HostNative.rhino_viewport_camera_set(doc.RuntimeSerialNumber, row.Viewport.Id, (void*)Interop.NativeNonConstPointer(projection), record).ToFin(row.Viewport.Id, unit)
+                    ? HostNative.rhino_viewport_camera_set(doc.RuntimeSerialNumber, row.Viewport.Id, (ON_Viewport*)Interop.NativeNonConstPointer(projection), record).ToFin(row.Viewport.Id, unit)
                     : CameraPose.Applied(row.Viewport, projection, record))
                 .Map(_ => Blur.Iter(blur => Focus(row.Viewport, blur)));
         });

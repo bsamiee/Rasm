@@ -93,14 +93,14 @@ public sealed record DrawState {
             ? Try.lift(pipeline.Flush).Run().Bind(_ => Native.Sent(ClipTesting, clipping => Native.Sent(Side.Map(static held => held.Line.Value.Beside(held.Opposite)), side => Native.Value<nint>(this, prior => {
                 fixed (nint* lights = replacement) {
                     rhino_frame_projection change = new() {
-                        projection = (void*)Projection.Map(Interop.NativeNonConstPointer).IfNone(nint.Zero),
+                        projection = (ON_Viewport*)Projection.Map(Interop.NativeNonConstPointer).IfNone(nint.Zero),
                         lights = (ON_Light**)lights,
                         light_count = (nuint)Lights.Map(static held => held.Count).IfNone(0),
                         clipping = clipping,
                         side = side,
                         flags = Flags,
                     };
-                    return HostNative.rhino_frame_push((void*)Interop.NativeNonConstPointer(pipeline), &change, (rhino_prior_frame**)prior);
+                    return HostNative.rhino_frame_push((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &change, (rhino_prior_frame**)prior);
                 }
             }, pipeline, this))))
             : Fault.Of(RhinoReason.Unavailable, this);
@@ -110,6 +110,6 @@ public sealed record DrawState {
 
     private static unsafe Fin<Unit> PopFrame(DisplayPipeline pipeline, nint prior)
         => (Try.lift(pipeline.Flush).Run(),
-            Native.Value<Unit>(pipeline, _ => HostNative.rhino_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (rhino_prior_frame*)prior), pipeline))
+            Native.Value<Unit>(pipeline, _ => HostNative.rhino_frame_pop((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), (rhino_prior_frame*)prior), pipeline))
             .Apply(static (_, _) => unit).As();
 }

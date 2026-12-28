@@ -321,7 +321,7 @@ extern "C" rhino_status rhino_display_list_interrupt(rhino_session* session, rhi
 extern "C" rhino_status rhino_display_list_apertures_set(rhino_session* session,
     rhino_handle handle,
     uint64_t definition,
-    void* pipeline,
+    CRhinoDisplayPipeline* pipeline,
     rhino_pipeline_stage_flags stage,
     const rhino_display_aperture* _Nullable rows,
     size_t row_count,
@@ -337,14 +337,12 @@ extern "C" rhino_status rhino_display_list_apertures_set(rhino_session* session,
                 values::elements_of(rows, row_count),
                 values::elements_of(vertices, vertex_count));
         },
-        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
+        borrowed(pipeline));
 }
 
-extern "C" rhino_status rhino_display_list_draw(rhino_session* session, rhino_handle handle, void* pipeline) noexcept {
+extern "C" rhino_status rhino_display_list_draw(rhino_session* session, rhino_handle handle, CRhinoDisplayPipeline* pipeline) noexcept {
     return entry<&Session::widgets, &widgets::State::scene>(
-        session,
-        [handle](widgets::Scene& held, CRhinoDisplayPipeline& target) { return widgets::draw_list(held, handle, target, widgets::Clock::now()); },
-        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
+        session, [handle](widgets::Scene& held, CRhinoDisplayPipeline& target) { return widgets::draw_list(held, handle, target, widgets::Clock::now()); }, borrowed(pipeline));
 }
 
 extern "C" rhino_status rhino_display_list_drag(rhino_session* session, rhino_handle handle, uint32_t document) noexcept {

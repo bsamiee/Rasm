@@ -284,7 +284,7 @@ auto frame(const rhino_shape_request& request) -> std::expected<rhino_shape_answ
     getter.AcceptNothing(stated.accept_nothing ? TRUE : FALSE);
     getter.EnableTransparentCommands(stated.transparent_commands ? TRUE : FALSE);
     return values::all(prompt(request.prompt, [&](const wchar_t* text) { getter.SetFramePrompt(text); }),
-        values::require(stated.geometry != nullptr && getter.SetObjectOn(static_cast<const ON_Object*>(stated.geometry)) != FALSE, values::Rhino_error::mismatched))
+        values::require(stated.geometry != nullptr && getter.SetObjectOn(stated.geometry) != FALSE, values::Rhino_error::mismatched))
         .and_then([&] {
             const auto got = getter.GetFrame();
             return answer<CRhinoGet::frame>(

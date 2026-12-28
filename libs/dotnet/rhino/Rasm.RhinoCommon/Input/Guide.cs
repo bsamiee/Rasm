@@ -92,7 +92,7 @@ public sealed record Guide {
             rhino_guide guide = (this with { Constraint = native }).Lowered(static _ => 0U);
             return Configured(getter, new rhino_getter_settings {
                 guide = &guide,
-                geometry = (void*)geometry.Map(Interop.NativeGeometryConstPointer).IfNone(0),
+                geometry = (ON_Geometry*)geometry.Map(Interop.NativeGeometryConstPointer).IfNone(0),
                 preview = preview,
                 flags = TimesOutAtOnce ? rhino_getter_flags.immediate_timeout : rhino_getter_flags.none,
             }, geometry.ToSeq());
@@ -100,7 +100,7 @@ public sealed record Guide {
 
     internal static unsafe Fin<Unit> Configured(GetBaseClass getter, rhino_getter_settings settings, params Seq<GeometryBase> held) {
         Fin<Unit> set = Native.Available
-            ? HostNative.rhino_getter_configure((void*)Prompt.Pointer(getter), &settings).ToFin(getter.GetType(), unit)
+            ? HostNative.rhino_getter_configure((CRhinoGet*)Prompt.Pointer(getter), &settings).ToFin(getter.GetType(), unit)
             : Fault.Of(RhinoReason.Unavailable, getter.GetType());
         GC.KeepAlive(getter);
         GC.KeepAlive(held);

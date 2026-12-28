@@ -65,13 +65,13 @@ public static class Captures {
 
     internal static unsafe Fin<T> Image<T>(object source, ViewInfo view, rhino_view_capture request, Func<rhino_view_image, Fin<T>> read, DisplayModeDescription? draft = null)
         => Native.Rows<rhino_view_image, Fin<T>>(source, read, rows => {
-            rhino_view_capture capture = request with { view = Viewed(view), draft = draft is null ? null : (void*)ModeStore.Pointer(draft) };
+            rhino_view_capture capture = request with { view = Viewed(view), draft = draft is null ? null : (DisplayAttrsMgrListDesc*)ModeStore.Pointer(draft) };
             return HostNative.rhino_view_capture_read(&capture, *rows);
         }, view, draft).Bind(images => images.Head.ToFin(Fault.Of(RhinoReason.Missing, source))).Bind(identity);
 
     public static unsafe rhino_render_view Viewed(ViewInfo view)
         => new() {
-            viewport = (void*)Interop.NativeNonConstPointer(view.Viewport),
+            viewport = (ON_Viewport*)Interop.NativeNonConstPointer(view.Viewport),
             blur = (rhino_focal_blur)view.FocalBlurMode,
             blur_distance = view.FocalBlurDistance,
             blur_aperture = view.FocalBlurAperture,

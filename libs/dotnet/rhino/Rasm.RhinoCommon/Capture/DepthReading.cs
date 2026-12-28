@@ -179,7 +179,7 @@ public sealed class DepthReading {
 
     private static unsafe IO<Option<(double Depth, Point3d World)>> Hit(RhinoViewport viewport, System.Drawing.Point pixel)
         => IO.lift(() => Native.Value<rhino_depth_hit>(pixel,
-            hit => HostNative.rhino_depth_client_read((void*)Interop.NativeNonConstPointer(viewport), pixel, hit), viewport)
+            hit => HostNative.rhino_depth_client_read((CRhinoViewport*)Interop.NativeNonConstPointer(viewport), pixel, hit), viewport)
             .Map(static hit => Conversions.Present(DrawnHit(hit.depth), (Depth: (double)hit.depth, World: hit.world)))).OnMainThread;
 
     internal static bool DrawnHit(double depth) => depth is >= 0d and < 1d;

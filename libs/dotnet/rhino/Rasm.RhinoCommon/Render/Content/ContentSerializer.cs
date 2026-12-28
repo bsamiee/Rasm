@@ -55,13 +55,13 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
             select stored).OnMainThread;
 
     private static unsafe IO<Option<Seq<byte>>> Held(RenderContent content, rhino_content_data_key key)
-        => IO.lift(() => Native.Rows<byte, byte>(key.key, identity, rows => HostNative.rhino_content_data_read((void*)content.CppPointer, key, *rows), content).Map(static bytes => Some(bytes))
+        => IO.lift(() => Native.Rows<byte, byte>(key.key, identity, rows => HostNative.rhino_content_data_read((CRhRdkContent*)content.CppPointer, key, *rows), content).Map(static bytes => Some(bytes))
             .BindFail(static error => error.Only(RhinoReason.Missing) ? Option<Seq<byte>>.None : error)).OnMainThread;
 
     private static unsafe IO<Unit> Put(RenderContent content, rhino_content_data_key key, Option<Seq<byte>> bytes)
         => IO.lift(() => Native.Value<byte>(key.key, _ => bytes.Match(
-            Some: held => Native.Pinned<byte, rhino_status>(held.ToArray(), data => HostNative.rhino_content_data_write((void*)content.CppPointer, key, data, (nuint)held.Count)),
-            None: () => HostNative.rhino_content_data_remove((void*)content.CppPointer, key)), content)).Map(static _ => unit).OnMainThread;
+            Some: held => Native.Pinned<byte, rhino_status>(held.ToArray(), data => HostNative.rhino_content_data_write((CRhRdkContent*)content.CppPointer, key, data, (nuint)held.Count)),
+            None: () => HostNative.rhino_content_data_remove((CRhRdkContent*)content.CppPointer, key)), content)).Map(static _ => unit).OnMainThread;
 }
 
 internal sealed class DefinedContentSerializer(ContentSerializer row)

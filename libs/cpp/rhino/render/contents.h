@@ -6,6 +6,7 @@
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/identities.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,7 +25,7 @@ typedef enum rhino_bake_state : uint32_t { rhino_bake_state_written, rhino_bake_
 
 typedef struct rhino_bake_surface {
     const uint32_t* _Nullable ancestors;
-    const void* _Nullable material;
+    const CRhRdkContent* _Nullable material;
     size_t ancestor_count;
     uint32_t document;
     uint32_t object;
@@ -52,17 +53,17 @@ typedef struct rhino_bake_need {
 
 [[gnu::nothrow]] rhino_status rhino_content_hold_add(rhino_session* session, int32_t expected_changes, bool wait_cursor, rhino_handle* handle);
 
-[[gnu::nothrow]] rhino_status rhino_content_refresh(const void* content);
+[[gnu::nothrow]] rhino_status rhino_content_refresh(const CRhRdkContent* content);
 
 // --- [USER_DATA]
 
 [[gnu::nothrow]] rhino_status rhino_content_data_register(rhino_content_data_key key);
 
-[[gnu::nothrow]] rhino_status rhino_content_data_read(const void* content, rhino_content_data_key key, rhino_rows bytes);
+[[gnu::nothrow]] rhino_status rhino_content_data_read(const CRhRdkContent* content, rhino_content_data_key key, rhino_rows bytes);
 
-[[gnu::nothrow]] rhino_status rhino_content_data_write(const void* content, rhino_content_data_key key, const uint8_t* _Nullable data, size_t count);
+[[gnu::nothrow]] rhino_status rhino_content_data_write(const CRhRdkContent* content, rhino_content_data_key key, const uint8_t* _Nullable data, size_t count);
 
-[[gnu::nothrow]] rhino_status rhino_content_data_remove(const void* content, rhino_content_data_key key);
+[[gnu::nothrow]] rhino_status rhino_content_data_remove(const CRhRdkContent* content, rhino_content_data_key key);
 
 // --- [SERIALIZERS]
 

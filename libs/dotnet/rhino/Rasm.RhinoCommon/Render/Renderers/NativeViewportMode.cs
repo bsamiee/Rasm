@@ -139,7 +139,7 @@ internal static unsafe class NativeViewportHost {
         })).Map(static _ => unit);
 
     internal static Fin<Unit> Copied(uint instance, void* source, nint copy, object owner)
-        => Native.Value<byte>(instance, _ => HostNative.rhino_realtime_copy(source, (void*)copy), owner).Map(static _ => unit);
+        => Native.Value<byte>(instance, _ => HostNative.rhino_realtime_copy((ON_Object*)source, (ON_Object*)copy), owner).Map(static _ => unit);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static rhino_status Raised(void* context, rhino_realtime_event* raised)

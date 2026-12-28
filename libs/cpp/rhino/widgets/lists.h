@@ -9,6 +9,7 @@
 #include "rhino/guides.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/sdk.h"
 #include "rhino/views.h"
 
 #ifdef __cplusplus
@@ -901,7 +902,7 @@ typedef struct rhino_display_contact {
 typedef struct rhino_display_event {
     const double* _Nullable values RHINO_EVENT_DEFAULT;
     rhino_text text RHINO_EVENT_DEFAULT;
-    void* _Nullable* _Nullable replacement RHINO_EVENT_DEFAULT;
+    CRhinoObject* _Nullable* _Nullable replacement RHINO_EVENT_DEFAULT;
     size_t value_count RHINO_EVENT_DEFAULT;
     rhino_xform xform RHINO_EVENT_DEFAULT;
     rhino_point point RHINO_EVENT_DEFAULT;
@@ -925,7 +926,7 @@ typedef struct rhino_display_callbacks {
     rhino_status (*on)(void* _Nullable context, const rhino_display_event* event);
     void (*_Nullable released)(void* _Nullable context);
     void* _Nullable context;
-    rhino_status (*_Nullable paint)(void* _Nullable context, uint64_t definition, uint32_t part, uint32_t primitive, uint32_t fill, void* pipeline);
+    rhino_status (*_Nullable paint)(void* _Nullable context, uint64_t definition, uint32_t part, uint32_t primitive, uint32_t fill, CRhinoDisplayPipeline* pipeline);
 } rhino_display_callbacks;
 
 #undef RHINO_EVENT_DEFAULT
@@ -978,14 +979,14 @@ typedef struct rhino_display_aperture {
 [[gnu::nothrow]] rhino_status rhino_display_list_apertures_set(rhino_session* session,
     rhino_handle handle,
     uint64_t definition,
-    void* pipeline,
+    CRhinoDisplayPipeline* pipeline,
     rhino_pipeline_stage_flags stage,
     const rhino_display_aperture* _Nullable rows,
     size_t row_count,
     const rhino_display_aperture_vertex* _Nullable vertices,
     size_t vertex_count);
 
-[[gnu::nothrow]] rhino_status rhino_display_list_draw(rhino_session* session, rhino_handle handle, void* pipeline);
+[[gnu::nothrow]] rhino_status rhino_display_list_draw(rhino_session* session, rhino_handle handle, CRhinoDisplayPipeline* pipeline);
 
 [[gnu::nothrow]] rhino_status rhino_display_list_drag(rhino_session* session, rhino_handle handle, uint32_t document);
 

@@ -282,7 +282,7 @@ auto read_image(CRhinoDisplayPipeline& pipeline, const rhino_frame_image& image,
 
 }
 
-extern "C" rhino_status rhino_frame_read(void* pipeline, double tolerance, rhino_frame* frame, rhino_frame_pass* _Nullable pass) noexcept {
+extern "C" rhino_status rhino_frame_read(CRhinoDisplayPipeline* pipeline, double tolerance, rhino_frame* frame, rhino_frame_pass* _Nullable pass) noexcept {
     std::ranges::fill(borrowed(pass), rhino_frame_pass{});
     return values::boundary(
         borrowed(frame),
@@ -292,15 +292,15 @@ extern "C" rhino_status rhino_frame_read(void* pipeline, double tolerance, rhino
                 return frame_of(target, tolerance);
             });
         },
-        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
+        borrowed(pipeline));
 }
 
-extern "C" rhino_status rhino_frame_image_read(void* pipeline, const rhino_frame_image* image, rhino_rows pixels) noexcept {
+extern "C" rhino_status rhino_frame_image_read(CRhinoDisplayPipeline* pipeline, const rhino_frame_image* image, rhino_rows pixels) noexcept {
     return values::boundary(
         [](CRhinoDisplayPipeline& target, const rhino_frame_image& request, const rhino_rows& receiver) static {
             return values::require_main_thread().and_then([&] { return read_image(target, request, receiver); });
         },
-        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)),
+        borrowed(pipeline),
         borrowed(image),
         values::receiver_of(pixels));
 }
@@ -387,27 +387,27 @@ auto draw_captured(CRhinoDisplayPipeline& pipeline, const ON_Viewport& destinati
 
 }
 
-extern "C" rhino_status rhino_frame_draw(void* pipeline, double tolerance, rhino_frame_drawer draw) noexcept {
+extern "C" rhino_status rhino_frame_draw(CRhinoDisplayPipeline* pipeline, double tolerance, rhino_frame_drawer draw) noexcept {
     return values::boundary(
         [=](CRhinoDisplayPipeline& target) {
             return values::all(values::require_main_thread(), values::positive(tolerance), values::require(draw.on != nullptr, values::Rhino_error::invalid)).and_then([&] {
                 return draw_metal(target, tolerance, draw);
             });
         },
-        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
+        borrowed(pipeline));
 }
 
-extern "C" rhino_status rhino_frame_draw_nested(void* pipeline, const rhino_frame_nested* nested) noexcept {
+extern "C" rhino_status rhino_frame_draw_nested(CRhinoDisplayPipeline* pipeline, const rhino_frame_nested* nested) noexcept {
     return values::boundary(
         [](CRhinoDisplayPipeline& target, const rhino_frame_nested& request) static { return values::require_main_thread().and_then([&] { return draw_nested(target, request); }); },
-        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)),
+        borrowed(pipeline),
         borrowed(nested));
 }
 
-extern "C" rhino_status rhino_frame_draw_captured(void* pipeline, const void* destination, bool refresh) noexcept {
+extern "C" rhino_status rhino_frame_draw_captured(CRhinoDisplayPipeline* pipeline, const ON_Viewport* destination, bool refresh) noexcept {
     return values::boundary([refresh](CRhinoDisplayPipeline& target, const ON_Viewport& view) { return values::require_main_thread().and_then([&] { return draw_captured(target, view, refresh); }); },
-        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)),
-        borrowed(static_cast<const ON_Viewport*>(destination)));
+        borrowed(pipeline),
+        borrowed(destination));
 }
 
 // --- [CLIPPING]
@@ -518,7 +518,7 @@ auto apply_when(const std::optional<Value>& held, Action action) noexcept -> std
 }
 
 auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& change) -> std::expected<std::unique_ptr<rhino_prior_frame>, values::Rhino_error> {
-    const auto projection = borrowed(static_cast<const ON_Viewport*>(change.projection));
+    const auto projection = borrowed(change.projection);
     const auto set = [&change](rhino_frame_push_flags flag) { return magic_enum::enum_flags_test(change.flags, flag); };
     const bool saves_back = set(rhino_frame_push_flags_saves_back_buffer);
     const bool saves_depth = set(rhino_frame_push_flags_clears_depth);
@@ -605,15 +605,15 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
 
 }
 
-extern "C" rhino_status rhino_frame_push(void* pipeline, const rhino_frame_projection* projection, rhino_prior_frame* _Nullable* _Nonnull prior) noexcept {
+extern "C" rhino_status rhino_frame_push(CRhinoDisplayPipeline* pipeline, const rhino_frame_projection* projection, rhino_prior_frame* _Nullable* _Nonnull prior) noexcept {
     return values::boundary(
         borrowed(prior),
         [](CRhinoDisplayPipeline& target, const rhino_frame_projection& change) static { return values::require_main_thread().and_then([&] { return push_frame(target, change); }); },
-        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)),
+        borrowed(pipeline),
         borrowed(projection));
 }
 
-extern "C" rhino_status rhino_frame_pop(void* pipeline, rhino_prior_frame* _Nullable prior) noexcept {
+extern "C" rhino_status rhino_frame_pop(CRhinoDisplayPipeline* pipeline, rhino_prior_frame* _Nullable prior) noexcept {
     return values::boundary([pipeline, prior] {
         const auto pop = [&] {
             return values::require(prior == rhino_prior_frame::current && prior->pipeline == pipeline, values::Rhino_error::mismatched).and_then([&] {

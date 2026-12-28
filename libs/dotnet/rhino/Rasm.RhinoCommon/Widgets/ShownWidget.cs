@@ -67,7 +67,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     public IO<WidgetPresentation> Refresh() => Refreshed;
 
     public unsafe IO<Unit> Draw(DisplayPipeline pipeline)
-        => OnList<Unit>(pipeline, LiveHandle, list => (session, _) => HostNative.rhino_display_list_draw(session, list, (void*)Interop.NativeNonConstPointer(pipeline)))
+        => OnList<Unit>(pipeline, LiveHandle, list => (session, _) => HostNative.rhino_display_list_draw(session, list, (CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline)))
             .Bind(drawn => drawn.IsSome ? unitIO : Painted(pipeline));
 
     // --- [SESSIONS]

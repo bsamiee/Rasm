@@ -32,7 +32,7 @@ public sealed record BakeSurface(RhinoObject Owner) {
         fixed (uint* held = parents) {
             return work(new rhino_bake_surface {
                 ancestors = held,
-                material = (void*)Material.Map(static material => material.CppPointer).IfNone(nint.Zero),
+                material = (CRhRdkContent*)Material.Map(static material => material.CppPointer).IfNone(nint.Zero),
                 ancestor_count = (nuint)parents.Length,
                 document = Owner.Document?.RuntimeSerialNumber ?? 0,
                 @object = Owner.RuntimeSerialNumber,

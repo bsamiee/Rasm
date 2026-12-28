@@ -62,6 +62,6 @@ public sealed record ViewportDrawing {
 
     public static unsafe IO<uint> MeasuredRate(RhinoDoc doc, ViewportTarget target)
         => Viewports.With(doc, target, row => IO.lift(() => row.View.DisplayPipeline).Bind(pipeline => IO.lift(() => Native.Value<rhino_frame>(target,
-                frame => HostNative.rhino_frame_read((void*)Interop.NativeNonConstPointer(pipeline), RhinoMath.ZeroTolerance, frame, pass: null), pipeline)
+                frame => HostNative.rhino_frame_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), RhinoMath.ZeroTolerance, frame, pass: null), pipeline)
             .Map(static frame => frame.frames_per_second))));
 }
