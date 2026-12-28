@@ -18,7 +18,7 @@
         <ImageRecord Include="$(NativeSources)imaging/film/frame.h" MethodClassName="FilmTypes" />
         <ImageRecord Include="$(NativeSources)imaging/print/processes.h" MethodClassName="PlateTypes" />
         <ImageRecord Include="$(NativeSources)imaging/color/blue_noise.h;$(NativeSources)imaging/**/shapes.h" MethodClassName="ProceduralTypes" />
-        <ImageRecord Include="$(NativeSources)imaging/color/luminance.h;$(NativeSources)imaging/color/measures.h" MethodClassName="MeasureTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/color/measures.h" MethodClassName="MeasureTypes" />
         <ImageRecord Include="$(NativeSources)imaging/relief/*.h" Exclude="@(ImagePlan)" MethodClassName="ReliefTypes" />
         <ImageRecord Include="$(NativeSources)imaging/warping/poses.h" MethodClassName="WarpPoses" />
     </ItemGroup>

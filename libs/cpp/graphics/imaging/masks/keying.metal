@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/color/luminance.h"
+#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "keying.h"

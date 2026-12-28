@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/imaging/color/luminance.h"
+#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
