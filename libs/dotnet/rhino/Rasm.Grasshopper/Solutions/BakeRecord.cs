@@ -405,7 +405,7 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Sto
     private static Guid Row<T>(ManifestTable rows, int index) where T : ModelComponent => Conversions.Unset(Found<T>(rows, index).Map(static row => row.Id));
 
     private static Seq<(string Key, string Value)> Texts(NameValueCollection? held)
-        => held is null ? [] : toSeq(held.AllKeys.OfType<string>().Order(StringComparer.Ordinal).Select(key => (key, held[key] ?? ""))).Strict();
+        => held is null ? [] : toSeq(held.AllKeys.OfType<string>().Order(StringComparer.Ordinal)).Choose(key => Optional(held[key]).Map(value => (key, value))).Strict();
 
     // --- [MATERIALS]
 
