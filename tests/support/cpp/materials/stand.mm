@@ -111,7 +111,10 @@ auto number(NSDictionary* held, NSString* key, float absent = 0.0F) -> float {
 
 auto triple(NSArray<NSNumber*>* held) -> simd_float3 { return {held[0].floatValue, held[1].floatValue, held[2].floatValue}; }
 
-auto text(NSString* held) -> std::string { return held.UTF8String; }
+auto text(NSString* held) -> std::string {
+    const char* const found = held.UTF8String;
+    return found != nullptr ? std::string{found} : std::string{};
+}
 
 auto names(NSArray<NSString*>* _Nullable held) -> std::vector<std::string> {
     return std::views::indices(held.count) | std::views::transform([=](NSUInteger at) { return text(held[at]); }) | std::ranges::to<std::vector>();
