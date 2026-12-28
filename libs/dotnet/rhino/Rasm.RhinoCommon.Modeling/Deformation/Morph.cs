@@ -385,7 +385,7 @@ public sealed class PreparedMorph {
             from moves in Moves(fit, held.Map(static piece => piece.GetBoundingBox(accurate: false).Center).Strict())
             from copies in held.ForAll(piece => piece.IsDeformable && !Refits(piece))
                 ? Scopes.Acquired(Scopes.Transfer(held.Map(static piece => Calls.Copied<GeometryBase>(piece)))).Bind(pieces => Laid<T>(fit, moves, pieces)).BracketFail()
-                : Scopes.Transfer(held.Map((piece, index) => EditSequence<T>.Apply(piece, Step.Then<T>(copy => Edited(copy, fit, moves[index])))))
+                : Scopes.Transfer(held.Map((piece, index) => Operations.Edited(piece, Step.Then<T>(copy => Edited(copy, fit, moves[index])))))
             select Shapes<T>.Corresponding(copies));
 
     [Description("Edit of one object, so that each object of a document can take a fit of its own")]

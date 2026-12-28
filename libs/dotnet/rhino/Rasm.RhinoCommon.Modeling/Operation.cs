@@ -1,11 +1,11 @@
-using System.Runtime.CompilerServices;
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling;
 
@@ -19,6 +19,12 @@ public sealed record Operands<T>(Seq<T> First, Option<Seq<T>> Second = default) 
     internal IO<TOut> Detached<TOut>(Func<Operands<T>, IO<TOut>> work)
         => Operations.Detached(All, held => work(new(held.Take(First.Count).Strict(), Second.Map(_ => held.Skip(First.Count).Strict()))));
 }
+
+[Description("""
+    A place on a curve or a surface: a parameter of the curve or both of the surface, a length or share of the curve, a parameter of one of its segments,
+    or the nearest place to a point, no farther than a distance where one is stated
+    """)]
+public readonly union GeometryAddress(double, (CurveMeasure Measure, double Value), (int Segment, double Parameter), Point2d, Point3d, (Point3d To, double Within));
 
 public interface IOperation<in TSubject> {
     public IO<Shapes> Shape(Conditions conditions, TSubject subject);
@@ -36,56 +42,6 @@ public interface ISingleOperation<in TSubject, T> : IOperation<TSubject, Shapes<
     public new IO<T> Run(Conditions conditions, TSubject subject);
 
     IO<Shapes<T>> IOperation<TSubject, Shapes<T>>.Run(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static piece => new Shapes<T>(piece));
-}
-
-public abstract record GeometryEdit<T> : ISingleOperation<T, T> where T : GeometryBase {
-    internal virtual bool SelfContained => false;
-
-    public abstract Step<T> Stepped(Conditions conditions);
-
-    internal virtual IO<Step<T>> Prepared(Conditions conditions) => IO.lift(() => Stepped(conditions));
-
-    public virtual IO<T> Run(Conditions conditions, T subject) => new EditSequence<T>(this).Run(conditions, subject);
-
-    public virtual IO<Shapes<T>> Run(Conditions conditions, Seq<T> subjects) => new EditSequence<T>(this).Run(conditions, subjects);
-
-    private protected Step<T> Modified(Func<T, T?> change, Seq<GeometryBase> guides = default, [CallerArgumentExpression(nameof(change))] string expression = "")
-        => new(staged => Calls.OnGeometry(guides, Calls.Of(() => change(staged), expression))
-            | @catch(static error => error.IsExceptional && !error.WasCancelled, error => IO.fail<T>(Fault.Of(RhinoReason.Declined, this, inner: error))), this);
-
-    private protected static unsafe Step<T> Fitted<TSource>(Tolerances tolerances, rhino_fit_kind kind, Func<T, IO<TSource>> input) where TSource : T
-        => Step.Then<T>(staged => input(staged).Bind(source => IO.lift(() => {
-            Fin<T> result = Native.Geometry<T>(kind, made => ModelingNative.rhino_fit_create(
-                (ON_Geometry*)Interop.NativeGeometryConstPointer(source), kind, tolerances.Absolute, (ON_Geometry**)made), source);
-            return kind is rhino_fit_kind.straighten ? result.Found.Map(fit => fit.IfNone(staged)) : result;
-        })).Bracket());
-}
-
-public sealed record EditSequence<T>(params Seq<GeometryEdit<T>> Steps) : ISingleOperation<T, T> where T : GeometryBase {
-    internal static EditStage<T> Stage { get; } = EditStage.Geometry<T>() with { Unchanged = ReferenceEquals };
-
-    public IO<T> Run(Conditions conditions, T subject)
-        => from token in cancelToken
-           from steps in IO.lift(() => Steps.Map(edit => edit.Stepped(conditions.Until(token))).Strict())
-           from edited in Steps.ForAll(static edit => edit.SelfContained)
-               ? Operations.Abandonable(Seq(subject), held => Edited(held[0], steps),
-                   owned: held => (Stage with { Copy = IO.pure, Unchanged = static (_, _) => false }).Apply(held[0], steps))
-               : Apply(subject, steps)
-           select edited;
-
-    public IO<Shapes<T>> Run(Conditions conditions, Seq<T> subjects)
-        => Steps.MapM(edit => edit.Prepared(conditions)).Bind(steps => Copies(subjects, [steps])).Bracket();
-
-    internal static IO<T> Apply(T subject, params Seq<Step<T>> steps) => Operations.Detached(Seq(subject), held => Edited(held[0], steps));
-
-    private static IO<T> Edited(T subject, Seq<Step<T>> steps)
-        => Stage.Apply(subject, steps).Bind(edited => ReferenceEquals(edited, subject) ? Calls.Copied(subject) : IO.pure(edited));
-
-    internal static IO<Shapes<T>> Copies(Seq<T> subjects, Seq<Seq<Step<T>>> placements) {
-        Seq<Seq<int>> sources = subjects.Map(static (_, index) => Seq(index)).Strict();
-        return Scopes.Transfer(placements.Bind(steps => subjects.Map(subject => Apply(subject, steps))))
-            .Map(copies => new Shapes<T>(copies) { Sources = placements.Bind(_ => sources).Strict() });
-    }
 }
 
 file sealed class ProgressPart(IProgress<double> target, int index, int count) : IProgress<double> {
@@ -143,6 +99,17 @@ public static class Operations {
             s_left.Remove(released.Task);
             released.SetResult();
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default));
+    }
+
+    // --- [COPIES]
+
+    internal static IO<T> Edited<T>(T subject, params Seq<Step<T>> steps) where T : GeometryBase
+        => Detached(Seq(subject), held => EditStage.Geometry<T>().Apply(held[0], steps).Bind(edited => ReferenceEquals(edited, held[0]) ? Calls.Copied(held[0]) : IO.pure(edited)));
+
+    internal static IO<Shapes<T>> Copies<T>(Seq<T> subjects, Seq<Seq<Step<T>>> placements) where T : GeometryBase {
+        Seq<Seq<int>> sources = subjects.Map(static (_, index) => Seq(index)).Strict();
+        return Scopes.Transfer(placements.Bind(steps => subjects.Map(subject => Edited(subject, steps))))
+            .Map(copies => new Shapes<T>(copies) { Sources = placements.Bind(_ => sources).Strict() });
     }
 
     // --- [PROGRESS]

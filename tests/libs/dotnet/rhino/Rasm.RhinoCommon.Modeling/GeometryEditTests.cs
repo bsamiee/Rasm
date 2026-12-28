@@ -1,6 +1,5 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Xunit;
 
@@ -15,7 +14,7 @@ public sealed class GeometryEditTests {
         Assert.True(path.Append(new Line(Point3d.Origin, new Point3d(4, 0, 0))));
         Assert.True(path.Append(new Line(new Point3d(4, 0, 0), new Point3d(4, 6, 0))));
         Interval original = path.Domain;
-        EditSequence<Curve> edit = new(CurveEdit.Reverse, new CurveEdit.Reparameterize(new Interval(5, 1)));
+        EditSequence edit = new(new GeometryEdit.Flip(), new GeometryEdit.Reparameterize(new Interval(5, 1)));
         Assert.Equal(Some(1), (await Expect.FailReasonAsync(edit.Run(ModelGrid.Model, path), RhinoReason.Declined)).Index);
         Assert.Equal((original, Point3d.Origin, new Point3d(4, 6, 0)), (path.Domain, path.PointAtStart, path.PointAtEnd));
         Assert.Equal(new Point3d(4, 0, 0), path.PointAt(path.SegmentDomain(1).T0));
@@ -27,8 +26,8 @@ public sealed class GeometryEditTests {
             using LineCurve source = new(origin, origin + width * Vector3d.XAxis);
             Transform turn = Transform.Rotation(double.Pi / 2d, Vector3d.ZAxis, Point3d.Origin);
             Transform slide = Transform.Translation(7, -2, 3);
-            GeometryEdit<Curve>[] edits = [CurveEdit.Reverse, new Transformed<Curve>(turn), new Transformed<Curve>(slide)];
-            EditSequence<Curve> sequence = new(toSeq(steps.Select(index => edits[index])));
+            GeometryEdit[] edits = [new GeometryEdit.Flip(), new Transformed(turn), new Transformed(slide)];
+            EditSequence sequence = new(toSeq(steps.Select(index => edits[index])));
             Point3d Expected(Point3d point)
                 => steps.Aggregate(point, static (at, step) => step switch {
                     1 => new Point3d(-at.Y, at.X, at.Z),
@@ -37,7 +36,7 @@ public sealed class GeometryEditTests {
                 });
             bool reversed = int.IsOddInteger(steps.Count(static step => step is 0));
             Point3d end = origin + width * Vector3d.XAxis;
-            using (Curve result = await RhinoHost.RunAsync(sequence.Run(ModelGrid.Model, source))) {
+            using (Curve result = await RhinoHost.RunAsync(sequence.Run<Curve>(ModelGrid.Model, source))) {
                 RhinoHost.PointsClose(Expected(reversed ? end : origin), result.PointAtStart, ModelGrid.Model.Absolute);
                 RhinoHost.PointsClose(Expected(reversed ? origin : end), result.PointAtEnd, ModelGrid.Model.Absolute);
                 Assert.True(result.Reverse());

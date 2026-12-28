@@ -32,7 +32,7 @@ public class CloudEditBenchmarks {
             return new Point3d(x + Drawn(), y + Drawn(), 2d * double.Sin(x * 0.1d) + double.Cos(y * 0.15d) + Drawn());
         })];
         _scope = RhinoBenchHost.OpenSession(use(() => new PointCloud(_points)), (scan, cancellation) => {
-            _estimate = new CloudEdit.Normals(Neighbors).Run(ModelGrid.Model, scan);
+            _estimate = new CloudEdit.Normals(Neighbors).Run<PointCloud>(ModelGrid.Model, scan);
             using PointCloud probe = RhinoBenchHost.Run(_estimate, cancellation);
             _expected = Digest(probe);
         }, Cancellation).Scope;

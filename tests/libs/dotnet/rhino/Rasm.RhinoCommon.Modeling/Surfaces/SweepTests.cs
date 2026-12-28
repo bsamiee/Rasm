@@ -21,8 +21,8 @@ public sealed class SweepTests {
     public Task AnObliqueTwoSidedSweepDoublesNormalHeightAndKeepsTheProfileCentered()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (width, depth, run, rise) => {
             using PolylineCurve profile = new(new Rectangle3d(Plane.WorldXY, width, depth).ToPolyline());
-            Sweep.Straight sweep = new(new Vector3d(run, 0, rise)) { BothSides = true, Cap = true };
-            using Brep prism = await RhinoHost.RunAsync(sweep.Single(ModelGrid.Model, [profile]));
+            GeometryEdit.Extrude sweep = new(new Vector3d(run, 0, rise)) { BothSides = true };
+            using Brep prism = Assert.IsType<Brep>(await RhinoHost.RunAsync(sweep.Run<GeometryBase>(ModelGrid.Model, profile)));
             using VolumeMassProperties? mass = VolumeMassProperties.Compute(prism);
             Assert.NotNull(mass);
             Assert.True(prism.IsSolid);
@@ -34,8 +34,8 @@ public sealed class SweepTests {
     [Fact]
     public async Task TwoSidedExtrusionCannotSilentlyDiscardATaper() {
         using ArcCurve profile = new(new Circle(3d));
-        Sweep.Straight sweep = new(4d * Vector3d.ZAxis) { BothSides = true, Taper = Some(new Taper(0.1d)) };
-        _ = await Expect.FailReasonAsync(sweep.Run(ModelGrid.Model, [profile]), RhinoReason.Unsupported);
+        GeometryEdit.Extrude sweep = new(4d * Vector3d.ZAxis) { BothSides = true, Taper = Some(new Taper(0.1d)) };
+        _ = await Expect.FailReasonAsync(sweep.Run<GeometryBase>(ModelGrid.Model, profile), RhinoReason.Unsupported);
     }
 
     [Fact]
@@ -152,7 +152,7 @@ public sealed class SweepTests {
                 return (a.ParameterAt(first && index == bad ? outside : t), b.ParameterAt(!first && index == bad ? outside : t));
             });
             Fault<RhinoReason> fault = await Expect.FailReasonAsync(new Sweep.OnRails(left, right).Run(
-                ModelGrid.Model, pairs.Map(pair => new SurfaceSection((section, new CurveAddress(pair.First), new CurveAddress(pair.Second))))), RhinoReason.OutOfRange);
+                ModelGrid.Model, pairs.Map(pair => new SurfaceSection((section, new GeometryAddress(pair.First), new GeometryAddress(pair.Second))))), RhinoReason.OutOfRange);
             Assert.Equal(Some(bad), fault.Index);
         }, iter: 32);
 

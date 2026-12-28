@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -9,21 +10,35 @@ namespace Rasm.RhinoCommon.Modeling.Deformation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Deformed<T>(Morph Morph) : GeometryEdit<T> where T : GeometryBase {
-    public PieceFit Fit { get; init; }
+public sealed record Deformed(Morph Morph) : GeometryEdit {
+    [Description("Whether a piece bends with the space or keeps its shape and is only placed")]
+    public PieceFit Pieces { get; init; }
 
-    public override IO<Shapes<T>> Run(Conditions conditions, Seq<T> subjects) => Morph.With(conditions, prepared => prepared.Copies(subjects, Fit));
+    internal override bool SelfContained => false;
 
-    public override Step<T> Stepped(Conditions conditions) => Step.Then<T>(copy => Morph.With(conditions, prepared => prepared.Stepped<T>(Fit).Run(copy)));
+    public override IO<Shapes<T>> Run<T>(Conditions conditions, Seq<T> subjects) => Morph.With(conditions, prepared => prepared.Copies(subjects, Pieces));
 
-    internal override IO<Step<T>> Prepared(Conditions conditions) => Morph.Prepare(conditions).Map(prepared => prepared.Stepped<T>(Fit));
+    internal override IO<GeometryBase> Changed(Conditions conditions, GeometryBase subject) => Morph.With(conditions, prepared => prepared.Stepped<GeometryBase>(Pieces).Run(subject));
+
+    internal override IO<Seq<Step<GeometryBase>>> Prepared(Conditions conditions) => Morph.Prepare(conditions).Map(prepared => Seq(prepared.Stepped<GeometryBase>(Pieces)));
 }
 
-public sealed record Transformed<T>(Transform By) : GeometryEdit<T> where T : GeometryBase {
-    public override Step<T> Stepped(Conditions conditions) => Step.Transformed<T>(By);
+public sealed record Transformed(Transform By) : GeometryEdit {
+    internal override IO<GeometryBase> Changed(Conditions conditions, GeometryBase subject) => Step.Transformed<GeometryBase>(By).Run(subject);
+
+    public static IO<Shapes<T>> Copies<T>(Seq<T> subjects, params Seq<Transform> transforms) where T : GeometryBase
+        => Operations.Copies(subjects, transforms.Map(static transform => Seq(Step.Transformed<T>(transform))));
+
+    public static Fin<(Transformed Edit, Conditions Conditions)> BetweenUnits(Conditions conditions, LengthUnit source, LengthUnit target)
+        => from known in Fault.Unless(!LengthUnit.IsUnset(in source) && !LengthUnit.IsUnset(in target), RhinoReason.Invalid, (source, target))
+           from compatible in Fault.Unless(LengthUnit.IsNone(in source) == LengthUnit.IsNone(in target), RhinoReason.Mismatched, (source, target))
+           let factor = LengthUnit.Scale(in source, in target)
+           from scaled in conditions.Tolerances.Scaled(factor)
+           select (new Transformed(new Transform(factor)), conditions with { Tolerances = scaled });
 }
 
-public sealed record Smoothed<T>(double Factor) : GeometryEdit<T> where T : GeometryBase {
+[Description("Smooths a curve, a surface or a mesh, of which the vertices named")]
+public sealed record Smoothed(double Factor) : GeometryEdit {
     public (bool X, bool Y, bool Z) Axes { get; init; } = (true, true, true);
 
     public bool FixBoundaries { get; init; } = true;
@@ -36,28 +51,25 @@ public sealed record Smoothed<T>(double Factor) : GeometryEdit<T> where T : Geom
 
     public Seq<int> Vertices { get; init; }
 
-    internal override bool SelfContained => true;
+    internal override Option<Step<Curve>> OnCurve(Conditions conditions)
+        => Passed<Curve>(curve => curve.Smooth(Factor, Axes.X, Axes.Y, Axes.Z, FixBoundaries, CoordinateSystem, Plane));
 
-    public override Step<T> Stepped(Conditions conditions)
-        => Step.Then<T>(staged => IO.lift(() => Valid(staged)).Bind(_ => staged is Mesh mesh
-            ? Calls.Accepted(() => Vertices.IsEmpty
-                ? mesh.Smooth(Factor, Iterations, Axes.X, Axes.Y, Axes.Z, FixBoundaries, CoordinateSystem, Plane)
-                : mesh.Smooth(Vertices, Factor, Iterations, Axes.X, Axes.Y, Axes.Z, FixBoundaries, CoordinateSystem, Plane)).Map(_ => staged)
-            : EditStage.InPlace<T>().Apply(staged, toSeq(Range(0, Iterations)).Map(_ => Step.Then<T>(Passed)).Strict())));
+    internal override Option<Step<Surface>> OnSurface(Conditions conditions)
+        => Passed<Surface>(surface => surface.Smooth(Factor, Axes.X, Axes.Y, Axes.Z, FixBoundaries, CoordinateSystem, Plane));
 
-    private IO<T> Passed(T staged)
-        => Scopes.Transfer(Calls.Of<GeometryBase>(() => staged switch {
-            Curve curve => curve.Smooth(Factor, Axes.X, Axes.Y, Axes.Z, FixBoundaries, CoordinateSystem, Plane),
-            Surface surface => surface.Smooth(Factor, Axes.X, Axes.Y, Axes.Z, FixBoundaries, CoordinateSystem, Plane),
-            _ => null,
-        }), static made => IO.lift(Conversions.Cast<T>(made)));
+    internal override Option<Step<Mesh>> OnMesh(Conditions conditions)
+        => Step.Write<Mesh>(mesh => IO.lift(() => Valid.Bind(_ => mesh.Within(ComponentIndexType.MeshVertex, Vertices))).Bind(held => Calls.Accepted(() => held.IsEmpty
+            ? mesh.Smooth(Factor, Iterations, Axes.X, Axes.Y, Axes.Z, FixBoundaries, CoordinateSystem, Plane)
+            : mesh.Smooth(held, Factor, Iterations, Axes.X, Axes.Y, Axes.Z, FixBoundaries, CoordinateSystem, Plane))));
 
-    private Fin<Unit> Valid(T staged)
-        => from supported in Fault.Unless(staged is Mesh || (staged is Curve or Surface && Vertices.IsEmpty), RhinoReason.Mismatched, (staged.ObjectType, Vertices.Count))
-           from system in Conversions.Known(CoordinateSystem)
+    private Option<Step<T>> Passed<T>(Func<T, T?> smooth) where T : GeometryBase
+        => Vertices.IsEmpty ? Step.Then<T>(staged => IO.lift(Valid).Bind(_ => EditStage.InPlace<T>()
+            .Apply(staged, toSeq(Range(0, Iterations)).Map(_ => Step.Then<T>(held => Calls.Of(() => smooth(held)))).Strict()))) : None;
+
+    private Fin<Unit> Valid
+        => from system in Conversions.Known(CoordinateSystem)
            from ranged in Fault.Unless(RhinoMath.IsValidDouble(Factor) && Iterations > 0, RhinoReason.OutOfRange, (Factor, Iterations))
            from frame in Fault.Unless(system is not SmoothingCoordinateSystem.CPlane || Plane.IsValid, RhinoReason.Invalid, Plane)
-           from held in staged.Within(ComponentIndexType.MeshVertex, Vertices)
            select unit;
 }
 
@@ -150,18 +162,4 @@ public sealed record VertexAlignment : IOperation<Seq<GeometryBase>, AlignedShap
             });
 
     private Fin<Unit> Sized(int count, int index) => Fault.Unless(Vertices[index].Count == count, RhinoReason.Mismatched, (Vertices[index].Count, count), index);
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Transformed {
-    public static IO<Shapes<T>> Copies<T>(Seq<T> subjects, params Seq<Transform> transforms) where T : GeometryBase
-        => EditSequence<T>.Copies(subjects, transforms.Map(static transform => Seq(Step.Transformed<T>(transform))));
-
-    public static Fin<(Transformed<T> Edit, Conditions Conditions)> BetweenUnits<T>(Conditions conditions, LengthUnit source, LengthUnit target) where T : GeometryBase
-        => from known in Fault.Unless(!LengthUnit.IsUnset(in source) && !LengthUnit.IsUnset(in target), RhinoReason.Invalid, (source, target))
-           from compatible in Fault.Unless(LengthUnit.IsNone(in source) == LengthUnit.IsNone(in target), RhinoReason.Mismatched, (source, target))
-           let factor = LengthUnit.Scale(in source, in target)
-           from scaled in conditions.Tolerances.Scaled(factor)
-           select (new Transformed<T>(new Transform(factor)), conditions with { Tolerances = scaled });
 }

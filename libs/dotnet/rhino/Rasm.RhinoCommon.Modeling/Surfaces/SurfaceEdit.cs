@@ -1,87 +1,33 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
-using Rasm.RhinoCommon.Modeling.Deformation;
-using Rhino;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record SurfaceEdit : GeometryEdit<Surface> {
-    public static SurfaceEdit Linearize { get; } = new Plain(nameof(Linearize), static conditions => Fitted(conditions.Tolerances, rhino_fit_kind.linearize, static surface => surface.Nurbs));
-    public static SurfaceEdit Straighten { get; } = new Plain(nameof(Straighten), static conditions => Fitted(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure));
-    public static SurfaceEdit Transpose { get; } = new Plain(nameof(Transpose), static _ => Step.Of<Surface>(static surface => surface.Transpose(inPlace: true) is not null));
+[Description("What only a surface has. Every other change is a GeometryEdit")]
+public closed record SurfaceEdit : GeometryEdit {
+    public static SurfaceEdit Transpose { get; } = new Plain();
 
-    private sealed record Plain(string Name, Func<Conditions, Step<Surface>> Steps) : SurfaceEdit {
-        public override string ToString() => Name;
-    }
+    private sealed record Plain : SurfaceEdit { public override string ToString() => nameof(Transpose); }
 
-    public sealed record Extend(IsoStatus Side, double Length) : SurfaceEdit {
-        public bool Smoothed { get; init; } = true;
-    }
-
-    public sealed record Cover : SurfaceEdit {
-        public Option<Interval> U { get; init; }
-        public Option<Interval> V { get; init; }
-    }
-
-    public sealed record Reparameterize(SurfaceDirection Direction, Interval Domain) : SurfaceEdit;
-
-    public sealed record Rebuild(int UPoints, int VPoints) : SurfaceEdit, IDomains<Rebuild> {
-        internal const int PointLimit = 1000;
-
-        [Range(1, KnotChange.MaximumDegree)] public int UDegree { get; init; } = 3;
-        [Range(1, KnotChange.MaximumDegree)] public int VDegree { get; init; } = 3;
-
-        public static Seq<DomainRule<Rebuild>> Domains { get; } = [
-            DomainRule.Of(static (Rebuild held) => held.UPoints, static held => KnotChange.PointScale(held.UDegree, PointLimit)),
-            DomainRule.Of(static (Rebuild held) => held.VPoints, static held => KnotChange.PointScale(held.VDegree, PointLimit)),
-        ];
-    }
-
+    [Description("Draws a surface again in one direction alone and keeps the other")]
     public sealed record RebuildAlong(SurfaceDirection Direction, int Points) : SurfaceEdit {
         public LoftType Type { get; init; } = LoftType.Normal;
         public Option<double> Accuracy { get; init; }
     }
 
-    public sealed record Fit : SurfaceEdit {
-        [Range(2, KnotChange.MaximumDegree)] public int UDegree { get; init; } = 3;
-        [Range(2, KnotChange.MaximumDegree)] public int VDegree { get; init; } = 3;
-        public Option<double> Accuracy { get; init; }
-    }
-
-    public sealed record Offset(double Distance) : SurfaceEdit {
-        public Seq<(SurfaceAddress At, double Distance)> Varied { get; init; }
-    }
-
-    public sealed record SoftMove(SurfaceAddress At, Vector3d Delta, double UFalloff, double VFalloff) : SurfaceEdit {
-        public bool FixEdges { get; init; }
-    }
-
-    public sealed record Reverse(SurfaceDirection Direction) : SurfaceEdit;
-
-    public sealed record Periodic(SurfaceDirection Direction) : SurfaceEdit {
-        public bool Smoothed { get; init; } = true;
-    }
-
-    public sealed record Close(SurfaceDirection Direction) : SurfaceEdit;
-
-    public sealed record Seam(SurfaceDirection Direction, double At) : SurfaceEdit;
-
-    public sealed record Collapse(IsoStatus Side) : SurfaceEdit {
+    [Description("Draws a side together into one point")]
+    public sealed record CollapseSide(IsoStatus Side) : SurfaceEdit {
         public Option<Point3d> To { get; init; }
     }
-
-    public sealed record Knots(SurfaceDirection Direction, KnotChange Change) : SurfaceEdit;
-
-    public sealed record ControlPoints(params Seq<((int U, int V) At, ControlChange Change)> Changes) : SurfaceEdit;
 
     public sealed record MatchSide(IsoStatus Side, Curve Target) : SurfaceEdit {
         public Option<double> EndDistance { get; init; }
@@ -89,59 +35,19 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
         public int Levels { get; init; } = 1;
     }
 
-    public override Step<Surface> Stepped(Conditions conditions)
+    internal override bool SelfContained => this is not MatchSide;
+
+    internal override Option<Step<Surface>> OnSurface(Conditions conditions)
         => this switch {
-            Extend { Side: var side, Length: var length, Smoothed: var smoothed } => Modified(surface => surface.Extend(side, length, smoothed)),
-            Cover { U: var u, V: var v } => Step.Then<Surface>(surface =>
-                from spans in IO.lift(() => Seq((Axis: 0, Kept: u.IfNone(surface.Domain(0))), (Axis: 1, Kept: v.IfNone(surface.Domain(1)))))
-                from reached in Calls.Accepted(() => spans.ForAll(span => surface.Domain(span.Axis).IncludesInterval(span.Kept)
-                    || surface.Extend(span.Axis, Interval.FromUnion(surface.Domain(span.Axis), span.Kept))))
-                from kept in spans.ForAll(span => surface.Domain(span.Axis) == span.Kept) ? IO.pure(surface) : Calls.Of(() => surface.Trim(spans[0].Kept, spans[1].Kept))
-                select kept),
-            Reparameterize { Direction.Index: var axis, Domain: var domain } => Step.Write<Surface>(surface =>
-                IO.lift(Fault.Unless(domain is { IsValid: true, IsIncreasing: true }, RhinoReason.OutOfRange, domain))
-                    .Bind(_ => Calls.Accepted(() => surface.SetDomain(axis, domain) && surface.Domain(axis) == domain))),
-            Rebuild rebuild => Step.Then<Surface>(surface => IO.lift(SurfaceForm.Degrees(rebuild.UDegree, rebuild.VDegree, rebuild.UPoints, rebuild.VPoints, Rebuild.PointLimit))
-                .Bind(_ => Calls.Of<Surface>(() => surface.Rebuild(rebuild.UDegree, rebuild.VDegree, rebuild.UPoints, rebuild.VPoints)))),
+            Plain => Step.Of<Surface>(static surface => surface.Transpose(inPlace: true) is not null),
             RebuildAlong { Direction: var direction, Points: var points, Type: var type, Accuracy: var accuracy } =>
-                Modified(surface => surface.RebuildOneDirection(direction.Index, points, type, accuracy.IfNone(conditions.Tolerances.Absolute))),
-            Fit { UDegree: < 2 or > KnotChange.MaximumDegree } or Fit { VDegree: < 2 or > KnotChange.MaximumDegree } =>
-                Step.Then<Surface>(_ => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, this))),
-            Fit { UDegree: var uDegree, VDegree: var vDegree, Accuracy: var accuracy } =>
-                Modified(surface => surface.Fit(uDegree, vDegree, accuracy.IfNone(conditions.Tolerances.Absolute))),
-            Offset { Distance: var distance, Varied.IsEmpty: true } => Modified(surface => surface.Offset(distance, conditions.Tolerances.Absolute)),
-            Offset { Distance: var distance, Varied: var varied } => Step.Then<Surface>(surface =>
-                from places in IO.lift(() => Calls.Each(varied, (row, index) => surface.Parameter(row.At, index).Map(at => (At: at, row.Distance))))
-                let corners = Seq((0d, 0d), (0d, 1d), (1d, 0d), (1d, 1d)).Map(corner => new Point2d(surface.Domain(0).ParameterAt(corner.Item1), surface.Domain(1).ParameterAt(corner.Item2))).Strict()
-                let raised = corners.Map(corner => places.Filter(row => row.At.EpsilonEquals(corner, RhinoMath.ZeroTolerance)).Last.Map(static row => row.Distance).IfNone(distance)).Strict()
-                let inner = places.Filter(row => !corners.Exists(corner => row.At.EpsilonEquals(corner, RhinoMath.ZeroTolerance))).Strict()
-                from made in Calls.Of(() => inner.IsEmpty
-                    ? surface.VariableOffset(raised[0], raised[1], raised[2], raised[3], conditions.Tolerances.Absolute)
-                    : surface.VariableOffset(raised[0], raised[1], raised[2], raised[3], inner.Map(static row => row.At), inner.Map(static row => row.Distance), conditions.Tolerances.Absolute))
-                select made),
-            SoftMove { At: var at, Delta: var delta, UFalloff: var uFalloff, VFalloff: var vFalloff, FixEdges: var fixEdges } =>
-                Step.Then<Surface>(surface => IO.lift(() => surface.Parameter(at)).Bind(uv =>
-                    Calls.Of(() => Surface.CreateSoftEditSurface(surface, uv, delta, uFalloff, vFalloff, conditions.Tolerances.Absolute, fixEdges)))),
-            ControlPoints points => Converted(surface => ControlChange.Edited(points.Changes,
-                at => Conversions.Within(at.U, surface.Points.CountU).Bind(_ => Conversions.Within(at.V, surface.Points.CountV)).Map(_ => surface.Points.GetControlPoint(at.U, at.V)),
-                at => Conversions.Present(surface.Points.UVNDirectionsAt(at.U, at.V, out Vector3d u, out Vector3d v, out Vector3d n), (u, v, n)),
-                () => surface.IsRational || surface.MakeRational(),
-                (at, point) => surface.Points.SetControlPoint(at.U, at.V, point))),
-            Reverse { Direction.Index: var direction } => Step.Of<Surface>(surface => surface.Reverse(direction, inPlace: true) is not null),
-            Plain plain => plain.Steps(conditions),
-            Periodic { Direction: var direction, Smoothed: var smoothed } =>
-                Modified(surface => Surface.CreatePeriodicSurface(surface, direction.Index, smoothed)),
-            Close { Direction: var direction } => Converted(nurbs => Calls.Accepted(() => nurbs.MakeClosed(direction.Index, conditions.Tolerances.Absolute))),
-            Seam { Direction: var direction, At: var at } => Converted(nurbs => Calls.Accepted(() => nurbs.ChangeClosedSurfaceSeam(direction.Index, at))),
-            Collapse { Side: var side, To: var to } => Converted(nurbs => Calls.Accepted(() => nurbs.CollapseSide(side, Conversions.Unset(to)))),
-            Knots { Direction: var direction, Change: var change } => Converted(nurbs => change.Applied(nurbs, direction)),
+                Modified<Surface>(surface => surface.RebuildOneDirection(direction.Index, points, type, accuracy.IfNone(conditions.Tolerances.Absolute))),
+            CollapseSide { Side: var side, To: var to } => OnNurbs(nurbs => Calls.Accepted(() => nurbs.CollapseSide(side, Conversions.Unset(to)))),
             MatchSide { Side: var side, Target: var target, EndDistance: var end, InteriorDistance: var interior, Levels: var levels } => Step.Then<Surface>(surface =>
                 Calls.OnGeometry([target], surface.Nurbs
                     .Bind(nurbs => Calls.Of<Surface>(() => nurbs.MatchToCurve(side, target, end.IfNone(0d), interior.IfNone(0d), conditions.Tolerances.Absolute, levels)))
                     .Bracket())),
         };
-
-    private static Step<Surface> Converted(Func<NurbsSurface, IO<Unit>> change) => Step.Then<Surface>(surface => surface.Nurbs.Bind(nurbs => change(nurbs).Map(Surface (_) => nurbs)).BracketFail());
 }
 
 public sealed record DividedSurface(params Seq<Surface> Values) : Shapes<Surface>(Values) {
@@ -292,7 +198,7 @@ public closed record SurfaceCombination : IOperation<(Surface First, Surface Sec
     public sealed record RollingBall([property: Range(double.Epsilon, double.MaxValue)] double Radius) : SurfaceCombination {
         public (bool First, bool Second) Flips { get; init; }
 
-        public Option<(SurfaceAddress First, SurfaceAddress Second)> Near { get; init; }
+        public Option<(GeometryAddress First, GeometryAddress Second)> Near { get; init; }
     }
 
     public IO<Shapes<Surface>> Run(Conditions conditions, (Surface First, Surface Second) subject)

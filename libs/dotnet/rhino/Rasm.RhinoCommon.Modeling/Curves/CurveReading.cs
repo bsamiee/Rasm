@@ -70,8 +70,6 @@ public sealed partial class CurveMeasure {
     }
 }
 
-public readonly union CurveAddress(double, (CurveMeasure Measure, double Value), (int Segment, double Parameter), Point3d, (Point3d To, double Within));
-
 public sealed record CurveEvaluation(
     double Parameter, Point3d Point, CurveEvaluationSide Side, Seq<Vector3d> Derivatives,
     Option<Vector3d> Tangent = default, Option<Vector3d> Curvature = default, Option<double> Torsion = default,
@@ -91,7 +89,7 @@ public static class CurveReading {
                 : Fault.Of(RhinoReason.OutOfRange, (span, domain), curve is BrepEdge edge ? Some(edge.EdgeIndex) : None);
         }
 
-        public Fin<double> Parameter(CurveAddress at)
+        public Fin<double> Parameter(GeometryAddress at)
             => at switch {
                 double t => Conversions.Within(curve.Domain, t),
                 ValueTuple<CurveMeasure, double>(var measure, var value) => measure.Parameters(curve, [value]).Map(static found => found[0]),
@@ -101,18 +99,18 @@ public static class CurveReading {
                     from local in Conversions.Within(piece.Domain, t)
                     from global in Conversions.Required(Conversions.Present(polycurve.PolyCurveParameter(segment, local)))
                     select global,
-                ValueTuple<int, double> => Fault.Of(RhinoReason.Mismatched, curve.ObjectType),
+                ValueTuple<int, double> or Point2d => Fault.Of(RhinoReason.Mismatched, (at, curve.ObjectType)),
                 Point3d to => curve.Foot(to, None),
                 ValueTuple<Point3d, double>(var to, var within) => curve.Foot(to, Some(within)),
-                null => Fault.Of(RhinoReason.Missing, nameof(CurveAddress)),
+                null => Fault.Of(RhinoReason.Missing, nameof(GeometryAddress)),
             };
 
         private Fin<double> Foot(Point3d to, Option<double> within)
             => Closest.Foot(curve, to, within).Bind(found => found.Bind(static point => point.Parameters.Head).ToFin(Fault.Of(RhinoReason.Declined, to)));
 
-        public Fin<double> LengthAt(CurveAddress at) => curve.Parameter(at).Bind(t => Spacing.Measured(curve, curve.Domain.T0, t));
+        public Fin<double> LengthAt(GeometryAddress at) => curve.Parameter(at).Bind(t => Spacing.Measured(curve, curve.Domain.T0, t));
 
-        public Fin<CurveEvaluation> At(CurveAddress at, int order = 2, CurveEvaluationSide side = CurveEvaluationSide.Default)
+        public Fin<CurveEvaluation> At(GeometryAddress at, int order = 2, CurveEvaluationSide side = CurveEvaluationSide.Default)
             => from t in curve.Parameter(at)
                from supported in Fault.Unless(order >= 0 && order < System.Array.MaxLength, RhinoReason.OutOfRange, order)
                from direction in Conversions.Known(side)

@@ -77,7 +77,7 @@ public sealed record OutlineSolid(Plane Frame, Interval Through) : ISingleOperat
             select solid).Bracket();
 
     private static IO<Brep> Parted(Conditions conditions, GeometryBase shape)
-        => Scopes.Acquired(new BrepConversion().Run(conditions, shape)).Bind(whole => new BrepEdit.SplitKinks().Run(conditions, whole)).Bracket();
+        => Scopes.Acquired(new BrepConversion().Run(conditions, shape)).Bind(whole => new BrepEdit.SplitFaces(FaceBreaks.Kinks).Run<Brep>(conditions, whole)).Bracket();
 
     private static Seq<int> Sides(ArcPolygon outline) => outline.Rings.Map(static ring => ring.Count).Strict();
 
