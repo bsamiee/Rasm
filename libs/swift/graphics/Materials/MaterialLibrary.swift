@@ -90,12 +90,14 @@ public import ShadingLayout
     let runtime: material_interface
     let handle: material_library
     let pictures: PictureCache
-    public let device: any MTLDevice
+    public let queue: any MTL4CommandQueue
     public let stages: OrderedDictionary<String, Stage>
     public let chains: OrderedDictionary<String, Chain>
     public let channels: OrderedDictionary<String, Channel>
 
-    public convenience init(folder: URL, device: any MTLDevice, archives: URL? = nil) throws(RenderingError) {
+    public var device: any MTLDevice { queue.device }
+
+    public convenience init(folder: URL, queue: any MTL4CommandQueue, archives: URL? = nil) throws(RenderingError) {
         let adjacent = folder.appending(component: "lib\(Self.name).dylib")
         let (binary, resources) =
             switch FileManager.default.fileExists(atPath: adjacent.path(percentEncoded: false)) {
@@ -103,17 +105,17 @@ public import ShadingLayout
             case false: (folder.appending(path: "lib/\(adjacent.lastPathComponent)"), folder.appending(path: "share/\(Self.name)"))
             }
         let package = resources.appending(component: Self.name)
-        try self.init(binary: binary, shaders: [(package.appendingPathExtension("metallib"), package.appendingPathExtension("json"))], device: device, archives: archives)
+        try self.init(binary: binary, shaders: [(package.appendingPathExtension("metallib"), package.appendingPathExtension("json"))], queue: queue, archives: archives)
     }
 
-    public init(binary: URL, shaders: [(library: URL, listing: URL)], device: any MTLDevice, archives: URL? = nil) throws(RenderingError) {
+    public init(binary: URL, shaders: [(library: URL, listing: URL)], queue: any MTL4CommandQueue, archives: URL? = nil) throws(RenderingError) {
         let (module, resolve) =
             switch unsafe NativeLibrary.resolve("material_interface_resolve", as: material_interface_resolver.self, in: binary.path(percentEncoded: false), keepLoaded: true) {
             case let resolved?: unsafe resolved
             case nil: throw RenderingError.unavailable(.materials)
             }
         let arena = Arena()
-        defer { withExtendedLifetime((arena, device, module)) {} }
+        defer { withExtendedLifetime((arena, queue, module)) {} }
         let runtime =
             switch unsafe resolve(interfaceDigestForMaterialsLayout) {
             case let table?: unsafe table.pointee
@@ -126,20 +128,20 @@ public import ShadingLayout
                 listing: UnsafeRawPointer(arena.copy(text)).bindMemory(to: CChar.self, capacity: text.count), listing_size: text.count)
         }
         let kept = archives?.path(percentEncoded: false)
-        pictures = try PictureCache(on: device)
+        pictures = try PictureCache(on: queue.device)
         let handle = try unsafe runtime.made { library, error in
-            unsafe runtime.library_open(interfaceDigestForMaterialsLayout, Unmanaged.passUnretained(device as AnyObject).toOpaque(), arena.copy(sources), sources.count, kept, library, error)
+            unsafe runtime.library_open(interfaceDigestForMaterialsLayout, Unmanaged.passUnretained(queue as AnyObject).toOpaque(), arena.copy(sources), sources.count, kept, library, error)
         }
         self.binary = module
         self.runtime = runtime
-        self.device = device
+        self.queue = queue
         stages = unsafe Self.listed(runtime.library_stages_read, in: handle, Stage.init, by: \.name)
         chains = unsafe Self.listed(runtime.library_chains_read, in: handle, Chain.init, by: \.name)
         channels = unsafe Self.listed(runtime.library_channels_read, in: handle, Channel.init, by: \.name)
         unsafe self.handle = handle
     }
 
-    deinit { withExtendedLifetime((binary, device)) { unsafe runtime.library_destroy(handle) } }
+    deinit { withExtendedLifetime((binary, queue)) { unsafe runtime.library_destroy(handle) } }
 
     func require(_ source: MaterialLibrary) throws(RenderingError) {
         try RenderingError.require(source.device === device, .sameDevice)
