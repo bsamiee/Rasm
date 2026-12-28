@@ -213,7 +213,7 @@ internal sealed class PictureCache : IDisposable {
                 caller.Token.ThrowIfCancellationRequested();
                 Ready();
                 TaskCompletionSource<Lifetime<T>> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                using CancellationTokenRegistration cancelled = caller.Token.Register(() => result.TrySetCanceled(caller.Token));
+                await using ConfiguredAsyncDisposable cancelled = caller.Token.Register(() => result.TrySetCanceled(caller.Token)).ConfigureAwait(false);
                 _ = LoadAsync();
                 Lifetime<T> held;
                 try {

@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Numerics;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
@@ -173,9 +172,9 @@ internal sealed record Laying {
                     run.Runs.Map(faces => LaidSurface.Request(finish, Some(held.Overrides), faces)).Strict(), mix).OffMainThread.Map(static weighed => Some(weighed))
                 select (held.Placed.Path, Found: found, surface.Left))
             from flat in IO.lift(Fault.Unless(walls.Exists(static wall => wall.Found.IsSome), RhinoReason.Unsupported, nameof(WallFace)))
-            let lots = walls.Choose(static wall => wall.Found.Map(found => (wall.Path, found.Lots))).ToFrozenDictionary(static wall => wall.Path, static wall => wall.Lots)
+            let lots = toHashMap(walls.Choose(static wall => wall.Found.Map(found => (wall.Path, found.Lots))))
             from written in StudioState.Source(state.Document).Write(new Commit<StudioState>("Hold the Mix",
-                now => now.With((placed, own) => own with { Lots = lots.GetValueOrDefault(placed.Path, own.Lots) })) { Selection = Some(HashSet(state.Identity)) })
+                now => now.With((placed, own) => own with { Lots = lots.Find(placed.Path).IfNone(own.Lots) })) { Selection = Some(HashSet(state.Identity)) })
             from told in Notice.Tell(LocalText.Write("{count, plural, =0 {Every lot comes out at its count.} one {Each lot is within {count, number} brick of its count.} other {Each lot is within {count, number} bricks of its count.}}",
                 ("count", walls.Choose(static wall => wall.Found).Fold(0, static (most, found) => int.Max(most, found.Off))))
                 + LaidSurface.Told(walls.Sum(static wall => wall.Left), "bricks are counted on flat faces alone"))
