@@ -24,6 +24,6 @@ public sealed unsafe class OceanSimulation : SolverState {
     public IO<Unit> Advance(NodaTime.Duration time, float choppiness, Option<simulation_foam> foam = default)
         => IO.lift(() => Read(state => SimulationLibrary.Called(error => {
             simulation_foam stated = foam.IfNone(default(simulation_foam));
-            return NativeMethods.simulation_ocean_advance((simulation_ocean*)state, time.TotalSeconds, choppiness, foam.IsSome ? &stated : null, error);
+            return NativeMethods.simulation_ocean_advance((simulation_ocean*)state, time.TotalSeconds, choppiness, foam.IsSome ? &stated : null, Pace, error);
         }, time)));
 }

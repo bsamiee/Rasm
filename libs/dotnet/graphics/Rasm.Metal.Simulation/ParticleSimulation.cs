@@ -23,6 +23,6 @@ public sealed unsafe class ParticleSimulation : SolverState {
         => IO.lift(() => Read(state => Read(air, fluid => SimulationLibrary.Called(error => {
             particle_step stated = step;
             fluid_source bound = source.Bound;
-            return NativeMethods.simulation_particles_advance((simulation_particles*)state, &stated, &bound, births, (simulation_fluid*)fluid, error);
+            return NativeMethods.simulation_particles_advance((simulation_particles*)state, &stated, &bound, births, (simulation_fluid*)fluid, Pace, error);
         }, step))));
 }
