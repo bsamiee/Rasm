@@ -967,8 +967,8 @@ struct Shape_stack<Number, metal::integer_sequence<ushort, Slot...>, Carried> {
             const auto frame = transform(instruction.frame);
             const float4 counts = instruction.second;
             const shading_symmetry symmetry{uint(counts.x), uint(counts.y), instruction.first.x, packed_float2(instruction.first.yz), uint(shading_reversing_flags_none)};
-            const Pattern_copy own = repeating(symmetry, metal::float2x2(frame[0], frame[1])).nearest(frame[2], open[0].held * float3(primal(x), primal(y), 1.0F));
-            const metal::float3x2 inner(own.inverse[0], own.inverse[1], -(own.inverse * own.origin));
+            const Pattern_copy copy = repeating(symmetry, metal::float2x2(frame[0], frame[1])).nearest(frame[2], open[0].held * float3(primal(x), primal(y), 1.0F));
+            const metal::float3x2 inner(copy.inverse[0], copy.inverse[1], -(copy.inverse * copy.origin));
             const Frame nearest{affine_product(inner, open[0].held), metal::min(open[0].last, step + uint(counts.z))};
             return {samples, carried, collected<most>([&](const uint level) { return level == 0U ? nearest : open[level - 1U]; }), step};
         };
