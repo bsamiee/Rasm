@@ -1,6 +1,9 @@
 internal import CoreGraphics
+internal import EffectsLayout
 internal import Foundation
 internal import ImagingLayout
+internal import Rendering
+internal import ShadingLayout
 internal import Testing
 
 @testable internal import Effects
@@ -63,6 +66,14 @@ struct WornFilmTests {
         let whole = try reach(slipped)
         #expect(max(steady.width, steady.height) < 8)
         #expect(whole == size)
+    }
+
+    @Test func aKeyLiesOnTheSceneForAPartOfTheStripAndOnThePictureForOneInTheGate() {
+        let key = Following(.value(0.5))
+        let film = Self.film.varying(\.fogged, following: key).varying(\.print.wear.stain, following: key).varying(\.gate_marked, following: key).varying(\.gate.weave, following: key)
+        #expect(film.controls.map(\.following.reach) == [.element, .element, .texel, .texel])
+        #expect(film.withoutFlashes.controls == film.controls)
+        #expect(film.varying(\.gate.flicker, following: key).withoutFlashes.controls == film.controls)
     }
 
     @Test func aFilmWithNoPartsTakesNoPass() { #expect(WornFilm(camera: nil, print: nil).passes(context: .idle, budget: .full).isEmpty) }
