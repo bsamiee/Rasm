@@ -136,20 +136,16 @@ Shape_sample(Number, float) -> Shape_sample<Number>;
 template <typename Number>
 Shape_sample(Number, float, float) -> Shape_sample<Number>;
 
-struct Shape_extent {
-    float width;
-    float gap;
-
-    static auto joined(const Shape_sample<float> first, const Shape_sample<float> second, const bool facing, const float lowered = 0.0F) -> Shape_extent {
-        const bool later = second.distance < first.distance;
-        const Shape_sample<float> near = later ? second : first;
-        const Shape_sample<float> far = later ? first : second;
-        const bool within = far.distance <= metal::max(near.distance, 0.0F);
-        const bool apart = facing || far.distance >= near.distance + near.width;
-        const float between = apart ? metal::max(near.distance + far.distance - 2.0F * lowered, 0.0F) : INFINITY;
-        return {within ? metal::max(near.width, far.width) : near.width, metal::min3(near.gap, far.gap, between)};
-    }
-};
+MEANING("The nearer of two shapes with the matter and the opening at its edge once both are drawn") static inline auto nearer_shape(
+    const Shape_sample<float> first, const Shape_sample<float> second, const bool facing, const float lowered = 0.0F) -> Shape_sample<float> {
+    const bool later = second.distance < first.distance;
+    const Shape_sample<float> near = later ? second : first;
+    const Shape_sample<float> far = later ? first : second;
+    const bool within = far.distance <= metal::max(near.distance, 0.0F);
+    const bool apart = facing || far.distance >= near.distance + near.width;
+    const float between = apart ? metal::max(near.distance + far.distance - 2.0F * lowered, 0.0F) : INFINITY;
+    return {near.distance, within ? metal::max(near.width, far.width) : near.width, metal::min3(near.gap, far.gap, between)};
+}
 
 struct Shape_contour {
     float distance;
@@ -243,7 +239,7 @@ struct Shape_join {
             const float nearest = metal::min(distance, shape.distance);
             const float kept = share(nearest - distance);
             const float added = share(nearest - shape.distance);
-            const Shape_extent extent = Shape_extent::joined({distance, width, gap}, {shape.distance, shape.width, shape.gap}, opposed(slope, shape.slope));
+            const Shape_sample<float> extent = nearer_shape({distance, width, gap}, {shape.distance, shape.width, shape.gap}, opposed(slope, shape.slope));
             return {
                 reach,
                 kept * carried + carried_share(held, added, -rate() * added * shape.slope),
@@ -345,28 +341,104 @@ struct Outline_corner {
     }
 };
 
+static inline auto varying_direction(const float2 direction, const Dual<2> turn) -> Dual_vector<2, 2> {
+    return {{{turn.mapped(direction.x, -direction.y, -direction.x), turn.mapped(direction.y, direction.x, -direction.y)}}};
+}
+
+static inline auto outline_side(const float3 from, const float2 to, const float2 point, const uint index) -> Outline_side {
+    const float2 chord = to - from.xy;
+    const float2 offset = point - from.xy;
+    const float span = metal::length(chord);
+    const float2 heading = safe_div(chord, float2(span));
+    const float2 facing(heading.y, -heading.x);
+    const float bulge = from.z;
+    const auto straight = [&] {
+        const float2 nearest = offset - heading * metal::clamp(metal::dot(offset, heading), 0.0F, span);
+        return Outline_side{metal::length(nearest), metal::dot(offset, facing), facing, 0.0F, nearest, false, index};
+    };
+    const auto arced = [&] {
+        const float side = metal::copysign(1.0F, bulge);
+        const float squared = bulge * bulge;
+        const float radius = span * (1.0F + squared) / (4.0F * metal::abs(bulge));
+        const float shift = span * (1.0F - squared) / (4.0F * bulge);
+        const float2 spoke = offset - 0.5F * chord + facing * shift;
+        const float distance = metal::max(metal::length(spoke), FLT_MIN);
+        const float level = (metal::dot(offset, offset - chord) + 2.0F * shift * metal::dot(offset, facing)) / (distance + radius);
+        const float2 outward = spoke / distance;
+        const bool facing_arc = metal::dot(outward, facing) * side * (1.0F + squared) >= 1.0F - squared;
+        const float2 nearest = facing_arc ? level * outward : metal::dot(offset, heading) < 0.5F * span ? offset : point - to;
+        return Outline_side{metal::length(nearest), side * level, side * outward, side / distance, nearest, level < 0.0F && metal::dot(offset, facing) * side > 0.0F, index};
+    };
+    return span > 0.0F ? bulge == 0.0F ? straight() : arced() : Outline_side{};
+}
+
 struct Closed_outline {
     Outline_side first MEANING("Nearest side");
     Outline_side second MEANING("Next nearest");
     float3 last MEANING("Corner reached so far, with the bulge of the side that leaves it");
     bool inside = false;
 
-    auto extended(const float3 next, const float2 point, const uint index) const -> Closed_outline;
+    auto extended(const float3 next, const float2 point, const uint index) const -> Closed_outline {
+        const Outline_side side = outline_side(last, next.xy, point, index);
+        const bool crossed = (last.y > point.y) != (next.y > point.y) && point.x < last.x + (point.y - last.y) * (next.x - last.x) / (next.y - last.y);
+        const bool nearer = side.reach < first.reach;
+        return {nearer ? side : first, nearer ? first : side.reach < second.reach ? side : second, next, (inside != crossed) != side.beyond};
+    }
 
     template <uint Most, typename Corner, typename Ring>
-    static auto traced(const Steps<Most> corners, const Corner corner, const Ring ring, const float2 point) -> Closed_outline;
+    static auto traced(const Steps<Most> corners, const Corner corner, const Ring ring, const float2 point) -> Closed_outline {
+        struct Lines {
+            Closed_outline outline;
+            uint first;
+            uint ring;
+        };
+
+        const auto passed = [&](const uint index, const Lines held) {
+            const uint own = ring(index);
+            const bool opens = index == 0U || own != held.ring;
+            const uint opening = opens ? index : held.first;
+            const Closed_outline line = opens ? with<&Closed_outline::last>(held.outline, corner(index)) : held.outline.extended(corner(index), point, index);
+            const bool closes = index + 1U >= corners.count || ring(index + 1U) != own;
+            return Lines{closes ? line.extended(corner(opening), point, opening) : line, opening, own};
+        };
+        return fold(corners, Lines{{}, 0U, 0U}, passed).outline;
+    }
 
     template <uint Most, typename Corner>
     static auto traced(const Steps<Most> corners, const Corner corner, const float2 point) -> Closed_outline {
         return traced(corners, corner, [](const uint) { return 0U; }, point);
     }
 
-    auto side() const -> Outline_side;
+    auto side() const -> Outline_side {
+        const float sign = inside ? -1.0F : 1.0F;
+        const bool at_corner = first.reach > metal::abs(first.level) + FLT_EPSILON * first.reach;
+        return with<&Outline_side::level, &Outline_side::normal, &Outline_side::bend>(
+            first, sign * first.reach, first.reach > 0.0F ? first.nearest * (sign / first.reach) : first.normal, at_corner ? sign / first.reach : first.bend);
+    }
 
     auto distance(const Surface_location at) const -> Dual<2> { return side().measured(at); }
 
     template <typename Inset>
-    auto corner(const Surface_location at, const uint count, const Inset inset) const -> Outline_corner;
+    [[gnu::always_inline]] auto corner(const Surface_location at, const uint count, const Inset inset) const -> Outline_corner {
+        const Dual<2> turn = first.turning(at);
+        const Dual<2> shift = inset(varying_direction(first.normal, turn));
+        const float ahead = (first.index + 1U) % count == second.index ? 1.0F : (second.index + 1U) % count == first.index ? -1.0F : 0.0F;
+        const float sine = wedge(first.normal, second.normal);
+        const auto cornered = [&] {
+            const Dual<2> next = second.turning(at);
+            const Dual<2> angle = next - turn;
+            const float alignment = metal::clamp(metal::dot(first.normal, second.normal), -1.0F, 1.0F);
+            const Dual<2> cosine = angle.mapped(alignment, -sine, -alignment);
+            const Dual<2> span = abs(angle.mapped(sine, alignment, -sine));
+            const Dual<2> tangent = alignment > 0.0F ? span / (1.0F + cosine) : (1.0F - cosine) / span;
+            const Dual<2> x = first.measured(at) + shift;
+            const Dual<2> y = second.measured(at) + inset(varying_direction(second.normal, next));
+            const Dual<2> across = max(x, y);
+            const Dual<2> along = ((x.value >= y.value ? y : x) - cosine * across) / span;
+            return Outline_corner{across, along, tangent, ahead > 0.0F ? first.index : second.index};
+        };
+        return ahead * sine > metal::sqrt(FLT_EPSILON) ? cornered() : Outline_corner{.across = distance(at) + shift};
+    }
 
     [[gnu::always_inline]] auto corner(const Surface_location at, const uint count) const -> Outline_corner {
         return corner(at, count, [](const Dual_vector<2, 2>) { return Dual<2>(); });
@@ -731,7 +803,7 @@ template <typename Number>
     const auto plain = [](const Shape_sample<Number> shape) { return Shape_sample<float>{primal(shape.distance), shape.width, shape.gap}; };
     const Number distance = smooth_minimum(first.distance, second.distance, smoothing);
     const float lowered = smoothing > 0.0F && primal(distance) < INFINITY ? primal(min(first.distance, second.distance)) - primal(distance) : 0.0F;
-    const Shape_extent extent = Shape_extent::joined(plain(first), plain(second), opposed(first.distance, second.distance), lowered);
+    const Shape_sample<float> extent = nearer_shape(plain(first), plain(second), opposed(first.distance, second.distance), lowered);
     return Shape_sample<Number>{distance, extent.width, extent.gap};
 }
 
@@ -1167,37 +1239,6 @@ static inline auto soft_disc_coverage(const float radius, const float2 offset, c
 
 // --- [SIDES]
 
-static inline auto varying_direction(const float2 direction, const Dual<2> turn) -> Dual_vector<2, 2> {
-    return {{{turn.mapped(direction.x, -direction.y, -direction.x), turn.mapped(direction.y, direction.x, -direction.y)}}};
-}
-
-static inline auto outline_side(const float3 from, const float2 to, const float2 point, const uint index) -> Outline_side {
-    const float2 chord = to - from.xy;
-    const float2 offset = point - from.xy;
-    const float span = metal::length(chord);
-    const float2 heading = safe_div(chord, float2(span));
-    const float2 facing(heading.y, -heading.x);
-    const float bulge = from.z;
-    const auto straight = [&] {
-        const float2 nearest = offset - heading * metal::clamp(metal::dot(offset, heading), 0.0F, span);
-        return Outline_side{metal::length(nearest), metal::dot(offset, facing), facing, 0.0F, nearest, false, index};
-    };
-    const auto arced = [&] {
-        const float side = metal::copysign(1.0F, bulge);
-        const float squared = bulge * bulge;
-        const float radius = span * (1.0F + squared) / (4.0F * metal::abs(bulge));
-        const float shift = span * (1.0F - squared) / (4.0F * bulge);
-        const float2 spoke = offset - 0.5F * chord + facing * shift;
-        const float distance = metal::max(metal::length(spoke), FLT_MIN);
-        const float level = (metal::dot(offset, offset - chord) + 2.0F * shift * metal::dot(offset, facing)) / (distance + radius);
-        const float2 outward = spoke / distance;
-        const bool facing_arc = metal::dot(outward, facing) * side * (1.0F + squared) >= 1.0F - squared;
-        const float2 nearest = facing_arc ? level * outward : metal::dot(offset, heading) < 0.5F * span ? offset : point - to;
-        return Outline_side{metal::length(nearest), side * level, side * outward, side / distance, nearest, level < 0.0F && metal::dot(offset, facing) * side > 0.0F, index};
-    };
-    return span > 0.0F ? bulge == 0.0F ? straight() : arced() : Outline_side{};
-}
-
 static inline auto curve_side_turn(const float bulge) -> float { return 4.0F * metal::atan(bulge); }
 
 static inline auto curve_side_length(const float2 chord, const float bulge) -> float {
@@ -1222,63 +1263,6 @@ static inline auto curve_side_along(const Outline_side side, const float3 from, 
     const auto arced = [&] { return side.turning(at) * (metal::length(chord) * (1.0F + bulge * bulge) / (4.0F * bulge)); };
     const auto straight = [&] { return plane_axis({at.point - float3(from.xy, 0.0F), at.dx, at.dy}, safe_normalize(chord)); };
     return with<&Dual<2>::value>(bulge != 0.0F ? arced() : straight(), curve_side_along(side, from, to, at.point.xy));
-}
-
-// --- [CLOSED_OUTLINES]
-
-inline auto Closed_outline::extended(const float3 next, const float2 point, const uint index) const -> Closed_outline {
-    const Outline_side side = outline_side(last, next.xy, point, index);
-    const bool crossed = (last.y > point.y) != (next.y > point.y) && point.x < last.x + (point.y - last.y) * (next.x - last.x) / (next.y - last.y);
-    const bool nearer = side.reach < first.reach;
-    return {nearer ? side : first, nearer ? first : side.reach < second.reach ? side : second, next, (inside != crossed) != side.beyond};
-}
-
-template <uint Most, typename Corner, typename Ring>
-inline auto Closed_outline::traced(const Steps<Most> corners, const Corner corner, const Ring ring, const float2 point) -> Closed_outline {
-    struct Lines {
-        Closed_outline outline;
-        uint first;
-        uint ring;
-    };
-
-    const auto passed = [&](const uint index, const Lines held) {
-        const uint own = ring(index);
-        const bool opens = index == 0U || own != held.ring;
-        const uint opening = opens ? index : held.first;
-        const Closed_outline line = opens ? with<&Closed_outline::last>(held.outline, corner(index)) : held.outline.extended(corner(index), point, index);
-        const bool closes = index + 1U >= corners.count || ring(index + 1U) != own;
-        return Lines{closes ? line.extended(corner(opening), point, opening) : line, opening, own};
-    };
-    return fold(corners, Lines{{}, 0U, 0U}, passed).outline;
-}
-
-inline auto Closed_outline::side() const -> Outline_side {
-    const float sign = inside ? -1.0F : 1.0F;
-    const bool at_corner = first.reach > metal::abs(first.level) + FLT_EPSILON * first.reach;
-    return with<&Outline_side::level, &Outline_side::normal, &Outline_side::bend>(
-        first, sign * first.reach, first.reach > 0.0F ? first.nearest * (sign / first.reach) : first.normal, at_corner ? sign / first.reach : first.bend);
-}
-
-template <typename Inset>
-[[gnu::always_inline]] inline auto Closed_outline::corner(const Surface_location at, const uint count, const Inset inset) const -> Outline_corner {
-    const Dual<2> turn = first.turning(at);
-    const Dual<2> shift = inset(varying_direction(first.normal, turn));
-    const float ahead = (first.index + 1U) % count == second.index ? 1.0F : (second.index + 1U) % count == first.index ? -1.0F : 0.0F;
-    const float sine = wedge(first.normal, second.normal);
-    const auto cornered = [&] {
-        const Dual<2> next = second.turning(at);
-        const Dual<2> angle = next - turn;
-        const float alignment = metal::clamp(metal::dot(first.normal, second.normal), -1.0F, 1.0F);
-        const Dual<2> cosine = angle.mapped(alignment, -sine, -alignment);
-        const Dual<2> span = abs(angle.mapped(sine, alignment, -sine));
-        const Dual<2> tangent = alignment > 0.0F ? span / (1.0F + cosine) : (1.0F - cosine) / span;
-        const Dual<2> x = first.measured(at) + shift;
-        const Dual<2> y = second.measured(at) + inset(varying_direction(second.normal, next));
-        const Dual<2> across = max(x, y);
-        const Dual<2> along = ((x.value >= y.value ? y : x) - cosine * across) / span;
-        return Outline_corner{across, along, tangent, ahead > 0.0F ? first.index : second.index};
-    };
-    return ahead * sine > metal::sqrt(FLT_EPSILON) ? cornered() : Outline_corner{.across = distance(at) + shift};
 }
 
 // --- [SHAPE_FIELDS]

@@ -191,6 +191,10 @@ MEANING("Number of a repeat of so many that stands for the one given, itself whe
     return left < 0 && count > 0 ? left + count : left;
 }
 
+static inline auto shared_step(const uint2 steps) -> uint {
+    return fold(Steps<40U>(), steps, [](const uint, const uint2 pair) { return uint2(pair.y, pair.x % pair.y); }, [](const uint2 pair) { return pair.y > 0U; }).x;
+}
+
 struct Repeating_lattice {
     metal::float2x2 cell MEANING("Its two steps on the tile");
     metal::float2x2 inverse MEANING("Takes a place on the tile to the times each step is taken");
@@ -223,9 +227,13 @@ struct Repeating_lattice {
         return metal::max(widest.x, widest.y) < narrow ? homeward<int>(site, across, down) : homeward<long>(site, across, down);
     }
 
-    auto rows() const -> int;
+    MEANING("Rows of its first step that differ before the tile comes round, 0 where they never do") auto rows() const -> int {
+        return int(shared_step(uint2(metal::abs(int2(steps[0].y, steps[1].y)))));
+    }
 
-    auto columns() const -> int;
+    MEANING("Times its first step is taken before the tile comes round, for lines one step apart the lines that differ") auto columns() const -> int {
+        return int(shared_step(uint2(metal::abs(int2(steps[0].x, steps[1].x)))));
+    }
 
     auto cells() const -> int2 {
         const int2 across = metal::abs(steps[0]);
@@ -237,18 +245,6 @@ struct Repeating_lattice {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto shared_step(const uint2 steps) -> uint {
-    return fold(Steps<40U>(), steps, [](const uint, const uint2 pair) { return uint2(pair.y, pair.x % pair.y); }, [](const uint2 pair) { return pair.y > 0U; }).x;
-}
-
-MEANING("Rows of its first step that differ before the tile comes round, 0 where they never do") inline auto Repeating_lattice::rows() const -> int {
-    return int(shared_step(uint2(metal::abs(int2(steps[0].y, steps[1].y)))));
-}
-
-MEANING("Times its first step is taken before the tile comes round, for lines one step apart the lines that differ") inline auto Repeating_lattice::columns() const -> int {
-    return int(shared_step(uint2(metal::abs(int2(steps[0].x, steps[1].x)))));
-}
 
 MEANING("Sides of a tile with each open one, 0, laid square to the other") static inline auto tile_sides(const metal::float2x2 sides) -> metal::float2x2 {
     const bool2 held(metal::any(sides[0] != 0.0F), metal::any(sides[1] != 0.0F));
