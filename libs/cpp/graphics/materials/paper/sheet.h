@@ -25,8 +25,6 @@ typedef struct SUBJECT(pattern) material_mold {
         MEANING("Wooden ribs beneath, whose section states the further pulp they draw to themselves, seen as a shadow beside each chain line. The seed and the place in the list of "
                 "the wires they follow keep the two together");
     float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief of the wires the wet sheet keeps") USUAL(0.0F, 0.1F);
-    float pressed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that relief and of a watermark pressed out of the face since, the pulp under it staying uneven, so it shows against light")
-        USUAL(0.0F, 0.8F);
     float watermark PARAMETER(
         parameter_unit_meter, -0.001F, 0.001F, "Height the mold stands out here, thinning the pulp over it, below 0 for a hollow that gathers it. A picture or stroke draws the figure")
         USUAL(-0.00005F, 0.00005F);
@@ -181,13 +179,13 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
         &metal_surface_properties::opacity>(shading::lit_through(dielectric_surface(float3(1.0F), roughness), strewn.light[0] * 0.5F + strewn.light[1] * 0.5F),
         diffuse_roughness,
         float4(float3(caliper), 1.0F),
-        caliper * mass.value + mold.pressed * thinned.value,
+        caliper * mass.value + grade.pressed * thinned.value,
         float4(brightener_light, brightener),
         (1.0F - missing) * shape_coverage(rim).value);
     return held.replaced(sheet, 1.0F, held.constituent)
         .with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::edge, &Surface_state::boundary_distance, &Surface_state::element>(
             open * (1.0F - sizing), mass * caliper, max(held.edge, rim), metal::min(held.boundary_distance, metal::max(-rim.value, 0.0F)), strewn.element)
-        .raised(gathered * (0.5F * caliper) + tooth(at, branch(seed, 1U)) - thinned * (1.0F - mold.pressed) + web.height * pulp.lift + strewn.rise);
+        .raised(gathered * (0.5F * caliper) + tooth(at, branch(seed, 1U)) - thinned * (1.0F - grade.pressed) + web.height * pulp.lift + strewn.rise);
 }
 
 // --- [COATING]

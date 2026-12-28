@@ -214,7 +214,7 @@ typedef struct Whole_sheet {
     Paper_marks_rows marks MEANING("Stains, drops, runs, pleats, ridges, bubbles and specks, in the order they came to the sheet");
 } Whole_sheet;
 
-static_assert(sizeof(Paper_marks) == 88U && sizeof(Paper_stock) == 268U && alignof(Paper_stock) == 4U);
+static_assert(sizeof(Paper_marks) == 88U && sizeof(Paper_stock) == 272U && alignof(Paper_stock) == 4U);
 static_assert(sizeof(Rip_point) == 8U && alignof(Rip_point) == 4U && sizeof(Paper_tear) == 24U && sizeof(Paper_rip) == 36U && sizeof(Paper_fastener) == 48U && alignof(Paper_fastener) == 4U);
 static_assert(sizeof(Paper_curl) == 28U && sizeof(Paper_waves) == 20U && sizeof(Paper_plate_mark) == 36U && sizeof(Paper_rubbing) == 16U);
 static_assert(sizeof(Paper_burn) == 68U && sizeof(Paper_age) == 32U && sizeof(Paper_punches) == 16U);

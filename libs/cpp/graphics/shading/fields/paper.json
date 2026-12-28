@@ -9,7 +9,15 @@
             "floc": 0.02
         },
         "newsprint": { "source": "UPM News C sheet (2023), 45 g/m2: bulk 1.5 cm3/g, opacity 94 %. Scattering fitted by two-flux theory. Formation scaled from the same handsheets as copy", "weight": 0.045, "density": 667.0, "scattering": 54.0, "formation": 0.081, "floc": 0.015 },
-        "laid": { "source": "Rag pulp from a hand mold. Weight, density, scattering and formation estimated", "weight": 0.095, "density": 560.0, "scattering": 34.0, "formation": 0.09, "floc": 0.02 },
+        "laid": {
+            "source": "Rag pulp from a hand mold. A third of the marks stays in the face and the rest in the pulp, as calipers and density to light of watermarked paper show (Kyrychok and others 2019, doi.org/10.5281/zenodo.3381276). The rest estimated",
+            "weight": 0.095,
+            "density": 560.0,
+            "scattering": 34.0,
+            "formation": 0.09,
+            "floc": 0.02,
+            "pressed": 0.65
+        },
         "washi": { "source": "Scattering fitted to 9 % opacity of kozo tengujo (AIC Book and Paper Annual 37, 2018) at an assumed 5 g/m2. The rest estimated", "weight": 0.03, "density": 300.0, "scattering": 15.5, "formation": 0.17, "floc": 0.015 }
     },
     "paper_tooth": {

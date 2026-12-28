@@ -26,6 +26,8 @@ typedef struct SUBJECT(color) paper_grade {
     float grain PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction the machine laid the fibers in, which tooth, tears and waves follow") USUAL(-3.1415927F, 3.1415927F);
     float formation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the weight from place to place over the mean, seen against light") USUAL(0.02F, 0.15F);
     float floc PARAMETER(parameter_unit_meter, 0.0005F, 0.5F, "Longest distance between flocs, long for well dispersed pulp") USUAL(0.003F, 0.03F);
+    float pressed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the marks of mold and watermark pressed out of its face since, the pulp under them staying uneven, so they show against light")
+        USUAL(0.0F, 0.8F);
 #ifdef __METAL_VERSION__
     auto caliper() const -> float { return weight / density; }
 
@@ -58,7 +60,7 @@ typedef struct SUBJECT(relief) paper_tooth {
 #endif
 } paper_tooth;
 
-static_assert(sizeof(paper_grade) == 24U && alignof(paper_grade) == 4U);
+static_assert(sizeof(paper_grade) == 28U && alignof(paper_grade) == 4U);
 static_assert(sizeof(paper_tooth) == 48U && alignof(paper_tooth) == 4U && __builtin_offsetof(paper_tooth, laid) == 24U && __builtin_offsetof(paper_tooth, seed) == 44U);
 
 #ifdef __METAL_VERSION__

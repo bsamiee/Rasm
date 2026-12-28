@@ -683,7 +683,7 @@ template <typename Reached>
     const auto milled = [&] {
         const Surface_location at{float3(point, 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)};
         const auto wires = with<&Paper_stock::tooth>(stock, with<&paper_tooth::height>(stock.tooth, 0.0F));
-        const float gathered = stock.tooth.mark > 0.0F ? tooth_of(wires, tooth_relief, point, texel, process.paper).seen.value / grade.caliper() : 0.0F;
+        const float gathered = stock.tooth.mark > 0.0F ? safe_div(tooth_of(wires, tooth_relief, point, texel, process.paper).seen.value, grade.caliper() * (1.0F - grade.pressed)) : 0.0F;
         return Pigment::from(sheet_bands(stock), grade.scattering * grade.weight) * metal::max(1.0F + grade.formation * grade.clouds(at, branch(field, 13U)).value + gathered, 0.0F);
     };
     const auto handed = [&] {
