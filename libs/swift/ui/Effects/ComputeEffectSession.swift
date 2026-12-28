@@ -43,22 +43,17 @@ public final class ComputeEffectSession: Sendable {
         }
 
         public func buffer<Element: BitwiseCopyable>(of type: Element.Type, count: Int, options: MTLResourceOptions = .storageModePrivate, label: String? = nil) throws(RenderingError) -> any MTLBuffer
-        {
-            let built = try device.buffer(of: type, count: count, options: options, label: label)
-            track(built)
-            return built
-        }
+        { try tracked(device.buffer(of: type, count: count, options: options, label: label)) }
 
-        public func buffer(copying value: borrowing some BitwiseCopyable, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
-            let built = try device.buffer(copying: value, label: label)
-            track(built)
-            return built
-        }
+        public func buffer(copying value: borrowing some BitwiseCopyable, label: String? = nil) throws(RenderingError) -> any MTLBuffer { try tracked(device.buffer(copying: value, label: label)) }
 
         public func buffer<Element: BitwiseCopyable>(copying values: Span<Element>, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
-            let built = try device.buffer(copying: values, label: label)
-            track(built)
-            return built
+            try tracked(device.buffer(copying: values, label: label))
+        }
+
+        private func tracked(_ buffer: any MTLBuffer) -> any MTLBuffer {
+            track(buffer)
+            return buffer
         }
 
         public func stream(opening plan: (Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan) throws(RenderingError) -> Pass.Plan.Stream {

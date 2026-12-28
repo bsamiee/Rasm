@@ -2,7 +2,7 @@ public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect {
+public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect, EffectGroup {
     public let base: Base
     private let member: AuthoredRecord.Member
     private let record: String
@@ -13,13 +13,9 @@ public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect {
     private var warp: Warp? { (self as? any WarpStep).map { step in Warp { step } } }
 
     public var drivers: EffectDriver { base.drivers.union(member.read?.drivers ?? []) }
-    public var authoredColors: [EffectColor] { base.authoredColors }
-    public var degradesOnReduceTransparency: Bool { base.degradesOnReduceTransparency }
-    public var resolvesOverTime: Bool { base.resolvesOverTime }
+    public var parts: [any Effect] { [base] }
     public var withoutFlashes: Self { Self(base: base.withoutFlashes, member: member, of: record, in: layout) }
     public var withoutTransparency: Self { Self(base: base.withoutTransparency, member: member, of: record, in: layout) }
-
-    public func sourceTime(at time: Double) -> Double { base.sourceTime(at: time) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw { warp?.draw(in: frame) ?? base.draw(in: frame).driven(by: member, of: record) }
 

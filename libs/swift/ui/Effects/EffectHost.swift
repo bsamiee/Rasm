@@ -247,6 +247,14 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
 }
 
 struct EffectSurfaces: View {
+    private struct Shown: Equatable, Sendable {
+        let pass: ResolvedEffectPass.ID
+        let chain: EffectChain
+        let origin: CGPoint
+        let layer: CGRect?
+    }
+
+    @Environment(\.effectFailures) private var failures
     let placement: EffectPass.Placement
     let chain: EffectChain
     let isEnabled: Bool
@@ -259,74 +267,38 @@ struct EffectSurfaces: View {
     let isTicking: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !(isTicking && chain.resolvesOverTime))) { _ in
-            layers(in: context.with { shown in shown.time = isTicking && chain.resolvesOverTime ? clock.time(at: CACurrentMediaTime()) : shown.time })
+        let resolves = isTicking && chain.resolvesOverTime
+        TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !resolves)) { _ in
+            let shown = context.with { shown in shown.time = resolves ? clock.time(at: CACurrentMediaTime()) : shown.time }
+            ZStack { ForEach(chain.resolvedPasses(context: shown, budget: budget)) { pass in surface(of: pass, in: shown) } }
         }
     }
 
-    private func layers(in context: EffectContext) -> some View {
-        let layers = chain.resolvedPasses(context: context, budget: budget).compactMap { pass in
-            switch pass.pass {
-            case .surface(placement, let configuration, let cadence, let pipelines, let limit, let encode):
-                Optional(
-                    (
-                        id: pass.id, configuration: configuration, cadence: pass.isClocked && !isTicking && cadence == .display ? EffectPass.Cadence.demand : cadence, pipelines: pipelines,
-                        limit: limit, encode: encode, enabled: isEnabled && pass.isEnabled
-                    ))
-            case .inline, .surface: nil
+    @ContentBuilder private func surface(of pass: ResolvedEffectPass, in context: EffectContext) -> some View {
+        switch pass.pass {
+        case .surface(placement, let configuration, let stated, let pipelines, let limit, let encode):
+            let cadence = pass.isClocked && !isTicking && stated == .display ? EffectPass.Cadence.demand : stated
+            let isShown = isEnabled && pass.isEnabled
+            let program: MetalSurfaceProgram<Shown> = .encoder { graph, drawing throws(RenderingError) in
+                let view = CGRect(origin: drawing.state.origin, size: drawing.frame.bounds.size)
+                try encode(drawing.textures, drawing.frame.viewed(in: view, showing: drawing.state.layer), &graph)
             }
-        }
-        return ZStack {
-            ForEach(layers, id: \.id) { layer in
-                let limit = layer.limit
-                let surface = ProceduralSurface(
-                    id: layer.id, chain: chain, configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, origin: origin,
-                    whole: self.layer, encode: layer.encode
-                ).environment(\.showsSurfaces, layer.enabled).opacity(layer.enabled ? limit?.mix.value ?? 1 : 0)
-                switch limit?.mix.follows {
-                case nil: surface
-                case let mask?:
-                    surface.mask {
-                        Rectangle().visualEffect { [context, whole = self.layer, grids = grids.observed] view, proxy in
-                            let frame = EffectFrame(size: proxy.size, context: context).viewed(in: CGRect(origin: .zero, size: proxy.size), showing: whole, reading: grids)
-                            return view.applying(FieldPreview(mask).inlinePass(in: frame), isEnabled: true)
-                        }
+            let content = MetalSurfaceContent(state: Shown(pass: pass.id, chain: chain, origin: origin, layer: layer), program: program, cadence: cadence)
+            let time = clock.isRunning && cadence == .display ? clock : clock.holding(context.time)
+            let surface = MetalSurface(content, configuration: configuration, pipelines: pipelines, in: context, by: time).onStatusChange { [failures] status in
+                failures?.found([status.error].compactMap(\.self))
+            }.environment(\.showsSurfaces, isShown).opacity(isShown ? limit?.mix.value ?? 1 : 0)
+            switch limit?.mix.follows {
+            case nil: surface
+            case let mask?:
+                surface.mask {
+                    Rectangle().visualEffect { [context, layer, grids = grids.observed] view, proxy in
+                        let frame = EffectFrame(size: proxy.size, context: context).viewed(in: CGRect(origin: .zero, size: proxy.size), showing: layer, reading: grids)
+                        return view.applying(FieldPreview(mask).inlinePass(in: frame), isEnabled: true)
                     }
                 }
             }
-        }
-    }
-}
-
-private struct ProceduralSurfaceState: Equatable, Sendable {
-    let passID: ResolvedEffectPass.ID
-    let chain: EffectChain
-    let origin: CGPoint
-    let layer: CGRect?
-}
-
-private struct ProceduralSurface: View {
-    @Environment(\.effectFailures) private var failures
-    let id: ResolvedEffectPass.ID
-    let chain: EffectChain
-    let configuration: MetalSurfaceConfiguration
-    let cadence: EffectPass.Cadence
-    let pipelines: Set<EffectLibrary.Pipeline>
-    let context: EffectContext
-    let clock: EffectClock
-    let origin: CGPoint
-    let whole: CGRect?
-    let encode: @MainActor @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void
-
-    var body: some View {
-        let state = ProceduralSurfaceState(passID: id, chain: chain, origin: origin, layer: whole)
-        let program: MetalSurfaceProgram<ProceduralSurfaceState> = .encoder { graph, drawing throws(RenderingError) in
-            let view = CGRect(origin: drawing.state.origin, size: drawing.frame.bounds.size)
-            try encode(drawing.textures, drawing.frame.viewed(in: view, showing: drawing.state.layer), &graph)
-        }
-        let shown = clock.isRunning && cadence == .display ? clock : clock.holding(context.time)
-        MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, pipelines: pipelines, in: context, by: shown).onStatusChange {
-            [failures] status in failures?.found([status.error].compactMap(\.self))
+        case .inline, .surface: EmptyView()
         }
     }
 }
