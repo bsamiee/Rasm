@@ -66,8 +66,8 @@ typedef struct imaging_paint_water {
     float viscosity PARAMETER(parameter_unit_pascal_second, 5.0e-4F, 1.0e+7F, "Viscosity of the wet paint at rest, 0.001 for water and over 1000 for paint that holds a brush mark")
         USUAL(1.0e-3F, 1.0e+4F);
     float drying PARAMETER(parameter_unit_second, 1.0F, 1.0e+8F, "Time a film 100 um deep takes to dry") USUAL(200.0F, 2000.0F);
-    float rim PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Share by which water leaves faster a millimeter from the edge of a wash than in its middle, which draws pigment to a dark edge")
-        USUAL(0.2F, 1.5F);
+    float rim PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Pigment fine enough to travel that a wash gathers where it ends, over what lies in its middle, for a dark edge") USUAL(0.0F, 2.0F);
+    float rim_width PARAMETER(parameter_unit_meter, 1.0e-5F, 0.01F, "Width of that edge at half its height. Under two pixels it keeps its amount over two") USUAL(1.0e-4F, 5.0e-4F);
     float spreading PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance colors spread into each other in still water") USUAL(0.0F, 5.0e-3F);
     float straying PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Unevenness of the way water takes, at every size, which breaks fronts and rims") USUAL(0.2F, 0.9F);
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle the sheet is tilted by") USUAL(0.0F, 0.6F);
@@ -108,6 +108,8 @@ typedef struct imaging_paint_brush {
     float furrow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the film the bristles plough into ridges") USUAL(0.1F, 0.7F);
     float bead PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Paint pushed up at the sides of the mark, over the film") USUAL(0.0F, 1.5F);
     float streaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the load differs from bristle to bristle") USUAL(0.0F, 0.6F);
+    float rounding PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "How much lighter its sides press than its middle, 0 for a flat brush held flat, near 1 for a round or worn one. A drying stroke opens there first");
     float lifting PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Pressure at which the last bristle comes down. A light touch below it paints with some of them") USUAL(0.0F, 0.7F);
     packed_float2 pickup MEANING("Share of the wet paint under it the brush takes up, 0 to 1, under the lightest touch and under full pressure");
     packed_float2 mingling MEANING("Share of what it took up that it lays down again in its mark, 0 to 1, under the lightest touch and under full pressure");
@@ -149,8 +151,8 @@ typedef struct imaging_paint_view {
 typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_role : uint32_t {
     imaging_paint_role_shown MEANING("The finished picture, premultiplied linear Rec.709"),
     imaging_paint_role_surface MEANING("Height of the paint in meters, its slope to the right and down, and roughness"),
-    imaging_paint_role_painting MEANING(
-        "The painting after the last step, for a caller who paints on. Planes of floating pigment, of settled pigment, then height, water and wet share, in micrometers"),
+    imaging_paint_role_painting
+    MEANING("The painting after the last step, for a caller who paints on. Planes of floating pigment, of settled pigment, then height, water and wet share, in micrometers"),
     imaging_paint_role_ground MEANING("What is dry below it, as reflectance in eight bands on two planes"),
     imaging_paint_role_painted_before MEANING("A painting to go on from"),
     imaging_paint_role_ground_before,
@@ -160,14 +162,14 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_role : ui
     imaging_paint_role_form MEANING("Direction of form as a structure tensor, for strokes that turn along another form than that of the picture"),
     imaging_paint_role_air MEANING("Air over the wet sheet, meters per second to the right and down"),
     imaging_paint_role_mixtures MEANING("Films of pigment for each color of the picture"),
-    imaging_paint_role_drawings MEANING(
-        "First of the drawn strokes. Each takes two roles: what it leaves (micrometers of pigment, micrometers of water, load, coverage), then its contact (meters along, "
-        "place across from -1 to 1, pressure, heading in radians)")
+    imaging_paint_role_drawings
+    MEANING("First of the drawn strokes. Each takes two roles: what it leaves (micrometers of pigment, micrometers of water, load, coverage), then its contact (meters along, "
+            "place across from -1 to 1, pressure, heading in radians)")
 } imaging_paint_role;
 
 static_assert(sizeof(imaging_paint_pigment) == sizeof(metal_pigment) + 16U && sizeof(imaging_paint_palette) == 8U * sizeof(imaging_paint_pigment) + 16U && alignof(imaging_paint_palette) == 4U);
 static_assert(
-    sizeof(imaging_paint_sheet) == 36U && sizeof(imaging_paint_water) == 32U && sizeof(imaging_paint_round) == 20U && sizeof(imaging_paint_wash) == 68U && sizeof(imaging_paint_brush) == 140U);
+    sizeof(imaging_paint_sheet) == 36U && sizeof(imaging_paint_water) == 36U && sizeof(imaging_paint_round) == 20U && sizeof(imaging_paint_wash) == 68U && sizeof(imaging_paint_brush) == 144U);
 static_assert(sizeof(imaging_paint_step) == 12U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) && alignof(imaging_paint_step) == 4U);
 static_assert(imaging_paint_role_drawings + 2U * imaging_paint_limit_drawings <= 64U);
 

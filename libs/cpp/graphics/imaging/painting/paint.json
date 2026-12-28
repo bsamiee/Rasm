@@ -17,7 +17,11 @@
         "oil": { "pigments": ["lead_white", "chrome_yellow", "yellow_ochre", "vermilion", "burnt_umber", "ultramarine", "viridian", "ivory_black"], "count": 8, "binder": 1.5, "roughness": 0.35, "body": 60.0 },
         "four_earths": { "base": "oil", "source": "Ochre, vermilion, black and white, the restricted palette of Anders Zorn's portraits", "pigments": ["lead_white", "yellow_ochre", "vermilion", "ivory_black"], "count": 4 }
     },
-    "imaging_paint_water": { "watercolor": { "source": "Chosen", "viscosity": 0.001, "drying": 600.0, "rim": 0.7, "spreading": 0.001, "straying": 0.5 }, "wet_in_wet": { "base": "watercolor", "drying": 1800.0, "rim": 0.2, "spreading": 0.006 }, "oil": { "source": "Chosen", "viscosity": 10000.0, "drying": 10000000.0 } },
+    "imaging_paint_water": {
+        "watercolor": { "source": "Rim measured on scans of Cézanne and Demuth. The rest chosen", "viscosity": 0.001, "drying": 600.0, "rim": 0.5, "rim_width": 0.0002, "spreading": 0.001, "straying": 0.5 },
+        "wet_in_wet": { "base": "watercolor", "drying": 1800.0, "rim": 0.1, "spreading": 0.006 },
+        "oil": { "source": "Chosen", "viscosity": 10000.0, "drying": 10000000.0 }
+    },
     "imaging_paint_wash": { "wash": { "source": "Chosen", "strength": 1.0, "water": 0.00015, "unevenness": 0.5, "pooling": 0.03, "ending": 0.25, "bare": 0.05 }, "drop": { "base": "wash", "strength": 0.0, "water": 0.0004, "unevenness": 0.0 }, "lift": { "base": "drop", "water": 5e-5, "stirring": 0.7, "blotting": 0.9 } },
     "imaging_paint_brush": {
         "hog_flat": {
@@ -30,6 +34,7 @@
             "furrow": 0.5,
             "bead": 0.8,
             "streaking": 0.4,
+            "rounding": 0.3,
             "lifting": 0.4,
             "pickup": [0.2, 0.5],
             "mingling": [0.3, 0.7],
@@ -53,6 +58,7 @@
             "bristle": 0.0001,
             "furrow": 0.1,
             "streaking": 0.1,
+            "rounding": 0.8,
             "pickup": [0.0, 0.1],
             "mingling": [0.2, 0.5],
             "carrying": 0.005,

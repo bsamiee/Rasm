@@ -91,11 +91,11 @@ auto scales(const Studio& studio, float depth, float seconds) -> std::uint32_t {
     return reach > 0.0F ? std::min({wanted, static_cast<std::uint32_t>(side), std::uint32_t{imaging_paint_limit_scales}}) : 0U;
 }
 
-auto hastened(Plan& plan, const Studio& studio, const Resource passages) -> Resource {
+auto rimmed(Plan& plan, const Studio& studio, const Resource passages) -> Resource {
     const imaging_distance_transform edges{.threshold = 0.5F, .first = 1U << 2U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}};
     const auto sites = Nearest_sites::of(plan, edges, passages, studio.flat.extent[0], studio.flat.extent[1]);
     return plan.run(
-        {.function = "imaging_paint_hasten"}, studio.flat, {.resources = {passages, sites.storage}, .records = {Record{sites.transform}, Record{studio.work.water}, Record{studio.work.sheet}}});
+        {.function = "imaging_paint_rim"}, studio.flat, {.resources = {passages, sites.storage}, .records = {Record{sites.transform}, Record{studio.work.water}, Record{studio.work.sheet}}});
 }
 
 auto run(Plan& plan, const Studio& studio, const Resource wet, const Resource passages, float depth, float seconds) -> Resource {
@@ -105,7 +105,7 @@ auto run(Plan& plan, const Studio& studio, const Resource wet, const Resource pa
     const auto time = drying_time(water, depth);
     const bool dries = seconds >= time;
     const auto left = dries ? std::exp2(-0.5F) : std::pow(1.0F - (seconds / time), 1.0F / static_cast<float>(count));
-    std::vector<Scale> levels{{.paint = wet, .passages = hastened(plan, studio, passages), .content = studio.paint}};
+    std::vector<Scale> levels{{.paint = wet, .passages = rimmed(plan, studio, passages), .content = studio.paint}};
     std::ranges::for_each(std::views::indices(std::max(count, 2U) - 2U), [&](std::uint32_t) {
         const auto& finer = levels.back();
         const auto content = halved(finer.content);
