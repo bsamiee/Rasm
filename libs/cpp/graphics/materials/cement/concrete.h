@@ -172,7 +172,7 @@ inline auto material_cement::set(const material_matrix matrix, const float ratio
     const Dual<2> gone = 1.0F - (1.0F - torn.share) * (1.0F - saturate(wash / finest_relief));
     const Dual<2> broken = 1.0F - (1.0F - torn.share) * (1.0F - lined.state.unit.broken.field());
     const Dual<2> cut = fallen + lined.state.unit.break_depth.field();
-    const Dual<2> whole = 1.0F - saturate((worn + cut + wash + matrix.recess) / metal::max(matrix.skin.thickness, finest_relief));
+    const Dual<2> whole = 1.0F - saturate((worn + cut + wash) / metal::max(matrix.skin.thickness, finest_relief));
 
     // --- [PASTE]
 

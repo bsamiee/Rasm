@@ -88,10 +88,10 @@ inline auto material_perforations::bored(const Surface_state held) const -> Dual
     const Kiln_exposure exposure = kiln.exposure(bored.unit.own, float3(bored.unit.center), float2(bored.unit.period));
     const uint clay = exposure.lot.clay;
     const float kelvin = exposure.temperature;
-    const material_matrix batch = entry_named<material_clay>(clays, clay).body;
+    const material_mix batch = entry_named<material_clay>(clays, clay).body;
     const material_forming forming = entry_named<material_forming>(formings, exposure.lot.forming);
-    const Surface_state body = batch.formed(bored, {.pressed = float(!cut_through(bored.unit))}).surface();
-    const Surface_state shaped = forming.shaped(body, batch.skin.thickness, clay_answer<&material_clay::cracking>(clays, clay, kelvin, 0.0F).x);
+    const Surface_state body = batch.formed(bored, {.pressed = float(!cut_through(bored.unit))});
+    const Surface_state shaped = forming.shaped(body, batch.matrix.skin.thickness, clay_answer<&material_clay::cracking>(clays, clay, kelvin, 0.0F).x);
     const Tile_frame frame = Tile_frame::of(shaped.unit);
     const auto shrunk = [&](const uint name) { return clay_answer<&material_clay::shrinkage>(clays, name, kelvin, 0.0F).x; };
     const float lost = inlays.count > 0U ? shrunk(clay) : 0.0F;

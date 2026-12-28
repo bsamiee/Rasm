@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/response.h"
@@ -12,6 +12,7 @@
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/gathering.h"
 #endif
 
@@ -25,7 +26,7 @@ constexpr constant float heat_hurst = 0.7F;
 
 typedef struct material_clay {
     uint32_t name WORD("Name a lot or an inlay finds it by");
-    material_matrix body MEANING("Fines, sand and grit it was mixed of, in the color it fires to where its tint is 1");
+    material_mix body MEANING("Fines, sand and grit it was mixed of, in the color it fires to where its tint is 1");
     packed_float3 color COLOR("That color, linear Rec.709, in place of the one the body states, black to keep that one");
     field_response tint TINT("Color a firing in clean air gives it over that color, by the kelvin it reached");
     field_response starved TINT("Color a firing starved of air gives it over that color, by the kelvin it reached");
@@ -225,9 +226,9 @@ inline auto material_kiln::distorted(const Unit_identity unit, const float3 cent
     const material_flame flame = piece.flame;
     const Kiln_heat heat = reached(held, piece);
     const material_clay first = entry_named<material_clay>(clays, lot.clay);
-    const float3 body = first.body.body.stated() ? float3(first.body.body.solved().color) : held.surface.base.rgb;
+    const float3 body = first.body.matrix.body.stated() ? float3(first.body.matrix.body.solved().color) : held.surface.base.rgb;
     const auto ripened = [&](const material_clay clay) {
-        const float3 own = clay.body.body.stated() ? float3(clay.body.body.solved().color) : body;
+        const float3 own = clay.body.matrix.body.stated() ? float3(clay.body.matrix.body.solved().color) : body;
         return clay.fired(metal::any(float3(clay.color) > 0.0F) ? float3(clay.color) : own, heat, held.hardness);
     };
     const auto other = [&](const uint name) { return ripened(entry_named<material_clay>(clays, name)); };

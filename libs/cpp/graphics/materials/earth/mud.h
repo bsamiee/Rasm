@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/materials/aggregates/fibers.h"
-#include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/shrinkage.h"
 
@@ -13,7 +13,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(substance, 0.5F) material_mud {
-    material_matrix mix MEANING("Clay, silt and sand, its grit the gravel left in the soil and its skin what a mold or a wet hand smoothed");
+    material_mix mix MEANING("Clay, silt and sand with the gravel left in the soil, its skin what a mold or a wet hand smoothed");
     material_embedded_fibers fibers MEANING("Straw or chaff trodden into it");
     material_shrinkage drying MEANING("Water it lost, which parts it by its depth and the clay in it");
     STAGE

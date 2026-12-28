@@ -61,7 +61,7 @@
             "hurst": 0.7,
             "seed": 11
         },
-        "white_paste": { "base": "cast_paste", "source": "White cement over pale sand. Colors are estimates", "body": { "color": [0.68, 0.66, 0.61] }, "sand": { "color": [0.66, 0.62, 0.55], "dark": [0.36, 0.33, 0.28] } }
+        "white_paste": { "base": "cast_paste", "source": "White cement over pale sand. Colors are estimates", "body": { "color": [0.68, 0.66, 0.61] } }
     },
     "material_cement": {
         "cured": {
@@ -223,7 +223,7 @@
         "red_pigmented": {
             "base": "plywood_formed",
             "source": "Iron oxide at 5% of the cement. Its color is an estimate, and the lifts keep the batches apart",
-            "matrix": { "base": "cast_paste", "body": { "color": [0.34, 0.11, 0.062] }, "sand": { "color": [0.42, 0.2, 0.13], "dark": [0.16, 0.06, 0.04] } },
+            "matrix": { "base": "cast_paste", "body": { "color": [0.34, 0.11, 0.062] } },
             "batches": [
                 { "name": "first", "tint": [1.0, 1.0, 1.0], "share": 0.6 },
                 { "name": "second", "tint": [0.92, 0.86, 0.84], "share": 0.4 }
@@ -249,7 +249,7 @@
             "residue": 0.2,
             "seed": 17
         },
-        "washed_sand": { "base": "poured", "source": "studies/evidence/masonry/cement.md, Faces cut after casting: sand of 0 to 3 mm washed 0.2 mm, past a skin of 0.1 mm", "matrix": { "base": "cast_paste", "recess": 0.0003 }, "seed": 18 },
+        "washed_sand": { "base": "poured", "source": "studies/evidence/masonry/cement.md, Faces cut after casting: sand of 0 to 3 mm washed 0.2 mm, past a skin of 0.1 mm", "exposure": { "recess": 0.0003 }, "seed": 18 },
         "trowelled": {
             "base": "poured",
             "source": "A slab closed by the blade, sawn the next day and cracked as it dried. studies/evidence/masonry/cement.md, Skin at the form: a dense layer of 0.1 to 0.2 mm. Fines that rose are an estimate",

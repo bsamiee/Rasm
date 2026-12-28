@@ -1,5 +1,5 @@
 {
-    "material_matrix": { "pointing": { "porosity": 0.28, "pitch": 0.016, "hurst": 0.74, "mottle": 0.12, "patch": 0.05, "mottle_hurst": 0.42, "body": { "roughness": 0.86, "ior": 1.5 } } },
+    "material_mix": { "pointing": { "matrix": { "porosity": 0.28, "pitch": 0.016, "hurst": 0.74, "mottle": 0.12, "patch": 0.05, "mottle_hurst": 0.42, "body": { "roughness": 0.86, "ior": 1.5 } } } },
     "material_joint": {
         "flush": { "fullness": 2.0, "feather": 1.0 },
         "concave": { "recess": 0.001, "hollow": 0.003, "fullness": 2.0, "feather": 2.0 },
@@ -14,10 +14,20 @@
         "cement": {
             "mortar": {
                 "base": "pointing",
-                "sand": { "color": [0.378, 0.37422, 0.33936], "dark": [0.108, 0.0972, 0.08888], "opacity": 0.7, "size": 0.0014, "share": 0.5, "relief": 0.3, "raggedness": 0.2, "roughness": 0.87, "halvings": 2, "seed": 13 },
-                "body": { "color": [0.29, 0.262, 0.215] },
-                "relief": 0.00025,
-                "seed": 4
+                "matrix": { "body": { "color": [0.29, 0.262, 0.215] }, "relief": 0.00025, "seed": 4 },
+                "aggregate": {
+                    "base": "mortar_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0014, "passing": 1 },
+                                { "opening": 0.000175, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.5
+                    }
+                },
+                "exposure": { "recess": 0.000105 }
             },
             "joint": { "recess": 0.003, "hollow": 0.0008, "fullness": 2.0, "shed": 1.5708, "feather": 3.0, "splay": 0.003 },
             "smear": 0.03,
@@ -29,10 +39,20 @@
         "lime": {
             "mortar": {
                 "base": "pointing",
-                "sand": { "color": [0.315, 0.28952, 0.22176], "dark": [0.09, 0.0752, 0.05808], "opacity": 0.7, "size": 0.0022, "share": 0.5, "relief": 0.3, "raggedness": 0.2, "roughness": 0.87, "halvings": 2, "seed": 13 },
-                "body": { "color": [0.225, 0.188, 0.132] },
-                "relief": 0.0006,
-                "seed": 4
+                "matrix": { "body": { "color": [0.225, 0.188, 0.132] }, "relief": 0.0006, "seed": 4 },
+                "aggregate": {
+                    "base": "mortar_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0022, "passing": 1 },
+                                { "opening": 0.000275, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.5
+                    }
+                },
+                "exposure": { "recess": 0.000165 }
             },
             "joint": { "recess": 0.002, "hollow": 0.0008, "fullness": 2.0, "shed": 1.5708, "feather": 0.8, "splay": 0.002 },
             "missing": 0.02,
@@ -45,7 +65,23 @@
             "seed": 9
         },
         "sanded": {
-            "mortar": { "base": "pointing", "sand": { "color": [0.378, 0.3465, 0.2856], "dark": [0.108, 0.09, 0.0748], "opacity": 0.7, "size": 0.0017, "share": 0.5, "relief": 0.3, "raggedness": 0.2, "roughness": 0.87, "halvings": 2, "seed": 13 }, "body": { "color": [0.27, 0.225, 0.17] }, "relief": 0.00045, "seed": 4 },
+            "mortar": {
+                "base": "pointing",
+                "matrix": { "body": { "color": [0.27, 0.225, 0.17] }, "relief": 0.00045, "seed": 4 },
+                "aggregate": {
+                    "base": "mortar_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0017, "passing": 1 },
+                                { "opening": 0.000212, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.5
+                    }
+                },
+                "exposure": { "recess": 0.000127 }
+            },
             "joint": { "recess": 0.0043, "hollow": 0.001, "fullness": 2.0, "shed": 1.5708, "feather": 2.0, "splay": 0.0028 },
             "missing": 0.012,
             "cavity": 0.007,

@@ -99,7 +99,7 @@
             "fall": 0.4,
             "age": 0.1,
             "thaw": 0.55,
-            "snow": { "pitch": 0.03, "relief": 0.004, "moisture": 0.2, "mottle": 0.6, "grit": { "color": [0.12, 0.1, 0.08], "dark": [0.03, 0.028, 0.026], "opacity": 0.9, "size": 0.006, "share": 0.1, "relief": 0.3, "raggedness": 0.3, "roughness": 0.9, "halvings": 3, "seed": 15 } },
+            "snow": { "pitch": 0.03, "relief": 0.004, "moisture": 0.2, "mottle": 0.6, "spots": { "color": [0.12, 0.1, 0.08], "dark": [0.03, 0.028, 0.026], "opacity": 0.9, "size": 0.006, "share": 0.1, "relief": 0.3, "raggedness": 0.3, "roughness": 0.9, "halvings": 3, "seed": 15 } },
             "density": 0.5,
             "dirt": [30.0, 42.0, 60.0],
             "synonyms": ["dirty snow", "plowed bank"],

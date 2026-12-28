@@ -5,10 +5,10 @@
         "width": 1.98,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "size": [0.212, 0.182] },
-            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.44, 0.355, 0.255] }, "sand": { "color": [0.62, 0.501, 0.36], "dark": [0.185, 0.149, 0.107] } } },
+            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.44, 0.355, 0.255] } } },
             { "stage": "material_abrasion", "base": "trodden" },
             { "stage": "material_shade_variation", "base": "slight" },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.09, 0.075, 0.05] } }, "joint": { "recess": 0.006 } }
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.09, 0.075, 0.05] } } }, "joint": { "recess": 0.006 } }
         ]
     },
     {
@@ -26,7 +26,7 @@
             { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.0085, "wavelength": 0.18 } },
             { "stage": "material_rind", "base": "patina", "tint": [1.32, 1.75, 2.9], "loss": { "share": 0.76 } },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.24, 0.24, 0.24] } } },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.24, 0.14, 0.066] } }, "joint": { "recess": 0.027 } }
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.24, 0.14, 0.066] } } }, "joint": { "recess": 0.027 } }
         ]
     },
     {
@@ -57,7 +57,7 @@
                 "strata": { "sand": { "content": [0.24, 0.07, 0.18] } }
             },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.22, 0.22, 0.24] } } },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.09, 0.07, 0.03] } }, "joint": { "recess": 0.007 } },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.09, 0.07, 0.03] } } }, "joint": { "recess": 0.007 } },
             { "stage": "material_growth", "base": "moss" }
         ]
     },
@@ -74,10 +74,10 @@
                 "strata": { "sand": { "content": [0.24, 0.07, 0.18] } }
             },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.2, 0.24, 0.3] } } },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.15, 0.125, 0.095] } }, "joint": { "recess": 0.006 } }
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.15, 0.125, 0.095] } } }, "joint": { "recess": 0.006 } }
         ]
     },
-    { "name": "medieval-cobblestone", "title": "Medieval Cobblestone Pavement_Textures", "width": 3.0, "formed": [{ "stage": "material_concrete", "base": "washed", "matrix": { "body": { "color": [0.13, 0.108, 0.078] }, "sand": { "color": [0.183, 0.152, 0.11], "dark": [0.055, 0.045, 0.033] } } }] },
+    { "name": "medieval-cobblestone", "title": "Medieval Cobblestone Pavement_Textures", "width": 3.0, "formed": [{ "stage": "material_concrete", "base": "washed", "matrix": { "body": { "color": [0.13, 0.108, 0.078] } } }] },
     {
         "name": "polyhaven-mossy-cobblestone",
         "title": "Mossy Cobblestone_Poly Haven",
@@ -91,7 +91,7 @@
                 "strata": { "sand": { "content": [0.24, 0.07, 0.18] } }
             },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.35, 0.35, 0.36] } } },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.07, 0.065, 0.02] } }, "joint": { "recess": 0.0045 } },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.07, 0.065, 0.02] } } }, "joint": { "recess": 0.0045 } },
             { "stage": "material_growth", "base": "moss" }
         ]
     }

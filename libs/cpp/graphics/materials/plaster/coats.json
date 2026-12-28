@@ -64,16 +64,20 @@
     "material_plaster_coat": {
         "floated": {
             "mix": {
-                "sand": { "color": [0.567, 0.4995, 0.40500003], "dark": [0.21, 0.185, 0.165], "opacity": 0.4, "size": 0.0026, "share": 0.6, "relief": 0.5, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 30 },
-                "body": { "color": [0.42, 0.37, 0.3], "roughness": 0.86, "ior": 1.5, "hardness": 0.25 },
-                "porosity": 0.28,
-                "relief": 0.0003,
-                "pitch": 0.06,
-                "hurst": 0.74,
-                "mottle": 0.06,
-                "patch": 0.2,
-                "mottle_hurst": 0.51,
-                "seed": 21
+                "matrix": { "body": { "color": [0.42, 0.37, 0.3], "roughness": 0.86, "ior": 1.5, "hardness": 0.25 }, "porosity": 0.28, "relief": 0.0003, "pitch": 0.06, "hurst": 0.74, "mottle": 0.06, "patch": 0.2, "mottle_hurst": 0.51, "seed": 21 },
+                "aggregate": {
+                    "base": "plaster_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0026, "passing": 1 },
+                                { "opening": 0.000325, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.6
+                    }
+                },
+                "exposure": { "recess": 0.000325 }
             },
             "tool": "sand_float",
             "thickness": 0.009,
@@ -85,16 +89,20 @@
         "sponge_floated": { "base": "floated", "tool": "sponge_float", "struck": 0.0 },
         "knockdown": {
             "mix": {
-                "grit": { "size": 0.012, "share": 0.35, "relief": 0.35, "raggedness": 0.3, "running": 0.4, "fall": 1.5708, "halvings": 1, "seed": 7 },
-                "body": { "color": [0.47, 0.464, 0.442], "roughness": 0.86, "ior": 1.5, "hardness": 0.22 },
-                "porosity": 0.3,
-                "relief": 0.0016,
-                "pitch": 0.045,
-                "hurst": 1,
-                "mottle": 0.03,
-                "patch": 0.25,
-                "mottle_hurst": 0.51,
-                "seed": 51
+                "matrix": { "body": { "color": [0.47, 0.464, 0.442], "roughness": 0.86, "ior": 1.5, "hardness": 0.22 }, "porosity": 0.3, "relief": 0.0016, "pitch": 0.045, "hurst": 1, "mottle": 0.03, "patch": 0.25, "mottle_hurst": 0.51, "seed": 51 },
+                "aggregate": {
+                    "base": "thrown_lumps",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.012, "passing": 1 },
+                                { "opening": 0.003, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.35
+                    }
+                },
+                "exposure": { "recess": 0.0021, "proud": 1.0 }
             },
             "tool": { "marks": "trowel_edge", "pass": [0.45, 0.225], "overlap": 0.3, "swing": 0.3, "feather": 0.02, "burnish": 0.25, "darkening": -0.08, "seed": 52 },
             "thickness": 0.0003,
@@ -103,17 +111,21 @@
         },
         "rough_cast": {
             "mix": {
-                "sand": { "color": [0.6264, 0.5913, 0.56295], "dark": [0.232, 0.219, 0.22935], "opacity": 0.4, "size": 0.003, "share": 0.6, "relief": 0.4, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 80 },
-                "grit": { "size": 0.014, "share": 0.85, "relief": 0.34, "raggedness": 0.3, "running": 0.4, "fall": 1.5708, "halvings": 1, "seed": 7 },
-                "body": { "color": [0.464, 0.438, 0.417], "roughness": 0.86, "ior": 1.5, "hardness": 0.3 },
-                "porosity": 0.3,
-                "relief": 0.0006,
-                "pitch": 0.15,
-                "hurst": 0.51,
-                "mottle": 0.12,
-                "patch": 0.02,
-                "mottle_hurst": 0.51,
-                "seed": 71
+                "matrix": { "body": { "color": [0.464, 0.438, 0.417], "roughness": 0.86, "ior": 1.5, "hardness": 0.3 }, "porosity": 0.3, "relief": 0.0006, "pitch": 0.15, "hurst": 0.51, "mottle": 0.12, "patch": 0.02, "mottle_hurst": 0.51, "seed": 71 },
+                "aggregate": {
+                    "base": "thrown_mix",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.014, "passing": 1 },
+                                { "opening": 0.0035, "passing": 0.414 },
+                                { "opening": 0.000375, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.72
+                    }
+                },
+                "exposure": { "recess": 0.00238, "proud": 1.0 }
             },
             "thickness": 0.004,
             "source": "studies/evidence/masonry/cement.md, Stone of 6 to 14 mm in the thrown mix. How far a lump stands out is an estimate",
@@ -121,16 +133,18 @@
         },
         "skimmed": {
             "mix": {
-                "grit": { "color": [0.2, 0.19, 0.17], "dark": [0.1, 0.095, 0.085], "opacity": 0.7, "size": 0.003, "share": 0.004, "relief": -0.5, "raggedness": 0.25, "roughness": 0.9, "halvings": 1, "seed": 32 },
-                "body": { "color": [0.47, 0.464, 0.442], "roughness": 0.86, "ior": 1.5, "hardness": 0.2 },
-                "porosity": 0.3,
-                "relief": 0.00025,
-                "pitch": 0.3,
-                "hurst": 0.74,
-                "mottle": 0.03,
-                "patch": 0.25,
-                "mottle_hurst": 0.51,
-                "seed": 31
+                "matrix": {
+                    "body": { "color": [0.47, 0.464, 0.442], "roughness": 0.86, "ior": 1.5, "hardness": 0.2 },
+                    "porosity": 0.3,
+                    "relief": 0.00025,
+                    "pitch": 0.3,
+                    "hurst": 0.74,
+                    "mottle": 0.03,
+                    "patch": 0.25,
+                    "mottle_hurst": 0.51,
+                    "seed": 31,
+                    "spots": { "color": [0.2, 0.19, 0.17], "dark": [0.1, 0.095, 0.085], "opacity": 0.7, "size": 0.003, "share": 0.004, "relief": -0.5, "raggedness": 0.25, "roughness": 0.9, "halvings": 1, "seed": 32 }
+                }
             },
             "tool": { "marks": "trowel_edge", "pass": [0.45, 0.225], "overlap": 0.3, "swing": 3.1416, "bow": 4.0, "feather": 0.02, "bead": 0.00015, "load": 0.15, "burnish": 0.35, "darkening": -0.1, "push": 0.03, "pressed": 0.25, "returned": [0.5, 0.5], "seed": 33 },
             "thickness": 0.002,
@@ -141,16 +155,20 @@
         },
         "tadelakt": {
             "mix": {
-                "sand": { "color": [0.45764998, 0.3537, 0.2538], "dark": [0.1695, 0.131, 0.1034], "opacity": 0.4, "size": 0.0008, "share": 0.12, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 130 },
-                "body": { "color": [0.339, 0.262, 0.188], "roughness": 0.86, "ior": 1.5, "hardness": 0.3 },
-                "porosity": 0.25,
-                "relief": 0.0004,
-                "pitch": 0.05,
-                "hurst": 1,
-                "mottle": 0.12,
-                "patch": 0.08,
-                "mottle_hurst": 0.51,
-                "seed": 121
+                "matrix": { "body": { "color": [0.339, 0.262, 0.188], "roughness": 0.86, "ior": 1.5, "hardness": 0.3 }, "porosity": 0.25, "relief": 0.0004, "pitch": 0.05, "hurst": 1, "mottle": 0.12, "patch": 0.08, "mottle_hurst": 0.51, "seed": 121 },
+                "aggregate": {
+                    "base": "plaster_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0008, "passing": 1 },
+                                { "opening": 0.0001, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.12
+                    }
+                },
+                "exposure": { "recess": 8e-5 }
             },
             "tool": { "marks": "burnisher", "pass": [0.14, 0.07], "overlap": 0.3, "swing": 3.1416, "bow": 5.0, "feather": 0.03, "load": 0.08, "burnish": 0.75, "darkening": -0.19, "radius": 0.03, "seed": 122 },
             "thickness": 0.0032,
@@ -162,7 +180,22 @@
         "scratch": {
             "base": "floated",
             "source": "studies/evidence/masonry/cement.md, Lime scratch coat of 8 to 12 mm, sand to 3 or 4 mm, hair 2.5 kg to the tonne. The comb's pitch is an estimate",
-            "mix": { "sand": { "size": 0.0035 }, "body": { "color": [0.4507, 0.4097, 0.36], "roughness": 0.9 } },
+            "mix": {
+                "matrix": { "body": { "color": [0.4507, 0.4097, 0.36], "roughness": 0.9 } },
+                "aggregate": {
+                    "base": "plaster_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0035, "passing": 1 },
+                                { "opening": 0.000438, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.6
+                    }
+                },
+                "exposure": { "recess": 0.000438 }
+            },
             "fibers": "hair",
             "tool": { "marks": "comb", "pass": [0.6, 0.12], "overlap": 0.1, "direction": 0.35, "swing": 0.25, "feather": 0.01, "burnish": 0.0, "seed": 141 },
             "thickness": 0.01,
@@ -171,7 +204,22 @@
         "lime_finish": {
             "base": "floated",
             "source": "studies/evidence/masonry/cement.md, Lime finish of 2 to 3 mm in fine sand",
-            "mix": { "sand": { "color": [0.8138, 0.7397, 0.65], "dark": [0.313, 0.2845, 0.25], "opacity": 0.4, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "size": 0.0009, "share": 0.4, "relief": 0.3, "seed": 143 }, "body": { "color": [0.626, 0.569, 0.5] }, "relief": 0.00015, "seed": 142 },
+            "mix": {
+                "matrix": { "body": { "color": [0.626, 0.569, 0.5] }, "relief": 0.00015, "seed": 142 },
+                "aggregate": {
+                    "base": "plaster_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0009, "passing": 1 },
+                                { "opening": 0.000112, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.4
+                    }
+                },
+                "exposure": { "recess": 6.75e-5 }
+            },
             "thickness": 0.0025,
             "struck": 0.0004,
             "leveling": 1.0,
@@ -181,7 +229,22 @@
         "cement_render": {
             "base": "floated",
             "source": "studies/evidence/masonry/cement.md, Cement undercoat of 9 to 13 mm, crazed in pieces of 12 to 40 mm at most 3 mm deep. Hardness is an estimate",
-            "mix": { "sand": { "color": [0.42, 0.4, 0.37], "dark": [0.16, 0.15, 0.14], "size": 0.002 }, "body": { "color": [0.33, 0.31, 0.285], "hardness": 0.45 }, "seed": 145 },
+            "mix": {
+                "matrix": { "body": { "color": [0.33, 0.31, 0.285], "hardness": 0.45 }, "seed": 145 },
+                "aggregate": {
+                    "base": "plaster_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.002, "passing": 1 },
+                                { "opening": 0.00025, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.6
+                    }
+                },
+                "exposure": { "recess": 0.00025 }
+            },
             "drying": { "base": "gripped_coat", "pattern": { "network": { "seed": 146 }, "filling": { "body": { "color": [0.28, 0.255, 0.225] } } }, "loss": 0.0025 },
             "thickness": 0.01
         },
@@ -189,12 +252,19 @@
             "base": "tadelakt",
             "source": "studies/evidence/masonry/cement.md, Marmorino, three coats of 0.8 to 1.2 mm, marble of 0.06 mm, very glossy. The roughness it closes to is an estimate. The free path is that of clouded calcite",
             "mix": {
-                "sand": { "color": [0.858, 0.806, 0.702], "dark": [0.33, 0.31, 0.27], "opacity": 0.4, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "size": 0.0001, "share": 0.05, "relief": 0.0, "seed": 112 },
-                "body": { "color": [0.66, 0.62, 0.54], "free_path": [0.00015, 0.00015, 0.00015] },
-                "relief": 4e-5,
-                "pitch": 0.1,
-                "mottle": 0.05,
-                "seed": 111
+                "matrix": { "body": { "color": [0.66, 0.62, 0.54], "free_path": [0.00015, 0.00015, 0.00015] }, "relief": 4e-5, "pitch": 0.1, "mottle": 0.05, "seed": 111 },
+                "aggregate": {
+                    "base": "plaster_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0001, "passing": 1 },
+                                { "opening": 1.25e-5, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.05
+                    }
+                }
             },
             "tool": { "pass": [0.16, 0.08], "bow": 6.0, "feather": 0.004, "bead": 1e-5, "load": 0.3, "burnish": 0.82, "darkening": -0.2, "radius": 0.0, "push": 0.03, "pressed": 0.25, "returned": [0.5, 0.5], "seed": 111 },
             "thickness": 0.001,
@@ -203,7 +273,22 @@
         "marmorino_coarse": {
             "base": "marmorino_fine",
             "source": "studies/evidence/masonry/cement.md, Marmorino, three coats of 1.2 to 1.8 mm, grain of 0.7 mm, little gloss, each coat slightly thicker than its grain",
-            "mix": { "sand": { "size": 0.0007, "share": 0.45, "relief": 0.35 }, "relief": 0.00012, "seed": 113 },
+            "mix": {
+                "matrix": { "relief": 0.00012, "seed": 113 },
+                "aggregate": {
+                    "base": "plaster_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0007, "passing": 1 },
+                                { "opening": 8.75e-5, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.45
+                    }
+                },
+                "exposure": { "recess": 6.12e-5 }
+            },
             "tool": { "marks": "trowel_edge", "burnish": 0.35, "darkening": -0.09, "seed": 113 },
             "thickness": 0.0015,
             "struck": 0.0004
@@ -211,17 +296,19 @@
         "kahgel": {
             "source": "studies/evidence/masonry/cement.md, Kahgel of 30 to 50 mm with straw 5 to 20 mm long at 50 kg to the cubic meter, Munsell 10YR 7/3. Pieces 3.6 thicknesses apart, shrinkage of mud with fiber 1 to 5% by volume. Hardness, the slip of clay a hand leaves over the straw and the waves of the wall are estimates",
             "mix": {
-                "sand": { "color": [0.6994, 0.5226, 0.3341], "dark": [0.269, 0.201, 0.1285], "opacity": 0.4, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "size": 0.0018, "share": 0.25, "relief": 0.25, "seed": 151 },
-                "body": { "color": [0.538, 0.402, 0.257], "roughness": 0.94, "ior": 1.5, "hardness": 0.12 },
-                "porosity": 0.4,
-                "relief": 0.0009,
-                "pitch": 0.09,
-                "hurst": 0.86,
-                "mottle": 0.07,
-                "patch": 0.2,
-                "mottle_hurst": 0.51,
-                "seed": 150,
-                "skin": { "thickness": 0.0003, "leveling": 0.6 }
+                "matrix": { "body": { "color": [0.538, 0.402, 0.257], "roughness": 0.94, "ior": 1.5, "hardness": 0.12 }, "porosity": 0.4, "relief": 0.0009, "pitch": 0.09, "hurst": 0.86, "mottle": 0.07, "patch": 0.2, "mottle_hurst": 0.51, "seed": 150, "skin": { "thickness": 0.0003, "leveling": 0.6 } },
+                "aggregate": {
+                    "base": "plaster_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0018, "passing": 1 },
+                                { "opening": 0.000225, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.25
+                    }
+                }
             },
             "fibers": { "base": "chopped_straw", "strands": { "orientation_spread": 1.1 } },
             "tool": {
@@ -253,7 +340,21 @@
         "mud_render": {
             "base": "kahgel",
             "source": "studies/evidence/masonry/cement.md, Mud plaster in two coats, the first of 20 mm at most, straw cut 20 to 50 mm at 35 to 70 kg to the cubic meter. Munsell 10YR 6/3",
-            "mix": { "sand": { "color": [0.5044, 0.3614, 0.2197], "dark": [0.194, 0.139, 0.0845], "opacity": 0.4, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "size": 0.0025, "share": 0.3, "relief": 0.3 }, "body": { "color": [0.388, 0.278, 0.169] }, "seed": 155 },
+            "mix": {
+                "matrix": { "body": { "color": [0.388, 0.278, 0.169] }, "seed": 155 },
+                "aggregate": {
+                    "base": "plaster_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0025, "passing": 1 },
+                                { "opening": 0.000313, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.3
+                    }
+                }
+            },
             "fibers": { "base": "long_straw" },
             "drying": { "pattern": { "network": { "seed": 156 } }, "loss": 0.018, "curl": 0.3 },
             "thickness": 0.018
@@ -261,7 +362,21 @@
         "tile_adhesive": {
             "base": "cement_render",
             "source": "Thin bed combed with square notches of 10 mm. The film left under the ribs, its sand and its color are estimates",
-            "mix": { "sand": { "size": 0.0003, "share": 0.3, "relief": 0.1 }, "relief": 5e-5, "pitch": 0.004, "seed": 191 },
+            "mix": {
+                "matrix": { "relief": 5e-5, "pitch": 0.004, "seed": 191 },
+                "aggregate": {
+                    "base": "plaster_sand",
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0003, "passing": 1 },
+                                { "opening": 3.75e-5, "passing": 0 }
+                            ]
+                        },
+                        "volume": 0.3
+                    }
+                }
+            },
             "drying": { "loss": 0.0 },
             "tool": "notched_trowel",
             "thickness": 0.0005,
@@ -287,7 +402,7 @@
         "cement_render": {
             "coats": [
                 { "name": "undercoat", "base": "cement_render" },
-                { "name": "finish", "base": "cement_render", "mix": { "seed": 147 }, "thickness": 0.008, "leveling": 1.0 }
+                { "name": "finish", "base": "cement_render", "mix": { "matrix": { "seed": 147 } }, "thickness": 0.008, "leveling": 1.0 }
             ]
         },
         "rough_cast": {
@@ -301,26 +416,49 @@
             "source": "studies/evidence/masonry/cement.md, Stone of 6 to 14 mm thrown on wet mortar and left bare",
             "coats": [
                 { "name": "undercoat", "base": "cement_render", "drying": { "loss": 0.0 } },
-                { "name": "finish", "base": "cement_render", "mix": { "body": { "color": [0.4, 0.375, 0.335] }, "seed": 148 }, "drying": { "loss": 0.0 }, "thickness": 0.008, "leveling": 1.0 }
+                { "name": "finish", "base": "cement_render", "mix": { "matrix": { "body": { "color": [0.4, 0.375, 0.335] }, "seed": 148 } }, "drying": { "loss": 0.0 }, "thickness": 0.008, "leveling": 1.0 }
             ],
             "dash": "thrown_pebbles"
         },
         "skip_trowel": {
             "coats": [
-                { "name": "undercoat", "base": "floated", "mix": { "sand": { "color": [0.62100005, 0.5535, 0.45900002], "dark": [0.23, 0.205, 0.187], "size": 0.0015 }, "body": { "color": [0.46, 0.41, 0.34] } } },
+                {
+                    "name": "undercoat",
+                    "base": "floated",
+                    "mix": {
+                        "matrix": { "body": { "color": [0.46, 0.41, 0.34] } },
+                        "aggregate": {
+                            "base": "plaster_sand",
+                            "packing": {
+                                "grading": {
+                                    "sieves": [
+                                        { "opening": 0.0015, "passing": 1 },
+                                        { "opening": 0.000188, "passing": 0 }
+                                    ]
+                                },
+                                "volume": 0.6
+                            }
+                        },
+                        "exposure": { "recess": 0.000188 }
+                    }
+                },
                 {
                     "name": "finish",
                     "mix": {
-                        "sand": { "color": [0.648, 0.5805, 0.47924998], "dark": [0.24, 0.215, 0.19525], "opacity": 0.4, "size": 0.0006, "share": 0.5, "relief": 0.35, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 50 },
-                        "body": { "color": [0.48, 0.43, 0.355], "roughness": 0.86, "ior": 1.5, "hardness": 0.28 },
-                        "porosity": 0.25,
-                        "relief": 0.0009,
-                        "pitch": 0.3,
-                        "hurst": 0.86,
-                        "mottle": 0.03,
-                        "patch": 0.3,
-                        "mottle_hurst": 0.51,
-                        "seed": 41
+                        "matrix": { "body": { "color": [0.48, 0.43, 0.355], "roughness": 0.86, "ior": 1.5, "hardness": 0.28 }, "porosity": 0.25, "relief": 0.0009, "pitch": 0.3, "hurst": 0.86, "mottle": 0.03, "patch": 0.3, "mottle_hurst": 0.51, "seed": 41 },
+                        "aggregate": {
+                            "base": "plaster_sand",
+                            "packing": {
+                                "grading": {
+                                    "sieves": [
+                                        { "opening": 0.0006, "passing": 1 },
+                                        { "opening": 7.5e-5, "passing": 0 }
+                                    ]
+                                },
+                                "volume": 0.5
+                            }
+                        },
+                        "exposure": { "recess": 5.25e-5 }
                     },
                     "tool": {
                         "marks": "trowel_edge",
@@ -352,7 +490,7 @@
         "knockdown": {
             "coats": [
                 { "name": "undercoat", "base": "skimmed" },
-                { "name": "finish", "base": "knockdown", "leveling": 1.0, "mix": { "body": { "hardness": 0.28 } } }
+                { "name": "finish", "base": "knockdown", "leveling": 1.0, "mix": { "matrix": { "body": { "hardness": 0.28 } } } }
             ]
         },
         "dragged_stucco": {
@@ -361,16 +499,20 @@
                 {
                     "name": "finish",
                     "mix": {
-                        "sand": { "color": [0.6939, 0.6129, 0.49545002], "dark": [0.257, 0.227, 0.20185001], "opacity": 0.4, "size": 0.002, "share": 0.5, "relief": 0.4, "raggedness": 0.2, "roughness": 0.85, "halvings": 2, "seed": 70 },
-                        "body": { "color": [0.514, 0.454, 0.367], "roughness": 0.86, "ior": 1.5, "hardness": 0.28 },
-                        "porosity": 0.28,
-                        "relief": 0.0005,
-                        "pitch": 0.02,
-                        "hurst": 0.74,
-                        "mottle": 0.05,
-                        "patch": 0.2,
-                        "mottle_hurst": 0.51,
-                        "seed": 61
+                        "matrix": { "body": { "color": [0.514, 0.454, 0.367], "roughness": 0.86, "ior": 1.5, "hardness": 0.28 }, "porosity": 0.28, "relief": 0.0005, "pitch": 0.02, "hurst": 0.74, "mottle": 0.05, "patch": 0.2, "mottle_hurst": 0.51, "seed": 61 },
+                        "aggregate": {
+                            "base": "plaster_sand",
+                            "packing": {
+                                "grading": {
+                                    "sieves": [
+                                        { "opening": 0.002, "passing": 1 },
+                                        { "opening": 0.00025, "passing": 0 }
+                                    ]
+                                },
+                                "volume": 0.5
+                            }
+                        },
+                        "exposure": { "recess": 0.0002 }
                     },
                     "tool": { "marks": "dragged_stones", "pass": [1.2, 0.6], "overlap": 0.3, "direction": 1.5708, "swing": 0.06, "feather": 0.03, "load": 0.1, "seed": 62 },
                     "thickness": 0.0035,
@@ -383,21 +525,45 @@
         },
         "stucco_coarse": {
             "coats": [
-                { "name": "undercoat", "base": "floated", "mix": { "sand": { "color": [0.56025, 0.5292, 0.4914], "dark": [0.2075, 0.196, 0.2002], "size": 0.0015 }, "body": { "color": [0.415, 0.392, 0.364] } }, "thickness": 0.0095 },
-                { "name": "brown", "base": "cement_render", "drying": { "loss": 0.0 }, "mix": { "seed": 84 }, "thickness": 0.0032, "leveling": 1.0, "waves": { "amplitude": 0.0 } },
+                {
+                    "name": "undercoat",
+                    "base": "floated",
+                    "mix": {
+                        "matrix": { "body": { "color": [0.415, 0.392, 0.364] } },
+                        "aggregate": {
+                            "base": "plaster_sand",
+                            "packing": {
+                                "grading": {
+                                    "sieves": [
+                                        { "opening": 0.0015, "passing": 1 },
+                                        { "opening": 0.000188, "passing": 0 }
+                                    ]
+                                },
+                                "volume": 0.6
+                            }
+                        },
+                        "exposure": { "recess": 0.000188 }
+                    },
+                    "thickness": 0.0095
+                },
+                { "name": "brown", "base": "cement_render", "drying": { "loss": 0.0 }, "mix": { "matrix": { "seed": 84 } }, "thickness": 0.0032, "leveling": 1.0, "waves": { "amplitude": 0.0 } },
                 {
                     "name": "finish",
                     "mix": {
-                        "grit": { "size": 0.03, "share": 0.8, "relief": 0.42, "raggedness": 0.3, "running": 0.4, "fall": 1.5708, "halvings": 2, "seed": 7 },
-                        "body": { "color": [0.428, 0.405, 0.377], "roughness": 0.86, "ior": 1.5, "hardness": 0.28 },
-                        "porosity": 0.25,
-                        "relief": 0.0014,
-                        "pitch": 0.4,
-                        "hurst": 0.62,
-                        "mottle": 0.02,
-                        "patch": 0.3,
-                        "mottle_hurst": 0.51,
-                        "seed": 81
+                        "matrix": { "body": { "color": [0.428, 0.405, 0.377], "roughness": 0.86, "ior": 1.5, "hardness": 0.28 }, "porosity": 0.25, "relief": 0.0014, "pitch": 0.4, "hurst": 0.62, "mottle": 0.02, "patch": 0.3, "mottle_hurst": 0.51, "seed": 81 },
+                        "aggregate": {
+                            "base": "thrown_lumps",
+                            "packing": {
+                                "grading": {
+                                    "sieves": [
+                                        { "opening": 0.03, "passing": 1 },
+                                        { "opening": 0.00375, "passing": 0 }
+                                    ]
+                                },
+                                "volume": 0.7
+                            }
+                        },
+                        "exposure": { "recess": 0.0063, "proud": 1.0 }
                     },
                     "tool": { "pass": [0.4, 0.2], "overlap": 0.3, "direction": 0.5, "swing": 0.5, "bow": 1.0, "feather": 0.02, "burnish": 0.15, "darkening": -0.04, "seed": 82 },
                     "thickness": 0.0032,
@@ -410,9 +576,30 @@
         "stucco_fine": {
             "base": "stucco_coarse",
             "coats": [
-                { "name": "undercoat", "mix": { "sand": { "color": [0.56025, 0.5346, 0.50625], "dark": [0.2075, 0.198, 0.20625001] }, "body": { "color": [0.415, 0.396, 0.375] } } },
+                { "name": "undercoat", "mix": { "matrix": { "body": { "color": [0.415, 0.396, 0.375] } } } },
                 { "name": "brown" },
-                { "name": "finish", "mix": { "grit": { "size": 0.014, "share": 0.7, "halvings": 1 }, "body": { "color": [0.425, 0.407, 0.386] }, "relief": 0.0006, "pitch": 0.16, "seed": 91 }, "tool": { "seed": 92 }, "thickness": 0.0002, "struck": 0.0042 }
+                {
+                    "name": "finish",
+                    "mix": {
+                        "matrix": { "body": { "color": [0.425, 0.407, 0.386] }, "relief": 0.0006, "pitch": 0.16, "seed": 91 },
+                        "aggregate": {
+                            "base": "thrown_lumps",
+                            "packing": {
+                                "grading": {
+                                    "sieves": [
+                                        { "opening": 0.014, "passing": 1 },
+                                        { "opening": 0.0035, "passing": 0 }
+                                    ]
+                                },
+                                "volume": 0.7
+                            }
+                        },
+                        "exposure": { "recess": 0.00238, "proud": 1.0 }
+                    },
+                    "tool": { "seed": 92 },
+                    "thickness": 0.0002,
+                    "struck": 0.0042
+                }
             ]
         },
         "marmorino": {
@@ -427,7 +614,7 @@
             "base": "marmorino",
             "source": "studies/evidence/masonry/cement.md, Marmorino in three coats, marble of 0.06 mm. The last coat is thinner than it can hide, so the color beneath shows where a pass left less of it. Its thickness and load are estimates",
             "coats": [
-                { "name": "undercoat", "base": "marmorino_fine", "mix": { "body": { "color": [0.47, 0.42, 0.34] }, "seed": 101 } },
+                { "name": "undercoat", "base": "marmorino_fine", "mix": { "matrix": { "body": { "color": [0.47, 0.42, 0.34] }, "seed": 101 } } },
                 { "name": "finish", "thickness": 0.0004, "tool": { "load": 0.6, "missed": 0.12 } }
             ]
         },
@@ -444,7 +631,7 @@
             "source": "studies/evidence/masonry/cement.md, Mud plaster in two coats, the first of 20 mm at most, straw cut 20 to 50 mm at 35 to 70 kg to the cubic meter. Munsell 10YR 6/3",
             "coats": [
                 { "name": "undercoat", "base": "mud_render" },
-                { "name": "finish", "base": "kahgel", "mix": { "seed": 157 }, "thickness": 0.008, "leveling": 1.0, "drying": { "pattern": { "network": { "seed": 158 } }, "loss": 0.006 } }
+                { "name": "finish", "base": "kahgel", "mix": { "matrix": { "seed": 157 } }, "thickness": 0.008, "leveling": 1.0, "drying": { "pattern": { "network": { "seed": 158 } }, "loss": 0.006 } }
             ]
         },
         "fallen_render": {
@@ -462,7 +649,21 @@
                 { "name": "undercoat" },
                 {
                     "name": "finish",
-                    "mix": { "grit": { "color": [0.3, 0.24, 0.19], "dark": [0.12, 0.09, 0.075], "opacity": 0.45, "size": 0.005, "share": 0.05, "raggedness": 0.45, "grading": 0.8, "running": 40.0, "fall": 0.75, "roughness": 0.8, "halvings": 3, "seed": 171 }, "mottle": 0.09, "seed": 170 },
+                    "mix": {
+                        "matrix": { "mottle": 0.09, "seed": 170 },
+                        "aggregate": {
+                            "base": "plaster_sand_and_grit",
+                            "packing": {
+                                "grading": {
+                                    "sieves": [
+                                        { "opening": 0.005, "passing": 1 },
+                                        { "opening": 0.000313, "passing": 0 }
+                                    ]
+                                },
+                                "volume": 0.05
+                            }
+                        }
+                    },
                     "tool": { "load": 0.12, "bead": 0.0, "burnish": 0.92, "darkening": -0.22, "seed": 172 }
                 }
             ]
@@ -471,11 +672,11 @@
             "source": "mvm-ag.ch, Sgraffito: a mortar colored through, 5 mm at most, under one in the natural color, scratched while both are soft. The upper coat is at the low end of the 2 to 4 mm an intonachino takes. Colors are estimates. The medallion of a star, eight petals and two rings is drawn here, one to a square meter. A design hands the figure a drawing of its own",
             "coats": [
                 { "name": "undercoat", "base": "floated" },
-                { "name": "float", "base": "lime_finish", "mix": { "body": { "color": [0.085, 0.07, 0.062] }, "sand": { "color": [0.2, 0.175, 0.15], "dark": [0.05, 0.042, 0.038] }, "seed": 181 }, "thickness": 0.005 },
+                { "name": "float", "base": "lime_finish", "mix": { "matrix": { "body": { "color": [0.085, 0.07, 0.062] }, "seed": 181 } }, "thickness": 0.005 },
                 {
                     "name": "finish",
                     "base": "lime_finish",
-                    "mix": { "seed": 182 },
+                    "mix": { "matrix": { "seed": 182 } },
                     "thickness": 0.002,
                     "figure": {
                         "field": {
@@ -513,13 +714,13 @@
             "source": "The same wall mended in its tenth year with earth from another pit, which stayed where it was laid while the coat around it went on falling. The color of that earth is Munsell 10YR 6/3 of studies/evidence/masonry/cement.md, its lap an estimate",
             "coats": [
                 { "name": "undercoat" },
-                { "name": "mend", "base": "kahgel", "mix": { "body": { "color": [0.388, 0.278, 0.169] }, "seed": 176 }, "fibers": { "aging": 0.2 }, "tool": { "seed": 177 }, "waves": { "amplitude": 0.0 }, "drying": { "pattern": { "network": { "seed": 178 } } }, "mended": 30.0, "lap": 0.05 }
+                { "name": "mend", "base": "kahgel", "mix": { "matrix": { "body": { "color": [0.388, 0.278, 0.169] }, "seed": 176 } }, "fibers": { "aging": 0.2 }, "tool": { "seed": 177 }, "waves": { "amplitude": 0.0 }, "drying": { "pattern": { "network": { "seed": 178 } } }, "mended": 30.0, "lap": 0.05 }
             ]
         },
         "mended_render": {
             "base": "fallen_render",
             "source": "An old lime render patched in cement ten years ago, harder and grayer than what it mends. An estimate",
-            "coats": [{ "name": "undercoat" }, { "name": "float" }, { "name": "finish" }, { "name": "mend", "base": "cement_render", "drying": { "loss": 0.0015 }, "mix": { "seed": 179 }, "tool": { "seed": 179 }, "waves": { "amplitude": 0.0 }, "thickness": 0.02, "mended": 10.0, "lap": 0.03 }]
+            "coats": [{ "name": "undercoat" }, { "name": "float" }, { "name": "finish" }, { "name": "mend", "base": "cement_render", "drying": { "loss": 0.0015 }, "mix": { "matrix": { "seed": 179 } }, "tool": { "seed": 179 }, "waves": { "amplitude": 0.0 }, "thickness": 0.02, "mended": 10.0, "lap": 0.03 }]
         }
     },
     "material_roughness": {

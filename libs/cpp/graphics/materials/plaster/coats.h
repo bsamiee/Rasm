@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/materials/aggregates/fibers.h"
-#include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/ground/bed.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/application.h"
@@ -33,8 +33,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_plaster_coat {
-    material_matrix mix MEANING(
-        "Binder with its sand and pits, its grit the lumps a thrown coat stands in and its skin the fines a trowel brought up, which rain takes first. A stated free path lets what "
+    material_mix mix MEANING(
+        "Binder with its sand and the lumps a thrown coat stands in, its spots the pits air left and its skin the fines a trowel brought up, which rain takes first. A stated free path lets what "
         "lies beneath show wherever the coat is thin");
     material_embedded_fibers fibers MEANING("Straw, chaff or hair beaten into the mix, which ties its flakes together");
     material_application tool MEANING("Passes that spread the mix, marking it wherever their plane touches");
@@ -92,14 +92,14 @@ struct Plaster_sample {
 [[gnu::always_inline]] inline auto material_plaster_coat::worked(const Surface_state ground, const Surface_location stock, const Dual<2> filled) const -> Plaster_face {
     enum Stream : uint { catching = 3U, waving = 5U, batches = 6U };
 
-    const Surface_state thrown = mix.formed(unformed(stock).with<&Surface_state::coat>(filled), {.lost = max(ground.surroundings.worn, 0.0F)}).surface();
+    const Surface_state thrown = mix.formed(unformed(stock).with<&Surface_state::coat>(filled), {.lost = max(ground.surroundings.worn, 0.0F)});
     const float peak = mix.crest();
     const auto dragged = [&] {
-        const float grain = mix.coarsest();
-        return rough(lay_axes(tool.direction, tool.pass[0] / grain) * stock, float3(grain), mix.hurst, branch(mix.seed, catching)) * saturate(thrown.height / peak) * tear;
+        const float grain = metal::max(mix.matrix.pitch, mix.aggregate.packing.grading.coarsest());
+        return rough(lay_axes(tool.direction, tool.pass[0] / grain) * stock, float3(grain), mix.matrix.hurst, branch(mix.matrix.seed, catching)) * saturate(thrown.height / peak) * tear;
     };
     const Application_sample hand = tool.laid(stock, 0.0F, tear * peak > 0.0F ? dragged() : Dual<2>(), ground.period, Application_ground::under(ground));
-    const Dual<2> ridden = hand.rise + waves(stock, branch(mix.seed, waving));
+    const Dual<2> ridden = hand.rise + waves(stock, branch(mix.matrix.seed, waving));
     const float level = peak - struck;
     const Dual<2> plane = ridden + level;
     const Planed_relief cut = Worked_relief{.height = thrown.height}.planed(1.0F, -plane);
@@ -129,7 +129,7 @@ struct Plaster_sample {
     const float crumbled = material_texel_unformed().hardness / metal::max(ground.hardness.value, softest);
     const Layer_hold hold{.thickness = standing / thickness, .rate = metal::exp(-fibers.tie) * crumbled * thickness / (hollow + thickness)};
     const Layer_loss gone = failing.age + failing.share > 0.0F ? failing.lost(ground, checks, crack, hold) : Layer_loss{};
-    return drums.share * drums.radius > 0.0F ? gone.joined(drums(ground.site, branch(mix.seed, drumming))) : gone;
+    return drums.share * drums.radius > 0.0F ? gone.joined(drums(ground.site, branch(mix.matrix.seed, drumming))) : gone;
 }
 
 // --- [COAT]
@@ -184,7 +184,7 @@ struct Plaster_sample {
 
         // --- [LAYER]
 
-        const float3 path(mix.body.solved().free_path);
+        const float3 path(mix.matrix.body.solved().free_path);
         const auto veiled = [&] {
             const float3 color = shown.surface.base.rgb;
             const float3 turned = shading::two_stream_scattering * depth.value * shading::scattering_albedo(color, 0.0F) / path;

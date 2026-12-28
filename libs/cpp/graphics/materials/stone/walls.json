@@ -362,7 +362,7 @@
                 { "stage": "material_banded_stone", "base": "limestone_oolitic" },
                 { "stage": "material_dressing", "base": "tooled" },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.05, 0.05, 0.05] } } },
-                { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.42, 0.39, 0.33] } }, "joint": { "recess": 0.0, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0, "missing": 0.0 }
+                { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.42, 0.39, 0.33] } } }, "joint": { "recess": 0.0, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0, "missing": 0.0 }
             ]
         },
         "chamfered_ashlar_wall": {
@@ -374,7 +374,7 @@
                 { "stage": "material_banded_stone", "base": "limestone_shell" },
                 { "stage": "material_dressing", "base": "boasted" },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.05, 0.05, 0.05] } } },
-                { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.4, 0.36, 0.3] } }, "joint": { "recess": 0.026, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0, "missing": 0.0 }
+                { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.4, 0.36, 0.3] } } }, "joint": { "recess": 0.026, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0, "missing": 0.0 }
             ]
         },
         "rock_faced_ashlar_wall": {
@@ -386,7 +386,7 @@
                 { "stage": "material_granite", "base": "rosa_porrino" },
                 { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.016, "wavelength": 0.3 }, "margin": { "blades": [{ "base": "boaster", "lay": { "direction": 1.5708 } }], "width": 0.025, "depth": 0.035, "shoulder": 0.02 } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.06, 0.06, 0.06] } } },
-                { "stage": "material_pointing", "base": "cement", "mortar": { "body": { "color": [0.27, 0.25, 0.22] } }, "joint": { "recess": 0.036, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0 }
+                { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.27, 0.25, 0.22] } } }, "joint": { "recess": 0.036, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0 }
             ]
         },
         "random_ashlar_wall": {
@@ -398,7 +398,7 @@
                 { "stage": "material_banded_stone", "base": "sandstone" },
                 { "stage": "material_dressing", "base": "boasted" },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.1, 0.1, 0.1] } } },
-                { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.33, 0.29, 0.22] } }, "joint": { "recess": 0.002, "splay": 0.0, "hollow": 0.0 }, "smear": 0.02 }
+                { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.33, 0.29, 0.22] } } }, "joint": { "recess": 0.002, "splay": 0.0, "hollow": 0.0 }, "smear": 0.02 }
             ]
         },
         "snecked_rubble_wall": {
@@ -410,7 +410,7 @@
                 { "stage": "material_banded_stone", "base": "sandstone_red" },
                 { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.007, "wavelength": 0.2 } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.12, 0.12, 0.12] } } },
-                { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.33, 0.28, 0.21] } }, "joint": { "recess": 0.006, "splay": 0.0, "hollow": 0.0 }, "smear": 0.03 }
+                { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.33, 0.28, 0.21] } } }, "joint": { "recess": 0.006, "splay": 0.0, "hollow": 0.0 }, "smear": 0.03 }
             ]
         },
         "coursed_rubble_wall": {
@@ -422,7 +422,7 @@
                 { "stage": "material_banded_stone", "base": "sandstone" },
                 { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.006, "wavelength": 0.2 } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.13, 0.13, 0.13] } } },
-                { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.31, 0.27, 0.2] } }, "joint": { "recess": 0.006, "splay": 0.0, "hollow": 0.0 }, "smear": 0.04 }
+                { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.31, 0.27, 0.2] } } }, "joint": { "recess": 0.006, "splay": 0.0, "hollow": 0.0 }, "smear": 0.04 }
             ]
         },
         "rubble_wall_to_courses": {
@@ -435,7 +435,7 @@
                 { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.009, "wavelength": 0.14 } },
                 { "stage": "material_rind", "base": "patina", "tint": [0.72, 0.76, 0.82], "thickness": 0.0006, "loss": { "share": 0.6, "size": [0.12, 0.12], "seed": 7 } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.14, 0.14, 0.14] } } },
-                { "stage": "material_pointing", "base": "lime", "mortar": { "base": "brushed_lime_mortar", "body": { "color": [0.3, 0.25, 0.18] } }, "joint": { "recess": 0.005, "splay": 0.0, "hollow": 0.0 }, "smear": 0.08 }
+                { "stage": "material_pointing", "base": "lime", "mortar": { "base": "brushed_lime_mortar", "matrix": { "body": { "color": [0.3, 0.25, 0.18] } } }, "joint": { "recess": 0.005, "splay": 0.0, "hollow": 0.0 }, "smear": 0.08 }
             ]
         },
         "random_rubble_wall": {
@@ -448,7 +448,7 @@
                 { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.01, "wavelength": 0.18 } },
                 { "stage": "material_rind", "base": "patina", "tint": [1.2, 1.4, 1.7], "thickness": 0.0009, "loss": { "share": 0.72, "size": [0.12, 0.12], "seed": 11 } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.2, 0.2, 0.2] } } },
-                { "stage": "material_pointing", "base": "lime", "mortar": { "base": "wintered_lime_mortar", "body": { "color": [0.27, 0.22, 0.15] } }, "joint": { "recess": 0.007, "splay": 0.0, "hollow": -0.003 }, "smear": 0.1 }
+                { "stage": "material_pointing", "base": "lime", "mortar": { "base": "wintered_lime_mortar", "matrix": { "body": { "color": [0.27, 0.22, 0.15] } } }, "joint": { "recess": 0.007, "splay": 0.0, "hollow": -0.003 }, "smear": 0.1 }
             ]
         },
         "polygonal_rubble_wall": {
@@ -460,7 +460,7 @@
                 { "stage": "material_granite", "base": "charcoal_gneiss" },
                 { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.008, "wavelength": 0.2 } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.15, 0.15, 0.15] } } },
-                { "stage": "material_pointing", "base": "cement", "mortar": { "body": { "color": [0.3, 0.28, 0.25] } }, "joint": { "recess": 0.007, "splay": 0.0, "hollow": 0.0 }, "smear": 0.02 }
+                { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.3, 0.28, 0.25] } } }, "joint": { "recess": 0.007, "splay": 0.0, "hollow": 0.0 }, "smear": 0.02 }
             ]
         },
         "cyclopean_wall": {
@@ -518,7 +518,7 @@
                 { "stage": "material_veined", "base": "asgaran_black" },
                 { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.01, "wavelength": 0.16 } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.12, 0.12, 0.12] } } },
-                { "stage": "material_pointing", "base": "cement", "mortar": { "body": { "color": [0.24, 0.23, 0.21] } }, "joint": { "recess": 0.01, "splay": 0.0, "hollow": 0.0 }, "smear": 0.03 }
+                { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.24, 0.23, 0.21] } } }, "joint": { "recess": 0.01, "splay": 0.0, "hollow": 0.0 }, "smear": 0.03 }
             ]
         },
         "lasheh_wall": {
@@ -530,7 +530,7 @@
                 { "stage": "material_veined", "base": "dehbid_cream" },
                 { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.012, "wavelength": 0.16 } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.16, 0.16, 0.16] } } },
-                { "stage": "material_pointing", "base": "cement", "mortar": { "body": { "color": [0.29, 0.27, 0.24] } }, "joint": { "recess": 0.004, "splay": 0.0, "hollow": -0.004 }, "smear": 0.12 }
+                { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.29, 0.27, 0.24] } } }, "joint": { "recess": 0.004, "splay": 0.0, "hollow": -0.004 }, "smear": 0.12 }
             ]
         }
     }

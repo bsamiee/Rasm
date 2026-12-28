@@ -1,9 +1,11 @@
 #pragma once
 
+#include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "matrix.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
@@ -14,7 +16,6 @@
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
-#include "matrix.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -134,8 +135,10 @@ typedef struct material_packing {
     material_grading grading;
     material_particle_shape shape;
     float volume PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of the body its particles fill, which is their share of any cut face") USUAL(0.1F, 0.75F);
-    float film PARAMETER(
-        parameter_unit_meter, 0.0F, 0.1F, "Least binder between two of the coarsest particles and over them at a cast face, their own size at most and finer ones holding less by theirs");
+    float film PARAMETER(parameter_unit_meter,
+        0.0F,
+        0.1F,
+        "Least binder between two of the coarsest particles and over them at a cast face, their own size at most and finer ones holding less by theirs. 0 in a mix takes the thickness of its skin");
     float alignment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Turn of the thin axes toward the depth of the stock, flakes lying flat at 1");
     float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between places rich in particles");
     float segregation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Swing of the particle count between rich and poor places, 0 mixing them evenly");
@@ -213,6 +216,18 @@ private:
     }
 #endif
 } material_aggregate;
+
+typedef struct ROLE(substance, 0.1F) material_mix {
+    material_matrix matrix MEANING("Fines and binder, whose color its grains take unless they state one");
+    material_aggregate aggregate MEANING("Sand, grit, grog or gravel in them, none for fines alone");
+    material_exposure exposure MEANING("How deep the face was cut, and the fines brushed, washed or blasted from between the grains past the thickness of the skin");
+#ifdef __METAL_VERSION__
+    auto crest() const -> float { return metal::max(matrix.crest() - exposure.recess, 0.0F); }
+
+    auto formed(const Surface_state held, const Matrix_face face = {}) const -> Surface_state;
+#endif
+    STAGE
+} material_mix;
 
 #ifdef __METAL_VERSION__
 
@@ -1455,5 +1470,29 @@ template <typename Finish, typename... Around>
 [[gnu::always_inline]] inline auto material_aggregate::operator()(const Particle_bed bed, const Particle_exposure exposure) const -> Surface_state {
     return (*this)(bed, exposure, [](const thread Particle_mineral& stone, const thread Aggregate_sample&) { return Particle_finish{.surface = stone.surface}; });
 }
+
+// --- [MIX]
+
+[[gnu::always_inline]] inline auto material_mix::formed(const Surface_state held, const Matrix_face face) const -> Surface_state {
+    const material_packing sown = aggregate.packing;
+    const float coarsest = sown.volume > 0.0F ? sown.grading.coarsest() : 0.0F;
+    const Particle_bed bed = matrix.formed(held, with<&Matrix_face::diameter, &Matrix_face::lost>(face, coarsest > 0.0F ? sown.grading.diameter() : 0.0F, face.lost + exposure.recess));
+    const Dual<2> worn = max(held.surroundings.worn, 0.0F);
+    const Dual<2> taken = worn + face.lost + held.unit.break_depth.field();
+    const Dual<2> bare = 1.0F - bed.covered;
+    const float open = matrix.skin.thickness > 0.0F ? 1.0F - face.pressed.value : 1.0F;
+    const auto grained = [&] {
+        const auto grains = with<&material_aggregate::packing>(aggregate, with<&material_packing::film>(sown, sown.film > 0.0F ? sown.film : matrix.skin.thickness));
+        const Surface_state cast = bed.state.with<&Surface_state::stock>(held.stock.moved(held.stock.normal(), worn));
+        const Surface_state made = grains(with<&Particle_bed::state>(bed, cast),
+            {.settings = with<&material_exposure::cut>(exposure, exposure.cut + open * coarsest + taken.value),
+                .depth = bare * exposure.recess,
+                .level = (taken.value - taken).without_unresolved_variance()});
+        return made.with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent>(held.stock, held.element, held.edge, held.constituent);
+    };
+    return coarsest * (exposure.cut + open + taken.value + bare.value * exposure.recess) > 0.0F ? grained() : bed.surface();
+}
+
+[[gnu::always_inline]] inline auto material_mix::operator()(const Surface_state held) const -> Surface_state { return formed(held); }
 
 #endif
