@@ -114,7 +114,7 @@ internal sealed class ParameterLayout {
                 bool kept = plan.Used.Contains(row.Parameter.InstanceId);
                 _ = kept ? unit : fun(() => add(row.Parameter, ActionList.Empty))();
                 Describe(row.Port, row.Parameter);
-                _ = kept && resize ? row.Port.Codec.Renewed(row.Parameter, row.Port) : unit;
+                _ = kept && resize ? Renewed(row.Port, row.Parameter) : unit;
             });
             return resize ? [
                 .. held.Filter(parameter => !plan.Used.Contains(parameter.InstanceId)).Map<System.Action>(parameter => () => remove(parameter, ActionList.Empty)),
@@ -197,7 +197,25 @@ internal sealed class ParameterLayout {
             .Iter(typed => typed.OverrideAccess(port.Access, expire: false));
     }
 
-    internal static Unit Restored(IParameter<int> parameter, Seq<Preset<int>> choices) {
+    [System.ComponentModel.Description("Gives a parameter from a file the values and the range this version of the plug-in creates it with, in place of those it was stored with. A choice goes on naming its option where the options moved")]
+    private static Unit Renewed(Port port, IParameter parameter)
+        => Created(port).Match(
+            Succ: created => {
+                _ = (port.Codec.Storage, parameter, created, parameter.PresetsWeak, created.PresetsWeak) switch {
+                    (PortCodec<int> { Indexed: true }, IParameter<int> held, IParameter<int> current, _, _) => Restored(held, toSeq(current.Presets.AllPresets).Strict()),
+                    (_, _, _, { } held, { } current) when held.GetType() == current.GetType() => fun(held.Clear)().Return(ignore(held.TryCopyFrom(current))),
+                    _ => unit,
+                };
+                return (parameter, created) switch {
+                    (NumberParameter held, NumberParameter { Hint: { } range }) => ignore(held.Hint = range),
+                    (IntegerParameter held, IntegerParameter { Hint: { } range }) => ignore(held.Hint = range),
+                    (FieldParameter held, FieldParameter { Hint: { } range }) => ignore(held.Hint = range),
+                    _ => unit,
+                };
+            },
+            Fail: static error => Session.Failed(error));
+
+    private static Unit Restored(IParameter<int> parameter, Seq<Preset<int>> choices) {
         Presets<int> presets = parameter.Presets;
         return presets.AllPresets.Select(static preset => (preset.Name, preset.Info, preset.Value))
             .SequenceEqual(choices.Select(static preset => (preset.Name, preset.Info, preset.Value))) ? unit : Update();
