@@ -14,11 +14,11 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.settings.contents import EditorSettings
+from rasm.nodes.trees.declarations import applied_changes
 from rasm.nodes.trees.editing import new_group_node
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.layout import LOCATION
 from rasm.nodes.trees.links import endpoints, links_of, set_links, SocketAddress, top_first
-from rasm.nodes.trees.writes import applied_changes
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
