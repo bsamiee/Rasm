@@ -2,6 +2,9 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#ifdef __METAL_VERSION__
+#include "optics.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -9,7 +12,6 @@
 namespace shading {
 
 constexpr constant float isotropic_phase = 0.25F * M_1_PI_F;
-constexpr constant float3 primary_wavelengths(611.4e-9F, 549.1e-9F, 464.2e-9F);
 
 }
 #endif
@@ -218,7 +220,7 @@ static inline auto medium_of(const metal_medium_parameters medium) -> Medium<> {
     const auto flown = [path = medium.free_path] { return extinguishing(1.0F / metal::max(float3(path.length), FLT_EPSILON), float3(path.albedo)); };
     const auto misted = [drops = medium.droplets] {
         const float fraction = safe_div(drops.content, drops.liquid_density);
-        const float3 scattering = (1.5F * fraction / metal::max(drops.diameter, FLT_MIN)) * extinction_efficiency(drops.diameter, drops.liquid_ior, primary_wavelengths);
+        const float3 scattering = (1.5F * fraction / metal::max(drops.diameter, FLT_MIN)) * extinction_efficiency(drops.diameter, drops.liquid_ior, 1.0e-6F * rgb_wavelengths);
         return Medium{fraction * float3(drops.liquid_absorption), scattering, float3(0.0F)};
     };
     const auto read = [&]() -> Medium<> {

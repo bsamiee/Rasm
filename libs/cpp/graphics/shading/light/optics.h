@@ -9,7 +9,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-constexpr constant float3 channel_wavelengths(0.62F, 0.54F, 0.45F);
+constexpr constant float3 rgb_wavelengths(0.6114F, 0.5491F, 0.4642F);
 constexpr constant float conductor_edge_cosine = 1.0F / 7.0F;
 #endif
 
@@ -160,8 +160,8 @@ struct Conductor {
         const float3 rise = index + 1.0F;
         const float3 fall = index - 1.0F;
         const float3 extinction = metal::sqrt(metal::max((facing * rise * rise - fall * fall) / (1.0F - facing), 0.0F));
-        const float4 toward_green = metal::saturate((at.length - channel_wavelengths.b) / (channel_wavelengths.g - channel_wavelengths.b));
-        const float4 toward_red = metal::saturate((at.length - channel_wavelengths.g) / (channel_wavelengths.r - channel_wavelengths.g));
+        const float4 toward_green = metal::saturate((at.length - rgb_wavelengths.b) / (rgb_wavelengths.g - rgb_wavelengths.b));
+        const float4 toward_red = metal::saturate((at.length - rgb_wavelengths.g) / (rgb_wavelengths.r - rgb_wavelengths.g));
         const auto spread = [&](const float3 channels) { return metal::mix(metal::mix(float4(channels.b), float4(channels.g), toward_green), float4(channels.r), toward_red); };
         return {spread(index), spread(extinction)};
     }

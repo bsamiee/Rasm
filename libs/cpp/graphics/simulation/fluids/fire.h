@@ -88,7 +88,7 @@ struct Fire {
 
     auto across(const float3 point) const -> float3 { return (point - float3(layer.origin)) / size(); }
 
-    auto extinction() const -> float3 { return float3(layer.medium.tint) * layer.medium.extinction * metal::powr(550e-9F / shading::primary_wavelengths, float3(layer.medium.exponent)); }
+    auto extinction() const -> float3 { return float3(layer.medium.tint) * layer.medium.extinction * metal::powr(photopic_wavelength / rgb_wavelengths, float3(layer.medium.exponent)); }
 
     auto glow(const float temperature, const fire_row row) const -> float3 {
         const float place = metal::saturate(temperature / layer.medium.hottest) * float(fire_spectrum_temperatures - 1);
