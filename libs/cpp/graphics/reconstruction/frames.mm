@@ -479,7 +479,7 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
                         .field = "motion_jittered",
                         .reason = "must be 0 beside noise guides or an interval, where MetalFX takes motion free of jitter"}});
         };
-        return runs().and_then(fits).and_then([&] { return check_texture(output, device, "output", true); }).and_then(arranged).transform([&] {
+        return runs().and_then([&] { return check_texture(output, device, "output", true); }).and_then(fits).and_then(arranged).transform([&] {
             Key key{
                 .effect = effect,
                 .commands = commands,
@@ -545,6 +545,7 @@ auto grants(id<MTLTexture> image, MTLTextureUsage usage) -> bool { return image.
 
 auto encode_copies(std::span<const Copy> copies, id<NSObject> commands, reconstruction_commands kind, id<MTLFence> _Nullable fence) -> void {
     const auto order = filled(fence);
+    const auto pending = copies.empty() ? std::nullopt : std::optional{copies};
     const auto copy = [&](auto encoder) { std::ranges::for_each(copies, [&](const Copy& pair) { [encoder copyFromTexture:pair.from toTexture:pair.into]; }); };
     const auto classic = [&] {
         const id<MTLBlitCommandEncoder> encoder = [static_cast<id<MTLCommandBuffer>>(commands) blitCommandEncoder];
@@ -562,7 +563,7 @@ auto encode_copies(std::span<const Copy> copies, id<NSObject> commands, reconstr
         [encoder barrierAfterStages:MTLStageBlit beforeQueueStages:MTLStageAll visibilityOptions:MTL4VisibilityOptionDevice];
         [encoder endEncoding];
     };
-    copies.empty() ? void() : kind == reconstruction_commands_metal4 ? modern() : classic();
+    std::ranges::for_each(pending, [&](std::span<const Copy>) { kind == reconstruction_commands_metal4 ? modern() : classic(); });
 }
 
 auto encode_frame(Made& made, const reconstruction_frame& frame, id<NSObject> commands, id<MTLDevice> device, bool restarts) -> std::expected<NSArray*, Failure> {
@@ -763,11 +764,13 @@ auto reconstruction_scaler_encode(
         const bool classic = [commands conformsToProtocol:@protocol(MTLCommandBuffer)] && static_cast<id<MTLCommandBuffer>>(commands).status <= MTLCommandBufferStatusEnqueued;
         const auto encode = [&](const Key& key) { return check_values(*frame, key.effect).and_then([&] { return scaler->encode(*frame, key, commands); }); };
         const auto deliver = [&](NSArray* held) {
-            const auto taken = borrowed(resources);
-            std::ranges::for_each(taken, [&](void* _Nullable& into) { into = (__bridge_retained void*)held; });
-            taken ? void() : [static_cast<id<MTLCommandBuffer>>(commands) addCompletedHandler:^(id<MTLCommandBuffer>) {
-                (void)held;
-            }];
+            const auto keeper = resources == nullptr ? std::optional{static_cast<id<MTLCommandBuffer>>(commands)} : std::nullopt;
+            std::ranges::for_each(keeper, [&](id<MTLCommandBuffer> buffer) {
+                [buffer addCompletedHandler:^(id<MTLCommandBuffer>) {
+                    (void)held;
+                }];
+            });
+            std::ranges::for_each(borrowed(resources), [&](void* _Nullable& into) { into = (__bridge_retained void*)held; });
         };
         return accepted({{.holds = modern || classic, .field = "commands", .reason = "must be a command buffer still open for encoding"},
                             {.holds = !modern || resources != nullptr, .field = "resources", .reason = "must be taken, as a Metal 4 command buffer keeps nothing alive", .cause = Cause::missing}})
