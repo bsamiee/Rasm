@@ -57,7 +57,7 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_liquid {
     uint32_t seed SEED("Draw of the waves");
     STAGE
 #ifdef __METAL_VERSION__
-    auto counts() const -> bool { return frozen > 0.0F; }
+    auto sets_overburden() const -> bool { return frozen > 0.0F; }
 #endif
 } material_liquid;
 

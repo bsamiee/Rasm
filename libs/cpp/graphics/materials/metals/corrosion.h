@@ -57,7 +57,7 @@ typedef struct SUBJECT(color) material_corrosion_product {
 #ifdef __METAL_VERSION__
     auto weight(const struct Local_air air, const float years) const -> float;
     auto expansion(const float metal_density) const -> float;
-    MEANING("Hardness of the layer. A foam loses strength by the 1.5th power of what is solid, and strength goes as the cube of Mohs") auto firmness() const -> float;
+    MEANING("Hardness of the layer. A foam loses strength by the 1.5th power of what is solid, and strength goes as the cube of Mohs") auto effective_hardness() const -> float;
 #endif
 } material_corrosion_product;
 
@@ -220,7 +220,7 @@ inline auto material_corrosion_product::weight(const Local_air air, const float 
     return density * metal > 0.0F ? share * formed * left * taken : 0.0F;
 }
 
-inline auto material_corrosion_product::firmness() const -> float { return hardness * metal::sqrt(1.0F - matter.porosity); }
+inline auto material_corrosion_product::effective_hardness() const -> float { return hardness * metal::sqrt(1.0F - matter.porosity); }
 
 inline auto material_corrosion_product::expansion(const float metal_density) const -> float { return safe_div(metal_density, density * metal * (1.0F - matter.porosity)); }
 
@@ -368,10 +368,10 @@ static inline auto crust_matter(const material_corrosion_system& system, const f
             const Dual<2> drinking = max(pores - held.pores * (1.0F - share), 0.0F) * safe_div(1.0F, share);
             const auto clad = [&](const Surface_state corroded) __attribute__((always_inline)) {
                 const auto each_product = [&](const auto part) { return lanes_of<material_corrosion_products, float>([&](const int row) { return part(outer[row]); }); };
-                const float4 firm = each_product([](const material_corrosion_product& product) { return product.firmness(); });
+                const float4 effective_hardness = each_product([](const material_corrosion_product& product) { return product.effective_hardness(); });
                 const float4 thick = spent.shares * each_product([&](const material_corrosion_product& product) { return product.expansion(metal.density); });
-                const float2 crusts = safe_div(float2(metal::dot(thick, float4(firm > 0.0F)), metal::dot(thick, firm)), float2(spent.expansion));
-                const float2 known = crusted.depth.value * crusts + made.inner.depth.value * float2(float(inner.hardness > 0.0F), inner.firmness());
+                const float2 crusts = safe_div(float2(metal::dot(thick, float4(effective_hardness > 0.0F)), metal::dot(thick, effective_hardness)), float2(spent.expansion));
+                const float2 known = crusted.depth.value * crusts + made.inner.depth.value * float2(float(inner.hardness > 0.0F), inner.effective_hardness());
                 const Dual<2> hardness = mix(held.hardness, Dual<2>(safe_div(known.y, known.x)), covered);
                 const Surface_rind rind{hardness, Differential(held.hardness), Differential(held.taken.field() + crusted.depth + made.inner.depth)};
                 return known.x > 0.0F && (share > 0.5F || !held.rind.stated()) ? corroded.with<&Surface_state::rind>(rind) : corroded;

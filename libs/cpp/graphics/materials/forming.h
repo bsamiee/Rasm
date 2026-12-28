@@ -87,7 +87,7 @@ struct Stage_controls {
         });
     }
 
-    MEANING("Writes what its fields say here into a copy of the record, the controls of one of them moved on by a step of it") auto follow(thread Stage& own, const uint moved, const float step) const
+    MEANING("Writes what its fields say here into a copy of the record, the controls of one of them moved on by a step of it") auto apply(thread Stage& own, const uint moved, const float step) const
         -> void {
         thread uchar* const bytes = reinterpret_cast<thread uchar*>(&own);
         each(controls(), [&](const uint index) {
@@ -228,8 +228,8 @@ Material_host(const thread Surface_state&, const device material_held_surface*, 
 struct Followed_relief {
     Dual<2> height MEANING("What the fields that change here add to the height of the body");
     Dual<2> coat;
-    bool leans MEANING("Whether the stage states its slope itself, so that no field adds to it") = false;
-    bool counts MEANING("Whether it states itself what lies on the ground after it") = false;
+    bool supplies_slope MEANING("Whether the stage states its slope itself, so that no field adds to it") = false;
+    bool sets_overburden MEANING("Whether it states itself what lies on the ground after it") = false;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -243,27 +243,27 @@ template <typename Pages>
 // --- [STAGES]
 
 template <typename Stage>
-static inline auto leaning(const Stage& own, const int) -> decltype(own.leans()) {
-    return own.leans();
+static inline auto supplies_slope(const Stage& own, const int) -> decltype(own.supplies_slope()) {
+    return own.supplies_slope();
 }
 
 template <typename Stage>
-static inline auto leaning(const Stage&, const long) -> bool {
+static inline auto supplies_slope(const Stage&, const long) -> bool {
     return false;
 }
 
 template <typename Stage>
-static inline auto counting(const Stage& own, const int) -> decltype(own.counts()) {
-    return own.counts();
+static inline auto sets_overburden(const Stage& own, const int) -> decltype(own.sets_overburden()) {
+    return own.sets_overburden();
 }
 
 template <typename Stage>
-static inline auto counting(const Stage&, const long) -> bool {
+static inline auto sets_overburden(const Stage&, const long) -> bool {
     return false;
 }
 
 MEANING("Clears the parts of a record that do nothing, beside the text that runs it, so that the compiler drops them there") template <auto... Part, typename Stage>
-static inline auto clear([[maybe_unused]] thread Stage& own) -> void {
+static inline auto clear_absent_parts([[maybe_unused]] thread Stage& own) -> void {
     [[maybe_unused]] uint left = is_function_constant_defined(material_absent) ? material_absent : 0U;
     ((void((left & 1U) != 0U ? void(own.*Part = {}) : void()), left >>= 1U), ...);
 }
@@ -280,7 +280,7 @@ static inline auto fold_followed(const Stage_controls<Stage> controls, const Sta
             const float step = controls.step(level);
             const auto moved = [&] {
                 Stage own = controls.record;
-                material_is_varied ? controls.follow(own, entry, step) : void();
+                material_is_varied ? controls.apply(own, entry, step) : void();
                 return run(own, round, level, step, held);
             };
             return round == 0U || controls.change(level) > 0.0F ? moved() : held;
@@ -291,30 +291,30 @@ static inline auto fold_followed(const Stage_controls<Stage> controls, const Sta
 MEANING("Forms a stage into its texel, and tells whether it states itself what lies on the ground after it") template <auto... Part, typename Stage, typename Form>
 static inline auto formed_following(const Stage_controls<Stage> controls, device Surface_state& after, const Form form) -> bool {
     const auto formed = [&](thread Stage& own, const uint round, const Dual<2> level, const float step, const Followed_relief held) -> Followed_relief {
-        clear<Part...>(own);
+        clear_absent_parts<Part...>(own);
         const Surface_state found = form(own);
         const auto settled = [&]() -> Followed_relief {
             const Dual<2> height = after.height;
             const Dual<2> coat = after.coat;
             const bool same = found.element == after.element && found.constituent == after.constituent;
             const float2 rate = float(same) * float2(found.height.value - height.value, found.coat.value - coat.value) / step;
-            return {held.height + level.mapped(0.0F, rate.x), held.coat + level.mapped(0.0F, rate.y), held.leans, held.counts};
+            return {held.height + level.mapped(0.0F, rate.x), held.coat + level.mapped(0.0F, rate.y), held.supplies_slope, held.sets_overburden};
         };
         const auto kept = [&]() -> Followed_relief {
             after = found;
-            return {Dual<2>(), Dual<2>(), leaning(own, 0), counting(own, 0)};
+            return {Dual<2>(), Dual<2>(), supplies_slope(own, 0), sets_overburden(own, 0)};
         };
         return round > 0U ? settled() : kept();
     };
-    const Followed_relief carried = fold_followed(controls, Followed_relief{}, formed, [](const Followed_relief held) { return !held.leans; });
+    const Followed_relief carried = fold_followed(controls, Followed_relief{}, formed, [](const Followed_relief held) { return !held.supplies_slope; });
     const auto carry = [&] {
         const Dual<2> height = after.height;
         const Dual<2> coat = after.coat;
         after.height = height + carried.height;
         after.coat = coat + carried.coat;
     };
-    controls.carried() > 0U && !carried.leans ? carry() : void();
-    return carried.counts;
+    controls.carried() > 0U && !carried.supplies_slope ? carry() : void();
+    return carried.sets_overburden;
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -345,8 +345,8 @@ template <bool Loses, typename Stage, auto... Part>
                 return own(held);
             }
         };
-        const bool counts = formed_following<Part...>(controls, state[index], form);
-        Loses || counts ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
+        const bool sets_overburden = formed_following<Part...>(controls, state[index], form);
+        Loses || sets_overburden ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
         material_has_losses ? past().settle(stock, ground, held.stock, state[index]) : void();
     };
     const bool skips = material_has_losses ? past().skipped() : false;
@@ -365,7 +365,7 @@ template <typename Stage, auto... Part>
     const Surface_state held = before[index];
     losses[index] =
         fold_followed(controls, material_stored_loss{}, [&](thread Stage& own, const uint round, const Dual<2> level, const float step, const material_stored_loss taken) -> material_stored_loss {
-            clear<Part...>(own);
+            clear_absent_parts<Part...>(own);
             const Surface_loss loss = own.lost(held);
             const auto begun = [&] {
                 Stage::moves ? void(places[index] = loss.site) : void();

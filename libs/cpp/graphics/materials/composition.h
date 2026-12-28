@@ -44,7 +44,7 @@ typedef struct ROLE(join, 1.0F) SUBJECT(pattern) material_mixture {
     uint32_t reserved;
     material_contribution_rows gives MEANING("What the second surface gives, so a smudge can change the gloss alone and an emboss the relief alone. Without any it gives all it holds");
 #ifdef __METAL_VERSION__
-    auto counts() const -> bool { return gives.count == 0U; }
+    auto sets_overburden() const -> bool { return gives.count == 0U; }
 #endif
     JOIN
 } material_mixture;
@@ -80,7 +80,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(light) material_texture {
     float occlusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sky a picture of shade leaves, before the relief takes its own");
     STAGE
 #ifdef __METAL_VERSION__
-    auto leans() const -> bool { return metal::any(float3(normal) != 0.0F); }
+    auto supplies_slope() const -> bool { return metal::any(float3(normal) != 0.0F); }
 #endif
 } material_texture;
 
@@ -506,7 +506,7 @@ MEANING("One property stated without a second surface, an identity by its name")
         };
         return held.with<&Surface_state::local_visibility>(held.local_visibility * metal::mix(1.0F, occlusion, color.a))
             .replaced(surface, color.a, held.constituent, held.pores)
-            .raised((leans() ? leaning() : Dual<2>(height)) * color.a);
+            .raised((supplies_slope() ? leaning() : Dual<2>(height)) * color.a);
     });
 }
 
