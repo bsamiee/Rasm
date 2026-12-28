@@ -38,7 +38,7 @@ struct Hand {
     float length;
     std::uint32_t seed;
 
-    auto reading(const field_control& control, std::size_t index) const -> float {
+    auto reading(const field_control& control, std::size_t index, std::size_t lane) const -> float {
         const auto& current = samples[index];
         const auto& before = samples[index == 0UZ ? 0UZ : index - 1UZ];
         const auto& after = samples[std::min(index + 1UZ, samples.size() - 1UZ)];
@@ -70,7 +70,7 @@ struct Hand {
         case vector_driver_values: {
             const auto value = current.values;
             const std::array lanes{value.x, value.y, value.z, value.w, value.x, 0.2126F * value.x + 0.7152F * value.y + 0.0722F * value.z};
-            return lanes[control.lane];
+            return lanes[control.lane == field_lane_each ? lane : static_cast<std::size_t>(control.lane)];
         }
         case vector_driver_length:
             return length;
@@ -85,17 +85,32 @@ struct Hand {
 
 struct Passage {
     const field_control& control;
+    std::size_t lane;
     float from;
     float to;
+    bool wraps;
+
+    auto level(float share) const -> float {
+        const auto value = std::lerp(from, to, share);
+        return wraps ? std::remainder(value, 2.0F * std::numbers::pi_v<float>) : value;
+    }
 
     auto crossings(std::vector<float>& places) const -> void {
         const auto knots = borrowed(control.response.knots.first, control.response.knots.count);
-        std::ranges::for_each(knots, [&](const field_knot& knot) {
-            const float part = std::is_neq(to <=> from) ? (knot.at - from) / (to - from) : 0.0F;
-            const bool step = control.response.blend == field_blend_step;
+        const auto split = [&](float at, bool step) {
+            const float part = std::is_neq(to <=> from) ? (at - from) / (to - from) : 0.0F;
             const std::array near{std::nextafter(part, 0.0F), part, std::nextafter(part, 1.0F)};
             const auto held = std::span{near}.subspan(step ? 0UZ : 1UZ, step ? 3UZ : 1UZ);
             places.append_range(held | std::views::filter([](float place) static { return place > 0.0F && place < 1.0F; }));
+        };
+        constexpr auto pi = std::numbers::pi_v<float>;
+        const auto seam = std::copysign(pi, to);
+        const auto crosses = wraps && std::abs(to) > pi;
+        std::ranges::for_each(std::views::repeat(seam, crosses ? 1 : 0), [&](float at) { split(at, true); });
+        std::ranges::for_each(knots, [&](const field_knot& knot) {
+            const bool step = control.response.blend == field_blend_step;
+            split(knot.at, step);
+            std::ranges::for_each(std::views::repeat(knot.at + 2.0F * seam, crosses ? 1 : 0), [&](float at) { split(at, step); });
         });
     }
 };
@@ -108,15 +123,12 @@ auto at_station(vector_tip tip, float position, std::span<const Passage> control
     std::array<bool, count> written{};
     std::ranges::for_each(controls, [&](const Passage& passage) {
         const auto& control = passage.control;
-        const float level = std::lerp(passage.from, passage.to, share);
+        const float level = passage.level(share);
         const auto answer = field_response_at(control.response, packed_float4{level, level, level, level});
         const std::array lanes{answer.x, answer.y, answer.z, answer.w};
-        const auto first = std::clamp<std::size_t>(control.offset / sizeof(float), 1UZ, count);
-        std::ranges::for_each(std::views::indices(std::min({std::size_t{control.lanes}, lanes.size(), count - first})), [&](std::size_t lane) {
-            const auto at = first + lane;
-            values[at] = written[at] ? lanes[lane] * values[at] : lanes[lane];
-            written[at] = true;
-        });
+        const auto at = control.offset / sizeof(float) + passage.lane;
+        values[at] = written[at] ? lanes[passage.lane] * values[at] : lanes[passage.lane];
+        written[at] = true;
     });
     return std::bit_cast<vector_station>(values);
 }
@@ -265,7 +277,7 @@ auto vector_controls(vector_tip tip,
     const std::span<const vector_pen_sample> line = sample_count > 0UZ ? borrowed(samples, sample_count) : std::span<const vector_pen_sample>{plain};
     const Hand hand{.samples = line, .length = line.back().distance - line.front().distance, .seed = graphics::vector::seed_at(line.front().place)};
     const auto drivers = borrowed(controls, control_count);
-    const auto segments = control_count == 0UZ ? 0UZ : std::max(line.size() - 1UZ, 1UZ);
+    const auto segments = drivers.empty() ? 0UZ : std::max(line.size() - 1UZ, 1UZ);
     const auto curved = std::ranges::any_of(drivers, [&](const field_control& control) {
         const auto blend = control.response.blend;
         return (control.response.knots.count > 1U && blend != field_blend_linear && blend != field_blend_step) || std::ranges::any_of(drivers, [&](const field_control& other) {
@@ -281,11 +293,16 @@ auto vector_controls(vector_tip tip,
         places.assign({0.0F, 1.0F});
         readings.clear();
         std::ranges::for_each(drivers, [&](const field_control& control) {
-            const auto from = hand.reading(control, index);
-            const auto to = hand.reading(control, next);
+            constexpr auto count = sizeof(vector_station) / sizeof(float);
+            const auto first_lane = control.offset / sizeof(float);
+            const auto lanes = first_lane > 0UZ && first_lane < count ? std::min({std::size_t{control.lanes}, 4UZ, count - first_lane}) : 0UZ;
             const auto angular = control.field == vector_driver_azimuth || control.field == vector_driver_roll || control.field == vector_driver_heading;
-            const auto last = angular ? from + std::remainder(to - from, 2.0F * std::numbers::pi_v<float>) : to;
-            readings.emplace_back(control, from, last).crossings(places);
+            std::ranges::for_each(std::views::indices(lanes), [&](std::size_t lane) {
+                const auto from = hand.reading(control, index, lane);
+                const auto to = hand.reading(control, next, lane);
+                const auto last = angular ? from + std::remainder(to - from, 2.0F * std::numbers::pi_v<float>) : to;
+                readings.emplace_back(control, lane, from, last, angular).crossings(places);
+            });
         });
         std::ranges::sort(places);
         const auto repeated = std::ranges::unique(places);
