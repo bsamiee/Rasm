@@ -5,13 +5,45 @@
         "width": 2.5,
         "thickness": 0.004,
         "formed": [
-            { "stage": "material_units", "base": "glass_blocks", "size": [0.198, 0.198] },
-            { "stage": "material_glass", "base": "block_wall", "sheet": { "faces": [{ "base": "floated" }, { "swell": { "base": "melt", "amplitude": 0.000992, "wavelength": 0.164 } }] } },
+            { "stage": "material_units", "base": "glass_blocks", "size": [0.194, 0.194], "joint": [0.014, 0.014] },
+            { "stage": "material_glass", "base": "block_wall", "sheet": { "faces": [{ "base": "floated" }, { "swell": { "base": "melt", "amplitude": 0.0016, "wavelength": 0.085 } }] } },
             { "stage": "material_pointing", "base": "block_mortar", "mortar": { "matrix": { "body": { "color": [0.8, 0.8, 0.79] } } } }
         ]
     },
-    { "name": "reeded", "reference": "Reeded Glass_10294_Poliigon", "width": 0.3, "thickness": 0.004, "formed": [{ "stage": "material_glass", "base": "reeded" }] },
-    { "name": "bubbled", "reference": "Bubbled Glass_10295_Poliigon", "width": 0.3, "thickness": 0.008, "formed": [{ "stage": "material_glass", "base": "bubbled" }] },
+    {
+        "name": "reeded",
+        "reference": "Reeded Glass_10294_Poliigon",
+        "width": 0.3,
+        "thickness": 0.004,
+        "formed": [
+            {
+                "stage": "material_glass",
+                "base": "reeded",
+                "roller": {
+                    "figure": { "pitch": [0.006818181818181818, 0], "depth": 0.00104, "fillet": 0.00009, "corners": [{}, { "place": 0.096, "height": 1, "radius": 0.028 }, { "place": 0.904, "height": 1, "radius": 0.028 }] },
+                    "sway": {
+                        "field": "bend",
+                        "knots": [
+                            [-0.000016, -0.00113],
+                            [-0.000008, -0.0008],
+                            [0, 0],
+                            [0.000008, 0.0008],
+                            [0.000016, 0.00113]
+                        ],
+                        "blend": "smooth"
+                    }
+                }
+            }
+        ],
+        "fields": {
+            "across": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0.006818181818181818, 0, 0], "past": "mirrored" },
+            "along": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 0.009375, 0], "past": "mirrored" },
+            "ranks": { "stage": "field_combination", "first": "across", "operation": "difference", "share": 1, "other": 0.003409090909090909 },
+            "wave": { "stage": "field_combination", "first": "along", "operation": "difference", "share": 1, "other": 0.0046875 },
+            "bend": { "stage": "field_combination", "first": "ranks", "operation": "product", "second": "wave", "share": 1 }
+        }
+    },
+    { "name": "bubbled", "reference": "Bubbled Glass_10295_Poliigon", "width": 0.3, "thickness": 0.008, "formed": [{ "stage": "material_glass", "base": "bubbled", "sheet": { "faces": [{ "swell": { "amplitude": 0.000145, "wavelength": 0.057 } }, { "swell": { "amplitude": 0.000092, "wavelength": 0.035 } }] } }] },
     {
         "name": "hammered-decorative",
         "reference": "Decorative Hammered Glass_10250_Poliigon",
@@ -21,8 +53,8 @@
             {
                 "stage": "material_glass",
                 "base": "hammered",
-                "sheet": { "faces": [{ "figures": [{ "pitch": [0.0024, 0.0024], "depth": 9e-5, "scatter": 1.0, "spread": 0.5, "rounding": 0.5 }] }] },
-                "trails": { "threads": { "base": "glass_threads", "width": 0.0088, "depth": 0.0011, "pitch": 0.075 }, "sway": 0.0012, "reach": 0.05 }
+                "sheet": { "faces": [{ "figures": [{ "pitch": [0.00175, 0.00175], "depth": 0.00021, "scatter": 1, "spread": 0.5, "rounding": 0.29 }] }] },
+                "trails": { "threads": { "base": "glass_threads", "width": 0.0022, "depth": 0.0007, "pitch": 0.075 }, "sway": 0.00074, "reach": 0.05 }
             }
         ]
     },
@@ -31,7 +63,7 @@
         "reference": "Hammered Cathedral Glass_13244_Poliigon",
         "width": 0.3,
         "thickness": 0.004,
-        "formed": [{ "stage": "material_glass", "base": "hammered", "sheet": { "faces": [{ "figures": [{ "pitch": [0.017, 0.017], "depth": -0.0016, "scatter": 0.75, "spread": 0.4, "rounding": 0.25 }], "roughness": 0.05 }] } }]
+        "formed": [{ "stage": "material_glass", "base": "hammered", "sheet": { "faces": [{ "figures": [{ "pitch": [0.017, 0.017], "depth": -0.00115, "scatter": 0.75, "spread": 0.4, "rounding": 0.25 }], "roughness": 0.05 }] } }]
     },
     {
         "name": "scratched",
@@ -41,7 +73,7 @@
         "formed": [
             { "stage": "material_glass", "base": "float" },
             { "stage": "material_scratches", "base": "wiping" },
-            { "stage": "material_scratches", "base": "keys", "strokes": { "density": 0.012 } }
+            { "stage": "material_scratches", "base": "keys", "strokes": { "density": 0.012, "depth": -0.000032, "width": 0.000113 } }
         ]
     },
     {
@@ -62,7 +94,7 @@
         "width": 0.3,
         "thickness": 0.006,
         "source": "Width estimated in the reference study",
-        "formed": [{ "stage": "material_glass", "base": "prismatic", "roller": { "base": "pyramid", "figure": { "pitch": [0.013258, 0.013258], "turn": 0.785398, "crossing": 2, "depth": 0.0016, "fillet": 0.00075 } } }]
+        "formed": [{ "stage": "material_glass", "base": "prismatic", "roller": { "base": "pyramid", "figure": { "pitch": [0.013258, 0.013258], "turn": 0.785398, "crossing": 2, "depth": 0.00026, "fillet": 0.00075 } } }]
     },
     {
         "name": "teardrop",
@@ -72,7 +104,7 @@
         "source": "Width estimated in the reference study",
         "formed": [
             { "stage": "material_glass", "base": "float", "sheet": { "thickness": 0.004 } },
-            { "stage": "material_stamping", "base": "teardrop", "shapes": { "rows": { "spacing": [0.01875, 0.009375], "angle": 1.5708, "stagger": 0.5 }, "extent": [0.0165, 0.008], "turn": 0, "alternate": [0, 0] }, "section": "dome", "gauge": 0.0014, "worn": 0, "traffic": 0 }
+            { "stage": "material_stamping", "base": "teardrop", "shapes": { "rows": { "spacing": [0.01875, 0.009375], "angle": 1.5708, "stagger": 0.5 }, "extent": [0.0165, 0.008], "turn": 0, "alternate": [0, 0] }, "section": "dome", "gauge": 0.00031, "worn": 0, "traffic": 0 }
         ]
     },
     { "name": "lines-inverted-vertical", "reference": "Glass Inverted Lines - Vertical_Textures", "width": 0.3, "thickness": 0.008, "formed": [{ "stage": "material_glass", "base": "fluted", "roller": { "figure": { "pitch": [0.009375, 0], "depth": -0.0011 } } }] },
