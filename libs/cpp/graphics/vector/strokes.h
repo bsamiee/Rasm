@@ -788,31 +788,4 @@ template <typename Emit>
     piece.dash != vector_none ? traced() : void();
 }
 
-struct Stroke_place {
-    float away MEANING("Pixels to the nearest place of the middle");
-    float along MEANING("Distance along the contour there");
-    float aside MEANING("Pixels from the middle, positive on the left of the way it was drawn");
-    float half_width;
-    float pressure;
-    float2 heading;
-
-    static auto of(const vector_arc held, const vector_run run, const float2 pixel) -> Stroke_place {
-        const Quadratic_arc arc{float2(held.start), float2(held.control), float2(held.end)};
-        const Quadratic_nearest nearest = arc.closest(pixel);
-        const float share = safe_div(arc.length(float2(0.0F, nearest.parameter)), arc.length(float2(0.0F, 1.0F)));
-        const auto between = [&](const float2 ends) { return metal::mix(ends.x, ends.y, share); };
-        const float2 heading = safe_normalize(arc.velocity(nearest.parameter));
-        const float away = metal::length(nearest.offset);
-        const float half_width = between(float2(run.half_width));
-        return {
-            away,
-            between(float2(run.along)),
-            wedge(heading, nearest.offset) * half_width > 0.0F ? -away : away,
-            metal::abs(half_width),
-            between(float2(run.pressure)),
-            metal::any(heading != 0.0F) ? heading : float2(1.0F, 0.0F)
-        };
-    }
-};
-
 #endif
