@@ -1,13 +1,18 @@
 #pragma once
 
 #include "graphics/imaging/analysis/stripes.h"
+#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#ifndef __METAL_VERSION__
+#include "graphics/scheduling/plan.h"
+#include "graphics/shading/motion.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { hatch_most_layers = 16 };
+enum { hatch_most_layers = 16, hatch_most_grounds = 11 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,8 +50,25 @@ typedef struct Engraving {
     Hatch_layer layers[2];
 } Engraving;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_hatching_role : uint32_t {
+    imaging_hatching_role_drawing MEANING("The finished drawing, premultiplied with the coverage of the picture"),
+    imaging_hatching_role_picture MEANING("Picture to draw, premultiplied linear light"),
+    imaging_hatching_role_relief MEANING("Height or normals that bend rows"),
+    imaging_hatching_role_strokes MEANING("Drawn directions in red and green, 0 where nothing is drawn. They lead the rows, the farther the longer the vectors are"),
+    imaging_hatching_role_positions MEANING("Positions of a surface with coverage in alpha, whose bending leads where no stroke does"),
+    imaging_hatching_role_normals MEANING("Normal map that leads where neither says anything. The picture leads where none of these does"),
+    imaging_hatching_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No row passes"),
+    imaging_hatching_role_motion MEANING("Motion that carries the rows of the frame before"),
+    imaging_hatching_role_form MEANING("Direction of form as a structure tensor, for rows that follow another form than these show"),
+    imaging_hatching_role_grounds
+    MEANING("Ground of the first layer. Each of the first eleven takes two roles: the form its own rows follow in place of the shared one, then its share of the darkness in red and of its "
+            "widths in green"),
+    imaging_hatching_role_rows MEANING("Rows of the first layer, kept from frame to frame. Each layer takes two roles, as imaging_stripes_plan solves them: its rows, then their waves") = 32
+} imaging_hatching_role;
+
 static_assert(sizeof(Hatch_layer) == 96U && alignof(Hatch_layer) == 4U);
 static_assert(sizeof(Hatching) == 72U && alignof(Hatching) == 4U);
+static_assert(imaging_hatching_role_grounds + 2U * hatch_most_grounds <= imaging_hatching_role_rows && imaging_hatching_role_rows + 2U * hatch_most_layers <= 64U);
 static_assert(sizeof(Engraving) == 264U && alignof(Engraving) == 4U);
 
 // --- [LAYERS]
@@ -163,4 +185,27 @@ static inline auto hatched(const Hatching record, const Layers layers, const Row
     return 1.0F - bare;
 }
 
+#else
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct imaging_hatching_work {
+    Hatching hatching MEANING("The plan counts its layers");
+    const Hatch_layer* _Nullable layers;
+    uint32_t layer_count;
+    imaging_structure structure MEANING("How form is measured from the strokes, positions, normals and picture");
+    float slack PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its distance a row can stray as it moves with the picture before it is laid again. 0 lays every frame from nothing")
+        USUAL(0.3F, 0.6F);
+    float interval PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Seconds since the frame before");
+    motion_field motion MEANING("What the picture of motion holds");
+} imaging_hatching_work;
+
+[[gnu::nothrow]] size_t imaging_hatching_plan(
+    const imaging_hatching_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

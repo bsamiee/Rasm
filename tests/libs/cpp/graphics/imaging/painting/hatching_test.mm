@@ -6,12 +6,15 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <ranges>
 #include <span>
 #include <vector>
 
+#include "graphics/session/session.h"
 #include "metal/image.hpp"
+#include "metal/operation.hpp"
 
 extern "C" {
 #include "graphics/imaging/painting/hatching.h"
@@ -131,6 +134,52 @@ TEST_CASE("Lines cross a jump of whole rows and a turn of direction unbroken, an
             CHECK_THAT(pixel[0], Catch::Matchers::WithinAbs(whole[y * image.extent.width + x][0], 2e-3));
         });
     });
+}
+
+TEST_CASE("Every layer of strokes stays on a cloth that moves", "[gpu][painting]") {
+    constexpr std::uint32_t side = 96U;
+    constexpr std::uint32_t step = 3U;
+    constexpr std::uint32_t moves = 5U;
+    @autoreleasepool {
+        test::metal::Operation_stage stage{side, side};
+        stage.stream.reset(graphics_stream_create());
+        const std::array layers{hatch_layer_engraved, hatch_layer_engraved_crossing};
+        const imaging_hatching_work work{
+            .hatching =
+                {.ink = {0, 0, 0, 1},
+                    .paper = {1, 1, 1, 1},
+                    .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F},
+                    .hand = 0.3F,
+                    .following = 1,
+                    .toning = 0,
+                    .bend = 0,
+                    .relief = hatch_relief_none,
+                    .layers = 0U,
+                    .seed = 5U},
+            .layers = layers.data(),
+            .layer_count = layers.size(),
+            .structure = {.deviation = 2.0F, .faint = imaging_structure_faint},
+            .slack = 0.5F,
+            .interval = 1.0F,
+            .motion = {.across = {1, 0}, .down = {0, 1}, .span = -1.0F, .moment = 0, .confident = 0U, .fit = picture_fit_stretched}
+        };
+        const auto cloth = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{0.3F, 0.3F, 0.3F, 1.0F}; });
+        const auto motion = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{-static_cast<float>(step), 0.0F, 0.0F, 0.0F}; });
+        const auto frames = std::views::indices(moves + 1U) | std::views::transform([&](std::uint32_t) {
+            return stage.picture(
+                imaging_hatching_plan, work, imaging_hatching_role_drawing, {{.role = imaging_hatching_role_picture, .object = cloth}, {.role = imaging_hatching_role_motion, .object = motion}});
+        }) | std::ranges::to<std::vector>();
+        const auto apart = [&](std::uint32_t shift) {
+            constexpr auto shown = side - (step * moves);
+            const auto differences = std::views::indices(side * shown) | std::views::transform([&](std::uint32_t place) {
+                const auto at = (place / shown * side) + (place % shown);
+                return std::abs(frames.front()[at][0] - frames.back()[at + shift][0]);
+            });
+            return std::ranges::fold_left(differences, 0.0F, std::plus{}) / static_cast<float>(side * shown);
+        };
+        CHECK_THAT(apart(step * moves), Catch::Matchers::WithinAbs(0.0, 0.02));
+        CHECK(apart(0U) > 0.1F);
+    }
 }
 
 }
