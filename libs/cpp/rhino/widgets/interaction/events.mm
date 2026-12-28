@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <cmath>
 #include <cstdint>
 #include <expected>
 #include <flat_set>
@@ -26,13 +25,11 @@
 #include "rhino/geometry.h"
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/drawing/styles.hpp"
+#include "rhino/widgets/hosts/hosts.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/lists/states.hpp"
-#include "rhino/widgets/lists/values.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
 
 using data::outcomes::borrowed;
 

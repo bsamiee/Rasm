@@ -34,13 +34,13 @@
 #include "rhino/geometry.hpp"
 #include "rhino/guides.h"
 #include "rhino/identities.h"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
+#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/motion/motions.hpp"
-#include "rhino/widgets/motion/rails.hpp"
-#include "rhino/widgets/motion/scalars.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/lists/scalars.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::Overloaded;
@@ -63,13 +63,9 @@ struct Freedom final : std::variant<std::monostate, Normal, Direction> {
     using variant::variant;
 };
 
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DECODING]
-
-namespace {
 
 auto transform_constraint(Constraint constraint, const ON_Xform& outer) -> std::expected<Constraint, values::Rhino_error> {
     const auto move = Overloaded{
@@ -615,7 +611,7 @@ auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
             };
             const auto finish = [&] {
                 const ON_2iPoint window = Point2d();
-                const auto view = borrowed(CRhinoViewport::FromRuntimeSerialNumber(event_viewport_)).and_then([&](CRhinoViewport& sampled) {
+                const auto view = viewport::viewport_of(event_viewport_).and_then([&](CRhinoViewport& sampled) {
                     const bool serves = ended.view.transform([&sampled](CRhinoView& parent) { return sampled.ParentView() == &parent; }).value_or(window == ON_2iPoint::Unset);
                     return serves ? std::optional<CRhinoViewport&>{sampled} : std::nullopt;
                 });

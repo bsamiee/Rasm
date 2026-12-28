@@ -48,16 +48,14 @@
 #include "rhino/viewport/picks.h"
 #include "rhino/viewport/views.h"
 #include "rhino/views.h"
+#include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/hosts/hosts.h"
 #include "rhino/widgets/hosts/hosts.hpp"
-#include "rhino/widgets/hosts/interactions.hpp"
+#include "rhino/widgets/hosts/overlay.hpp"
+#include "rhino/widgets/hosts/widgets.hpp"
 #include "rhino/widgets/interaction/gestures.hpp"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/lists/values.hpp"
-#include "rhino/widgets/primitives/apertures.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
 #include "threads.hpp"
 
 using data::outcomes::borrowed;
@@ -334,21 +332,6 @@ extern "C" rhino_status rhino_display_list_cancel(rhino_session* session, rhino_
     return entry<&Session::widgets>(session, [handle, hold](widgets::State& held) {
         return held.scene->lists.copy(handle).and_then([&](const std::shared_ptr<widgets::List>& list) { return widgets::interrupt(*held.overlays, list, hold, widgets::Clock::now()); });
     });
-}
-
-extern "C" rhino_status rhino_display_list_apertures_set(rhino_session* session, rhino_handle handle, CRhinoDisplayPipeline* pipeline, const rhino_display_apertures* apertures) noexcept {
-    return entry<&Session::widgets, &widgets::State::scene>(
-        session,
-        [handle](widgets::Scene& held, CRhinoDisplayPipeline& target, const rhino_display_apertures& stated) {
-            return values::build_from(
-                [&](std::span<const rhino_display_aperture> rows, std::span<const rhino_display_aperture_vertex> vertices) {
-                    return widgets::set_apertures(held, handle, stated.definition, target, stated.stage, rows, vertices, widgets::Clock::now());
-                },
-                values::elements_of(stated.rows, stated.row_count),
-                values::elements_of(stated.vertices, stated.vertex_count));
-        },
-        borrowed(pipeline),
-        borrowed(apertures));
 }
 
 extern "C" rhino_status rhino_display_list_draw(rhino_session* session, rhino_handle handle, CRhinoDisplayPipeline* pipeline) noexcept {

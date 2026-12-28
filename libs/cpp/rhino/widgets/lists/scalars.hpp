@@ -14,11 +14,12 @@
 #include <utility>
 
 #include "data/outcomes/overloaded.hpp"
+#include "lists.h"
+#include "lists.hpp"
+#include "motions.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/lists/readers.hpp"
-#include "rhino/widgets/lists/rows.hpp"
+#include "rows.hpp"
 
 namespace rhino::widgets {
 
@@ -83,7 +84,7 @@ struct Scalar_walk {
 
     auto operator()(const rhino_inset& inset) const -> void { (*this)(inset.center, inset.anchor, inset.zoom, inset.radius, inset.edge, inset.minimum, inset.section, inset.camera_axes); }
 
-    auto operator()(const values::One_of<rhino_geometry_primitive, rhino_shape, rhino_uuid, Aperture_marker> auto&) const -> void {}
+    auto operator()(const values::One_of<rhino_geometry_primitive, rhino_shape, rhino_uuid, rhino_picture> auto&) const -> void {}
 
     auto operator()(const Primitive& primitive) const -> void {
         (*this)(slice(rows_.get().gradients, primitive.fill));
@@ -120,6 +121,10 @@ inline auto places_of(Reader reader, rhino_range places) {
     });
 }
 
+auto same_program(const Rows& before, rhino_range left, const Rows& after, rhino_range right) -> bool;
+
+auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal>;
+
 // --- [SCALARS]
 
 template <typename Visit>
@@ -130,11 +135,5 @@ inline auto digest_of(const Reader& reader, const auto& node) -> std::uint64_t {
     Scalar_walk{reader.rows(), [&](const rhino_scalar& scalar) { digest = mixed(digest, std::bit_cast<std::uint64_t>(evaluate(reader, scalar))); }}(node);
     return digest;
 }
-
-// --- [ROWS]
-
-auto same_program(const Rows& before, rhino_range left, const Rows& after, rhino_range right) -> bool;
-
-auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal>;
 
 }

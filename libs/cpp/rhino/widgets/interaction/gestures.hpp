@@ -1,6 +1,7 @@
 #pragma once
 
 #import <AppKit/NSEvent.h>
+#include <boost/scope/scope_exit.hpp>
 #include <boost/scope/unique_resource.hpp>
 
 #include <cstdint>
@@ -12,9 +13,9 @@
 #include "events.hpp"
 #include "holds.hpp"
 #include "rhino/errors.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
+#include "rhino/widgets/hosts/hosts.hpp"
 #include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
 
 namespace rhino::widgets {
 

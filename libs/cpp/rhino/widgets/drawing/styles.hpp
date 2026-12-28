@@ -2,20 +2,22 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <optional>
 #include <ranges>
 #include <span>
 
 #include "rhino/enumerations.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
-#include "rhino/widgets/lists.h"
-#include "transitions.hpp"
+#include "rhino/widgets/lists/lists.h"
 
 namespace rhino::widgets {
 
@@ -46,6 +48,15 @@ inline constexpr values::Correspondence point_styles{
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Clock : std::chrono::steady_clock {
+    static auto after(time_point since, double seconds) noexcept -> time_point {
+        const std::chrono::duration<double> span{seconds};
+        return span < time_point::max() - since ? since + std::chrono::duration_cast<duration>(span) : time_point::max();
+    }
+
+    static auto elapsed(time_point since, time_point now) noexcept -> double { return std::chrono::duration<double>(std::max(now - since, duration::zero())).count(); }
+};
 
 struct Evaluation;
 struct List_snapshot;
@@ -88,6 +99,24 @@ struct Resolved_style {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [LISTS]
+
+auto transition_of(const rhino_transition& transition) -> std::expected<rhino_transition, values::Rhino_error>;
+
+// --- [STATES]
+
+auto span_of(const rhino_transition& transition) -> double;
+
+auto progress(const rhino_transition& transition, double duration, Clock::time_point since, Clock::time_point now) -> std::optional<double>;
+
+auto entry_of(const Reader& reader, const rhino_style& row, rhino_style_state state, Clock::time_point now) -> std::optional<double>;
+
+auto engaged(const Reader& reader) -> bool;
+
+auto approached(const List_snapshot& list, Evaluation& evaluation, const ON_2dPoint& pointer) -> bool;
+
+auto show(const Reader& reader, const View& view, Clock::time_point now) -> void;
+
 // --- [LOOKS]
 
 inline auto with_opacity(ON_Color color, double opacity) -> ON_Color {
@@ -129,15 +158,5 @@ auto resolved_style_of(const List_snapshot& list, Evaluation& evaluation, std::u
 // --- [TEXT]
 
 auto readout_state_of(const Reader& reader) -> rhino_style_state;
-
-// --- [STATES]
-
-auto entry_of(const Reader& reader, const rhino_style& row, rhino_style_state state, Clock::time_point now) -> std::optional<double>;
-
-auto engaged(const Reader& reader) -> bool;
-
-auto approached(const List_snapshot& list, Evaluation& evaluation, const ON_2dPoint& pointer) -> bool;
-
-auto show(const Reader& reader, const View& view, Clock::time_point now) -> void;
 
 }

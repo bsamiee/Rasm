@@ -7,8 +7,8 @@
 #include <optional>
 
 #include "rhino/errors.hpp"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
+#include "rhino/widgets/lists/lists.h"
 
 namespace rhino::widgets {
 

@@ -12,10 +12,10 @@
 #include "events.hpp"
 #include "pointers.hpp"
 #include "rhino/errors.hpp"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/drawing/styles.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
 
 namespace rhino::widgets {
 

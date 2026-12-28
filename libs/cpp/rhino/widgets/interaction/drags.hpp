@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <concepts>
@@ -7,7 +8,6 @@
 #include <cstdint>
 #include <expected>
 #include <flat_map>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -17,11 +17,10 @@
 
 #include "guides.hpp"
 #include "rhino/errors.hpp"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/motion/rails.hpp"
 
 namespace rhino::widgets {
 
@@ -189,8 +188,6 @@ auto outer_of(const Reader& reader) -> std::vector<rhino_motion>;
 auto carriers_of(const Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::span<const rhino_motion>;
 
 // --- [INVERSES]
-
-auto motion_input_of(const Reader& reader, const rhino_motion& motion, std::size_t index, double placed) -> std::optional<double>;
 
 auto invert(const Reader& reader,
     const Drag& drag,

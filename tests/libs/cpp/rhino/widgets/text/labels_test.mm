@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/text/candidates.hpp"
+#include "rhino/widgets/text/labels.hpp"
 #include "testing/string_makers.hpp"
 
 namespace rhino::widgets {

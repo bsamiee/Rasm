@@ -17,14 +17,13 @@
 #include <utility>
 
 #include "data/outcomes/traversal.hpp"
+#include "evaluations.hpp"
+#include "lists.h"
+#include "lists.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/readers.hpp"
-#include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/states.hpp"
+#include "rows.hpp"
 
 using data::outcomes::each;
 
@@ -63,11 +62,7 @@ struct Step {
     Observation observation{};
 };
 
-}
-
 // --- [COORDINATES]
-
-namespace {
 
 auto row_at(std::span<const double, coordinates + 1U> row, const std::array<double, coordinates>& point) noexcept [[clang::nonallocating]] -> double {
     const auto& [x, y, z] = point;
@@ -89,11 +84,7 @@ auto placement_of(const Reader& reader, const rhino_operation& operation) noexce
 
 auto origin_of(const Placement& placement) noexcept [[clang::nonallocating]] -> std::array<double, coordinates> { return std::bit_cast<std::array<double, coordinates>>(placement.frame.origin); }
 
-}
-
 // --- [STEPS]
-
-namespace {
 
 template <auto Read>
 auto push(const Reader& reader, std::span<double> stack, std::size_t top, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> std::size_t {
@@ -229,11 +220,7 @@ auto step_of(const rhino_operation& operation) noexcept [[clang::nonallocating]]
 
 auto addresses_part(Operand operand) noexcept -> bool { return operand == Operand::placed || operand == Operand::part; }
 
-}
-
 // --- [PROGRAMS]
-
-namespace {
 
 auto words_of(const Rows& rows, const rhino_operation& operation) {
     const Step& step = step_of(operation);

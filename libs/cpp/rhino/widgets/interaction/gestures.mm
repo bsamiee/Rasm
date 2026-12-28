@@ -22,7 +22,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -40,20 +39,16 @@
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/lists.h"
+#include "rhino/widgets/hosts/hosts.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
-#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/lists/states.hpp"
-#include "rhino/widgets/lists/values.hpp"
-#include "rhino/widgets/motion/motions.hpp"
-#include "rhino/widgets/motion/scalars.hpp"
+#include "rhino/widgets/lists/scalars.hpp"
 #include "rhino/widgets/primitives/picking.hpp"
-#include "rhino/widgets/styles/styles.hpp"
-#include "rhino/widgets/styles/transitions.hpp"
 #include "rhino/widgets/text/formats.hpp"
 #include "rhino/widgets/text/labels.hpp"
 #include "rhino/widgets/text/lettering.hpp"
@@ -101,7 +96,9 @@ public:
         last_at_ = pointer.at;
         const auto pick = [&] {
             const Selection selection{.inputs = hold_inputs};
-            return pick_published(*list_, viewport, pointer.screen, selection, pointer.at).or_else([&] { return widgets::pick(*list_, viewport, pointer.screen, selection, pointer.at); });
+            return widgets::pick(*list_, viewport, pointer.screen, selection, pointer.at, View_source::published).or_else([&] {
+                return widgets::pick(*list_, viewport, pointer.screen, selection, pointer.at);
+            });
         };
         const auto configure = [&](Hold active) {
             boost::scope::scope_exit cleared{[&getter] noexcept { values::contain([&getter] { getter.ClearConstraints(); }); }};
@@ -133,7 +130,7 @@ public:
     auto accept_number(std::optional<double> number, unsigned int serial) -> std::expected<void, values::Rhino_error> {
         const auto apply = [&](double entered) {
             return normalized(entered).and_then([&](double value) {
-                const auto shown = viewport::viewport_of(serial).and_then([&](const CRhinoViewport& port) { return borrowed(port.DocumentRuntimeSerialNumber() == document_ ? &port : nullptr); });
+                const auto shown = viewport::viewport_of(serial, document_);
                 state_->authority->contact.sampled = pointer_contact(shown);
                 state_->viewport = shown.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid);
                 return apply_move(*state_, state_->drag->primary, value, last_at_);
@@ -277,9 +274,7 @@ public:
     auto part() const -> std::optional<std::uint32_t> { return list_->part_from(*origin_.rows, origin_.part); }
 
     auto viewport() const -> std::optional<const CRhinoViewport&> {
-        return borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(viewport_)).and_then([&](const CRhinoViewport& shown) {
-            return borrowed(shown.ParentView() == View() && shown.DocumentRuntimeSerialNumber() == authority_.document ? &shown : nullptr);
-        });
+        return viewport::viewport_of(viewport_, authority_.document).and_then([&](const CRhinoViewport& shown) { return borrowed(shown.ParentView() == View() ? &shown : nullptr); });
     }
 
     auto OnMouseDown(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void override {
@@ -592,8 +587,8 @@ auto enclose(const std::shared_ptr<List>& list,
         return result_of(finished.and_then([&] { return publishes ? publish() : std::expected<void, values::Rhino_error>{}; }));
     };
     const auto selected = [&](std::uint32_t active) {
-        const auto* const port = drawn ? CRhinoViewport::FromRuntimeSerialNumber(captured) : nullptr;
-        return borrowed(port != nullptr && port->ParentView() == getter.View() && port->DocumentRuntimeSerialNumber() == authority->document ? port : nullptr)
+        return (drawn ? viewport::viewport_of(captured, authority->document) : std::nullopt)
+            .and_then([&](const CRhinoViewport& port) { return borrowed(port.ParentView() == getter.View() ? &port : nullptr); })
             .and_then([&](const CRhinoViewport& shown) {
                 return input_at(*list, active, rhino_input_kind_enclose).and_then([&](const rhino_input& input) {
                     return window_pick_of(shown, getter.Rectangle2d()).and_then([&](const CRhinoPickContext& context) {
@@ -611,9 +606,7 @@ auto enter_number(const std::shared_ptr<List>& list, double number, std::uint32_
     return fallback_of(*list)
         .and_then([&](std::uint32_t part) {
             return stepped_component(*list, part).transform([&](std::uint32_t selected) {
-                const auto* const shown = CRhinoViewport::FromRuntimeSerialNumber(viewport);
-                const auto view = borrowed(shown != nullptr && shown->DocumentRuntimeSerialNumber() == document ? shown : nullptr);
-                const auto authority = acquire(list, part, document, now, pointer_contact(view));
+                const auto authority = acquire(list, part, document, now, pointer_contact(viewport::viewport_of(viewport, document)));
                 return press(list, std::array{selected}, document, now, part, authority).and_then([&](Hold held) {
                     const auto id = list->rows->components[selected].id;
                     authority->announce();
@@ -667,9 +660,8 @@ auto step_gizmo(
             active.authority->superseded_columns.contains(column) ? forget() : remember();
         });
     });
-    const auto* const shown = answer ? CRhinoViewport::FromRuntimeSerialNumber(answer->viewport) : nullptr;
-    const auto observed = held && !ON_UuidIsNil(held->viewport) ? std::optional{held->viewport}
-                                                                : borrowed(shown != nullptr && shown->DocumentRuntimeSerialNumber() == serial ? shown : nullptr).transform(&CRhinoViewport::ViewportId);
+    const auto shown = answer ? viewport::viewport_of(answer->viewport, serial) : std::nullopt;
+    const auto observed = held && !ON_UuidIsNil(held->viewport) ? std::optional{held->viewport} : shown.transform(&CRhinoViewport::ViewportId);
     std::ranges::for_each(observed, [&](ON_UUID id) { viewport = id; });
     const auto interrupted = [&](values::Rhino_error refusal) {
         dismiss(std::move(held), cursor);
@@ -781,7 +773,7 @@ auto advance_gesture(Trackpad& gesture, const std::shared_ptr<Trackpad::Tracking
     const auto restore = boost::scope::make_scope_exit([&tracking] noexcept { tracking->sampling = false; });
     Holding& held = *tracking->held;
     const Drag& captured = *held.drag;
-    const auto viewport = borrowed(CRhinoViewport::FromRuntimeSerialNumber(captured.guide.viewport));
+    const auto viewport = viewport::viewport_of(captured.guide.viewport);
     const bool scoped = held.authority->active() && viewport && std::invoke(gesture.shows, *viewport)
                         && held.part().transform([&](std::uint32_t part) { return belongs_to(held.list->rows->parts[part], viewport->ViewportId()); }).value_or(false);
     const NSEventPhase phase = event.phase;
@@ -845,7 +837,7 @@ auto handle_event(Trackpad& gesture, NSEvent* event, Clock::time_point now) -> b
     const auto admit = [&] {
         const auto part = list && !list->interaction.pressed ? list->interaction.hovered : std::nullopt;
         const auto selected = [&](std::uint32_t index) {
-            const auto viewport = borrowed(CRhinoViewport::FromRuntimeSerialNumber(list->interaction.hover_viewport));
+            const auto viewport = viewport::viewport_of(list->interaction.hover_viewport);
             const bool scoped = viewport && std::invoke(gesture.shows, *viewport) && belongs_to(list->rows->parts[index], viewport->ViewportId());
             const auto numeric = [&](std::uint32_t component) { return format_of(*list, component).kind != rhino_format_kind_item; };
             const bool offered = presses ? event.stage == 2 && std::isgreater(event.stageTransition, 0.0) && stepped_component(*list, index).transform(numeric).value_or(false)

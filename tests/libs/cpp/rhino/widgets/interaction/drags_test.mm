@@ -10,11 +10,10 @@
 
 #include "rhino/geometry.hpp"
 #include "rhino/widgets/interaction/drags.hpp"
-#include "rhino/widgets/lists.h"
-#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/lists/values.hpp"
-#include "rhino/widgets/motion/motions.hpp"
 
 namespace rhino::widgets {
 
