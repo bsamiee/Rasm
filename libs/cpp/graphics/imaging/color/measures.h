@@ -7,7 +7,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/primitives.h"
 #include "luts.h"
 #endif
@@ -44,7 +43,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_measure : uint3
 static inline auto straight_color(const float4 texel, const metal_pixel_alpha alpha) -> float4 {
     switch (alpha) {
     case metal_pixel_alpha_premultiplied:
-        return unpremultiply_translucent(texel);
+        return unpremultiply(texel);
     case metal_pixel_alpha_straight:
         return texel;
     case metal_pixel_alpha_opaque:
@@ -58,7 +57,7 @@ inline auto hexcone_hue(const float3 rgb) -> float {
     const uint3 order = channel_order(rgb);
     const uint peak = order.x;
     const float low = rgb[order.z], high = rgb[peak];
-    const float3 value = channel_fraction(rgb, float3(low), float3(high));
+    const float3 value = linearstep(float3(low), float3(high), rgb);
     return high > low ? metal::fract((1.0F + 2.0F * float(peak) + (value.gbr - value.brg)[peak]) / 6.0F) : 0.0F;
 }
 

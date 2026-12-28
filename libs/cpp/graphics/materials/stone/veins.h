@@ -30,7 +30,6 @@ struct Overlay {
     float3 color = 0.0F;
     float3 path = 0.0F;
     float transmittance = 1.0F;
-    float scattered = 0.0F;
     float conducting = 0.0F;
     float index = 0.0F;
     float gloss = 0.0F;
@@ -47,18 +46,17 @@ struct Overlay {
         const Dual<2> area = saturate(share);
         const float absorbed = area.value * opacity;
         const float colored = transmittance * absorbed;
-        const float turned = colored * below.scattering;
+        const material_constituent body = below.solved();
+        const float3 returned = colored * float3(body.color) * kept;
         const Dual<2> glossed = exposed * area;
-        const float squared = below.roughness * below.roughness;
         const bool nearest = glossed.value > foremost;
         return {
-            .color = color + colored * float3(below.color) * kept,
-            .path = path + turned * float3(below.free_path),
+            .color = color + returned,
+            .path = path + returned * float3(body.free_path),
             .transmittance = transmittance * (1.0F - absorbed),
-            .scattered = scattered + turned,
             .conducting = conducting + colored * below.metalness,
-            .index = index + glossed.value * below.ior,
-            .gloss = gloss + glossed.value * squared * squared,
+            .index = index + glossed.value * body.ior,
+            .gloss = gloss + glossed.value * roughness_variance(below.roughness),
             .exposed = exposed * (1.0F - area),
             .rise = rise + glossed * relief,
             .hardness = hardness + glossed * below.hardness,
@@ -78,9 +76,8 @@ struct Overlay {
         const float stated = covered - unstated.value;
         return {
             .color = color / hidden,
-            .free_path = safe_div(path, float3(scattered)),
-            .scattering = scattered / hidden,
-            .roughness = metal::sqrt(metal::sqrt(gloss / covered)),
+            .free_path = safe_div(path, color, float3(1.0F / opaque_extinction)),
+            .roughness = variance_roughness(gloss / covered),
             .ior = index / covered,
             .metalness = conducting / hidden,
             .relief = 0.0F,

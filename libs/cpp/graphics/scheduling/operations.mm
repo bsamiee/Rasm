@@ -656,7 +656,12 @@ auto Executor::Lowering::pass_of(const Section& section, const scheduling_pass& 
                 }) | std::ranges::to<std::vector>(),
                 .reachable = listed(stated.linked, stated.linked_count),
                 .chain = borrowed(stated.chain).transform([&](const scheduling_chain& chain) {
-                    return Chain{.name = chain.name, .steps = listed(chain.steps, chain.step_count), .advance = chain.advance != nullptr ? chain.advance : "", .inputs = chain.inputs};
+                    return Chain{
+                        .name = chain.name,
+                        .steps = listed(chain.steps, chain.step_count) | std::views::transform([](const std::string& step) static { return Function{.name = step}; }) | std::ranges::to<std::vector>(),
+                        .advance = chain.advance != nullptr ? chain.advance : "",
+                        .inputs = chain.inputs
+                    };
                 }),
                 .library = section.operation.library},
         .origin = MTLSizeMake(stated.origin[0], stated.origin[1], stated.origin[2]),

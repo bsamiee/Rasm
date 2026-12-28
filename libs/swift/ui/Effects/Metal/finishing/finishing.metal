@@ -63,7 +63,7 @@ struct Engraving_view {
         const float4 color = at.color;
         const Hatching hatching = record.hatching;
         const float2 point = at.position - at.bounds.xy;
-        const float darkness = 1.0F - metal::saturate(metal::dot(unpremultiply_translucent(color).rgb, float3(hatching.luminance)));
+        const float darkness = 1.0F - metal::saturate(luminance(color, float3(hatching.luminance)));
         const float ink = hatched(
             hatching,
             [&](const uint index) { return record.layers[index]; },

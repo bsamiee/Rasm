@@ -249,7 +249,7 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
         const float2 heading = bearing(lay.direction);
         const float2 middle = lay.sweep * unit_draws(key).x * heading + lay.pitch * (lane + 0.5F) * float2(-heading.y, heading.x);
         const Surface_location local{at.point - float3(middle, 0.0F), at.dx, at.dy};
-        return {swept_guide(local, lay.direction - M_PI_2_F, lay.sweep), swept_guide(local, lay.direction + M_PI_2_F, lay.sweep), lay.tilt > 0.0F ? leaning(middle, key) : Dual<2>(), key};
+        return {arc_guide(local, lay.direction - M_PI_2_F, lay.sweep), arc_guide(local, lay.direction + M_PI_2_F, lay.sweep), lay.tilt > 0.0F ? leaning(middle, key) : Dual<2>(), key};
     };
     const auto turned = [&]() -> Tool_path {
         const Strand_guide turning = round_guide(at, lay.center);

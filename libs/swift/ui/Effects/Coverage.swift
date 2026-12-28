@@ -399,7 +399,7 @@ public struct EffectLimit: Equatable, Sendable {
         let record: shader_limit
         let texture: (any MTLTexture)?
 
-        func composite(_ picture: any MTLTexture, over source: any MTLTexture, into destination: any MTLTexture, frame: shader_effect_frame, presented: metal_display_encoding) -> Pass {
+        func composite(_ picture: any MTLTexture, over source: any MTLTexture, into destination: any MTLTexture, frame: shader_effect_frame, presented: shading_color_encoding) -> Pass {
             EffectLibrary.pass("limited_image", textures: [destination, source, texture, picture], buffers: [.value(frame), .value(record), .value(frame.encoding), .value(presented)])
         }
     }

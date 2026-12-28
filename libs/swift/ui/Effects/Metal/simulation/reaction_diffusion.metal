@@ -9,7 +9,7 @@
 [[kernel]] void field_reaction_diffusion_seed(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<half> picture [[texture(1)]],
     constant shader_scatter& spots [[buffer(0)]],
-    constant metal_display_encoding& encoding [[buffer(1)]],
+    constant shading_color_encoding& encoding [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 extent = float2(texture_extent(output));
@@ -29,7 +29,7 @@
     const float2 center = stored.xy;
     const auto integrated = [&] {
         const float2 extent = float2(texture_extent(output));
-        const Site at{float4(0.0F, 0.0F, extent), shading::sample_position(gid), 1.0F, metal_display_encoding_linear_srgb, {}};
+        const Site at{float4(0.0F, 0.0F, extent), shading::sample_position(gid), 1.0F, shading_color_encoding{}, {}};
         const auto concentration = [&] { return float4(float3(center.y), 1.0F); };
         const auto [feed, kill] = metal::max(float2(varied(uniforms.feed_rate, at, concentration), varied(uniforms.kill_rate, at, concentration)), 0.0F);
         const float2 diffusion(uniforms.diffusion_a, uniforms.diffusion_b);

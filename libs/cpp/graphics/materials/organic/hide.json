@@ -78,7 +78,7 @@
         },
         "nubuck": { "nap": { "direction": 0.4, "lean": 0.8, "disorder": 0.3, "strokes": 0.5, "stroke_length": 0.07, "stroke_width": 0.03, "length": 8e-5, "clump": 0.0003, "hollow": 0.35, "cover": 0.35, "seed": 2 }, "sanding": 0.35 }
     },
-    "material_constituent": { "crust": { "color": [0.42, 0.27, 0.16], "free_path": [0.0006, 0.0003, 0.00015], "scattering": 0.25, "roughness": 0.45, "ior": 1.5 }, "horn": { "color": [0.3, 0.16, 0.07], "roughness": 0.22, "ior": 1.55 }, "hinge": { "color": [0.5, 0.34, 0.2], "roughness": 0.55, "ior": 1.5 } },
+    "material_constituent": { "crust": { "color": [0.42, 0.27, 0.16], "free_path": [0.00015, 7.5e-05, 3.75e-05], "roughness": 0.45, "ior": 1.5 }, "horn": { "color": [0.3, 0.16, 0.07], "roughness": 0.22, "ior": 1.55 }, "hinge": { "color": [0.5, 0.34, 0.2], "roughness": 0.55, "ior": 1.5 } },
     "material_pelt": { "side": { "heading": 0.2, "softness": 0.7, "drift": 0.012, "region": 0.12 }, "crocodile_belly": { "heading": 0.06, "spine": 0.1, "breadth": 0.07, "transition": 0.09, "flank": -0.57, "bow": 3.0, "softness": 0.7, "drift": 0.005, "region": 0.12 } },
     "material_strands": { "scars": { "length": 0.05, "length_spread": 1.0, "width": 0.0011, "width_spread": 0.8, "depth": 5e-5, "depth_spread": 0.7, "curvature_spread": 14.0, "orientation_spread": 3.0, "density": 0.012, "density_spread": 1.0, "taper": 0.7, "seed": 8 } },
     "material_hide": {

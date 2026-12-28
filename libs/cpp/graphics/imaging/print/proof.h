@@ -24,6 +24,7 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_picture MEANING("Linear color to print with coverage in alpha, over the whole printed size"),
     print_role_artwork MEANING("Channels drawn for plates of their own, four to a plane, over the same size"),
     print_role_bends MEANING("Shifts the rows of a screen follow, meters across in red and down in green, over the same size"),
+    print_role_form MEANING("Directions the rows of a screen follow in place of those the picture shows, as `form` measures them from normals, positions or drawn strokes, over the same size"),
     print_role_tooth MEANING("Height of the bare stock, meters"),
     print_role_mark MEANING("Picture whose dark parts print first in every cell, in place of the drawn mark"),
     print_role_labels MEANING("Name of each plate, one plane a plate"),

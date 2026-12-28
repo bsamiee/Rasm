@@ -100,7 +100,7 @@ struct Shape_contour {
     auto area(const float2 pixel = float2(1.0F)) const -> float {
         const float2 reach = pixel * (metal::any(slope != 0.0F) ? metal::abs(slope) : float2(0.0F, 1.0F));
         const float level = 0.5F * (reach.x + reach.y) - distance;
-        return width > 0.0F ? uniform_cdf(level, reach) - uniform_cdf(level - width, reach) : 0.0F;
+        return width > 0.0F ? trapezoid_cdf(level, reach) - trapezoid_cdf(level - width, reach) : 0.0F;
     }
 };
 

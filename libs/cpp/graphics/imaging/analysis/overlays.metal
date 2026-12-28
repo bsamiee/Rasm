@@ -22,7 +22,7 @@ auto inked(const float4 color, const metal_table_texture ink, const float opacit
     const float3 weights(drawn.luminance);
     const auto level = [&](const float2 at) {
         const float4 held = drawn.field.sample(linear, at / float2(extent));
-        return drawn.reference > 0.0F ? metal::log2(metal::max(metal::dot(unpremultiply_translucent(held).rgb, weights), FLT_MIN) / drawn.reference) : held.r;
+        return drawn.reference > 0.0F ? metal::log2(metal::max(luminance(held, weights), FLT_MIN) / drawn.reference) : held.r;
     };
     const float value = level(point);
     const float4 dimmed(drawn.dim * metal::mix(float3(metal::dot(color.rgb, weights)), color.rgb, drawn.saturation), color.a);

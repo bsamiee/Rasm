@@ -24,7 +24,7 @@ struct Layer_picture {
 
     auto step(const float2) const -> float { return at.site.pixel; }
 
-    auto stride() const -> float { return transferred(at.site.encoding) ? 1.0F : 2.0F; }
+    auto stride() const -> float { return at.site.encoding.transfer != shading_color_transfer_linear ? 1.0F : 2.0F; }
 
     auto gamut() const -> metal_working_gamut { return rec709_gamut; }
 
@@ -40,9 +40,7 @@ struct Layer_picture {
         return varied(radius, at, [&] { return at.center(); });
     }
 
-    auto tinted(const float4 color, const shader_backdrop_blur record) const -> float4 {
-        return blur_tint(color, record, unpremultiply(display_decoded_premultiplied(float4(at.site.colors[0]), at.site.encoding)));
-    }
+    auto tinted(const float4 color, const shader_backdrop_blur record) const -> float4 { return blur_tint(color, record, unpremultiply(display_decoded(float4(at.site.colors[0]), at.site.encoding))); }
 
     template <typename Color>
     auto resolved(const bool active, const Color color) const -> float4 {
@@ -76,9 +74,9 @@ struct Backdrop_blur {
     template <typename Layer>
     [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const float4 color = blurred(record, Layer_picture{at});
-        const bool sdr = transferred(at.site.encoding) && metal::all(color.rgb >= 0.0F) && metal::all(color.rgb <= color.a);
+        const bool sdr = at.site.encoding.transfer != shading_color_transfer_linear && metal::all(color.rgb >= 0.0F) && metal::all(color.rgb <= color.a);
         const float3 lift = pixel_sequence(at.site.position, at.site.pixel).triple(0U) - 0.5F;
-        return sdr ? quantized_associated(color, float(UCHAR_MAX), lift, [](const float3 code) { return srgb_decoded(code); }) : color;
+        return sdr ? quantized(color, float(UCHAR_MAX), lift, [](const float3 code) { return srgb_decoded(code); }) : color;
     }
 };
 

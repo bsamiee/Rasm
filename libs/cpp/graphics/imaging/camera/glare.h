@@ -3,6 +3,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/sequences.h"
 
 #ifndef __METAL_VERSION__
 #include "graphics/scheduling/plan.h"
@@ -73,8 +74,8 @@ typedef struct imaging_glare {
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its brightness by which a light holds back the picture where no distance is known");
     float occlusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that which shows");
     uint32_t restraint MEANING("Halvings of the picture that hold back single bright texels, which would flicker as they move. Their light is then lost");
-    metal_display_encoding source MEANING("How the picture is stored");
-    metal_display_encoding destination MEANING("How the result is stored");
+    shading_color_encoding source MEANING("How the picture is stored");
+    shading_color_encoding destination MEANING("How the result is stored");
 
 #ifdef __METAL_VERSION__
     auto light(float4 color) const -> float3;
@@ -182,7 +183,7 @@ size_t imaging_glare_plan(const imaging_glare* _Nonnull glare, const scheduling_
 // --- [SELECTION]
 
 inline auto imaging_glare::light(const float4 color) const -> float3 {
-    const float coverage = translucency(color.a);
+    const float coverage = association(color.a);
     return bright_light(color.rgb, threshold * coverage, knee * coverage);
 }
 
@@ -227,8 +228,8 @@ template <typename Tap>
     return fold(causes, float3(0.0F), [&](const uint index, const float3 held) {
         const imaging_glare_cause cause = glare.cause(index);
         const float3 light = fold(places, float3(0.0F), [&](const uint place, const float3 sum) {
-            const float distance = cause.scale * imaging_glare_distance(cause.lobe, (float(place) + 0.5F) / float(places.count));
-            return sum + tap(distance * bearing(turn + math_golden_angle * float(place)));
+            const Sample_point point = fibonacci_point(place, places.count, float2(turn / math_tau, 0.5F));
+            return sum + tap(point.around(cause.scale * imaging_glare_distance(cause.lobe, point.scalar())));
         });
         return held + float3(cause.lobe.share) * light / float(places.count);
     });

@@ -3,6 +3,7 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "lens.h"
 
@@ -182,7 +183,7 @@ template <typename Tap, typename Radius>
 
         const Pupil_light none{float4(0.0F), float4(0.0F)};
         const Sides sides = fold(steps, Sides{none, none}, [&](const uint index, const Sides held) {
-            const float2 offset = widest * metal::sqrt((float(index) + 0.5F) / float(steps.count)) * bearing(math_golden_angle * float(index));
+            const float2 offset = widest * fibonacci_point(index, steps.count).disc();
             const float radius = radius_at(position + offset);
             const float carried = radius < 0.0F ? -radius : own < 0.0F ? -own : metal::min(radius, own);
             const float4 share = carried > 0.0F ? each_read * opening(-offset / pixel, float4(carried / pixel), radius < 0.0F ? -1.0F : 1.0F) : float4(0.0F);

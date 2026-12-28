@@ -45,7 +45,7 @@ template <typename Layer>
             const float2 size = float2(texture_extent(image, uint(metal::ceil(level))));
             const auto read = [&](const float2 texel, const float weight) { return float4(image.sample(trilinear, texel / size, metal::level(level))) * weight; };
             const float4 color = cubic_bspline_taps(read, (position - at.site.bounds.xy) / at.site.extent() * size - 0.5F, bool2(true));
-            return float4(gamut_decoded(color.rgb, at.site.encoding), color.a);
+            return float4(gamut_converted(color.rgb, at.site.encoding, {}), color.a);
         };
         const bool filtered = !metal::is_null_texture(image) && image.get_num_mip_levels() > 1U;
         return radius <= 0.0F ? tap(position) : filtered ? pyramid() : at.soft(position, metal::float2x2(0.5F * radius));

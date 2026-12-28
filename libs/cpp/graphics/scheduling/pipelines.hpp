@@ -4,6 +4,7 @@
 #include <objc/objc.h>
 
 #include <bitset>
+#include <chrono>
 #include <compare>
 #include <concepts>
 #include <cstddef>
@@ -43,9 +44,18 @@ struct Constant {
     auto operator<=>(const Constant&) const = default;
 };
 
+struct Function {
+    std::string name;
+    std::vector<Constant> constants{};
+
+    auto operator<=>(const Function&) const = default;
+
+    auto specialized() const -> std::string;
+};
+
 struct Chain {
     std::string name;
-    std::vector<std::string> steps;
+    std::vector<Function> steps;
     std::string advance{};
     std::uint32_t inputs{2U};
 
@@ -111,9 +121,11 @@ private:
 
 class Pipeline {
 public:
-    explicit Pipeline(id<MTLComputePipelineState> compiled);
+    explicit Pipeline(id<MTLComputePipelineState> compiled, std::optional<std::chrono::duration<double>> built = {});
 
     auto state() const -> id<MTLComputePipelineState> { return state_; }
+
+    auto built() const -> std::optional<std::chrono::duration<double>> { return built_; }
 
     auto timing(std::uint64_t workload = 0U) const -> std::shared_ptr<Timing>;
 
@@ -139,6 +151,7 @@ private:
     };
 
     id<MTLComputePipelineState> state_;
+    std::optional<std::chrono::duration<double>> built_;
     std::bitset<buffer_slots> written_buffers_{};
     std::bitset<texture_slots> written_textures_{};
     std::bitset<buffer_slots> buffers_{};
@@ -161,6 +174,7 @@ public:
     auto library(const std::string& name) const -> id<MTLLibrary> _Nullable;
     auto known(const Kernel& kernel) const -> std::optional<const Pipeline&>;
     auto find(const Kernel& kernel) -> std::expected<std::reference_wrapper<const Pipeline>, Failure>;
+    auto begin(std::span<const Kernel> kernels) -> void;
     auto prepare(std::span<const Kernel> kernels, const std::uint32_t* _Nullable cancelled = nullptr) -> std::expected<void, Failure>;
     auto save() -> void;
 
@@ -174,7 +188,7 @@ private:
 
     Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout);
 
-    auto function(const Kernel& kernel, const std::string& name, std::span<const Constant> constants = {}) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
+    auto function(const Kernel& kernel, const Function& wanted, NSString* _Nullable specialized = nil) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
     auto stitched(const Kernel& kernel, const Chain& chain) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
     auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Failure>;
     auto archived(MTL4ComputePipelineDescriptor* descriptor) -> id<MTLComputePipelineState> _Nullable;

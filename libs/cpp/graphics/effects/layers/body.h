@@ -138,7 +138,7 @@ template <typename Content>
         return dispersed(uint(count), [&](const float length) { return content(point + bent(length), spread, count); });
     };
     const float4 seen = lanes > 1.0F ? split() : content(point + path(index), spread, 1.0F);
-    const float gray = rec709_luma(seen.rgb);
+    const float gray = luminance(seen.rgb);
     return float4(backing.brightness * metal::max(metal::mix(float3(gray), seen.rgb, backing.saturation), 0.0F), seen.a);
 }
 
@@ -290,7 +290,7 @@ template <typename Layer>
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const auto shown = [&] {
             const float4 color = sharp(place);
-            return source == effect_layer_relief_source_alpha ? color.a : rec709_luma(color.rgb);
+            return source == effect_layer_relief_source_alpha ? color.a : luminance(color.rgb);
         };
         return source == effect_layer_relief_source_picture ? float(site.image.sample(linear, place / site.extent()).r) : shown();
     };

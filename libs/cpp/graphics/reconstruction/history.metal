@@ -78,7 +78,7 @@
             const shading::History other = shading::History::from(mean.read(at), state.read(at).xyz);
             const bool lit = other.samples > 0.0F && present(other.mean);
             const float share = 0.25F * float(tent.x * tent.y) * matches(shading::Surface::from(surface.read(at).xy));
-            return lit ? Neighbor{other.mean, rec709_luma(other.mean.rgb), other.samples, share, measured(other.samples) * other.variance / other.samples} : Neighbor{};
+            return lit ? Neighbor{other.mean, luminance(other.mean.rgb), other.samples, share, measured(other.samples) * other.variance / other.samples} : Neighbor{};
         };
         return metal::all(at < extent) ? read() : Neighbor{};
     };
@@ -139,7 +139,7 @@
         const float slice = shading::step_edge(previous_distance / settings.previous_reach, 1.0F / settings.previous_growth);
         const float3 place(window_point, slice - 0.5F / previous_size.z);
         const auto level = [&](const auto... corner) {
-            const auto at = [&](const uint tap) { return rec709_luma(mean.sample(linear, place + float3((float2(tap & 1U, tap >> 1U) - 0.5F) / previous_size.xy, 0.0F)).rgb); };
+            const auto at = [&](const uint tap) { return luminance(mean.sample(linear, place + float3((float2(tap & 1U, tap >> 1U) - 0.5F) / previous_size.xy, 0.0F)).rgb); };
             return (... + at(corner)) * 0.25F;
         };
         return shading::Reprojected_history{shading::History::from(mean.sample(linear, place), state.sample(linear, place).xyz), level(0U, 1U, 2U, 3U)};

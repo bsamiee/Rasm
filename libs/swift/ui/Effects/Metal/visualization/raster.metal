@@ -41,7 +41,7 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
 
 [[kernel]] void image_oklab(
     const metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float, metal::access::read> source [[texture(1)]], const uint2 gid [[thread_position_in_grid]]) {
-    output.write(oklab_premultiplied(source.read(gid), metal_display_encoding_linear_srgb), gid);
+    output.write(oklab_premultiplied(source.read(gid), shading_color_encoding{}), gid);
 }
 
 [[kernel]] void image_compare(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

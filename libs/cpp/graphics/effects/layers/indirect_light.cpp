@@ -69,9 +69,9 @@ auto cascade(const effect_indirect_light& light, const scheduling_request& reque
 }
 
 auto carried(const effect_indirect_light& light) -> std::expected<void, scheduling_refusal> {
-    return within("reach", light.reach, std::numeric_limits<float>::min(), std::numeric_limits<double>::infinity())
-        .and_then([&] { return within("falloff", light.falloff, 0.0, unbounded); })
-        .and_then([&] { return within("interval", light.interval, 0.0, unbounded); })
+    return within("reach", double{light.reach}, 1.0, std::numeric_limits<double>::infinity())
+        .and_then([&] { return within("falloff", double{light.falloff}, 0.0, unbounded); })
+        .and_then([&] { return within("interval", double{light.interval}, 0.0, unbounded); })
         .and_then([&] { return within("levels", light.levels, 0.0, effect_indirect_light_level_limit); });
 }
 
@@ -80,7 +80,7 @@ auto carried(const Cascade& cascade) -> std::expected<void, scheduling_refusal> 
         const auto rays = cascade.rays(level);
         return std::max({held, rays.extent[0], rays.extent[1]});
     });
-    const auto least = std::ceil(static_cast<double>(cascade.spacing) * widest / grid_longest_side);
+    const auto least = std::ceil(static_cast<double>(cascade.spacing) * widest / static_cast<double>(grid_longest_side));
     return widest <= grid_longest_side ? std::expected<void, scheduling_refusal>{} : within("spacing", cascade.spacing, least, 64.0);
 }
 
@@ -133,6 +133,7 @@ auto planned(const effect_indirect_light& light, const scheduling_request& reque
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto effect_indirect_light_plan(const effect_indirect_light* light, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto effect_indirect_light_plan(const effect_indirect_light* light, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::effects::planned(*light, *request); }, storage, size, refusal);
 }

@@ -31,7 +31,7 @@ typedef struct vector_view {
     uint32_t segment_capacity MEANING("Segments the buffer holds, 0 while they are counted");
     float tolerance MEANING("Pixels an arc may leave its curve by, at least one step of the grid of vector_pixel_steps outline ends sit on");
     float dither;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
 } vector_view;
 
 typedef struct vector_storage {

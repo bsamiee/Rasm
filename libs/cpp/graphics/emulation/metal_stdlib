@@ -13,6 +13,8 @@
 #include <type_traits>
 #include <utility>
 
+#include "kernel.hpp"
+
 // --- [LANGUAGE] ------------------------------------------------------------------------
 
 #define constant constant_space
@@ -1150,23 +1152,9 @@ private:
 
 // --- [IMAGES]
 
-enum class Image_scalar : std::uint8_t { float32, float16, uint32, int32, uint16, int16, uint8, int8, unorm16, unorm8 };
-
-struct Image_level {
-    void* first = nullptr;
-    std::size_t row = 0U;
-    std::size_t slice = 0U;
-    uint width = 0U;
-    uint height = 0U;
-    uint depth = 1U;
-};
-
-struct Image {
-    const Image_level* level = nullptr;
-    uint levels = 1U;
-    uint lanes = 4U;
-    Image_scalar scalar = Image_scalar::float32;
-};
+using graphics::emulation::Image;
+using graphics::emulation::Image_level;
+using graphics::emulation::Image_scalar;
 
 template <typename Visit>
 constexpr auto with_image_scalar(const Image_scalar scalar, const Visit visit) {
@@ -1600,6 +1588,6 @@ using simd_float2x2 = metal::float2x2;
 using simd_float3x3 = metal::float3x3;
 using simd_float4x4 = metal::float4x4;
 
-inline bool function_constants_defined = true;
+// --- [KERNELS] -------------------------------------------------------------------------
 
-inline auto is_function_constant_defined(const auto&) -> bool { return function_constants_defined; }
+#include <metal_kernels>

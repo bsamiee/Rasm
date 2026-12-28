@@ -1,5 +1,5 @@
 #include "comparison.h"
-#include "graphics/shading/color/perceptual.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "program.h"

@@ -39,7 +39,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Sort_metric : uint32_t 
 typedef struct Spans_parameters {
     Sort_metric metric;
     Grading_style_parameters style;
-    metal_display_encoding encoding MEANING("Form of the stored picture, whose light the metric measures");
+    shading_color_encoding encoding MEANING("Form of the stored picture, whose light the metric measures");
     packed_float3 luminance;
     float low MEANING("Least value a run holds. Above high, runs pass through the seam of the hue circle");
     float high MEANING("Greatest value a run holds");
@@ -168,9 +168,9 @@ struct Spans {
         case sort_metric_hue:
             return hexcone_hue(light.rgb);
         case sort_metric_saturation:
-            return to_hsy(unpremultiply_translucent(light).rgb, weights, record.style).y;
+            return to_hsy(unpremultiply(light).rgb, weights, record.style).y;
         case sort_metric_luma:
-            return metal::dot(light.rgb, weights) / translucency(light.a);
+            return metal::dot(light.rgb, weights) / association(light.a);
         }
     }
 

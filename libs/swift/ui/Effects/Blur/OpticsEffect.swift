@@ -350,10 +350,11 @@ public enum OpticsEffect: Sendable {
                     let spatial = try session.makeTexture(width: psfSide, height: psfSide, pixelFormat: .rgba32Float, label: "Diffraction.Spatial")
                     let rows = try session.makeTexture(width: tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.SpreadRows", slices: 2)
                     let gamut =
-                        switch space.displayEncoding {
-                        case .linear_srgb, .srgb: rec709_gamut
-                        case .linear_display_p3, .display_p3: display_p3_gamut
-                        case .linear_bt2020: rec2020_gamut
+                        switch space.displayEncoding.primaries {
+                        case .rec709: rec709_gamut
+                        case .display_p3: display_p3_gamut
+                        case .rec2020: rec2020_gamut
+                        case .acescg: acescg_gamut
                         }
                     let star = Diffraction_spread(
                         block: Spread_block(width: Int32(psfSide), height: Int32(psfSide), left: 0, top: 0), iris: aperture.record, radius: Float(core), dispersion: Float(spectralSpread), gamut: gamut

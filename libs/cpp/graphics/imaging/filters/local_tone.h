@@ -194,7 +194,7 @@ static inline auto least_transmission(const float3 rgb, const float3 air) -> flo
 
 static inline auto dehazed(const float4 source, const float transmission, const float3 air, const Haze haze) -> float4 {
     const auto recovered = [&] {
-        const float3 veil = translucency(source.a) * air;
+        const float3 veil = association(source.a) * air;
         const float3 offset = source.rgb - veil;
         const float3 relative = metal::abs(offset) / metal::max(veil, FLT_MIN);
         const float distance = metal::max3(relative.r, relative.g, relative.b);

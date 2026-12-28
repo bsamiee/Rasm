@@ -38,8 +38,6 @@ typedef struct material_abrasive {
     material_lay lay MEANING("Path of the tool over the face");
     uint32_t seed SEED("Draw of the load, the scratches and the torn borders");
 #ifdef __METAL_VERSION__
-    auto grain() const -> float { return grit > 0.0F ? 0.0427F * metal::powr(grit, -1.222F) : 0.0F; }
-
     auto yielded(const Dual<2> matter) const -> Dual<2>;
 
     auto pressed(const Surface_location at) const -> Dual<2>;
@@ -96,7 +94,6 @@ struct Abrasion_contact {
 
 struct Abraded {
     Worked_relief relief MEANING("Face the tools leave, without the scratches that can be told apart"){};
-    Dual<2> lowered MEANING("Meters the plane the tools rest on has come down");
     Dual<2> loss MEANING("Meters taken from this matter");
     float renewed MEANING("Share of the face whose finish is now that of the tools") = 0.0F;
     float scattered MEANING("Share whose highlight broken skin spreads") = 0.0F;
@@ -216,25 +213,14 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
     const Dual<2> sunk = lowered * mix(own / whole, 1.0F, contact.bordered(bridging));
 
     const Worked_relief met = before.relief;
-    const float carried = met.breadth > 0.0F || bridging <= 0.0F ? met.followed(bridging) : 0.0F;
-    const Dual<2> standing = (met.height + before.lowered) * (1.0F - carried);
-    const Dual<2> meeting = (leveling || standing.value < 0.0F ? standing : with<&Dual<2>::value>(standing, 0.0F)) + sunk;
-    const float area = positive_share(meeting).value;
-    const Dual<2> loss = positive_part(meeting);
-    const Dual<2> left = positive_part(-meeting);
-    const Dual<2> height = met.height.without_unresolved_variance() - loss.without_unresolved_variance();
-    const Dual<2> face{
-        height.value,
-        height.slope,
-        height.curvature,
-        carried * carried * met.height.variance + left.variance + area * sunk.variance,
-        met.height.slope_covariance * (carried * carried) + left.slope_covariance + sunk.slope_covariance * area
-    };
-
-    const float depth = safe_div(loss.value, area);
-    const float scratched = grit > 0.0F ? bite * grain() * metal::sqrt(metal::max(bearing_load.value * own.value, lightest)) : dissolved;
+    const Dual<2> proud = leveling ? Dual<2>() : max((met.height - met.crest).without_unresolved_variance(), 0.0F);
+    const Dual<2> resting = met.height - proud;
+    const Planed_relief plane = with<&Worked_relief::height>(met, resting).planed(bridging, sunk);
+    const Dual<2> loss = (resting - plane.height).without_unresolved_variance();
+    const float depth = safe_div(loss.value, plane.reached);
+    const float scratched = grit > 0.0F ? bite * grain_width(grit) * metal::sqrt(metal::max(bearing_load.value * own.value, lightest)) : dissolved;
     const float kept = metal::saturate(1.0F - safe_div(depth, before.scratch, INFINITY));
-    const float made = area * (1.0F - kept * kept) * (1.0F - metal::exp(-safe_div(depth, scratched, INFINITY)));
+    const float made = plane.reached * (1.0F - kept * kept) * (1.0F - metal::exp(-safe_div(depth, scratched, INFINITY)));
     const float spread = phase * finer_relief * metal::sqrt(scratched);
     const float scattering = grit > 0.0F ? 1.0F - metal::exp(-spread * spread) : 1.0F;
     const float scattered = metal::mix(before.scattered, scattering, made);
@@ -244,10 +230,9 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
     const float remaining = metal::max(before.scratch - loss.value, 0.0F);
     const bool deepest = scratched * made >= remaining;
     const float2 torn(metal::max(before.splinter.x - loss.value, 0.0F), before.splinter.y);
-    const float2 splinter(0.5F * grain(), tearing);
+    const float2 splinter(0.5F * grain_width(grit), tearing);
     return {
-        .relief = met.marked(face, lowered.value, 0.0F, dished, dished > 0.0F ? metal::min(contact.breadth, widest) : 0.0F),
-        .lowered = before.lowered + lowered,
+        .relief = met.marked(plane.height + proud, lowered, 0.0F, dished, dished > 0.0F ? metal::min(contact.breadth, widest) : 0.0F),
         .loss = before.loss + loss,
         .renewed = metal::mix(before.renewed, 1.0F, made),
         .scattered = scattered,
@@ -265,7 +250,7 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
     const material_strands grooves{
         .length = stroke,
         .length_spread = 1.0F,
-        .width = 2.0F * metal::sqrt(grain() * depth),
+        .width = 2.0F * metal::sqrt(grain_width(grit) * depth),
         .width_spread = 1.0F,
         .depth = -depth,
         .depth_spread = 1.0F,

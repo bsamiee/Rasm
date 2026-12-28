@@ -3,8 +3,6 @@
 #include "fluorescence.h"
 #include "glazing.h"
 #include "graphics/materials/program.h"
-#include "ice.h"
-#include "impact.h"
 #include "mirror.h"
 #include "photovoltaic.h"
 #include "sheet.h"
@@ -22,6 +20,4 @@ MATERIAL_STAGE(material_glass_enamel);
 MATERIAL_STAGE(material_silvering);
 MATERIAL_STAGE(material_glass);
 MATERIAL_STAGE(material_glazing);
-MATERIAL_STAGE(material_ice);
 MATERIAL_STAGE(material_photovoltaic);
-MATERIAL_STAGE(material_impact);

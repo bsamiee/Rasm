@@ -17,7 +17,7 @@ enum { effect_layer_group_corners = 10 };
 typedef struct effect_layer_canvas {
     packed_float2 size MEANING("Points across and down the target");
     float pixel MEANING("Points across one of its pixels");
-    metal_display_encoding encoding MEANING("Form of its colors");
+    shading_color_encoding encoding MEANING("Form of its colors");
 } effect_layer_canvas;
 
 typedef struct effect_layer_group {

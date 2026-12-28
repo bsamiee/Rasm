@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
@@ -179,7 +178,7 @@ inline auto plate_tone(const device Print_plate& plate, const float solved, cons
         return [=](const uint index) { return tones(index) * (plates[index].neutral > 0.0F ? kept.x : kept.y); };
     };
     const auto unrated = [](const uint, const Layer_rate) {};
-    const float darkest = metal::max(rec709_luma(press.stacked(within([](const uint) { return 1.0F; }), unrated)), 0.0F);
+    const float darkest = metal::max(luminance(press.stacked(within([](const uint) { return 1.0F; }), unrated)), 0.0F);
 
     const float3 coded = float3(uint3(position.x % side, position.x / side, position.y % side)) / float(side - 1U);
     const float3 wanted = coded * coded;
@@ -289,7 +288,7 @@ inline auto plate_tone(const device Print_plate& plate, const float solved, cons
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint3 position = grid_index();
     const float2 uv = shading::sample_position(position.xy) / float2(texture_extent(output));
-    const float4 color = unpremultiply_translucent(picture.sample(smooth, uv));
+    const float4 color = unpremultiply(picture.sample(smooth, uv));
     const float alpha = metal::saturate(color.a);
     const float4 solved = separated(color.rgb, films, separation_table_side, position.z);
     const auto toned = [&](const uint lane) {

@@ -19,9 +19,13 @@ extern "C" {
 
 // --- [SCALING]
 
-typedef enum reconstruction_color_mode : uint32_t { reconstruction_color_mode_perceptual, reconstruction_color_mode_linear, reconstruction_color_mode_hdr } reconstruction_color_mode;
+typedef enum __attribute__((enum_extensibility(closed))) reconstruction_color_mode : uint32_t {
+    reconstruction_color_mode_perceptual,
+    reconstruction_color_mode_linear,
+    reconstruction_color_mode_hdr
+} reconstruction_color_mode;
 
-typedef enum reconstruction_commands : uint32_t { reconstruction_commands_metal3, reconstruction_commands_metal4 } reconstruction_commands;
+typedef enum __attribute__((enum_extensibility(closed))) reconstruction_commands : uint32_t { reconstruction_commands_metal3, reconstruction_commands_metal4 } reconstruction_commands;
 
 typedef struct reconstruction_guides {
     METAL_OBJECT(MTLTexture) diffuse_albedo;
@@ -42,26 +46,29 @@ typedef struct reconstruction_interval {
 } reconstruction_interval;
 
 typedef struct reconstruction_frame {
-    METAL_OBJECT(MTLTexture) color MEANING("Picture to enlarge. For an interval it is the later of the two, at the size of the output");
-    METAL_OBJECT(MTLTexture) output;
+    METAL_OBJECT(MTLTexture)
+    color MEANING("Picture to enlarge. For an interval it is the later of the two, at the size of the output. This and every texture below may have any storage and usage. Those MetalFX cannot use in "
+                  "place are copied, which readable inputs and a private, writable output avoid");
+    METAL_OBJECT(MTLTexture) output MEANING("Written whole. The texture of a layer needs framebufferOnly off");
     METAL_OBJECT(MTLTexture) _Nullable motion MEANING("Each pixel's way to its place in the previous frame, as frame_motion writes it. Without it the picture is enlarged on its own");
     METAL_OBJECT(MTLTexture) _Nullable depth MEANING("Depth as the projection below gives it, required with motion");
     METAL_OBJECT(MTLTexture) _Nullable exposure MEANING("One R16Float texel that color is multiplied by, null to measure the exposure of each frame");
     METAL_OBJECT(MTLTexture) _Nullable reactive MEANING("Share of its history each pixel gives up, 1 where no vector follows what it shows");
     const reconstruction_guides* _Nullable guides MEANING("Removes noise while it enlarges");
-    const reconstruction_interval* _Nullable interval MEANING("Makes the picture between this one and the previous in place of enlarging");
+    const reconstruction_interval* _Nullable interval MEANING(
+        "Makes the picture between this one and the previous in place of enlarging. It is encoded after the picture it leads to, and starts again where a picture passed without one");
     METAL_OBJECT(MTLFence) _Nullable fence MEANING("Waited for before the frame's textures are touched and updated after, for textures Metal does not track");
     metal_packed_float4x4 world_to_view MEANING("Read with guides and with an interval");
     metal_packed_float4x4 view_to_clip MEANING("Read with guides and with an interval, which takes the near and far distances and the field of view from it");
-    packed_float2 jitter MEANING("Color pixels, right and down, each sample was moved from the middle of its pixel, as reconstruction_jitter gives them");
-    packed_float2 motion_scale MEANING("Color pixels, right and down, for a unit of motion");
+    packed_float2 jitter MEANING("Color pixels the whole picture is moved right and down in this frame, as in metal_depth_view");
+    packed_float2 motion_scale MEANING("Color pixels, right and down, for a unit of motion, 0 for 1");
     metal_grid_origin content_origin MEANING("First pixel the renderer filled in color, depth, motion and the reactive share");
     metal_grid_origin content_size MEANING("Pixels it filled, 0 for all. Without noise guides a renderer may change it from frame to frame and keep its history");
-    float pre_exposure MEANING("Factor color was already multiplied by");
+    float pre_exposure MEANING("Factor color was already multiplied by, 0 for none");
     reconstruction_color_mode color_mode MEANING("How a picture without motion is encoded");
     uint32_t depth_reversed MEANING("1 where depth falls with distance");
     uint32_t motion_jittered MEANING("1 where motion also holds the change of jitter");
-    uint32_t reset MEANING("1 for a frame whose history shows something else, as after a cut or a frame that failed");
+    uint32_t reset MEANING("1 for a frame whose history shows something else, as after a cut or a frame that failed. A new size or format starts again by itself");
 } reconstruction_frame;
 
 typedef struct reconstruction_effect_support {
@@ -116,21 +123,30 @@ typedef struct reconstruction_light_filter reconstruction_light_filter;
 
 [[gnu::nothrow]] reconstruction_support reconstruction_support_read(METAL_OBJECT(MTLDevice) device);
 
-[[gnu::nothrow]] packed_float2 reconstruction_jitter(uint32_t frame,
-    metal_grid_origin color MEANING("Pixels the renderer fills"),
-    metal_grid_origin output MEANING("Pixels of the output. The more it enlarges, the longer the sequence runs before it repeats"));
+[[gnu::nothrow]] MEANING("Pixels to render for an output, rounded up so that no side is enlarged past what the device allows for a moving view, with noise guides or without") metal_grid_origin
+    reconstruction_render_size(METAL_OBJECT(MTLDevice) device, metal_grid_origin output, float enlargement MEANING("Side of the output over that of the picture, 3 to render a third"));
+
+[[gnu::nothrow]] MEANING("Shift of the picture for one frame of a sequence, at most half a pixel either way. The more it enlarges, the longer the sequence runs before it repeats") packed_float2
+    reconstruction_jitter(uint32_t frame, metal_grid_origin color MEANING("Pixels the renderer fills"), metal_grid_origin output MEANING("Pixels of the output"));
 
 // --- [SCALER]
 
-[[gnu::nothrow]] scheduling_status reconstruction_scaler_create(METAL_OBJECT(MTLDevice) device, reconstruction_scaler* _Nullable* _Nonnull scaler, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Opens one stream of frames. It keeps the history of enlarging beside that of the pictures in between, and one thread at a time encodes them, in the order their commands are "
+                         "committed to one queue") scheduling_status
+    reconstruction_scaler_create(METAL_OBJECT(MTLDevice) device, reconstruction_scaler* _Nullable* _Nonnull scaler, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] scheduling_status reconstruction_scaler_prepare(
-    reconstruction_scaler* scaler, const reconstruction_frame* frame MEANING("Only sizes, formats and the parts present are read"), reconstruction_commands commands, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING(
+    "Builds what a frame like this needs and waits for its shaders, on any thread and beside the frames being encoded. A frame that finds nothing prepared does not wait, and runs "
+    "slower until MetalFX has compiled them") scheduling_status reconstruction_scaler_prepare(reconstruction_scaler* scaler,
+    const reconstruction_frame* frame MEANING("Only sizes, formats and the parts present are read"),
+    reconstruction_commands commands,
+    void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] scheduling_status reconstruction_scaler_encode(reconstruction_scaler* scaler,
+[[gnu::nothrow]] MEANING("Checks the whole frame before it records any of it. A refusal leaves commands and history as they were, and names the field at fault as the failure reason and under "
+                         "SCHEDULING_ERROR_CONTROL_KEY") scheduling_status reconstruction_scaler_encode(reconstruction_scaler* scaler,
     const reconstruction_frame* frame,
     METAL_OBJECT(NSObject) commands MEANING("MTLCommandBuffer or MTL4CommandBuffer open for encoding. The call neither commits nor waits"),
-    void* _Nullable* _Nullable resources MEANING("Receives a retained object that holds all the frame reads and writes, to keep until its commands complete"),
+    void* _Nullable* _Nullable resources MEANING("Receives one retained object to release once the commands have ended. Null is for a Metal 3 command buffer, which then keeps it itself"),
     void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void reconstruction_scaler_destroy(reconstruction_scaler* _Nullable scaler);
@@ -139,8 +155,11 @@ typedef struct reconstruction_light_filter reconstruction_light_filter;
 
 [[gnu::nothrow]] scheduling_status reconstruction_light_filter_create(METAL_OBJECT(MTLDevice) device, reconstruction_light_filter* _Nullable* _Nonnull filter, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] scheduling_status reconstruction_light_filter_encode(
-    reconstruction_light_filter* filter, const reconstruction_light* light, METAL_OBJECT(MTLCommandBuffer) commands, void* _Nullable* _Nullable resources, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] scheduling_status reconstruction_light_filter_encode(reconstruction_light_filter* filter,
+    const reconstruction_light* light,
+    METAL_OBJECT(MTLCommandBuffer) commands,
+    void* _Nullable* _Nullable resources MEANING("Receives one retained object to release once the commands have ended, null to let the command buffer keep it"),
+    void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void reconstruction_light_filter_destroy(reconstruction_light_filter* _Nullable filter);
 

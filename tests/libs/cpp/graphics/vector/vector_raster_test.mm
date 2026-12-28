@@ -130,7 +130,7 @@ struct Drawing {
             .segment_capacity = 0,
             .tolerance = 0x1p-9F,
             .dither = 0,
-            .encoding = metal_display_encoding_linear_srgb
+            .encoding = {}
         };
     }
 };

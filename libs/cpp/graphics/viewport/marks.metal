@@ -20,7 +20,7 @@
     const viewport::Surfaces surfaces{positions, normals, identities, depths, marks.camera.depth};
     const viewport::Surface surface = surfaces.at(pixel, view);
     const auto darkness = [&] {
-        const float held = metal::dot(unpremultiply_translucent(clamped(tone, int2(pixel))).rgb, float3(marks.weights));
+        const float held = luminance(clamped(tone, int2(pixel)), float3(marks.weights));
         const float share = metal::saturate(safe_div(held - marks.tone[0], marks.tone[1] - marks.tone[0], float(held >= marks.tone[1])));
         return present(marks.gamma == 1.0F ? share : 1.0F - metal::powr(1.0F - share, 1.0F / marks.gamma), present(held));
     };

@@ -212,6 +212,8 @@ auto carried(const imaging_mosaic_work& work, const scheduling_request& request,
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     constexpr double longest = 4096.0;
     constexpr double rounds = 32.0;
+    constexpr double window = imaging_mosaic_window;
+    constexpr double settling = 4.0;
     const bool brought = plan.holds(imaging_mosaic_role_pieces);
     const bool pointed = !brought && work.arrangement == imaging_mosaic_arrangement_points;
     const bool drawn = !brought && work.arrangement == imaging_mosaic_arrangement_drawing;
@@ -229,7 +231,7 @@ auto carried(const imaging_mosaic_work& work, const scheduling_request& request,
         .and_then([&] { return within("points", std::min(work.points[0], work.points[1]), pointed ? 1.0 : 0.0, widest); })
         .and_then([&] { return within("piece.x", measured ? double{work.piece.x} : 1.0, 1.0, longest); })
         .and_then([&] { return within("piece.y", measured ? double{work.piece.y} : 1.0, 1.0, longest); })
-        .and_then([&] { return within("rows.reach", searched(), 0.0, imaging_mosaic_window - 4.0); })
+        .and_then([&] { return within("rows.reach", searched(), 0.0, window - settling); })
         .and_then([&] { return within("rounds", work.rounds, 0.0, rounds); });
 }
 
@@ -257,6 +259,6 @@ auto planned(const imaging_mosaic_work& work, const scheduling_request& request)
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_mosaic_plan(const imaging_mosaic_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto imaging_mosaic_plan(const imaging_mosaic_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::planned(*work, *request); }, storage, size, refusal);
 }

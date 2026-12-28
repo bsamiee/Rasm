@@ -486,8 +486,8 @@ inline auto material_coating::applied(const Surface_state bare, const Dual<2> le
         const Dual<2> filling = seam.rise * present;
         const float4 tint(metal::mix(float3(1.0F), seam.kept, present.value), 1.0F);
         const auto toned = with<&metal_surface_properties::base, &metal_surface_properties::coat>(face, face.base * tint, face.coat * tint);
-        const auto inlaid = phase_mixed(toned, surfaced(seam.body), seam.opacity * seam.share.value * present.value);
-        const auto sealed_face = seam.margin.value > 0.0F ? phase_mixed(inlaid, surfaced(seam.residue), seam.margin.value * present.value) : inlaid;
+        const auto inlaid = phase_mixed(toned, seam.body.surface(), seam.opacity * seam.share.value * present.value);
+        const auto sealed_face = seam.margin.value > 0.0F ? phase_mixed(inlaid, seam.residue.surface(), seam.margin.value * present.value) : inlaid;
         return painted.with<&Surface_state::surface>(sealed_face).raised(filling);
     };
     const bool seamed = attached.value > 0.0F && (metal::isfinite(crack.edge.value) || crack.unseen.value > 0.0F);

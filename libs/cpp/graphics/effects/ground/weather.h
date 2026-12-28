@@ -101,7 +101,7 @@ typedef struct effect_ground_weather_frame {
     float level;
     float moment MEANING("Seconds, for the rings of rain");
     uint32_t steps;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
 } effect_ground_weather_frame;
 
 static_assert(sizeof(effect_ground_soil) == 32U && alignof(effect_ground_soil) == 4U);
@@ -150,7 +150,7 @@ typedef struct effect_ground_weather_scene {
     effect_ground_light light MEANING("Light the scene stands in, by which its colors are told from its shade and snow is lit");
     float level PARAMETER(parameter_unit_meter, -100000.0F, 100000.0F, "Height of the ground where no depth is given") USUAL(-10.0F, 10.0F);
     uint32_t steps PARAMETER(parameter_unit_one, 1, 128, "Steps a reflection takes through the scene") USUAL(16, 48);
-    metal_display_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
+    shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_ground_weather_scene;
 
 MEANING("Passes that wet, flood, dry or snow under a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw")

@@ -57,8 +57,8 @@ static inline auto image_particle_uv(const uint slot, const uint2 lattice) -> fl
 static inline auto image_position_key(const float2 position) -> uint { return 1U + morton_code(uint2(metal::saturate(position) * float(metal::numeric_limits<ushort>::max() >> 1U))); }
 
 static inline auto image_luminance_key(const float4 color) -> uint {
-    const float luminance = straight_luma(color);
-    const uint word = as_type<uint>(metal::isfinite(luminance) ? luminance : 0.0F);
+    const float light = luminance(color);
+    const uint word = as_type<uint>(metal::isfinite(light) ? light : 0.0F);
     const uint ordered = word ^ ((word & 0x80000000U) == 0U ? 0x80000000U : ~0U);
     return metal::max(1U, ordered >> 1U);
 }

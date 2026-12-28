@@ -2,7 +2,6 @@
 
 #include "graphics/effects/background.h"
 #include "graphics/imaging/procedural/patterns.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
@@ -113,7 +112,7 @@ struct Studio {
         const float pool = metal::fast::exp(-metal::dot(plane, plane) / (record.radius * record.radius));
         const float2 contact = float2(plane.x, record.flattening * plane.y);
         const float shadow = record.contact * metal::fast::exp(-metal::dot(contact, contact) / (record.radius * record.radius * record.spread));
-        const float4 fill = perceptual_mix(at.ink(0U), at.ink(1U), metal::mix(sweep, pool, record.blend));
+        const float4 fill = oklch_mix(at.ink(0U), at.ink(1U), metal::mix(sweep, pool, record.blend));
         const float3 shaded = fill.rgb * (1.0F - shadow);
         const auto dithered = [&] { return srgb_decoded(metal::max(srgb_encoded(shaded) + record.grain * grain_of(at, 0U), 0.0F)); };
         return float4(record.grain > 0.0F ? dithered() : shaded, fill.a);
@@ -134,7 +133,7 @@ struct Aurora {
             const float edgewise = metal::length(float2(1.0F, record.noise * record.folds * sheet.slope.x));
             const float shade = 1.0F - record.ray_depth * (0.5F + 0.5F * gradient_noise(float3(uv.x * record.folds * record.rays, loop), branch(field, 1U)));
             const float light = edgewise * shade * metal::smoothstep(record.hem.x, record.hem.y, height) * metal::exp(-metal::max(height, 0.0F) / record.height) / (1.0F + record.attenuation * index);
-            return height > record.hem.x ? premultiply(perceptual_mix(at.ink(1U), at.ink(2U), metal::saturate(height / record.height)), light) : float4(0.0F);
+            return height > record.hem.x ? premultiply(oklch_mix(at.ink(1U), at.ink(2U), metal::saturate(height / record.height)), light) : float4(0.0F);
         };
         return crest > record.hem.x - record.noise ? hung() : float4(0.0F);
     }
@@ -165,7 +164,7 @@ struct Silk {
         const float2 gradient = (derivative * (record.folds * metal::cos(turn))) * frame;
         const float2 fiber = float2(1.0F, 0.0F) * frame;
         const float3 normal = safe_normalize(float3(-gradient, 1.0F));
-        const float4 shade = perceptual_mix(at.ink(0U), at.ink(1U), 0.5F + 0.5F * record.contrast * height);
+        const float4 shade = oklch_mix(at.ink(0U), at.ink(1U), 0.5F + 0.5F * record.contrast * height);
         const float3 tangent = safe_normalize(float3(fiber, metal::dot(gradient, fiber)));
         const auto woven = [&] {
             auto surface = dielectric_surface(shade.rgb, record.roughness);
@@ -300,7 +299,7 @@ struct Ridges {
                     const float crest = record.crest_gain / rate * metal::exp(-below / metal::max(record.crest_width / rate, 2.0F * band));
                     const float haze = -expm1(-depth * record.haze);
                     const float4 lit_rock = ground * float4(float3(1.0F - record.shade * shadow), 1.0F) + float4(sky.rgb * crest, 0.0F);
-                    return perceptual_mix(lit_rock, sky, haze);
+                    return oklch_mix(lit_rock, sky, haze);
                 };
                 const float4 ridge_color = coverage > 0.0F ? rock() : float4(0.0F);
                 return source_over(premultiply(ridge_color, coverage), gathered);

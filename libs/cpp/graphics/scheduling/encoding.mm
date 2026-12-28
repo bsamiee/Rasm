@@ -311,7 +311,7 @@ struct Need {
 auto need_of(Pipelines& pipelines, const Pass& pass) -> std::expected<Need, Failure> {
     const auto& pipeline = *pipelines.known(pass.kernel);
     return threadgroup_size(pass, pipeline).transform([&](simd_ulong3 group) {
-        const auto cost = pass.timing_for(pipeline)->read();
+        const auto cost = pipeline.timing(pass.workload)->read();
         const auto extent = extent_of(pass);
         const auto least = divisible_axes(pass, pipeline) == 0U ? extent : simd_min(extent, group);
         const auto estimate = [&](simd_ulong3 part) { return cost.known() ? cost.estimate(dispatch_work(pipeline.state(), group, part, pass.weight)) : 0.0; };
@@ -377,7 +377,7 @@ auto priced(const Cost& cost, double work) -> double { return cost.known() ? cos
 auto expected_seconds(const Pipelines& pipelines, const std::shared_ptr<Timing>&, const Pass& pass) -> double {
     const auto dispatched = [&](const Pipeline& pipeline) {
         const auto work = threadgroup_size(pass, pipeline).transform([&](simd_ulong3 group) { return dispatch_work(pipeline.state(), group, extent_of(pass), pass.weight); });
-        return priced(pass.timing_for(pipeline)->read(), work.value_or(0.0));
+        return priced(pipeline.timing(pass.workload)->read(), work.value_or(0.0));
     };
     return nonempty(pass) ? pipelines.known(pass.kernel).transform(dispatched).value_or(0.0) : 0.0;
 }
@@ -463,7 +463,7 @@ auto record(Pipelines& pipelines, std::span<const std::reference_wrapper<const P
         std::ranges::for_each(pass.written, [&](id<MTLAllocation> allocation) { use(allocation, MTLResourceUsageRead | MTLResourceUsageWrite); });
         const auto launch = [&] {
             const auto size = metal_size(group);
-            workloads.add(pass.timing_for(pipeline), dispatch_work(state, group, extent_of(pass), pass.weight));
+            workloads.add(pipeline.timing(pass.workload), dispatch_work(state, group, extent_of(pass), pass.weight));
             std::ranges::for_each(group_memory(pass), [&](const Group_memory& memory) { [encoder setThreadgroupMemoryLength:memory.bytes atIndex:memory.slot]; });
             pass.counted ? [encoder dispatchThreadgroupsWithIndirectBuffer:pass.counted->arguments.buffer indirectBufferOffset:pass.counted->arguments.offset threadsPerThreadgroup:size]
                          : [encoder dispatchThreads:metal_size(dispatch_threads(state, group, extent_of(pass))) threadsPerThreadgroup:size];

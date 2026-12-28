@@ -22,7 +22,7 @@ function(target_metal_sources target)
             COMMAND
                 "${CMAKE_COMMAND}" -E env "CXX=${CMAKE_CXX_COMPILER}" "${emulation}/lower.sh" "${lowered}" "${source}" ${shader_INCLUDES} ${shader_DEFINITIONS} ${shader_OPTIONS} -MD -MF "${lowered}.d"
                 -MQ "${lowered}"
-            DEPENDS "${source}" "${emulation}/language.rsp" "${emulation}/lower.sed" "${emulation}/lower.sh" ${shader_DEPENDS}
+            DEPENDS "${source}" "${emulation}/kernels.awk" "${emulation}/language.rsp" "${emulation}/lower.sed" "${emulation}/lower.sh" ${shader_DEPENDS}
             DEPFILE "${lowered}.d"
             VERBATIM
         )
@@ -34,7 +34,7 @@ function(target_metal_sources target)
                 SKIP_PRECOMPILE_HEADERS ON
                 OBJECT_DEPENDS "${emulation}/language.rsp"
                 COMPILE_OPTIONS
-                    "-xc++-cpp-output;@${emulation}/language.rsp;${architecture};$<$<CONFIG:Debug>:-O2>;-fno-sanitize=integer,implicit-conversion,float-divide-by-zero,float-cast-overflow,vptr;$<$<BOOL:${TOOLCHAIN_SANITIZERS}>:-fsanitize=integer-divide-by-zero>"
+                    "-xc++-cpp-output;@${emulation}/language.rsp;${architecture};$<$<CONFIG:Debug>:-O2>;-fno-sanitize=integer,implicit-conversion,float-divide-by-zero,float-cast-overflow,null,vptr;$<$<BOOL:${TOOLCHAIN_SANITIZERS}>:-fsanitize=integer-divide-by-zero>"
         )
         target_sources(${target} PRIVATE "${lowered}")
     endforeach()

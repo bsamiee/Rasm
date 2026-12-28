@@ -115,7 +115,7 @@ template <typename Records>
         const float3 heading = level(float3(lamp.held.center) - float(!lamp.distant()) * point);
         const bool directed = metal::any(downhill != 0.0F) && metal::any(heading != 0.0F);
         const float weight = directed ? metal::mix(aspect, 1.0F, metal::abs(metal::dot(downhill, heading))) : 1.0F;
-        return held + weight * rec709_luma(lamp.irradiance(point, normal));
+        return held + weight * luminance(lamp.irradiance(point, normal));
     });
 }
 

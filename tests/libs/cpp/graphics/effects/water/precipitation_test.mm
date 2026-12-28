@@ -62,7 +62,7 @@ auto rain_seen(float turn, float rise) -> effect_precipitation_scene {
         .surroundings = {},
         .lamps = nullptr,
         .lamp_count = 0,
-        .encoding = metal_display_encoding_linear_srgb
+        .encoding = {}
     };
 }
 

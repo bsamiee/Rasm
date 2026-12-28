@@ -133,7 +133,7 @@ template <typename Read>
     const float excess = parameters.extended != 0U ? metal::max(metal::max3(ratio.r, ratio.g, ratio.b), 1.0F) : 1.0F;
     const float3 looked = excess * lattice_sampled(excess > 1.0F ? color / excess : color, parameters, read);
     const auto parted = [&] {
-        const float2 light(metal::dot(color, rec709_luma_weights), metal::dot(looked, rec709_luma_weights));
+        const float2 light(metal::dot(color, rec709_luminance), metal::dot(looked, rec709_luminance));
         const float level = metal::mix(light.y, light.x, parameters.kept_tone);
         const float3 tint = metal::mix(looked * safe_div(1.0F, light.y), color * safe_div(1.0F, light.x), parameters.kept_color);
         return light.x > 0.0F && light.y > 0.0F ? level * tint : metal::mix(looked, color, metal::max(parameters.kept_tone, parameters.kept_color));

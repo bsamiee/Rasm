@@ -1045,9 +1045,10 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     const auto kept = [&](const float4 color) { return float4(color.rgb * vein.kept, color.a); };
     const auto walls = with<&metal_surface_properties::base, &metal_surface_properties::subsurface>(host.surface, kept(host.surface.base), kept(host.surface.subsurface));
     const auto altered = host.with<&Surface_state::surface>(walls);
+    const auto grown = [&](const material_constituent mineral) { return mineral.filling(dielectric_surface(float3(1.0F), mineral.roughness), host.surface.thickness); };
     const auto laid = [&] {
-        const auto body = with<&metal_surface_properties::roughness>(phase_mixed(walls, vein.body.surface(), vein.opacity), vein.body.roughness);
-        return altered.replaced(body, vein.share, kinds.x).replaced(vein.residue.surface(), vein.margin, kinds.y);
+        const auto body = with<&metal_surface_properties::roughness>(phase_mixed(walls, grown(vein.body), vein.opacity), vein.body.roughness);
+        return altered.replaced(body, vein.share, kinds.x).replaced(grown(vein.residue), vein.margin, kinds.y);
     };
     return (vein.body.stated() ? laid() : altered).with<&Surface_state::local_visibility, &Surface_state::wear>(host.local_visibility * vein.light, metal::max(host.wear, vein.worn)).raised(vein.rise);
 }

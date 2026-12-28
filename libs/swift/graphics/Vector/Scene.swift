@@ -191,7 +191,7 @@ public final class VectorScene: Sendable {
 
     public init(
         paths: [VectorPath], width: UInt32, height: UInt32, background: SIMD4<Float> = .zero, tolerance: Float = 0x1p-9, configuration: Configuration = .standard,
-        transform: simd_float3x3 = matrix_identity_float3x3, encoding: metal_display_encoding = .linear_srgb, dither: Float = 0
+        transform: simd_float3x3 = matrix_identity_float3x3, encoding: shading_color_encoding = .init(), dither: Float = 0
     ) {
         let viewport = SIMD2(max(width, 1), max(height, 1))
         let prepared = PreparedPath.prepared(paths, configuration: configuration)

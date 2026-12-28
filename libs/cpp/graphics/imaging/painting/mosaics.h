@@ -171,7 +171,7 @@ static inline auto tiled_color(const float4 source, const float4 mean, const Gro
         const float4 pigment = grout();
         return metal::mix(tile, pigment.rgb, mortar * pigment.a);
     };
-    return premultiply_translucent(float4(mortar > 0.0F ? joint() : tile, source.a));
+    return associated(float4(mortar > 0.0F ? joint() : tile, source.a));
 }
 
 // --- [PIECES]

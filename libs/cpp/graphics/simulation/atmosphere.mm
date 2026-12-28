@@ -83,7 +83,7 @@ auto solar_disc(const atmosphere_scene& scene) -> shader_clear_sky {
         .solar_radiance = area > 0.0F ? air.irradiance / area : simd_float3{},
         .camera = scene.view.camera,
         .exposure = 1.0F,
-        .encoding = metal_display_encoding_linear_srgb,
+        .encoding = {},
         .solar_radius = air.solar_radius,
         .limb_darkening = scene.solar_limb,
         .observer_radius = air.medium.planet_radius + air.altitude,

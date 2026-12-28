@@ -119,9 +119,9 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     const float4 source = input.read(position);
     const float4 under = colors.read(uint2(1U, 0U));
     const float4 over = colors.read(uint2(0U));
-    const float3 background = metal::mix(unpremultiply_translucent(source).rgb, under.rgb, under.a);
+    const float3 background = metal::mix(unpremultiply(source).rgb, under.rgb, under.a);
     const float3 printed = metal::mix(background, text(), glyph_coverage * over.a);
-    output.write(source.a == 0.0F ? source : premultiply_translucent(float4(printed, source.a)), position);
+    output.write(source.a == 0.0F ? source : associated(float4(printed, source.a)), position);
 }
 
 // --- [CHARACTERS]
@@ -295,8 +295,8 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
         };
         const float4 ink = inks.read(cell);
         const float4 paper = page.paper;
-        const float3 beneath = metal::mix(unpremultiply_translucent(source).rgb, paper.rgb, paper.a);
-        return premultiply_translucent(float4(metal::mix(beneath, ink.rgb, ink.a * (stretch > 1.0F ? filtered() : cover(local))), source.a));
+        const float3 beneath = metal::mix(unpremultiply(source).rgb, paper.rgb, paper.a);
+        return associated(float4(metal::mix(beneath, ink.rgb, ink.a * (stretch > 1.0F ? filtered() : cover(local))), source.a));
     };
     output.write(source.a > 0.0F ? printed() : source, position);
 }

@@ -93,7 +93,7 @@ struct Swept_line {
     const uint2 position = grid_position();
     const float2 texel = 1.0F / float2(texture_extent(foreground));
     const float2 uv = shading::sample_position(position) * texel;
-    const float3 color = unpremultiply_translucent(source.sample(smooth, uv)).rgb;
+    const float3 color = unpremultiply(source.sample(smooth, uv)).rgb;
     const float alpha = metal::saturate(matte.sample(smooth, uv).r);
     const auto solved = [&] {
         const auto beside = [&](const float2 step) {

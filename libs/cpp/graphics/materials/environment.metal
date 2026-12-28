@@ -34,7 +34,7 @@ auto integrate_environment_texel(const uint2 texel, const float2 size, const Rad
         const float2 offset = map_reach * ((float2(tap % (2U * map_taps), tap / (2U * map_taps)) + 0.5F) / float(map_taps) - 1.0F);
         const float2 beside = 1.0F - metal::abs(offset) / map_reach;
         const float3 light = metal::max(radiance(octahedral_direction(octahedral_wrapped((sample_position(texel) + offset) / size))), 0.0F);
-        return sum + float4(float(metal::all(metal::abs(offset) < 0.5F)) * light, beside.x * beside.y * rec709_luma(light) / (map_reach * map_reach));
+        return sum + float4(float(metal::all(metal::abs(offset) < 0.5F)) * light, beside.x * beside.y * luminance(light) / (map_reach * map_reach));
     }) / center_weight;
 }
 

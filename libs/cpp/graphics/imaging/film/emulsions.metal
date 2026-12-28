@@ -5,6 +5,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "stocks.h"
 
@@ -457,7 +458,7 @@ template <uint Count, typename Value, typename Make>
     };
     const auto colored = [&] {
         const float4 color = picture.read(at);
-        return exposure.light == film_light_code_layers ? color : film.exposed(unpremultiply_translucent(color).rgb);
+        return exposure.light == film_light_code_layers ? color : film.exposed(unpremultiply(color).rgb);
     };
     output.write(film.recorded(spectral ? integrated() : colored(), exposure.flicker, read_or(held, at, float4(0.0F))), at);
 }
@@ -497,9 +498,10 @@ template <uint Count, typename Value, typename Make>
     const float2 support = Film_table{table}.support(frame.stage);
     threadgroup packed_float3 paths[rays];
     fill_threadgroup_table(paths, {lane, lanes.x * lanes.y}, [&](const uint ray) {
-        const float squared = (float(ray) + 0.5F) / float(rays);
+        const Sample_point point = fibonacci_point(ray, rays);
+        const float squared = point.scalar();
         const float radius = 2.0F * support.x * metal::sqrt(squared / (1.0F - squared)) / frame.pixel;
-        return packed_float3(float3(radius * bearing(math_golden_angle * float(ray)), dielectric_fresnel(metal::sqrt(1.0F - squared), 1.0F, support.y)));
+        return packed_float3(float3(point.around(radius), dielectric_fresnel(metal::sqrt(1.0F - squared), 1.0F, support.y)));
     });
     const float2 place = shading::sample_position(at);
     const metal::float2x4 sum = fold(Steps<rays>(), metal::float2x4(0.0F), [&](const uint ray, const metal::float2x4 held) {
@@ -606,7 +608,7 @@ template <uint Count, typename Value, typename Make>
     const float3 shown = focused.read(at).rgb;
     const float4 given = read_or(source, at, float4(0.0F, 0.0F, 0.0F, 1.0F));
     const auto textured = [&] {
-        const float3 own = metal::max(unpremultiply_translucent(given).rgb, 0.0F);
+        const float3 own = metal::max(unpremultiply(given).rgb, 0.0F);
         return shown * metal::powr((own + darkest) / (metal::max(Film_table{table}(own), 0.0F) + darkest), 1.0F - settings.color);
     };
     output.write(premultiply(float4(settings.color < 1.0F ? textured() : shown, given.a)), at);

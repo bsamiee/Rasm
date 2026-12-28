@@ -71,7 +71,7 @@ struct Layer_plane {
         case effect_plane_source_image:
             return float4(site.image.read(texel));
         case effect_plane_source_light:
-            return raised(straight_luma(site.linear(at->clamped(site.position))));
+            return raised(luminance(site.linear(at->clamped(site.position))));
         case effect_plane_source_coverage:
             return raised(load_record<shader_coverage>(
                 rows, int(sizeof(shader_coverage)), [] { return 0.0F; }, [&](const shader_coverage field) { return covered(field, site, [&] { return at->clamped(site.position); }); }));
@@ -179,7 +179,7 @@ template <typename Layer>
         const float2 shift = record.radius * float2(record.facing);
         const float4 high = light(site.position + shift);
         const float4 low = light(site.position - shift);
-        return record.strength * (straight_luma(high) - straight_luma(low)) * metal::min(high.a, low.a);
+        return record.strength * (luminance(high) - luminance(low)) * metal::min(high.a, low.a);
     };
     const float shade = record.radius > 0.0F && record.strength != 0.0F ? relief() : 0.0F;
     const float4 source = at.center();

@@ -48,7 +48,7 @@ typedef struct material_fronts {
     material_preference preference MEANING("Where growth starts first and runs fastest");
     nucleation_sites sites MEANING("Where it starts and how it spreads from there");
     simd_float2 drift PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Distance gravity or wind carries a front in one unit of dose. Beyond the speed, fronts trail as wedges");
-    float grain PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Longest wavelength of the outline, 0 for the spacing");
+    float grain PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Longest wavelength of the outline, 0 for the spacing. A front from a line alone needs it, as it has no spacing");
     float wander PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance the ground bends paths and borders aside over one grain") USUAL(0.0F, 0.02F);
     uint32_t seed MEANING("Draw of the sites");
     float scoring PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Longest starting cut over the site spacing along the drift, 0 for point sources");
@@ -108,6 +108,7 @@ struct Front_ground {
     Surface_location at;
     float2 waves;
     float2 period;
+    float span;
 
     auto started() const -> float { return starts.stated() ? metal::saturate(starts(at).value) : 1.0F; }
 
@@ -120,7 +121,12 @@ struct Front_ground {
     auto strayed(const int size) const -> Dual<2> {
         const float scale = metal::ldexp(1.0F, -size);
         const auto noise = [&] { return Ground_noise::over(at, waves * scale, growth_hurst, branch(field.seed, 2U), period)[2 + size]; };
-        return field.sites.raggedness > 0.0F ? noise() * (field.sites.raggedness * field.sites.spacing * scale) : Dual<2>();
+        return field.sites.raggedness > 0.0F ? noise() * (field.sites.raggedness * span * scale) : Dual<2>();
+    }
+
+    auto traveled(const Dual<2> path) const -> Dual<2> {
+        const auto bent = [&] { return Front_outline(max(path * (1.0F / span), FLT_EPSILON), strayed(0)).distance(max(path, FLT_EPSILON * span)); };
+        return field.sites.raggedness * span > 0.0F ? bent() : path;
     }
 };
 
@@ -182,7 +188,7 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
     const bool traced = distance.stated();
     const Dual<2> path = traced ? max(distance(held.site).without_unresolved_variance(), 0.0F) : Dual<2>();
     const Dual<2> opened = arrival.stated() ? max(arrival(held.site).without_unresolved_variance(), 0.0F) * rate : Dual<2>();
-    return {path * safe_div(1.0F, speed) + opened, traced ? path : opened * speed, opened.value, held.element, traced ? speed > 0.0F : arrival.stated()};
+    return {path * safe_div(1.0F, speed) + opened, path, opened.value, held.element, traced ? speed > 0.0F : arrival.stated()};
 }
 
 [[gnu::always_inline]] inline auto material_fronts::drawn(const Surface_state held) const -> Front_ground {
@@ -191,7 +197,8 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
     const float stretch = metal::sqrt(1.0F + field.carry);
     const float2 axis = field.axis;
     const float2 side(-axis.y, axis.x);
-    const float2 waves = (grain > 0.0F ? grain : sites.spacing) * metal::sqrt(axis * axis * (stretch * stretch) + side * side / (stretch * stretch));
+    const float longest = grain > 0.0F ? grain : sites.spacing;
+    const float2 waves = longest * metal::sqrt(axis * axis * (stretch * stretch) + side * side / (stretch * stretch));
     const auto bent = [&](const int lane) { return wander > 0.0F ? Ground_noise::over(held.site, waves, growth_hurst, branch(seed, 2U), period)[lane] * wander : Dual<2>(); };
     return {
         with<&Nucleation::along, &Nucleation::across>(field, plane_axis(held.site, axis) + bent(0), plane_axis(held.site, side) + bent(1)),
@@ -199,7 +206,8 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
         starts,
         held.site,
         waves,
-        period
+        period,
+        sites.spacing > 0.0F ? sites.spacing : longest
     };
 }
 
@@ -208,8 +216,18 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
         const Front_ground ground = drawn(held);
         const Front_entry drawn_line = line.stated() ? line.entry(held, ground.rate, sites.speed) : Front_entry{};
         const bool sooner = drawn_line.open && (!entry.open || drawn_line.arrival.value < entry.arrival.value);
+        const Front_entry first = sooner ? drawn_line : entry;
+        const auto strayed = [&] {
+            const Dual<2> way = ground.traveled(first.path);
+            return with<&Front_entry::arrival, &Front_entry::path>(first, first.arrival + (way - first.path) * (1.0F / sites.speed), way);
+        };
         return ground.field.front(
-            dose, ground.rate, [&](const int3 site) { return ground.colony(site); }, [&](const int size) { return ground.strayed(size); }, ground.started(), sooner ? drawn_line : entry);
+            dose,
+            ground.rate,
+            [&](const int3 site) { return ground.colony(site); },
+            [&](const int size) { return ground.strayed(size); },
+            ground.started(),
+            first.open && metal::min(first.path.value, sites.speed) > 0.0F ? strayed() : first);
     };
     return entry.open || active() ? spread() : Front{};
 }

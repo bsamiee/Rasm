@@ -143,7 +143,7 @@ private let terrestrialRadius: Float = 6_360_000
         let limit = output.pixelFormat == .rgba16Float ? Float(Float16.greatestFiniteMagnitude) : Float.greatestFiniteMagnitude
         let record = shader_clear_sky(
             sun: normalizedSun, solar_radiance: energy, camera: camera.parameters(width: output.width, height: output.height), exposure: max(exposure, 0),
-            encoding: colorSpace?.displayEncoding ?? .linear_srgb, solar_radius: showSolarDisc ? radius : 0, limb_darkening: limb, observer_radius: table.air.medium.planet_radius + table.air.altitude,
+            encoding: colorSpace?.displayEncoding ?? .init(), solar_radius: showSolarDisc ? radius : 0, limb_darkening: limb, observer_radius: table.air.medium.planet_radius + table.air.altitude,
             output_limit: limit)
         let pass = EffectLibrary.pass("clear_sky", textures: [output] + textures, buffers: [.value(record), .value(table.air.medium)])
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.ClearSky")

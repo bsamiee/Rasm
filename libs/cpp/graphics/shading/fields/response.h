@@ -5,8 +5,8 @@
 #include "rows.h"
 #ifdef __METAL_VERSION__
 #include "filtered.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #endif

@@ -32,7 +32,7 @@ constexpr constant uint ghost_limit = 64U;
     const uint2 position = grid_position();
     const Glare_source record = parameters;
     const float share = metal::is_null_texture(coverage) ? 1.0F : coverage.read(position).r;
-    const float3 light = share > 0.0F ? share * record.bright(display_decoded_premultiplied(picture.read(position), record.encoding)) : float3(0.0F);
+    const float3 light = share > 0.0F ? share * record.bright(display_decoded(picture.read(position), record.encoding)) : float3(0.0F);
     output.write(float4(light, record.opacity * metal::saturate(metal::max3(light.r, light.g, light.b))), position);
 }
 
@@ -49,7 +49,7 @@ constexpr constant uint ghost_limit = 64U;
     const float4 light = spread.read(position);
     const float4 layered(light.r, metal::is_null_texture(green) ? light.g : green.read(position).g, metal::is_null_texture(blue) ? light.b : blue.read(position).b, light.a);
     const float3 emitted = record.core > 0.0F ? source.read(position).rgb : float3(0.0F);
-    output.write(display_encoded_premultiplied(record(display_decoded_premultiplied(picture.read(position), record.source), layered, emitted, tint), record.destination), position);
+    output.write(display_encoded(record(display_decoded(picture.read(position), record.source), layered, emitted, tint), record.destination), position);
 }
 
 // --- [PYRAMID]

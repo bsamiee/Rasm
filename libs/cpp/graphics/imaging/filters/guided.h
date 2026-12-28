@@ -26,7 +26,7 @@ typedef struct Guide_measure {
 
 #ifdef __METAL_VERSION__
     auto operator()(const float4 stored) const -> float3 {
-        const float3 rgb = unpremultiply_translucent(stored).rgb;
+        const float3 rgb = unpremultiply(stored).rgb;
         const float level = light(rgb);
         const float lifted = metal::max(level, 0.0F) + black;
         const float scale = black > 0.0F ? M_LOG2E_F / lifted : 1.0F;

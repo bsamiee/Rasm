@@ -70,7 +70,5 @@ inline auto matted(const Threshold_matte matte, const float level, const float a
     return metal::mix(float4(matte.background) * alpha, float4(matte.foreground), share);
 }
 
-inline auto threshold_matte_applied(const float4 color, const float2, const Threshold_matte matte) -> float4 {
-    return matted(matte, metal::dot(unpremultiply_translucent(color).rgb, float3(matte.luminance)), 1.0F) * color.a;
-}
+inline auto threshold_matte_applied(const float4 color, const float2, const Threshold_matte matte) -> float4 { return matted(matte, luminance(color, float3(matte.luminance)), 1.0F) * color.a; }
 #endif

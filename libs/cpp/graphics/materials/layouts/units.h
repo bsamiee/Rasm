@@ -5,6 +5,8 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/loss.h"
+#include "graphics/materials/stated_steps.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/outlines.h"
 #include "graphics/shading/fields/repeats.h"
@@ -115,6 +117,12 @@ typedef struct ROLE(finish, 1.0F) material_units {
     template <typename Distort = struct Unit_distortion>
     auto laid(const Surface_state held, const Distort distorted = {}) const -> Surface_state;
 
+    auto pitch() const -> float2;
+
+    auto steps() const -> Pattern_steps;
+
+    auto spacings() const -> metal::array<Pattern_steps, material_stated_steps_limit>;
+
     auto module(const Pattern_period period) const -> struct Unit_module;
 #endif
     STAGE
@@ -131,7 +139,7 @@ constexpr constant float3 wall_axes(1.0F, -1.0F, 1.0F);
 struct Unit_module {
     float2 pitch;
     float2 spare;
-    float course MEANING("Length of the tile along a course, 0 where none lies along one");
+    Pattern_period course MEANING("Length of the tile along a course, 0 where none lies along one");
     Repeating_lattice tile;
 
     auto grain() const -> float2 { return pitch * 0x1p-11F; }
@@ -612,7 +620,7 @@ struct Unit_layout {
     auto part_at(const uint index, const uint first) const -> Cell_part {
         const material_cell_part part = units.cell.parts[index];
         const float own = metal::dot(float2(part.pitch), grid.pitch);
-        const float closed = Lattice_repeat::fitted(float2(grid.course), float2(own)).pitch.x;
+        const float closed = Lattice_repeat::fitted(grid.course, float2(own)).pitch.x;
         const float2 up = grid.place(float4(units.cell.up));
         const metal::float2x2 step(own > 0.0F ? float2(closed, 0.0F) : grid.place(float4(units.cell.along)), own > 0.0F ? float2(0.0F, up.y) : up);
         return {index, first, metal::min(part.sides, uint(material_cell_corners) - first), step};
@@ -1085,20 +1093,53 @@ struct Unit_layout {
 
 // --- [SURFACE_SAMPLING]
 
-inline auto material_units::module(const Pattern_period period) const -> Unit_module {
+inline auto material_units::pitch() const -> float2 {
     const float2 asked = metal::max(size + joint, finest_relief);
-    const bool celled = tessellation == material_tessellation_cell;
-    const float ratio = celled ? cell.ratio : 0.0F;
+    const float ratio = tessellation == material_tessellation_cell ? cell.ratio : 0.0F;
     const float height = ratio > 0.0F ? metal::max(asked.y, asked.x / ratio) : asked.y;
-    const Unit_module loose{.pitch = float2(ratio > 0.0F ? ratio * height : asked.x, height)};
+    return {ratio > 0.0F ? ratio * height : asked.x, height};
+}
+
+inline auto material_units::steps() const -> Pattern_steps {
+    const Unit_module loose{.pitch = pitch()};
     const float2 block = loose.pitch * (tessellation == material_tessellation_ashlar ? 2.0F : 1.0F);
-    const metal::float2x2 steps = celled ? metal::float2x2(loose.place(float4(cell.along)), loose.place(float4(cell.up))) : metal::float2x2(float2(block.x, 0.0F), float2(0.0F, block.y));
-    const Repeating_lattice tile = repeating(steps, period, angle);
+    const bool celled = tessellation == material_tessellation_cell;
+    return {celled ? loose.place(float4(cell.along)) : float2(block.x, 0.0F), celled ? loose.place(float4(cell.up)) : float2(0.0F, block.y), angle};
+}
+
+inline auto material_units::spacings() const -> metal::array<Pattern_steps, material_stated_steps_limit> {
+    struct Stated {
+        metal::array<Pattern_steps, material_stated_steps_limit> patterns;
+        uint count;
+        float4 along;
+    };
+
+    const Unit_module loose{.pitch = pitch()};
+    const Pattern_steps whole = steps();
+    const auto added = [&](const uint index, Stated held) {
+        const float4 along(float2(cell.parts[index].pitch), 0.0F, 0.0F);
+        const auto beside = [&] {
+            held.patterns[held.count] = {loose.place(along), float2(0.0F, whole.up.y), angle};
+            return Stated{held.patterns, held.count + 1U, along};
+        };
+        return cell.parts[index].sides > 1U && metal::any(along > 0.0F) && metal::any(along != held.along) ? beside() : held;
+    };
+    const uint parts = tessellation == material_tessellation_cell ? uint(material_cell_units) : 0U;
+    const auto laid = [&] {
+        return fold(Steps<material_cell_units>(parts), Stated{{{whole}}, 1U, float4(cell.along)}, added, [](const Stated held) { return held.count < material_stated_steps_limit; }).patterns;
+    };
+    return metal::all(size > 0.0F) ? laid() : metal::array<Pattern_steps, material_stated_steps_limit>{};
+}
+
+inline auto material_units::module(const Pattern_period period) const -> Unit_module {
+    const float2 taken = pitch();
+    const Repeating_lattice tile = repeating(steps(), period);
     const auto along_course = [&](const float2 side) {
         const float2 own = tile.stated * (side * tile.period);
         return metal::abs(own.y) <= 0x1p-12F * metal::abs(own.x) ? metal::abs(own.x) : 0.0F;
     };
-    return {loose.pitch, loose.pitch - asked, metal::max(along_course(float2(1.0F, 0.0F)), along_course(float2(0.0F, 1.0F))), tile};
+    const float length = metal::max(along_course(float2(1.0F, 0.0F)), along_course(float2(0.0F, 1.0F)));
+    return {taken, taken - metal::max(size + joint, finest_relief), {float2(length), period.stretch}, tile};
 }
 
 [[gnu::always_inline]] static inline auto recessed(const Surface_state unit) -> Surface_state {
@@ -1113,6 +1154,11 @@ inline auto material_units::module(const Pattern_period period) const -> Unit_mo
 
 [[gnu::always_inline]] static inline auto pierced(const Surface_state unit, const float solid = 1.0F) -> Surface_state {
     return unit.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(unit.surface, unit.surface.opacity * coverage(-unit.unit.opening).value * solid));
+}
+
+[[gnu::always_inline]] static inline auto site_in_view(const Surface_state held) -> Surface_location {
+    const Dual<2> worn = held.surroundings.worn;
+    return worn.value > 0.0F ? sunk(held.site, worn) : held.site;
 }
 
 [[gnu::always_inline]] static inline auto from_corner(const Surface_state held) -> Surface_location {
@@ -1136,7 +1182,7 @@ template <typename Distort>
     };
     const auto divided = [&] {
         const Unit_module grid = module(held.period);
-        const Surface_location face = held.site * wall_axes;
+        const Surface_location face = site_in_view(held) * wall_axes;
         const Surface_location wall = swayed(tolerance, grid.tile.period, seed, {face.point - float3(origin, 0.0F), face.dx, face.dy});
         const Surface_location at = turned_by(grid.tile.stated, wall);
         const float margin = metal::max(joint.x, joint.y) + metal::max(grid.spare.x, grid.spare.y)

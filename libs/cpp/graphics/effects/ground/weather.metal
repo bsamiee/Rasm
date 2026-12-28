@@ -227,6 +227,6 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
         return Drawn{float4(color * base.a, base.a), float4(found.moisture, 1000.0F * float3(found.film, found.puddle, found.snow))};
     };
     const Drawn drawn = present(point) ? weathered() : Drawn{base, float4(0.0F)};
-    write_bound(output, display_encoded_premultiplied(metal::min(drawn.picture, float(HALF_MAX)), frame.encoding), position);
+    write_bound(output, display_encoded(metal::min(drawn.picture, float(HALF_MAX)), frame.encoding), position);
     write_bound(settled, drawn.settled, position);
 }

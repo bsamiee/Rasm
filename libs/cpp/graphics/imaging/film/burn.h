@@ -301,7 +301,7 @@ template <typename Picture>
         }) / float(taps);
     };
     const float4 source = picture(place);
-    const auto absorbed = [&] { return 2.0F * (1.0F - metal::saturate(rec709_luma(unpremultiply_translucent(sample_defocus(place, 0.12F * burn.tongues / pixel)).rgb))); };
+    const auto absorbed = [&] { return 2.0F * (1.0F - metal::saturate(luminance(unpremultiply(sample_defocus(place, 0.12F * burn.tongues / pixel)).rgb))); };
     const float absorptance = burn.absorption > 0.0F ? absorbed() : 1.0F;
     const float incident = heat(at, 1.0F);
     const float heat_exposure = incident * metal::mix(1.0F, absorptance, burn.absorption);
@@ -343,7 +343,7 @@ template <typename Picture>
     const float2 moved = place - (float2(burn.slip) * thermal_progress * thermal_progress + blisters.lift + burn.buckling * soft * buckle) / pixel;
     const float4 sharp = picture(moved + 0.35F * blisters.lift / pixel);
     const float4 seen = focus > 0.25F * pixel ? metal::mix(sharp, sample_defocus(moved, focus / pixel), metal::saturate(blisters.walls + focus / (8.0F * pixel))) : sharp;
-    const float3 dyes = -metal::log10(metal::max(unpremultiply_translucent(seen).rgb, FLT_MIN));
+    const float3 dyes = -metal::log10(metal::max(unpremultiply(seen).rgb, FLT_MIN));
     const float3 failing(burn.failing);
     const auto crusted = [&](const float size, const uint stream) { return gradient_noise(at / size, branch(heat.field, stream)); };
     const float mottled = crusted(0.62F * burn.blister, 8U) + 0.7F * crusted(0.24F * burn.blister, 9U) + 0.6F * crusted(0.09F * burn.blister, 10U);

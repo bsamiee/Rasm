@@ -108,11 +108,14 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         const float feathered = metal::mix(0.5F * breadth, metal::smoothstep(0.0F, 0.5F, grown.ridge.value), frequency_clamp(pixel / pitch));
         const Dual<2> thin = 1.0F - taper * thinning;
         const float stopped = turned * thin.value;
-        const material_medium host = material_medium::of(held.surface);
+        const material_constituent host = material_constituent::of(held.surface);
         const float body = held.surface.thickness * held.surface.transmission.a;
         const auto seen_through = [&] {
-            return material_medium::reflecting(float3(color), stopped, held.surface.thickness, {host.absorption, host.scattering, host.asymmetry, ior, host.dispersion})
-                .filling(with<&metal_surface_properties::roughness>(held.surface, roughness), held.surface.thickness);
+            constexpr float densest = 1.0F - 0x1p-10F;
+            const float returned = metal::min(stopped, densest);
+            const float returning = returned / ((1.0F - returned) * held.surface.thickness);
+            const auto rimed = host.attenuating(float3(host.absorption) + 0.5F * returning * kubelka_munk_ratio(float3(color)), float3(returning / shading::two_stream_scattering), 0.0F);
+            return with<&material_constituent::ior>(rimed, ior).filling(with<&metal_surface_properties::roughness>(held.surface, roughness), held.surface.thickness);
         };
         const auto crystal = body > 0.0F ? seen_through() : phase_mixed(held.surface, with<&metal_surface_properties::ior>(dielectric_surface(float3(color), roughness), ior), stopped);
         return held.replaced(crystal, front.covered * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent).raised((grown.ridge + grown.hidden) * thin * (height * front.covered));

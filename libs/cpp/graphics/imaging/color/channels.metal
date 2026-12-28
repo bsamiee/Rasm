@@ -26,7 +26,7 @@
         return metal::clamp(gain, parameters.low, parameters.high);
     };
     const float gain = parameters.scaled != 0U ? scaled() : parameters.gain;
-    const float3 delta = gain != 0.0F ? gain * (unpremultiply_translucent(color).rgb - unpremultiply_translucent(parameters.reference.read(position)).rgb) : float3(0.0F);
+    const float3 delta = gain != 0.0F ? gain * (unpremultiply(color).rgb - unpremultiply(parameters.reference.read(position)).rgb) : float3(0.0F);
     const float3 magnitude = metal::abs(delta);
     const float peak = metal::copysign(metal::max3(magnitude.r, magnitude.g, magnitude.b), gain);
     const float alpha = metal::clamp(metal::fma(peak, parameters.alpha_slope, parameters.alpha_base), 0.0F, parameters.alpha_limit);

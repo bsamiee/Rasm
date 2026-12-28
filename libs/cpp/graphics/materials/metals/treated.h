@@ -85,8 +85,8 @@ inline auto material_glow::over(const Surface_state held, const metal_conductor&
         };
         const float3 emitted = exposed ? treated() : radiant.light() * (1.0F - metal::saturate(surface_color(held.surface)));
         const float3 light = metal::max(emitted, 0.0F) + held.surface.emission.rgb * held.surface.emission.a;
-        const float luminance = rec709_luma(light);
-        return held.with<&Surface_state::surface>(with<&metal_surface_properties::emission>(held.surface, float4(safe_div(light, float3(luminance), float3(1.0F)), luminance)));
+        const float level = luminance(light);
+        return held.with<&Surface_state::surface>(with<&metal_surface_properties::emission>(held.surface, float4(safe_div(light, float3(level), float3(1.0F)), level)));
     };
     return hot > dimmest ? glowing() : held;
 }

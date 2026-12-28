@@ -117,7 +117,7 @@ public struct ShardTransition: Equatable, Sendable {
     @concurrent public func prepare(on device: any MTLDevice, image: (any MTLTexture)? = nil, context: EffectContext = EffectContext(destination: .sRGB)) async throws(RenderingError) -> Prepared {
         try RenderingError.require(!pieces.readsPicture && !pieces.needsLight || image != nil, .requiredInput)
         let points = try device.buffer(of: SIMD4<Float>.self, count: count, options: .storageModeShared)
-        let encoding = image.map { context.destination.stored(in: $0.pixelFormat).displayEncoding } ?? metal_display_encoding.srgb
+        let encoding = image.map { context.destination.stored(in: $0.pixelFormat).displayEncoding } ?? shading_color_encoding(primaries: .rec709, transfer: .srgb)
         let placement = EffectLibrary.pass(
             "shard_sites", textures: [image], buffers: [.buffer(points), .value(pieces.record(at: context.time)), .value(encoding), .value(UInt32(count))],
             grid: .threads(MTLSize(width: count, height: 1, depth: 1)))

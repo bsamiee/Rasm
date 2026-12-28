@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
@@ -178,7 +177,7 @@ inline auto in_series(const float first, const float middle, const float last) -
             return Asked{mix * left.x, metal::min(left.y, depth), left.w};
         };
         const auto matched = [&] {
-            const float4 color = unpremultiply_translucent(picture.read(place));
+            const float4 color = unpremultiply(picture.read(place));
             const Paint_film film = paint_matching(mixtures, color.rgb, planes);
             const float cover = film.total() > wash.bare ? metal::saturate(color.a) : 0.0F;
             return Asked{film * (cover * wash.strength), depth * cover, cover};

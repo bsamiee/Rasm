@@ -2,6 +2,7 @@
 
 #include "graphics/effects/effect.h"
 #include "graphics/effects/light.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"

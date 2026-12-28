@@ -36,7 +36,7 @@ typedef struct material_foam {
 } material_foam;
 
 typedef struct ROLE(wear, 1.0F) material_liquid {
-    material_medium body;
+    material_constituent body;
     material_foam foam;
     float level PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Height the liquid stands at over the same zero as the ground, adding to what flowed there");
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Film left on ground above that level") USUAL(0.0F, 0.0002F);
@@ -102,9 +102,10 @@ typedef struct ROLE(wear, 0.3F) material_stain {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto submerged(const metal_surface_properties bed, const material_medium body, const float roughness, const float depth) -> metal_surface_properties {
+static inline auto submerged(const metal_surface_properties bed, const material_constituent liquid, const float roughness, const float depth) -> metal_surface_properties {
+    const material_constituent body = liquid.solved();
     const float3 absorption = 2.0F * float3(body.absorption);
-    const float3 scattering = transport_share * (1.0F - body.asymmetry) * float3(body.scattering);
+    const float3 scattering = shading::two_stream_scattering * (1.0F - body.asymmetry) * float3(body.scattering);
     const float3 deep = kubelka_munk_reflectance(absorption, scattering);
     const float hidden = metal::dot(safe_div(kubelka_munk_reflectance(absorption * depth, scattering * depth, float3(0.0F)), deep), float3(1.0F / 3.0F));
     const float index = refractive_index(body.ior, body.dispersion)({float4(photopic_wavelength), 0.0F}).x;
@@ -167,7 +168,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     const bool flooded = standing.value > film;
     const Dual<2> damp = flooded || rise <= 0.0F ? Dual<2>(float(flooded)) : 1.0F - smootherstep(saturate(ground / rise));
     const Surface_state soaked = held.with<&Surface_state::surface, &Surface_state::moisture>(
-        porosity * damp.value > 0.0F ? wetted(held.surface, porosity, damp.value, body.ior) : held.surface, max(held.moisture.field(), damp));
+        porosity * damp.value > 0.0F ? wetted(held.surface, porosity, damp.value, body.index()) : held.surface, max(held.moisture.field(), damp));
     const auto poured = [&] {
         const auto liquid = submerged(soaked.surface, body, roughness, depth.value);
         const Dual<2> still = water.value > 0.0F ? max(held.coat, level) + water : Dual<2>(level);

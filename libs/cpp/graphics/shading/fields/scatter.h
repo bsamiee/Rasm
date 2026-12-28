@@ -360,7 +360,7 @@ struct Scatter_everywhere {
 static inline auto even_rank(const float random, const int3 cell, const uint field, const float evenness) -> float {
     const auto ordered = [&] {
         const float strata = even_strata(as_type<uint2>(cell.xy), branch(field, as_type<uint>(cell.z)));
-        return uniform_cdf(metal::mix(random, strata, evenness), float2(1.0F - evenness, evenness));
+        return trapezoid_cdf(metal::mix(random, strata, evenness), float2(1.0F - evenness, evenness));
     };
     return evenness > 0.0F ? ordered() : random;
 }

@@ -1,12 +1,15 @@
 #include "unit_tally.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <tuple>
 #include <vector>
@@ -28,16 +31,25 @@ struct Extent {
     float area;
 };
 
-struct Pairing {
-    std::size_t first;
-    std::size_t last;
-    std::uint32_t units;
+struct Sawing {
+    float length;
+    std::uint32_t strips;
+};
+
+struct Item {
+    std::uint32_t lot;
+    std::uint32_t kind;
+    std::array<float, 3U> stock;
+    Sawing sawing;
+};
+
+struct Stock {
+    std::multiset<float> rooms{};
+    std::uint32_t opened{};
 };
 
 struct Share {
     material_unit_tally tally;
-    std::vector<float> offcuts;
-    float stock;
     float length;
     float height;
 };
@@ -77,19 +89,63 @@ auto measured(const material_set_unit& unit, std::span<const material_set_corner
 
 // --- [ORDERS]
 
-auto paired(std::vector<float> lengths, float stock, float saw) -> std::uint32_t {
-    std::ranges::sort(lengths);
-    const auto taken = [&](Pairing held, std::size_t) {
-        const auto fits = held.first + 1U < held.last && lengths[held.first] + lengths[held.last - 1U] + saw <= stock;
-        return held.first < held.last ? Pairing{.first = held.first + static_cast<std::size_t>(fits), .last = held.last - 1U, .units = held.units + 1U} : held;
+constexpr auto fit = 1.001F;
+
+auto held_across(float side, float stock, float saw) -> std::uint32_t {
+    constexpr auto most = 4096.0F;
+    const auto times = side > 0.0F ? std::floor((fit * stock + saw) / (side + saw)) : 1.0F;
+    return side > fit * stock ? 0U : static_cast<std::uint32_t>(std::clamp(times, 1.0F, most));
+}
+
+auto sawn(const std::array<float, 3U>& sides, const std::array<float, 3U>& stock, float saw) -> std::optional<Sawing> {
+    constexpr std::array<std::array<std::size_t, 3U>, 6U> turns{{{0U, 1U, 2U}, {0U, 2U, 1U}, {1U, 0U, 2U}, {1U, 2U, 0U}, {2U, 0U, 1U}, {2U, 1U, 0U}}};
+    const auto cost = [=](const Sawing& held) { return (held.length + saw) / static_cast<float>(held.strips); };
+    return std::ranges::fold_left(turns, std::optional<Sawing>{}, [&](const std::optional<Sawing>& best, const std::array<std::size_t, 3U>& turn) {
+        const auto [along, over, through] = turn;
+        const auto strips = held_across(sides[over], stock[1U], saw) * held_across(sides[through], stock[2U], saw);
+        const Sawing next{.length = sides[along], .strips = strips};
+        return sides[along] <= fit * stock[0U] && strips > 0U && (!best || cost(next) < cost(*best)) ? std::optional{next} : best;
+    });
+}
+
+auto opened(auto&& items, float saw) -> std::uint32_t {
+    const auto whole = fit * std::ranges::begin(items)->stock[0U] + saw;
+    return std::ranges::fold_left(items, Stock{}, [&](Stock held, const Item& item) {
+        const auto taken = item.sawing.length + saw;
+        const auto found = held.rooms.lower_bound(taken);
+        const bool reused = found != held.rooms.end();
+        const auto left = (reused ? held.rooms.extract(found).value() : whole) - taken;
+        held.opened += reused ? 0U : 1U;
+        held.rooms.insert_range(std::views::repeat(left, left > saw ? 1 : 0));
+        return held;
+    }).opened;
+}
+
+auto ordered(std::vector<Item> items, float saw) -> std::vector<material_unit_order> {
+    const auto bought = [](const Item& item) static { return std::tuple{item.lot, item.kind}; };
+    std::ranges::sort(items, {}, [&](const Item& item) { return std::tuple_cat(bought(item), std::tuple{item.sawing.strips, -item.sawing.length}); });
+    const auto units = [&](std::uint32_t held, auto&& strips) {
+        const auto each = std::ranges::begin(strips)->sawing.strips;
+        return held + (opened(strips, saw) + each - 1U) / each;
     };
-    return std::ranges::fold_left(std::views::indices(lengths.size()), Pairing{.first = 0U, .last = lengths.size(), .units = 0U}, taken).units;
+    const auto order = [&](auto&& rows) {
+        const auto& first = *std::ranges::begin(rows);
+        const auto alike = [](const Item& a, const Item& b) static { return a.sawing.strips == b.sawing.strips; };
+        return material_unit_order{
+            .lot_name = nullptr,
+            .kind_name = nullptr,
+            .size = {first.stock[0U], first.stock[1U], first.stock[2U]},
+            .kind = first.kind,
+            .lot = first.lot,
+            .count = std::ranges::fold_left(rows | std::views::chunk_by(alike), 0U, units)
+        };
+    };
+    return items | std::views::chunk_by([&](const Item& a, const Item& b) { return bought(a) == bought(b); }) | std::views::transform(order) | std::ranges::to<std::vector>();
 }
 
 }
 
 auto counted(std::span<const material_set_unit> units, std::span<const material_set_corner> corners, float saw) -> Unit_count {
-    constexpr auto uncut = 0.999F;
     constexpr auto none = std::numeric_limits<float>::infinity();
     const auto batch = [](const material_set_unit& unit) static { return std::tuple{unit.kind, unit.lot}; };
     const auto sorted = [&] {
@@ -97,30 +153,40 @@ auto counted(std::span<const material_set_unit> units, std::span<const material_
         std::ranges::sort(held, {}, [&](const material_set_unit& unit) { return std::tuple_cat(batch(unit), std::tuple{unit.element, unit.piece, -unit.size.x}); });
         return held;
     }();
-    const auto added = [&](Share held, auto&& faces) {
-        const material_set_unit& unit = *std::ranges::begin(faces);
-        const auto pieces =
-            static_cast<std::uint32_t>(std::ranges::distance(faces | std::views::chunk_by([](const material_set_unit& a, const material_set_unit& b) static { return a.piece == b.piece; })));
+    const auto of_unit = std::views::chunk_by([](const material_set_unit& a, const material_set_unit& b) static { return a.element == b.element; });
+    const auto of_piece = std::views::chunk_by([](const material_set_unit& a, const material_set_unit& b) static { return a.piece == b.piece; });
+    const auto counted_in = [&](Share held, auto&& faces) {
+        const auto pieces = static_cast<std::uint32_t>(std::ranges::distance(faces | of_piece));
         const auto cut = std::ranges::any_of(faces, [](const material_set_unit& face) static { return face.sawn != 0U; });
-        const auto extent = measured(unit, corners);
-        const auto offcut = cut && pieces == 1U && extent.height >= uncut * unit.size.y;
+        const auto extent = measured(*std::ranges::begin(faces), corners);
         held.tally.whole += cut ? 0U : 1U;
         held.tally.cut += cut ? pieces : 0U;
-        held.tally.ordered += offcut ? 0U : 1U;
         held.tally.area += std::ranges::fold_left(faces | std::views::transform([&](const material_set_unit& face) { return measured(face, corners).area; }), 0.0F, std::plus{});
-        held.stock = std::min(held.stock, unit.size.x);
         held.length = cut ? std::min(held.length, extent.length) : held.length;
         held.height = cut ? std::min(held.height, extent.height) : held.height;
-        held.offcuts.append_range(std::views::repeat(extent.length, offcut ? 1 : 0));
         return held;
     };
     const auto shared = [&](auto&& rows) {
         const material_set_unit& unit = *std::ranges::begin(rows);
-        auto share = std::ranges::fold_left(rows | std::views::chunk_by([](const material_set_unit& a, const material_set_unit& b) static { return a.element == b.element; }),
-            Share{.tally = {.kind = unit.kind, .lot = unit.lot, .whole = 0U, .cut = 0U, .ordered = 0U, .area = 0.0F}, .offcuts = {}, .stock = none, .length = none, .height = none},
-            added);
-        share.tally.ordered += paired(share.offcuts, share.stock, saw);
-        return share;
+        const Share none_yet{
+            .tally = {.kind_name = nullptr, .lot_name = nullptr, .kind = unit.kind, .lot = unit.lot, .whole = 0U, .cut = 0U, .area = 0.0F, .reserved = 0U}, .length = none, .height = none
+        };
+        return std::ranges::fold_left(rows | of_unit, none_yet, counted_in);
+    };
+    const auto bought = [&](auto&& faces) {
+        const material_set_unit& unit = *std::ranges::begin(faces);
+        const auto extent = measured(unit, corners);
+        const bool parted = std::ranges::any_of(faces, [&](const material_set_unit& face) { return face.piece != unit.piece; });
+        const std::array sides{parted ? unit.size.x : extent.length, parted ? unit.size.y : extent.height, unit.depth};
+        const auto longest_first = [](std::array<float, 3U> held) static {
+            std::ranges::sort(held, std::ranges::greater{});
+            return held;
+        };
+        const auto stock = longest_first({unit.stock.x, unit.stock.y, unit.stock.z});
+        const auto own = longest_first({unit.size.x, unit.size.y, unit.depth});
+        const auto from_stock = stock[0U] > 0.0F ? sawn({unit.size.x, unit.size.y, unit.depth}, stock, saw).and_then([&](const Sawing&) { return sawn(sides, stock, saw); }) : std::nullopt;
+        const Item whole{.lot = unit.lot, .kind = unit.kind, .stock = own, .sawing = sawn(sides, own, saw).value_or(Sawing{.length = own[0U], .strips = 1U})};
+        return from_stock.transform([&](const Sawing& held) { return Item{.lot = unit.lot, .kind = 0U, .stock = stock, .sawing = held}; }).value_or(whole);
     };
     const auto shares =
         sorted | std::views::chunk_by([&](const material_set_unit& a, const material_set_unit& b) { return batch(a) == batch(b); }) | std::views::transform(shared) | std::ranges::to<std::vector>();
@@ -128,7 +194,11 @@ auto counted(std::span<const material_set_unit> units, std::span<const material_
         const auto found = std::ranges::fold_left(shares | std::views::transform(member), none, [](float a, float b) static { return std::min(a, b); });
         return std::isfinite(found) ? found : 0.0F;
     };
-    return {.tallies = shares | std::views::transform(&Share::tally) | std::ranges::to<std::vector>(), .narrowest = {least(&Share::length), least(&Share::height)}};
+    return {
+        .tallies = shares | std::views::transform(&Share::tally) | std::ranges::to<std::vector>(),
+        .orders = ordered(sorted | of_unit | std::views::transform(bought) | std::ranges::to<std::vector>(), saw),
+        .narrowest = {least(&Share::length), least(&Share::height)}
+    };
 }
 
 }

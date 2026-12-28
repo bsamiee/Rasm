@@ -18,7 +18,7 @@
     const auto graded = [&] {
         const float2 place = shading::sample_position(at) / float2(texture_extent(output));
         const float last = float(grid.get_array_size() / 2U - 1U);
-        const float light = metal::dot(unpremultiply(color).rgb, float3(parameters.luminance));
+        const float light = luminance(color, float3(parameters.luminance));
         const float depth = last * metal::saturate(safe_div(light - parameters.range.x, parameters.range.y - parameters.range.x));
         const float lower = metal::floor(depth);
         const auto coefficient = [&](const uint part) {

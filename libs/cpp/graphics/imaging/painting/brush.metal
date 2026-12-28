@@ -2,7 +2,6 @@
 
 #include "brush.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
@@ -82,7 +81,7 @@ inline auto stroke_order(const uint turn) -> int2 {
         const float4 sum = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
             return held + picture.sample(smooth, (place + radius * fibonacci_point(tap, taps).disc()) / extent, metal::level(metal::log2(metal::max(texel, 1.0F))));
         });
-        return rgb_to_oklab(unpremultiply_translucent(sum / float(taps)).rgb);
+        return rgb_to_oklab(unpremultiply(sum / float(taps)).rgb);
     };
     const auto seen = [&](const float2 place, const float radius) {
         constexpr uint taps = 5U;

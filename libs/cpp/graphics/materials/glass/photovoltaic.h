@@ -89,7 +89,7 @@ typedef struct ROLE(substance, 1.0F) material_photovoltaic {
     packed_float3 backing COLOR("Color of the sheet behind the cells, linear Rec.709");
     float backing_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that sheet");
     float see_through PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light between the cells that passes through the module, 1 for glass on both sides");
-    material_medium glass MEANING("Glass and sealant over the cells");
+    material_constituent glass MEANING("Glass and sealant over the cells");
     material_face face MEANING("Near face of that glass");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of the glass, 0 for bare cells") USUAL(0.002F, 0.004F);
     material_module_frame frame;
@@ -207,7 +207,7 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
         const float side = metal::max(extent.x, extent.y);
         const float drift = wafer.film_drift > 0.0F && side > 0.0F ? wander<2U>(at.point, side, brownian, 1.0F, at.footprint(), branch(branch(wafer.seed, cell), 4U)).standard().x : 0.0F;
         const float coating = wafer.film * metal::max(1.0F + wafer.film_spread * normal_quantile(draw.y) + wafer.film_drift * drift, 0.0F);
-        const float3 color = wafer.reflected(coating, wafer.etched(at, cell), thickness > 0.0F ? glass.ior : 1.0F);
+        const float3 color = wafer.reflected(coating, wafer.etched(at, cell), thickness > 0.0F ? glass.index() : 1.0F);
         const Surface_state sound = bare.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::element>(
             metallic_beneath(dielectric_surface(), color, wafer.roughness, 0.0F), uint(material_photovoltaic_constituent_cell), cell);
         const float turned = wear.trail > 0.0F ? wear.trailed * (1.0F - smootherstep(0.6F * wear.trail, wear.trail, sheltered)) : 0.0F;

@@ -140,7 +140,7 @@ template <typename Transition>
 [[stitchable]] half4 transition_field_view(
     const float2 position, const device void* const record, const int, const device float* const values, const int count, const float2 grid, const float3 frame, const metal::texture2d<half> image) {
     const device Transition& settings = *static_cast<const device Transition*>(record);
-    const Field_picture picture{{values, uint(count), uint2(grid)}, {float4(0.0F, 0.0F, frame.xy), float2(0.0F), frame.z, metal_display_encoding_linear_srgb, image}};
+    const Field_picture picture{{values, uint(count), uint2(grid)}, {float4(0.0F, 0.0F, frame.xy), float2(0.0F), frame.z, shading_color_encoding{}, image}};
     const auto value = [&] {
         if constexpr (metal::is_same_v<Transition, shader_prism_transition>) {
             return prism_delay(settings, Transition_location{float2(0.5F), frame.xy, float2(frame.z)}, uint2(position), picture);
@@ -218,7 +218,7 @@ INSTANTIATE_STITCHABLE("transition_page_view", transition_view, shader_page_tran
 
 [[kernel]] void shard_sites(device float4* const sites [[buffer(0)]],
     constant shader_scatter& placement [[buffer(1)]],
-    constant metal_display_encoding& encoding [[buffer(2)]],
+    constant shading_color_encoding& encoding [[buffer(2)]],
     constant uint& count [[buffer(3)]],
     const metal::texture2d<half> image [[texture(0)]]) {
     const uint index = grid_index().x;

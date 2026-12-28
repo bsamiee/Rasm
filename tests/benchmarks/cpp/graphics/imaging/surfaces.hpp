@@ -241,6 +241,8 @@ auto register_camera(const std::expected<std::shared_ptr<Bench_context>, std::st
 
 auto register_warping(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
+auto register_painting(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
+
 auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
@@ -248,6 +250,8 @@ auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::st
 auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_color(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
+
+auto register_print(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_present(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 

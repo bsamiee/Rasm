@@ -27,6 +27,13 @@ typedef struct material_joint {
 #endif
 } material_joint;
 
+typedef struct ROLE(join, 1.0F) material_joint_filler {
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the joint the second surface fills");
+    uint32_t joint WORD("Joint it fills, every joint where none is stated");
+    material_joint section MEANING("Shape of its face and how deep that lies");
+    JOIN
+} material_joint_filler;
+
 typedef struct ROLE(finish, 0.5F) material_pointing {
     material_matrix mortar;
     material_joint joint;
@@ -67,10 +74,10 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
         &Surface_state::heat,
         &Surface_state::element,
         &Surface_state::part,
-        &Surface_state::unit>(unit.site, level, level, -unit.edge, 0.0F, 0.0F, 0U, 0U, parted);
+        &Surface_state::unit>(site_in_view(unit), level, level, -unit.edge, 0.0F, 0.0F, 0U, 0U, parted);
 }
 
-// --- [MORTAR_PLACEMENT]
+// --- [FILLING]
 
 [[gnu::always_inline]] static inline auto pointed(const Surface_state unit, const Surface_state filling) -> Surface_state {
     const auto filled = [&] {
@@ -80,6 +87,20 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
         return covered(faces, filling, max(unit_coverage(-unit.edge), over)).with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, 0.0F);
     };
     return metal::isfinite(unit.bed.value) ? filled() : unit;
+}
+
+[[gnu::always_inline]] inline auto material_joint_filler::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
+    const auto filled = [&] {
+        const Surface_state bed = section.bedded(held);
+        const Surface_state filling = second.raised(bed.height)
+                                          .with<&Surface_state::period, &Surface_state::edge, &Surface_state::bed, &Surface_state::gap, &Surface_state::corner, &Surface_state::unit>(
+                                              held.period, bed.edge, held.bed, held.gap, held.corner, bed.unit);
+        const Surface_state whole = pointed(held, filling);
+        const Surface_state open = recessed(held);
+        return area.value < 1.0F ? covered(open, whole, area).with<&Surface_state::edge, &Surface_state::gap_depth>(held.edge, area.value > 0.5F ? 0.0F : open.gap_depth) : whole;
+    };
+    const bool stated = joint == 0U || joint == held.unit.joint;
+    return stated && area.value > 0.0F && metal::isfinite(held.bed.value) ? filled() : held;
 }
 
 [[gnu::always_inline]] inline auto material_pointing::operator()(const Surface_state held) const -> Surface_state {

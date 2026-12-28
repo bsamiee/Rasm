@@ -8,7 +8,6 @@
 #include "graphics/imaging/color/measures.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #endif
 
@@ -103,7 +102,7 @@ static_assert(sizeof(Selection) == sizeof(metal_step_header) && alignof(Selectio
 inline auto Selection_key::measured(const float4 stored) const -> float2 {
     constexpr float least_chroma = 1e-4F;
     const float3 weights(axis);
-    const float3 rgb = unpremultiply_translucent(stored).rgb;
+    const float3 rgb = unpremultiply(stored).rgb;
     const float luma = metal::dot(rgb, weights);
     const float2 range = channel_range(rgb);
     const auto perceived = [&] { return rgb_to_oklab(rgb); };

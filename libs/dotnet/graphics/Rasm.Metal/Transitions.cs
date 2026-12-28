@@ -34,7 +34,7 @@ public static class Transitions {
             };
 
             shader_transition_frame Framed(shader_transition_frame stated) {
-                metal_pixel_encoding light = new() { encoding = metal_display_encoding.linear_srgb, alpha = metal_pixel_alpha.premultiplied };
+                metal_pixel_encoding light = new() { alpha = metal_pixel_alpha.premultiplied };
                 return stated with { progress = progress, index = frame, source = light, destination = light, output = light };
             }
 

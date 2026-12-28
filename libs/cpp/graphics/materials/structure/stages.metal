@@ -1,4 +1,5 @@
 #include "application.h"
+#include "chipping.h"
 #include "detachment.h"
 #include "flow.h"
 #include "fractures.h"
@@ -10,6 +11,7 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_application);
+MATERIAL_LOSS(material_chipping);
 MATERIAL_STAGE(material_flow);
 MATERIAL_STAGE(material_fractures);
 MATERIAL_STAGE(material_rind);

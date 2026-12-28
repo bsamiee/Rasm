@@ -1,7 +1,6 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/camera.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/kernel.h"
@@ -64,7 +63,7 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
     const auto beside = [&](const float2 offset) { return uint2(metal::clamp(float2(id) + metal::rint(offset), float2(0.0F), float2(extent) - 1.0F)); };
     const auto compared = [&] {
         const auto measured = [](const float4 color) {
-            const float3 lab = rgb_to_oklab(metal::max(unpremultiply_translucent(color).rgb, 0.0F));
+            const float3 lab = rgb_to_oklab(metal::max(unpremultiply(color).rgb, 0.0F));
             return float3(lab.x, lab.yz / metal::max(lab.x, 1e-3F));
         };
         const float3 mine = measured(own);
@@ -143,8 +142,8 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
             const float3 axis = derived ? safe_normalize(metal::cross(tangent(right.yx, down, gaps[1]), tangent(right, across, gaps[0]))) : stored;
             const float3 normal = metal::all(axis == 0.0F) ? facing : metal::faceforward(-axis, facing, axis);
             const float4 base = read_or(albedo, id, float4(0.0F));
-            const float3 measured = unpremultiply_translucent(original).rgb;
-            const float3 color = metal::saturate(base.a > 0.0F ? unpremultiply_translucent(base).rgb : safe_div(measured, float3(record.level) * share, measured));
+            const float3 measured = unpremultiply(original).rgb;
+            const float3 color = metal::saturate(base.a > 0.0F ? unpremultiply(base).rgb : safe_div(measured, float3(record.level) * share, measured));
             const float roughness = metal::max(record.roughness, derived ? estimated_normal_roughness : minimum_roughness);
             const auto reflectance = shading::viewed(shading::Base{dielectric_surface(color, roughness), shading::basis(normal)}, {facing});
             const float grazing = 1.0F - metal::saturate(metal::dot(normal, facing));

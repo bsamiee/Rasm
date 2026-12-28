@@ -431,7 +431,7 @@ typedef struct shader_flow_emission {
     simd_float2 extent;
     simd_float2 lifetime;
     uint32_t seed;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
 } shader_flow_emission;
 
 typedef struct shader_flow_particle {

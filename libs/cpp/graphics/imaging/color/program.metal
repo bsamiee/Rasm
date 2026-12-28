@@ -69,9 +69,9 @@ INSTANTIATE_TONE_CURVE(tone_curve_segmented, Tone_curve_segmented_parameters);
 INSTANTIATE_TONE_CURVE(tone_curve_logarithmic, Tone_curve_logarithmic_parameters);
 INSTANTIATE_TONE_CURVE(pbr_neutral, Tone_curve_parameters);
 
-[[stitchable]] auto unpremultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return unpremultiply_translucent(color); }
+[[stitchable]] auto unpremultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return unpremultiply(color); }
 
-[[stitchable]] auto premultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return premultiply_translucent(color); }
+[[stitchable]] auto premultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return associated(color); }
 
 [[visible]] auto color_run(float4 color, uint2 position, uint2 extent, const device uchar* step) -> float4;
 

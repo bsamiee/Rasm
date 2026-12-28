@@ -60,30 +60,32 @@
     },
     "material_terrazzo": {
         "cork": {
-            "chips": {
-                "packing": {
-                    "grading": {
-                        "sieves": [
-                            { "opening": 0.024, "passing": 1.0 },
-                            { "opening": 0.014, "passing": 0.6 },
-                            { "opening": 0.008, "passing": 0.25 },
-                            { "opening": 0.004, "passing": 0.08 }
-                        ],
-                        "finest": 0.002
-                    },
-                    "shape": "crushed",
-                    "volume": 0.86,
-                    "film": 0.0001,
-                    "seed": 33
-                },
-                "parts": [{ "name": "cork", "kind": "cork", "share": 1.0 }]
-            },
-            "exposure": { "cut": 0.04, "hold": 0.15, "hold_spread": 0.1 },
-            "binder": { "color": [0.24, 0.085, 0.05], "roughness": 0.9, "ior": 1.5 },
-            "mottling": 0.1,
-            "mottle": 0.03,
-            "wear": 0.0002,
-            "grit": 0.7
+            "source": "Agglomerated cork sliced from a block. Share, gradation and colors estimated",
+            "mixes": [
+                {
+                    "name": "board",
+                    "matrix": { "body": { "color": [0.24, 0.085, 0.05], "roughness": 0.9, "ior": 1.5, "hardness": 0.05 }, "mottle": 0.1, "patch": 0.03, "marbling": 0.55, "seed": 33 },
+                    "chips": {
+                        "packing": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.024, "passing": 1.0 },
+                                    { "opening": 0.014, "passing": 0.6 },
+                                    { "opening": 0.008, "passing": 0.25 },
+                                    { "opening": 0.004, "passing": 0.08 }
+                                ],
+                                "finest": 0.002
+                            },
+                            "shape": "crushed",
+                            "volume": 0.86,
+                            "film": 0.0001,
+                            "seed": 33
+                        },
+                        "parts": [{ "name": "cork", "kind": "cork", "share": 1.0 }]
+                    }
+                }
+            ],
+            "exposure": { "cut": 0.04, "hold": 0.15, "hold_spread": 0.1 }
         }
     }
 }

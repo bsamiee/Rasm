@@ -327,7 +327,7 @@ static inline auto travel_of(const shader_flow& flow, const uint seed, const Tra
     const auto graded = [&] {
         const auto level = [&](const float2 offset) {
             const float2 place = at.uv + offset / at.extent;
-            return straight_luma(0.5F * (pictures.first(place) + pictures.second(place)));
+            return luminance(0.5F * (pictures.first(place) + pictures.second(place)));
         };
         return metal::clamp(central_difference(level, float2(0.0F), flow.gradient_width), -1.0F, 1.0F);
     };

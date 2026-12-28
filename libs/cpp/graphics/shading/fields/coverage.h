@@ -355,7 +355,7 @@ static inline auto spot_threshold(const metal_spot_function_code spot, const flo
     case metal_spot_function_code_ellipse:
         return disc(flattened);
     case metal_spot_function_code_diamond:
-        return uniform_cdf(magnitude.x + magnitude.y, float2(1.0F));
+        return trapezoid_cdf(magnitude.x + magnitude.y, float2(1.0F));
     case metal_spot_function_code_square:
         return largest * largest;
     case metal_spot_function_code_line:
@@ -376,7 +376,7 @@ static inline auto spot_coverage(const metal_spot_function_code spot, const floa
         const float2 at = frame * float3(point, 1.0F);
         const auto contrast = [&](const float2 step) { return metal::abs(spot_threshold(spot, at + 0.5F * step) - spot_threshold(spot, at - 0.5F * step)); };
         const float2 widths(contrast(frame[0]), contrast(frame[1]));
-        return metal::mix(tone, uniform_cdf(tone - spot_threshold(spot, at) + 0.5F * (widths.x + widths.y), widths), resolved);
+        return metal::mix(tone, trapezoid_cdf(tone - spot_threshold(spot, at) + 0.5F * (widths.x + widths.y), widths), resolved);
     };
     return tone > 0.0F && tone < 1.0F && resolved > 0.0F ? screened() : tone;
 }

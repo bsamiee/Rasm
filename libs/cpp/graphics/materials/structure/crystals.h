@@ -645,7 +645,7 @@ inline auto material_grain::operator()(const Strata_point at, const uint field) 
 static inline auto grained(const material_grain grain, const Grain_sample lump, const material_constituent body) -> material_constituent {
     const auto varied = [&](const int lane) { return lump.mean([lane](const float4 draw) { return 2.0F * draw[lane] - 1.0F; }).value; };
     return with<&material_constituent::color, &material_constituent::roughness>(
-        body, packed_float3(metal::saturate(float3(body.color) * (1.0F + grain.shade * varied(1)))), metal::saturate(body.roughness + grain.polish * varied(3)));
+        body, packed_float3(metal::saturate(float3(body.solved().color) * (1.0F + grain.shade * varied(1)))), metal::saturate(body.roughness + grain.polish * varied(3)));
 }
 
 // --- [INTERIOR]
