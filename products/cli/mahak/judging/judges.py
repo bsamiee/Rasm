@@ -258,9 +258,10 @@ class Reader(Judge):
 
     @override
     def left(self, waiting: Iterable[tuple[Session, str]], /) -> Outcome[object]:
-        """Leaves each question in a folder of its own and all of this run on one page. Files are written in the order of their names and nothing else is copied with them, as the age of a picture can tell its side."""
+        """Leaves each question whose pictures are there in a folder of its own, and all of this run on one page. Files are written in the order of their names and nothing else is copied with them, as the age of a picture can tell its side."""
         folder, page = Path(self.folder), Path(__file__).with_name("questions.html")
-        self.waiting.update({self.room(session): (session, refused.partition(f"{folder}/")[2]) for session, refused in waiting})
+        ready = ((session, refused) for session, refused in waiting if all(path.is_file() for path in session.files(self.study).values()))
+        self.waiting.update({self.room(session): (session, refused.partition(f"{folder}/")[2]) for session, refused in ready})
         lead = (
             "Look at the pictures of this folder, then write your answer to answer.json beside them in the form schema.json gives. "
             "Answer from these pictures alone, and open nothing outside this folder."
