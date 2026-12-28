@@ -55,11 +55,7 @@ public sealed record RenderQuality(
     [property: Range(1, int.MaxValue)] int Samples = 1000,
     [property: Range(0, int.MaxValue)] int Seed = 128) {
     private static readonly RendererSettings<RenderQuality> s_counts = new(CyclesSettings.Node, new()) {
-        Fields = [
-            Property.Of(static (RenderQuality quality) => quality.UseDocumentSamples),
-            Property.Of(static (RenderQuality quality) => quality.Samples),
-            Property.Of(static (RenderQuality quality) => quality.Seed),
-        ],
+        Fields = Property.Derived<RenderQuality>().Filter(static field => field.Key != Property.Of(static (RenderQuality quality) => quality.Preset).Key).Strict(),
     };
 
     public static IO<RenderQuality> Of(RenderSettingsSource source)

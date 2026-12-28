@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing;
+using QuikGraph;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
@@ -12,17 +13,16 @@ using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Lighting;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 using Rhino.PlugIns;
 using Rhino.Render;
-using SuperLinq;
 
 namespace Rasm.RhinoCommon.Render;
 
@@ -105,24 +105,21 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
 
     // --- [OUTPUTS]
 
-    public static RenderCheck OutputWritable { get; } = Outputs(static (_, rows) => rows.Bind(static row => row.Folder.Match(
-        Succ: folder => row.Nearest.Exists(static existing => !existing.Attributes.HasFlag(FileAttributes.ReadOnly)) switch {
-            true => Seq<RenderFinding>(),
-            false => Seq(Refused(RhinoReason.Unwritable, folder)),
-        },
-        Fail: error => Seq(Refused(RhinoReason.Unwritable, row.Output.Folder, None, error)))));
+    public static RenderCheck OutputWritable { get; } = Outputs(static (_, output, place) => IO.lift(() => place.Match(
+        Succ: folder => Conversions.Present(!toSeq(LanguageExt.List.unfold(Some(new DirectoryInfo(folder.To())), static current => current.Map(static held => (held, Optional(held.Parent)))))
+            .Find(static parent => parent.Exists).Exists(static existing => !existing.Attributes.HasFlag(FileAttributes.ReadOnly)), Refused(RhinoReason.Unwritable, folder)),
+        Fail: error => Some(Refused(RhinoReason.Unwritable, output.Folder, None, error)))));
 
     public static RenderCheck RhinoIdle { get; } = Renderers(static (id, _) => RenderSession.Latest(id)
         .Bind(static found => found.Traverse(static session => session.State).As())
         .Map(state => state.Filter(static held => held.Runs).Map(held => Refused(RhinoReason.Taken, (id, held.Status)))));
 
-    public static RenderCheck Space { get; } = Outputs(static (plan, rows) => rows.Choose(row =>
-        from folder in row.Folder.ToOption()
-        from existing in row.Nearest
-        from free in Try.lift(() => new DriveInfo(existing.FullName).AvailableFreeSpace).Run().ToOption()
-        let required = long.CreateSaturating((Int128)plan.Reserve + plan.Required)
-        where plan.Reserve < 0 || plan.Required < 0 || free < required
-        select Refused(RhinoReason.Unwritable, (folder, free, required))));
+    public static RenderCheck Space { get; } = Outputs(static (plan, _, place) => place.Match(
+        Succ: folder => folder.FreeBytes.Map(free => Conversions.Present(
+            plan.Reserve < 0 || plan.Required < 0 || free < (Int128)plan.Reserve + plan.Required,
+            Refused(RhinoReason.Unwritable, (folder, free, long.CreateSaturating((Int128)plan.Reserve + plan.Required)))))
+            | @catch(Reported, static _ => IO.pure(Option<RenderFinding>.None)),
+        Fail: static _ => IO.pure(Option<RenderFinding>.None)));
 
     // --- [LINKS]
 
@@ -268,17 +265,11 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
     }
 
     private static RenderFinding Linked(RhinoDoc doc, LinkClosure links, DefinitionGraph graph, DefinitionLink link, RenderFinding finding) {
-        static Seq<T> Reach<T>(Seq<T> roots, Func<T, Seq<T>> parents) where T : notnull
-            => toSeq(SuperEnumerable.Generate((Seen: HashSet<T>(), Pending: roots), state => {
-                HashSet<T> seen = state.Seen.AddRange(state.Pending);
-                return (Seen: seen, Pending: state.Pending.Bind(parents).Filter(item => !seen.Contains(item)).Distinct().Strict());
-            }).TakeWhile(static state => !state.Pending.IsEmpty).SelectMany(static state => state.Pending)).Strict();
-
-        Seq<Guid> definitions = Reach(Seq(link), edge => edge.Source == links.Root ? [] : toSeq(links.Graph.InEdges(edge.Source)))
-            .Filter(edge => edge.Source == links.Root).Map(static edge => edge.Definition).Distinct().Strict();
-        Seq<Guid> placed = Reach(definitions.Filter(graph.Nesting.ContainsVertex), id => toSeq(graph.Nesting.OutEdges(id)).Map(static edge => edge.Target));
+        Seq<LinkedModel> leading = new ReversedBidirectionalGraph<LinkedModel, DefinitionLink>(links.Graph).Reachable([link.Source], edge => edge.Source != links.Root);
+        Seq<Guid> definitions = toSeq(links.Graph.OutEdges(links.Root))
+            .Filter(edge => edge == link || (edge.Target != links.Root && leading.Exists(model => model == edge.Target))).Map(static edge => edge.Definition).Distinct().Strict();
         return finding with {
-            Objects = placed.Bind(id => graph.Placements.Find(id).IfNone([])).Distinct().Strict(),
+            Objects = graph.Nesting.Reachable(definitions).Bind(id => graph.Placements.Find(id).IfNone([])).Distinct().Strict(),
             Asset = Stored(link.Target),
             Owner = Conversions.Present(link.Name),
             Remedy = link.Outdated ? (LocalText.Of("Update linked block").Local, Reload()) : (LocalText.Of("Locate linked block").Local, Relink()),
@@ -340,20 +331,15 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             Conversions.Rows(item.FilesToEmbed).Choose(static path => Conversions.Present(path)).Map(static path => (Path: path, Texture: Option<Guid>.None))
             + Optional(item as RenderTexture).Bind(static texture => Conversions.Present(texture.Filename).Map(path => (Path: path, Texture: Some(texture.Id)))).ToSeq());
 
-    private static IO<Unit> Located(RhinoDoc doc, string title)
-        => StockDialog.Folder(title, doc)
-            .Bind(folder => IO.lift(() => Fault.Unless(
-                FileSettings.GetSearchPaths().Contains(folder.To(), StringComparer.OrdinalIgnoreCase) || FileSettings.AddSearchPath(folder.To(), -1) >= 0,
-                RhinoReason.Declined, folder)))
-            .OnMainThread;
+    private static IO<Unit> Located(RhinoDoc doc, string title) => StockDialog.Folder(title, doc).Bind(static folder => AppSettings.SearchPath(folder).Write(value: true)).OnMainThread;
 
     private static IO<Unit> Relink(RhinoDoc doc, string path, Seq<Guid> targets)
         => (from materials in IO.lift(() => Conversions.Rows(doc.Materials)
                 .Filter(static paint => !paint.IsDeleted && !paint.IsReference && paint.RenderMaterialInstanceId == Guid.Empty).Strict())
-            from rows in materials.MapM(paint => Scopes.Acquired(Calls.Many(paint.GetTextures, minimum: 0))
-                .Map(textures => (Original: paint, Missing: textures.Filter(texture =>
-                    string.Equals(Utilities.ExpandEnvVarsInFileName(texture.FileName), path, StringComparison.OrdinalIgnoreCase)).Strict())))
-            let legacy = rows.Filter(static row => !row.Missing.IsEmpty).Strict()
+            from staged in materials.MapM(paint => use(() => new Material(paint)).Bind(copy => Scopes.Acquired(Calls.Many(copy.GetTextures, minimum: 0))
+                .Map(textures => (paint.Index, Copy: copy, Missing: textures.Filter(texture =>
+                    string.Equals(Utilities.ExpandEnvVarsInFileName(texture.FileName), path, StringComparison.OrdinalIgnoreCase)).Strict()))))
+            let legacy = staged.Filter(static row => !row.Missing.IsEmpty).Strict()
             let filename = Path.GetFileName(path.Replace('\\', '/'))
             from resolved in targets.IsEmpty && legacy.IsEmpty
                 ? Located(doc, LocalText.Of("Texture folder")) >> IO.lift(() => Conversions.Present(Utilities.FindFile(doc, filename)).ToFin(Fault.Of(RhinoReason.Missing, path)))
@@ -362,16 +348,11 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                 Contents.Edit(texture, Step.Write<RenderContent>(content => IO.lift(() => ignore(content.Filename = resolved))))).Map(unit))
             from written in unless(legacy.IsEmpty,
                 from reference in Scopes.Acquired(Calls.Of(() => FileReference.CreateFromFullPath(resolved)))
-                from applied in legacy.IterM(row => Relinked(doc, reference, row))
+                from applied in legacy.IterM(row => row.Missing.IterM(texture => IO.lift(() => ignore(texture.FileReference = reference))
+                        >> Calls.Accepted(() => row.Copy.SetTexture(texture, texture.TextureType)))
+                    >> Calls.Accepted(() => doc.Materials.Modify(row.Copy, row.Index, quiet: true)))
                 select unit).As()
             select unit).Bracket().OnMainThread;
-
-    private static IO<Unit> Relinked(RhinoDoc doc, FileReference reference, (Material Original, Seq<Texture> Missing) row)
-        => (from staged in use(() => new Material(row.Original))
-            from edited in row.Missing.IterM(texture => IO.lift(() => ignore(texture.FileReference = reference))
-                >> Calls.Accepted(() => staged.SetTexture(texture, texture.TextureType)))
-            from stored in Calls.Accepted(() => doc.Materials.Modify(staged, row.Original.Index, quiet: true))
-            select unit).Bracket();
 
     private static RenderFinding Found(RhinoReason reason, object subject, Option<int> job = default, Option<Error> inner = default)
         => new(Fault.Of(reason, subject, job, inner)) { Jobs = job.ToSeq() };
@@ -403,13 +384,9 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             | @catch(Reported, static _ => IO.pure(Seq<T>())))
             .Map(static found => found.Flatten());
 
-    private static RenderCheck Outputs(Func<RenderPlan, Seq<(FileOutput Output, Fin<FolderPath> Folder, Option<DirectoryInfo> Nearest)>, Seq<RenderFinding>> find)
-        => new(plan => IO.lift(() => find(plan, plan.Outputs
-            .Map(output => (Output: output, Folder: output.Folder.Of(Conversions.Present(plan.Document.Path).Bind(static path => FilePath.From(path).ToOption()))))
-            .Map(static row => (row.Output, row.Folder, Nearest: row.Folder.ToOption().Bind(static folder =>
-                toSeq(LanguageExt.List.unfold(Some(new DirectoryInfo(folder.To())), static current => current.Map(static held => (held, Optional(held.Parent)))))
-                    .Find(static parent => parent.Exists))))
-            .Strict())));
+    private static RenderCheck Outputs(Func<RenderPlan, FileOutput, Fin<FolderPath>, IO<Option<RenderFinding>>> find)
+        => new(plan => IO.lift(() => plan.Outputs.Map(output => (Output: output, Folder: output.Folder.Of(plan.Document.SavedFile))).Strict())
+            .Bind(rows => rows.ChooseM(row => find(plan, row.Output, row.Folder))));
 
     private static RenderCheck Linked(Func<RenderPlan, LinkClosure, DefinitionGraph, Seq<RenderFinding>> find)
         => new(plan =>

@@ -56,8 +56,6 @@ public sealed unsafe record RenderSession {
     [Description("The job this is a render of. None for one that Rhino or another plug-in started")]
     public Option<RenderJob> Job { get; init; }
 
-    [Description("Which tile of the picture it draws, where the job is cut into tiles")]
-    public Option<(int Index, int Count)> Tile { get; init; }
     internal Option<CameraView> SourceCamera { get; init; }
     internal Func<CameraView, Fin<CameraView>> Placed { get; init; } = Fin.Succ;
 
@@ -109,9 +107,6 @@ public sealed unsafe record RenderSession {
     // --- [LOOKUP]
 
     public static IO<Option<RenderSession>> Find(Guid session) => Rows(new() { id = session }).Map(static rows => rows.Head.Bind(Opened)).OnMainThread;
-
-    public static IO<Seq<RenderSession>> Of(Renderer renderer = default, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
-        => Listed(renderer, document, includeQuiescent, includeInitializing).Map(static rows => rows.Choose(Opened).Strict()).OnMainThread;
 
     public static IO<Option<RenderSession>> Latest(Renderer renderer = default, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
         => Listed(renderer, document, includeQuiescent, includeInitializing).Bind(rows => End(rows, static row => row.newest, static row => row.oldest)).OnMainThread;

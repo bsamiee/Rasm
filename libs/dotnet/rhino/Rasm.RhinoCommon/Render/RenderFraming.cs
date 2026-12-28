@@ -70,6 +70,8 @@ public sealed record RenderView(RenderSettings.RenderingSources Source, string N
             ? Camera(doc).Map(static camera => camera.Pixels)
             : Viewports.With(doc, Target, static port => IO.pure(port.Viewport.Size)).OnMainThread;
 
+    internal IO<Size> Extent(RhinoDoc doc, RenderSettings settings) => settings.UseViewportSize ? ViewportSize(doc) : IO.pure(settings.ImageSize);
+
     public IO<bool> Exists(RhinoDoc doc)
         => IO.lift(() => Source switch {
             RenderSettings.RenderingSources.ActiveViewport => doc.Views.ActiveView is not null,

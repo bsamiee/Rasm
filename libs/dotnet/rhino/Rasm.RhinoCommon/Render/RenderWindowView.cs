@@ -87,21 +87,14 @@ internal abstract class RenderWindowFrame : HostFrame, IHelp {
     private static IO<Mounted> Opened(RenderWindowView view, HostFrame frame) {
         IO<Option<Guid>> session = view.Side.IsNone
             ? IO.lift(() => Conversions.Present(RenderTabs.SessionIdFromTab(frame)))
-            : IO.lift(() => Session.Product.Map(product => Optional(FindExistingPanelData(owner: null, product, frame.GetType().GUID))
-                .Bind(data => Conversions.Present(SidePaneUiIdFromPanelObject(data, frame)))));
+            : IO.lift(() => Session.Product.Map(product => Optional(RenderPanels.FindExistingPanelData(product, frame.GetType().GUID))
+                .Bind(data => Conversions.Present(data.SidePaneUiIdFromPanelObject(frame)))));
         return from id in session
                from render in id.Traverse(RenderSession.Find).As()
                from mounted in view.View(session.Map(static held => held.Bind(static key => Optional(RenderWindow.FromSessionId(key))).Map(RenderFrame.Of)).OnMainThread)
                    .Open(render.Flatten().Bind(static found => found.Document)).Bind(static made => made.Styled)
                select mounted with { Listen = mounted.Listen >> RhinoTheme.Changed.Within(_ => mounted.Reread.OnMainThread) };
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    [return: UnsafeAccessorType("Rhino.Render.RenderPanelData, RhinoCommon")]
-    private static extern object? FindExistingPanelData(RenderPanels? owner, Guid pluginId, Guid tabId);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern Guid SidePaneUiIdFromPanelObject([UnsafeAccessorType("Rhino.Render.RenderPanelInstances, RhinoCommon")] object instances, object panelObject);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
