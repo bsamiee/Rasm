@@ -447,7 +447,7 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
                 )
                 for name in requested
             )
-            with _keeping_active(self.scene), ExitStack() as rollback:
+            with keeping_active(self.scene), ExitStack() as rollback:
                 return commit(
                     names.bind(lambda _: completed(self._brought(name, entry, rollback) for name, entry in requested.items())).bind(lambda _: self._arranged(desired, rollback)), rollback, scope
                 ).bind(lambda _: self.settle(scope=scope).map(lambda _: True))
@@ -491,7 +491,7 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
             groups = tuple(group for group, _ in pinned.ownership.blocks(self.namespace, source=self.scene))
             if not groups or any(effect.node_group in groups for effect in self.scene.compositor_effects):
                 return Ok(False)
-            with _keeping_active(self.scene):
+            with keeping_active(self.scene):
                 return add_effect(self.scene, groups[0], name=pinned.named, index=None if pinned.last else 0, enables=pinned.enables).map(lambda _: True)
 
         return super().repair().bind(lambda isolated: completed(map(restored, self.catalog.pinned)).map(lambda found: isolated or any(found)))
@@ -514,7 +514,7 @@ def duplicate_effect(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEf
 
 
 @contextmanager
-def _keeping_active(scene: bpy.types.Scene, /) -> Generator[None]:
+def keeping_active(scene: bpy.types.Scene, /) -> Generator[None]:
     """Gives the active effect back its place after effects were added or removed, unless it is gone."""
     effects = scene.compositor_effects
     before = next((effect.name for effect in effects if effect.is_active), None)

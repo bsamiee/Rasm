@@ -7822,6 +7822,8 @@ dependencies = [
     { name = "cyclopts" },
     { name = "expression" },
     { name = "msgspec" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-sdk" },
     { name = "platformdirs" },
     { name = "pytest" },
     { name = "rasm-cli" },
@@ -7995,8 +7997,7 @@ dependencies = [
     { name = "opentelemetry-proto" },
     { name = "opentelemetry-sdk" },
     { name = "pytest" },
-    { name = "rasm-records" },
-    { name = "rasm-telemetry", extra = ["configuration", "faults", "otlp-http", "process"] },
+    { name = "rasm-telemetry", extra = ["configuration", "otlp-http", "process"] },
     { name = "rasm-testing", extra = ["telemetry"] },
     { name = "structlog" },
 ]

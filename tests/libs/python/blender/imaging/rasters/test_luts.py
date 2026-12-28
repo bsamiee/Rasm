@@ -101,7 +101,7 @@ def test_lut_output_written_exact_and_baked(tmp_path: pathlib.Path, raw_ocio_con
 
     clf_path = tmp_path / "exact.clf"
     cube_path = tmp_path / "baked.cube"
-    assert settled(LutOutput.clf().written({clf_path: source})) == (clf_path,)
+    assert settled(LutOutput(format=clf_fmt).written({clf_path: source})) == (clf_path,)
     assert settled(LutOutput(format=cube_fmt, lattice=Lattice(size=17)).written({cube_path: source})) == (cube_path,)
 
     for path in (clf_path, cube_path):

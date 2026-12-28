@@ -9,6 +9,8 @@ dependencies = [
     "cyclopts",                # App each invocation parses
     "expression",
     "msgspec",
+    "opentelemetry-api",       # Current span of a command and its status
+    "opentelemetry-sdk",       # Readable span of an ended command
     "platformdirs",            # Per-user folders settings default to
     "pytest",
     "rasm-cli",

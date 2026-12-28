@@ -16,9 +16,8 @@ from rasm.compositing.effects.graphs import effect_group, FRAME_INPUTS, FRAME_SO
 from rasm.compositing.operations.blending import Blend, mixed_back
 from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.compositing.operations.masks import luminance_group
-from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, effects_key, LayerStack, NodeSource, OWNERSHIP, RenderPass, settings, StackLayer, TITLE
+from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, effects_key, IMAGE_OUTPUT, LayerStack, NestedStack, NodeSource, OWNERSHIP, RenderPass, settings, StackLayer, TITLE
 from rasm.compositing.stacks.recombination import Recombined, TermFilter
-from rasm.datablocks.rna.structs import bpy_type
 from rasm.nodes.expressions.conditions import switch
 from rasm.nodes.expressions.values import Expr, math, set_alpha
 from rasm.nodes.groups.definitions import group_input, NodeGroup
@@ -29,7 +28,7 @@ from rasm.nodes.interfaces.socket_types import DATA_TYPES
 from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
-from rasm.render.files.nodes import FileItem, FileItems, OutputPorts, render_layer
+from rasm.render.files.nodes import FileItem, FileItems, OutputPorts
 from rasm.render.formats import OutputFormat
 from rasm.render.view_layers.passes import PassFlags
 from rasm.render_jobs.outputs import Output
@@ -37,6 +36,8 @@ from rasm.render_jobs.outputs import Output
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Grouped = tuple[Entry, CompositorEffect, NodeGroup]
+type SourceNode = tuple[Expr, OutputPorts]
+"""Node a layer takes its picture from, and the outputs it has."""
 
 
 class LayerUnit(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -55,7 +56,7 @@ SHARED: Final = frozenset((COLOR_INPUT.key, *(socket.key for socket in FRAME_SOC
 
 
 def stack_group(
-    stack: LayerStack, catalog: EffectCatalog, context: GroupContext, offered: Mapping[Identifier, OutputPorts], uid: int, /, *, files: bool = True, scope: ExitStack | None = None
+    stack: LayerStack, catalog: EffectCatalog, context: GroupContext, offered: Mapping[Identifier, SourceNode], uid: int, /, *, files: bool = True, scope: ExitStack | None = None
 ) -> Outcome[NodeGroup]:
     """Builds every layer and its matte, a hidden one included, and writes them to one layered file per frame.
 
@@ -63,7 +64,7 @@ def stack_group(
         stack: Layers as they are stored, every control at its default.
         catalog: Effects the layers use.
         context: Scene, namespace and color configuration the group is built for.
-        offered: Outputs of each layer's source node.
+        offered: Source node of each layer by its key.
         uid: Number in the name of the file.
         files: Whether the group writes its layers at all.
         scope: Undoes the render passes an effect turned on.
@@ -97,17 +98,17 @@ def layer_panel(layer: StackLayer, groups: tuple[Grouped, ...], /) -> InterfaceP
 
 
 def _composed(
-    stack: LayerStack, groups: tuple[tuple[Grouped, ...], ...], context: GroupContext, offered: Mapping[Identifier, OutputPorts], luminance: NodeGroup, interface: Interface, file: str | None, /
+    stack: LayerStack, groups: tuple[tuple[Grouped, ...], ...], context: GroupContext, offered: Mapping[Identifier, SourceNode], luminance: NodeGroup, interface: Interface, file: str | None, /
 ) -> Outcome[NodeGroup]:
     scene, config, flags = context.scene, context.config, PassFlags.of()
     reads = {socket.key: group_input(socket) for socket in interface.input_sockets()}
     aspect, scale = FRAME_INPUTS.aspect, FRAME_INPUTS.scale
-    taking_part = frozenset(layer.key for layer in stack.composited())
+    taking_part = stack.taking_part()
     ramp = Expr(kind=bpy.types.ShaderNodeTexGradient, members={"gradient_type": "LINEAR"}, socket="Color", socket_type=bpy.types.NodeSocketColor)
     canvas = set_alpha(ramp, 0.0, mask=True).keyed("canvas")
 
     def entering(layer: StackLayer, base: Expr, held: tuple[Grouped, ...]) -> Outcome[Expr]:
-        ports = offered.get(layer.node, {})
+        node, ports = offered[layer.node]
 
         def filtered(source: Recombined) -> Outcome[TermFilter | None]:
             found = next(((entry, entry.record) for entry, _, _ in held if isinstance(entry.record, LightTermEffect)), None)
@@ -120,12 +121,12 @@ def _composed(
         match layer.source:
             case Adjustment():
                 return Ok(Expr(kind=bpy.types.NodeReroute, inputs=(("Input", base),), socket="Output", socket_type=bpy.types.NodeSocketColor))
-            case RenderPass(output=output) | NodeSource(output=output) as source:
-                port = present(layer.name, output, ports.get(output))
-                return combined(port, source_node(layer, scene)).map(lambda port, node: node.at(*port))
+            case RenderPass() | NodeSource() | NestedStack() as source:
+                output = IMAGE_OUTPUT if isinstance(source, NestedStack) else source.output
+                return present(layer.name, output or "outputs", next(iter(ports.values()), None) if output is None else ports.get(output)).map(lambda port: node.at(*port))
             case Recombined(recombination=recombination) as source:
                 gained = msgspec.structs.replace(source, recombination=replace_controls(recombination, reads, layer.node))
-                return combined(filtered(gained), source_node(layer, scene)).bind(lambda terms, node: gained.recombined(node, ports, flags, terms, transparent=scene.render.film_transparent))
+                return filtered(gained).bind(lambda terms: gained.recombined(node, ports, flags, terms, transparent=scene.render.film_transparent))
 
     def through_effects(source: Expr, layer: StackLayer, held: tuple[Grouped, ...]) -> Expr:
         def step(color: Expr, row: Grouped) -> Expr:
@@ -148,11 +149,15 @@ def _composed(
             masks = blend.coverage(source, aspect, scale, config)
             shown = Ok(None) if matte is None else matte.coverage(below, config)
 
+            def visible() -> Expr:
+                reader = taking_part[layer.key]
+                return reads[layer.key] if reader is None else reads[layer.key] * (1.0 - reads[reader])
+
             def finished(mask: Expr | None, track: Expr | None) -> Outcome[LayerUnit]:
                 cover = mask if track is None else track if mask is None else mask * track
                 weight = blend.opacity if cover is None else math("MULTIPLY", blend.opacity, cover)
                 parts = ((layer.key, content), *(() if cover is None else ((layer.mask_part, cover),)))
-                over = mixed_back(layer.key, base, content, blend.mode, weight).map(lambda mixed: switch(reads[layer.key], base, mixed)) if layer.key in taking_part else Ok(None)
+                over = mixed_back(layer.key, base, content, blend.mode, weight).map(lambda mixed: switch(visible(), base, mixed)) if layer.key in taking_part else Ok(None)
                 return over.map(lambda composite: LayerUnit(content=set_alpha(content, weight, mask=True), composite=composite, parts=parts))
 
             return combined(masks, shown).bind(finished)
@@ -203,17 +208,6 @@ def _composed(
     first = group_input(COLOR_INPUT) if not stack.layers or isinstance(stack.layers[0].source, Adjustment) else canvas
     start: Outcome[tuple[tuple[LayerUnit, ...], Expr]] = Ok(((), first))
     return reduce(lambda done, row: done.bind(partial(stacked, row=row)), zip(stack.layers, groups, strict=True), start).bind(lambda found: assembled(*found))
-
-
-def source_node(layer: StackLayer, scene: bpy.types.Scene, /) -> Outcome[Expr]:
-    """Returns the source node of a layer at the settings it has in the tree."""
-    match layer.source:
-        case RenderPass(layer=name) | Recombined(layer=name):
-            return Ok(render_layer(scene, name).keyed(layer.node))
-        case NodeSource(node=identifier):
-            return bpy_type(bpy.types.Node, identifier).map(lambda kind: Expr(kind=kind, key=layer.node))
-        case Adjustment():
-            return Ok(group_input(COLOR_INPUT))
 
 
 def stack_file(uid: int, frame: int | None = None, /) -> str:

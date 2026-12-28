@@ -7,6 +7,7 @@ import bpy
 from expression import Error, Ok
 import msgspec
 
+from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.effects.entries import Pinned
@@ -16,10 +17,11 @@ from rasm.compositing.operations.masks import TrackMatte
 from rasm.compositing.stacks.recombination import LightGroup, LightGroups, Lobes, Recombined
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.values import Value
+from rasm.image_data.settings import ImageSettings
 from rasm.nodes.interfaces.controls import controls, decode_controls, item_key
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
-from rasm.records.fields import Identifier
+from rasm.records.fields import Identifier, Name
 from rasm.records.structs import Case
 from rasm.render.compositor_effects import Enabled
 
@@ -33,7 +35,7 @@ PINNED: Final = Pinned(ownership=OWNERSHIP)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Source = Adjustment | RenderPass | NodeSource | Recombined
+type Source = Adjustment | RenderPass | NodeSource | NestedStack | Recombined
 
 
 class Adjustment(Case, frozen=True):
@@ -47,11 +49,35 @@ class RenderPass(Case, frozen=True, kw_only=True):
     output: str = IMAGE_OUTPUT
 
 
-class NodeSource(Case, frozen=True, kw_only=True):
-    """Output of a node in the stack's own tree, whose settings stay on the node."""
+class PictureFile(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+    """Image, sequence or movie a node shows, and how Blender reads it."""
+
+    path: str
+    settings: ImageSettings = ImageSettings()
+
+
+class NodeSource(Case, frozen=True, kw_only=True, omit_defaults=True):
+    """Output of a node by its class, the first one while `output` is `None`.
+
+    `settings` holds members of the node by data path and `colors` those that are scene colors. A setting left out is Blender's own.
+    `picture` is the file of the image it shows, which loads in any blend file.
+    """
 
     node: str
-    output: str
+    output: str | None = None
+    settings: Mapping[str, Value] = {}
+    colors: tuple[tuple[str, SceneColor], ...] = ()
+    picture: PictureFile | None = None
+
+
+class NestedStack[R: CompositorRecord = CompositorRecord](Case, frozen=True, kw_only=True):
+    """Layers of another stack of the scene, by the name of that stack, with the values they have here.
+
+    An edit of the layers over there shows here. Layers the named stack does not have make a stack of their own.
+    """
+
+    name: Name
+    stack: "LayerStack[R]"
 
 
 class StackPlace(msgspec.Struct, frozen=True, omit_defaults=True):
@@ -86,7 +112,7 @@ class StackLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
     """
 
     name: str
-    source: Source = Adjustment()
+    source: Adjustment | RenderPass | NodeSource | NestedStack[R] | Recombined = Adjustment()
     _effects: tuple[Entry[R], ...] = msgspec.field(default=(), name="effects")
     use_effects: bool = True
     placement: Placement = Placement()
@@ -148,11 +174,24 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         """Every effect by key, with the layer it runs in."""
         return {entry.key: (layer, entry) for layer in self.layers for entry in layer.effects}
 
-    def composited(self) -> tuple[StackLayer[R], ...]:
-        """Returns the layers the composite takes in: the solo ones where there are any, without those another layer uses as its matte."""
+    def walked(self) -> Iterator[StackLayer[R]]:
+        """Yields every layer, those of a nested stack ahead of the layer that shows it."""
+        for layer in self.layers:
+            if isinstance(layer.source, NestedStack):
+                yield from layer.source.stack.walked()
+            yield layer
+
+    def taking_part(self) -> dict[Identifier, Identifier | None]:
+        """Returns the keys of the layers the composite can show, the solo ones where there are any, each with that of the layer that uses it as its matte."""
         soloed = any(layer.solo for layer in self.layers)
-        mattes = frozenset(below.key for below, layer in zip(self.layers, self.layers[1:]) if layer.matte is not None)
-        return tuple(layer for layer in self.layers if (layer.solo or not soloed) and layer.key not in mattes)
+        keys = tuple(layer.key for layer in self.layers if layer.solo or not soloed)
+        readers = {below.key: layer.key for below, layer in zip(self.layers, self.layers[1:]) if layer.matte is not None and layer.key in keys}
+        return {key: readers.get(key) for key in keys}
+
+    def composited(self) -> tuple[StackLayer[R], ...]:
+        """Returns the layers the composite shows now: the visible ones that take part, without those a visible one uses as its matte."""
+        part, visible = self.taking_part(), frozenset(layer.key for layer in self.layers if layer.visible)
+        return tuple(layer for layer in self.layers if layer.key in visible and layer.key in part and part[layer.key] not in visible)
 
     def mixed(self, share: float, /) -> Self:
         """Returns the stack with every effect mixed at a share of its opacity, as a look at half strength."""
@@ -197,6 +236,15 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
                 yield from (StackPlace(layer.key, entry.key, mask.key) for mask in (() if entry.blend is None else entry.blend.masks))
 
     # --- [EDITS]
+
+    def edited(self, edit: Callable[[StackLayer[R]], StackLayer[R]], /) -> Self:
+        """Returns the stack with every layer edited, those of nested stacks as well."""
+
+        def within(layer: StackLayer[R]) -> StackLayer[R]:
+            source = layer.source
+            return edit(msgspec.structs.replace(layer, source=msgspec.structs.replace(source, stack=source.stack.edited(edit))) if isinstance(source, NestedStack) else layer)
+
+        return msgspec.structs.replace(self, _layers=tuple(map(within, self.layers)))
 
     def changed(self, key: str, edit: Callable[[StackLayer[R]], StackLayer[R]], /) -> Self:
         """Returns the stack with one layer edited."""
@@ -312,19 +360,21 @@ def effects_key(layer: StackLayer, /) -> Identifier:
 
 
 def structure(stack: LayerStack, catalog: EffectCatalog, /) -> Outcome[LayerStack]:
-    """Returns a stack with every control at its default, which leaves the layers, effects and masks with their keys, names and sources.
+    """Returns a stack with every control at its default, which leaves the layers, effects and masks with their keys, names and sources, and each source node with its settings.
 
     An effect that only shows something in the viewport is refused, as a layer runs in a final render as well.
     """
 
-    def source(held: Source) -> Source:
+    def source(held: Source) -> Outcome[Source]:
         match held:
             case Recombined(recombination=LightGroups(groups=groups)):
-                return msgspec.structs.replace(held, recombination=LightGroups(groups=tuple(LightGroup(name=group.name, key=group.key) for group in groups)))
+                return Ok(msgspec.structs.replace(held, recombination=LightGroups(groups=tuple(LightGroup(name=group.name, key=group.key) for group in groups))))
             case Recombined():
-                return msgspec.structs.replace(held, recombination=Lobes())
+                return Ok(msgspec.structs.replace(held, recombination=Lobes()))
+            case NestedStack(stack=inner):
+                return structure(inner, catalog).map(lambda shape: msgspec.structs.replace(held, stack=shape))
             case _:
-                return held
+                return Ok(held)
 
     def plain(layer: StackLayer) -> Outcome[StackLayer]:
         def shaped(entry: Entry) -> Outcome[Entry]:
@@ -335,11 +385,11 @@ def structure(stack: LayerStack, catalog: EffectCatalog, /) -> Outcome[LayerStac
                 .map(lambda effect: msgspec.structs.replace(effect.structure(entry), enables=frozenset(Enabled)))
             )
 
-        return accumulated(map(shaped, layer.effects)).map(
-            lambda effects: StackLayer(
+        return combined(source(layer.source), accumulated(map(shaped, layer.effects))).map(
+            lambda shown, effects: StackLayer(
                 key=layer.key,
                 name=layer.name,
-                source=source(layer.source),
+                source=shown,
                 _effects=effects,
                 placement=Placement(),
                 blend=Blend(masks=tuple(BlendMask(key=mask.key) for mask in layer.blend.masks)),
@@ -412,4 +462,4 @@ def filled(stack: LayerStack, held: Mapping[Identifier, Value | EditorSettings],
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Adjustment", "LayerStack", "NodeSource", "RenderPass", "StackLayer", "StackPlace"]
+__all__ = ["Adjustment", "LayerStack", "NestedStack", "NodeSource", "PictureFile", "RenderPass", "StackLayer", "StackPlace"]

@@ -67,14 +67,13 @@ def test_tree_diff_and_patched_satisfy_identity_and_exact_reconstruction_laws(be
     }
 
 
-@pytest.mark.parametrize("order,moves", [("dabc", 1), ("bcda", 1), ("fgacebd", 4), ("cba", 2)], ids=["last-to-front", "first-to-back", "scattered-run-over-adjacent-pair", "reversed"])
-def test_tree_diff_moves_the_fewest_siblings(order: str, moves: int) -> None:
-    """The longest run of siblings that keep their order stays, adjacent or not, so every other one is the only one to move."""
+@pytest.mark.parametrize("order,moves", [("dabc", (("d", 3, 0),)), ("fgdaceb", (("f", 5, 0), ("g", 6, 1), ("d", 3, 2), ("b", 1, 6)))], ids=["adjacent-run", "scattered-run-over-adjacent-pair"])
+def test_tree_diff_moves_the_fewest_siblings(order: str, moves: tuple[tuple[str, int, int], ...]) -> None:
+    """The longest run of siblings that keep their order stays, adjacent (`abc`) or not (`ace` over `fg`), and every other one moves once from its old index to its new."""
     nodes = tuple((key, Node[int, str, str]()) for key in sorted(order))
     before = Tree(roots=tuple(sorted(order)), rows=nodes)
-    edits = before.diff(Tree(roots=tuple(order), rows=nodes))
-    assert [type(edit) for edit in edits] == [Moved] * moves
-    assert before.patched(edits).roots == tuple(order)
+    after = Tree(roots=tuple(order), rows=nodes)
+    assert before.diff(after) == tuple(Moved(key=key, before=Position(parent=NOTHING, index=old), position=Position(parent=NOTHING, index=new)) for key, old, new in moves)
 
 
 def test_tree_diff_handles_simultaneous_parent_delete_promotion_and_new_parent_adoption() -> None:

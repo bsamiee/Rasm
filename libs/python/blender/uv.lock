@@ -1910,6 +1910,7 @@ dependencies = [
     { name = "rasm-blender-blend-files" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-materials" },
+    { name = "rasm-material-pictures" },
     { name = "rasm-records" },
 ]
 
@@ -2095,6 +2096,7 @@ arrays = [
 ]
 bench = [
     { name = "memray", marker = "sys_platform != 'win32'" },
+    { name = "psutil" },
     { name = "pytest-benchmark" },
     { name = "pytest-memray", marker = "sys_platform != 'win32'" },
 ]
@@ -2152,6 +2154,7 @@ dependencies = [
     { name = "openimageio" },
     { name = "pytest" },
     { name = "rasm-bindings" },
+    { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-testing" },
     { name = "rasm-textures", extra = ["materialx", "metal"] },

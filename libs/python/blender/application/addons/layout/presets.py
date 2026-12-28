@@ -1,22 +1,21 @@
 """List, apply and edit the presets of a record or of settings on Blender's data."""
 
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property, partial
 from pathlib import Path
-from typing import Annotated, Final, TYPE_CHECKING, TypeIs
+from typing import Annotated, Final, TYPE_CHECKING
 
 from bl_operators.presets import AddPresetBase
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Content, drawing
 from rasm.addons.layout.properties import DataPath, icon_view, Property
-from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.menus import Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
@@ -24,21 +23,19 @@ from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Draw, Invoke, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
-from rasm.addons.registration.registries import PresetPath
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.addons.settings.presets import file_label, Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import EnumItem, IconedItem, items_or_none
+from rasm.datablocks.rna.enums import IconedItem, items_or_none
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.files import remove_file
 from rasm.records.names import label
 
 if TYPE_CHECKING:
@@ -49,9 +46,6 @@ if TYPE_CHECKING:
 NAME: Final = AddPresetBase.__annotations__["name"]
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-type Entries[T] = tuple[tuple[EnumItem, Outcome[T], bool], ...]
-type Listed[T] = tuple[object, Entries[T]]
 
 
 class StepForm(bpy.types.PropertyGroup):
@@ -136,22 +130,6 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
         """Returns the presets as preview icons, each under the icon `tile` returns."""
         return PresetGallery(self, tile)
 
-    # --- [ENTRIES]
-
-    @property
-    def _slot(self) -> tuple[Identifier, object]:
-        return self.preset.key, _kind(self.preset)
-
-    def entries(self, addon: Addon, /) -> Entries[T]:
-        """Returns the decoded presets, read once and again after an edit or a file load."""
-        lists, slot = _LISTED[addon], self._slot
-        if (listed := lists.get(slot)) is not None and _lists(listed, self.preset):
-            return listed[1]
-        sources = self.preset.listed(addon)
-        entries = tuple((entry, self.preset.read(source), self.preset.owned(addon, source)) for entry in self.preset.entries(sources) if (source := sources.get(entry[0])) is not None)
-        lists[slot] = slot[1], entries
-        return entries
-
     def _matched(self, addon: Addon, context: bpy.types.Context, values: tuple[T, ...], /) -> Outcome[tuple[bool, ...]]:
         return self.current(addon, context).map(lambda held: tuple(held == value for value in values)) if self.matches is None else self.matches(addon, context, values)
 
@@ -185,25 +163,13 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
             export=settings_command(f"export_{key}", PresetForm, self._export, icon="EXPORT", invoke=SaveFile[PresetForm](extensions=(".json",))),
         )
 
-    def _written(self, addon: Addon, result: Outcome[OperatorResult], /) -> Outcome[OperatorResult]:
-        _LISTED[addon].pop(self._slot, None)
-        return result
-
-    def _user_file(self, addon: Addon, stem: str, /) -> Outcome[Path]:
-        return self.preset.found(addon, stem).bind(lambda stored: present(self.preset.folder(addon), stem, option.of_optional(try_downcast(Path, stored)).filter(partial(self.preset.owned, addon))))
-
-    def _holder(self, addon: Addon, name: str, /) -> tuple[str, T | Path] | None:
-        """Finds the preset whose file name a typed name takes, letter case aside."""
-        wanted = Preset.stem_of(name).casefold()
-        return next((held for held in self.preset.listed(addon).items() if held[0].casefold() == wanted), None)
-
     def _apply(self, call: Call[PresetForm]) -> Outcome[OperatorResult]:
         """Apply the preset."""
         return self.preset.loaded(call.addon, call.properties.preset).bind(partial(self.apply, call.addon, call.context))
 
     def _step(self, call: Call[StepForm]) -> Outcome[OperatorResult]:
         """Apply the preset before or after the one in force."""
-        step, read = call.properties.offset, tuple(value for _, value, _ in self.entries(call.addon))
+        step, read = call.properties.offset, tuple(value for _, value, _ in self.preset.entries(call.addon))
 
         def stepped(stored: tuple[T, ...], marks: tuple[bool, ...]) -> Outcome[OperatorResult]:
             start = 0 if step > 0 else -1
@@ -215,45 +181,46 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
     def _save(self, call: Call[NamedPresetForm]) -> Outcome[OperatorResult]:
         """Save the current values as a preset."""
         name, addon = call.properties.name, call.addon
-        current = self.current(addon, call.context)
-        match self._holder(addon, name):
-            case None:
-                return self._written(addon, current.bind(partial(self.preset.saved, addon, name)).map(partial(_noted, "Added {}")))
-            case _, Path() as path if self.preset.owned(addon, path):
-                return self._written(addon, current.bind(partial(self.preset.written, path)).map(partial(_noted, "Replaced {}")))
-            case _:
+        match self.preset.holder(addon, name):
+            case Some((_, False)):
                 return Error(Fault.of(BlenderReason.TAKEN, name, member=self.preset.folder(addon)))
+            case Some((stem, _)):
+                return self._replaced(call, stem).map(partial(_noted, "Replaced {}"))
+            case _:
+                return self.current(addon, call.context).bind(partial(self.preset.saved, addon, name)).map(partial(_noted, "Added {}"))
+
+    def _replaced(self, call: Call[NamedPresetForm] | Call[PresetForm], stem: str) -> Outcome[Path]:
+        return self.current(call.addon, call.context).bind(partial(self.preset.saved, call.addon, stem, replace=True))
 
     def _replace(self, call: Call[PresetForm]) -> Outcome[OperatorResult]:
         """Replace the preset with the current values."""
-        file = self._user_file(call.addon, call.properties.preset)
-        return self._written(call.addon, combined(file, self.current(call.addon, call.context)).bind(self.preset.written).map(lambda _: Finished()))
+        return self._replaced(call, call.properties.preset).map(lambda _: Finished())
 
     def _rename(self, call: Call[NamedPresetForm]) -> Outcome[OperatorResult]:
         """Rename the preset."""
         addon, name, stem = call.addon, call.properties.name, call.properties.preset
-        holder = self._holder(addon, name)
-        free: Outcome[str] = Ok(name) if holder is None or holder[0] == stem else Error(Fault.of(BlenderReason.TAKEN, name, member=self.preset.folder(addon)))
-        return self._written(addon, combined(self._user_file(addon, stem), free).bind(self.preset.renamed).map(lambda _: Finished()))
+        if self.preset.holder(addon, name).filter(lambda held: held[0] != stem).is_some():
+            return Error(Fault.of(BlenderReason.TAKEN, name, member=self.preset.folder(addon)))
+        return self.preset.renamed(addon, stem, name).map(lambda _: Finished())
 
     def _delete(self, call: Call[PresetForm]) -> Outcome[OperatorResult]:
         """Delete the preset."""
-        return self._written(call.addon, self._user_file(call.addon, call.properties.preset).bind(remove_file).map(lambda _: Finished()))
+        return self.preset.removed(call.addon, call.properties.preset).map(lambda _: Finished())
 
     def _import(self, call: Call) -> Outcome[OperatorResult]:
         """Copy preset files into the saved presets."""
         added = accumulated(self.preset.imported(call.addon, path) for path in call.paths)
-        return self._written(call.addon, added.map(lambda paths: Finished(reports=tuple(note for path in paths for note in _noted("Added {}", path).reports))))
+        return added.map(lambda paths: Finished(reports=tuple(note for path in paths for note in _noted("Added {}", path).reports)))
 
     def _export(self, call: Call[PresetForm]) -> Outcome[OperatorResult]:
         """Write the preset to a file."""
-        return self.preset.found(call.addon, call.properties.preset).bind(lambda stored: accumulated(self.preset.exported(stored, path) for path in call.paths)).map(Finished.wrote)
+        return accumulated(self.preset.exported(call.addon, call.properties.preset, path) for path in call.paths).map(Finished.wrote)
 
     # --- [REGISTRATION]
 
     def declarations(self, _addon: Addon, /) -> Declarations:
-        """Acquires the preset folders, the decoded presets and their operators."""
-        return (PresetPath(), _LISTED, *msgspec.structs.astuple(self.commands))
+        """Acquires the presets and their operators."""
+        return (self.preset, *msgspec.structs.astuple(self.commands))
 
     # --- [DRAWING]
 
@@ -264,7 +231,7 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
         return Ok(partial(self._shown, drawing(addon, footer)))
 
     def _shown(self, footer: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
-        commands, entries = self.commands, self.entries(addon)
+        commands, entries = self.commands, self.preset.entries(addon)
         read = tuple((entry[0], held) for entry, value, _ in entries for held in value.to_option().to_list())
         marks = addon.log.to_option(self._matched(addon, context, tuple(value for _, value in read))).default_value(())
         matched = frozenset(stem for (stem, _), held in zip(read, marks, strict=False) if held)
@@ -298,12 +265,12 @@ class PresetGallery[T: msgspec.Struct]:
     def _items(self, addon: Addon, context: bpy.types.Context | None, /) -> tuple[IconedItem, ...]:
         return tuple(
             (stem, name, description, self.tile(addon, context, value).default_value(0), number)
-            for (stem, name, description, _, number), found, _ in self.presets.entries(addon)
+            for (stem, name, description, _, number), found, _ in self.presets.preset.entries(addon)
             for value in found.to_option().to_list()
         )
 
     def _numbers(self, addon: Addon, /) -> Mapping[str, int]:
-        return {stem: number for (stem, _, _, _, number), found, _ in self.presets.entries(addon) if found.is_ok()}
+        return {stem: number for (stem, _, _, _, number), found, _ in self.presets.preset.entries(addon) if found.is_ok()}
 
     @contextmanager
     def _picking(self, addon: Addon) -> Generator[Mapping[str, PropertyCallbacks[PickedPreset]]]:
@@ -326,8 +293,8 @@ class PresetGallery[T: msgspec.Struct]:
             yield {"preset": PropertyCallbacks(items=lambda _owner, context: items_or_none(self._items(addon, context)), get=shown, set=picked)}
 
     def declarations(self, _addon: Addon, /) -> Declarations:
-        """Acquires the decoded presets and the pick."""
-        return (PresetPath(), _LISTED, self._picked)
+        """Acquires the presets and the pick."""
+        return (self.presets.preset, self._picked)
 
     def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Resolves the pick once."""
@@ -363,19 +330,6 @@ def step_buttons(command: Operator[StepForm], back: int, /, *, text: str | None 
 def _noted(template: str, path: Path, /) -> Finished:
     return Finished(reports=(("INFO", bpy.app.translations.pgettext_rpt(template).format(file_label(path.stem))),))
 
-
-def _kind[T: msgspec.Struct](preset: Preset[T], /) -> object:
-    """Record type of the presets, or the function reading them."""
-    return preset.decoder.type if isinstance(preset.decoder, msgspec.json.Decoder) else getattr(preset.decoder, "__code__", preset.decoder)
-
-
-def _lists[T: msgspec.Struct](listed: Listed[msgspec.Struct], preset: Preset[T], /) -> TypeIs[Listed[T]]:
-    return listed[0] == _kind(preset)
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-_LISTED: Final = Resource[dict[tuple[Identifier, object], Listed[msgspec.Struct]]](made=lambda _: nullcontext({}), renewed=lambda _: {})
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

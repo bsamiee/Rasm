@@ -22,7 +22,8 @@ from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.operations.blending import Blend
 from rasm.compositing.preparation.render import StagedRender
-from rasm.compositing.stacks.layers import Adjustment, IMAGE_OUTPUT, LayerStack, RenderPass, StackLayer
+from rasm.compositing.stacks.layers import IMAGE_OUTPUT, LayerStack, RenderPass, StackLayer
+from rasm.compositing.stacks.recombination import Recombined
 from rasm.compositing.stacks.store import SceneStacks
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.rna.structs import BpyStruct
@@ -61,7 +62,7 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
     @property
     def entries(self) -> tuple[Entry[R], ...]:
         """Every effect, those of the layer stack first."""
-        layers = () if self.stack is None else self.stack.layers
+        layers = () if self.stack is None else self.stack.walked()
         return (*(entry for layer in layers for entry in layer.effects), *self.effects.values())
 
     @classmethod
@@ -159,17 +160,17 @@ def _pictorial(content: Finish, /) -> Outcome[SceneLook]:
             look = SceneLook(stack=LayerStack((content,)))
         case LayerStack():
             look = SceneLook(stack=content)
-    layers = () if look.stack is None else look.stack.layers
+    layers = () if look.stack is None else tuple(look.stack.walked())
     pictures = tuple(layer for layer in layers if isinstance(layer.source, RenderPass) and layer.source.output == IMAGE_OUTPUT)
     refused = partial(Fault.of, Reason.OUTSIDE, "A finished picture")
-    others = (layer for layer in layers if layer not in pictures and not isinstance(layer.source, Adjustment))
+    others = (layer for layer in layers if layer not in pictures and isinstance(layer.source, RenderPass | Recombined))
     reading = (entry for entry in look.entries if (request := entry.record.requested) is not None and (request.passes or request.engines))
     faults = (
         *(Error(refused(layer.name, member="layers that read the picture of a view layer")) for layer in others),
         *(Error(refused(type(entry.record), member="effects that read no render pass")) for entry in reading),
     )
-    beneath = () if pictures or not layers else (StackLayer(PICTURE, RenderPass(layer=PICTURE)),)
-    return accumulated(faults).map(lambda _: msgspec.structs.replace(look, stack=LayerStack((*beneath, *layers)) if layers else None))
+    beneath = () if pictures else (StackLayer(PICTURE, RenderPass(layer=PICTURE)),)
+    return accumulated(faults).map(lambda _: msgspec.structs.replace(look, stack=LayerStack((*beneath, *look.stack.layers)) if look.stack is not None and layers else None))
 
 
 def _graded(image: ImageFile, catalog: EffectCatalog, config: PyOpenColorIO.Config, namespace: str, frame: int, look: SceneLook, linear: PyOpenColorIO.CPUProcessor, /) -> Outcome[ImageFile]:
@@ -177,7 +178,7 @@ def _graded(image: ImageFile, catalog: EffectCatalog, config: PyOpenColorIO.Conf
     height, width = image.pixels.shape[:2]
     aspect = image.header.get_float_attribute("PixelAspectRatio", 1.0)
     tile = Tile(planes=((COLOR_PASS, image.transformed(linear, PyOpenColorIO.ROLE_SCENE_LINEAR).rgba()),))
-    sources = () if look.stack is None else tuple(layer.source.layer for layer in look.stack.layers if isinstance(layer.source, RenderPass))
+    sources = () if look.stack is None else tuple(layer.source.layer for layer in look.stack.walked() if isinstance(layer.source, RenderPass))
     names = tuple(dict.fromkeys(sources or (PICTURE,)))
     passes = dict.fromkeys(names, LayerPasses(passes=(COLOR_PASS,), tiles=lambda _: (Ok(tile),)))
     before = frozenset(block.session_uid for block in bpy.data.all_ids)

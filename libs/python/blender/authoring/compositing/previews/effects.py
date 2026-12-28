@@ -161,7 +161,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         effects = SceneEffects(target, self.catalog, addon.manifest.id)
 
         def stacked(stack: LayerStack) -> Outcome[None]:
-            missing = tuple(layer.name for layer in stack.layers if isinstance(layer.source, RenderPass | Recombined))
+            missing = tuple(layer.name for layer in stack.walked() if isinstance(layer.source, RenderPass | Recombined))
             if missing:
                 return Error(Fault.of(Reason.ABSENT, target, member=f"preview render passes for {', '.join(missing)}"))
             added = SceneStacks(effects).add(stack, files=False, scope=scope)
