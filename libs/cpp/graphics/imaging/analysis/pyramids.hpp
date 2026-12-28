@@ -66,7 +66,7 @@ inline auto leveled(scheduling::Plan& plan, scheduling::Resource picture, schedu
 inline auto reduced(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, std::uint32_t halvings, const Imaging_pyramid& settings) -> scheduling::Resource {
     const auto made = [&] {
         auto level = scheduling::plane(content.format, pyramid_level_side(content.extent[0], halvings), pyramid_level_side(content.extent[1], halvings));
-        level.step = std::max(content.step, 1U) << halvings;
+        level.step = scheduling::step_at(content, halvings);
         const auto smaller = plan.scratch(level);
         fill_levels(plan, picture, content, {{.halvings = halvings, .target = smaller, .mip = 0U}}, settings);
         return smaller;
