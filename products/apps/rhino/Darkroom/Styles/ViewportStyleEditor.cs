@@ -623,7 +623,7 @@ internal static class ViewportStyleEditor {
             Gap = Gap.Row,
         }.Grown();
 
-        View FormOf(Seq<Group<Workspace>> groups) => new Form<Workspace>(form.State, groups) { Pictures = form.Pictures }
+        View FormOf(Seq<Group<Workspace>> groups) => new Form<Workspace>(form.State, groups)
             .Styled(new FormStyle { Sections = [static section => section with { Divided = true }] });
 
         static View.Scroll Column(Seq<View> children, Sizing width)
