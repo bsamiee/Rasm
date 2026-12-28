@@ -65,7 +65,7 @@ def test_catalog_orders_effects_inserted_out_of_order(extension: Extension, addo
     formation = extension.module("effects.formation.display").view_transform
     exposure = extension.module("effects.grade.exposure").exposure
     settled(written(camera_scene.render, ("engine",), "CYCLES"))
-    top, border, grade, base = (place_effect(camera_scene, effect) for effect in (dither, formation, exposure, detail.spatial_denoise))
+    top, border, grade, base = (place_effect(camera_scene, effect) for effect in (dither, formation, exposure, detail.denoise))
     assert tuple(camera_scene.compositor_effects) == (base, grade, border, top)
     refused(offered.moved(addon, camera_scene, border.name, Some(Toward.UP)), extension.vendored(Reason).OUTSIDE)
     assert tuple(camera_scene.compositor_effects) == (base, grade, border, top)

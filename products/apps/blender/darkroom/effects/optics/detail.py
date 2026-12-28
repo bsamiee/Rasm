@@ -10,6 +10,7 @@ import msgspec
 
 from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import DerivedInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, ResultOverBase
 from rasm.compositing.effects.scene_settings import Holds
@@ -203,7 +204,13 @@ denoise: Final = CompositorEffect(
     holds=Holds(scene=Snapshot.of(bpy.types.Scene, {("cycles", "use_denoising"): False})),
 )
 filtering: Final = TermFiltering(record=Denoise, filter=term_filter)
-sharpen: Final = CompositorEffect(Sharpen, scale=EffectScale.FINE, synonyms=("sharpness", "unsharp mask", "crisp", "detail", "clarity", "laplace"), animates=Some(later))
+sharpen: Final = CompositorEffect(
+    Sharpen,
+    scale=EffectScale.FINE,
+    synonyms=("sharpness", "unsharp mask", "crisp", "detail", "clarity", "laplace"),
+    derives=(DerivedInputs(of=lambda _addon, _scene, _entry: Ok({}), sockets=(LATER,)),),
+    animates=Some(later),
+)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
