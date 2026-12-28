@@ -17,7 +17,7 @@ public sealed record ProjectedCurves(params Seq<Curve> Values) : Shapes<Curve>(V
 }
 
 [Description("Lays curves or points on a plane, or on any number of meshes, surfaces and solids together. Without a direction each goes to its nearest place")]
-public sealed record Projection(Operand Onto) : IOperation<Seq<Curve>, ProjectedCurves> {
+public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, ProjectedCurves> {
     public Option<Vector3d> Along { get; init; }
 
     public bool Loose { get; init; }
