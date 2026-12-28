@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/layouts/unit_finish.h"
 #include "graphics/materials/metals/alloys.h"
 #include "graphics/materials/stage.h"
@@ -14,11 +15,9 @@
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #endif
@@ -26,12 +25,10 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(pattern) material_glass_screen {
-    packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between dots across and down, 0 for a whole face") USUAL(0.0F, 0.01F);
-    packed_float2 diameter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Diameter of a dot where the grade starts and where it ends") USUAL(0.0F, 0.01F);
-    packed_float2 grade PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Places down from the top edge of the pane where the grade starts and ends, or down the sheet where no pane is laid");
-    float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of every other row over the pitch");
+    material_fixings dots MEANING("Where its dots stand, counted from the top left corner of a pane, none for a whole face");
+    float diameter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Diameter of a dot, following a ramp where they shrink down a pane") USUAL(0.0F, 0.01F);
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(float2(pitch) * float2(1.0F, stagger > 0.0F ? 2.0F : 1.0F) * float(metal::all(float2(pitch) > 0.0F)))}}; }
+    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{dots.steps()}}; }
 
     auto operator()(const Surface_state held) const -> Dual<2>;
 #endif
@@ -43,10 +40,16 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_etching {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the open stencil that is cut, 0 for a face left alone");
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between islands of a spattered resist, 0 without one") USUAL(0.0002F, 0.003F);
     float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of the outline of an island, 1 for smooth bays, 0.4 for ragged ones and 4 for one size alone") USUAL(0.4F, 1.0F);
-    float depth PARAMETER(parameter_unit_meter, -0.002F, 0.02F, "Matter taken off where it is cut. Below 0 the mold was cut, and its bite stands up on the part") USUAL(-0.0002F, 0.002F);
+    float depth PARAMETER(parameter_unit_meter,
+        -0.002F,
+        0.02F,
+        "Matter taken off where it is cut, through a flash of color or a coat to what lies behind it. Below 0 the mold was cut, and its bite stands up on the part") USUAL(-0.0002F, 0.002F);
     float undercut PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Width of the wall around an island over that depth");
     uint32_t seed SEED("Draw of the resist");
-    STAGE
+#ifdef __METAL_VERSION__
+    auto bitten(const Surface_state held) const -> Dual<2>;
+#endif
+    WEAR
 } material_etching;
 
 typedef struct ROLE(finish, 0.5F) SUBJECT(form) material_glass_coating {
@@ -59,7 +62,8 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(form) material_glass_coating {
     material_tarnish tarnish MEANING("Sulfide that grows on a metal from behind where damp and air reach it, at its full thickness beside a loss");
     float veil PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that thickness grown over metal no loss has reached") USUAL(0.0F, 0.5F);
     material_constituent backing MEANING("Paint behind it, seen where it came away and from the back");
-    float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Thickness of the body, which stands up on the near face") USUAL(10.0F, 60.0F);
+    float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 1000.0F, "Thickness of the body with the paint behind it, which stands up on the near face and which a scratch has to go through")
+        USUAL(10.0F, 60.0F);
     float film PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Thickness of a clear film that colors light by interference, 0 for none") USUAL(0.05F, 1.0F);
     float film_ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of that film") USUAL(1.35F, 2.6F);
     float film_drift PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Spread of the logarithm of its thickness between places") USUAL(0.0F, 0.4F);
@@ -85,35 +89,27 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(light) material_glass_edge {
 
 [[gnu::always_inline]] inline auto material_glass_screen::operator()(const Surface_state held) const -> Dual<2> {
     const auto dotted = [&] {
-        const Surface_location place = from_corner(held);
-        const metal::float2x2 stated = metal::transpose(repeating(spacings()[0], held.period).stated);
-        const Dual<2> across = plane_axis(place, stated[0]);
-        const Dual<2> down = plane_axis(place, stated[1]);
-        const Dual<2> breadth = mix(Dual<2>(diameter.x), diameter.y, saturate((down - grade.x) * safe_div(1.0F, grade.y - grade.x)));
-        const Dual<2> center = fold(Steps<2U>(), Dual<2>(INFINITY), [&](const uint index, const Dual<2> nearest) {
-            const float row = metal::floor(down.value / pitch.y - 0.5F) + float(index);
-            const Dual<2> beside = across - pitch.x * (0.5F + stagger * (row - 2.0F * metal::floor(0.5F * row)));
-            return min(nearest, length(beside - pitch.x * metal::rint(beside.value / pitch.x), down - pitch.y * (row + 0.5F)));
-        });
-        const Dual<2> mean = saturate(squared(breadth) * (M_PI_4_F / (pitch.x * pitch.y)));
-        return breadth.value > 0.0F ? mix(mean, shape_coverage(center - breadth * 0.5F), frequency_clamp(held.site.footprint() / metal::min(pitch.x, pitch.y))) : Dual<2>();
+        return dots.on(from_corner(held), held.period, held.object).near(Dual<2>(), [&](const Dual<2> open, const Fixing dot) { return max(open, dot.covered(0.5F * diameter)); });
     };
-    return pitch.x > 0.0F && pitch.y > 0.0F ? dotted() : Dual<2>(1.0F);
+    return dots.spacing.x > 0.0F && dots.spacing.y > 0.0F ? dotted() : Dual<2>(1.0F);
 }
 
 // --- [FACES]
 
-[[gnu::always_inline]] inline auto material_etching::operator()(const Surface_state held) const -> Surface_state {
-    const auto bitten = [&] {
+[[gnu::always_inline]] inline auto material_etching::bitten(const Surface_state held) const -> Dual<2> {
+    const auto resisted = [&] {
         const Dual<2> resist = rough(held.stock, pitch, hurst, seed);
         return patches(resist, share, metal::length(resist.slope) * safe_div(undercut * metal::abs(depth), held.stock.footprint()));
     };
-    const auto cut = [&] {
-        const Dual<2> open = screen(held) * (pitch > 0.0F ? bitten() : Dual<2>(share));
-        const auto worked = with<&metal_surface_properties::roughness>(held.surface, face.roughness > 0.0F ? face.roughness : held.surface.roughness);
-        return held.replaced(worked, open, held.constituent, held.pores).raised(open * (face(held.stock, face.seed) - depth));
-    };
-    return share > 0.0F ? cut() : held;
+    return share > 0.0F ? screen(held) * (pitch > 0.0F ? resisted() : Dual<2>(share)) : Dual<2>();
+}
+
+[[gnu::always_inline]] inline auto material_etching::lost(const Surface_state held) const -> Dual<2> { return depth > 0.0F ? bitten(held) * depth : Dual<2>(); }
+
+[[gnu::always_inline]] inline auto material_etching::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
+    const Dual<2> open = bitten(held);
+    const auto worked = with<&metal_surface_properties::roughness>(held.surface, face.roughness > 0.0F ? face.roughness : held.surface.roughness);
+    return held.replaced(worked, open, held.constituent, held.pores).raised(open * (face(held.stock, face.seed) + metal::max(-depth, 0.0F)));
 }
 
 // --- [COATINGS]
@@ -121,7 +117,10 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(light) material_glass_edge {
 [[gnu::always_inline]] inline auto material_glass_coating::operator()(const Surface_state held) const -> Surface_state {
     const auto coated = [&] {
         constexpr float micrometer = 1.0e-6F;
-        const Dual<2> area = screen(held);
+        const Dual<2> worn = held.surroundings.worn;
+        const float covered = side > 0U ? 0.0F : depth * (held.surface.thickness + worn.value);
+        const Dual<2> open = screen(held);
+        const Dual<2> area = open * shape_coverage(worn - covered - thickness * micrometer);
         const Layer_loss lost = loss.lost(held);
         const float gone = lost.share.value;
         const float bitten = lost.beside(halo).value;
@@ -138,9 +137,10 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(light) material_glass_edge {
         };
         const Surface_state laid = share <= 0.0F ? held : side > 0U ? held.replaced(matter(backing), area * share, material_glass_constituent_backing) : painted();
         const auto filmed = [&] {
-            const float grown = film * uneven(held.stock.point, film_reach, brownian, film_drift, held.stock.footprint(), seed);
-            const auto colored = with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(laid.surface, 1.0F, grown, film_ior);
-            return laid.replaced(colored, area * (1.0F - lost.share), laid.constituent, laid.pores);
+            const Dual<2> grown = uneven(held.stock, film_reach, film_drift, seed) * film - worn * (1.0F / micrometer);
+            const auto colored = with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
+                laid.surface, 1.0F, metal::max(grown.value, 0.0F), film_ior);
+            return laid.replaced(colored, open * (1.0F - lost.share) * shape_coverage(-grown), laid.constituent, laid.pores);
         };
         return film > 0.0F ? filmed() : laid;
     };

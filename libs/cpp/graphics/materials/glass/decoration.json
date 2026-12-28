@@ -1,5 +1,19 @@
 {
-    "material_glass_screen": { "graded_dots": { "pitch": [0.008, 0.0069282], "diameter": [0.0095, 0.0012], "grade": [0.03, 0.28], "stagger": 0.5 }, "fine_dots": { "pitch": [0.003, 0.0025981], "diameter": [0.0018, 0.0018], "stagger": 0.5 } },
+    "material_glass_screen": {
+        "graded_dots": {
+            "source": "Chosen to shrink over a quarter of a meter from the head of a pane 1.2 m high",
+            "dots": { "spacing": [0.008, 0.0069282], "margin": [0.004, 0.0034641], "stagger": 0.5 },
+            "diameter": {
+                "field": { "stage": "field_ramp", "basis": "piece", "start": [0.0, 0.57, 0.0], "end": [0.0, 0.32, 0.0] },
+                "knots": [
+                    [0.0, 0.0095],
+                    [1.0, 0.0012]
+                ],
+                "lane": "share"
+            }
+        },
+        "fine_dots": { "dots": { "spacing": [0.003, 0.0025981], "margin": [0.0015, 0.0012991], "stagger": 0.5 }, "diameter": 0.0018 }
+    },
     "material_etching": {
         "etched": { "face": "acid_etched", "share": 1.0, "depth": 4e-5 },
         "etched_dots": { "base": "etched", "screen": "fine_dots" },
@@ -9,14 +23,30 @@
     },
     "material_glass_coating": {
         "frit": { "screen": "graded_dots", "body": { "color": [0.82, 0.83, 0.81], "roughness": 0.45 }, "share": 0.96, "thickness": 30.0 },
-        "windshield_band": { "screen": { "pitch": [0.003, 0.0025981], "diameter": [0.0036, 0.0004], "grade": [0.02, 0.06], "stagger": 0.5 }, "body": { "color": [0.012, 0.012, 0.013], "roughness": 0.4 }, "share": 1.0, "thickness": 20.0, "depth": 1.0 },
-        "silver": { "body": { "color": [0.9899, 0.9876, 0.9791], "roughness": 0.02, "metalness": 1.0 }, "share": 1.0, "backing": { "color": [0.2, 0.2, 0.21], "roughness": 0.5 }, "depth": 1.0 },
+        "windshield_band": {
+            "screen": {
+                "base": "fine_dots",
+                "diameter": {
+                    "field": { "stage": "field_ramp", "basis": "piece", "start": [0.0, -0.02, 0.0], "end": [0.0, -0.06, 0.0] },
+                    "knots": [
+                        [0.0, 0.0036],
+                        [1.0, 0.0004]
+                    ],
+                    "lane": "share"
+                }
+            },
+            "body": { "color": [0.012, 0.012, 0.013], "roughness": 0.4 },
+            "share": 1.0,
+            "thickness": 20.0,
+            "depth": 1.0
+        },
+        "silver": { "body": { "color": [0.9899, 0.9876, 0.9791], "roughness": 0.02, "metalness": 1.0 }, "share": 1.0, "backing": { "color": [0.2, 0.2, 0.21], "roughness": 0.5 }, "thickness": 50.0, "depth": 1.0 },
         "aluminum": { "base": "silver", "body": { "color": [0.9062, 0.9162, 0.9226] } },
         "two_way": { "base": "aluminum", "share": 0.6 },
         "gilded_dots": {
             "synonyms": ["verre eglomise", "gold leaf behind glass"],
             "base": "silver",
-            "screen": { "pitch": [0.03, 0.02598], "diameter": [0.016, 0.016], "stagger": 0.5 },
+            "screen": { "dots": { "spacing": [0.03, 0.02598], "margin": [0.015, 0.01299], "stagger": 0.5 }, "diameter": 0.016 },
             "body": { "color": [1.0533, 0.7833, 0.3425], "roughness": 0.12 },
             "backing": { "color": [0.015, 0.02, 0.03] },
             "source": "Chosen for leaf laid through a stencil and backed with dark paint"

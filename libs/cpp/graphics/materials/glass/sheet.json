@@ -77,8 +77,7 @@
         "cross_reeded": { "figure": { "pitch": [0.0127, 0.0127], "depth": 0.0012, "fillet": 0.0002 } },
         "prismatic": { "figure": { "corners": [{}, { "place": 0.5, "height": 1.0 }], "pitch": [0.011, 0.0], "depth": 0.0042, "fillet": 0.00025 } },
         "pyramid": { "figure": { "corners": [{}, { "place": 0.5, "height": 1.0 }], "pitch": [0.024, 0.024], "depth": 0.0035, "fillet": 0.0009 } },
-        "basket": { "figure": { "pitch": [0.0115, 0.0115], "depth": 0.00065, "fillet": 0.0006, "crossing": 1.0, "alternation": 1.0 } },
-        "hammered": { "figure": { "pitch": [0.0085, 0.0085], "depth": -0.0009, "fillet": 0.00018 }, "scatter": 0.88, "seed": 3 }
+        "basket": { "figure": { "pitch": [0.0115, 0.0115], "depth": 0.00065, "fillet": 0.0006, "crossing": 1.0, "alternation": 1.0 } }
     },
     "material_glass_trails": { "raindrop": { "spacing": 0.024, "width": 0.0012, "height": 0.0005, "wander": 0.0008, "reach": 0.04, "drop": 0.006, "drop_height": 0.0014, "drop_spacing": 0.07 } },
     "material_glass": {
@@ -95,7 +94,22 @@
         "cross_reeded": { "base": "reeded", "sheet": { "thickness": 0.005 }, "roller": "cross_reeded" },
         "prismatic": { "base": "reeded", "sheet": { "thickness": 0.006 }, "roller": "prismatic" },
         "basket": { "base": "reeded", "roller": "basket" },
-        "hammered": { "base": "reeded", "sheet": { "faces": [{ "base": "floated", "figures": [{ "pitch": [0.0016, 0.0024], "depth": 6e-6, "rounding": 0.6, "scatter": 1.0, "spread": 0.7 }] }] }, "roller": "hammered" },
+        "hammered": {
+            "base": "float",
+            "sheet": {
+                "faces": [
+                    {
+                        "figures": [
+                            { "pitch": [0.0016, 0.0024], "depth": 6e-6, "rounding": 0.6, "scatter": 1.0, "spread": 0.7 },
+                            { "pitch": [0.0085, 0.0085], "depth": -0.0009, "rounding": 0.3, "scatter": 0.88, "spread": 0.35 }
+                        ],
+                        "seed": 3
+                    },
+                    { "base": "rolled" }
+                ],
+                "thickness": 0.004
+            }
+        },
         "rain": { "base": "float", "sheet": { "faces": ["rain", "rolled"], "thickness": 0.004 } },
         "raindrop": { "base": "rain", "sheet": { "faces": [{ "base": "wavy", "roughness": 0.45 }, { "base": "rolled" }] }, "trails": "raindrop" },
         "cathedral": { "sheet": { "matrix": { "absorption": [95.0, 22.0, 48.0], "ior": 1.5234, "dispersion": 0.0156 }, "inclusions": ["drawn_seeds"], "cords": { "base": "melt", "amplitude": 1.24e-5, "wavelength": 0.004, "stretch": 2.0 }, "faces": ["wavy", "rolled"], "thickness": 0.003 } },

@@ -151,11 +151,33 @@
             { "stage": "material_glass", "base": "low_iron", "sheet": { "thickness": 0.006 } },
             { "stage": "material_etching", "base": "etched_dots" }
         ],
+        "etched_flashed_glass": {
+            "synonyms": ["acid-etched flashed glass", "etched ruby glass"],
+            "source": "Acid through a resist takes a flash of color down to the clear glass it lies on. Depth is chosen to pass the 0.4 mm flash, and the dots are chosen",
+            "width": 0.15,
+            "stages": [
+                { "stage": "material_glass", "base": "flashed_cobalt" },
+                { "stage": "material_etching", "base": "etched", "screen": { "dots": { "spacing": [0.012, 0.0103923], "margin": [0.006, 0.0051962], "stagger": 0.5 }, "diameter": 0.007 }, "depth": 0.00045 }
+            ]
+        },
         "fritted_glass": {
             "synonyms": ["frit glass", "screen-printed glass"],
             "stages": [
                 { "stage": "material_glass", "base": "low_iron", "sheet": { "thickness": 0.008 } },
-                { "stage": "material_glass_coating", "base": "frit" }
+                {
+                    "stage": "material_glass_coating",
+                    "base": "frit",
+                    "screen": {
+                        "diameter": {
+                            "field": { "stage": "field_ramp", "basis": "piece", "start": [0.0, -0.03, 0.0], "end": [0.0, -0.28, 0.0] },
+                            "knots": [
+                                [0.0, 0.0095],
+                                [1.0, 0.0012]
+                            ],
+                            "lane": "share"
+                        }
+                    }
+                }
             ]
         },
         "dichroic_glass": [

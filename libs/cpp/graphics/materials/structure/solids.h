@@ -395,7 +395,8 @@ inline auto material_solid::cleaved(const Surface_state held, const Body body) c
 }
 
 inline auto material_solid::operator()(const Surface_state held) const -> Surface_state {
-    return cleaved(held, [&](const Surface_state stock) { return formed(stock); });
+    const float left = thickness > 0.0F ? metal::max(thickness - held.surroundings.worn.value, FLT_EPSILON) : 0.0F;
+    return cleaved(held, [&, body = with<&material_solid::thickness>(*this, left)](const Surface_state stock) { return body.formed(stock); });
 }
 
 #endif

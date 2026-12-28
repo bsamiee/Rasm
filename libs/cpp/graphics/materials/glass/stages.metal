@@ -21,7 +21,7 @@ MATERIAL_SPACINGS(material_temper);
 
 // --- [FINISHES]
 
-MATERIAL_STAGE(material_etching);
+MATERIAL_LOSS(material_etching);
 MATERIAL_STAGE(material_glass_edge);
 MATERIAL_STAGE(material_glass_coating);
 MATERIAL_SPACINGS(material_glass_screen);
@@ -34,7 +34,7 @@ MATERIAL_STAGE(material_spacer);
 
 // --- [BREAKAGE]
 
-MATERIAL_STAGE(material_impact);
+MATERIAL_LOSS(material_impact);
 
 // --- [ICE]
 

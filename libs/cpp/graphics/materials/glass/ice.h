@@ -115,7 +115,9 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
         const uint field = branch(seed, held.element);
         const float front = grown_past(held, frame[2]).value;
         const float seen = frequency_clamp(pixel / diameter);
-        const auto strayed = [&](const uint lane) { return raggedness > 0.0F && seen > 0.0F ? rough(at, diameter, brownian, branch(field, lane + 1U)) * (raggedness / farthest_deviation) : Dual<2>(); };
+        const auto strayed = [&](const uint lane) {
+            return raggedness > 0.0F && seen > 0.0F ? rough(at, diameter, brownian, branch(field, lane + 1U)) * (raggedness / farthest_deviation) : Dual<2>();
+        };
         const Dual<2> strays[lanes / 2U]{strayed(0U), strayed(1U)};
 
         const auto train = [&](const uint place, const Embedded_body before) {
