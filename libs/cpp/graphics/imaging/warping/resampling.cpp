@@ -296,16 +296,11 @@ auto moved(const Box& from, const Warp_lens& lens, const Frame& frame) -> Move {
 }
 
 auto moved(const Box& from, warp_map_code kind, std::span<const std::byte> record, const Frame& frame) -> Move {
-#define WARP_STATED(name, type) \
-    case warp_map_code_##name: \
-        return moved(from, loaded<type>(record), frame);
-#define WARP_LISTED(name, type) \
-    case warp_map_code_##name: \
-        return moved(from, std::span<const type>{rows_of<type>(record)}, frame);
-    switch (kind) { WARP_MAPS(WARP_STATED, WARP_STATED, WARP_LISTED) }
+#define WARP_STATED(name, type) kind == warp_map_code_##name ? moved(from, loaded<type>(record), frame):
+#define WARP_LISTED(name, type) kind == warp_map_code_##name ? moved(from, std::span<const type>{rows_of<type>(record)}, frame):
+    return WARP_MAPS(WARP_STATED, WARP_STATED, WARP_LISTED) carried(from, Box::around(0.0F, 0.0F));
 #undef WARP_STATED
 #undef WARP_LISTED
-    std::unreachable();
 }
 
 // --- [CHAINS]

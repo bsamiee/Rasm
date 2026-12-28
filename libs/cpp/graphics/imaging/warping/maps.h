@@ -570,16 +570,10 @@ struct Warp_chain {
             const auto placed = [&]() __attribute__((always_inline)) { return warp_moved(answers.stated(plain), given..., Warp_site{at, extent, period}); };
             return (kinds >> uint(kind) & 1U) != 0U ? placed() : Warp_point{at, 1.0F, 0.0F};
         };
-#define WARP_STATED(name, type) \
-    case warp_map_code_##name: \
-        return by(parameters_of<type>(record));
-#define WARP_PICTURED(name, type) \
-    case warp_map_code_##name: \
-        return by(parameters_of<type>(record), host.plane(parameters_of<type>(record), record));
-#define WARP_LISTED(name, type) \
-    case warp_map_code_##name: \
-        return by(parameters_of<Warp_rows>(record), reinterpret_cast<const device type*>(payload_after<Warp_rows>(record)));
-        switch (kind) { WARP_MAPS(WARP_STATED, WARP_PICTURED, WARP_LISTED) }
+#define WARP_STATED(name, type) kind == warp_map_code_##name ? by(parameters_of<type>(record)):
+#define WARP_PICTURED(name, type) kind == warp_map_code_##name ? by(parameters_of<type>(record), host.plane(parameters_of<type>(record), record)):
+#define WARP_LISTED(name, type) kind == warp_map_code_##name ? by(parameters_of<Warp_rows>(record), reinterpret_cast<const device type*>(payload_after<Warp_rows>(record))):
+        return WARP_MAPS(WARP_STATED, WARP_PICTURED, WARP_LISTED) Warp_point{at, 1.0F, 0.0F};
 #undef WARP_STATED
 #undef WARP_PICTURED
 #undef WARP_LISTED
