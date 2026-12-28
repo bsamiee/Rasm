@@ -68,7 +68,7 @@
             "source": "Handbook of Mineralogy, https://www.handbookofmineralogy.org/pdfs/magnetite.pdf: Mohs 5.5 to 6.5"
         },
         "lepidocrocite": {
-            "matter": { "fresh": { "color": [0.4858, 0.1873, 0.035], "roughness": 0.82 }, "aged": { "color": [0.238, 0.082, 0.026], "roughness": 0.78 }, "turning": 1.2, "separation": 1.6, "scattering": 60000.0, "porosity": 0.35, "ior": 2.0 },
+            "matter": { "fresh": { "color": [0.4858, 0.1873, 0.035], "roughness": 0.82 }, "aged": { "color": [0.238, 0.082, 0.026], "roughness": 0.78 }, "turning": 0.23, "separation": 1.6, "scattering": 60000.0, "porosity": 0.35, "ior": 2.0 },
             "density": 4090.0,
             "metal": 0.629,
             "hardness": 0.5,
@@ -289,6 +289,7 @@
     "material_corrosion_system": {
         "steel": {
             "metal": "steel",
+            "general": 0.48,
             "inner": "magnetite",
             "outer": [
                 { "name": "lepidocrocite", "base": "lepidocrocite" },
@@ -314,7 +315,7 @@
             },
             "bleed": 0.006,
             "shedding": {
-                "fronts": { "preference": { "edge": 0.8, "seam": 1.0, "reach": 0.004 }, "sites": { "delay": 200.0, "speed": 0.0025, "speed_spread": 1.5, "raggedness": 0.8, "sizes": { "least": 0.0004687, "most": 0.06, "exponent": 1.705, "reach": 0.15, "contrast": 0.8, "bare": 0.2 } }, "seed": 16 },
+                "fronts": { "preference": { "edge": 0.8, "seam": 1.0, "reach": 0.004 }, "sites": { "delay": 200.0, "speed": 0.0013, "speed_spread": 0.68, "raggedness": 0.58, "sizes": { "least": 0.009, "most": 0.08, "exponent": 1.42, "reach": 0.09, "contrast": 0.53, "bare": 0.2 } }, "seed": 16 },
                 "age": 17.0,
                 "sheet": 7e-5,
                 "tread": 0.003,
@@ -372,6 +373,7 @@
         },
         "weathering_steel": {
             "metal": "weathering_steel",
+            "general": 0.54,
             "inner": "magnetite",
             "outer": [
                 { "name": "young_patina", "base": "young_patina" },
