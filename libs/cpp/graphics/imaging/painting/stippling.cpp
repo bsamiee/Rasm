@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +12,7 @@
 
 #include "graphics/imaging/analysis/structure_tensor.hxx"
 #include "graphics/imaging/filters/distance_transform.hxx"
+#include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -24,7 +24,6 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::halved;
 using scheduling::includes;
 using scheduling::Plan;
 using scheduling::plane;
@@ -45,16 +44,6 @@ struct Ground {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto totaled(Plan& plan, Resource darkness, const scheduling_resource& content) -> std::vector<Resource> {
-    const auto halvings = std::bit_width(std::max(content.extent[0], content.extent[1]) - 1U);
-    return std::ranges::fold_left(std::views::indices(halvings), std::pair{std::vector{darkness}, content}, [&](auto held, int) {
-        auto& [levels, finer] = held;
-        finer = halved(finer);
-        levels.push_back(plan.run({.function = "imaging_stipple_total"}, finer, {.resources = {levels.back()}}));
-        return held;
-    }).first;
-}
-
 auto divided(Plan& plan, Resource darkness, Resource sites, const scheduling_resource& placed, Resource along, const Record& record, bool stretches) -> Ground {
     const auto [width, height, depth] = plan.picture(scheduling_format_any).extent;
     const auto count = placed.extent[0] * placed.extent[1];
@@ -74,7 +63,9 @@ auto divided(Plan& plan, Resource darkness, Resource sites, const scheduling_res
 }
 
 auto carried(const imaging_stipple& stipple, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    return every(within_limits(stipple, stipple.dots, stipple.rounds, stipple.stretch, stipple.dark_stretch, stipple.stretch_power, stipple.joining),
+    return every(scheduling::sized(request),
+        scheduling::supplies(request, imaging_stipple_role_picture, "picture"),
+        within_limits(stipple),
         within("greatest_radius", stipple.greatest_radius, stipple.least_radius, 1.0),
         motion_span(stipple.motion, includes(request.held, imaging_stipple_role_motion)));
 }
@@ -91,8 +82,9 @@ auto planned(const imaging_stipple& stipple, const scheduling_request& request) 
         const auto kept = stipple.rounds > 0U ? plan.kept(imaging_stipple_role_sites, as_role(imaging_stipple_role_sites, placed)) : scheduling::Kept{};
         const bool goes_on = kept.previous != Resource::none;
         const auto started = [&] {
-            std::vector read{kept.previous, motion};
-            read.append_range(totaled(plan, darkness, plan.picture(scheduling_format_r32_float)));
+            std::vector read{kept.previous, motion, darkness};
+            std::ranges::for_each(halvings(plan.picture(scheduling_format_r32_float)) | std::views::drop(1),
+                [&](const scheduling_resource& level) { read.push_back(plan.run({.function = "imaging_stipple_total"}, level, {.resources = {read.back()}})); });
             return plan.run({.function = "imaging_stipple_start"}, placed, {.resources = std::move(read), .records = {record}});
         };
         const bool stands = goes_on && motion == Resource::none;

@@ -2,15 +2,14 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <ranges>
 #include <utility>
-#include <vector>
 
 #include "gradients.h"
+#include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
@@ -22,7 +21,6 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::halved;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -74,17 +72,17 @@ auto Potential::stated(std::uint32_t channel) const -> Record { return Record{im
 auto Potential::solved(Plan& plan, const scheduling_resource& result) const -> Resource { return problem.cycles > 0U ? settled(plan, result) : raised(plan, result); }
 
 auto Potential::raised(Plan& plan, const scheduling_resource& result) const -> Resource {
-    const auto levels = std::views::indices(static_cast<std::uint32_t>(std::bit_width(std::max(extent[0], extent[1]) - 1U)) + 1U);
-    const auto leveled = [&](scheduling_format format, std::uint32_t level) { return halved(plane(format, extent[0], extent[1]), level); };
-    const auto climbs = std::ranges::fold_left(levels, std::vector<Resource>{}, [&](std::vector<Resource> made, std::uint32_t level) {
-        const auto finer = made.empty() ? Resource::none : made.back();
-        made.push_back(plan.run(
-            {.function = "imaging_poisson_rises"}, leveled(scheduling_format_rg32_float, level), {.resources = {finer == Resource::none ? slopes : Resource::none, finer}, .records = {stated(0U)}}));
-        return made;
-    });
-    return std::ranges::fold_left(levels | std::views::reverse, Resource::none, [&](Resource coarse, std::uint32_t level) {
-        return plan.run({.function = "imaging_poisson_raised"}, level == 0U ? result : leveled(scheduling_format_r32_float, level), {.resources = {climbs[level], coarse}});
-    });
+    const auto levels = halvings(plane(scheduling_format_rg32_float, extent[0], extent[1]));
+    const auto count = static_cast<std::uint32_t>(levels.size());
+    const auto gather = [&](std::uint32_t level, Resource finer) {
+        return plan.run({.function = "imaging_poisson_rises"}, levels[level], {.resources = {level == 0U ? slopes : Resource::none, finer}, .records = {stated(0U)}});
+    };
+    const auto join = [&](std::uint32_t level, Resource fine, Resource coarse) {
+        auto height = levels[level];
+        height.format = scheduling_format_r32_float;
+        return plan.run({.function = "imaging_poisson_raised"}, level == 0U ? result : height, {.resources = {fine, coarse}});
+    };
+    return spread_levels(gather(0U, Resource::none), count, count, gather, join).front().joined;
 }
 
 auto Potential::settled(Plan& plan, const scheduling_resource& result) const -> Resource {
