@@ -143,7 +143,7 @@ internal static class Statistics {
             (var input, Measurement.Difference difference) when Stored(input) != Stored(difference.Reference)
                 => (Straight(input), difference with { Reference = Straight(difference.Reference) }),
             (var input, Measurement.Lighting measurement)
-                => (input.Content.Code() is metal_pixel_alpha.straight ? new Picture.Positional(input, new PositionalOperation.Premultiply()) : input, measurement),
+                => (input.Content.Code() is metal_pixel_alpha.straight ? new Picture.Positional(input, new PositionalOperation.Alpha(AlphaConvention.Associated)) : input, measurement),
             (var input, Measurement.Scope { Kind: VideoScope.Chromaticity { Signal.Transfer: not Transfer.Linear } color } scope)
                 => (Straight(new Picture.Point(input, color.Signal.Decode)), scope with { Kind = Lit(color) }),
             (var input, Measurement.ScopeCells { Kind: VideoScope.Chromaticity { Signal.Transfer: not Transfer.Linear } color } scope)
@@ -157,7 +157,7 @@ internal static class Statistics {
 
     private static bool Stored(Picture input) => input.Content.Code() is metal_pixel_alpha.premultiplied;
 
-    private static Picture Straight(Picture input) => Stored(input) ? new Picture.Positional(input, new PositionalOperation.Unpremultiply()) : input;
+    private static Picture Straight(Picture input) => Stored(input) ? new Picture.Positional(input, new PositionalOperation.Alpha(AlphaConvention.Straight)) : input;
 
     // --- [REDUCTIONS]
 

@@ -371,7 +371,8 @@ internal sealed class PictureGraph {
                 var steps => Lower(point, new Work.FusedChain(point.Input, steps)),
             },
             Picture.Positional positional => positional.Operation switch {
-                PositionalOperation.Unpremultiply when positional.Input is Picture.Positional { Operation: PositionalOperation.Premultiply } paired => Walked(paired.Input),
+                PositionalOperation.Alpha { Convention: var to } when to == AlphaConvention.Straight && positional.Input is Picture.Positional { Operation: PositionalOperation.Alpha { Convention: var from } } paired
+                    && from == AlphaConvention.Associated => Walked(paired.Input),
                 PositionalOperation.EdgeSource { Channel: var channel } when channel == EdgeChannel.Color => Walked(positional.Input),
                 var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, [step]))),
             },

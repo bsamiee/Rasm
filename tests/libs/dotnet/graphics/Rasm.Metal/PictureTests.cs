@@ -205,7 +205,7 @@ public sealed class PictureTests {
         Vector4 dimmed = new(new Vector3(0.2126f * 0.25f), 1f);
         Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => red), extent);
         SignalLight ink = new(blue, ColorTransform.Of([]));
-        PositionalOperation.Isolation isolate = new(mask, Gamut.StandardRgb, ink, Saturation: 0f, Dim: 0.25f, LineWidth: 2f, OutlineOpacity: 1f);
+        PositionalOperation.Overlay isolate = new(mask, ink, Gamut.StandardRgb) { Of = imaging_measure.red, Origin = 0.5f, OriginWidth = 2f, KeptFrom = 0.5f, Saturation = 0f, Dim = 0.25f };
         PixelFrame result = TestHost.Renderer.Rendered(new Picture.Positional(source, isolate), extent).Run();
 
         Vector4[] expected = PixelSamples.Create(extent.Width, 1, p => p.X switch { < 15 => dimmed, < 17 => blue, _ => red });
@@ -315,9 +315,8 @@ public sealed class PictureTests {
         Vector4 blue = new(0f, 0f, 1f, 1f);
         SignalLight warm = new(red, ColorTransform.Of([]));
         SignalLight cold = new(blue, ColorTransform.Of([]));
-        PositionalOperation.Contours lines = new(light, Gamut.StandardRgb, warm, cold, Step: 2f, Saturation: 1f, Dim: 1f,
-            LineWidth: 1f, ZeroWidth: 2f, LineOpacity: 1f) {
-            Burn = Some((2.6f, new OverlayHatch(warm, 6f, 0.5f))),
+        PositionalOperation.Overlay lines = new(light, cold, Gamut.StandardRgb) {
+            Reference = Metering.MiddleGray, Spacing = 2f, Above = warm, OriginWidth = 2f, Hatch = new OverlayHatch(warm, 2.6f, 6f, 0.5f),
         };
         PixelFrame image = TestHost.Renderer.Rendered(new Picture.Positional(black, lines), extent).Run();
 

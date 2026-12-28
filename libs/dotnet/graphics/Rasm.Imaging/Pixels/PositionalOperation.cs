@@ -53,8 +53,8 @@ public sealed record DifferenceAlpha(float Base, float Limit, float Slope) {
     public static DifferenceAlpha Opaque { get; } = new(1f, 1f, 0f);
 }
 
-[Description("Stripes drawn over a picture")]
-public sealed record OverlayHatch(SignalLight Color, float Pitch, float Opacity) {
+[Description("Stripes drawn over a picture where its field reaches a level")]
+public sealed record OverlayHatch(SignalLight Color, float From, float Pitch, float Opacity) {
     [Description("Angle of the hatch normal, clockwise from the right of the image")]
     public Angle Normal { get; init; } = Angle.FromDegrees(45d);
     [Description("Filled share of each repeat")]
@@ -71,17 +71,20 @@ public closed record PositionalOperation {
         public float Midpoint { get; init; } = 0.5f;
         public DifferenceAlpha Alpha { get; init; } = DifferenceAlpha.Opaque;
     }
-    public sealed record Contours(
-        Picture Light, Gamut Working, SignalLight Above, SignalLight Below, float Step, float Saturation, float Dim,
-        float LineWidth, float ZeroWidth, float LineOpacity) : PositionalOperation {
-        public float ReferenceLight { get; init; } = Metering.MiddleGray;
-        [Description("Stops of light from which the picture is hatched as burnt out")]
-        public Option<(float Stops, OverlayHatch Hatch)> Burn { get; init; }
-    }
-    public sealed record Isolation(
-        Picture Mask, Gamut Working, SignalLight Outline, float Saturation, float Dim,
-        float LineWidth, float OutlineOpacity, Option<OverlayHatch> Hatch = default) : PositionalOperation {
-        public Fraction Boundary { get; init; } = Fraction.Half;
+    [Description("Levels of a field drawn over the picture: lines at even steps, stripes from one level up, and the picture held back below another")]
+    public sealed record Overlay(Picture Field, SignalLight Line, Gamut Working) : PositionalOperation {
+        [Description("What of the field is its level")] public imaging_measure Of { get; init; } = imaging_measure.light;
+        [Description("Value at level 0, from where levels count in stops. None takes the measure itself as the level")] public Option<float> Reference { get; init; }
+        [Description("Level of the first line")] public float Origin { get; init; }
+        [Description("Levels from line to line, 0 for the first alone")] public float Spacing { get; init; }
+        [Description("Pixels across the first line")] public float OriginWidth { get; init; } = 1f;
+        [Description("Pixels across the others")] public float LineWidth { get; init; } = 1f;
+        [Description("Ink of the lines above the first. None takes that of the first and of those below it")] public Option<SignalLight> Above { get; init; }
+        public float LineOpacity { get; init; } = 1f;
+        [Description("Level from which the picture stays as it is")] public float KeptFrom { get; init; } = float.PositiveInfinity;
+        [Description("Color the picture keeps below that level")] public float Saturation { get; init; } = 1f;
+        [Description("Light it keeps there")] public float Dim { get; init; } = 1f;
+        public Option<OverlayHatch> Hatch { get; init; }
     }
     public sealed record Pull(SignalLight Color, PullField Field, float Highlights) : PositionalOperation;
     public sealed record Matte(Picture Table) : PositionalOperation {
@@ -113,9 +116,8 @@ public closed record PositionalOperation {
     public sealed record BrightPass(float Threshold, float Knee) : PositionalOperation;
     public sealed record FlickerGain(Picture Stops) : PositionalOperation;
     public sealed record Channels(Picture Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation;
-    public sealed record Opaque : PositionalOperation;
-    public sealed record Unpremultiply : PositionalOperation;
-    public sealed record Premultiply : PositionalOperation;
+    [Description("Color held with its alpha another way, whatever the picture says of it")]
+    public sealed record Alpha(AlphaConvention Convention) : PositionalOperation;
     public sealed record EdgeSource(EdgeChannel Channel, Gamut Working) : PositionalOperation;
     public sealed record Reciprocal : PositionalOperation;
 }

@@ -13,6 +13,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Metal;
 using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Capture;
@@ -213,12 +214,11 @@ internal static class RenderPicture {
         EffectContext context = graph.Context.Shown(DisplayDevice.Srgb);
         (Picture light, EffectContext scene) = graph.LightStep;
         Picture basePicture = graph.Root.Converted(graph.Context.Encoding, context.Encoding);
-        return (new Picture.Positional(basePicture, new PositionalOperation.Contours(light.Converted(scene.Encoding, new ColorEncoding(context.Working, new Transfer.Linear())),
-            context.Working, context.Encoded(stops.Above), context.Encoded(s_white), stops.Step,
-            Saturation: 0.35f, Dim: 0.82f, LineWidth: 0.62f, ZeroWidth: 1.05f, LineOpacity: 0.86f) {
-            Burn = Some((stops.BurnStops, new OverlayHatch(context.Encoded(s_burn), 9f, 0.55f) {
-                Normal = UnitsNet.Angle.FromDegrees(-45d), Duty = Fraction.Clamped(0.29f), FilterWidth = 1f,
-            })),
+        return (new Picture.Positional(basePicture, new PositionalOperation.Overlay(
+            light.Converted(scene.Encoding, ColorEncoding.Linear(context.Working)), context.Encoded(s_white), context.Working) {
+            Reference = Metering.MiddleGray, Spacing = stops.Step, Above = context.Encoded(stops.Above),
+            OriginWidth = 1.05f, LineWidth = 0.62f, LineOpacity = 0.86f, Saturation = 0.35f, Dim = 0.82f,
+            Hatch = new OverlayHatch(context.Encoded(s_burn), stops.BurnStops, 9f, 0.55f) { Normal = UnitsNet.Angle.FromDegrees(-45d), Duty = Fraction.Clamped(0.29f), FilterWidth = 1f },
         }), Reading.Pure(unit).As());
     }
 
@@ -229,9 +229,11 @@ internal static class RenderPicture {
             return graph.Steps.TakeWhile(step => earlier.Contains(step.Effect.Id)).Last;
         });
         return isolated.Mask.Plane(previous.Map(static step => step.Mixed).IfNone(original), previous.Map(static step => step.Context).IfNone(graph.Start))
-            .Map(mask => (mask.Fold(graph.Root, (root, plane) => new Picture.Positional(root, new PositionalOperation.Isolation(
-                plane, graph.Context.Working, graph.Context.Encoded(isolated.Outline), isolated.DimOutside ? 0.45f : 1f,
-                isolated.DimOutside ? 0.48f : 1f, LineWidth: 1.1f, OutlineOpacity: 0.95f, isolated.Hatch)))
+            .Map(mask => (mask.Fold(graph.Root, (root, plane) => new Picture.Positional(root, new PositionalOperation.Overlay(
+                plane, graph.Context.Encoded(isolated.Outline), graph.Context.Working) {
+                Of = imaging_measure.red, Origin = PictureKind.Isolated.Boundary, KeptFrom = PictureKind.Isolated.Boundary, OriginWidth = 1.1f, LineOpacity = 0.95f,
+                Saturation = isolated.DimOutside ? 0.45f : 1f, Dim = isolated.DimOutside ? 0.48f : 1f, Hatch = isolated.Hatch,
+            }))
                 .Converted(graph.Context.Encoding, ColorEncoding.Srgb), Reading.Pure(unit).As()));
     }
 

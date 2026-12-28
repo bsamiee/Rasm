@@ -148,10 +148,10 @@ public closed class Picture : KernelResource {
             Point point => point.Encoding.Fold(point.Input.Content, static (content, target) => content.Encoded(target)),
             Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),
             Positional pass => pass.Operation switch {
-                PositionalOperation.Difference or PositionalOperation.Contours or PositionalOperation.Isolation or PositionalOperation.Pull
+                PositionalOperation.Difference or PositionalOperation.Overlay or PositionalOperation.Pull
                     or PositionalOperation.PictureGrain or PositionalOperation.BrightPass
                     or PositionalOperation.PictureDamage or PositionalOperation.FlickerGain
-                    or PositionalOperation.ChromaKey or PositionalOperation.ThresholdMatte or PositionalOperation.ColorFill or PositionalOperation.Premultiply
+                    or PositionalOperation.ChromaKey or PositionalOperation.ThresholdMatte or PositionalOperation.ColorFill
                     => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
                 PositionalOperation.Matte or PositionalOperation.EdgeSource or PositionalOperation.WorldPosition
                     or PositionalOperation.Reciprocal => s_values,
@@ -159,8 +159,7 @@ public closed class Picture : KernelResource {
                     && pass.Input.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
                     => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
                 PositionalOperation.Channels => pass.Input.Content,
-                PositionalOperation.Opaque => pass.Input.Content.WithAlpha(AlphaConvention.Opaque),
-                PositionalOperation.Unpremultiply => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
+                PositionalOperation.Alpha { Convention: var held } => pass.Input.Content.WithAlpha(held),
             },
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
             Generated { Field: DrawnVectors drawn } => drawn.Reading is VectorReading.Ink ? new PixelContent.Colors(AlphaConvention.Associated, Some(drawn.Page)) : s_values,
@@ -181,11 +180,11 @@ public closed class Picture : KernelResource {
     // --- [ADJUSTMENTS]
 
     public Picture Opaque => Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
-        ? this : new Positional(this, new PositionalOperation.Opaque());
+        ? this : new Positional(this, new PositionalOperation.Alpha(AlphaConvention.Opaque));
 
     public Picture Straight => Content switch {
         PixelContent.Values => this,
-        PixelContent.Colors { Alpha: var alpha } when alpha == AlphaConvention.Associated => new Positional(this, new PositionalOperation.Unpremultiply()).Opaque,
+        PixelContent.Colors { Alpha: var alpha } when alpha == AlphaConvention.Associated => new Positional(this, new PositionalOperation.Alpha(AlphaConvention.Straight)).Opaque,
         PixelContent.Colors => Opaque,
     };
 
@@ -206,7 +205,7 @@ public closed class Picture : KernelResource {
             _ => BlendingMode.Normal.Mixed(this, new Point(this, grade), amount, []).IfNone(this),
         };
 
-    public Picture Recolored(Picture color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
+    public Picture Recolored(Picture color) => new Positional(color.WithAlpha(this), new PositionalOperation.Alpha(AlphaConvention.Associated));
 
     public Picture Drawn(PixelKernel kernel) => new KernelRun(kernel with { Reads = ((KernelResource)this).Cons(kernel.Reads) }, new KernelOutput.Picture()).Picture();
 

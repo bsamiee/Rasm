@@ -34,26 +34,30 @@ internal static class PixelKernels {
                     floor = gain.Floor,
                 };
             }),
-            PositionalOperation.Contours contours =>
-                from levels in Fault.Unless(contours.Step is > 0f and < float.PositiveInfinity && contours.ReferenceLight is > 0f and < float.PositiveInfinity,
-                    ImagingReason.Range, (contours.Step, contours.ReferenceLight))
-                from hatched in contours.Burn.Traverse(static burn => Hatched(burn.Hatch)).As()
-                select KernelRecord.Of(bind => hatched.Fold(new imaging_overlay {
-                    field = bind(contours.Light), above = bind(ColorKernels.Lit(contours.Above)), below = bind(ColorKernels.Lit(contours.Below)),
-                    measure = imaging_measure.light, light = new Light_weights { rgb = contours.Working.Luminance }, reference = contours.ReferenceLight, spacing = contours.Step,
-                    origin_width = contours.ZeroWidth, line_width = contours.LineWidth,
-                    above_opacity = contours.LineOpacity * contours.Above.Linear.W, below_opacity = contours.LineOpacity * contours.Below.Linear.W,
-                    kept_from = float.PositiveInfinity, saturation = contours.Saturation, dim = contours.Dim, hatched_from = contours.Burn.Map(static burn => burn.Stops).IfNone(float.PositiveInfinity),
-                }, (overlay, hatch) => hatch(bind, overlay))).Called(ShaderFunction.ImagingOverlaid),
-            PositionalOperation.Isolation isolation =>
-                from hatched in isolation.Hatch.Traverse(static held => Hatched(held)).As()
-                select KernelRecord.Of(bind => hatched.Fold(
-                    new imaging_overlay {
-                        field = bind(isolation.Mask), below = bind(ColorKernels.Lit(isolation.Outline)), measure = imaging_measure.red, light = new Light_weights { rgb = isolation.Working.Luminance },
-                        origin = (float)isolation.Boundary, origin_width = isolation.LineWidth, below_opacity = isolation.OutlineOpacity * isolation.Outline.Linear.W,
-                        kept_from = (float)isolation.Boundary, saturation = isolation.Saturation, dim = isolation.Dim, hatched_from = (float)isolation.Boundary,
-                    },
-                    (overlay, hatch) => hatch(bind, overlay))).Called(ShaderFunction.ImagingOverlaid),
+            PositionalOperation.Overlay overlay =>
+                from levels in Fault.Unless(overlay.Spacing is >= 0f and < float.PositiveInfinity && overlay.Reference.ForAll(static light => light is > 0f and < float.PositiveInfinity),
+                    ImagingReason.Range, (overlay.Spacing, overlay.Reference))
+                from hatch in overlay.Hatch.Filter(static held => held.Pitch is not 0f).Traverse(static held => Fault.Unless(held.Pitch is > 0f and < float.PositiveInfinity
+                    && held.FilterWidth is >= 0f and < float.PositiveInfinity && double.IsFinite((double)held.Normal.Radians), ImagingReason.Range, held).Map(_ => held)).As()
+                select KernelRecord.Of(bind => {
+                    SignalLight above = overlay.Above.IfNone(overlay.Line);
+                    imaging_overlay drawn = new() {
+                        field = bind(overlay.Field), above = bind(ColorKernels.Lit(above)), below = bind(ColorKernels.Lit(overlay.Line)),
+                        measure = overlay.Of, light = new Light_weights { rgb = overlay.Working.Luminance }, reference = overlay.Reference.IfNone(0f),
+                        origin = overlay.Origin, spacing = overlay.Spacing, origin_width = overlay.OriginWidth, line_width = overlay.LineWidth,
+                        above_opacity = overlay.LineOpacity * above.Linear.W, below_opacity = overlay.LineOpacity * overlay.Line.Linear.W,
+                        kept_from = overlay.KeptFrom, saturation = overlay.Saturation, dim = overlay.Dim, hatched_from = float.PositiveInfinity,
+                    };
+                    return hatch.Fold(drawn, (held, stripes) => held with {
+                        hatch = bind(ColorKernels.Lit(stripes.Color)),
+                        hatched_from = stripes.From,
+                        hatch_opacity = stripes.Opacity * stripes.Color.Linear.W,
+                        hatch_phase = (float)stripes.Phase,
+                        hatch_duty = (float)stripes.Duty,
+                        hatch_filter = stripes.FilterWidth,
+                        hatch_wave = new Vector2((float)double.Cos((double)stripes.Normal.Radians), (float)double.Sin((double)stripes.Normal.Radians)) * (float.Sqrt(2f) / stripes.Pitch),
+                    });
+                }).Called(ShaderFunction.ImagingOverlaid),
             PositionalOperation.Pull pull => pull.Field switch {
                 PullField.Illumination illumination => KernelRecord.Of(bind => new Lens_vignette {
                     color = bind(ColorKernels.Lit(pull.Color)), lens = new Lens { projection = illumination.Lens.Parameters() },
@@ -82,9 +86,7 @@ internal static class PixelKernels {
             PositionalOperation.Channels channels => KernelRecord.Of(bind => new Channels_parameters {
                 source = bind(channels.Source), red = channels.Red.Code(), green = channels.Green.Code(), blue = channels.Blue.Code(), alpha = channels.Alpha.Code(),
             }),
-            PositionalOperation.Opaque => new KernelRecord(ShaderFunction.Opaque),
-            PositionalOperation.Unpremultiply => Unpremultiply,
-            PositionalOperation.Premultiply => Premultiply,
+            PositionalOperation.Alpha { Convention: var held } => held.Map(straight: Unpremultiply, associated: Premultiply, opaque: new KernelRecord(ShaderFunction.Opaque)),
             PositionalOperation.EdgeSource edge => KernelRecord.Of(new imaging_edge_source {
                 measure = edge.Channel.Measure, light = edge.Channel == EdgeChannel.Luma ? new Light_weights { rgb = edge.Working.Luminance } : default,
             }),
@@ -93,16 +95,4 @@ internal static class PixelKernels {
 
     internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<Picture, metal_table_texture> bind)
         => scatter.Parameters(bind);
-
-    private static Fin<Func<Func<KernelSource, metal_table_texture>, imaging_overlay, imaging_overlay>> Hatched(OverlayHatch hatch)
-        => Fault.Unless(hatch.Pitch is >= 0f and < float.PositiveInfinity && hatch.FilterWidth is >= 0f and < float.PositiveInfinity
-                && double.IsFinite((double)hatch.Normal.Radians), ImagingReason.Range, (hatch.Pitch, hatch.FilterWidth, hatch.Normal))
-            .Map(Func<Func<KernelSource, metal_table_texture>, imaging_overlay, imaging_overlay> (_) => (bind, overlay) => hatch.Pitch is 0f ? overlay : overlay with {
-                hatch = bind(ColorKernels.Lit(hatch.Color)),
-                hatch_opacity = hatch.Opacity * hatch.Color.Linear.W,
-                hatch_phase = (float)hatch.Phase,
-                hatch_duty = (float)hatch.Duty,
-                hatch_filter = hatch.FilterWidth,
-                hatch_wave = new Vector2((float)double.Cos((double)hatch.Normal.Radians), (float)double.Sin((double)hatch.Normal.Radians)) * (float.Sqrt(2f) / hatch.Pitch),
-            });
 }
