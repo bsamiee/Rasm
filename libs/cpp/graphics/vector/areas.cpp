@@ -204,7 +204,10 @@ auto spread_of(std::span<const Quadratic> edges) -> vector_area {
         const auto angle = reach > 0x1p-20 * mean ? 0.5 * std::atan2(skew, 0.5 * (across - down)) : 0.0;
         const auto side = [](double variance) static { return std::sqrt(12 * std::max(variance, 0.0)); };
         return vector_area{
-            .middle = packed(origin + middle), .along = packed(simd_double2{std::cos(angle), std::sin(angle)}), .size = packed(simd_double2{side(mean + reach), side(mean - reach)}), .covered = static_cast<float>(first.x)
+            .middle = packed(origin + middle),
+            .along = packed(simd_double2{std::cos(angle), std::sin(angle)}),
+            .size = packed(simd_double2{side(mean + reach), side(mean - reach)}),
+            .covered = static_cast<float>(first.x)
         };
     };
     return first.x > 0 ? described() : vector_area{.middle = packed(origin), .along = {1, 0}, .size = {0, 0}, .covered = 0};
