@@ -262,6 +262,11 @@ struct Skin_scale {
     float bared MEANING("Share of the pixel that sees through a crack") = 0.0F;
 };
 
+struct Yarn_flank {
+    float sunk MEANING("Meters its face lies below the one that ends at its widest place") = 0.0F;
+    float2 aside MEANING("Meters it lies beside the place that shows it") = 0.0F;
+};
+
 struct Yarn_section {
     Dual<2> height;
     float cover;
@@ -286,6 +291,7 @@ struct Yarn_section {
     float end_face;
     uint ply;
     uint key;
+    Yarn_flank flank{};
     float exposed MEANING("Share of its width in sight where it is a mean over a strip, 0 for a section at one place") = 0.0F;
 
     auto area() const -> Dual<2> { return {cover, edge}; }
@@ -576,6 +582,19 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
         const Dual<2> standing = path.lift + squash * elevation * ply.outline;
         const Dual<2> worn = max(min(yarn.abrasion * path.crest * (1.0F - squared(v)), 0.5F * path.radius), standing - path.limit);
         const Lattice_repeat streaks = Lattice_repeat::fitted(float2(round, 0.0F), float2(yarn.streak_length));
+        const auto turned_under = [&]() -> Yarn_flank {
+            constexpr float rim_share = 0.12F;
+            constexpr float lowest = 0.6F;
+            const float bent = metal::max(yarn.fullness, 2.0F);
+            const float shown = metal::length(float2(u.value, v.value));
+            const float brink = metal::sqrt(1.0F - metal::powr(1.0F - rim_share, bent));
+            const float past = metal::saturate((shown - 1.0F + rim_share) / rim_share);
+            const float level = metal::mix(brink, -lowest, past);
+            const float resolved = frequency_clamp(pixel.value / (2.0F * rim_share * radius.value)) * (1.0F - end_face) * ply.coherence.value;
+            const float away = metal::powr(1.0F - level * level, 1.0F / bent) - shown;
+            const float2 outward = (u.value * path.heading + v.value * float2(-path.heading.y, path.heading.x)) / metal::max(shown, FLT_EPSILON);
+            return past > 0.0F ? Yarn_flank{resolved * (squash * radius * (dome - level)).value, (resolved * radius.value * away) * outward} : Yarn_flank{};
+        };
         const Skin_scale scale = yarn.skin.at(distance, path.key, round, metal::length(distance.slope * footprint));
         return {
             .height = standing + scale.rise,
@@ -600,7 +619,8 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
             .projected_run = run,
             .end_face = end_face,
             .ply = ply.index,
-            .key = path.key
+            .key = path.key,
+            .flank = turned_under()
         };
     };
     const auto averaged = [&]() __attribute__((always_inline)) -> Yarn_section {
@@ -884,9 +904,11 @@ template <typename Gathered>
         const Cloth_sample seen = average_yarn_appearance(rubbed, toned, section.heading, smooth, 1.0F - section.fiber / section.radius.value, section.exposed);
         return with<&Cloth_sample::element>(seen, section.key);
     };
-    return section.exposed > 0.0F  ? averaged()
-           : fiber.diameter > 0.0F ? fibered()
-                                   : Cloth_sample::lying(fiber, 0.0F, float3(section.heading, 0.0F), slope_normal(smooth.slope), smooth, 0.0F, section.key);
+    const Cloth_sample seen = section.exposed > 0.0F  ? averaged()
+                              : fiber.diameter > 0.0F ? fibered()
+                                                      : Cloth_sample::lying(fiber, 0.0F, float3(section.heading, 0.0F), slope_normal(smooth.slope), smooth, 0.0F, section.key);
+    const float level = seen.height - section.flank.sunk;
+    return with<&Cloth_sample::height, &Cloth_sample::relief, &Cloth_sample::hung>(seen, level, seen.relief + level * level - seen.height * seen.height, section.flank.aside);
 }
 
 // --- [DYES]
