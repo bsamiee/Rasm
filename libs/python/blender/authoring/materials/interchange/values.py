@@ -28,7 +28,7 @@ from msgspec.structs import replace
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.nodes.geometry.attributes import shader_attribute
+from rasm.nodes.geometry.fields import shader_attribute
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
