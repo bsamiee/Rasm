@@ -33,7 +33,11 @@ typedef struct SLOT(guide) material_guide {
     field_response response;
     uint32_t field MEANING("Field followed, counted from 1, 0 where the response alone gives one value everywhere");
     field_lane lane;
-    packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width and height of the area prepared around the origin, for a figure read in the frame of a piece or of its stock. 0 prepares the baked domain, which repeats on a tile and keeps the value of its border past any other edge");
+    packed_float2 extent PARAMETER(parameter_unit_meter,
+        0.0F,
+        INFINITY,
+        "Width and height of the area prepared around the origin, for a figure read in the frame of a piece or of its stock. 0 prepares the baked domain, which repeats on a tile and keeps the value "
+        "of its border past any other edge");
 #ifdef __METAL_VERSION__
     auto stated() const -> bool { return field != 0U || response.knots.count != 0U; }
 
