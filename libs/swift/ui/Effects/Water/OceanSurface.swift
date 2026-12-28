@@ -55,7 +55,7 @@ internal import Synchronization
             .waves: try raised(over: bands, at: frame.context.time, into: &graph), .foam: foam?.age, .sunlight: sunlight, .surroundings: scene.surroundings?.radiance
         ]
         let given = try fields.mapValues { image in image.map { image in Pass.Plan.Resource.texture(image) } }.merging(laid(of: textures, in: frame, into: &graph)) { _, laid in laid }
-        let region = ripples.map { ripples in effect_water_ripples(corner: packed_float2(ripples.corner), size: packed_float2(ripples.size), highest: ripples.highest) }
+        let region = ripples.map { ripples in effect_water_ripples(corner: .init(x: ripples.corner.x, y: ripples.corner.y), size: .init(x: ripples.size.x, y: ripples.size.y), highest: ripples.highest) }
         let surroundings = scene.environment
         let plan = Pass.Plan(size: SIMD2(target.width, target.height), reading: given, writing: [.picture: .texture(target)], library: .bundle(EffectLibrary.bundle)) {
             [look, lamps, level, steps, samples] request, storage, bytes, refusal in
