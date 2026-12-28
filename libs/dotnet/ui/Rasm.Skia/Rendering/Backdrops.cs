@@ -129,8 +129,7 @@ internal static class Backdrops {
             && coverage.Contains(mapped);
 
     private static Option<SKShader> Mapped(PaintPass pass, SKImage image, SKRect frame, SKMatrix pane, SKMatrix node) {
-        if (image is not { Width: > 0, Height: > 0 } || !Figure.Placeable(frame) || !ImageRules.FinitePositive(frame.Size)
-            || !node.TryInvert(out SKMatrix inverse))
+        if (image is not { Width: > 0, Height: > 0 } || !Figure.HasArea(frame) || !node.TryInvert(out SKMatrix inverse))
             return None;
 
         SKRect pixels = image.Info.Rect;

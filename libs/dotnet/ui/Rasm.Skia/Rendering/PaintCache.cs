@@ -84,7 +84,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     // --- [LAYERS]
 
     internal void Enter(SKCanvas canvas, SKRect hint, SKPaint? paint, bool filtered) {
-        bool bounded = Figure.Placeable(hint) && ImageRules.FinitePositive(hint.Size);
+        bool bounded = Figure.HasArea(hint);
         if (Precision is SKCanvasSaveLayerRecFlags.None) {
             _ = bounded ? canvas.SaveLayer(hint, paint) : canvas.SaveLayer(paint);
             return;

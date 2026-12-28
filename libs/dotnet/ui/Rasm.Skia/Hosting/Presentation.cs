@@ -4,7 +4,6 @@ using Rasm.Editing;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
-using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
@@ -120,7 +119,7 @@ public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corn
     public Option<Unicolour> Transmission { get; init; }
 
     public Option<SKRect> Visible(SKRect clip)
-        => Some(SKRect.Intersect(Frame, clip)).Filter(static visible => visible is { Width: > 0f, Height: > 0f } && Figure.Placeable(visible));
+        => Some(SKRect.Intersect(Frame, clip)).Filter(Figure.HasArea);
 
     public Option<SKRect> Sampling(SKRect clip) {
         Option<float> margin = Backdrop switch {

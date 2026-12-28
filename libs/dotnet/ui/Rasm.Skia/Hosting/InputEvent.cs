@@ -104,7 +104,7 @@ public closed record InputEvent {
     [Description("The same event where the panes are drawn through a matrix, given its inverse")]
     public InputEvent Transformed(SKMatrix matrix) {
         Matrix4x4 transform = (SKMatrix44)matrix;
-        return matrix.IsIdentity || !InputCoordinates.IsFinite(matrix)
+        return matrix.IsIdentity || !matrix.Finite
             ? this
             : this switch {
                 Located located => Reproject(located, Vector4.Transform((Vector2)located.At, transform)),
@@ -138,11 +138,6 @@ internal static class InputCoordinates {
     internal static float Finite(float value) => float.IsFinite(value) ? value : 0f;
 
     internal static Vector2 Finite(Vector2 vector) => new(Finite(vector.X), Finite(vector.Y));
-
-    internal static bool IsFinite(SKMatrix matrix)
-        => float.IsFinite(matrix.ScaleX) && float.IsFinite(matrix.SkewX) && float.IsFinite(matrix.TransX)
-            && float.IsFinite(matrix.SkewY) && float.IsFinite(matrix.ScaleY) && float.IsFinite(matrix.TransY)
-            && float.IsFinite(matrix.Persp0) && float.IsFinite(matrix.Persp1) && float.IsFinite(matrix.Persp2);
 
     internal static Option<SKPoint> OptionalFinite(Option<SKPoint> point) => point.Filter(static at => Figure.Placeable(at));
 

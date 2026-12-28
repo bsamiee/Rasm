@@ -50,8 +50,7 @@ public sealed class SpatialIndex<T> where T : notnull {
 
     public bool Overlaps(SKRect region) {
         SKRect box = region.Standardized;
-        return box is { Width: > 0f, Height: > 0f } && Figure.Placeable(box)
-            && _tree.Match(Some: tree => tree.Query(BoxOf(box)).Any(Intersects), None: () => _entries.Any(Intersects));
+        return Figure.HasArea(box) && _tree.Match(Some: tree => tree.Query(BoxOf(box)).Any(Intersects), None: () => _entries.Any(Intersects));
 
         bool Intersects(Entry entry) => entry.Bounds is { Width: > 0f, Height: > 0f } bounds && bounds.IntersectsWith(box);
     }

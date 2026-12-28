@@ -128,7 +128,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
     }
 
     private static void Clipped(SKCanvas canvas, SKMatrix device, Seq<SKRect> damage) {
-        Seq<SKRect> ready = damage.Filter(static rect => ImageRules.FinitePositive(rect.Size) && Figure.Placeable(rect));
+        Seq<SKRect> ready = damage.Filter(Figure.HasArea);
         if (device is not { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f }) {
             using SKPath path = Outline.Built(builder => ready.Iter(rect => builder.AddRect(rect)));
             canvas.ClipPath(path);
@@ -381,7 +381,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
     }
 
     private static Unit Pictured(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, View.Image image, SKImage source, SKRect target) {
-        if (!ImageRules.FinitePositive(target.Size) || !Figure.Placeable(target))
+        if (!Figure.HasArea(target))
             return unit;
 
         SKRect crop = image.Rules.SourceCrop(image.Source.Info.Size, source.Info.Size);

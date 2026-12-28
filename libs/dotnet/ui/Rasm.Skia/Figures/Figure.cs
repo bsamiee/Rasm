@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
-using BitFaster.Caching.Lru;
 using MathNet.Numerics.Statistics;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.Buffer;
@@ -198,8 +197,7 @@ public closed record Figure : IInterpolated<Figure> {
 
         private protected override Seq<DataPoint> Read(PlotPlane plane) => toSeq(Enumerable.Range(0, Values.Items.Length)).Choose(index => Reading(plane, index));
 
-        internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen)
-            => frame.Plane.Enclose(path, frame, pen, frame.Plane.Spans(PhysicalAxis.Horizontal, None), frame.Plane.Spans(PhysicalAxis.Vertical, None));
+        internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) => new Region().Interior(path, frame, pen);
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => Nearest(frame, local).IsSome;
 
@@ -284,21 +282,12 @@ public closed record Figure : IInterpolated<Figure> {
             Vertices.Cons(Holes).AsEnumerable().ForEach((loop, index) => {
                 bool closed = Closed || index > 0;
                 Vector2[] placed = !Straight && frame.Plane is PlotPlane.Polar ? frame.Plane.Fractions([.. loop]) : frame.Plane.Wrapped(loop);
-                SKPoint[] Segment(Vector2 from, Vector2 to) {
-                    (SKPoint start, SKPoint end) = pen.Snapped(frame.Projected(from), frame.Projected(to));
-                    return [start, end];
-                }
-
                 Seq<Vector2[]> lines = closed ? placed switch {
                     [var first, _, .., var last] when first == last => [placed[..^1]],
                     _ => [placed],
                 } : Unbroken(placed);
-                lines.Iter(line =>
-                    Interpolation.Edges(path, (Interpolation == Interpolation.Linear && !Straight, line) switch {
-                        (true, [var from, var to]) when !closed && frame.Plane.Separable => Segment(from, to),
-                        (true, _) => frame.Walked(line, closed, pen),
-                        _ => [.. frame.Projected(line).DistinctUntilChanged()],
-                    }, Interpolation.Chords, closed));
+                lines.Iter(line => Interpolation.Edges(path, Interpolation == Interpolation.Linear && !Straight
+                    ? frame.Edge(line, closed, pen) : [.. frame.Projected(line).DistinctUntilChanged()], Interpolation.Chords, closed));
             });
         }
 
@@ -444,106 +433,6 @@ public closed record Figure : IInterpolated<Figure> {
                 .Map(axis => axis.Placed(Ticks, Spacing.IfNone(pen.Spacing) / frame.Pixels(Along)).Map(static tick => (tick.Share, tick.Major))).IfNone([]));
     }
 
-    private sealed class PointIndex(Seq<SKPoint> points) {
-        private static readonly FastConcurrentLru<(Seq<Vector2> Values, PlotFrame Frame), PointIndex> s_displayed = new(capacity: 256);
-
-        private readonly Func<Option<PhysicalAxis>, SpatialIndex<(SKPoint At, int Index)>> _projected = memo((Option<PhysicalAxis> along) => {
-            Seq<(SKPoint At, int Index)> finite = points.Map(static (at, index) => (At: at, Index: index)).Filter(static point => Figure.Placeable(point.At))
-                .Map(point => (At: Project(point.At, along), point.Index));
-            return SpatialIndex.Of(along.Fold(finite, static (held, axis) => toSeq(held.OrderByDescending(point => axis.Of(point.At))))
-                .Map(static point => (SKRect.Create(point.At, SKSize.Empty), point)));
-        });
-
-        internal static (PointIndex Index, SKPoint Local) Displayed(Seq<Vector2> values, PlotFrame frame, SKPoint local) {
-            (PlotFrame anchored, SKPoint at) = frame.Anchored(local);
-            return (s_displayed.GetOrAdd((values, anchored), static key => new PointIndex(key.Frame.Points(key.Values))), at);
-        }
-
-        internal static Option<int> Closest(Seq<Vector2> values, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, Func<Vector2, bool> admitted) {
-            (PointIndex index, SKPoint at) = Displayed(values, frame, local);
-            return index.Closest(at, along, SKRect.Inflate(SKRect.Create(frame.Box.Location + (at - local), frame.Box.Size), 1f, 1f), held => admitted(values[held]));
-        }
-
-        internal Option<int> Closest(SKPoint local, Option<PhysicalAxis> along, SKRect window, Func<int, bool> admitted) {
-            (SKPoint origin, SKPoint low, SKPoint high) = (Project(local, along), Project(window.Location, along), Project(new SKPoint(window.Right, window.Bottom), along));
-            SpatialIndex<(SKPoint At, int Index)> index = _projected(along);
-            return index.Nearest(origin).Bind(point => index.Query(point.At).Map(static held => held.Index).Find(admitted))
-                || toSeq(index.Query(new SKRect(low.X, low.Y, high.X, high.Y)).OrderBy(point => Distance(point.At, origin)).ThenBy(static point => point.Index))
-                    .Map(static point => point.Index).Find(admitted);
-        }
-
-        internal bool Covers(SKPoint local, float radius, Func<int, float, bool> hit)
-            => _projected(None).Query(SKRect.Inflate(SKRect.Create(local, SKSize.Empty), radius, radius)).Exists(point => hit(point.Index, Distance(point.At, local)));
-
-        private static float Distance(SKPoint from, SKPoint to) => (float)double.Hypot((double)to.X - from.X, (double)to.Y - from.Y);
-
-        private static SKPoint Project(SKPoint at, Option<PhysicalAxis> along)
-            => along.Fold((Vector2)at, static (point, axis) => axis.With(Vector2.Zero, axis.Of(point)));
-    }
-
-    private sealed class BarColumns(Bars bars, PlotFrame frame) {
-        private readonly (int First, int Count, int Stride) _drawn = Drawn(bars, frame);
-
-        internal bool Single => _drawn.Stride is 1;
-
-        private static (int First, int Count, int Stride) Drawn(Bars bars, PlotFrame frame) {
-            (int start, int end) = bars.Values.Visible(frame.Plane, bars.Domain);
-            int stride = bars.Floor.Items.Length is 1 && frame.Plane.Separable && frame.Pixels(PhysicalAxis.Horizontal) / (float)bars.MinimumPixels is > 0f and < float.PositiveInfinity and var columns
-                ? int.Clamp(int.CreateSaturating(float.Ceiling((end - start) / columns)), 1, int.Max(1, end - start)) : 1;
-            int first = start / stride;
-            return (first, start == end ? 0 : (end - 1) / stride - first + 1, stride);
-        }
-
-        private Seq<(SKRect Rect, DataPoint Datum)> From(int index) {
-            int count = int.Min(_drawn.Stride, bars.Values.Items.Length - index);
-            float half = (float)(count * (double)(float)bars.Width * frame.Plane.Bandwidth * double.Abs(bars.Values.Spacing(bars.Domain)) / 2d);
-            float center = float.Lerp(bars.Values.Across(bars.Domain, index), bars.Values.Across(bars.Domain, index + count - 1), 0.5f);
-            return from floor in bars.Floor.At(index).Filter(float.IsFinite).ToSeq()
-                   from side in Seq(-1, 1)
-                   from peak in bars.Values.PeakAt(index, index + count, minimum: side < 0).ToSeq()
-                   let bar = new SKRect(center - half, floor, center + half, peak.Value)
-                   where bar.Width is > 0f and < float.PositiveInfinity && float.IsFinite(bar.Height) && MathF.Sign(bar.Height) == side
-                   select (bar, new DataPoint(peak.Index, new Vector2(bars.Values.Across(bars.Domain, peak.Index), peak.Value)));
-        }
-
-        internal void Enclose(SKPathBuilder path, Pen pen) {
-            PlotPlane plane = frame.Plane;
-            (Axis across, Axis up) = (plane.Ruler(PhysicalAxis.Horizontal), plane.Ruler(PhysicalAxis.Vertical));
-            Vector2[] corners = plane.Fractions([.. toSeq(Enumerable.Range(_drawn.First, _drawn.Count)).Bind(column => From(column * _drawn.Stride))
-                .Bind(static bar => Seq((Vector2)bar.Rect.Location, new Vector2(bar.Rect.Right, bar.Rect.Bottom)))]);
-            toSeq(Enumerable.Range(0, corners.Length / 2)).Iter(index => {
-                (Vector2 low, Vector2 high) = (corners[2 * index], corners[2 * index + 1]);
-                plane.Enclose(path, frame, pen, across.Covered(low.X, high.X), up.Covered(low.Y, high.Y));
-            });
-        }
-
-        internal Seq<(SKRect Rect, DataPoint Datum)> At(SKPoint local)
-            => frame.Valued(local).Filter(Placeable).Map(at => (at.Y, Column: bars.Values.IndexAt(bars.Domain, at.X) / _drawn.Stride))
-                .Filter(held => held.Column >= _drawn.First && held.Column - _drawn.First < _drawn.Count)
-                .Map(held => toSeq(From(held.Column * _drawn.Stride).OrderBy(bar =>
-                    float.Abs(held.Y - float.Clamp(held.Y, float.Min(bar.Rect.Top, bar.Rect.Bottom), float.Max(bar.Rect.Top, bar.Rect.Bottom)))))).IfNone([]);
-
-        internal Option<DataPoint> Closest(SKPoint local, PhysicalAxis along, float reach, Func<Vector2, bool> admitted) {
-            int last = _drawn.First + _drawn.Count;
-            Option<(int Start, int End)> reached = along == PhysicalAxis.Horizontal && float.IsFinite(reach) && frame.Rectilinear
-                ? frame.Valued([new SKPoint(local.X - reach, local.Y), new SKPoint(local.X + reach, local.Y)])
-                    .Filter(static points => points.ForAll(Placeable)).Map(points => {
-                        int left = bars.Values.IndexAt(bars.Domain, points[0].X) / _drawn.Stride;
-                        int right = bars.Values.IndexAt(bars.Domain, points[1].X) / _drawn.Stride;
-                        return (int.Max(_drawn.First, int.Min(left, right)), int.Min(last, int.Max(left, right) + 1));
-                    })
-                : None;
-            (int start, int end) = reached.IfNone((_drawn.First, last));
-            return (along == PhysicalAxis.Horizontal ? At(local).Map(static bar => bar.Datum).Find(datum => admitted(datum.Value)) : None)
-                || toSeq(from column in Enumerable.Range(start, int.Max(0, end - start))
-                         from bar in From(column * _drawn.Stride)
-                         where admitted(bar.Datum.Value)
-                         let point = frame.Point(bar.Datum.Value)
-                         orderby float.Abs(along.Of(local) - along.Of(point)), float.Abs(along.Cross.Of(local) - along.Cross.Of(point))
-                         select bar.Datum).Head;
-        }
-    }
-
     private static readonly ResourceCache<(Figure Figure, PlotFrame Frame, float Radius), SKPath> s_hits = new(static path => path.Dispose());
     private static readonly Messages s_messages = Messages.Of(typeof(Figure).Assembly);
 
@@ -584,6 +473,9 @@ public closed record Figure : IInterpolated<Figure> {
 
     public static bool Placeable(SKRect box)
         => Placeable(box.Location) && Placeable(new Vector2(box.Right, box.Bottom)) && Placeable(new Vector2(box.Width, box.Height));
+
+    [Description("Whether a box has room on both sides, where it can be drawn")]
+    internal static bool HasArea(SKRect box) => box is { Width: > 0f, Height: > 0f } && Placeable(box);
 
     private static bool Same(Seq<Vector2> one, Seq<Vector2> other)
         => one.AsSpan() == other.AsSpan() || MemoryMarshal.AsBytes(one.AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(other.AsSpan()));

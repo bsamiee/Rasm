@@ -120,7 +120,7 @@ internal static class PaneLayout {
         SKPoint anchor = preferred.Location;
         SKRect reach = SKRect.Inflate(room, margin, margin);
         Seq<SKRect> nearby = occupied.Map(static box => box.Standardized)
-            .Filter(box => Figure.Placeable(box) && box is { Width: > 0f, Height: > 0f } && box.IntersectsWithInclusive(reach)).Strict();
+            .Filter(box => Figure.HasArea(box) && box.IntersectsWithInclusive(reach)).Strict();
         return nearby.Exists(preferred.IntersectsWith) ? (margin > 0f ? Shifted(margin) : None) || Shifted(0f) : Some(preferred);
 
         Option<SKRect> Shifted(float gap) {

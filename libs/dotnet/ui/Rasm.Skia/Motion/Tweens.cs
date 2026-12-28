@@ -4,9 +4,7 @@ using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Figures;
-using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Rendering;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -80,7 +78,7 @@ internal readonly record struct TransformValue(Vector2 Scale, float Shear, float
             float.Hypot(Vector2.Distance(Translation, to.Translation), Vector2.Distance(Perspective, to.Perspective)));
 
     private static bool Usable(SKMatrix matrix)
-        => float.Abs(matrix.Persp2) > SingularFloor && InputCoordinates.IsFinite(matrix) && matrix.IsInvertible;
+        => float.Abs(matrix.Persp2) > SingularFloor && matrix.Finite && matrix.IsInvertible;
 }
 
 internal abstract class AnimatedProperty {

@@ -36,7 +36,7 @@ public sealed record ImageRegistration {
     public bool Transposed => Origin.SkewX is not 0f;
     public bool IsIdentity => Window == Unit && Orientation is SKEncodedOrigin.TopLeft && Transform.IsNone;
     public bool IsValid => ImageRules.FinitePositive(Window.Size) && Enum.IsDefined(Orientation)
-        && Transform.ForAll(static matrix => InputCoordinates.IsFinite(matrix) && matrix.IsInvertible);
+        && Transform.ForAll(static matrix => matrix.Finite && matrix.IsInvertible);
 
     public Option<SKMatrix> Matrix
         => Some(Transform.Fold(Origin with { TransX = 0f, TransY = 0f }, static (orientation, extra) => orientation.PostConcat(extra)))
@@ -79,7 +79,7 @@ public sealed record ImageRegistration {
             ? Some(Transform.Fold(ImageFit.Mapping(Window, Unit).PostConcat(Origin), (mapped, extra) => {
                 SKMatrix centered = SKMatrix.CreateScaleTranslation(displayPoints.Width, displayPoints.Height, -displayPoints.Width / 2f, -displayPoints.Height / 2f);
                 return mapped.PostConcat(centered).PostConcat(extra).PostConcat(centered.Invert());
-            })).Filter(InputCoordinates.IsFinite)
+            })).Filter(static matrix => matrix.Finite)
             : None;
 
     internal ImageRegistration Cropped(SKRect crop, SKSizeI sourcePixels)
