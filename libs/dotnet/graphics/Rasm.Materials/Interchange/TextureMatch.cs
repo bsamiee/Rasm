@@ -91,7 +91,7 @@ public sealed record TextureMatch(string Source, [property: Description("Picture
             });
         }).Strict();
 
-        bool Shared(string ending) => earlier[ending].Select(static file => file.Channels[0].Address).Distinct().Count() > 1
+        bool Shared(string ending) => earlier[ending].Select(static file => file.Channels[0].Address).Distinct().Skip(1).Any()
             && earlier[ending].Any(static file => file.Channels.Exists(static lane => lane.Stored.Property is MaterialProperty.Base));
     }
 
