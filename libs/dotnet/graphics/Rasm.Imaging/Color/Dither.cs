@@ -137,9 +137,8 @@ public closed record QuantizationScheme {
         public float Evenness { get; init; }
     }
 
-    public sealed record Jpeg(Video.Jpeg Coding, int Generations, Option<PixelExtent> Coded, Transfer Encoding) : QuantizationScheme {
-        public Option<PixelExtent> Shown { get; init; }
-    }
+    [Description("A picture in display code values as JPEG files give it back, each saved from the one before")]
+    public sealed record Jpeg(Seq<Video.JpegSave> Saves) : QuantizationScheme;
 }
 
 public sealed record OutputDither(Dither Method, [property: Range(0f, 2f), Usual(0d, 2d)] float Amount = 1f) : IEffect<OutputDither> {

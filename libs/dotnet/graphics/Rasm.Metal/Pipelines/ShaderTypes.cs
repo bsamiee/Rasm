@@ -32,7 +32,7 @@ internal enum ShaderFunction {
     ImagingExtremum, ImagingExtremumRuns, ImagingFilmClouds, ImagingFilmDevelopment, ImagingFilmDyes, ImagingFilmExposure, ImagingFilmFinish, ImagingFilmGrain,
     ImagingFilmHalation, ImagingFilmInhibition, ImagingFilmPrinting, ImagingFilmProjection, ImagingFilmReduction, ImagingFilmSpread, ImagingFilmTransmission,
     ImagingFlickerRemoved, ImagingFlowAgreement, ImagingFlowCut, ImagingFlowMatch, ImagingFringesRemoved,
-    ImagingGamutFit, ImagingGlitch, ImagingJpegGeneration, ImagingLineResponse, ImagingMotionChoices, ImagingMotionExtremes, ImagingNoiseDeviations,
+    ImagingGamutFit, ImagingGlitch, ImagingLineResponse, ImagingMotionChoices, ImagingMotionExtremes, ImagingNoiseDeviations,
     ImagingNoiseFiltered, ImagingNoiseHalved, ImagingNoiseMeasurement, ImagingNoiseMerged, ImagingNoiseRestored, ImagingNoiseStabilized, ImagingOutlineClaim,
     ImagingOverlaid, ImagingPatches, ImagingPeakKey, ImagingReferencePicture, ImagingRepairDifferences, ImagingRepaired, ImagingResidualRestored,
     ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen, ImagingSpreadJoined, ImagingSpreadReduced, ImagingStructureTensor,

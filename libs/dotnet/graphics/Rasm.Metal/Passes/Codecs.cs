@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.IO.Hashing;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
 using Rasm.Metal.Commands;
@@ -47,4 +48,17 @@ internal static class Codecs {
                  from drawn in pictures.Zip(planes).IterM(row => scope.Image(row.First).Bind(image => scope.Dispatch(new KernelRecord(ShaderFunction.PresentCopy), row.Second, [image])))
                  select Some<MPSImage>(stack),
         };
+
+    // --- [JPEG]
+
+    internal static unsafe IO<Unit> Saved(CommandScope scope, QuantizationScheme.Jpeg history, MPSImage source, MPSImage destination)
+        => from extent in IO.lift(source.Dimensions)
+           from saved in scope.Record(nameof(Planners.imaging_jpeg_plan), pins => new imaging_jpeg_history {
+               copies = pins.Of<imaging_jpeg_copy>(history.Saves.Map(static save => new imaging_jpeg_copy {
+                   save = new imaging_jpeg_save { coding = save.Coding.Parameters(), left = (uint)save.Cut.X, top = (uint)save.Cut.Y },
+                   width = (uint)save.Size.Map(static size => size.Width).IfNone(0), height = (uint)save.Size.Map(static size => size.Height).IfNone(0),
+               }).ToArray()),
+               copy_count = (nuint)history.Saves.Count,
+           }, extent, ((uint)imaging_jpeg_role.saved, destination), [((uint)imaging_jpeg_role.picture, Some(source))])
+           select saved;
 }

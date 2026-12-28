@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Drawing;
 using System.IO.Hashing;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Depth;
@@ -13,6 +14,14 @@ using Rasm.Imaging.Shading;
 namespace Rasm.Imaging.Video;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record JpegSave(Jpeg Coding) {
+    [Description("Pixels it was saved at, those of the save before when empty")]
+    public Option<PixelExtent> Size { get; init; }
+
+    [Description("Pixels cut from its left and top before it was saved, which move the grid of its blocks. The picture keeps its size")]
+    public Point Cut { get; init; }
+}
 
 [Description("Picture of a coded stream, which is made from every one before it. A renderer goes on from the nearest it kept")]
 public sealed record CodedFrame(
@@ -62,18 +71,26 @@ public sealed partial record CodecStream : IEffect<CodecStream> {
 
     public EffectNeeds Needs => Saves.IsSome ? EffectNeeds.None : new() { Time = true, Shot = true, Clips = Clip.Map(static clip => clip.Path).ToSeq() };
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from size in Coded.Traverse(lines => PixelExtent.Validated(
-               int.CreateSaturating(double.Max(1d, double.Round(context.Extent.Width * (double)lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As()
-           from shown in Saves.Match(
-               Some: saves => VideoStandard.Transmitted(input, context, light => Fin.Succ<Picture>(new Picture.Quantized(
-                   light, new QuantizationScheme.Jpeg(Correction, saves, size, VideoStandard.Encoding(context)) { Shown = Some(context.Extent) }))).Map(Some),
-               None: () => context.Number - context.Numbered(Opening) is >= 0 and var number
-                   ? Frame(number, size.IfNone(context.Extent), context).Bind(frame => VideoStandard.Transmitted(input, context, light =>
-                       Fin.Succ(light.Recolored(new Picture.Point(
-                           Sized(new Picture.Generated(size.IfNone(context.Extent), frame), size.IfNone(context.Extent), context.Extent), VideoStandard.Encoding(context).Decode))))).Map(Some)
-                   : Option<Picture>.None)
-           select shown.Map(static picture => (EffectResult)picture);
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        Transfer encoding = VideoStandard.Encoding(context);
+        return from stated in Coded.Traverse(lines => PixelExtent.Validated(
+                   int.CreateSaturating(double.Max(1d, double.Round(context.Extent.Width * (double)lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As()
+               let size = stated.IfNone(context.Extent)
+               from shown in Saves.Match(
+                   Some: saves => Sent(light => Saved(new Picture.Point(light, encoding.Encode), saves, context.Extent, size).Straight),
+                   None: () => context.Number - context.Numbered(Opening) is >= 0 and var number
+                       ? Frame(number, size, context).Bind(frame => Sent(_ => Sized(new Picture.Generated(size, frame), size, context.Extent)))
+                       : Option<Picture>.None)
+               select shown.Map(static picture => (EffectResult)picture);
+
+        Fin<Option<Picture>> Sent(Func<Picture, Picture> signal)
+            => VideoStandard.Transmitted(input, context, light => Fin.Succ(light.Recolored(new Picture.Point(signal(light), encoding.Decode)))).Map(Some);
+    }
+
+    private Picture Saved(Picture signal, int saves, PixelExtent extent, PixelExtent size)
+        => saves > 0
+            ? new Picture.Quantized(signal, new QuantizationScheme.Jpeg(toSeq(Enumerable.Repeat(new JpegSave(Correction) { Size = size }, saves))))
+            : Sized(Sized(signal, extent, size), size, extent);
 
     private static Picture Sized(Picture picture, PixelExtent held, PixelExtent wanted) => held == wanted ? picture : new Picture.Filtered(picture, new ImageFilter.Scale(wanted, Sampling.Linear));
 

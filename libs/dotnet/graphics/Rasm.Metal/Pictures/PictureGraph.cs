@@ -327,19 +327,6 @@ internal sealed class PictureGraph {
 
     private static Seq<KernelRecord> ColorSteps(ColorTransform transform, Picture input) => Straight(input, ColorKernels.Encode(transform, input));
 
-    private static Work.Kernel Jpeg(QuantizationScheme.Jpeg jpeg, Picture input)
-        => KernelRecord.Dispatch(KernelRecord.Of(new imaging_jpeg_save { coding = jpeg.Coding.Parameters() }).Called(ShaderFunction.ImagingJpegGeneration), input);
-
-    private static Picture.Point Compressed(Picture input, QuantizationScheme.Jpeg jpeg) {
-        QuantizationScheme.Jpeg generation = jpeg with { Generations = 1, Coded = None, Encoding = new Transfer.Linear() };
-        static Picture Resized(Picture pass, PixelExtent extent) => new Picture.Filtered(pass, new ImageFilter.Scale(extent, Sampling.Linear));
-        Picture signal = new Picture.Point(input, jpeg.Encoding.Encode);
-        Picture coded = Range(0, jpeg.Generations)
-            .Fold(jpeg.Coded.Map(extent => Resized(signal, extent)).IfNone(signal), (pass, _) => new Picture.Quantized(pass, generation));
-        Picture shown = jpeg.Coded.Bind(_ => jpeg.Shown).Map(extent => input.Recolored(Resized(coded, extent))).IfNone(coded);
-        return new Picture.Point(shown, jpeg.Encoding.Decode);
-    }
-
     private Fin<UInt128> Lowering(GraphItem item)
         => item switch {
             KernelRun run => Ran(run),
@@ -414,9 +401,8 @@ internal sealed class PictureGraph {
                 QuantizationScheme.Uniform uniform => Lower(owner, Uniform(owner.Input, uniform)),
                 Posterized posterized => Lower(owner, new Work.FusedChain(owner.Input, Straight(owner.Input, [QuantizationKernels.Posterized(posterized)]))),
                 Palettized palette => Lower(owner, Work.Transform(owner.Input, palette, QuantizationKernels.Painted)),
-                QuantizationScheme.Jpeg { Generations: <= 0, Coded.IsNone: true } => Walked(owner.Input),
-                QuantizationScheme.Jpeg { Generations: 1, Coded.IsNone: true, Encoding: Transfer.Linear } jpeg => Lower(owner, Jpeg(jpeg, owner.Input)),
-                QuantizationScheme.Jpeg jpeg => Walked(Compressed(owner.Input, jpeg)),
+                QuantizationScheme.Jpeg { Saves.IsEmpty: true } => Walked(owner.Input),
+                QuantizationScheme.Jpeg history => Lower(owner, Work.Transform(owner.Input, history, Codecs.Saved)),
             },
             Picture.Sorted sorted => Lower(sorted, Filtering.Plan(sorted)),
             Picture.Denoised denoised => Lower(denoised, Work.Transform(denoised.Input, denoised, DenoisedPicture.Encode,
