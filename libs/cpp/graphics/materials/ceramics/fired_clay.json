@@ -573,10 +573,10 @@
         "medieval_wall": {
             "width": 2,
             "synonyms": ["medieval brickwork"],
-            "source": "BS 3921 standard face and joint. Age is estimated time since the last pointing.",
+            "source": "York Archaeological Trust p. 92, https://her.york.gov.uk/api/LibraryLink5WebServiceProxy/FetchResourceFromStub/6-9-8-7-2_7ce242f3fbe4c29-69872_2f518c5bd4a88f0.pdf#page=101. Midpoints of 250–283 mm length, 31–53 mm height and 117–137 mm breadth. Joint closes two headers to a stretcher. Time since pointing estimated.",
             "fields": {
-                "size": { "stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter" },
-                "joint": { "stage": "field_value", "value": 0.01, "unit": "meter" },
+                "size": { "stage": "field_value", "value": [0.267, 0.042, 0, 0], "unit": "meter" },
+                "joint": { "stage": "field_value", "value": 0.013, "unit": "meter" },
                 "clay": { "stage": "field_value", "value": [0.285, 0.103, 0.067, 1] },
                 "years": { "stage": "field_value", "value": 150, "unit": "year", "least": 0, "most": 1000 }
             },
@@ -605,7 +605,7 @@
         "eroded_brick": {
             "width": 2,
             "synonyms": ["eroded clay wall"],
-            "source": "BS 3921 standard face and joint. Age is estimated time since the last pointing.",
+            "source": "BS 3921 face and joint. Mixed clay fired as cool as soft red stock. Firing and time since pointing are estimates.",
             "fields": {
                 "size": { "stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter" },
                 "joint": { "stage": "field_value", "value": 0.01, "unit": "meter" },
@@ -613,7 +613,13 @@
                 "years": { "stage": "field_value", "value": 120, "unit": "year", "least": 0, "most": 1000 }
             },
             "stages": [
-                { "stage": "material_fired_clay", "base": "soft_red", "units": { "size": "size", "joint": "joint" }, "clays": { "red": { "body": { "matrix": { "body": { "color": "clay" } } } } } },
+                {
+                    "stage": "material_fired_clay",
+                    "base": "hand_clamp",
+                    "units": { "size": "size", "joint": "joint" },
+                    "kiln": { "temperature": 1253.0 },
+                    "clays": { "red": { "body": { "matrix": { "body": { "color": "clay" } } } } }
+                },
                 { "stage": "material_pointing", "base": "worn_lime" },
                 { "chain": "exposed_masonry", "fields": { "years": "years" } }
             ]
