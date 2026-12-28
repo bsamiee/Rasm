@@ -114,29 +114,32 @@
                 { "stage": "material_pointing", "base": "lime", "joint": "flush" },
                 {
                     "stage": "material_paint",
+                    "name": "beneath",
                     "coats": [
                         { "name": "first", "base": "limewash", "film": { "coats": 1 }, "pigments": "ochre_lime" },
-                        { "name": "second", "base": "limewash", "film": { "coats": 1 } },
-                        {
-                            "name": "third",
-                            "base": "limewash",
-                            "film": { "coats": 1 },
-                            "loss": {
-                                "base": "damp_flaking",
-                                "age": {
-                                    "field": "sky",
-                                    "knots": [
-                                        [0.6, 40.0],
-                                        [0.85, 0.0]
-                                    ],
-                                    "blend": "linear"
-                                }
-                            }
-                        },
+                        { "name": "second", "base": "limewash", "film": { "coats": 1 } }
+                    ]
+                },
+                {
+                    "stage": "material_paint",
+                    "coats": [
+                        { "name": "third", "base": "limewash", "film": { "coats": 1 } },
                         { "name": "fourth", "base": "limewash", "film": { "coats": 1 }, "loss": "rubbed_off" },
                         { "name": "fifth", "base": "limewash", "film": { "coats": 1 }, "strokes": { "missed": 0.1 } },
                         { "name": "sixth", "base": "limewash", "film": { "coats": 1 }, "pigments": "lime", "strokes": { "missed": 0.1 }, "loss": { "base": "rubbed_off", "age": 8.0 } }
-                    ]
+                    ],
+                    "loss": {
+                        "base": "damp_flaking",
+                        "age": {
+                            "field": "sky",
+                            "knots": [
+                                [0.6, 40.0],
+                                [0.85, 0.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "undercoat": 1.0
                 },
                 {
                     "stage": "material_paint",
@@ -229,123 +232,130 @@
                 }
             ]
         },
-        "showered_wall": {
-            "synonyms": ["shower wall", "wet room wall", "hard water on a wall", "soap and scale on a wall"],
-            "source": "What a shower does to any wall laid before it, from where its spray meets the wall: scum where splashes dried, scale heaped where the sheet of water ends, spots beyond it, then beads and running water. Every part reads that place, so moving it moves them all. At 1 water runs, at half it was just shut off and at 0 the wall is dry. Film by the drained brine of the scale, spread of the spray and what gathers at its edge are designed",
+        "hard_water": {
+            "synonyms": ["bathroom", "wet room", "limescale and soap scum", "bath ring", "waterline", "water on every surface of a room"],
+            "source": "What the water of a room does to every surface laid before it, from where each place lies: right, forward and up, meters from the corner of the floor. A model that stands with z up has them as it is, a drawn face states its own, and corner is where a drawing shows that corner. Spray opens from the head at a slope of 1 and falls straight past its spread, so one distance wets wall, bench and floor alike. Past a glass nothing is wet: screen is the way beyond it, below 0 on the side of the shower. On a level face it runs on to the drain and stands 3 mm deep there. A pool lies below the floor, stands at level now and at stood through the years. Scale is the 0.1 mm in forty years of studies/evidence/masonry/coats.md 10 where nobody wipes, and scum the soil it states. Their shares over the way from the edge of the water, the wander of a waterline and the breadth of the way feet take are designed. Wet is 1 where water runs, a half just after and 0 once dry",
             "width": 2.4,
             "fields": {
-                "shower": { "stage": "field_value", "value": [1.2, 0.5, 0.0, 0.0], "unit": "meter" },
-                "spread": { "stage": "field_value", "value": 0.45, "least": 0.1, "most": 2.0, "unit": "meter" },
+                "right": { "stage": "field_ramp", "start": [0.0, 0.0, 0.0], "end": [1.0, 0.0, 0.0] },
+                "forward": { "stage": "field_ramp", "start": [0.0, 0.0, 0.0], "end": [0.0, 1.0, 0.0] },
+                "up": { "stage": "field_ramp", "start": [0.0, 0.0, 0.0], "end": [0.0, 0.0, 1.0] },
+                "corner": { "stage": "field_value", "value": [0.0, 0.0, 0.0, 0.0], "unit": "meter" },
+                "shower": { "stage": "field_value", "value": [1.2, 1.2, 2.1, 0.0], "unit": "meter" },
+                "spread": { "stage": "field_value", "value": 0.5, "least": 0.1, "most": 2.0, "unit": "meter" },
+                "drain": { "stage": "field_value", "value": [1.2, 1.2, 0.0, 0.0], "unit": "meter" },
+                "door": { "stage": "field_value", "value": [0.0, 0.5, 0.0, 0.0], "unit": "meter" },
+                "screen": { "stage": "field_value", "value": -10.0, "unit": "meter" },
+                "level": { "stage": "field_value", "value": -10.0, "least": -10.0, "most": 0.0, "unit": "meter" },
+                "stood": { "stage": "field_value", "value": -10.0, "least": -10.0, "most": 0.0, "unit": "meter" },
                 "years": { "stage": "field_value", "value": 40.0, "least": 0.0, "most": 80.0, "unit": "year" },
                 "wet": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 1.0 },
-                "right": { "stage": "field_ramp", "start": [0.0, 0.0, 0.0], "end": [1.0, 0.0, 0.0] },
-                "down": { "stage": "field_ramp", "start": [0.0, 0.0, 0.0], "end": [0.0, 1.0, 0.0] },
-                "beside": { "stage": "field_combination", "operation": "apart", "first": "right", "second": "shower", "share": 1.0 },
-                "below": { "stage": "field_combination", "operation": "difference", "first": "down", "second": "shower", "second_lane": "y", "share": 1.0 },
-                "sides": { "stage": "field_combination", "operation": "difference", "first": "spread", "second": "beside", "share": 1.0 },
-                "top": { "stage": "field_combination", "operation": "sum", "first": "below", "other": 0.3, "share": 1.0 },
-                "sheet": { "stage": "field_combination", "operation": "least", "first": "sides", "second": "top", "softness": 0.3, "share": 1.0 },
-                "swell": { "stage": "field_noise", "wavelength": [0.3, 0.9, 0.0], "octaves": { "detail": 2.0, "roughness": 0.5, "lacunarity": 2.0 }, "seed": 71 },
-                "stray": { "stage": "field_combination", "operation": "product", "first": "swell", "other": 0.05, "share": 1.0 },
-                "inside": { "stage": "field_combination", "operation": "sum", "first": "sheet", "second": "stray", "share": 1.0 },
-                "reached": { "stage": "field_combination", "operation": "above", "first": "inside", "other": 0.0, "softness": 0.03, "share": 1.0 },
-                "flowing": { "stage": "field_combination", "operation": "product", "first": "reached", "second": "wet", "share": 1.0 }
+                "facing": { "stage": "material_reading", "property": "facing" },
+                "flat": { "stage": "field_combination", "operation": "greatest", "first": "facing", "first_lane": "z", "other": 0.0, "share": 1.0 },
+                "steep": { "stage": "field_combination", "operation": "apart", "first": "flat", "other": 1.0, "share": 1.0 },
+                "across": { "stage": "field_combination", "operation": "difference", "first": "right", "other": { "field": "shower", "lane": "x" }, "share": 1.0 },
+                "ahead": { "stage": "field_combination", "operation": "difference", "first": "forward", "other": { "field": "shower", "lane": "y" }, "share": 1.0 },
+                "away": { "stage": "field_combination", "operation": "length", "first": "across", "second": "ahead", "share": 1.0 },
+                "narrowing": { "stage": "field_combination", "operation": "product", "first": "spread", "other": -1.0, "share": 1.0 },
+                "below": { "stage": "field_combination", "operation": "difference", "first": "up", "other": { "field": "shower", "lane": "z" }, "share": 1.0 },
+                "falling": { "stage": "field_combination", "operation": "greatest", "first": "below", "other": "narrowing", "share": 1.0, "softness": 0.3 },
+                "spray": { "stage": "field_combination", "operation": "sum", "first": "away", "second": "falling", "share": 1.0 },
+                "running": { "stage": "field_shape", "figures": [{ "base": "petal", "shape": { "first": { "[0]": "shower", "[1]": { "field": "shower", "lane": "y" }, "[2]": "drain", "[3]": { "field": "drain", "lane": "y" } }, "second": ["spread", 0.08, 0.0, 0.0] } }], "place": { "origin": "corner" } },
+                "wetted": { "stage": "field_combination", "operation": "least", "first": "spray", "second": "running", "share": "flat" },
+                "sheltered": { "stage": "field_combination", "operation": "greatest", "first": "wetted", "other": "screen", "share": 1.0 },
+                "swell": { "stage": "field_noise", "wavelength": [0.4, 0.4, 0.4], "octaves": { "detail": 2.0, "roughness": 0.5, "lacunarity": 2.0 }, "seed": 71 },
+                "beyond": { "stage": "field_combination", "operation": "sum", "first": "sheltered", "second": "swell", "share": 0.05 },
+                "splashed": {
+                    "stage": "field_value",
+                    "value": {
+                        "field": "beyond",
+                        "knots": [
+                            [-0.35, [0.1, 0.15, 0.0, 1.0]],
+                            [-0.1, [0.14, 0.46, 0.0, 1.0]],
+                            [-0.015, [0.37, 0.77, 0.07, 1.0]],
+                            [0.0, [0.6, 0.82, 0.1, 0.5]],
+                            [0.015, [0.22, 0.87, 0.13, 0.0]],
+                            [0.05, [0.07, 1.0, 0.2, 0.0]],
+                            [0.12, [0.0, 0.77, 0.3, 0.0]],
+                            [0.35, [0.0, 0.0, 0.05, 0.0]],
+                            [0.4, [0.0, 0.0, 0.0, 0.0]]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                "levels": { "stage": "field_value", "value": ["level", "stood", 0.0, 0.0] },
+                "ebb": { "stage": "field_value", "value": [-0.004, 0.003, 0.0, 0.0] },
+                "brims": { "stage": "field_combination", "operation": "sum", "first": "ebb", "first_lane": "each", "other": [0.007, 0.0, 0.0, 0.0], "share": "wet" },
+                "pooled": { "stage": "field_combination", "operation": "difference", "first": "up", "other": "levels", "share": 1.0 },
+                "floored": { "stage": "field_combination", "operation": "apart", "first": "up", "other": 0.0, "share": 1.0 },
+                "ponded": { "stage": "field_combination", "operation": "difference", "first": "floored", "other": "brims", "share": 1.0 },
+                "above": { "stage": "field_combination", "operation": "least", "first": "pooled", "first_lane": "each", "second": "ponded", "second_lane": "each", "share": "flat" },
+                "relief": { "stage": "material_reading", "property": "coat_height" },
+                "shore": { "stage": "field_combination", "operation": "sum", "first": "above", "first_lane": "y", "second": "relief", "share": "flat" },
+                "tide": { "stage": "field_combination", "operation": "product", "first": "shore", "other": 37.5, "share": "flat" },
+                "stranded": {
+                    "stage": "field_value",
+                    "value": {
+                        "field": "tide",
+                        "knots": [
+                            [-0.075, [0.1, 0.15, 0.0, 0.0]],
+                            [-0.011, [0.3, 0.6, 0.0, 0.0]],
+                            [0.0, [1.0, 0.92, 0.0, 0.0]],
+                            [0.015, [0.3, 0.8, 0.0, 0.0]],
+                            [0.075, [0.05, 0.3, 0.1, 0.0]],
+                            [0.105, [0.0, 0.0, 0.0, 0.0]]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                "dried": { "stage": "field_combination", "operation": "united", "first": "splashed", "first_lane": "each", "second": "stranded", "second_lane": "each", "share": 1.0 },
+                "aged": {
+                    "stage": "field_value",
+                    "value": {
+                        "field": "years",
+                        "knots": [
+                            [0.0, [0.0, 0.0, 0.0, 1.0]],
+                            [1.0, [0.0125, 1.0, 1.0, 1.0]],
+                            [80.0, [1.0, 1.0, 1.0, 1.0]]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                "lasting": { "stage": "field_combination", "operation": "product", "first": "aged", "first_lane": "each", "other": [1.0, 1.0, 1.0, "wet"], "share": 1.0 },
+                "left": { "stage": "field_combination", "operation": "product", "first": "dried", "first_lane": "each", "other": "lasting", "share": 1.0 },
+                "bare": { "stage": "field_combination", "operation": "apart", "first": "left", "first_lane": "each", "other": 1.0, "share": 1.0 },
+                "soaked": { "stage": "field_combination", "operation": "power", "first": "left", "first_lane": "w", "other": 0.25, "share": 1.0 },
+                "held": { "stage": "field_combination", "operation": "greatest", "first": "above", "other": -0.003, "share": "steep" },
+                "depth": { "stage": "field_combination", "operation": "product", "first": "held", "other": -1.0, "share": 1.0 },
+                "way": { "stage": "field_shape", "figures": [{ "base": "petal", "shape": { "first": { "[0]": "door", "[1]": { "field": "door", "lane": "y" }, "[2]": "shower", "[3]": { "field": "shower", "lane": "y" } }, "second": [0.14, 0.2, 0.0, 0.0] } }], "place": { "origin": "corner" } },
+                "trodden": { "stage": "field_combination", "operation": "sum", "first": "way", "other": 1.0, "share": "steep" }
             },
             "stages": [
+                { "stage": "material_paint", "name": "scum", "base": "soap_scum", "coats": { "scum": { "film": { "thickness": 3e-5 }, "loss": { "age": 11.0 } } }, "spared": { "field": "bare", "lane": "y" } },
+                { "stage": "material_paint", "name": "scale", "base": "limescale", "coats": { "scale": { "film": { "thickness": 0.0002 }, "loss": { "age": 2.4 } } }, "spared": "bare" },
+                { "stage": "material_condensation", "name": "spots", "base": "water_spots", "coverage": { "field": "left", "lane": "z" } },
                 {
-                    "stage": "material_paint",
-                    "name": "scum",
-                    "base": "soap_scum",
-                    "coats": {
-                        "scum": {
-                            "film": {
-                                "thickness": {
-                                    "field": "years",
-                                    "knots": [
-                                        [0.0, 0.0],
-                                        [1.0, 2.3e-5]
-                                    ],
-                                    "blend": "linear"
-                                }
-                            },
-                            "load": {
-                                "field": "inside",
-                                "knots": [
-                                    [-0.35, 0.0],
-                                    [-0.05, 1.3],
-                                    [0.1, 0.6],
-                                    [0.35, 0.2]
-                                ],
-                                "blend": "linear"
-                            }
-                        }
-                    }
-                },
-                {
-                    "stage": "material_paint",
-                    "name": "scale",
-                    "base": "limescale",
-                    "coats": {
-                        "scale": {
-                            "film": {
-                                "thickness": {
-                                    "field": "years",
-                                    "knots": [
-                                        [0.0, 0.0],
-                                        [40.0, 1e-5]
-                                    ],
-                                    "blend": "linear"
-                                }
-                            },
-                            "load": {
-                                "field": "inside",
-                                "knots": [
-                                    [-0.12, 0.0],
-                                    [-0.02, 1.0],
-                                    [0.0, 6.0],
-                                    [0.03, 1.5],
-                                    [0.3, 1.0]
-                                ],
-                                "blend": "linear"
-                            }
-                        }
-                    }
-                },
-                {
-                    "stage": "material_condensation",
-                    "name": "spots",
-                    "base": "water_spots",
-                    "coverage": {
-                        "field": "inside",
+                    "stage": "material_abrasion",
+                    "name": "feet",
+                    "base": "trodden",
+                    "years": "years",
+                    "load": {
+                        "field": "trodden",
                         "knots": [
-                            [-0.4, 0.0],
-                            [-0.1, 0.3],
-                            [0.0, 0.1],
-                            [0.05, 0.0]
+                            [-0.15, 1.0],
+                            [0.1, 0.0]
                         ],
                         "blend": "linear"
                     }
                 },
-                {
-                    "stage": "material_adjustment",
-                    "name": "soaked",
-                    "base": "damp",
-                    "value": [1.0, 0.0, 0.0, 0.0],
-                    "share": {
-                        "field": "flowing",
-                        "knots": [
-                            [0.0, 0.0],
-                            [0.3, 1.0]
-                        ],
-                        "blend": "linear"
-                    }
-                },
+                { "stage": "material_adjustment", "name": "soaked", "base": "damp", "value": [1.0, 0.0, 0.0, 0.0], "share": "soaked" },
                 {
                     "stage": "material_condensation",
                     "name": "beads",
                     "base": "rain",
                     "coverage": {
-                        "field": "flowing",
+                        "field": "left",
+                        "lane": "w",
                         "knots": [
                             [0.05, 0.0],
                             [0.3, 0.3],
@@ -357,11 +367,12 @@
                 },
                 {
                     "stage": "material_liquid",
-                    "name": "running",
+                    "name": "water",
                     "body": "water",
-                    "level": -1.0,
+                    "level": "depth",
                     "film": {
-                        "field": "flowing",
+                        "field": "left",
+                        "lane": "w",
                         "knots": [
                             [0.6, 0.0],
                             [1.0, 0.0001]
@@ -369,154 +380,47 @@
                         "blend": "linear"
                     },
                     "contact": 0.35,
-                    "capillary": 0.0027
+                    "capillary": 0.0027,
+                    "rise": {
+                        "field": "flat",
+                        "knots": [
+                            [0.0, 0.045],
+                            [1.0, 0.0015]
+                        ],
+                        "blend": "linear"
+                    }
                 }
             ]
         },
+        "showered_wall": {
+            "synonyms": ["shower wall", "wet room wall", "hard water on a wall", "soap and scale on a wall"],
+            "source": "hard_water on a wall drawn upright, 2.4 m from its top to the floor, with the head 0.25 m before it",
+            "width": 2.4,
+            "fields": {
+                "shower": { "stage": "field_value", "value": [1.2, 0.25, 2.1, 0.0], "unit": "meter" },
+                "spread": { "stage": "field_value", "value": 0.5, "least": 0.1, "most": 2.0, "unit": "meter" },
+                "years": { "stage": "field_value", "value": 40.0, "least": 0.0, "most": 80.0, "unit": "year" },
+                "wet": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 1.0 }
+            },
+            "stages": [{ "chain": "hard_water", "fields": { "shower": "shower", "spread": "spread", "years": "years", "wet": "wet", "forward": { "stage": "field_value", "value": 0.0 }, "up": { "stage": "field_ramp", "start": [0.0, 2.4, 0.0], "end": [0.0, 1.4, 0.0] } } }]
+        },
         "floor_falling_to_a_drain": {
             "synonyms": ["wet room floor", "shower floor", "shower tray", "bathhouse floor", "limescale around a drain"],
-            "source": "What water and bare feet do to any floor laid before it. It falls a quarter of an inch to the foot, the rule of tilers (https://southdenvertileexperts.com/blog/shower-floor-slope-requirements), so the pool over the drain and the ring of scale around it follow from how high the water stood. Feet wear their way through the scale to the floor. Height of the pool, load of the feet and the shares of scum are designed",
+            "source": "hard_water on a floor drawn from above. It falls a quarter of an inch to the foot, the rule of tilers (https://southdenvertileexperts.com/blog/shower-floor-slope-requirements), so the pond over the drain and the ring of scale around it follow from how high the water stood",
             "width": 2.4,
             "fields": {
                 "drain": { "stage": "field_value", "value": [1.2, 1.2, 0.0, 0.0], "unit": "meter" },
                 "fall": { "stage": "field_value", "value": 0.0208, "least": 0.0, "most": 0.05 },
+                "shower": { "stage": "field_value", "value": [1.2, 1.2, 2.1, 0.0], "unit": "meter" },
+                "spread": { "stage": "field_value", "value": 0.5, "least": 0.1, "most": 2.0, "unit": "meter" },
+                "door": { "stage": "field_value", "value": [0.0, 0.5, 0.0, 0.0], "unit": "meter" },
                 "years": { "stage": "field_value", "value": 40.0, "least": 0.0, "most": 80.0, "unit": "year" },
                 "wet": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 1.0 },
-                "way": {
-                    "stage": "field_stroke",
-                    "waypoints": [
-                        { "name": "door", "position": [0.0, 0.5, 0.0], "width": 0.28, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 4294967295 },
-                        { "name": "turn", "position": [0.7, 0.75, 0.0], "width": 0.3, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 0 },
-                        { "name": "shower", "position": [1.2, 1.2, 0.0], "width": 0.45, "facing": [0.0, 0.0, 1.0], "smoothness": 1.0, "from": 1 }
-                    ],
-                    "width": 1.0,
-                    "reach": 0.5,
-                    "corner": 0.5
-                },
-                "away": { "stage": "field_ramp", "shape": "radial", "start": "drain", "end": [100.0, 100.0, 0.0] },
-                "slope": { "stage": "field_combination", "operation": "product", "first": "away", "second": "fall", "share": 1.0 },
-                "ground": { "stage": "material_reading", "property": "coat_height" },
-                "rise": { "stage": "field_combination", "operation": "sum", "first": "ground", "second": "slope", "share": 1.0 },
-                "shore": { "stage": "field_combination", "operation": "difference", "first": "rise", "other": 0.003, "share": 1.0 },
-                "brim": {
-                    "stage": "field_value",
-                    "value": {
-                        "field": "wet",
-                        "knots": [
-                            [0.0, [-0.004, -0.004, -0.004, -0.004]],
-                            [1.0, [0.003, 0.003, 0.003, 0.003]]
-                        ],
-                        "blend": "linear"
-                    }
-                },
-                "water": { "stage": "field_combination", "operation": "difference", "first": "brim", "second": "slope", "share": 1.0 }
+                "outward": { "stage": "field_ramp", "shape": "radial", "start": "drain", "end": [100.0, 100.0, 0.0] }
             },
             "stages": [
-                {
-                    "stage": "material_paint",
-                    "name": "scum",
-                    "base": "soap_scum",
-                    "coats": {
-                        "scum": {
-                            "film": {
-                                "thickness": {
-                                    "field": "years",
-                                    "knots": [
-                                        [0.0, 0.0],
-                                        [1.0, 2.3e-5]
-                                    ],
-                                    "blend": "linear"
-                                }
-                            },
-                            "load": {
-                                "field": "shore",
-                                "knots": [
-                                    [-0.001, 0.2],
-                                    [0.0, 1.2],
-                                    [0.004, 0.6],
-                                    [0.02, 0.1]
-                                ],
-                                "blend": "linear"
-                            }
-                        }
-                    }
-                },
-                {
-                    "stage": "material_paint",
-                    "name": "scale",
-                    "base": "limescale",
-                    "coats": {
-                        "scale": {
-                            "film": {
-                                "thickness": {
-                                    "field": "years",
-                                    "knots": [
-                                        [0.0, 0.0],
-                                        [40.0, 1e-5]
-                                    ],
-                                    "blend": "linear"
-                                }
-                            },
-                            "load": {
-                                "field": "shore",
-                                "knots": [
-                                    [-0.002, 1.0],
-                                    [-0.0003, 3.0],
-                                    [0.0, 10.0],
-                                    [0.0004, 3.0],
-                                    [0.004, 1.0],
-                                    [0.02, 0.2]
-                                ],
-                                "blend": "linear"
-                            }
-                        }
-                    }
-                },
-                {
-                    "stage": "material_abrasion",
-                    "name": "feet",
-                    "base": "trodden",
-                    "years": "years",
-                    "load": {
-                        "field": "way",
-                        "knots": [
-                            [-0.15, 1.0],
-                            [0.1, 0.0]
-                        ],
-                        "blend": "linear"
-                    }
-                },
-                {
-                    "stage": "material_adjustment",
-                    "name": "soaked",
-                    "base": "damp",
-                    "value": [1.0, 0.0, 0.0, 0.0],
-                    "share": {
-                        "field": "wet",
-                        "knots": [
-                            [0.0, 0.0],
-                            [0.3, 1.0]
-                        ],
-                        "blend": "linear"
-                    }
-                },
-                {
-                    "stage": "material_liquid",
-                    "name": "pool",
-                    "body": "water",
-                    "level": "water",
-                    "film": {
-                        "field": "wet",
-                        "knots": [
-                            [0.4, 0.0],
-                            [1.0, 5e-5]
-                        ],
-                        "blend": "linear"
-                    },
-                    "contact": 0.35,
-                    "capillary": 0.0027,
-                    "rise": 0.002
-                }
+                { "stage": "material_adjustment", "name": "laid_level", "property": "facing", "operation": "over", "value": [0.0, 0.0, 1.0, 0.0], "share": 1.0 },
+                { "chain": "hard_water", "fields": { "drain": "drain", "shower": "shower", "spread": "spread", "door": "door", "years": "years", "wet": "wet", "up": { "stage": "field_combination", "operation": "product", "first": "outward", "other": "fall", "share": 1.0 } } }
             ]
         },
         "steam_peeled_ceiling": {
@@ -557,6 +461,104 @@
                         },
                         "damp": 0.8
                     }
+                }
+            ]
+        },
+        "bathhouse_plaster": { "synonyms": ["hammam wall"], "width": 1.0, "stages": [{ "chain": "soaped_tadelakt" }] },
+        "bathhouse_stone": { "synonyms": ["hammam dado"], "width": 2.4, "stages": [{ "chain": "mended_marble_dado" }] },
+        "bathhouse_room": {
+            "synonyms": ["hammam", "bathroom", "wet room", "shower in a corner", "indoor pool"],
+            "source": "One model of a room, z up in meters from the corner of its floor: a stone wall along right, a plastered one along forward, a terrazzo floor turned up 0.1 m at its walls, a bench of the stone, a tiled pool below the floor and a painted ceiling that steam peels over the shower. hard_water after it wets and ages all of them, and whatever a design lays between the two. A design changes the stone or the plaster by a chain of its own named bathhouse_stone or bathhouse_plaster. Sizes are designed",
+            "width": 4.8,
+            "fields": {
+                "forward": { "stage": "field_ramp", "start": [0.0, 0.0, 0.0], "end": [0.0, 1.0, 0.0] },
+                "up": { "stage": "field_ramp", "start": [0.0, 0.0, 0.0], "end": [0.0, 0.0, 1.0] },
+                "corner": { "stage": "field_value", "value": [0.0, 0.0, 0.0, 0.0], "unit": "meter" },
+                "facing": { "stage": "material_reading", "property": "facing" },
+                "shower": { "stage": "field_value", "value": [0.45, 0.45, 2.1, 0.0], "unit": "meter" },
+                "years": { "stage": "field_value", "value": 40.0, "least": 0.0, "most": 80.0, "unit": "year" },
+                "bench": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "frame": { "rows": { "[2]": [-0.235, -2.2] } }, "first": [0.225, 0.81, 0.0, 0.0] } }], "place": { "origin": "corner" } }
+            },
+            "stages": [
+                { "chain": "bathhouse_plaster" },
+                {
+                    "stage": "material_layer",
+                    "name": "stone_wall",
+                    "share": {
+                        "field": "forward",
+                        "knots": [
+                            [0.002, 1.0],
+                            [0.004, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": 0.0,
+                    "leveling": 1.0,
+                    "with": [{ "chain": "bathhouse_stone" }]
+                },
+                {
+                    "stage": "material_layer",
+                    "name": "floor",
+                    "share": {
+                        "field": "up",
+                        "knots": [
+                            [0.099, 1.0],
+                            [0.101, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": 0.0,
+                    "leveling": 1.0,
+                    "with": [{ "stage": "material_terrazzo", "base": "mended_terrazzo", "strips": ["brass"], "panels": { "joint": [0.0064, 0.0064] } }, { "chain": "terrazzo_ground_and_grouted" }, { "stage": "material_abrasion", "name": "polish", "base": "terrazzo_polished" }]
+                },
+                {
+                    "stage": "material_layer",
+                    "name": "bench",
+                    "share": {
+                        "field": "bench",
+                        "knots": [
+                            [-0.001, 1.0],
+                            [0.001, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": 0.0,
+                    "leveling": 1.0,
+                    "with": [{ "chain": "bathhouse_stone" }]
+                },
+                {
+                    "stage": "material_layer",
+                    "name": "pool",
+                    "share": {
+                        "field": "up",
+                        "knots": [
+                            [-0.003, 1.0],
+                            [-0.001, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": 0.0,
+                    "leveling": 1.0,
+                    "with": [{ "chain": "crazed_pool_tile" }]
+                },
+                {
+                    "stage": "material_layer",
+                    "name": "ceiling",
+                    "share": {
+                        "field": "facing",
+                        "lane": "z",
+                        "knots": [
+                            [-0.6, 1.0],
+                            [-0.5, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": 0.0,
+                    "leveling": 1.0,
+                    "with": [
+                        { "stage": "material_plaster", "base": "gypsum_skim" },
+                        { "chain": "steam_peeled_ceiling", "fields": { "shower": "shower", "years": "years" } }
+                    ]
                 }
             ]
         },
