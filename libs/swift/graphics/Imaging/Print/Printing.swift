@@ -20,8 +20,8 @@ public struct ImagePrint: Sendable {
     }
 
     @MemberwiseInit(.public) public struct Form: Sendable {
-        public var guides: [(kind: Structure_source, picture: any MTLTexture)] = []
-        public var smoothing: Double = 1.5
+        public var guides: [imaging_structure_role: any MTLTexture] = [:]
+        public var structure: imaging_structure = imaging_structure(deviation: 1.5)
     }
 
     @MemberwiseInit(.public) public struct Sheet: Sendable {
@@ -212,23 +212,18 @@ public struct ImagePrint: Sendable {
     private func followed(_ form: Form, of picture: any MTLTexture, toned tones: any MTLTexture) throws(RenderingError) -> (rows: [(any MTLTexture)?], passes: [Pass]) {
         let limit = Int(Screen_tile.screen_tile_fields.rawValue)
         let fields = (0..<limit).map { field in plates.firstIndex { plate in plate.record.screen.layout == .screen_layout_form && Int(plate.record.screen.field) == field } }
-        let guides = form.guides.isEmpty ? [(kind: Structure_source.structure_source_picture, picture: picture)] : form.guides
-        let tensors = try guides.map { _ throws(RenderingError) in try ImageGPU.surface(picture) }
-        let measured = guides.enumerated().map { index, guide in
-            Pass(
-                "imaging_structure_tensor", bindings: Pass.bindings([tensors[index], guide.picture, index > 0 ? tensors[index - 1] : nil]), library: .imaging,
-                constants: [Int(structure_constant_source): .uint32(guide.kind.rawValue)])
-        }
-        let directions = tensors[tensors.endIndex - 1]
+        let directions = try ImageGPU.surface(picture, format: .rgba16Float)
+        let measured = form.structure.plan(of: form.guides.merging([.picture: picture]) { guide, _ in guide }, into: directions)
         let solved = try fields.map { plate throws(RenderingError) in
             try plate.map { plate throws(RenderingError) in
                 let screen = plates[plate].record.screen
-                let rows = ImageRows(screen_stripes(screen, process.texel_size, UInt32(plate % 4)), over: SIMD2(picture.width, picture.height))
-                let textures = try rows.sizes.map { size throws(RenderingError) in try ImageGPU.surface(picture, width: size.x, height: size.y) }
-                return try rows.passes(into: textures, following: directions, tone: screen.crowding == .zero ? nil : Self.plane(plate / 4, of: tones))
+                let field = imaging_stripe_field(rows: screen_stripes(screen, process.texel_size, UInt32(plate % 4)), motion: motion_field())
+                return try field.solved(
+                    over: SIMD2(picture.width, picture.height), following: directions, tone: screen.crowding == .zero ? nil : Self.plane(plate / 4, of: tones), outlines: form.guides[.outlines]
+                ) { grid throws(RenderingError) in try ImageGPU.surface(picture, width: grid.x, height: grid.y) }
             }
         }
-        return (solved.map { $0?.stripes } + solved.map { $0?.waves }, measured + (try ImageConvolution.smooth(form.smoothing, in: directions)) + solved.flatMap { $0?.passes ?? [] })
+        return (solved.map { $0?.stripes } + solved.map { $0?.waves }, [.plan(measured)] + solved.compactMap { $0?.pass })
     }
 
     public static func relief(of paper: Paper_sheet, process: Print_process, into target: any MTLTexture, loss: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {

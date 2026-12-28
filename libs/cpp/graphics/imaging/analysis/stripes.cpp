@@ -24,7 +24,7 @@ using scheduling::within;
 auto carried(const imaging_stripe_field& field, bool moves) -> std::expected<void, scheduling_refusal> {
     constexpr auto least = double{std::numeric_limits<float>::min()};
     constexpr auto most = double{std::numeric_limits<float>::max()};
-    return within("rows.spacing", field.rows.spacing, 2.0, most)
+    return within("rows.spacing", field.rows.spacing, least, most)
         .and_then([&] { return within("rows.pitch", field.rows.pitch, least, most); })
         .and_then([&] { return within("rows.middle", field.rows.middle, least, 1.0); })
         .and_then([&] { return within("rows.reach", field.rows.reach, 1.0, most); })

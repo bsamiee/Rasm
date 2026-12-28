@@ -18,23 +18,12 @@ extension FinishingEffect {
 
         fileprivate var share: Float { coherence.isFinite ? simd_clamp(coherence, 0, 1) : 0.5 }
 
-        fileprivate func passes(source: any MTLTexture, session: ComputeEffectSession, in graph: borrowing PassGraph) throws(RenderingError) -> (tensor: any MTLTexture, passes: [Pass]) {
-            let (width, height) = (source.width, source.height)
-            let sigma = max(Float.ulpOfOne, baseSigma) + max(0, coherenceScale) * share
-            let fields = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-                (
-                    tensor: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.StructureTensor"),
-                    smoothed: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.TensorRows")
-                )
-            }
-            return (
-                fields.tensor,
-                [
-                    Pass("imaging_structure_tensor", bindings: Pass.bindings([fields.tensor, source]), library: .imaging),
-                    Pass("imaging_structure_blur", bindings: Pass.bindings([fields.smoothed, fields.tensor], buffers: [.value(SIMD2<Float>(sigma, 0))]), library: .imaging),
-                    Pass("imaging_structure_blur", bindings: Pass.bindings([fields.tensor, fields.smoothed], buffers: [.value(SIMD2<Float>(0, sigma))]), library: .imaging)
-                ]
-            )
+        fileprivate func measured(
+            from source: any MTLTexture, guides: [imaging_structure_role: any MTLTexture] = [:], in graph: inout PassGraph
+        ) throws(RenderingError) -> (tensor: any MTLTexture, pass: Pass) {
+            let tensor = try graph.effectTexture(like: source, format: .rgba16Float, label: "Finishing.StructureTensor")
+            let structure = imaging_structure(deviation: max(0, baseSigma) + max(0, coherenceScale) * share)
+            return (tensor, .plan(structure.plan(of: guides.merging([.picture: source]) { guide, _ in guide }, into: tensor)))
         }
     }
 
@@ -54,43 +43,41 @@ extension FinishingEffect {
             let source = try textures.content()
             try textures.destination.requireExtent(of: [source])
             try RenderingError.require([sharpness, threshold, lineWidth, sharpnessScale].allSatisfy(\.isFinite) && sharpness > 0 && threshold >= 0 && lineWidth > 0 && sharpnessScale > 0, .parameters)
-            let (width, height) = (textures.destination.width, textures.destination.height)
-            let response = try textures.session.resources(of: Coherent_lines.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-                try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.ContourResponse")
-            }
             let record = Pass.Argument.value(
                 Coherent_lines(
                     ink: FinishingEffect.light(ink, in: frame.context, for: source.pixelFormat), paper: FinishingEffect.light(paper, in: frame.context, for: source.pixelFormat),
-                    light: .init(Gamut.sRGB.luminanceWeights), width: simd_clamp(lineWidth, 0.25, Float(max(width, height))), threshold: threshold, softness: sharpnessScale / sharpness, coherence: structure.share, fill: max(0, fill)))
+                    light: .init(Gamut.sRGB.luminanceWeights), width: simd_clamp(lineWidth, 0.25, Float(max(source.width, source.height))), threshold: threshold, softness: sharpnessScale / sharpness,
+                    coherence: structure.share, fill: max(0, fill)))
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, graph throws(RenderingError) in
-                let (tensor, preparation) = try structure.passes(source: input, session: textures.session, in: graph)
-                return preparation + [
-                    Pass("imaging_line_response", bindings: Pass.bindings([response, input, tensor], buffers: [record]), library: .imaging),
+                let response = try graph.effectTexture(like: input, format: .rgba16Float, label: "Finishing.ContourResponse")
+                let (tensor, measuring) = try structure.measured(from: input, in: &graph)
+                return [
+                    measuring, Pass("imaging_line_response", bindings: Pass.bindings([response, input, tensor], buffers: [record]), library: .imaging),
                     Pass("imaging_coherent_lines", bindings: Pass.bindings([output, input, response], buffers: [record]), library: .imaging)
                 ]
             }
         }
     }
 
-    @MemberwiseInit(.public) public struct Hatching: ComputeEffect, Equatable {
+    @MemberwiseInit(.public) public struct Hatching: ComputeEffect {
         public var layers: [Hatch_layer]
         public var fallbackAngle: Angle
         public var ink: Color
         public var paper: Color
         public var structure: StructureTensor = StructureTensor()
+        public var guides: [imaging_structure_role: any MTLTexture] = [:]
         public var seed: UInt32 = 0
         public var orientationStrength: Float = 1
         public var toning: Float = 0
 
         public var authoredColors: Set<Color> { [ink, paper] }
 
-        private func rows(_ layer: Hatch_layer, following: Float, over size: SIMD2<Int>) -> ImageRows {
-            let light = Gamut.sRGB.luminanceWeights
-            return ImageRows(
-                Stripes(
-                    spacing: layer.spacing, pitch: layer.pitch, stagger: layer.stagger, angle: layer.angle, hand: fallbackAngle.turned, following: following, crowding: layer.crowding, middle: 0.5,
-                    reach: 4, tone: SIMD4(-light, 0), ground: 1, level: 0), over: size)
+        private func rows(_ layer: Hatch_layer, following: Float) -> imaging_stripe_field? {
+            let rows = Stripes(
+                spacing: layer.spacing, pitch: layer.pitch, stagger: layer.stagger, angle: layer.angle, hand: fallbackAngle.turned, following: following, crowding: layer.crowding, middle: 0.5,
+                reach: 4, tone: SIMD4(-Gamut.sRGB.luminanceWeights, 0), ground: 1, slack: 0, interval: 0, level: 0)
+            return following > 0 || layer.crowding != .zero ? imaging_stripe_field(rows: rows, motion: motion_field()) : nil
         }
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -104,27 +91,21 @@ extension FinishingEffect {
                 ink: FinishingEffect.light(ink, in: frame.context, for: source.pixelFormat), paper: FinishingEffect.light(paper, in: frame.context, for: source.pixelFormat),
                 luminance: .init(Gamut.sRGB.luminanceWeights), hand: fallbackAngle.turned, following: following, toning: toning.isFinite ? simd_clamp(toning, 0, 1) : 0, bend: 0,
                 relief: hatch_relief_none, layers: UInt32(layers.count), seed: seed)
-            let size = SIMD2(source.width, source.height)
-            let solving = following > 0 ? layers.map { layer in rows(layer, following: following, over: size) } : []
-            let held = try textures.session.resources(of: Self.self, for: (solving.flatMap(\.sizes)), in: graph) { allocator throws(RenderingError) in
-                try solving.map { rows throws(RenderingError) in
-                    try rows.sizes.map { size throws(RenderingError) in try allocator.texture(width: size.x, height: size.y, pixelFormat: .rgba32Float, label: "Finishing.HatchRows") }
-                }
-            }
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, graph throws(RenderingError) in
-                let (form, preparation): ((any MTLTexture)?, [Pass]) =
-                    switch solving.isEmpty {
-                    case true: (nil, [])
-                    case false: try structure.passes(source: input, session: textures.session, in: graph)
+                let form = try following > 0 && !layers.isEmpty ? structure.measured(from: input, guides: guides, in: &graph) : nil
+                let solved = try layers.map { layer throws(RenderingError) in
+                    try rows(layer, following: following).map { field throws(RenderingError) in
+                        try field.solved(over: SIMD2(input.width, input.height), following: form?.tensor, tone: layer.crowding == .zero ? nil : input, outlines: guides[.outlines]) {
+                            grid throws(RenderingError) in try graph.effectTexture(like: input, extent: grid, format: .rgba32Float, label: "Finishing.HatchRows")
+                        }
                     }
-                let solved = try zip(zip(solving, held), layers).map { rows, layer throws(RenderingError) in
-                    try rows.0.passes(into: rows.1, following: form, tone: layer.crowding == .zero ? nil : input)
                 }
-                func slots(_ textures: [any MTLTexture]) -> [(any MTLTexture)?] { textures + repeatElement(nil, count: limit - textures.count) }
+                func slots(_ textures: [(any MTLTexture)?]) -> [(any MTLTexture)?] { textures + repeatElement(nil, count: limit - textures.count) }
                 let bindings = Pass.bindings(
-                    [output, input, nil] + slots(solved.map(\.stripes)) + slots(solved.map(\.waves)) + [nil] + slots([]), buffers: [.value(record), .array(layers.isEmpty ? [Hatch_layer()] : layers)])
-                return preparation + solved.flatMap(\.passes) + [Pass("imaging_hatching", bindings: bindings, library: .imaging)]
+                    [output, input, nil] + slots(solved.map { $0?.stripes }) + slots(solved.map { $0?.waves }) + [guides[.outlines]] + slots([]),
+                    buffers: [.value(record), .array(layers.isEmpty ? [Hatch_layer()] : layers)])
+                return [form?.pass].compactMap(\.self) + solved.compactMap { $0?.pass } + [Pass("imaging_hatching", bindings: bindings, library: .imaging)]
             }
         }
     }

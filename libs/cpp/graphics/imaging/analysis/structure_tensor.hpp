@@ -55,7 +55,7 @@ inline auto form(scheduling::Plan& plan,
 }
 
 inline auto form(scheduling::Plan& plan, std::initializer_list<Form_guide> guides, const scheduling_resource& content, float deviation) -> scheduling::Resource {
-    return form(plan, guides, content, imaging_structure{.deviation = deviation, .faint = 0.01F});
+    return form(plan, guides, content, imaging_structure{.deviation = deviation, .faint = imaging_structure_faint});
 }
 
 }

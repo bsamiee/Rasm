@@ -24,8 +24,6 @@ using test::metal::Supplied;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-using std::array<float, 4> = std::array<float, 4>;
-
 constexpr std::uint32_t side = 128U;
 constexpr auto middle = side / 2.0F - 0.5F;
 
