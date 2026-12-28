@@ -152,7 +152,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Backgrounds` `Ornament.encode`: `OrnamentDesign.rows` builds its rows again for each frame (`encode_ns`)
 - `Backgrounds` every scene: a background loops to its limit at every count of points, curtains, strands or ridges (`gpu_ns`)
 - `Backgrounds` `NoiseField.encode`: `imaging_density_step` works out a bend, a vortex or a sun the field has none of (`gpu_ns`)
-- `Camera` `Defocus.encode`, `LensDefocus.encode`: `imaging_defocus_plan` gathers its widest reach where the picture is sharp (`gpu_ns`)
+- `Camera` `Defocus.encode`: `imaging_defocus_plan` gathers its widest reach where the picture is sharp (`gpu_ns`)
 - `Camera` `Diffraction.encode`: `Diffraction` draws its star again in place of the one its session keeps (`gpu_ns`)
 - `Camera` `MotionBlur.encode`: `imaging_path_blur_plan` takes the reads of the longest path at every length (`gpu_ns`)
 - `Camera` `CameraMotionBlur.encode`: `imaging_motion_blur_expose` looks at every moment where nothing moves (`gpu_ns`)
