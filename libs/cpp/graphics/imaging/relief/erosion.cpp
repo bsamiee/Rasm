@@ -110,7 +110,7 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
         };
         const std::array turns{ground(), ground()};
         const std::array around{made(scheduling_format_rgba16_float), made(scheduling_format_rgba16_float), made(scheduling_format_rg16_float, windy)};
-        const auto shares = made(scheduling_format_rgba16_float);
+        const auto shares = made(scheduling_format_rg32_float);
         const auto& [width, height, _] = image(scheduling_format_any, level).extent;
         const auto each_texel = [&](std::size_t bytes, bool zeroed) { return rows != Resource::none ? plan.scratch(buffer(std::uint64_t{width} * height * bytes, zeroed)) : Resource::none; };
         const auto arrived = each_texel(sizeof(imaging_relief_crossing), false);

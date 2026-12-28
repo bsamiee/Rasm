@@ -111,7 +111,6 @@ struct Neighbor {
     float rising;
     float spill MEANING("Height own water gets out at by that way");
     float peak MEANING("Highest point of the ground on it");
-    bool ponds;
 
     auto outflow() const -> float3 { return width * metal::max(drop - threshold, 0.0F); }
 
@@ -138,6 +137,8 @@ auto run_share(const float rate, const float length) -> float { return -expm1(-r
 
 auto drawn(const float grade) -> float { return grade > 0.0F ? metal::powr(grade, process->ground.gathering) : 0.0F; }
 
+auto flow(const float3 across, const float grade) -> float2 { return float2(across.y, across.z * drawn(grade)); }
+
 MEANING("How far the level of a pond rises over a way, by which its water finds out") auto leaning(const float way) -> float {
     constexpr float slope = 0.001F;
     return slope * way;
@@ -145,10 +146,6 @@ MEANING("How far the level of a pond rises over a way, by which its water finds 
 
 MEANING("Fall of a level in one step past what a wearing rim and rounding account for") auto lasting_fall(const float height) -> float {
     return leaning(4.0F * step_length()) + 4.0F * FLT_EPSILON * metal::abs(height);
-}
-
-MEANING("What the shares of a texel are held over. A pond leans so little that its own would pass the largest number of their format") auto share_unit(const bool ponds) -> float4 {
-    return float4(1.0F, float2(ponds ? leaning(step_length()) : 1.0F), 1.0F);
 }
 
 MEANING("How fast rain closes in on a face that stands this way, 1 for an upright one") auto closing_on(const float3 stance) -> float {
@@ -232,7 +229,6 @@ struct Level {
                     .rising = safe_div(rises, distance),
                     .spill = over(other.lip + leaning(distance)),
                     .peak = over(other.peak),
-                    .ponds = other.ponds,
                 };
             };
             const bool open = metal::any(offset != 0) && !metal::any(closed && beside != int2(pixel) + offset);
@@ -264,18 +260,19 @@ struct Level {
     }
 
     auto exchanged(const uint2 pixel, const imaging_relief_crossing arrived) const -> Exchange {
-        const float water = held[plane_state].read(pixel).z;
-        const float4 share = held[plane_share].read(pixel) / share_unit(layers(pixel).ponds);
+        const float3 depths = held[plane_state].read(pixel).yzw;
+        const float2 whole = held[plane_share].read(pixel).xy;
         const float2 salts = read_or(held[plane_crust], pixel, float4(0.0F)).xy;
         const float dose = doses->x / held[plane_stance].read(pixel).w;
         return fold_neighbors(pixel, Exchange{arrived, float4(0.0F), float3(0.0F)}, [&](const Neighbor& neighbor, const Exchange sum) {
-            const auto moved = [&](const float4 rates, const float3 flux, const float grade) { return rates.xyz * float3(flux.y, float2(flux.z * safe_div(drawn(grade), drawn(rates.w)))); };
             const auto beside = [&](const uint plane) { return neighbor.inside ? read_or(held[plane], neighbor.at, float4(0.0F)) : float4(0.0F); };
             const float inner = float(neighbor.inside);
-            const float3 sent = moved(share, neighbor.outflow(), neighbor.grade);
-            const float3 received = moved(beside(plane_share) / share_unit(neighbor.ponds), neighbor.inflow(), neighbor.rising) * neighbor.ratio * float3(neighbor.ratio, 1.0F, 1.0F);
+            const float2 leaving = safe_div(flow(neighbor.outflow(), neighbor.grade), whole);
+            const float2 entering = safe_div(flow(neighbor.inflow(), neighbor.rising), beside(plane_share).xy) * neighbor.ratio;
+            const float3 sent = depths * leaving.xyy;
+            const float3 received = beside(plane_state).yzw * entering.xyy * float3(neighbor.ratio, 1.0F, 1.0F);
             const float4 grains = float4(sum.gain.matter) + (received.x + dose * received.z) * float4(beside(plane_matter).rgb, 1.0F);
-            const float2 dissolved = beside(plane_crust).xy * safe_div(received.y, beside(plane_state).z) - salts * safe_div(sent.y, water);
+            const float2 dissolved = beside(plane_crust).xy * entering.y - salts * leaving.y;
             return Exchange{
                 {packed_float4(grains), packed_float3(float3(sum.gain.depths) + (received - sent)), packed_float2(float2(sum.gain.dissolved) + dissolved)},
                 sum.stands + float4(neighbor.outflow().x, inner * neighbor.outflow().z, neighbor.inflow().z, neighbor.bend),
@@ -473,21 +470,17 @@ struct Level {
     const float4 state = held[plane_state].read(pixel);
     const Layers own = level.layers(pixel);
     const Leaving found = level.fold_neighbors(pixel, Leaving{float2(0.0F), 0.0F, INFINITY, -INFINITY}, [&](const Neighbor& neighbor, const Leaving sum) {
-        const float3 out = neighbor.outflow();
         return Leaving{
-            .flux = sum.flux + float2(out.y, out.z * drawn(neighbor.grade)),
+            .flux = sum.flux + flow(neighbor.outflow(), neighbor.grade),
             .steepest = metal::max(sum.steepest, neighbor.grade),
             .spill = metal::min(sum.spill, neighbor.spill),
             .peak = neighbor.spill < sum.spill ? neighbor.peak : sum.peak,
         };
     });
-    const float steepest = float(half(found.steepest));
-    const float2 leaving(found.flux.x, safe_div(found.flux.y, drawn(steepest)));
-    const float2 depth(state.y, own.ponds ? 0.0F : process->storm.film * state.z);
-    const float2 rates = metal::min(safe_div(float2(stable_share()), depth, float2(INFINITY)), safe_div(float2(1.0F), leaving));
-    const float3 shares = state.yzw * rates.xyy * share_unit(own.ponds).xyz * (1.0F - float(metal::numeric_limits<half>::epsilon())) - float(metal::numeric_limits<half>::denorm_min());
+    const float2 depth(state.y, own.ponds ? 0.0F : process->storm.film * state.z * drawn(found.steepest));
+    const float2 whole = metal::max(found.flux, depth / stable_share());
     const bool covered = level.borders.covers(pixel);
-    output.write(float4(covered ? metal::max(shares, 0.0F) : float3(0.0F), steepest), pixel);
+    output.write(float4(covered ? whole : float2(0.0F), 0.0F, 0.0F), pixel);
     const float2 rim = held[plane_brim].read(covered ? pixel : level.borders.home(pixel)).xy;
     const float lowered = metal::max(own.heights.y, metal::min(found.spill, rim.x + leaning(step_length())));
     const auto followed = [&] {
@@ -539,11 +532,12 @@ struct Level {
     const float blown = metal::clamp(dose.x * (metal::length(push) - airborne) * run_share(bed.settling, travel), -steady, metal::min(steady, brought.x));
     const float3 carried = brought - float3(blown, 0.0F, 0.0F);
     const float channeled = exchange.runoff.z > 0.0F ? metal::powr(safe_div(exchange.runoff.z, fallen), bed.gathering / (1.0F + bed.gathering)) : 0.0F;
-    const float missing = dose.x * (bed.capacity * exchange.runoff.z * channeled - carried.z);
+    const float suspended = dose.x * carried.z;
+    const float missing = dose.x * bed.capacity * exchange.runoff.z * channeled - suspended;
     const float digging = limit * exchange.stands.y;
     const float hollow = level.layers(pixel).hollow();
     const float laid = metal::max3(limit * exchange.stands.z, storm.film * carried.y, hollow);
-    const float swept = metal::max(metal::min3(missing * run_share(bed.settling, travel), carried.x, digging), -laid);
+    const float swept = metal::clamp(missing * run_share(bed.settling, travel), -metal::min(laid, suspended), metal::min(carried.x, digging));
     const float lifted = metal::max(swept, 0.0F);
     const float bared = metal::exp((swept - carried.x) / armoring);
     const float cut = metal::clamp((missing - lifted) * run_share(bed.abrasion * yielding, travel) * bared, 0.0F, metal::max(digging - lifted, 0.0F));
@@ -561,11 +555,11 @@ struct Level {
     const float passing = safe_div(lying, running, 1.0F);
     const float left = metal::min(lying, arrival.z);
     const float staying = safe_div(left, lying, 1.0F);
-    const float load = (carried.z + safe_div(swept + worn, dose.x)) * (staying * (1.0F - run_share(bed.shedding * (1.0F - metal::max(stance.z, 0.0F)), travel)));
-    const float kept = metal::min(load * passing, densest * left);
-    const float bedded = carried.x - swept + crumbled + dose.x * (load - kept);
+    const float load = (suspended + swept + worn) * staying * metal::exp(-bed.shedding * (1.0F - metal::max(stance.z, 0.0F)) * travel);
+    const float kept = metal::min(load * passing, densest * left * dose.x);
+    const float bedded = (carried.x - swept) + crumbled + (load - kept);
     const auto recolored = [&] {
-        const float own = metal::max(carried.x + dose.x * carried.z - exchange.gain.matter.w - dusted, 0.0F);
+        const float own = metal::max(carried.x + suspended - exchange.gain.matter.w - dusted, 0.0F);
         const float4 worn_off = (worn + crumbled) * float4(control(imaging_erosion_role_bed, float4(loose.rgb, 0.0F)).rgb, 1.0F);
         const float4 sum = own * float4(loose.rgb, 1.0F) + float4(exchange.gain.matter) + dusted * float4(float3(storm.dust), 1.0F) + worn_off;
         return float4(sum.a > FLT_MIN ? sum.rgb / sum.a : loose.rgb, loose.a + (1.0F - loose.a) * wet * absorbed);
@@ -581,7 +575,7 @@ struct Level {
     const bool ending = !metal::is_null_texture(made[plane_runoff]);
     const float4 salted = metal::is_null_texture(held[plane_crust]) ? float4(0.0F) : crusted();
     const float2 dried = salted.zw + dose.y * salted.xy;
-    const float3 lasting = ending ? float3(bedded + dose.x * kept, storm.film * left + standing / travel, dried.x) : float3(bedded, left, kept);
+    const float3 lasting = ending ? float3(bedded + kept, storm.film * left + standing / travel, dried.x) : float3(bedded, left, safe_div(kept, dose.x));
     made[plane_state].write(float4(state.x - worn - crumbled, level.borders.covers(pixel) ? lasting : float3(0.0F)), texel);
     metal::is_null_texture(made[plane_matter]) ? void() : made[plane_matter].write(recolored(), texel);
     write_bound(made[plane_crust], ending ? float4(dried, 0.0F, 0.0F) : salted, texel);
