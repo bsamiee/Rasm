@@ -4,7 +4,7 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ListedRecord: BitwiseCopyable { static var listing: String { get } }
+public protocol ListedRecord { static var listing: String { get } }
 
 public struct RecordParameter: Equatable, Sendable {
     public enum Kind: String, Decodable, Sendable { case number, color, choice, part, picture, guide, response, rows, entry, surface, word, field }
@@ -74,7 +74,7 @@ extension RecordParameter {
     }
 }
 
-extension ListedRecord {
+extension ListedRecord where Self: BitwiseCopyable {
     public static var parameters: OrderedDictionary<String, RecordParameter> {
         OrderedDictionary(RecordLayout(of: Self.self).fields.compactMap { field in field.parameter.map { parameter in (field.name, parameter) } }) { first, _ in first }
     }

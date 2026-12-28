@@ -212,7 +212,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
             const bool level = face.x >= face.y;
             const bool homes = turned && metal::any(grid.tile.period > 0.0F);
             const Unit_place home = homes ? with<&Unit_place::address>(unit, set.at(float3(grid.tile.homed(0.5F * (whole.xy + whole.zw)), 0.0F)).address) : unit;
-            const Unit_draw drawn = laid.drawn(home, wall.choices, object, 0U, grid.tile.period);
+            const Unit_draw drawn = laid.drawn(home, wall, object, 0U, grid.tile.period);
             const float2 along = level ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
             rows.write(search,
                 laid.sides(unit.size),
@@ -280,7 +280,8 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     const float2 start = laid.start(wall);
     const Unit_module grid = laid.module(period);
     const float2 middle = frame.low + (float2(frame.square) + 0.5F) * frame.cell - start;
-    const Unit_layout<Unit_distortion> layout{laid, grid, wall.choices, {float3(grid.tile.stated * middle, 0.0F), float3(0.0F), float3(0.0F)}, 0.0F, {}, {}, object, 0U, start};
+    const Surface_location seen{float3(grid.tile.stated * middle, 0.0F), float3(0.0F), float3(0.0F)};
+    const Unit_layout<Unit_distortion> layout{laid, grid, wall, seen, int2(0, 1), seen, 0.0F, {}, {}, object, 0U, start};
     const auto visited = [&](const uint held, const auto unit) __attribute__((always_inline)) {
         const Unit_frame framed = layout.fitted(unit);
         const float2 center = start + grid.tile.laid * framed.middle;
@@ -297,7 +298,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
             };
             const material_unit_kind kind = row_at(laid.bond.kinds, unit.outline.row.kind);
             const Unit_place place = unit.unit(0U);
-            const Unit_draw drawn = laid.drawn(place, wall.choices, object, 0U, grid.tile.period);
+            const Unit_draw drawn = laid.drawn(place, wall, object, 0U, grid.tile.period);
             const float2 scale(metal::length(grid.tile.laid[0]), metal::length(grid.tile.laid[1]));
             rows.trimmed(search,
                 float3(0.0F),
@@ -329,7 +330,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
                     const float2 half_extent = metal::max(wedge.half_extent - 0.5F * layout.parted(wedge.axis, laid.joint), finest_relief);
                     const float2 middle = start + grid.tile.laid * wedge.middle;
                     const auto written = [&] {
-                        const Unit_draw drawn = laid.drawn(place, wall.choices, object, 0U, grid.tile.period);
+                        const Unit_draw drawn = laid.drawn(place, wall, object, 0U, grid.tile.period);
                         const float2 scale(metal::length(grid.tile.laid[0]), metal::length(grid.tile.laid[1]));
                         const auto finished = inset_corners([&](const uint corner) { return wedge.corners[corner % wedge.count]; }, wedge.count, laid.joint);
                         const auto edge = inset_corners([&](const uint corner) { return unit.corner(corner % count); }, count, laid.joint);
@@ -369,7 +370,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
                 const Unit_wedge wedge = set.voussoir(ring, voussoir, count, metal::float2x2(1.0F));
                 const auto written = [&] {
                     const Unit_place place{.address = set.address(ring, voussoir, count)};
-                    const Unit_draw drawn = laid.drawn(place, wall.choices, object, 0U, rows.zones.period);
+                    const Unit_draw drawn = laid.drawn(place, wall, object, 0U, rows.zones.period);
                     const float2 half_extent = metal::max(wedge.half_extent - 0.5F * joint, finest_relief);
                     const auto finished = inset_corners([&](const uint corner) { return wedge.corners[corner % wedge.count]; }, wedge.count, joint);
                     const auto corner = [&](const uint at) {

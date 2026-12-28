@@ -69,11 +69,13 @@ ROWS(material_clay);
 
 typedef struct SUBJECT(color) material_clay_figure {
     material_motif motif MEANING("Drawing it follows, the whole face where that follows no field");
-    uint32_t clay WORD("Clay it was filled or coated with, none for a stamp or a mold that shaped the body alone");
+    material_guide wiped PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it missing, where a slip was wiped away or a brush ran dry");
+    uint32_t clay WORD("Clay it was filled or coated with, none for a stamp, a mold or a carving that shaped the body alone, and that of the body where a slip was scraped off it");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth that clay reaches into the raw body, worn through where more than that is gone") USUAL(0.0005F, 0.006F);
     float rise PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height it stands over the face, as a slip or the relief of a mold, below 0 for a stamp") USUAL(-0.01F, 0.01F);
     float draft PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance in from its edge over which it gains that height, 0 for upright sides. Equal to its rise, a drawing gives the heights themselves")
         USUAL(0.0F, 0.01F);
+    float fullness PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Exponent of that rise: up to 1 straight, as the draft of a mold, 2 round, as a trailed slip or a gouge") USUAL(1.0F, 3.0F);
     float gape PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Width of the gap it left at its border as it shrank") USUAL(0.0F, 0.0005F);
     float fallen PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of pieces that lost it whole, its bed left open") USUAL(0.0F, 0.1F);
 } material_clay_figure;
@@ -210,8 +212,7 @@ struct Fired_body {
 // --- [SETTING]
 
 inline auto material_kiln::exposure(const Unit_identity unit) const -> Kiln_exposure {
-    const auto other = [&](const uint index) { return lots.first[index].name != unit.lot && lots.first[index].name != unit.kind; };
-    const uint named = fold(Steps<field_rows_limit>(lots.count), 0U, [](const uint, const uint held) { return held + 1U; }, other);
+    const uint named = row_where(lots, [&](const uint index) { return lots.first[index].name == unit.lot || lots.first[index].name == unit.kind; });
     const material_fired_lot lot = lots.count > 0U ? lots.first[named < lots.count ? named : 0U] : material_fired_lot{};
     const float4 departure = normal_draws(int2(as_type<int>(unit.element), 1), seed);
     return {lot, temperature + lot.temperature + gradient * (unit.standing - 0.5F) + lot.spread * departure.w, departure};
@@ -355,16 +356,18 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
         return fold(Steps<field_rows_limit>(figures.count), Clay_drawing{}, [&](const uint index, const Clay_drawing before) {
             const material_clay_figure figure = figures.first[index];
             const auto pressed = [&] {
-                const Dual<2> edge = figure.motif.traced(shaped, frame).edge;
-                const Dual<2> cover = shape_coverage(edge);
-                const Dual<2> height = figure.rise * (figure.draft > 0.0F ? saturate(edge * (-1.0F / figure.draft)) : cover);
+                const Motif_trace mark = figure.motif.traced(shaped, frame);
+                const Dual<2> kept = 1.0F - saturate(figure.wiped(mark.place));
+                const Dual<2> cover = shape_coverage(mark.edge) * kept;
+                const auto drafted = [&] { return crowned(metal::max(figure.fullness, 1.0F), true)(mark.edge * (1.0F / figure.draft) + 1.0F) * kept; };
+                const Dual<2> height = figure.rise * (figure.draft > 0.0F ? drafted() : cover);
                 const auto filled = [&] {
                     const float thickness = figure.depth + metal::max(figure.rise, 0.0F);
                     const Dual<2> left = 1.0F - body.deeper(0.9F * thickness, thickness);
                     const Dual<2> share = cover * left;
                     const Dual<2> under = before.share * (1.0F - share);
                     const bool other = figure.clay != clay.name;
-                    const Dual<2> gap = figure.gape > 0.0F ? crowned(1.0F)(edge * (2.0F / figure.gape)) * left * (0.5F * farthest_deviation * figure.gape) : Dual<2>();
+                    const Dual<2> gap = figure.gape > 0.0F ? crowned(1.0F)(mark.edge * (2.0F / figure.gape)) * left * (0.5F * farthest_deviation * figure.gape) : Dual<2>();
                     const material_clay filling = entry_named<material_clay>(clays, figure.clay);
                     const Dual<2> sunk = share * (thickness * (own - filling.length(filling.open(kelvin))));
                     return Clay_drawing{other && share.value > under.value ? figure.clay : before.clay, other ? max(share, under) : under, before.rise + height - sunk - gap};

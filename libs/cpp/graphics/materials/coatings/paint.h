@@ -238,26 +238,6 @@ static inline auto laid_over(const Surface_state bare, const material_film film)
     };
 }
 
-static inline auto widened(const Surface_state held, const float scale) -> Surface_state {
-    const auto expanded = [scale](const Dual<2> field) { return field.pulled_back(metal::float2x2(scale)); };
-    const auto& air = held.surroundings;
-    const auto around = with<&Surface_surroundings::loose, &Surface_surroundings::water, &Surface_surroundings::worn>(air, expanded(air.loose), expanded(air.water), expanded(air.worn));
-    const auto unit = with<&Surface_unit::within>(held.unit, held.unit.within.widened(scale));
-    const Surface_state formed = held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::bed, &Surface_state::gap, &Surface_state::pores>(
-        expanded(held.height), expanded(held.coat), expanded(held.edge), expanded(held.bed), expanded(held.gap), expanded(held.pores));
-    return formed.with<&Surface_state::surroundings, &Surface_state::site, &Surface_state::stock, &Surface_state::unit>(around, held.site.widened(scale), held.stock.widened(scale), unit);
-}
-
-template <typename Ground>
-static inline auto laid_over(const Surface_state held, const material_film film, const Surface_state bare, const Ground ground) -> Film_laying {
-    const float scale = film.thickness > 0.0F ? safe_div(0.5F * film.spanned(), held.site.footprint()) : 0.0F;
-    const auto evened = [&] {
-        const Dual<2> level = ground(widened(held, scale)).coat.without_unresolved_variance().pulled_back(metal::float2x2(1.0F / scale));
-        return bare.with<&Surface_state::surroundings>(with<&Surface_surroundings::level, &Surface_surroundings::spanned>(bare.surroundings, level, film.spanned()));
-    };
-    return laid_over(scale > 1.0F ? evened() : bare, film);
-}
-
 static inline auto drained(const material_film film, const Surface_state bare, const Film_laying laying, const uint seed) -> Dual<2> {
     const float4 draws = unit_draws(int4(as_type<int>(bare.element), 0, 0, 0), seed);
     const float thinned = 1.0F - film.cling;

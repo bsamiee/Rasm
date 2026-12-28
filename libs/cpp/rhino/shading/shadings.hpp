@@ -44,7 +44,7 @@ private:
 
 }
 
-// --- [HANDLES] -------------------------------------------------------------------------
+// --- [SNAPSHOTS]
 
 struct rhino_shading_snapshot {
     std::shared_ptr<rhino::shading::Engine> engine;

@@ -112,6 +112,8 @@ Cases stay where somebody decides by their number, and each group names the prod
 - `reconstruction/view/*`: view traced at a third copying a texture MetalFX reads in place, or making its effect again per frame (`gpu_ns`)
 - `scheduling/*`: ordering on the GPU adding a pass or a level (`gpu_ns`), or holding more scratch memory (`gpu_peak_bytes`)
 - `vector/scattered/*`: drawing of 100,000 shapes binning more segments per tile, or counting again when nothing changed (`gpu_ns`)
+- `vector/scattered/picked`: click testing every shape of a page, which decides whether hits need an index (`gpu_ns`)
+- `vector/moved`: preparation walking all shapes for one that moves, which decides whether unmoved ones keep their rows (`cpu_ns`)
 - `vector/{page_tile,folded}`: shapes outside the tile kept, or each instance flattened again (`gpu_ns`)
 - `events/deliver_to`: Rhino event delivery copying or allocating per selection change (`cpu_ns`, `alloc_count`)
 - `widgets/display_list_*`: display list edits revalidating, copying, or resolving rows the edit leaves alone (`cpu_ns`)

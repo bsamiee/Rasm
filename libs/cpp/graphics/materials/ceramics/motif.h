@@ -7,8 +7,10 @@
 #include "graphics/shading/fields/symmetry.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
@@ -36,6 +38,11 @@ typedef struct SUBJECT(form) material_cut_tile {
         parameter_unit_one, 0, 1, "1 where the pieces of one tile lie side by side again, its glaze and its drawing running on across their joints, 0 where each comes from a tile of its own");
 } material_cut_tile;
 
+typedef struct SUBJECT(pattern) material_motif_panel {
+    packed_float2 middle PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of its drawing, right and down from the origin of the material");
+    packed_float2 repeat PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Width and height after which the drawing starts over, 0 for one drawn once") USUAL(0.0F, 3.0F);
+} material_motif_panel;
+
 typedef enum __attribute__((enum_extensibility(closed))) material_motif_frame : uint32_t {
     material_motif_frame_tile MEANING("Drawn again on each tile, stretched to it from the extent of its field"),
     material_motif_frame_panel MEANING("Drawn once over the panel at its own size, each tile holding its part")
@@ -56,7 +63,7 @@ typedef struct SUBJECT(pattern) material_motif {
 #endif
 } material_motif;
 
-static_assert(sizeof(material_piece_selection) == 16U && sizeof(material_cut_tile) == 12U);
+static_assert(sizeof(material_piece_selection) == 16U && sizeof(material_cut_tile) == 12U && sizeof(material_motif_panel) == 16U);
 
 #ifdef __METAL_VERSION__
 
@@ -70,8 +77,9 @@ struct Tile_frame {
     uint key MEANING("Draw of the tile, which every piece cut from it shares");
     bool cut;
     bool rejoined MEANING("Its pieces lie side by side again");
+    material_motif_panel panel{};
 
-    [[gnu::always_inline]] static auto of(const Surface_unit unit, const material_cut_tile source = {}, const uint seed = 0U) -> Tile_frame {
+    [[gnu::always_inline]] static auto of(const Surface_unit unit, const material_cut_tile source = {}, const uint seed = 0U, const material_motif_panel panel = {}) -> Tile_frame {
         const float2 finished = float3(unit.half_extent).xy;
         const float2 whole = 0.5F * float2(source.size);
         const float3 center(unit.center);
@@ -87,7 +95,7 @@ struct Tile_frame {
             return Tile_frame{whole, along, center.xy - (2.0F * cell + 1.0F) * whole, along, center, hashed(int4(int2(cell), 0, 3), seed).x, true, true};
         };
         const bool sawn = metal::all(whole > 0.0F) && metal::all(metal::isfinite(finished));
-        return !sawn ? fired_alone() : source.rejoined != 0U ? matched() : drawn();
+        return with<&Tile_frame::panel>(!sawn ? fired_alone() : source.rejoined != 0U ? matched() : drawn(), panel);
     }
 
     [[gnu::always_inline]] static auto placed(const Surface_location within, const metal::float2x2 turn, const float3 middle) -> Surface_location {
@@ -97,7 +105,11 @@ struct Tile_frame {
 
     [[gnu::always_inline]] auto on_tile(const Surface_state held) const -> Surface_location { return placed(held.unit.within, turned, float3(middle, 0.0F)); }
 
-    [[gnu::always_inline]] auto on_panel(const Surface_state held) const -> Surface_location { return placed(held.unit.within, laid, center); }
+    [[gnu::always_inline]] auto on_panel(const Surface_state held) const -> Surface_location {
+        const float2 step = copy_steps(wall_period(held), float2(panel.repeat));
+        const float2 copy = step * metal::rint(safe_div(center.xy + laid * held.unit.within.point.xy - float2(panel.middle), step));
+        return placed(held.unit.within, laid, center - float3(float2(panel.middle) + copy, 0.0F));
+    }
 
     [[gnu::always_inline]] auto fired_at(const Surface_state held) const -> Surface_location {
         constexpr float apart = 64.0F;

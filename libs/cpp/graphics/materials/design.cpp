@@ -34,7 +34,6 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array<std::string_view, 7U> design_words{"given", "formed", "weathered", "fields", "chains", "variants", "source"};
-constexpr std::string_view constant_field{"field_value"};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -402,18 +401,8 @@ struct Builder {
         return {
             .field = [this, &laying](const Source& held, const std::string& place) { return source(held, laying, place); },
             .surface = [this, &laying](const std::string& name, const std::string& place) -> std::expected<std::uint32_t, Refusal> { return surface(name, laying, place); },
-            .even = [this, &laying](const Source& held) { return even(held, laying); },
+            .fields = [this] { return std::span<const Node>{made.fields}; },
         };
-    }
-
-    auto even(const Source& held, const Laying& laying) const -> bool {
-        const auto is = [](const Step& step) static { return step.record.definition != nullptr && step.record.definition->name == constant_field; };
-        const auto handed = laying.handed != nullptr ? laying.handed->find(held.name) : std::map<std::string, Source>::const_iterator{};
-        const auto own = laying.fields->find(held.name);
-        return !held.own.empty()                                            ? is(held.own.front())
-               : laying.handed != nullptr && handed != laying.handed->end() ? even(handed->second, *laying.around)
-               : own != laying.fields->end()                                ? is(own->second)
-                                                                            : laying.around != nullptr && even(held, *laying.around);
     }
 
     auto source(const Source& held, Laying& laying, const std::string& place) -> std::expected<std::uint32_t, Refusal> {
@@ -559,7 +548,8 @@ struct Builder {
         return chain(step.chain, place).and_then([&](const Chain* held) {
             const auto stranger = std::ranges::find_if(step.handed, [&](const auto& row) { return !held->fields.contains(row.first); });
             const auto counted = held->fields.find(step.repeat.field);
-            const bool counts = step.repeat.field.empty() || (counted != held->fields.end() && even({.name = step.repeat.field}, {.fields = &held->fields}));
+            const auto constant = [](const Step& field) static { return field.record.definition != nullptr && field.record.definition->name == constant_field; };
+            const bool counts = step.repeat.field.empty() || (counted != held->fields.end() && constant(counted->second));
             const auto run = [&] {
                 return data::outcomes::fold(std::views::indices(step.repeat.times), start, [&](std::uint32_t last, std::uint32_t pass) {
                     Laying inner{.around = &laying, .fields = &held->fields, .handed = &step.handed, .place = inside + ".", .counting = step.repeat.field, .pass = pass + 1U};
@@ -1149,11 +1139,7 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
                          : refused(material_refusal_unfit, place, std::format("follows {}, no field of the design", held.name));
         },
         .surface = [](const std::string&, const std::string&) static { return std::expected<std::uint32_t, Refusal>{0U}; },
-        .even =
-            [&](const Source& held) {
-                const auto index = index_of(held.name);
-                return index && graph.fields[*index].stage == constant_field;
-            },
+        .fields = [&graph] { return std::span<const Node>{graph.fields}; },
     };
     const Importer standing{.catalog = catalog, .added = numbers};
     const Importer reader{.catalog = catalog, .added = names};

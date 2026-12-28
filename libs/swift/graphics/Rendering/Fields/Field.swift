@@ -3,7 +3,7 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol FieldRecord: BitwiseCopyable, Editable {}
+public protocol FieldRecord: Editable {}
 
 public protocol FieldDesign: Hashable, Sendable { func field(over extent: SIMD2<Float>) -> Field }
 
@@ -34,7 +34,7 @@ public struct Field: Hashable, Sendable {
 
     public init(_ design: some FieldDesign) { node = Node(design.field(over: .one).record, design: design) }
 
-    public init<Record: FieldRecord>(_ record: Record, _ members: FieldMember<Record>...) { self.init(AuthoredRecord(record, members)) }
+    public init<Record: FieldRecord & BitwiseCopyable>(_ record: Record, _ members: FieldMember<Record>...) { self.init(AuthoredRecord(record, members)) }
 
     package var record: AuthoredRecord { node.record }
 

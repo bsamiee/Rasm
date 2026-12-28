@@ -2,7 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/weathering/growth.h"
+#include "graphics/materials/weathering/deposits.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/primitives.h"
 
@@ -49,10 +49,9 @@ inline auto material_tarnish::over(const Surface_state held, const float relief)
         const Dual<2> second = strewn(2U);
         const float seen = 1.0F - first.variance;
         const float2 local = safe_div(float2(first.value, second.value), float2(metal::sqrt(seen)));
-        const float separation = matter.separation * metal::sqrt(seen / (1.0F + matter.separation * matter.separation * (1.0F - seen)));
         const Deposit layer{film, age, {0.0F, local.x, local.y}, metal::max(-relief, 0.0F)};
         const Band_spectrum reflected = matter.scattering > 0.0F ? held.metal_bands() : Band_spectrum(1.0F);
-        const metal_surface_properties oxidized = shade_deposit(held.surface, with<&material_deposit::separation>(matter, separation), layer, reflected);
+        const metal_surface_properties oxidized = shade_deposit(held.surface, matter.parted(seen), layer, reflected);
         const auto whole = with<&metal_surface_properties::roughness>(oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F));
         const float gone = held.surroundings.bared(film);
         const auto surface = gone > 0.0F ? phase_mixed(whole, held.surface, gone) : whole;

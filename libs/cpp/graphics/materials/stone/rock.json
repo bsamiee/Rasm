@@ -2120,6 +2120,32 @@
                 { "stage": "material_abrasion", "base": "honed" },
                 { "stage": "material_pointing", "base": "gypsum" }
             ]
+        },
+        "mended_marble_dado": {
+            "width": 2.4,
+            "source": "Two leaves of one block opened like a book, then broken and set again with a tinted resin. Slab, step and width of the joint are designed, the resin is the one of material_filling",
+            "synonyms": ["resined marble slab", "book-matched marble dado", "epoxy joint in marble"],
+            "stages": [
+                { "stage": "material_rock", "base": "statuario", "slabs": { "base": "bookmatched", "extent": [0.6, 1.2] } },
+                {
+                    "stage": "material_fractures",
+                    "name": "mend",
+                    "network": { "walls": { "amplitude": 0.012, "wavelength": 0.3, "hurst": 0.8, "ductility": 0.2 }, "attitude": { "strike": 0.7 }, "spacing": 0.9, "length": 0.9, "turn": 0.6, "share": 0.5, "aperture": 0.0008, "aperture_spread": 0.3, "finest": 0.5, "division": 0.8, "seed": 9 },
+                    "motion": { "slip": 1.5 },
+                    "filling": { "body": { "color": [0.58, 0.46, 0.33], "free_path": [0.001, 0.0008, 0.0006], "roughness": 0.12, "ior": 1.55, "hardness": 0.2 }, "opacity": 0.92 }
+                },
+                { "stage": "material_abrasion", "base": "polished" }
+            ]
+        },
+        "bush_hammered_stone_steps": {
+            "width": 1.2,
+            "source": "Treads of 0.3 m bush hammered inside a sawn margin of 40 mm, level with the face the hammer sank from, which a foot meets first. Sizes are designed",
+            "synonyms": ["non-slip stone tread", "stair treads with a smooth nosing"],
+            "stages": [
+                { "stage": "material_units", "base": "ashlar", "bond": "stack", "size": [1.197, 0.297], "joint": [0.003, 0.003] },
+                { "stage": "material_rock", "base": "limestone_gohareh" },
+                { "stage": "material_dressing", "base": "fine_bush_hammered", "margin": { "width": 0.04, "shoulder": 0.002 } }
+            ]
         }
     }
 }

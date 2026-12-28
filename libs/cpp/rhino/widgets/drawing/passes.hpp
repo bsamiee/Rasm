@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "graphics/shading/primitives.h"
+#include "graphics/vector/paints.h"
 #include "rhino/errors.hpp"
 #include "rhino/viewport/passes.hpp"
 #include "uniforms.hpp"
@@ -40,7 +41,7 @@ struct Stroke_buffers {
 
     std::vector<Piece> pieces;
     std::vector<rhino_widget_stroke_point> points;
-    std::vector<rhino_widget_gradient_stop> stops;
+    std::vector<vector_ramp_stop> stops;
     std::vector<rhino_widget_dash_gap> dashes;
 };
 

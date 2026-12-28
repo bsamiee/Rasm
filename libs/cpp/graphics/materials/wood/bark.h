@@ -8,7 +8,7 @@
 #include "graphics/materials/structure/layering.h"
 #include "graphics/materials/structure/section.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/materials/weathering/growth.h"
+#include "graphics/materials/weathering/deposits.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -581,7 +581,7 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
         const float2 recent = metal::mix(float2(1.0F, 0.0F), newest, left * (1.0F - pulled)) * (1.0F - open.value);
         const auto skin = formed.surface();
         const Surface_state pored = lengthened(face.lenticels, thick.value).settled(skin, 1.0F - rings.gathering * (1.0F - ring));
-        const auto from_skin = [&](const material_tone tone) { return Pigment::from(float3(tone.color)).absorption - Pigment::from(float3(face.skin.body.color)).absorption; };
+        const auto from_skin = [&](const material_tone tone) { return Pigment::from(float3(tone.color)).absorption - Pigment::from(float3(face.skin.body.solved().color)).absorption; };
         const float turned = mixed_roughness(pored.surface.roughness, face.turned.roughness, safe_div(recent.y, 1.0F - recent.x));
         const auto weathered = toned(pored.surface, depth * scale.shade, from_skin(face.fresh) * recent.x + from_skin(face.turned) * recent.y, mixed_roughness(turned, face.fresh.roughness, recent.x));
         const Faced found{

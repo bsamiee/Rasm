@@ -19,7 +19,7 @@
 #include <vector>
 
 #include "rhino/errors.h"
-#include "rhino/events.h"
+#include "rhino/event_kinds.h"
 #include "rhino/events/watchers.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/identities.h"

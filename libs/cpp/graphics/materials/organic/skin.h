@@ -69,7 +69,7 @@ typedef struct SUBJECT(form) material_rows {
     auto parts(const float width, const float draw = 0.5F) const -> float { return metal::max(metal::rint(safe_div(pitch.x, pitch.y * width * division) + 0.5F * draw - 0.25F), 1.0F); }
 
     template <typename Size>
-    auto nearest(const struct Skin_place& skin, const struct Row_outline outline, const uint seed, const Size size) const -> struct Row_element;
+    auto nearest(const struct Skin_place& skin, const float corner, const float overlap, const uint seed, const Size size) const -> struct Row_element;
 #endif
 } material_rows;
 
@@ -115,11 +115,6 @@ struct Row_member {
     MEANING("Meters from its middle to here, along the spine and across it") auto apart(const Skin_place& skin) const -> Dual_vector<2, 2> {
         return {{{skin.along.mapped(offset.x, 1.0F), skin.counted.mapped(offset.y, 1.0F) * (0.5F * (skin.width + width))}}};
     }
-};
-
-struct Row_outline {
-    float corner;
-    float overlap;
 };
 
 struct Row_element {
@@ -261,7 +256,7 @@ inline auto material_rows::around(const Skin_place& skin, const uint seed, const
 }
 
 template <typename Size>
-inline auto material_rows::nearest(const Skin_place& skin, const Row_outline outline, const uint seed, const Size size) const -> Row_element {
+inline auto material_rows::nearest(const Skin_place& skin, const float corner, const float overlap, const uint seed, const Size size) const -> Row_element {
     constexpr uint stacked = 4U;
     constexpr float shortest = 1.0F / 3.0F;
 
@@ -294,7 +289,7 @@ inline auto material_rows::nearest(const Skin_place& skin, const Row_outline out
     const float2 point(skin.along.value, skin.counted.value);
     const Dual<2> open = 1.0F - squareness * skin.kept();
     const Dual<2> power = 2.0F / open;
-    const float lengthened = 1.0F / metal::max((1.0F - nesting) * (1.0F - outline.overlap), shortest);
+    const float lengthened = 1.0F / metal::max((1.0F - nesting) * (1.0F - overlap), shortest);
     const auto contour = [&](const Row_member own) __attribute__((always_inline)) {
         const auto place = own.apart(skin);
         const Dual<2> u = place[0] / own.half_extent.x;
@@ -336,10 +331,10 @@ inline auto material_rows::nearest(const Skin_place& skin, const Row_outline out
         const Contour beside = contour(cells[next.neighbor].member);
         const Contour behind = contour(cells[second.neighbor].member);
         const auto parting = home.outward - beside.outward;
-        const float blend = 0.5F * outline.corner * metal::min(inner.member.half_extent.x, inner.member.half_extent.y);
+        const float blend = 0.5F * corner * metal::min(inner.member.half_extent.x, inner.member.half_extent.y);
         const Dual<2> border = smooth_minimum(measured(beside.radius - home.radius, parting), measured(behind.radius - home.radius, home.outward - behind.outward), blend);
-        const Dual<2> rim = measured(exp(0.5F * M_LN2_F * open * (1.0F - 2.0F * nesting - outline.corner * open)) - home.radius, home.outward);
-        const bool drawn_back = outline.corner > 0.0F && inner.radius > 0.0F && rim.value < border.value;
+        const Dual<2> rim = measured(exp(0.5F * M_LN2_F * open * (1.0F - 2.0F * nesting - corner * open)) - home.radius, home.outward);
+        const bool drawn_back = corner > 0.0F && inner.radius > 0.0F && rim.value < border.value;
         return described(inner.member, home, drawn_back ? rim : border, drawn_back ? home.outward : parting, 0.0F);
     };
     const auto shingled = [&] {
@@ -369,7 +364,7 @@ inline auto material_rows::nearest(const Skin_place& skin, const Row_outline out
         };
         return above.gap < rim.value ? beneath() : described(cell.member, home, rim, home.outward, pile.rise);
     };
-    return outline.overlap > 0.0F ? shingled() : abutting();
+    return overlap > 0.0F ? shingled() : abutting();
 }
 
 // --- [CREASES]

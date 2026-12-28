@@ -19,6 +19,7 @@
             }
         },
         "clay_smoked": { "base": "clay_stoneware", "matrix": { "body": { "color": [0.025, 0.022, 0.02] }, "porosity": 0.2, "mottle": 0.25 } },
+        "gypsum": { "base": "grout_pale", "source": "Gach, burnt gypsum, one mix for the joints of brick, tile and mosaic. Color and hardness are estimates", "matrix": { "body": { "color": [0.68, 0.64, 0.57], "hardness": 0.2 } } },
         "grout_pale": {
             "matrix": { "body": { "color": [0.5, 0.47, 0.42], "roughness": 0.9, "ior": 1.5 }, "porosity": 0.3, "relief": 0.0002, "pitch": 0.01, "hurst": 0.74, "mottle": 0.08, "patch": 0.04, "mottle_hurst": 0.42, "seed": 4 },
             "aggregate": {
@@ -58,6 +59,16 @@
             "turns": 2,
             "seed": 6
         },
+        "pool_tile": {
+            "base": "wall_tile",
+            "source": "Sheets of 1 inch, the joint at least the 1/16 inch of TCNA. Tilt and shift of a sheet are estimates",
+            "size": [0.0238, 0.0238],
+            "joint": [0.0016, 0.0016],
+            "depth": 0.003,
+            "tolerance": { "shift": [0.0003, 0.0003], "tilt": [0.006, 0.006], "turn": 0.004 },
+            "edge": { "width": 0.002, "depth": 0.0006, "corner": 0.001 },
+            "seed": 67
+        },
         "zellige": {
             "bond": "stack",
             "joint": [0.0014, 0.0014],
@@ -92,16 +103,33 @@
             "turns": 1,
             "seed": 64
         },
+        "star_mosaic": { "base": "mosaic", "source": "Pieces of 30 to 55 mm, studies/evidence/masonry/clay.md, cut_tile, give a net of about 20 cm. An estimate", "bond": "eight_pointed_stars", "size": [0.1993, 0.1993], "seed": 65 },
+        "muaqqali": { "base": "mosaic", "source": "studies/evidence/masonry/bonds.md: squares of 4 cm in joints of 8 mm, so a piece of three is 136 mm long", "bond": "muaqqali", "size": [0.136, 0.04], "joint": [0.008, 0.008], "seed": 66 },
         "bannai": { "base": "wall_tile", "bond": "bannai", "joint": [0.004, 0.004], "size": [0.2, 0.047], "turns": 1 }
     },
     "material_joint": { "wall_tile": { "recess": 0.0012, "hollow": 0.0003, "fullness": 2.0, "feather": 2.0 }, "finger_tile": { "recess": 0.0012, "hollow": 0.0004, "fullness": 2.0, "feather": 2.0 }, "zellige": { "recess": 0.0008, "fullness": 2.0, "feather": 1.0 } },
-    "material_pointing": { "tile_grout": { "mortar": "grout_pale", "joint": "wall_tile" }, "gypsum": { "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.68, 0.64, 0.57] } } }, "joint": "zellige" } },
+    "material_pointing": {
+        "tile_grout": { "mortar": "grout_pale", "joint": "wall_tile" },
+        "gypsum": { "base": "tile_grout", "mortar": "gypsum", "joint": "zellige" },
+        "gypsum_hollow": { "base": "lime", "source": "studies/evidence/masonry/bonds.md, Joints: the face of an ordinary joint is hollow, tu-gerd", "mortar": "gypsum", "joint": "concave" }
+    },
     "material_forming": {
         "pressed_tile": { "name": "pressed_tile", "swell": { "amplitude": 5e-5, "wavelength": 0.06, "hurst": 1.0, "ductility": 1.0 }, "seed": 2 },
         "chiseled": { "name": "chiseled", "pores": { "size": 0.003, "share": 0.012, "relief": -0.5, "raggedness": 0.25, "halvings": 2, "seed": 5 }, "swell": { "amplitude": 0.0007, "wavelength": 0.035, "hurst": 0.9, "ductility": 0.8 }, "seed": 2 }
     },
+    "material_clay": {
+        "white_slip": { "name": "slip", "source": "Slip of quartz and frit. Color, pores and hardness are estimates", "body": { "matrix": { "body": { "color": [0.82, 0.8, 0.74], "roughness": 0.85, "ior": 1.5, "hardness": 0.5 }, "porosity": 0.3 } } },
+        "iron_slip": { "base": "white_slip", "source": "The same slip red with iron oxide, in the color of that pigment", "body": { "matrix": { "body": { "color": "pigment_iron_oxide_red" } } } },
+        "bole": { "base": "iron_slip", "name": "bole", "source": "Red clay raised under a clear glaze, https://www.mdpi.com/2075-163X/13/7/977, in the color of iron oxide red" }
+    },
+    "material_clay_figure": {
+        "slip": { "source": "Slip of quartz and frit poured or trailed on. Thickness and section are estimates", "clay": "slip", "rise": 0.0004, "draft": 0.001, "fullness": 2.0 },
+        "scratched": { "source": "Slip scraped off to the clay of the body, which the row names. Depth is an estimate", "depth": 0.001, "rise": -0.0005, "draft": 0.0006, "fullness": 2.0 },
+        "carved_petals": { "name": "petals", "source": "Leaves cut slanting into the raw body, which the glaze fills. Depth is an estimate", "motif": "carved_petals", "rise": -0.0006, "draft": 0.004, "fullness": 2.0 }
+    },
     "material_fired_clay": {
         "wall_tile": { "units": "wall_tile", "clays": [{ "name": "porcelain", "body": "clay_porcelain" }], "formings": ["pressed_tile"], "kiln": { "temperature": 1573.0, "gradient": 15.0, "lots": [{ "name": "tile", "spread": 8.0, "size": 0.0015, "bow": 0.02 }], "seed": 21 } },
+        "pool_tile": { "base": "wall_tile", "units": "pool_tile" },
         "stoneware_tile": { "base": "wall_tile", "clays": [{ "name": "stoneware", "body": "clay_stoneware" }], "kiln": { "temperature": 1553.0, "lots": { "tile": { "spread": 15.0, "stray": 0.05 } } } },
         "frit_tile": { "base": "wall_tile", "clays": [{ "name": "frit", "body": "clay_frit" }], "units": "finger_tile", "kiln": { "temperature": 1323.0 } },
         "smoked_tile": { "base": "stoneware_tile", "clays": [{ "name": "smoked", "body": "clay_smoked" }], "kiln": { "temperature": 1253.0 } },
@@ -111,11 +139,53 @@
         "maiolica_tile": { "base": "terracotta_tile", "clays": [{ "name": "maiolica", "body": { "base": "clay_porcelain", "matrix": { "body": { "color": [0.68, 0.585, 0.44] }, "porosity": 0.25 } } }], "units": { "size": [0.1505, 0.1505], "joint": [0.0015, 0.0015] } },
         "talavera_tile": { "base": "maiolica_tile", "clays": { "maiolica": { "body": { "matrix": { "body": { "color": [0.41, 0.335, 0.25] } } } } }, "units": { "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.006 } } },
         "haft_rangi_tile": { "base": "maiolica_tile", "units": "large_tile" },
+        "mended_haft_rangi_tile": {
+            "base": "haft_rangi_tile",
+            "units": {
+                "lots": [
+                    { "name": "old", "share": 0.93 },
+                    { "name": "later", "share": 0.07 }
+                ]
+            },
+            "kiln": { "lots": [{ "name": "tile" }, { "name": "later", "spread": 10.0, "size": 0.003, "bow": 0.02, "age": 90.0 }] }
+        },
         "mosaic_pieces": { "base": "maiolica_tile", "units": "mosaic" },
-        "bannai_brick": { "base": "terracotta_tile", "clays": ["limy"], "units": "bannai", "kiln": { "temperature": 1363.0 } },
+        "bannai_brick": { "base": "square_brick", "source": "Bricks of the wall itself, of its clay and out of its kiln, their ends glazed. Joints of 6 to 8 mm, studies/evidence/masonry/bonds.md", "units": { "bond": "bannai", "joint": [0.008, 0.008], "size": [0.2, 0.045] } },
+        "muaqqali_tile": { "base": "bannai_brick", "units": "muaqqali" },
+        "star_mosaic_pieces": { "base": "mosaic_pieces", "units": "star_mosaic" },
         "fishscale_tile": { "base": "wall_tile", "units": "fishscale_tile" },
         "penny_tile": { "base": "wall_tile", "units": "penny_tile" },
-        "roundel_tile": { "base": "wall_tile", "units": "roundel_tile" }
+        "roundel_tile": { "base": "wall_tile", "units": "roundel_tile" },
+        "celadon_tile": { "base": "wall_tile", "source": "Longquan ware, its gray body fitted with its glaze to a measured color, https://doi.org/10.3390/inorganics14060151", "clays": { "porcelain": { "body": { "matrix": { "body": { "color": [0.35, 0.336, 0.301] } } } } }, "figures": ["carved_petals"] },
+        "guan_tile": { "base": "wall_tile", "source": "Dark body of Guan ware with 3.5 percent iron, its rims showing brown, https://doi.org/10.1557/mrs2001.16, in the color of burnt umber", "clays": { "porcelain": { "body": { "matrix": { "body": { "color": "pigment_burnt_umber" } } } } } },
+        "iron_slipped_tile": {
+            "base": "stoneware_tile",
+            "source": "Iron slip cut through to the stoneware",
+            "clays": [{ "name": "stoneware" }, "iron_slip"],
+            "figures": [
+                { "base": "slip", "name": "coat", "rise": 0.00015 },
+                { "base": "scratched", "name": "cut", "motif": "interlace_lower", "clay": "stoneware" }
+            ]
+        },
+        "slip_trailed_tile": { "base": "terracotta_tile", "source": "White slip trailed on red clay", "clays": ["red", "white_slip"], "figures": [{ "base": "slip", "name": "trail", "motif": "interlace_upper", "rise": 0.0009, "draft": 0.0025 }] },
+        "sgraffito_tile": {
+            "base": "terracotta_tile",
+            "source": "White slip scraped off red clay",
+            "clays": ["red", "white_slip"],
+            "figures": [
+                { "base": "slip", "name": "coat" },
+                { "base": "scratched", "name": "cut", "motif": "azulejo_ground", "clay": "red" }
+            ]
+        },
+        "iznik_tile": {
+            "base": "maiolica_tile",
+            "source": "White slip with a raised red clay, https://www.mdpi.com/2075-163X/13/7/977",
+            "clays": [{ "name": "maiolica" }, "white_slip", "bole"],
+            "figures": [
+                { "base": "slip", "name": "coat" },
+                { "base": "slip", "name": "red", "motif": "star_heart", "clay": "bole", "rise": 0.00022, "draft": 0.0008 }
+            ]
+        }
     },
     "field_figure": {
         "petal": { "shape": { "operation": "capsule", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [0.0, 0.0, 1.0, 0.0], "second": [0.1, 0.2, 0.0, 0.0] } },
@@ -152,28 +222,22 @@
             "seed": 71
         },
         "marigold_hearts": {
+            "base": "marigold_petals",
             "shape": {
                 "field": {
-                    "stage": "field_shape",
                     "figures": [
                         { "base": "petal", "shape": { "first": [0.0, 0.0, 0.0, 0.0], "second": [0.00675, 0.00675, 0.0, 0.0] } },
                         { "base": "petal", "shape": { "first": [0.075, 0.075, 0.075, 0.075], "second": [0.0075, 0.0075, 0.0, 0.0] } },
                         { "base": "petal", "shape": { "first": [0.075, 0.0, 0.075, 0.0], "second": [0.0075, 0.0075, 0.0, 0.0] } }
                     ]
-                },
-                "extent": [0.15, 0.15]
+                }
             },
-            "symmetry": { "turns": 4, "mirrored": 1, "axis": 0.7853982 },
-            "wander": 0.0003,
-            "reach": 0.012,
-            "hurst": 0.9,
-            "shift": 0.0005,
             "seed": 74
         },
         "azulejo_ground": {
+            "base": "marigold_petals",
             "shape": {
                 "field": {
-                    "stage": "field_shape",
                     "figures": [
                         { "base": "ring", "shape": { "first": [0.084, 0.084, 2.0, 0.0196429] } },
                         { "base": "ring", "shape": { "first": [0.069, 0.069, 2.0, 0.023913] } },
@@ -185,13 +249,10 @@
                         { "base": "petal", "shape": { "first": [0.064524, 0.025291, 0.059501, 0.037417], "second": [0.004875, 0.0075, 0.0, 0.0] } },
                         { "base": "petal", "shape": { "first": [0.049709, 0.010476, 0.037583, 0.015499], "second": [0.004875, 0.0075, 0.0, 0.0] } }
                     ]
-                },
-                "extent": [0.15, 0.15]
+                }
             },
-            "symmetry": { "turns": 4, "mirrored": 1, "axis": 0.7853982 },
             "wander": 0.0004,
             "reach": 0.02,
-            "hurst": 0.9,
             "shift": 0.0008,
             "seed": 72
         },
@@ -215,9 +276,9 @@
             "seed": 73
         },
         "interlace_upper": {
+            "base": "interlace_lower",
             "shape": {
                 "field": {
-                    "stage": "field_shape",
                     "figures": [
                         { "base": "petal", "shape": { "first": [0.039, -0.08625, 0.039, -0.033], "second": [0.00675, 0.00675, 0.0, 0.0] } },
                         { "base": "petal", "shape": { "first": [0.039, -0.033, -0.039, -0.033], "second": [0.00675, 0.00675, 0.0, 0.0] } },
@@ -225,46 +286,24 @@
                         { "base": "petal", "shape": { "first": [-0.039, 0.033, 0.039, 0.033], "second": [0.00675, 0.00675, 0.0, 0.0] } },
                         { "base": "petal", "shape": { "first": [0.039, 0.033, 0.039, 0.08625], "second": [0.00675, 0.00675, 0.0, 0.0] } }
                     ]
-                },
-                "extent": [0.15, 0.15]
+                }
             },
-            "wander": 0.00031,
-            "reach": 0.014,
-            "hurst": 0.9,
             "seed": 75
         },
         "interlace_crossings": {
+            "base": "interlace_lower",
             "shape": {
                 "field": {
-                    "stage": "field_shape",
                     "figures": [
                         { "base": "petal", "shape": { "first": [-0.033, 0.02175, -0.033, 0.039], "second": [0.0075, 0.0075, 0.0, 0.0] } },
                         { "base": "petal", "shape": { "first": [0.033, -0.039, 0.033, -0.021], "second": [0.0075, 0.0075, 0.0, 0.0] } }
                     ]
-                },
-                "extent": [0.15, 0.15]
-            },
-            "wander": 0.00031,
-            "reach": 0.014,
-            "hurst": 0.9,
-            "seed": 73
+                }
+            }
         },
         "eight_pointed_star": { "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "star", "shape": { "first": [0.0585, 0.0585, 8.0, 0.235] } }] }, "extent": [0.15, 0.15] }, "wander": 0.0002, "reach": 0.02, "hurst": 0.9, "seed": 76 },
-        "star_corners": {
-            "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "star", "shape": { "frame": { "rows": { "[2]": [-0.075, -0.075] } }, "first": [0.0315, 0.0315, 8.0, 0.235] } }] }, "extent": [0.15, 0.15] },
-            "symmetry": { "turns": 4, "mirrored": 1, "axis": 0.7853982 },
-            "wander": 0.0002,
-            "reach": 0.02,
-            "hurst": 0.9,
-            "seed": 77
-        },
-        "star_heart": {
-            "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "star", "shape": { "frame": { "rows": { "[0]": [0.92388, -0.382683], "[1]": [0.382683, 0.92388] } }, "first": [0.0255, 0.0255, 8.0, 0.235] } }] }, "extent": [0.15, 0.15] },
-            "wander": 0.0002,
-            "reach": 0.02,
-            "hurst": 0.9,
-            "seed": 78
-        },
+        "star_corners": { "base": "eight_pointed_star", "shape": { "field": { "figures": [{ "base": "star", "shape": { "frame": { "rows": { "[2]": [-0.075, -0.075] } }, "first": [0.0315, 0.0315, 8.0, 0.235] } }] } }, "symmetry": { "turns": 4, "mirrored": 1, "axis": 0.7853982 }, "seed": 77 },
+        "star_heart": { "base": "eight_pointed_star", "shape": { "field": { "figures": [{ "base": "star", "shape": { "frame": { "rows": { "[0]": [0.92388, -0.382683], "[1]": [0.382683, 0.92388] } }, "first": [0.0255, 0.0255, 8.0, 0.235] } }] } }, "seed": 78 },
         "medallion": {
             "shape": {
                 "field": {
@@ -283,62 +322,34 @@
             "hurst": 0.9,
             "seed": 81
         },
-        "medallion_petals": {
-            "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "petal", "shape": { "first": [0.085, 0.0, 0.165, 0.0], "second": [0.008, 0.028, 0.0, 0.0] } }] }, "extent": [0.92, 0.92] },
-            "symmetry": { "turns": 8, "mirrored": 1, "axis": 0.3926991 },
-            "frame": "panel",
-            "wander": 0.0004,
-            "reach": 0.02,
-            "hurst": 0.9,
-            "seed": 82
-        },
+        "medallion_petals": { "base": "medallion", "shape": { "field": { "figures": [{ "base": "petal", "shape": { "first": [0.085, 0.0, 0.165, 0.0], "second": [0.008, 0.028, 0.0, 0.0] } }] } }, "seed": 82 },
         "medallion_leaves": {
+            "base": "medallion",
             "shape": {
                 "field": {
-                    "stage": "field_shape",
                     "figures": [
                         { "base": "petal", "shape": { "first": [0.124724, 0.0516623, 0.189395, 0.0784501], "second": [0.006, 0.02, 0.0, 0.0] } },
                         { "base": "petal", "shape": { "first": [0.252, 0.0, 0.252, 0.0], "second": [0.024, 0.024, 0.0, 0.0] } }
                     ]
-                },
-                "extent": [0.92, 0.92]
+                }
             },
-            "symmetry": { "turns": 8, "mirrored": 1, "axis": 0.3926991 },
-            "frame": "panel",
-            "wander": 0.0004,
-            "reach": 0.02,
-            "hurst": 0.9,
             "seed": 83
         },
-        "medallion_heart": {
-            "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "petal", "shape": { "first": [0.0, 0.0, 0.0, 0.0], "second": [0.05, 0.05, 0.0, 0.0] } }] }, "extent": [0.92, 0.92] },
-            "symmetry": { "turns": 8, "mirrored": 1, "axis": 0.3926991 },
-            "frame": "panel",
-            "wander": 0.0004,
-            "reach": 0.02,
-            "hurst": 0.9,
-            "seed": 84
-        },
+        "medallion_heart": { "base": "medallion", "shape": { "field": { "figures": [{ "base": "petal", "shape": { "first": [0.0, 0.0, 0.0, 0.0], "second": [0.05, 0.05, 0.0, 0.0] } }] } }, "seed": 84 },
         "medallion_border": {
+            "base": "medallion",
             "shape": {
                 "field": {
-                    "stage": "field_shape",
                     "figures": [
                         { "base": "petal", "shape": { "first": [0.36, 0.0, 0.42, 0.0], "second": [0.006, 0.03, 0.0, 0.0] } },
                         { "base": "petal", "shape": { "first": [0.369552, 0.153073, 0.369552, 0.153073], "second": [0.03, 0.03, 0.0, 0.0] } }
                     ]
-                },
-                "extent": [0.92, 0.92]
+                }
             },
-            "symmetry": { "turns": 8, "mirrored": 1, "axis": 0.3926991 },
-            "frame": "panel",
-            "wander": 0.0004,
-            "reach": 0.02,
-            "hurst": 0.9,
             "seed": 85
         },
         "dipped_foot": { "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, -0.0475] } }, "first": [1.0, 0.0275, 0.0, 0.0] } }] }, "extent": [0.15, 0.15] }, "wander": 0.0025, "reach": 0.05, "hurst": 1.0, "shift": 0.003, "seed": 91 },
-        "dipped_shoulder": { "base": "dipped_foot", "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, 0.0425] } }, "first": [1.0, 0.0325, 0.0, 0.0] } }] }, "extent": [0.15, 0.15] }, "seed": 92 },
+        "dipped_shoulder": { "base": "dipped_foot", "shape": { "field": { "figures": [{ "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, 0.0425] } }, "first": [1.0, 0.0325, 0.0, 0.0] } }] } }, "seed": 92 },
         "carved_petals": {
             "shape": {
                 "field": {
@@ -362,9 +373,6 @@
         "in_glaze": { "step": "in", "thickness": 0.00012, "bleeding": 0.0004, "outline": { "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.12 }] }, "thickness": 0.00012 } },
         "dip": { "step": "in", "source": "A second glaze over the first, the two running into each other", "thickness": 0.0005, "bleeding": 0.004 },
         "under_glaze": { "step": "under", "thickness": 6e-5, "bleeding": 0.0003, "outline": { "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "thickness": 3e-5 } },
-        "slip": { "base": "under_glaze", "source": "White slip of quartz and frit", "color": { "colorants": [{ "name": "slip", "pigment": "pigment_chalk", "share": 0.6 }] }, "thickness": 0.0004, "shoulder": 0.001, "bleeding": 0.0 },
-        "sgraffito": { "base": "under_glaze", "source": "Slip scraped off to the clay", "thickness": 0.0, "relief": -0.0005, "shoulder": 0.0006, "bleeding": 0.0 },
-        "carving": { "base": "sgraffito", "source": "Leaves cut slanting into the raw body, which the glaze fills", "relief": -0.0006, "shoulder": 0.004 },
         "resist": { "step": "resist", "source": "Wax or tape that keeps the glaze off, the bare clay taking the smoke" },
         "cell": {
             "step": "filled",
@@ -374,6 +382,17 @@
             "source": "Glazes parted by a line of manganese in grease, 1.0 mm wide and 80 µm deep on a Safavid tile, https://sfera.unife.it/bitstream/11392/2389473/1/780.pdf",
             "outline": { "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "width": 0.001, "thickness": 8e-5 }
         },
+        "cobalt_cell": {
+            "base": "cell",
+            "color": {
+                "dyes": [
+                    { "base": "cobalt", "name": "cobalt", "share": 0.002 },
+                    { "base": "iron", "name": "iron", "share": 0.018 }
+                ]
+            }
+        },
+        "tin_cell": { "base": "cell", "color": { "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] } },
+        "yellow_cell": { "base": "cell", "color": { "colorants": [{ "name": "yellow", "pigment": "lead_tin_yellow", "share": 0.03 }] } },
         "enamel": {
             "step": "over",
             "source": "Lead enamel fixed at a dull red heat",
@@ -404,19 +423,11 @@
         "clear": { "glazes": [{ "glaze": "clear" }], "seed": 31 },
         "celadon": {
             "base": "clear",
-            "source": "Petals carved in the clay, where the glaze stands deeper and greener",
+            "source": "Dipped again at the foot, where the glaze stands deeper and greener",
             "glazes": [{ "glaze": "celadon" }],
-            "decorations": [
-                { "base": "carving", "name": "petals", "motif": "carved_petals" },
-                { "base": "dip", "name": "foot", "motif": "dipped_foot", "color": { "dyes": [{ "base": "iron", "name": "iron", "share": 0.0151 }] }, "thickness": 0.0004, "bleeding": 0.012 }
-            ]
+            "decorations": [{ "base": "dip", "name": "foot", "motif": "dipped_foot", "color": { "dyes": [{ "base": "iron", "name": "iron", "share": 0.0151 }] }, "thickness": 0.0004, "bleeding": 0.012 }]
         },
-        "crackle": {
-            "base": "clear",
-            "source": "Dark body of Guan ware with 3.5 percent iron under a pale glaze, its rims showing brown, https://doi.org/10.1557/mrs2001.16",
-            "glazes": [{ "glaze": "crackle" }],
-            "decorations": [{ "base": "slip", "name": "body", "color": { "colorants": [{ "name": "slip", "pigment": "pigment_burnt_umber", "share": 0.5 }] }, "thickness": 0.0002 }]
-        },
+        "crackle": { "base": "clear", "glazes": [{ "glaze": "crackle" }] },
         "weathered_crackle": { "base": "clear", "glazes": [{ "glaze": "crackle_weathered" }] },
         "smoked_crackle": { "base": "clear", "source": "Raku, its drawing masked from the glaze and blackened by the smoke", "glazes": [{ "glaze": "smoked_crackle" }], "decorations": [{ "base": "resist", "name": "star", "motif": "eight_pointed_star", "outline": { "width": 0.004 } }] },
         "copper_red": {
@@ -447,24 +458,51 @@
                 }
             ]
         },
-        "crawled": {
-            "base": "clear",
-            "source": "Iron slip under a stiff white glaze that drew into beads",
-            "glazes": [{ "glaze": "crawled" }],
-            "decorations": [
-                { "base": "slip", "name": "iron", "color": { "colorants": [{ "name": "slip", "pigment": "pigment_iron_oxide_red", "share": 0.45 }] }, "thickness": 0.00015 },
-                { "base": "sgraffito", "name": "cut", "motif": "interlace_lower" }
-            ]
-        },
+        "crawled": { "base": "clear", "source": "A stiff white glaze that drew into beads", "glazes": [{ "glaze": "crawled" }] },
         "turquoise": {
             "base": "clear",
             "source": "Black drawn on the clay under a turquoise glaze, as at Kashan",
             "glazes": [{ "glaze": "turquoise" }],
             "decorations": [{ "base": "under_glaze", "name": "black", "motif": "azulejo_ground", "color": { "colorants": [{ "name": "black", "pigment": "pigment_ivory_black", "share": 0.35 }] }, "thickness": 4e-5 }]
         },
-        "honey": { "base": "clear", "source": "White slip trailed on red clay under an iron glaze of lead", "glazes": [{ "glaze": "honey" }], "decorations": [{ "base": "slip", "name": "trail", "motif": "interlace_upper", "thickness": 0.0009, "shoulder": 0.0025 }] },
+        "crazed_turquoise": {
+            "base": "clear",
+            "source": "The turquoise of haft rang on small tile, its crazes as fine as its film asks and stained over the years as those of the crackle",
+            "glazes": [
+                {
+                    "glaze": {
+                        "base": "turquoise",
+                        "melt": { "cracks": { "base": "crazed_glaze", "pattern": { "filling": "crackle_stain" }, "depth": 0.0, "loss": 0.003 } },
+                        "staining": [
+                            [0.0, 0.0],
+                            [2.0, 0.1],
+                            [50.0, 0.7],
+                            [300.0, 1.0]
+                        ]
+                    }
+                }
+            ]
+        },
+        "honey": { "base": "clear", "source": "An iron glaze of lead", "glazes": [{ "glaze": "honey" }] },
         "zellige": { "base": "clear", "glazes": [{ "glaze": "zellige_green" }], "chipped": 0.6 },
         "glazed_headers": { "base": "clear", "source": "Faces of the glazed bricks alone brushed with color, the ground left bare", "glazes": [{ "pieces": { "kind": "glazed" }, "bare": { "share": 0.06, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }], "chipped": 0.3 },
+        "old_glazed_headers": {
+            "base": "glazed_headers",
+            "source": "One end in fifteen never glazed, and a fifth of the glaze worn off the rest. Estimates",
+            "glazes": [{ "pieces": { "kind": "glazed", "missed": 0.07 }, "bare": { "share": 0.2, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }]
+        },
+        "muaqqali": { "base": "glazed_headers", "source": "Letters in cobalt on a ground of plain brick", "glazes": [{ "pieces": { "kind": "glazed" }, "bare": { "share": 0.02, "size": 0.02, "hurst": 0.5, "border": 0.002, "seed": 9 }, "glaze": "cobalt_blue" }] },
+        "star_mosaic": {
+            "base": "cut_mosaic",
+            "source": "Five glazes, one to each kind of piece. Neighbors stray as measured for cut_mosaic. The palette is an estimate",
+            "glazes": [
+                { "pieces": { "kind": "petal" }, "glaze": { "base": "cobalt_blue", "stray": 0.1 } },
+                { "pieces": { "kind": "heart" }, "glaze": { "base": "tin_white", "stray": 0.1 } },
+                { "pieces": { "kind": "star" }, "glaze": { "base": "honey", "stray": 0.1 } },
+                { "pieces": { "kind": "hexagon" }, "glaze": { "base": "turquoise", "stray": 0.1 } },
+                { "pieces": { "kind": "upright_hexagon" }, "glaze": { "base": "zellige_green", "stray": 0.1 } }
+            ]
+        },
         "cut_mosaic": {
             "base": "clear",
             "source": "Pieces of single glazes, each cut from a tile of its own. Neighbors differ by 0.17 in the logarithm of luminance over 371 cobalt pieces and by 0.12 over 260 turquoise ones, and 2.4 percent of the cobalt is slate and 1.6 percent violet, measured on the flat wall of the mihrab of 1354 from Isfahan, Met 39.20, https://images.metmuseum.org/CRDImages/is/original/DP235035.jpg. The recipes of slate and violet are estimates",
@@ -503,58 +541,46 @@
             "glazes": [{ "glaze": { "base": "tin_white", "melt": { "film": { "thickness": 0.0004 } } } }],
             "decorations": [
                 { "base": "cell", "name": "star", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.0225 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.002 }] } },
-                {
-                    "base": "cell",
-                    "name": "heart",
-                    "motif": "star_heart",
-                    "color": {
-                        "dyes": [
-                            { "base": "cobalt", "name": "cobalt", "share": 0.002 },
-                            { "base": "iron", "name": "iron", "share": 0.018 }
-                        ]
-                    }
-                },
-                { "base": "cell", "name": "corners", "motif": "star_corners", "color": { "colorants": [{ "name": "yellow", "pigment": "lead_tin_yellow", "share": 0.03 }] } }
+                { "base": "cobalt_cell", "name": "heart", "motif": "star_heart" },
+                { "base": "yellow_cell", "name": "corners", "motif": "star_corners" }
             ]
         },
         "haft_rangi": {
             "base": "clear",
+            "source": "A medallion drawn over four by four tiles of 23 cm, joints included, and again beside it",
+            "panel": { "middle": [0.46, 0.46], "repeat": [0.92, 0.92] },
             "glazes": [{ "glaze": "turquoise" }],
             "decorations": [
-                {
-                    "base": "cell",
-                    "name": "ground",
-                    "motif": "medallion",
-                    "color": {
-                        "dyes": [
-                            { "base": "cobalt", "name": "cobalt", "share": 0.002 },
-                            { "base": "iron", "name": "iron", "share": 0.018 }
-                        ]
-                    }
-                },
-                { "base": "cell", "name": "petals", "motif": "medallion_petals", "color": { "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] } },
-                { "base": "cell", "name": "leaves", "motif": "medallion_leaves", "color": { "colorants": [{ "name": "yellow", "pigment": "lead_tin_yellow", "share": 0.03 }] } },
-                { "base": "cell", "name": "heart", "motif": "medallion_heart", "color": { "colorants": [{ "name": "yellow", "pigment": "lead_tin_yellow", "share": 0.03 }] } },
-                { "base": "cell", "name": "border", "motif": "medallion_border", "color": { "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] } }
+                { "base": "cobalt_cell", "name": "ground", "motif": "medallion" },
+                { "base": "tin_cell", "name": "petals", "motif": "medallion_petals" },
+                { "base": "yellow_cell", "name": "leaves", "motif": "medallion_leaves" },
+                { "base": "yellow_cell", "name": "heart", "motif": "medallion_heart" },
+                { "base": "tin_cell", "name": "border", "motif": "medallion_border" }
             ]
         },
         "gilded_haft_rangi": {
             "base": "haft_rangi",
             "decorations": [
-                {
-                    "base": "cell",
-                    "name": "ground",
-                    "motif": "medallion",
-                    "color": {
-                        "dyes": [
-                            { "base": "cobalt", "name": "cobalt", "share": 0.002 },
-                            { "base": "iron", "name": "iron", "share": 0.018 }
-                        ]
-                    },
-                    "outline": { "width": 0.0 }
-                },
+                { "base": "cobalt_cell", "name": "ground", "motif": "medallion", "outline": { "width": 0.0 } },
                 { "base": "gold_leaf", "name": "gilding", "motif": "medallion_petals" },
                 { "base": "gold_leaf", "name": "gilded_heart", "motif": "medallion_heart" }
+            ]
+        },
+        "mended_haft_rangi": {
+            "base": "haft_rangi",
+            "source": "One tile in fourteen painted again by a later hand, whose line is broader and strays further, misses its neighbors by a millimeter or two and holds less color. Estimates",
+            "glazes": [{ "pieces": { "lot": "later" }, "glaze": { "base": "turquoise", "melt": { "pigments": { "dyes": { "copper": { "share": 0.012 } } } } } }, { "glaze": "turquoise" }],
+            "decorations": [
+                { "name": "ground", "motif": { "pieces": { "lot": "old" } } },
+                { "name": "petals", "motif": { "pieces": { "lot": "old" } } },
+                { "name": "leaves", "motif": { "pieces": { "lot": "old" } } },
+                { "name": "heart", "motif": { "pieces": { "lot": "old" } } },
+                { "name": "border", "motif": { "pieces": { "lot": "old" } } },
+                { "base": "cobalt_cell", "name": "later_ground", "motif": { "base": "medallion", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 181 }, "outline": { "width": 0.0014 }, "wiped": 0.4 },
+                { "base": "tin_cell", "name": "later_petals", "motif": { "base": "medallion_petals", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 182 }, "outline": { "width": 0.0014 }, "wiped": 0.4 },
+                { "base": "yellow_cell", "name": "later_leaves", "motif": { "base": "medallion_leaves", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 183 }, "outline": { "width": 0.0014 }, "wiped": 0.4 },
+                { "base": "yellow_cell", "name": "later_heart", "motif": { "base": "medallion_heart", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 184 }, "outline": { "width": 0.0014 }, "wiped": 0.4 },
+                { "base": "tin_cell", "name": "later_border", "motif": { "base": "medallion_border", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 185 }, "outline": { "width": 0.0014 }, "wiped": 0.4 }
             ]
         },
         "luster": { "base": "clear", "glazes": [{ "glaze": "tin_white" }], "decorations": [{ "base": "luster", "name": "ground", "motif": "azulejo_ground" }] },
@@ -569,7 +595,7 @@
         },
         "painted_under_glaze": {
             "base": "clear",
-            "source": "Cobalt, copper and a raised red clay on white slip, https://www.mdpi.com/2075-163X/13/7/977. Past its line copper halves every 1.0 to 1.2 mm from 0.5 to 0.9 of its cell, and cobalt every 0.5 to 0.7 mm from a fifth, measured on two Iznik tiles given to the public domain, Cleveland Museum of Art 1915.651.a and .b, https://clevelandart.org/art/1915.651.a. Crazes 14 mm apart, for a glaze that shrinks 1e-6 per kelvin more than its body over 500 K, by equation 1 of https://patents.google.com/patent/US7722246B1/en. That mismatch and the stain of the crazes are estimates",
+            "source": "Cobalt and copper on white slip, black around the raised red, https://www.mdpi.com/2075-163X/13/7/977. Past its line copper halves every 1.0 to 1.2 mm from 0.5 to 0.9 of its cell, and cobalt every 0.5 to 0.7 mm from a fifth, measured on two Iznik tiles given to the public domain, Cleveland Museum of Art 1915.651.a and .b, https://clevelandart.org/art/1915.651.a. Crazes 14 mm apart, for a glaze that shrinks 1e-6 per kelvin more than its body over 500 K, by equation 1 of https://patents.google.com/patent/US7722246B1/en. That mismatch and the stain of the crazes are estimates",
             "glazes": [
                 {
                     "glaze": {
@@ -581,21 +607,13 @@
                 }
             ],
             "decorations": [
-                { "base": "slip", "name": "slip" },
                 { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.024 }] }, "outline": { "width": 0.001 } },
                 { "base": "under_glaze", "name": "blue_halo", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.006 }] }, "spreading": 0.0006 },
                 { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "spreading": 0.0011, "outline": { "width": 0.001 } },
-                { "base": "under_glaze", "name": "red", "motif": "star_heart", "color": { "colorants": [{ "name": "red", "pigment": "pigment_iron_oxide_red", "share": 0.45 }] }, "thickness": 0.00012, "relief": 0.0001, "shoulder": 0.0008, "bleeding": 0.0, "outline": { "width": 0.001 } }
+                { "base": "under_glaze", "name": "red_line", "motif": "star_heart", "thickness": 0.0, "outline": { "width": 0.001 } }
             ]
         },
-        "sgraffito": {
-            "base": "clear",
-            "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.006 }] }, "film": { "ior": 1.65 } }, "pour": { "amplitude": 5e-5 }, "temperature": 1223.0, "maturity": 1223.0, "stray": 0.2 } }],
-            "decorations": [
-                { "base": "slip", "name": "slip" },
-                { "base": "sgraffito", "name": "cut", "motif": "azulejo_ground" }
-            ]
-        }
+        "copper_green": { "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.006 }] }, "film": { "ior": 1.65 } }, "pour": { "amplitude": 5e-5 }, "temperature": 1223.0, "maturity": 1223.0, "stray": 0.2 } }] }
     },
     "chains": {
         "porcelain_tile": {
@@ -609,16 +627,15 @@
         "celadon_tile": {
             "synonyms": ["Longquan", "qingci"],
             "stages": [
-                { "stage": "material_fired_clay", "base": "wall_tile", "clays": { "porcelain": { "color": [0.35, 0.336, 0.301] } } },
+                { "stage": "material_fired_clay", "base": "celadon_tile" },
                 { "stage": "material_ceramic_glazing", "base": "celadon" },
                 { "stage": "material_pointing", "base": "tile_grout" }
-            ],
-            "source": "Longquan ware, its gray body fitted with its glaze to a measured color, https://doi.org/10.3390/inorganics14060151"
+            ]
         },
         "crackle_tile": {
             "synonyms": ["crazed tile", "Ge ware"],
             "stages": [
-                { "stage": "material_fired_clay", "base": "wall_tile" },
+                { "stage": "material_fired_clay", "base": "guan_tile" },
                 { "stage": "material_ceramic_glazing", "base": "crackle" },
                 { "stage": "material_pointing", "base": "tile_grout" }
             ]
@@ -642,7 +659,7 @@
         "crawled_tile": {
             "synonyms": ["shino", "beaded glaze"],
             "stages": [
-                { "stage": "material_fired_clay", "base": "stoneware_tile" },
+                { "stage": "material_fired_clay", "base": "iron_slipped_tile" },
                 { "stage": "material_ceramic_glazing", "base": "crawled" },
                 { "stage": "material_pointing", "base": "tile_grout" }
             ]
@@ -676,6 +693,15 @@
             "stages": [
                 { "stage": "material_fired_clay", "base": "frit_tile" },
                 { "stage": "material_ceramic_glazing", "base": "turquoise" },
+                { "stage": "material_pointing", "base": "tile_grout" }
+            ]
+        },
+        "crazed_pool_tile": {
+            "synonyms": ["pool tile", "swimming pool mosaic", "small square mosaic"],
+            "width": 0.4,
+            "stages": [
+                { "stage": "material_fired_clay", "base": "pool_tile" },
+                { "stage": "material_ceramic_glazing", "base": "crazed_turquoise" },
                 { "stage": "material_pointing", "base": "tile_grout" }
             ]
         },
@@ -736,6 +762,16 @@
                 { "stage": "material_pointing", "base": "gypsum" }
             ]
         },
+        "mended_haft_rangi_panel": {
+            "source": "A painted panel some of whose tiles were replaced ninety years ago. Shares and age are estimates",
+            "synonyms": ["restored haft rang", "replaced tile", "later hand"],
+            "width": 1.84,
+            "stages": [
+                { "stage": "material_fired_clay", "base": "mended_haft_rangi_tile" },
+                { "stage": "material_ceramic_glazing", "base": "mended_haft_rangi" },
+                { "stage": "material_pointing", "base": "gypsum" }
+            ]
+        },
         "cut_tile_mosaic": {
             "synonyms": ["mu'arraq", "moarragh", "mosaic faience", "alicatado"],
             "stages": [
@@ -753,6 +789,38 @@
                 { "stage": "material_pointing", "base": "tile_grout" }
             ]
         },
+        "star_mosaic_panel": {
+            "source": "Mu'arraq in the net of eight, a glaze to each kind of piece",
+            "synonyms": ["mu'arraq", "girih mosaic", "gereh-e hasht", "معرق"],
+            "width": 0.8,
+            "stages": [
+                { "stage": "material_fired_clay", "base": "star_mosaic_pieces" },
+                { "stage": "material_ceramic_glazing", "base": "star_mosaic" },
+                { "stage": "material_pointing", "base": "gypsum" }
+            ]
+        },
+        "muaqqali_panel": {
+            "source": "studies/evidence/masonry/bonds.md, Banna'i and mu'aqqali: every square a piece of its own, in joints of 8 mm",
+            "synonyms": ["moaqqali", "square Kufic", "معقلی"],
+            "width": 0.77,
+            "stages": [
+                { "stage": "material_fired_clay", "base": "muaqqali_tile" },
+                { "stage": "material_ceramic_glazing", "base": "muaqqali" },
+                { "stage": "material_pointing", "base": "gypsum" }
+            ]
+        },
+        "old_bannai_panel": {
+            "source": "Banna'i some of whose ends were never glazed, lost their glaze or fell out. Shares are estimates",
+            "synonyms": ["worn banna'i", "weathered glazed brick"],
+            "width": 1.44,
+            "fields": { "lost": { "stage": "field_value", "value": 0.05, "least": 0.0, "most": 1.0 }, "ends": { "stage": "material_identity", "source": "kind", "named": "glazed" } },
+            "stages": [
+                { "stage": "material_fired_clay", "base": "bannai_brick" },
+                { "stage": "material_ceramic_glazing", "base": "old_glazed_headers" },
+                { "chain": "lost_pieces", "fields": { "lost": "lost", "among": "ends" } },
+                { "stage": "material_pointing", "base": "gypsum_hollow" }
+            ]
+        },
         "luster_tile": {
             "synonyms": ["lustre", "zarrinfam"],
             "stages": [
@@ -764,7 +832,7 @@
         "iznik_tile": {
             "synonyms": ["underglaze", "Ottoman tile"],
             "stages": [
-                { "stage": "material_fired_clay", "base": "maiolica_tile" },
+                { "stage": "material_fired_clay", "base": "iznik_tile" },
                 { "stage": "material_ceramic_glazing", "base": "painted_under_glaze" },
                 { "stage": "material_pointing", "base": "tile_grout" }
             ]
@@ -772,8 +840,8 @@
         "sgraffito_tile": {
             "synonyms": ["graffita"],
             "stages": [
-                { "stage": "material_fired_clay", "base": "terracotta_tile" },
-                { "stage": "material_ceramic_glazing", "base": "sgraffito" },
+                { "stage": "material_fired_clay", "base": "sgraffito_tile" },
+                { "stage": "material_ceramic_glazing", "base": "copper_green" },
                 { "stage": "material_pointing", "base": "tile_grout" }
             ]
         },
@@ -801,7 +869,7 @@
         "penny_tile": {
             "synonyms": ["penny round"],
             "stages": [
-                { "stage": "material_fired_clay", "base": "penny_tile" },
+                { "stage": "material_fired_clay", "base": "penny_tile", "figures": ["carved_petals"] },
                 { "stage": "material_ceramic_glazing", "base": "celadon" },
                 { "stage": "material_pointing", "base": "tile_grout" }
             ]
@@ -824,7 +892,7 @@
         "honey_tile": {
             "synonyms": ["slipware", "amber glaze", "lead glaze"],
             "stages": [
-                { "stage": "material_fired_clay", "base": "terracotta_tile" },
+                { "stage": "material_fired_clay", "base": "slip_trailed_tile" },
                 { "stage": "material_ceramic_glazing", "base": "honey" },
                 { "stage": "material_pointing", "base": "tile_grout" }
             ]

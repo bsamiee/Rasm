@@ -50,7 +50,8 @@ typedef struct field_chain_header {
 typedef enum __attribute__((flag_enum)) field_step_flags : uint8_t {
     field_step_flags_none = 0U,
     field_step_flags_linked MEANING("The first two fields it reads vary with one source, so what a pixel hides of them is shared") = 1U << 0U,
-    field_step_flags_placed MEANING("Its result, or one it reads, follows where the point lies in the work or its stock, so it is read again where a loss moves them") = 1U << 1U
+    field_step_flags_piece MEANING("Read once, in the middle of the piece and over its size, for a control that lays a pattern out") = 1U << 1U,
+    field_step_flags_whole MEANING("Read once, in the middle of all it is laid on and over its size") = 1U << 2U
 } field_step_flags;
 
 typedef struct field_step {

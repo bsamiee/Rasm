@@ -26,8 +26,8 @@ typedef struct SUBJECT(pattern) material_vine_paths {
     float foot PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance of the line the stems start from, from the origin of the material along gravity, where no object states what it stands on");
     float start PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance to the right of the origin at which the wall of the first plant begins");
     uint32_t plants PARAMETER(parameter_unit_one, 0U, 65536U, "Plants side by side from there, as one at the corner of a house, 0 where they follow one another all along") USUAL(0U, 12U);
-    float spacing PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Distance between two plants, each branching out over that width of wall") USUAL(0.1F, 3.0F);
-    float forking PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance a stem climbs before it forks, 0 for stems that never do") USUAL(0.2F, 1.5F);
+    float spacing PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Distance between two plants, each branching out over that width of wall") USUAL(0.1F, 3.0F) PER_SURFACE;
+    float forking PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance a stem climbs before it forks, 0 for stems that never do") USUAL(0.2F, 1.5F) PER_SURFACE;
     uint32_t forks PARAMETER(parameter_unit_one, 0U, material_vine_forks, "Times a stem forks on its way up, its branches standing half as far apart after each");
     float branching PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the forks where both branches live") USUAL(0.4F, 1.0F);
     float speed PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance a tip climbs in a good year") USUAL(0.1F, 2.0F);

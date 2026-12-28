@@ -117,6 +117,27 @@ TEST_CASE("Sun shadows cover the floor behind a raised block as far as it is hig
     });
 }
 
+TEST_CASE("A shadow grows in and dies out over the shares of depth its caller states", "[gpu]") {
+    const auto [grown, gone, share] = GENERATE(table<float, float, double>({{1.0F, 0.0F, 0.5}, {0.0F, 1.0F, 0.5}, {0.25F, 0.25F, 1.0}}));
+    CAPTURE(grown, gone);
+    const Scene scene;
+    const viewport_shadow settings{
+        .camera = scene.camera(),
+        .contact = {.thickness = 2, .growth = 1, .soft = {grown, gone}, .steps = 128},
+        .sun = {.x = 1, .y = 0, .z = 1e-4F},
+        .sun_cosine = 1,
+        .reach = 4,
+        .strength = 1,
+        .samples = 1
+    };
+    const auto place = scene.placed([](float x, float) static { return x < 0 ? -10.0F : -9.0F; });
+    const auto normals = scene.even(viewport_surface_role_normals, {0, 0, 1, 0});
+    scene.each_pixel(scene.stage.picture(viewport_shadow_plan, settings, viewport_shadow_role_picture, {place, normals}), [&](std::uint32_t x, std::uint32_t y, const std::array<float, 4>& texel) {
+        CAPTURE(x, y);
+        CHECK_THAT(texel[0], Catch::Matchers::WithinAbs(scene.x(x) < 0 ? share : 0.0, 1e-3));
+    });
+}
+
 TEST_CASE("A lit wall sends its color onto the floor beside it and none onto a floor out of reach", "[gpu]") {
     const Scene scene;
     const float length = std::hypot(4.0F, 1.0F);

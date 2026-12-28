@@ -3,6 +3,7 @@ module SimulationLayout {
     use SchedulingLayout
     use ShadingLayout
     umbrella "."
+    exclude header "bodies.hpp"
     exclude header "domain.hpp"
     exclude header "fluids/flow.hpp"
     exclude header "followed_rows.hpp"

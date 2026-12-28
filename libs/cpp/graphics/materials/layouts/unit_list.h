@@ -62,6 +62,14 @@ typedef enum __attribute__((enum_extensibility(closed))) material_landing : uint
     material_landing_middle MEANING("The middle of a unit stands on the line, and the edges saw what crosses them")
 } material_landing;
 
+typedef struct SUBJECT(pattern) material_wall_end {
+    uint32_t corner MEANING("Number of the corner where another wall meets this one, the same on both, so that a quoin is one brick on both faces. 0 where the wall stops");
+    float angle PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Angle between the two walls, 0 for a square corner");
+    uint32_t ending WORD("Name of the ending its rows take there, as squint, 0 for the units they lay first and last");
+    uint32_t returns PARAMETER(
+        parameter_unit_one, 0, 1, "1 to begin each course there as the next one of its height and kind: at both ends of the second of two walls that meet, at one end alone for reversed bond");
+} material_wall_end;
+
 typedef struct SUBJECT(pattern) material_unit_object {
     packed_float3 origin PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Point where the plumb line, the level line and the face of the wall meet, y up and z into the wall");
     packed_float3 low PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Lower left corner of the wall at its face. An axis whose two corners are equal runs on");
@@ -70,8 +78,13 @@ typedef struct SUBJECT(pattern) material_unit_object {
     material_landing up MEANING("What lies on the level line");
     uint32_t object MEANING("Number of the object it belongs to. A single row serves every object");
     material_unit_choice_rows choices MEANING("Units the object keeps or exchanges");
-    material_set_corner_rows edges MEANING("Outline of its face and then each opening in it, as the corners of a unit and its holes. None for the whole box. Openings lie apart from each other");
+    material_set_corner_rows edges MEANING("Outline of its face and then each opening in it, as the corners of a unit and its holes. None for the whole box. Openings lie apart from each other. A "
+                                           "wall can have several outlines, and where they overlap they are one face");
     material_zone_rows zones MEANING("Openings of this wall with an arch over them, and rings laid into it");
+    material_wall_end left MEANING("What its rows meet at the left edge, where they end there");
+    material_wall_end right;
+    uint32_t shared PARAMETER(parameter_unit_one, 0, 64, "Fewest pieces a cut is shared over, as three alike in the middle of a pier, 0 for as few as its narrowest piece allows");
+    uint32_t reserved;
 } material_unit_object;
 
 ROWS(material_unit_object);
@@ -118,4 +131,4 @@ typedef struct material_unit_measure {
 static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 64U && sizeof(material_unit_site) == 16U);
 static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
 static_assert(sizeof(material_set_unit) == 92U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
-static_assert(sizeof(material_unit_object) == 96U && alignof(material_unit_object) == 8U);
+static_assert(sizeof(material_wall_end) == 16U && sizeof(material_unit_object) == 136U && alignof(material_unit_object) == 8U);

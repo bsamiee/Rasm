@@ -11,14 +11,13 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/primitives.h"
-#include "graphics/simulation/domain.h"
+#include "graphics/simulation/domain.hpp"
 
 namespace graphics::simulation {
 
 namespace {
 
 using scheduling::constant;
-using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
@@ -77,14 +76,11 @@ auto longest_step(const simulation_reaction_step& frame, double unit) -> double 
 
 auto checked(const simulation_reaction_step& frame) -> std::expected<void, scheduling_refusal> {
     const auto& asked = frame.parameters;
-    const std::array sizes{frame.domain.size.x, frame.domain.size.y, frame.domain.size.z};
-    const auto cell = std::max(double{sizes[0]} / frame.cells[0], double{sizes[1]} / frame.cells[1]);
+    const auto& size = frame.domain.size;
+    const auto cell = std::max(double{size.x} / frame.cells[0], double{size.y} / frame.cells[1]);
     const bool divides = replicates(asked);
-    return each_row(std::views::zip(frame.cells, sizes),
-        [](const auto& axis, std::uint32_t row) static {
-            const auto& [count, size] = axis;
-            return every(within("cells", count, 1, row == 3U ? 1 : +simulation_most_side, row), within("domain.size", size, least_normal, greatest_finite, row));
-        })
+    return bounded(frame.domain, frame.cells)
+        .and_then([&] { return within("cells", frame.cells[2], 1U, 1U, 3U); })
         .and_then([&] {
             return every(within("parameters.model", asked.model, 0, +simulation_reaction_model_fitzhugh_nagumo),
                 within("parameters.rates", asked.rates.x, 0.005, 0.2, 1U),

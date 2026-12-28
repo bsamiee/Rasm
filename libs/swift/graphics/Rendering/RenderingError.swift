@@ -1,6 +1,5 @@
 public import CasePaths
 public import Concurrency
-public import CoreVideo
 public import Encoding
 public import Foundation
 public import Metal
@@ -57,7 +56,6 @@ public import Tagged
         case heap(bytes: Int)
         case buffer(bytes: Int)
         case texture(width: Int, height: Int)
-        case textureCache(CVReturn)
         case bitmapContext(width: Int, height: Int)
         case colorSpace(String)
     }

@@ -36,7 +36,7 @@
 #include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
-#include "rhino/events.h"
+#include "rhino/event_kinds.h"
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
 #include "rhino/registrations.hpp"

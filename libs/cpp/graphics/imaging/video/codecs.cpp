@@ -26,6 +26,7 @@ using scheduling::buffer;
 using scheduling::chain_of;
 using scheduling::each_row;
 using scheduling::every;
+using scheduling::Kept;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reads;
@@ -84,6 +85,12 @@ auto accepted(const imaging_codec& clip, const scheduling_request& request) -> s
 
 // --- [PASSES]
 
+auto starts(const imaging_codec& clip) -> bool {
+    const auto& stream = clip.stream;
+    const bool whole = stream.frame == 0U || (stream.group > 0U && stream.frame % stream.group == 0U);
+    return whole && clip.fields == nullptr && !(std::max({stream.damage.pictures.x, stream.damage.pictures.y, stream.damage.holds}) > 0.0F);
+}
+
 auto planned(const imaging_codec& clip, const scheduling_request& request) -> Plan {
     const auto& stream = clip.stream;
     const auto image = plane(scheduling_format_rgba16_float, request.width, request.height);
@@ -93,9 +100,13 @@ auto planned(const imaging_codec& clip, const scheduling_request& request) -> Pl
     const auto picture = plan.required(imaging_codec_role_picture, plan.picture(scheduling_format_any));
     const auto older = plan.supplied(imaging_codec_role_older, {.kind = scheduling_resource_kind_planes, .extent = {request.width, request.height}});
     const auto moved = [&](imaging_codec_role role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };
-    const auto shown = plan.kept(imaging_codec_pair_shown, as_role(imaging_codec_role_shown, image));
-    const auto clean = plan.kept(imaging_codec_pair_clean, as_role(imaging_codec_role_clean, image));
-    const auto blocks = plan.kept(imaging_codec_pair_blocks, buffer(std::uint64_t{columns} * rows * sizeof(imaging_codec_block)));
+    const auto kept = [&, starts = starts(clip)](imaging_codec_pair pair, const scheduling_resource& content) {
+        const auto held = plan.kept(pair, content);
+        return Kept{.previous = starts ? Resource::none : held.previous, .next = held.next};
+    };
+    const auto shown = kept(imaging_codec_pair_shown, as_role(imaging_codec_role_shown, image));
+    const auto clean = kept(imaging_codec_pair_clean, as_role(imaging_codec_role_clean, image));
+    const auto blocks = kept(imaging_codec_pair_blocks, buffer(std::uint64_t{columns} * rows * sizeof(imaging_codec_block)));
 
     std::vector<scheduling_argument> arguments{storage(0U, blocks.next, scheduling_access_written), storage(1U, blocks.previous)};
     std::ranges::for_each(std::array{picture, moved(imaging_codec_role_motion), moved(imaging_codec_role_drag), shown.previous, clean.previous, older},

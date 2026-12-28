@@ -11,6 +11,7 @@
 #include <ranges>
 #include <vector>
 
+#include "graphics/effects/transitions/presets.h"
 #include "graphics/effects/transitions/scene.h"
 #include "metal/operation.hpp"
 

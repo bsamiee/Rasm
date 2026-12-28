@@ -4,7 +4,7 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
+#include "bodies.hpp"
 #include "domain.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "world.hpp"
@@ -47,14 +47,14 @@ private:
         std::array<scheduling::Bound, simulation_wave_role_openness + 1U> resources{};
     };
 
-    Waves(const simulation_domain& domain, MTLSize cells)
-        : domain_{domain}, cells_{cells} {}
+    Waves(const simulation_domain& domain, float cell)
+        : domain_{domain}, cells_{resolved(domain, cell)} {}
 
     auto called(const Scene& scene, double interval) const -> Call;
     auto solved(Step& step, const Scene& scene, const State& before, double interval) const -> std::expected<State, scheduling::Failure>;
 
     simulation_domain domain_;
-    MTLSize cells_;
+    std::array<std::uint32_t, 3> cells_;
 };
 
 }
@@ -65,14 +65,12 @@ struct simulation_waves {
 
 namespace {
 
-using data::outcomes::borrowed;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
 using graphics::scheduling::reported;
 using graphics::scheduling::required;
 using graphics::simulation::Bodies;
-using graphics::simulation::Kept_fields;
 using graphics::simulation::Waves;
 
 }
@@ -84,24 +82,18 @@ namespace graphics::simulation {
 // --- [SCENE]
 
 auto Waves::open(const simulation_domain& domain, float cell) -> std::expected<Waves, Failure> {
-    return scheduling::valid({bounded(domain), {.holds = cell > 0.0F, .reason = "a cell is above zero"}}).and_then([&] { return allocatable(resolved(domain, cell)); }).transform([&](MTLSize cells) {
-        return Waves{domain, cells};
-    });
+    return scheduling::valid({{.holds = cell > 0.0F, .reason = "a cell is above zero"}}).transform([&] { return Waves{domain, cell}; });
 }
 
 auto Waves::scene(const simulation_wave_scene& stated, double frame) const -> std::expected<Scene, Failure> {
-    constexpr auto list = offsetof(simulation_wave_scene, bodies) + 1U;
-    return Kept_fields::of(stated.follows)
-        .and_then([&](std::shared_ptr<const Kept_fields> follows) { return Bodies::of(borrowed(stated.bodies, stated.body_count), std::move(follows), list); })
-        .and_then([&](Bodies bodies) {
-            Scene made{.stated = stated, .bodies = std::move(bodies)};
-            made.stated.bodies = nullptr;
-            made.stated.follows = {};
-            made.needs = {.named = named(*made.bodies.follows), .passing = stated.passing != 0U};
-            std::ranges::for_each(std::array{stated.forcing, stated.speeds, stated.raised}, [&](id<MTLTexture> _Nullable held) { made.needs.named.append_range(filled(held)); });
-            auto call = called(made, frame);
-            return Plan::accepted(call.record, Plan::operation(call.record, call.resources).request).transform([&] { return std::move(made); });
-        });
+    return Bodies::of(stated).and_then([&](Bodies bodies) {
+        Scene made{.stated = stated, .bodies = std::move(bodies)};
+        made.stated.bodies = nullptr;
+        made.stated.follows = {};
+        made.needs = made.bodies.needs(std::array{stated.forcing, stated.speeds, stated.raised}, stated.passing != 0U);
+        auto call = called(made, frame);
+        return Plan::accepted(call.record, Plan::operation(call.record, call.resources).request).transform([&] { return std::move(made); });
+    });
 }
 
 auto Waves::joined(const Scene& held, const Scene& next) const -> Scene {
@@ -119,7 +111,7 @@ auto Waves::called(const Scene& scene, double interval) const -> Call {
     Call call{
         .record = {
             .domain = domain_,
-            .cells = {static_cast<std::uint32_t>(cells_.width), static_cast<std::uint32_t>(cells_.height), static_cast<std::uint32_t>(cells_.depth)},
+            .cells = {cells_[0], cells_[1], cells_[2]},
             .speed = scene.stated.speed,
             .damping = scene.stated.damping,
             .absorption = scene.stated.absorption,

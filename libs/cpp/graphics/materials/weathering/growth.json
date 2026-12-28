@@ -1,25 +1,4 @@
 {
-    "material_deposit": {
-        "brochantite": {
-            "fresh": { "color": [0.3, 0.41, 0.37], "roughness": 0.66 },
-            "aged": { "color": [0.165, 0.235, 0.212], "roughness": 0.6 },
-            "dried": { "color": [0.31, 0.345, 0.31], "roughness": 0.7 },
-            "sealed": { "color": [0.125, 0.185, 0.195], "roughness": 0.55 },
-            "turning": 20.0,
-            "drying": 90.0,
-            "sealing": 110.0,
-            "separation": 1.8,
-            "scattering": 70000.0,
-            "porosity": 0.4,
-            "ior": 1.73
-        },
-        "cuprite": { "fresh": { "color": [0.17, 0.042, 0.016], "roughness": 0.34 }, "aged": { "color": [0.07, 0.022, 0.012], "roughness": 0.28 }, "turning": 6.0, "scattering": 300000.0, "porosity": 0.05, "ior": 2.7 },
-        "tenorite": { "fresh": { "color": [0.06, 0.032, 0.02], "roughness": 0.5 }, "aged": { "color": [0.021, 0.018, 0.016], "roughness": 0.45 }, "turning": 8.0, "scattering": 150000.0, "porosity": 0.05, "ior": 2.7 },
-        "chalcocite": { "fresh": { "color": [0.11, 0.055, 0.045], "roughness": 0.35 }, "aged": { "color": [0.022, 0.02, 0.024], "roughness": 0.3 }, "turning": 2.5, "scattering": 400000.0, "porosity": 0.05, "ior": 2.7 },
-        "acanthite": { "fresh": { "color": [0.075, 0.055, 0.05], "roughness": 0.35 }, "aged": { "color": [0.02, 0.019, 0.022], "roughness": 0.3 }, "turning": 2.0, "scattering": 400000.0, "porosity": 0.05, "ior": 2.9 },
-        "zincite": { "fresh": { "color": [0.42, 0.43, 0.44], "roughness": 0.5 }, "aged": { "color": [0.3, 0.31, 0.32], "roughness": 0.6 }, "turning": 1.0, "scattering": 60000.0, "porosity": 0.1, "ior": 2.0 },
-        "brass_oxide": { "fresh": { "color": [0.24, 0.13, 0.05], "roughness": 0.42 }, "aged": { "color": [0.1, 0.06, 0.03], "roughness": 0.4 }, "turning": 6.0, "scattering": 120000.0, "porosity": 0.08, "ior": 2.35 }
-    },
     "material_preference": { "damp_masonry": { "seam": 1.5, "pit": 0.5, "moisture": 2.0, "runoff": -2.0, "reach": 0.008, "clustering": 1.5, "cluster": 0.35 } },
     "material_setting": {
         "north_wall": { "places": ["north_wall"] },

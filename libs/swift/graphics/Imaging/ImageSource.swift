@@ -5,7 +5,6 @@ public import CoreGraphics
 internal import CoreMedia
 public import Foundation
 public import ImageIO
-internal import MemberwiseInit
 public import Rendering
 package import System
 public import UniformTypeIdentifiers

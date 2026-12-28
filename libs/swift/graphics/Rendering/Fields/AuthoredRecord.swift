@@ -3,10 +3,27 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol FieldRows: BitwiseCopyable {
+public protocol FieldRows {
     associatedtype Row: BitwiseCopyable
 
     @unsafe var first: UnsafePointer<Row>? { get }
+}
+
+public struct RecordRows: Equatable, Sendable {
+    public let bytes: Data
+    package let refusals: [RenderingError.Refusal]
+
+    private init(_ bytes: Data, _ refusals: [RenderingError.Refusal]) { (self.bytes, self.refusals) = (bytes, refusals) }
+
+    public init(bytes: Data = Data()) { self.init(bytes, []) }
+
+    public init<Row: BitwiseCopyable>(_ rows: [Row]) {
+        var held = rows
+        let refusals = RecordLayout(of: Row.self).hold(&held)
+        self.init(held.withUnsafeBytes { bytes in unsafe Data(bytes) }, refusals)
+    }
+
+    public static func + (left: Self, right: Self) -> Self { Self(left.bytes + right.bytes, left.refusals + right.refusals) }
 }
 
 public struct AuthoredRecord: Equatable, Sendable {

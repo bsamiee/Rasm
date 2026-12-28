@@ -1077,7 +1077,7 @@ auto pointed(const Net& net, const std::vector<simd_double2>& angles) -> double 
     });
 }
 
-auto bucketed(const Net& net, const std::vector<simd_double2>& angles, double reach) -> Buckets {
+auto bucketed(const Net& net, const std::vector<simd_double2>& angles, double reach, double strayed) -> Buckets {
     struct Held {
         std::vector<Curve> curves;
         double slack;
@@ -1113,7 +1113,7 @@ auto bucketed(const Net& net, const std::vector<simd_double2>& angles, double re
     const auto side = static_cast<std::uint32_t>(std::clamp(std::ceil(std::sqrt(8.0 * static_cast<double>(held.size()))), 1.0, 1024.0));
     const simd_double2 column = span.x / side * lattice.along;
     const simd_double2 row = span.y / side * lattice.up;
-    const double radius = 0.5 * std::max(simd_length(column + row), simd_length(column - row));
+    const double radius = 0.5 * std::max(simd_length(column + row), simd_length(column - row)) + strayed;
     const auto spots = Spots::of(middles, lattice, reach + wide + 2.0 * radius + simd_length(lattice.along) + simd_length(lattice.up));
     const auto distances = [&](const Spot& spot, simd_double2 middle) {
         const Held& band = held[spot.item];
@@ -1181,7 +1181,10 @@ auto written(const Made& made, const shading_ornament_design& design, const shad
     const auto angles = angles_of(made);
     const double half_width = 0.5 * double{strap.width} * widest * (1.0 + double{strap.swell}) + double{design.give.y};
     const double finest = 0.5 * std::abs(net.lattice.area()) / std::max(total, seam);
-    const Buckets held = bucketed(net, angles, half_width * pointed(net, angles) + double{strap.gap} + double{strap.inner} + 4.0 * double{strap.wander} + std::min(finest, 1.0));
+    const Buckets held = bucketed(net,
+        angles,
+        half_width * pointed(net, angles) + double{strap.gap} + double{strap.inner} + 4.0 * double{strap.wander} + std::min(finest, 1.0),
+        std::numbers::sqrt2 * double{shading_ornament_farthest_stray} * double{strap.stray});
     const double area = std::abs(net.lattice.area()) * held.span.x * held.span.y;
     const auto bands = net.bands | std::views::transform(&Band::row) | std::ranges::to<std::vector>();
     const auto pieces = net.pieces | std::views::transform([](const Piece& piece) static {

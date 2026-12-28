@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <limits>
+#include <numbers>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -24,6 +25,7 @@ using scheduling::as_role;
 using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
+using scheduling::forgetting;
 using scheduling::greatest_finite;
 using scheduling::halved;
 using scheduling::Kept;
@@ -222,6 +224,27 @@ auto routed(const Video_path& path) -> Route {
     return {.stages = joined(std::move(route.stages), rewiring(path, path.receiver.decoder, route.wiring, wiring)), .wiring = wiring};
 }
 
+// --- [EARLIER]
+
+auto until_settled(const Video_receiver& receiver, const Video_raster& raster) -> double {
+    constexpr auto settled = 8.0;
+    constexpr auto pull_in = 0.85;
+    const double fields = fields_of(raster);
+    const auto lines = raster.lines / fields;
+    const auto eased = receiver.vertical_flywheel > 0.0F ? std::log(lines) / std::log1p(1.0 / double{receiver.vertical_flywheel}) : pull_in * lines / std::max(double{receiver.vertical_slip}, 0.0);
+    return raster.field_sync > 0U ? std::max({1.0, settled * (1.0 + double{receiver.flywheel}) / raster.lines, eased / fields}) : std::numeric_limits<double>::infinity();
+}
+
+auto until_faded(double share, double bits) -> double { return share < 1.0 ? bits * std::numbers::ln2 / -std::log(share) : std::numeric_limits<double>::infinity(); }
+
+auto until_answered(const Display_response& response, float interval) -> double {
+    constexpr auto half_digits = 11.0;
+    const auto left = [&](float slowness) { return std::lerp(std::exp(-double{interval} / std::max(double{slowness}, least_normal)), 1.0, double{response.residue}); };
+    const std::array times{response.rise.x, response.rise.y, response.rise.z, response.fall.x, response.fall.y, response.fall.z};
+    const auto [fastest, slowest] = std::ranges::minmax(times);
+    return until_faded(std::max(left(slowest), double{response.overdrive} * (1.0 - left(fastest))), half_digits);
+}
+
 // --- [SIGNAL]
 
 auto studio_of(const imaging_video& video) -> Studio {
@@ -285,7 +308,7 @@ auto swept(Plan& plan, const Studio& studio, Resource received, Video_wiring wir
     const auto lines = studio.signal.extent[1];
     const auto signal = signal_at(studio, wiring, 0U);
     const Record receiver{studio.path.receiver};
-    const auto timing = plan.kept(imaging_video_pair_timing, plane(scheduling_format_rgba32_float, 3U, lines));
+    const auto timing = plan.kept(imaging_video_pair_timing, forgetting(plane(scheduling_format_rgba32_float, 3U, lines), until_settled(studio.path.receiver, studio.path.standard.raster)));
     const auto pulses = plan.run(along_lines(studio, "imaging_video_measure", video_lanes, 1U, 1.0F), plane(scheduling_format_rgba32_float, 2U, lines), {.resources = {received}, .records = {signal}});
     plan.update({.function = "imaging_video_lock", .grid = {1U, 1U, 1U}, .group = {1U, 1U, 1U}, .weight = static_cast<float>(lines)},
         timing.next,
@@ -304,7 +327,9 @@ auto transmitted(Plan& plan, const Studio& studio) -> Sent {
     const auto shown = kept(returns, imaging_video_pair_shown, imaging_video_role_shown, picture);
     const auto held = [&](imaging_video_role role, std::invocable auto make) { return plan.holds(role) ? plan.supplied(role, signal) : make(); };
     const auto source = [&] {
-        const auto [previous, next] = kept(path.camera.lag > 0.0F, imaging_video_pair_source, imaging_video_role_source, signal);
+        const auto share = std::exp(-period_of(path.standard.raster) / double{path.camera.lag});
+        const auto lasting = forgetting(signal, until_faded(share, double{path.standard.gamma} * std::numeric_limits<float>::digits));
+        const auto [previous, next] = kept(path.camera.lag > 0.0F, imaging_video_pair_source, imaging_video_role_source, lasting);
         plan.update(over("imaging_video_scan", signal),
             next,
             filmed(studio, {plan.required(imaging_video_role_picture, any_picture), plan.supplied(imaging_video_role_later, any_picture), previous}, path.camera),
@@ -371,7 +396,7 @@ auto worn(Plan& plan, const Room& room, Resource light) -> Resource {
         const auto width = std::min(room.request.width, most_across);
         const auto height = static_cast<float>(width) * screen.face.size.y * static_cast<float>(room.faces.rows) / (screen.face.size.x * static_cast<float>(room.faces.columns));
         const auto image = plane(scheduling_format_rgba32_float, width, std::max(static_cast<std::uint32_t>(height), 1U));
-        const auto dose = plan.kept(imaging_video_pair_dose, image);
+        const auto dose = plan.kept(imaging_video_pair_dose, forgetting(image, room.video.wear > 0.0F ? std::numeric_limits<double>::infinity() : 0.0));
         plan.update(over("imaging_display_wear", image), dose.next, {.resources = {light, dose.previous}, .records = {Record{screen}, Record{room.video.wear}}}, scheduling_access_written);
         return dose.next;
     };
@@ -417,7 +442,8 @@ auto held_by_cells(Plan& plan, const Room& room, Resource picture) -> void {
     const auto follows = response.residue > 0.0F || (interval > 0.0F && any_set(std::array{response.rise.x, response.rise.y, response.rise.z, response.fall.x, response.fall.y, response.fall.z}));
     const auto pulses = room.video.view.shutter > 0.0F;
     const auto responded = [&] {
-        const auto held = plan.kept(imaging_video_pair_light, plane(scheduling_format_rgba16_float, room.sent.extent[0], room.sent.extent[1]));
+        const auto state = plane(scheduling_format_rgba16_float, room.sent.extent[0], room.sent.extent[1]);
+        const auto held = plan.kept(imaging_video_pair_light, forgetting(state, follows ? until_answered(response, interval) : 0.0));
         plan.update(over("imaging_display_respond", room.sent),
             held.next,
             {.resources = {picture, follows ? held.previous : Resource::none}, .records = {Record{response}, Record{interval}}},
