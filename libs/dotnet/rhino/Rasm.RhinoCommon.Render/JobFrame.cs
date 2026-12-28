@@ -3,7 +3,6 @@ using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Storage.Files;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.Render;
 

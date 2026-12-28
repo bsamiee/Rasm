@@ -18,7 +18,6 @@ using Rhino.Commands;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
-using Rhino.Render.DataSources;
 using Rhino.Render.Fields;
 using Rhino.UI;
 using Rhino.UI.Controls;

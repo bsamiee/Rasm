@@ -20,7 +20,6 @@ using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rhino;
-using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
 using Rhino.Render.PostEffects;

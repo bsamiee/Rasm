@@ -3,7 +3,6 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using NodaTime;
-using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.PlugIns.Notices;
 

@@ -15,7 +15,6 @@ using Rasm.Storage.Digests;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
-using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Materials;
 

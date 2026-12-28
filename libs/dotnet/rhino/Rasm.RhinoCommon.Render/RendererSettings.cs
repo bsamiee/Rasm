@@ -4,7 +4,6 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Settings;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
 using Rhino.PlugIns;

@@ -10,7 +10,6 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.Storage.Files;
 using Rhino;
-using Rhino.ApplicationSettings;
 using Rhino.Input;
 using Rhino.Input.Custom;
 using Rhino.NodeInCode;

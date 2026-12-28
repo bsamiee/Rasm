@@ -1,6 +1,5 @@
 using System.Text;
 using Rasm.RhinoCommon.PlugIns;
-using Rhino.Resources;
 using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Styling;

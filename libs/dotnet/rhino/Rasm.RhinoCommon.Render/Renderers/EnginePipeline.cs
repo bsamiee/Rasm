@@ -8,10 +8,8 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
-using Rhino.DocObjects;
 using Rhino.PlugIns;
 using Rhino.Render;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Render.Renderers;
 

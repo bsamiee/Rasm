@@ -13,7 +13,6 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.Units;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.Input;
 using Rhino.Input.Custom;

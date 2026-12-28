@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Documents.Views;
 using Rhino;
 using Rhino.Display;
-using Rhino.DocObjects;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Display.Viewport;

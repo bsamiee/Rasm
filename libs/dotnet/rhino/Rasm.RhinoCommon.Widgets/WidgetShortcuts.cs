@@ -2,7 +2,6 @@ using System.Runtime.Versioning;
 using AppKit;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.PlugIns.Input;

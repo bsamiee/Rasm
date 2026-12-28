@@ -8,7 +8,6 @@ using IniParser.Model;
 using IniParser.Model.Configuration;
 using IniParser.Parser;
 using Rasm.Storage.Files;
-using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Display.Modes;
 

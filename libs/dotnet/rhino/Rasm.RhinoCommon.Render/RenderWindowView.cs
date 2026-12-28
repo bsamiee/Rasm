@@ -7,7 +7,6 @@ using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.PlugIns.HostViews;
 using Rasm.RhinoCommon.Render.Frames;
-using Rhino;
 using Rhino.PlugIns;
 using Rhino.Render;
 using Rhino.Render.DataSources;

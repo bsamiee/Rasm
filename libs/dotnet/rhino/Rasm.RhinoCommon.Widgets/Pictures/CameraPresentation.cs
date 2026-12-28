@@ -10,7 +10,6 @@ using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
-using Rhino.DocObjects;
 using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Pictures;
