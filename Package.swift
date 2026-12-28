@@ -419,7 +419,7 @@ let layouts: [Target] = [
             "print/proof.json", "print/separations.metal", "print/tearing.json", "procedural/atmosphere.metal", "procedural/embers.metal", "procedural/fields.metal", "procedural/normals.metal",
             "procedural/particles.metal", "procedural/patterns.metal", "procedural/relief.metal", "procedural/shapes.metal", "relief/erosion.metal", "relief/heights.metal", "relief/outlines.metal",
             "relief/regions.metal", "relief/sky_view.metal", "relief/transport.metal", "relighting.metal", "video/codecs.json", "video/codecs.metal", "video/displays.json", "video/displays.metal",
-            "video/glitch.metal", "video/signals.json", "video/signals.metal", "warping/coordinate_maps.metal", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal"
+            "video/glitch.metal", "video/signals.json", "video/signals.metal", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal"
         ],
         sources: [
             "pixel_format.m", "analysis/differences.cpp", "analysis/lighting.cpp", "analysis/measurement.cpp", "analysis/motion_layers.cpp", "analysis/optical_flow.cpp", "analysis/sorting.cpp",
