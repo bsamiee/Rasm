@@ -575,9 +575,9 @@ private:
             return borrowed(pipeline.GetObject(index)).and_then([&](const CRhinoObject& object) -> std::optional<ON_BoundingBox> {
                 const Pose pose = pose_of({.object = object, .holder = object});
                 const auto place = pose.visible && pose.motion ? placed(pipeline, index, split ? pose.motion : std::nullopt) : std::nullopt;
-                return place.and_then([&](const ON_Xform& moved) {
+                return place.and_then([&](const ON_Xform& motion) {
                     auto box = object.BoundingBox(viewport ? &*viewport : nullptr);
-                    return box.IsValid() && box.Transform(moved) ? std::optional{box} : std::nullopt;
+                    return box.IsValid() && box.Transform(motion) ? std::optional{box} : std::nullopt;
                 });
             });
         };
