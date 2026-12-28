@@ -28,6 +28,8 @@ public sealed partial class CurveCleanup {
 
     [UseDelegateFromConstructor]
     internal partial IO<Unit> Applied(Curve curve, double tolerance);
+
+    public static implicit operator CurveEdit(CurveCleanup cleanup) => new CurveEdit.Clean(cleanup);
 }
 
 public closed record CurveEdit : GeometryEdit<Curve> {

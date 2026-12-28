@@ -70,7 +70,7 @@ public static class Diagnosis {
 
     public static IO<Diagnosis<Curve>> Of(Conditions conditions, Curve curve)
         => Repaired(conditions, curve, static kind => kind.SwitchPartially<Seq<GeometryEdit<Curve>>>(
-            @default: static _ => [], invalid: static () => [new CurveEdit.Clean(CurveCleanup.Repair)], openCurve: static () => [new CurveEdit.Clean(CurveCleanup.MakeClosed)]));
+            @default: static _ => [], invalid: static () => [CurveCleanup.Repair], openCurve: static () => [CurveCleanup.MakeClosed]));
 
     public static IO<Diagnosis<GeometryBase>> Of(Conditions conditions, GeometryBase geometry) => Repaired(conditions, geometry, static _ => []);
 
