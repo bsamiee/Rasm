@@ -367,7 +367,7 @@ inline auto material_solid::formed(const Surface_state held, const Dual<2> relie
     const material_constituent medium = zoning.active(whole) ? zoning.dispersed(held, stirred, whole) : stirred.solved();
     const auto through = [&] {
         const float3 passed = metal::exp(-whole * medium.extinction());
-        const auto sheet = shading::Sheet::clear(float3(normal_reflectance(medium.ior)), passed);
+        const auto sheet = shading::Sheet::clear(float3(surface_index_reflect(medium.ior)), passed);
         const float returned = luminance(sheet.transmitted * passed);
         return returned / (1.0F + returned);
     };

@@ -212,10 +212,10 @@ struct Lit_surface {
 
     auto reflectances() const -> metal::float2x3 {
         const float3 opaque = metal::mix(surface.base.rgb * surface.base.a, surface.subsurface.rgb, surface.subsurface.a);
-        const float3 dielectric = normal_reflectance(surface.ior) * surface.specular.a * surface.specular.rgb;
+        const float3 dielectric = surface_index_reflect(surface.ior) * surface.specular.a * surface.specular.rgb;
         return {
             metal::mix(opaque, float3(1.0F), surface.transmission.a) * (1.0F - surface.conductor.a),
-            metal::mix(dielectric, surface.conductor_weight * surface.conductor.rgb, surface.conductor.a) + surface.coat.a * normal_reflectance(surface.coat_ior)
+            metal::mix(dielectric, surface.conductor_weight * surface.conductor.rgb, surface.conductor.a) + surface.coat.a * surface_index_reflect(surface.coat_ior)
         };
     }
 };
