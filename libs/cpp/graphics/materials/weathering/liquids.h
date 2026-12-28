@@ -92,7 +92,10 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_stain {
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the edge strays, over the radius") USUAL(0.05F, 0.4F);
     uint32_t rewettings PARAMETER(parameter_unit_one, 0, 7, "Further times each place was wetted and dried");
     float shrinking PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Reach of each such time over the one before, a larger one taking up the lines it covers") USUAL(0.5F, 1.1F);
-    float wet PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores inside that still hold the liquid");
+    float wet PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores inside that still hold the liquid, 0 for water that dried and most of them for oil");
+    float ior PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Refractive index of that liquid, 1.47 for oil, 0 taken as that of water") USUAL(1.3F, 1.55F);
+    material_deposit matter MEANING("What the liquid leaves lying on the face, as lime of hard water or salt of the road");
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of that matter where a full stain stays, 0 where all of it goes into the body") USUAL(0.000001F, 0.0005F);
     uint32_t seed SEED("Draw of the spills");
     STAGE
 } material_stain;
@@ -249,7 +252,9 @@ struct material_run::Course {
     const Dual<2> meniscus = capillary > 0.0F ? wetted_edge() : Dual<2>();
     const Dual<2> standing = meniscus - ground;
     const Dual<2> swell = waves(held.site, seed) * saturate(standing * safe_div(shallows, waves.amplitude));
-    const Dual<2> depth = max(standing + swell, film);
+    const Dual<2> gone = max(held.surroundings.worn, 0.0F);
+    const float coating = metal::max(film - gone.value, 0.0F);
+    const Dual<2> depth = max(standing + swell - gone, coating);
     const bool flooded = standing.value > film;
     const float filmed = 1.0F - metal::exp(-safe_div(film, metal::max(held.pores.value, porosity) * skin));
     const Dual<2> damp = max(flooded || rise <= 0.0F ? Dual<2>(float(flooded)) : 1.0F - smootherstep(saturate(ground / rise)), filmed);
@@ -262,7 +267,7 @@ struct material_run::Course {
         const auto liquid = body.over(soaked.surface, depth.value, roughness);
         const Dual<2> still = water.value > 0.0F ? max(held.coat, level) + water : Dual<2>(level);
         const Dual<2> top = max(still + meniscus + swell, held.coat + film);
-        const float cover = metal::max(float(film > 0.0F), shape_coverage(-depth).value);
+        const float cover = metal::max(float(coating > 0.0F), shape_coverage(-depth).value);
         const material_constituent matter = body.solved();
         const float3 own = matter.over(float3(0.0F), depth.value) * (1.0F - matter.transmitted(2.0F * depth.value).a);
         const float met = metal::saturate(1.0F - metal::dot(safe_div(own, surface_color(liquid) * liquid.coat.rgb), float3(1.0F / 3.0F)));
@@ -435,41 +440,50 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
 [[gnu::always_inline]] inline auto material_stain::operator()(const Surface_state held) const -> Surface_state {
     struct Dried_matter {
         float kept MEANING("Color of the body here over what it held before") = 1.0F;
-        float left MEANING("Matter of the liquid") = 0.0F;
+        Dual<2> left MEANING("Matter of the liquid");
         float reached MEANING("Share of the pixel the liquid came to") = 0.0F;
     };
 
     constexpr float smallest = 0.3F;
     constexpr float smoothness = 0.65F;
-    const Surface_location at = held.stock;
+    const Surface_location at = held.site;
     const float pixel = at.footprint();
-    const auto dried = [&](const Dried_matter first, const float inside, const float radius) {
+    const auto dried = [&](const Dried_matter first, const Dual<2> inside, const float radius) {
         return fold(Steps<8U>(1U + rewettings), first, [&](const uint index, const Dried_matter before) -> Dried_matter {
             const Dried_edge edge = Dried_edge::of(inside + radius * (metal::powr(metal::max(shrinking, FLT_EPSILON), float(index)) - 1.0F), rim, pixel, inset);
-            const float reached = edge.reached.value;
-            const float line = edge.line.value;
-            const float undissolved = 1.0F - washing * reached;
-            return {before.kept * undissolved + washing * radius / (2.0F * rim) * line, before.left * undissolved + strength * reached + tide * line, metal::max(before.reached, reached)};
+            const float came = edge.reached.value;
+            const float undissolved = 1.0F - washing * came;
+            return {
+                before.kept * undissolved + washing * radius / (2.0F * rim) * edge.line.value, before.left * undissolved + edge.reached * strength + edge.line * tide, metal::max(before.reached, came)
+            };
         });
     };
-    const float stray = raggedness > 0.0F ? raggedness * rough(at, size, smoothness, branch(seed, 1U)).value : 0.0F;
+    const Dual<2> stray = raggedness > 0.0F ? rough(at, size, smoothness, branch(seed, 1U)).without_unresolved_variance() * raggedness : Dual<2>();
     const Dried_matter spilled = boolean_fold<2>(
         Boolean_model{.size = 2.0F * size, .least = smallest, .spacing = spacing, .stray = raggedness},
         at,
         seed,
         Dried_matter{},
-        [&](const Dried_matter before, const Boolean_element<2> spill) { return dried(before, spill.radius * (1.0F + stray - metal::length(spill.local.value())), spill.radius); },
+        [&](const Dried_matter before, const Boolean_element<2> spill) { return dried(before, (1.0F + stray - length(spill.local)) * spill.radius, spill.radius); },
         [&](const Dried_matter before, const Dried_matter after, const Boolean_level level) -> Dried_matter {
             const float share = 1.0F - level.bare();
             return {
                 before.kept * metal::mix(1.0F, after.kept, level.seen),
-                before.left + metal::mix(share * strength, after.left, level.seen),
+                before.left + mix(Dual<2>(share * strength), after.left, level.seen),
                 metal::max(before.reached, metal::mix(share, after.reached, level.seen))
             };
         });
-    const Dried_matter found = front > 0.0F ? dried(spilled, front - size * metal::abs(stray), size) : spilled;
-    const auto stained = [&](const Band_spectrum own) { return own * found.kept + Pigment::from(float3(color)).absorption * found.left; };
-    return found.reached > 0.0F ? redyed(held, stained).with<&Surface_state::moisture>(max(held.moisture.field(), Dual<2>(wet * found.reached))) : held;
+    const Dried_matter found = front > 0.0F ? dried(spilled, front - abs(stray) * size, size) : spilled;
+    const auto stained_by = [&] {
+        const float filled = wet * found.reached;
+        const auto dye = [&](const Band_spectrum own) { return own * found.kept + Pigment::from(float3(color)).absorption * found.left.value; };
+        const Surface_state dyed = washing > 0.0F || metal::any(float3(color) < 1.0F) ? redyed(held, dye) : held;
+        const Surface_state soaked =
+            dyed.with<&Surface_state::moisture, &Surface_state::moisture_ior>(max(held.moisture.field(), Dual<2>(filled)), ior > 0.0F && filled > held.moisture.value ? ior : held.moisture_ior);
+        const Deposit lying = Deposit{found.left * thickness}.worn(held.surroundings.worn);
+        return lying.depth.value > 0.0F ? lying.laid(soaked, matter, 1.0F, held.constituent) : soaked;
+    };
+    return found.reached > 0.0F ? stained_by() : held;
 }
 
 // --- [RUNS]
