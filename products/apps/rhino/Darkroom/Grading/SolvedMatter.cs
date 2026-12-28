@@ -71,15 +71,15 @@ internal static class SolvedMatter {
             .MapM(static row => Reported(row.Effect, row.Solve).Map(made => (row.Effect.Id, made)))
             .Map(made => context with { Solved = toHashMap(made) });
 
-    private static Option<Func<IProgress<double>, IO<Func<EffectContext, (Seq<VolumeGrid> Volumes, Seq<SeaRelief> Seas)>>>> Solving(Effect effect, EffectContext context) {
+    private static Option<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>> Solving(Effect effect, EffectContext context) {
         return effect switch {
             Effect<VolumeScene> { State: var scene } => Flowing(scene.Clock, scene.Volumes.Bind(volume => Read(volume, Interval(scene.Clock)))),
             Effect<Sky> { State: var sky } => Flowing(sky.Clock, sky.Clouds.Choose(deck => deck.Body is CloudVolume body
                 ? Some(((int)body.Grid, FluidQuantity.Temperature, 1f, Flow(deck, body, Interval(sky.Clock)))) : None)),
-            Effect<Sea> { State: { Waves: var waves } sea } => waves.Map<Func<IProgress<double>, IO<Func<EffectContext, (Seq<VolumeGrid>, Seq<SeaRelief>)>>>>(number => progress =>
+            Effect<Sea> { State: { Waves: var waves } sea } => waves.Map<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>>(number => progress =>
                 from scenes in IO.lift(static () => s_scenes.Value)
                 from at in scenes.Sea(Water(sea, context), sea.Clock.At(context).Held, Some(progress))
-                select new Func<EffectContext, (Seq<VolumeGrid>, Seq<SeaRelief>)>(shown => ([], toSeq(Range(0, number)).Map(_ => at(sea.Clock.At(shown).Held)).Strict()))),
+                select new Func<EffectContext, EffectSupply>(shown => new EffectSupply { Seas = toSeq(Range(0, number)).Map(_ => at(sea.Clock.At(shown).Held)).Strict() })),
             _ => None,
         };
 
@@ -90,13 +90,13 @@ internal static class SolvedMatter {
             return numbers.Choose(row => row.Number.Map(number => (number, row.Quantity, row.Gain, Flow(volume, interval)))).Strict();
         }
 
-        Option<Func<IProgress<double>, IO<Func<EffectContext, (Seq<VolumeGrid>, Seq<SeaRelief>)>>>> Flowing(
+        Option<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>> Flowing(
             EffectClock clock, Seq<(int Number, FluidQuantity Quantity, float Gain, SolvedScene.Flow Flow)> asked)
-            => Some(asked.Strict()).Filter(static rows => !rows.IsEmpty).Map<Func<IProgress<double>, IO<Func<EffectContext, (Seq<VolumeGrid>, Seq<SeaRelief>)>>>>(rows => progress =>
+            => Some(asked.Strict()).Filter(static rows => !rows.IsEmpty).Map<Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>>>(rows => progress =>
                 from scenes in IO.lift(static () => s_scenes.Value)
                 from solved in rows.MapM(row => scenes.Volume(row.Flow, row.Quantity, clock.At(context).Held, Some(progress)).Map(at => (row.Number, row.Gain, At: at)))
                 let given = toSeq(Range(1, solved.Fold(0, static (most, row) => int.Max(most, row.Number)))).Choose(number => solved.Find(row => row.Number == number) || solved.Head).Strict()
-                select new Func<EffectContext, (Seq<VolumeGrid>, Seq<SeaRelief>)>(shown => (given.Map(row => row.At(clock.At(shown).Held).Spread(row.Gain)).Strict(), [])));
+                select new Func<EffectContext, EffectSupply>(shown => new EffectSupply { Volumes = given.Map(row => row.At(clock.At(shown).Held).Spread(row.Gain)).Strict() }));
     }
 
     private static IO<Fin<T>> Reported<T>(Effect effect, Func<IProgress<double>, IO<T>> solve) {

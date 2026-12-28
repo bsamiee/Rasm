@@ -27,6 +27,12 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("What a host solves for one effect at the moment of a picture. Its settings name volumes and seas by number, counted from 1")]
+public sealed record EffectSupply {
+    public Seq<VolumeGrid> Volumes { get; init; }
+    public Seq<SeaRelief> Seas { get; init; }
+}
+
 public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDevice Display) {
     public Transfer Signal { get; init; } = new Transfer.Linear();
     [Description("Size of the whole picture and the place in it where the drawn window starts")]
@@ -69,13 +75,11 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public HashMap<string, ColorTransform> Luts { get; init; }
     public HashMap<string, PictureSequence> Clips { get; init; }
 
-    [Description("Volumes and seas a host solves for an effect, by the id of the effect, at the moment of the picture that asks. Its settings name them by number, counted from 1. An effect whose solve failed is left out of the picture, and the failure tells why")]
-    public HashMap<Guid, Fin<Func<EffectContext, (Seq<VolumeGrid> Volumes, Seq<SeaRelief> Seas)>>> Solved { get; init; }
+    [Description("What a host solves for an effect, by the id of the effect, at the moment of the picture that asks. An effect whose solve failed is left out of the picture, and the failure tells why")]
+    public HashMap<Guid, Fin<Func<EffectContext, EffectSupply>>> Solved { get; init; }
 
     [Description("Those of the effect drawn")]
-    internal Seq<VolumeGrid> Volumes { get; init; }
-
-    internal Seq<SeaRelief> Seas { get; init; }
+    internal EffectSupply Supply { get; init; } = new();
 
     [Description("Regions found in the picture, as the stones of a wall, which CoverageSource.Regions follows")]
     public Option<RegionMap> Regions { get; init; }

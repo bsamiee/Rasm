@@ -168,12 +168,18 @@ public sealed record ParticleView(Camera Camera) {
 
     private Option<VolumeSlices> Slices => Volumes.Bind(static held => held.Slices);
 
-    internal IO<SpriteScene> Seen(Solver<ParticleDesign> particles, LivingParticles living, NodaTime.Duration interval) {
-        Seq<FollowingRecord> looks = Looks.Map(look => FollowingRecord.Of(0u, look.Stated(Working))).Strict();
-        return BoundFields.Of(particles.Renderer, [], looks).Map(fields => new SpriteScene(Camera, new KernelRun(Shown(fields, looks, living, particles, interval), KernelOutput.Rows.Of<effect_sprite>((int)particles.Capacity)).Rows()) {
-            Count = Some(living.Count), Volumes = Volumes, Sun = Sun.Map(static lamp => lamp.Direction),
-        });
+    internal IO<SpriteScene> Seen(Solver<ParticleDesign> particles, LivingParticles living, NodaTime.Duration interval) => Bound(particles.Renderer, Looks, Working).Map(bound => Seen(bound, particles, living, interval));
+
+    [Description("Looks with the pictures they follow, for as many cameras and moments as are drawn with them")]
+    internal static IO<(BoundFields Fields, Seq<FollowingRecord> Looks)> Bound(MetalRenderer renderer, Seq<ParticleLook> looks, Gamut working) {
+        Seq<FollowingRecord> stated = looks.Map(look => FollowingRecord.Of(0u, look.Stated(working))).Strict();
+        return BoundFields.Of(renderer, [], stated).Map(fields => (fields, stated));
     }
+
+    internal SpriteScene Seen((BoundFields Fields, Seq<FollowingRecord> Looks) bound, Solver<ParticleDesign> particles, LivingParticles living, NodaTime.Duration interval)
+        => new(Camera, new KernelRun(Shown(bound.Fields, bound.Looks, living, particles, interval), KernelOutput.Rows.Of<effect_sprite>((int)particles.Capacity)).Rows()) {
+            Count = Some(living.Count), Volumes = Volumes, Sun = Sun.Map(static lamp => lamp.Direction),
+        };
 
     private unsafe KernelPlan Shown(BoundFields fields, Seq<FollowingRecord> looks, LivingParticles living, Solver<ParticleDesign> particles, NodaTime.Duration interval) {
         return new KernelPlan(typeof(ParticleView).Assembly, BundledNativeLibrary.Export(nameof(NativeMethods.simulation_particle_sprites_plan)), Camera.Lens.Extent, Stated) {

@@ -471,13 +471,15 @@ internal sealed class CommandScope {
             KernelVolume.Written => IO.lift(() => Stands(volume)),
             KernelVolume.Held held => IO.lift(() => held.Resource.Texture(Stream.Resources)),
             KernelVolume.Deferred when Stream.Purpose is CommandPurpose.Lent => IO.fail<IMTLTexture>(Fault.Of(MetalReason.Unsupported, nameof(KernelVolume.Deferred))),
-            KernelVolume.Deferred deferred => Stream.Resources.Opened(deferred),
+            KernelVolume.Deferred deferred => Stream.Resources.Opened(deferred.Key, deferred.Opened).Bind(cells => IO.lift(() => cells.Texture(Stream.Resources))),
         };
 
     internal IO<KernelBuffer> Rows(KernelRows rows)
         => rows switch {
             KernelRows.Stated stated => IO.pure(new KernelBuffer(stated.Record)),
             KernelRows.Held held => IO.lift(() => held.Resource.Buffer(Stream.Resources)).Map(buffer => new KernelBuffer(new BufferRange(buffer, (nuint)held.Offset))),
+            KernelRows.Deferred when Stream.Purpose is CommandPurpose.Lent => IO.fail<KernelBuffer>(Fault.Of(MetalReason.Unsupported, nameof(KernelRows.Deferred))),
+            KernelRows.Deferred deferred => Stream.Resources.Opened(deferred.Key, deferred.Opened).Bind(held => IO.lift(() => held.Buffer(Stream.Resources))).Map(static buffer => new KernelBuffer(new BufferRange(buffer))),
             KernelRows.Written => IO.lift(() => Found(rows).Bind(static found => found.Made is BufferRange range ? Fin.Succ(new KernelBuffer(range)) : Fault.Of(MetalReason.Missing, nameof(KernelRows)))),
         };
 

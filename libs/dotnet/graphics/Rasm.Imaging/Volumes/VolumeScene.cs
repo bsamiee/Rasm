@@ -150,7 +150,7 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
 
     [Description("A picture seen through the scene by a camera")]
     internal Fin<Picture> Seen(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
-        => Given(context.Volumes.Count).Bind(_ => Lit(input, camera, depth, context)).Map(lit => context.Field(lit).Converted(s_light, context.Encoding));
+        => Given(context.Supply.Volumes.Count).Bind(_ => Lit(input, camera, depth, context)).Map(lit => context.Field(lit).Converted(s_light, context.Encoding));
 
     [Description("Picture of each mask, none for a dark card, by its file")]
     public Fin<Seq<Option<Picture>>> Pictured(Func<string, Fin<Picture>> file) => Masks.Traverse(mask => mask.Picture.Traverse(file).As()).As();
@@ -167,7 +167,7 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
 
     private Fin<ProceduralField.Volumes> Lit(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
         => Pictured(file => context.Image(file).Map(static frame => Picture.Of(frame, s_light))).Map(masks => new ProceduralField.Volumes(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
-            Scene = Some(input.Converted(context.Encoding, s_light)), Depth = depth, Grids = context.Volumes, Masks = masks, Shades = Shaded(context.Sights),
+            Scene = Some(input.Converted(context.Encoding, s_light)), Depth = depth, Grids = context.Supply.Volumes, Masks = masks, Shades = Shaded(context.Sights),
         });
 
     private static VolumeScene Burning(Volume flame, double white) => new() { Volumes = [flame], White = UnitsNet.Luminance.FromCandelasPerSquareMeter(white) };

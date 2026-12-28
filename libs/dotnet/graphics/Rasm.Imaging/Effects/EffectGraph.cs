@@ -93,8 +93,8 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     [Description("The same with what is solved for that effect")]
     private EffectContext Supplied(Effect effect) {
-        EffectContext found = Found with { Depth = Context.DisplayReferred ? Start.Depth : None, Key = Named(effect), Volumes = [], Seas = [] };
-        return Start.Solved.Find(effect.Id).Bind(static made => made.ToOption()).Map(made => made(found)).Fold(found, static (context, given) => context with { Volumes = given.Volumes, Seas = given.Seas });
+        EffectContext found = Found with { Depth = Context.DisplayReferred ? Start.Depth : None, Key = Named(effect), Supply = new() };
+        return Start.Solved.Find(effect.Id).Bind(static made => made.ToOption()).Map(made => made(found)).Fold(found, static (context, given) => context with { Supply = given });
     }
 
     [Description("The effects that have led here")]

@@ -244,7 +244,7 @@ public sealed unsafe class SimulationFrame : IDisposable {
     [Description("Particles as a camera sees them, to lay over a picture, hide behind its depth and draw")]
     public IO<SpriteScene> Sprites(Solver<ParticleDesign> particles, ParticleView view) => Living(particles).Bind(living => view.Seen(particles, living, _interval));
 
-    private IO<LivingParticles> Living(Solver<ParticleDesign> particles) {
+    internal IO<LivingParticles> Living(Solver<ParticleDesign> particles) {
         int capacity = (int)particles.Capacity;
         return Of<ParticleDesign, simulation_particle_buffers, LivingParticles>(particles, typeof(ParticleDesign),
             static (solver, frame, found, error) => NativeMethods.simulation_particles_buffers_read((simulation_particles*)solver, frame, found, error),
