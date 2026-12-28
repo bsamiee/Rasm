@@ -39,11 +39,6 @@ public sealed partial class GradientKind {
     public static readonly GradientKind Box = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Box)));
 }
 
-public closed record LightAnchor {
-    public sealed record Screen(Vector2 Position) : LightAnchor;
-    public sealed record Projected(Camera Camera, Vector4 Target) : LightAnchor;
-}
-
 public closed record ProceduralField {
 
     // --- [NOISE]
@@ -133,21 +128,17 @@ public closed record ProceduralField {
         }
     }
 
-    public sealed record Flare(
-        LightAnchor Anchor, Option<Picture> Occluders,
-        Option<(RampTable Colors, float Stops)> Hotspot, float HotspotSize, float HotspotBand,
-        Option<(RampTable Colors, float Stops)> Starburst, float StarburstLength, NoiseSource Streaks, float StarburstDensity, float StarburstSharpness, float Shimmer,
-        Option<(RampTable Colors, float Stops)> Bar, float BarLength, float BarThickness, Angle BarAngle, float BarFalloff,
-        Option<(RampTable Colors, float Stops)> Ring, float RingRadius, float RingWidth, float RingBand, float RingMagnification,
-        Option<(RampTable Colors, float Stops)> Ghosts, float GhostSize, int GhostCount, float GhostFirst, float GhostLast,
-        float GhostVariation, float GhostSoftness, float GhostSpacing,
-        Iris Aperture, float Fringe, Matrix3x2 Frame, HashSeed Field, HashSeed Draws, ColorEncoding Encoding) : ProceduralField {
-        public Option<ShortSideLength> OcclusionRadius { get; init; }
+    [Description("Light a lens and the air add to a picture, linear. Alpha holds the share of the picture its shafts hold back")]
+    public sealed record Flare(FlareScene Settings, Seq<PlacedLamp> Lamps, Gamut Working) : ProceduralField {
+        [Description("Camera that sees its lamps, unset where each stands at a pixel")] public Option<Camera> Camera { get; init; }
+        [Description("Linear picture a lamp is measured in")] public Option<Picture> Scene { get; init; }
+        [Description("Light that casts shafts and shows in the glass, as ImageFilter.BrightPass gives it")] public Option<Picture> Source { get; init; }
+        [Description("Meters to each surface, which hides a lamp behind it")] public Option<Picture> Depth { get; init; }
+        [Description("Picture hung in the opening of the lens")] public Option<Picture> Opening { get; init; }
+        [Description("Light to add to")] public Option<Picture> Before { get; init; }
+        [Description("Time that moves the rays of a star")] public float Seconds { get; init; }
+        [Description("Draw of the samples along its shafts")] public HashSeed Draw { get; init; }
     }
-
-    public sealed record Rays(
-        LightAnchor Anchor, Picture Light, Option<Picture> Occluders, Unicolour Tint, ColorEncoding Encoding, float Reach, float Jitter,
-        float Falloff, int Samples, float Strength, HashSeed Seed) : ProceduralField;
 
     // --- [PARTICLES]
 

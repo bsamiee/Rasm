@@ -60,8 +60,7 @@ internal static class ProceduralKernels {
                 from table in Picture.Table([.. lighting.Highlights.Bind(static lamp => Seq(
                     new Vector4(lamp.Center, lamp.Sharpness, lamp.Intensity), new Vector4(lamp.Gel.Color, 0f))), Vector4.Zero])
                 select (Work)new Work.Kernel(KernelRecord.Of(lighting.Parameters()).Called(ShaderFunction.ImagingReferencePicture), [table]),
-            ProceduralField.Flare flare => Work.Draw((flare, generated.Extent), generated.Extent, Flares.Drawn),
-            ProceduralField.Rays rays => Work.Draw((rays, generated.Extent), generated.Extent, Flares.Marched),
+            ProceduralField.Flare flare => Work.Draw(flare, generated.Extent, Flares.Drawn),
             ProceduralField.Normals normals => new Work.Kernel(NormalDispatch(normals)),
             ProceduralField.Tiled tiled => new Work.Kernel(KernelRecord.Of(bind => new metal_tiled_parameters {
                 tile = bind(tiled.Tile), frame = tiled.Frame, has_seed = tiled.Seed.IsSome.Flag,

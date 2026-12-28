@@ -199,7 +199,7 @@ internal static class Wording {
                 _ => "Where.TowardLeft",
             }),
             CoverageSource.Shape { Region: var region } => Either("Where.Edges", region.Placement.Center == UnitPoint.Center ? "Where.Center" : "Where.Spot"),
-            CoverageSource.Clouds => Either("Where.BetweenPatches", "Where.Patches"),
+            CoverageSource.Clouds or CoverageSource.Soil => Either("Where.BetweenPatches", "Where.Patches"),
             CoverageSource.Scattered => Either("Where.BetweenClusters", "Where.Clusters"),
             CoverageSource.Facing { Toward: var toward } => Write(culture, (layer.Inverted ? -toward.Z : toward.Z) switch {
                 > 0f => "Where.Upward",

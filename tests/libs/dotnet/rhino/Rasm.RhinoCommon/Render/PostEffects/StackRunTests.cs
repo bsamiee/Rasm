@@ -67,7 +67,7 @@ public sealed class StackRunTests(Fixtures fixtures) {
 
     [Theory]
     [InlineData(typeof(FilmGrain), true)]
-    [InlineData(typeof(Bloom), false)]
+    [InlineData(typeof(GlareScene), false)]
     public async Task APartReadInStripsMatchesTheSamePartOfTheWholeGrade(Type effect, bool bounded) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         EffectChain chain = Chain(effect);
@@ -98,11 +98,11 @@ public sealed class StackRunTests(Fixtures fixtures) {
         PixelExtent large = PixelExtent.Validated(16_384, 16_384).ThrowIfFail();
         await RhinoHost.RunAsync(RhinoHost.Native(
             from reaching in new StackRun(Some(doc), Chain(typeof(FilmGrain))).Drawable(large)
-            from small in new StackRun(Some(doc), Chain(typeof(Bloom))).Drawable(s_extent)
+            from small in new StackRun(Some(doc), Chain(typeof(GlareScene))).Drawable(s_extent)
             select unit));
 
-        Fault<RhinoReason> refused = await Expect.FailReasonAsync(RhinoHost.Native(new StackRun(Some(doc), Chain(typeof(Bloom))).Drawable(large)), RhinoReason.Unsupported);
-        Assert.Equal(Chain(typeof(Bloom)).Effects.Map(static effect => effect.Kind.Key), Assert.IsType<Seq<string>>(refused.Subject));
+        Fault<RhinoReason> refused = await Expect.FailReasonAsync(RhinoHost.Native(new StackRun(Some(doc), Chain(typeof(GlareScene))).Drawable(large)), RhinoReason.Unsupported);
+        Assert.Equal(Chain(typeof(GlareScene)).Effects.Map(static effect => effect.Kind.Key), Assert.IsType<Seq<string>>(refused.Subject));
     }
 
     [Fact]

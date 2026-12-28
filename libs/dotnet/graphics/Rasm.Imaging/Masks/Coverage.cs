@@ -49,6 +49,12 @@ public closed record CoverageSource {
         public EffectClock Clock { get; init; } = EffectClock.Default;
     }
 
+    [Description("Patches of every size, from specks to the reach stated, which cover a share of the picture as soil and wear do")]
+    public sealed record Soil(
+        [property: Description("Distance across the largest patches")] ShortSideLength Reach, [property: Range(0d, 1d)] float Share = 0.2f, int Seed = 0) : CoverageSource {
+        public static Soil Default { get; } = new(ShortSideLength.Create(0.09f));
+    }
+
     public sealed record Image(Option<string> Path = default) : CoverageSource;
 
     // --- [LIGHT]
@@ -122,7 +128,7 @@ public closed record CoverageSource {
 
     public EffectNeeds Needs
         => this switch {
-            Ramp or Shape or Light or Color or Peaks => EffectNeeds.None,
+            Ramp or Shape or Soil or Light or Color or Peaks => EffectNeeds.None,
             Clouds clouds => clouds.Noise.Animated ? clouds.Clock.Needs : EffectNeeds.None,
             Scattered { Elements: var elements, Clock: var clock } => elements.Timed(clock),
             Image { Path: var path } => new() { Images = path.ToSeq() },
@@ -148,6 +154,7 @@ public closed record CoverageSource {
                 from placed in context.Scattered(input, elements, clock.At(context).Held)
                 from white in RampTable.From([Vector4.One])
                 select Some(context.Field(new ProceduralField.PopulationLayer(new PointPopulation(placed), white) { Softness = softness, Window = context.Window })),
+            Soil { Reach: var reach, Share: var share, Seed: var seed } => Some(context.Field(new ProceduralField.Patches(reach, share, context.Seeded(seed)))),
             Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame => Leveled(
                 new Picture.Filtered(Picture.Of(frame.As(new PixelContent.Values())), new ImageFilter.Scale(context.Extent, Sampling.Linear)),
                 context.Working.Luminance, 0f, 1f))),

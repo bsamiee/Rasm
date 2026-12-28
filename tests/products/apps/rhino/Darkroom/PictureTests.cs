@@ -232,7 +232,7 @@ public sealed class PictureTests(Fixtures fixtures) {
 
     public static TheoryData<float, float> BloomStrengths
         => new() {
-            { 0f, Bloom.Default.Strength },
+            { 0f, 0.105f },
             { 0.23f, 0.23f },
         };
 
@@ -240,13 +240,14 @@ public sealed class PictureTests(Fixtures fixtures) {
     [MemberData(nameof(BloomStrengths))]
     public async Task GlowChangesTheMixAndRevivesOnlyAZeroStrength(float prior, float expected) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Effect<Bloom> whole = EffectSamples.Entry(Bloom.Default with { Strength = prior }) with { Mix = 0f };
-        Effect<Bloom> local = whole with { Id = Guid.NewGuid(), Where = Coverage.Shadows, Mix = 0.8f };
+        static GlareScene Shared(float share) => GlareScene.Bloom with { Causes = [new GlareCause { Kind = new GlareHalo { Share = new Vector3(share) } }] };
+        Effect<GlareScene> whole = EffectSamples.Entry(Shared(prior)) with { Mix = 0f };
+        Effect<GlareScene> local = whole with { Id = Guid.NewGuid(), Where = Coverage.Shadows, Mix = 0.8f };
         EffectChain stack = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(local), new EffectEdit.Insert(whole)).ThrowIfFail();
 
         Workspace changed = LightPoint.Glow.Written(Studio.Room(doc) with { Stack = stack }, Fraction.Half).ThrowIfFail();
 
-        Assert.Equal(Seq(local, whole with { Mix = 0.5f, State = whole.State with { Strength = expected } }),
-            toSeq(changed.Stack.Effects.OfType<Effect<Bloom>>()));
+        Assert.Equal(Seq(local, whole with { Mix = 0.5f, State = Shared(expected) }),
+            toSeq(changed.Stack.Effects.OfType<Effect<GlareScene>>()));
     }
 }

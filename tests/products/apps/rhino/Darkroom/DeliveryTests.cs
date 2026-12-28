@@ -365,7 +365,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         FilePath file = FilePath.From(await fixtures.PathAsync("Grade.cube")).ThrowIfFail();
         Effect<FilmGrain> grain = EffectSamples.Entry(FilmGrain.Default with { Intensity = 0.25f });
-        Effect bloom = EffectSamples.Entry(Bloom.Default) with { On = false };
+        Effect bloom = EffectSamples.Entry(GlareScene.Bloom) with { On = false };
         Effect light = EffectSamples.Entry(new SceneExposure(1f));
         EffectChain stack = EffectChain.Validated([grain, bloom, light]).ThrowIfFail();
         OutputExport.Lut table = new(OutputExport.Lut.Default.Table with { Size = 5 });

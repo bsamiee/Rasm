@@ -203,25 +203,6 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Picture Diffused(Picture layer, Picture input, Option<ShortSideLength> radius)
         => radius.Fold(layer, (held, reach) => held.Times(new Picture.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Canvas) / 3d, WrapMode.Clamp))));
 
-    internal Fin<Option<EffectResult>> Spread(
-        Picture input, Coverage source, float strength, float threshold, float knee, Func<Picture, PixelExtent, Fin<Picture>> scatter, double radius = 0d) {
-        int step = source.Layers.IsEmpty ? 1 : int.Clamp(int.CreateSaturating(radius / 2d), 1, int.Max(1, Extent.ShortSide / 2));
-        return strength switch {
-            0f => Option<EffectResult>.None,
-            _ when strength is not (>= 0f and <= 1f) || threshold is not (>= 0f and < float.PositiveInfinity) || knee is not (>= 0f and < float.PositiveInfinity)
-                => Fault.Of(ImagingReason.Range, (strength, threshold, knee)),
-            _ => from size in PixelExtent.Validated(Extent.Width / step, Extent.Height / step)
-                 from masks in source.Masks(input, this)
-                 let bright = Glare.Bright(input, threshold, knee, masks)
-                 let sampled = size == Extent ? bright : new Picture.Filtered(bright, new ImageFilter.Scale(size, Sampling.Lanczos))
-                 from light in scatter(sampled, size)
-                 let spread = size == Extent && masks.IsEmpty && threshold is 0f && knee is 0f
-                     ? light.WithAlpha(input)
-                     : new Picture.Filtered(input, new ImageFilter.Residual(bright, light))
-                 select BlendingMode.Normal.Mixed(input, spread, strength, []).Map(static EffectResult (mixed) => mixed),
-        };
-    }
-
     // --- [COLORS]
 
     public EffectContext Shown(DisplayDevice display)

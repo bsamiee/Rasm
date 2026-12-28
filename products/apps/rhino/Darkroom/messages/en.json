@@ -115,8 +115,6 @@
     "Picture.RenderChannels": "Render with channels",
     "Picture.ReturnToCamera": "Return to the render camera to inspect the picture in the viewport.",
     "Picture.Placement": "On {place}",
-    "Picture.Spread": "Spread",
-    "Picture.AllLight": "All light",
     "Picture.Advanced": "More settings",
     "Picture.Inactive": "Effect off",
     "Picture.Graph": "Bars show the displayed look. The line shows the render with image formation only. Zero marks middle gray, and the dotted guide marks sRGB white. Drag to adjust exposure. Double-click for the full range in Levels.",

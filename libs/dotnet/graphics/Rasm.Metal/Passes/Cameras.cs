@@ -1,8 +1,8 @@
 using System.Numerics;
 using MetalPerformanceShaders;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -23,7 +23,7 @@ internal static class Lenses {
            let radius = (float)(pass.Radius / target.Extent.Height)
            from blurred in target.Scope.Record(nameof(Planners.imaging_defocus_plan), _ => new imaging_defocus_shot {
                defocus = new imaging_defocus {
-                   lens = pass.Lens.Map(static held => new Lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).IfNone(default(Lens)) with {
+                   lens = pass.Lens.Map(static held => new Rasm.Imaging.Shading.Lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).IfNone(default(Rasm.Imaging.Shading.Lens)) with {
                        pupil = pass.Pupil.Parameters(),
                        glass = pass.Glass.Parameters(),
                    },
@@ -38,16 +38,25 @@ internal static class Lenses {
            select blurred;
 
     internal static IO<Unit> Glared(Target target, ImageFilter.Glare pass)
-        => target.Scope.Record(nameof(Planners.imaging_glare_plan), _ => new imaging_glare {
-            spread = pass.Cause switch {
-                GlareCause.Eye eye => CameraTypes.imaging_glare_in_eye((float)eye.Years, (float)(double.RadiansToDegrees(1d) / eye.DegreesPerPixel)),
-                GlareCause.Halo halo => CameraTypes.imaging_glare_halo(new Vector3(halo.Share), new Vector3((float)halo.Reach), (float)halo.Core, halo.Falloff, 1f),
-            }, tint = pass.Tint, restraint = (uint)pass.Restraint,
-        }, target.Extent, ((uint)imaging_glare_role.picture, target.Destination), [((uint)imaging_glare_role.scene, target.Source)]);
+        => from coverage in pass.From.Traverse(target.Scope.Image).As()
+           from distance in pass.Distance.Traverse(target.Scope.Image).As()
+           from soil in pass.Soil.Traverse(target.Scope.Image).As()
+           from spread in target.Scope.Record(nameof(Planners.imaging_glare_plan), pins => Gained(pass.Scene.Parameters(
+               glare_spread: default(imaging_glare_spread), glare_radian: (float)pass.Radian, glare_stored: default(shading_color_encoding), glare_destination: default(shading_color_encoding),
+               working: pass.Working, pins: pins), float.Exp2(pass.Scene.Highlights)), target.Extent, ((uint)imaging_glare_role.picture, target.Destination), [
+               ((uint)imaging_glare_role.scene, Some(target.Source)), ((uint)imaging_glare_role.coverage, coverage), ((uint)imaging_glare_role.distance, distance),
+               ((uint)imaging_glare_role.dirt, soil),
+           ])
+           select spread;
+
+    private static imaging_glare_scene Gained(imaging_glare_scene scene, float gain) => scene with { glare = scene.glare with { tint = gain * scene.glare.tint } };
 
     internal static IO<Unit> Selected(Target target, ImageFilter.BrightPass pass)
-        => target.Scope.Record(nameof(Planners.imaging_glare_plan), _ => new imaging_glare { threshold = pass.Threshold, knee = pass.Knee, tint = Vector3.One },
-            target.Extent, ((uint)imaging_glare_role.source, target.Destination), [((uint)imaging_glare_role.scene, target.Source)]);
+        => from coverage in pass.From.Traverse(target.Scope.Image).As()
+           from selected in target.Scope.Record(nameof(Planners.imaging_glare_plan), _ => new imaging_glare_scene {
+               glare = new imaging_glare { threshold = pass.Threshold, knee = pass.Knee, tint = Vector3.One, opacity = 1f },
+           }, target.Extent, ((uint)imaging_glare_role.source, target.Destination), [((uint)imaging_glare_role.scene, Some(target.Source)), ((uint)imaging_glare_role.coverage, coverage)])
+           select selected;
 
     internal static IO<Unit> Spread(CommandScope scope, (PointSpread Function, PixelExtent Extent) drawn, MPSImage destination)
         => drawn.Function switch {
@@ -57,7 +66,7 @@ internal static class Lenses {
             }, drawn.Extent, ((uint)imaging_diffraction_role.picture, destination), []),
             PointSpread.Bokeh bokeh => scope.Record(nameof(Planners.imaging_defocus_plan), _ => new imaging_defocus_shot {
                 defocus = new imaging_defocus {
-                    lens = new Lens { pupil = bokeh.Pupil.Parameters(), glass = bokeh.Glass.Parameters() }, channel_scale = bokeh.Widest is 0f ? Vector4.Zero : bokeh.Radii / bokeh.Widest,
+                    lens = new Rasm.Imaging.Shading.Lens { pupil = bokeh.Pupil.Parameters(), glass = bokeh.Glass.Parameters() }, channel_scale = bokeh.Widest is 0f ? Vector4.Zero : bokeh.Radii / bokeh.Widest,
                 },
                 shapes = new imaging_defocus_shapes { radii = new Vector2(bokeh.Widest), columns = 1, rows = 1 },
             }, drawn.Extent, ((uint)imaging_defocus_role.shapes, destination), []),
@@ -65,73 +74,36 @@ internal static class Lenses {
 }
 
 internal static unsafe class Flares {
-    internal static IO<Unit> Drawn(CommandScope scope, (ProceduralField.Flare Flare, PixelExtent Extent) held, MPSImage destination) {
-        ProceduralField.Flare flare = held.Flare;
-        float pixel = 1f / held.Extent.ShortSide;
-        Seq<(RampTable Colors, imaging_flare_element Element)> drawn = Seq(
-            Lit(flare.Hotspot, new() { shape = imaging_flare_shape.glow, copies = 1u, first = 1f, last = 1f, size = flare.HotspotSize, softness = pixel * flare.HotspotBand }),
-            Lit(flare.Starburst, new() {
-                shape = imaging_flare_shape.star, copies = 1u, first = 1f, last = 1f, size = flare.StarburstLength, falloff = 2f, rays = flare.StarburstDensity,
-                sharpness = flare.StarburstSharpness, shimmer = flare.Shimmer, seed = flare.Field.Parameters(),
-            }),
-            Lit(flare.Bar, new() {
-                shape = imaging_flare_shape.streak, copies = 1u, first = 1f, last = 1f, size = flare.BarLength, width = pixel * flare.BarThickness, falloff = flare.BarFalloff,
-                turn = (float)flare.BarAngle.Radians,
-            }),
-            Lit(flare.Ring, new() {
-                shape = imaging_flare_shape.ring, copies = 1u, first = flare.RingMagnification, last = flare.RingMagnification, size = flare.RingRadius, width = flare.RingWidth,
-                softness = pixel * flare.RingBand,
-            }),
-            Lit(flare.Ghosts, new() {
-                shape = imaging_flare_shape.opening, copies = (uint)flare.GhostCount, first = flare.GhostFirst, last = flare.GhostLast, spacing = flare.GhostSpacing,
-                variation = flare.GhostVariation, size = pixel * flare.GhostSize, softness = pixel * flare.GhostSize * flare.GhostSoftness, seed = flare.Draws.Parameters(),
-            })).Choose(identity).Strict();
-        imaging_flare_element[] elements = [.. drawn.Zip(drawn.Scan(0u, static (first, row) => first + (uint)row.Colors.Samples.Length)).Map(static row => row.First.Element with {
-            colors = new imaging_flare_ramp { first = row.Second, count = (uint)row.First.Colors.Samples.Length, offset = row.First.Colors.Offset },
+    internal static IO<Unit> Drawn(CommandScope scope, ProceduralField.Flare flare, MPSImage destination) {
+        shading_camera_pose camera = flare.Camera.Map(static held => held.Parameters()).IfNone(default(shading_camera_pose));
+        imaging_lamp[] lamps = [.. flare.Lamps.Map(lamp => {
+            Anchor_parameters seen = new() { camera = camera, flags = lamp.Foremost ? imaging_anchor_flags.foremost : imaging_anchor_flags.none };
+            return lamp.Lamp.Parameters(anchor: lamp.Place.Match(
+                Left: pixel => seen with { position = pixel }, Right: target => seen with { target = target, flags = seen.flags | imaging_anchor_flags.target }));
         })];
-        imaging_flare_color[] colors = [.. drawn.Bind(static row => toSeq(row.Colors.Samples)).Map(static light => new imaging_flare_color { light = light })];
-        imaging_lamp lamp = new() {
-            anchor = Anchored(flare.Anchor), light = Vector3.One, radius = flare.OcclusionRadius.Map(static radius => (float)radius).IfNone(flare.HotspotSize),
-        };
-        return from depth in flare.Occluders.Traverse(scope.Image).As()
-               from lit in scope.Record(nameof(Planners.imaging_flare_plan), pins => new imaging_flare_scene {
-                   flare = new imaging_flare {
-                       lens = new Lens { pupil = new Lens_pupil { iris = flare.Aperture.Parameters(), axial_color = flare.Fringe, spherical = -0.2f, barrel = 0.35f } },
-                       dust = flare.Streaks.Parameters(), reflected = 1f,
-                   },
-                   lamps = new imaging_lamp_rows { first = pins.Of<imaging_lamp>(new[] { lamp }), count = 1u },
-                   elements = new imaging_flare_element_rows { first = pins.Of<imaging_flare_element>(elements), count = (uint)elements.Length },
-                   colors = new imaging_flare_color_rows { first = pins.Of<imaging_flare_color>(colors), count = (uint)colors.Length },
-               }, held.Extent, ((uint)imaging_flare_role.light, destination), [((uint)imaging_flare_role.depth, depth)])
-               select lit;
-
-        static Option<(RampTable Colors, imaging_flare_element Element)> Lit(Option<(RampTable Colors, float Stops)> band, imaging_flare_element element)
-            => band.Map(held => (held.Colors, element with { light = new Vector3(float.Exp2(held.Stops)), spacing = element.spacing is 0f ? 1f : element.spacing }));
+        return from size in IO.lift(destination.Dimensions)
+               from scene in flare.Scene.Traverse(scope.Image).As()
+               from source in flare.Source.Traverse(scope.Image).As()
+               from depth in flare.Depth.Traverse(scope.Image).As()
+               from opening in flare.Opening.Traverse(scope.Image).As()
+               from before in flare.Before.Traverse(scope.Image).As()
+               from drawn in scope.Record(nameof(Planners.imaging_flare_plan), pins => Stated(flare, camera.lens, lamps, pins), size, ((uint)imaging_flare_role.light, destination), [
+                   ((uint)imaging_flare_role.scene, scene), ((uint)imaging_flare_role.source, source), ((uint)imaging_flare_role.depth, depth),
+                   ((uint)imaging_flare_role.aperture, opening), ((uint)imaging_flare_role.before, before),
+               ])
+               select drawn;
     }
 
-    internal static IO<Unit> Marched(CommandScope scope, (ProceduralField.Rays Rays, PixelExtent Extent) held, MPSImage destination)
-        => from light in scope.Image(held.Rays.Light)
-           from depth in held.Rays.Occluders.Traverse(scope.Image).As()
-           let shafts = new imaging_shafts {
-               lamp = new imaging_lamp { anchor = Anchored(held.Rays.Anchor), light = held.Rays.Strength * held.Rays.Encoding.Gamut.Linear(held.Rays.Tint).AsVector3() },
-               reach = held.Rays.Reach / held.Extent.ShortSide, density = 1f, falloff = held.Rays.Falloff, jitter = held.Rays.Jitter, samples = (uint)held.Rays.Samples, seed = held.Rays.Seed.Parameters(),
-           }
-           from gathered in scope.Record(nameof(Planners.imaging_flare_plan), pins => new imaging_flare_scene { shafts = pins.Of<imaging_shafts>(new[] { shafts }) },
-               held.Extent, ((uint)imaging_flare_role.light, destination), [((uint)imaging_flare_role.source, Some(light)), ((uint)imaging_flare_role.depth, depth)])
-           select gathered;
-
-    internal static IO<Unit> Imaged(Target target, ImageFilter.Ghosts pass)
-        => target.Scope.Record(nameof(Planners.imaging_flare_plan), pins => new imaging_flare_scene {
-            ghosts = pins.Of<imaging_ghost_copies>(new[] {
-                new imaging_ghost_copies { count = (uint)pass.Count, sizes = pass.Sizes, softness = pass.Softness, modulation = pass.Modulation, shift = pass.Shift },
-            }),
-        }, target.Extent, ((uint)imaging_flare_role.light, target.Destination), [((uint)imaging_flare_role.source, target.Source)]);
-
-    private static Anchor_parameters Anchored(LightAnchor anchor)
-        => anchor switch {
-            LightAnchor.Screen screen => new Anchor_parameters { position = screen.Position },
-            LightAnchor.Projected projected => new Anchor_parameters { camera = projected.Camera.Parameters(), target = projected.Target, projected = 1u },
-        };
+    private static imaging_flare_scene Stated(ProceduralField.Flare flare, shading_camera_lens view, imaging_lamp[] lamps, PinnedMemory pins) {
+        FlareScene settings = flare.Settings;
+        imaging_flare_scene scene = settings.Parameters(
+            flare_lens_projection: view, flare_lens_pupil_iris_circumradius: settings.Flare.Lens.Pupil.Iris.Circumradius,
+            flare_lens_glass_seed: new HashSeed(settings.Flare.Lens.Glass.Seed, 0u, 0u).Parameters(), flare_seconds: flare.Seconds, flare_elements: (uint)settings.Elements.Count,
+            lamps: settings.Elements.IsEmpty && settings.Glass.Faces.IsEmpty ? default(imaging_lamp_rows)
+                : new imaging_lamp_rows { first = pins.Of<imaging_lamp>(lamps), count = (uint)lamps.Length },
+            pins: pins, working: flare.Working, shafts_lamp: lamps.FirstOrDefault(), shafts_seed: flare.Draw.Parameters());
+        return lamps is [] ? scene with { shafts = default(imaging_shafts) } : scene;
+    }
 }
 
 internal static class Sensors {

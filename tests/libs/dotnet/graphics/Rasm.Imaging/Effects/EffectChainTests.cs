@@ -88,12 +88,12 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
     [Fact]
     public void AColorOfAWideGamutAndTheRowsOfAMaskReadBackWhole() {
-        Bloom bloom = Bloom.Default with { Tint = new Unicolour(new Configuration(RgbConfiguration.DisplayP3), ColourSpace.Rgb, 1d, 0d, 0d) };
+        GlareScene bloom = GlareScene.Bloom with { Glare = GlareScene.Bloom.Glare with { Tint = new Unicolour(new Configuration(RgbConfiguration.DisplayP3), ColourSpace.Rgb, 1d, 0d, 0d) } };
         ScreenDisplay tube = ScreenDisplay.Of(DisplayTypes.display_tube_1084s);
 
         EffectChain opened = Opened(Saved(EffectSamples.Chain(bloom, tube)));
 
-        Assert.Equal(bloom.Tint.Xyz.Triplet.ToArray(), Assert.Single(opened.Effects.OfType<Effect<Bloom>>()).State.Tint.Xyz.Triplet.ToArray(),
+        Assert.Equal(bloom.Glare.Tint.Xyz.Triplet.ToArray(), Assert.Single(opened.Effects.OfType<Effect<GlareScene>>()).State.Glare.Tint.Xyz.Triplet.ToArray(),
             static (expected, actual) => double.Abs(expected - actual) < 1e-9d);
         Assert.Equal(tube, Assert.Single(opened.Effects.OfType<Effect<ScreenDisplay>>()).State);
     }

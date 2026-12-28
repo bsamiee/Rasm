@@ -55,6 +55,7 @@ internal static class LightPoint {
         Effect<Fog> { State: Fog.Depth depth } fog => fog with { State = depth with { Density = depth.Density with { Value = 0f } } },
         var fog => Fault.Of(FinishingReason.Missing, fog.Kind.Name).Throw<Effect>(),
     };
+    private static readonly Effect s_bloom = Basis<GlareScene>();
 
     // --- [PROPERTIES]
 
@@ -80,12 +81,12 @@ internal static class LightPoint {
         s_haze) with { Name = nameof(Haze) };
 
     public static Property<Workspace, Fraction> Glow { get; } = Prepared(
-        Property.Of(static (Effect effect) => effect.Mix.Value, static (effect, mix) => effect is Effect<Bloom> { State.Strength: 0f } bloom && mix > 0f
-            ? bloom with { Mix = mix, State = bloom.State with { Strength = Bloom.Default.Strength } }
+        Property.Of(static (Effect effect) => effect.Mix.Value, static (effect, mix) => effect is Effect<GlareScene> { State.Idle: true } bloom && mix > 0f
+            ? bloom with { Mix = mix, State = GlareScene.Bloom }
             : effect with { Mix = mix })
             .Mapped(Fraction.Clamped, static mix => (float)mix) with { Domain = static _ => new Domain<Fraction>.Measured(Scale.Percent) },
-        static effect => effect is Effect<Bloom> { Plain: true },
-        Basis<Bloom>() with { Mix = 0f }, editsMix: true) with { Name = nameof(Glow) };
+        static effect => effect.Plain && effect.Kind == s_bloom.Kind,
+        s_bloom with { Mix = 0f }, editsMix: true) with { Name = nameof(Glow) };
 
     public static bool IsJudgingKey(Key key) => key.Within(Light.Key) || key.Within(Warmth.Key) || key.Within(Kelvin.Key) || key.Within(Tint.Key);
 
