@@ -134,8 +134,7 @@ auto drawn(Plan& plan, const effect_sprites& drawing, const scheduling_request& 
         const std::vector begun{Record{}, Record{tiles.finest}, Record{grid}, Record{drawing}};
         const std::vector gone_on{Record{grid}, Record{drawing}};
         plan.add(groups.over({.function = "effect_sprites_draw", .constants = constants.data(), .constant_count = constants.size()}), std::move(arguments), {.records = resumes ? gone_on : begun});
-        const auto farther = [&] { self(round + 1U, grouped(plan, tiles.finest, 1U, next), waiting, next); };
-        grid.last == 0U ? farther() : void();
+        std::ranges::for_each(std::views::iota(round + 1U, std::min(round + 2U, drawing.rounds)), [&](std::uint32_t later) { self(later, grouped(plan, tiles.finest, 1U, next), waiting, next); });
     };
     go_on(0U, {.most = tiles.finest, .counted = Resource::none}, Resource::none, Resource::none);
     return into;
