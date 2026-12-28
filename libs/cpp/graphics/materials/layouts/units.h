@@ -1006,8 +1006,8 @@ inline auto material_units::batch(const material_lot_rows from, const uint kind,
     const auto weight = [&](const uint index) { return from.first[index].kind == served ? from.first[index].share : 0.0F; };
     const auto ranked = [&](const uint name) {
         const uint row = row_where(from, [&](const uint index) { return from.first[index].name == name && weight(index) > 0.0F; });
-        const auto gathered = [&] { return from.first[row].gathered; };
-        return packed(name, row < from.count ? gathered() : 0.0F);
+        const auto alike = [&] { return from.first[row].gathered; };
+        return packed(name, row < from.count ? alike() : 0.0F);
     };
     const uint found = row_drawn<&material_lot::name>(from, weight, ranked);
     return {element, found < from.count && weight(found) > 0.0F ? from.first[found].name : 0U, packed(0U, gathering.likeness)};
