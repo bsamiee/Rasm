@@ -42,7 +42,11 @@ from rasm.records.faults import converted_value, Fault, Outcome, Reason, typed
 # --- [VALUES] ---------------------------------------------------------------------------
 
 SCRIPTS: Final = tuple(map(Path, bpy.utils.script_paths(use_user=False, user_pref=False, use_system_environment=False)))
-_UNSAVED = frozenset((*bpy.types.ID.bl_rna.properties.values(), bpy.types.ColorManagedViewSettings.bl_rna.properties["white_balance_whitepoint"]))
+_UNSAVED = frozenset((
+    *bpy.types.ID.bl_rna.properties.values(),
+    bpy.types.ColorManagedViewSettings.bl_rna.properties["white_balance_whitepoint"],
+    bpy.types.Scene.bl_rna.properties["render_keep_previous"],
+))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -167,7 +171,7 @@ class Descriptor[P: bpy.types.Property = bpy.types.Property](msgspec.Struct, fro
 
     def owner_of(self, context: RnaOwner, item: RnaOwner | None = None, *, inactive: bool = False) -> Option[RnaOwner]:
         """Returns the live struct holding the property, reached from the item where that is of the root type, else from the context or root given."""
-        match item if isinstance(item, self.root) else context:
+        match option.of_optional(item).filter(lambda held: isinstance(held, self.root)).default_value(context):
             case start if isinstance(start, self.root):
                 found: Option[RnaOwner] = Some(start)
             case bpy.types.Context() as start:
@@ -389,7 +393,7 @@ def contents(
         if address not in entered:
             entered.add(address)
             name = definition.name_property if indexed else None
-            named = () if name is None or name.is_readonly else (Descriptor(root=type(holder), prop=name),)
+            named = () if name is None or name.is_readonly else (Descriptor[bpy.types.Property](root=type(holder), prop=name),)
             for descriptor in (*named, *Descriptor.saved(holder, owned=owned, inactive=inactive)):
                 yield from member(descriptor, holder, path)
 
@@ -407,7 +411,7 @@ def contents(
                 if child is not None and (kind is None or not issubclass(kind, bpy.types.ID)) and (inactive or effective(child)):
                     yield from struct(child, at)
             case _:
-                yield from ((at, value) for value in (descriptor.restorable(holder).to_list() if descriptor.valued() else ()))
+                yield from descriptor.restorable(holder).map(lambda value: ((at, value),)).default_value(()) if descriptor.valued() else ()
 
     if selection is None:
         return dict(struct(source, ""))
