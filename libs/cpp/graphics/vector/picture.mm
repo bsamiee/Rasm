@@ -150,10 +150,11 @@ struct vector_picture {
     std::vector<vector_stroke> strokes{};
     std::vector<vector_paint> paints{};
     std::vector<id<MTLTexture>> images{};
-    std::size_t contour_count{};
+    std::uint32_t curve_count{};
+    std::uint32_t contour_count{};
     id<MTLBuffer> curves{};
     id<MTLBuffer> contours{};
-    id<MTLBuffer> stations{};
+    id<MTLBuffer> spans{};
     id<MTLBuffer> stroke_records{};
     id<MTLBuffer> dashes{};
     id<MTLBuffer> widths{};
@@ -162,7 +163,7 @@ struct vector_picture {
     std::size_t dash_count{};
     std::size_t stop_count{};
     std::size_t mesh_count{};
-    bool measured{};
+    std::uint32_t pieces{};
     std::uint32_t arcs{};
     std::optional<Prepared_picture> prepared{};
 };
@@ -209,14 +210,6 @@ auto hull(std::span<const vector_curve> curves) -> simd_float4 {
         const simd_float4 low = simd_min(first, last);
         const simd_float4 high = simd_max(first, last);
         return simd_make_float4(simd_min(box.xy, simd_min(low.xy, low.zw)), simd_max(box.zw, simd_max(high.xy, high.zw)));
-    });
-}
-
-auto longest(std::span<const vector_curve> curves) -> float {
-    return std::ranges::fold_left(curves, 0.0F, [](float most, const vector_curve& curve) static {
-        return std::max(most,
-            simd_distance(simd_float2(curve.start), simd_float2(curve.start_control)) + simd_distance(simd_float2(curve.start_control), simd_float2(curve.end_control))
-                + simd_distance(simd_float2(curve.end_control), simd_float2(curve.end)));
     });
 }
 
@@ -293,7 +286,7 @@ auto assembled(const std::shared_ptr<Picture_library>& library, const vector_dra
     std::vector<vector_contour> contours{};
     std::uint32_t taken{};
     std::ranges::for_each(subpaths, [&](const vector_subpath& subpath) {
-        contours.push_back({.first_curve = taken, .curve_count = subpath.curve_count, .closed = subpath.closed, .length = 0.0F});
+        contours.push_back({.first_curve = taken, .curve_count = subpath.curve_count, .closed = subpath.closed});
         taken = vector_accumulated(taken, subpath.curve_count);
     });
     const auto earlier = [&](std::uint32_t named, std::size_t limit) { return named == vector_none || named < limit; };
@@ -304,8 +297,7 @@ auto assembled(const std::shared_ptr<Picture_library>& library, const vector_dra
         return spans(layer.first_subpath, layer.subpath_count, subpaths.size()) && earlier(layer.stroke, strokes.size()) && earlier(layer.mask, index) && earlier(layer.over, layers.size())
                && layer.over != index;
     });
-    const bool held = curves.size() <= vector_curve_limit && layers.size() <= vector_shape_limit && std::max({subpaths.size(), strokes.size(), drawing.dash_count, drawing.width_count}) <= vector_none
-                      && std::ranges::all_of(subpaths, [](const vector_subpath& subpath) { return subpath.curve_count <= vector_contour_limit; });
+    const bool held = curves.size() <= vector_curve_limit && layers.size() <= vector_shape_limit && std::max({subpaths.size(), strokes.size(), drawing.dash_count, drawing.width_count}) <= vector_none;
     const auto build = [&] -> std::expected<std::unique_ptr<vector_picture>, Failure> {
         const auto hulls =
             contours | std::views::transform([&](const vector_contour& contour) { return hull(curves.subspan(contour.first_curve, contour.curve_count)); }) | std::ranges::to<std::vector>();
@@ -323,7 +315,6 @@ auto assembled(const std::shared_ptr<Picture_library>& library, const vector_dra
             return vector_shape{
                 .transform = layer.transform,
                 .bounds = count > 0U ? box : simd_float4{},
-                .longest_curve = longest(count > 0U ? curves.subspan(own.front().first_curve, count) : curves.first(0U)),
                 .first_curve = count > 0U ? own.front().first_curve : 0U,
                 .curve_count = count,
                 .stroke = layer.stroke,
@@ -336,18 +327,21 @@ auto assembled(const std::shared_ptr<Picture_library>& library, const vector_dra
             };
         }) | std::ranges::to<std::vector>();
         picture->strokes.assign_range(strokes);
-        picture->contour_count = contours.size();
+        picture->curve_count = taken;
+        picture->contour_count = static_cast<std::uint32_t>(contours.size());
+        std::vector<vector_span> measured(curves.size());
+        vector_paths_measure(curves.data(), picture->curve_count, contours.data(), picture->contour_count, 0U, matrix_identity_float3x3, measured.data());
         Storing storing{.device = library->device()};
         picture->curves = storing.copy(curves);
         picture->contours = storing.copy(contours);
-        picture->stations = storing.room<vector_station>(curves.size());
+        picture->spans = storing.copy(measured);
         picture->stroke_records = storing.copy(strokes);
         picture->dashes = storing.copy(viewed(drawing.dashes, drawing.dash_count));
         picture->dash_count = drawing.dash_count;
         picture->widths = storing.copy(viewed(drawing.widths, drawing.width_count));
         return storing.outcome.and_then([&] { return painted(*picture, drawing.palette); }).transform([&] { return std::move(picture); });
     };
-    return !held ? failure(Cause::invalid, std::format("a picture holds {} layers, {} curves and {} of them in one subpath", +vector_shape_limit, +vector_curve_limit, +vector_contour_limit))
+    return !held                    ? failure(Cause::invalid, std::format("a picture holds {} layers and {} curves", +vector_shape_limit, +vector_curve_limit))
            : taken != curves.size() ? failure(Cause::invalid, std::format("the subpaths take {} of {} curves", taken, curves.size()))
            : !(stroked && layered)  ? failure(Cause::invalid, "a layer names subpaths, strokes, dashes or widths the drawing lacks, or a mask that is no earlier layer")
                                     : build();
@@ -369,23 +363,38 @@ auto prepare_outlines(vector_picture& picture, const vector_viewport& viewport) 
         .dither = viewport.dither,
         .encoding = viewport.encoding,
     };
+    constexpr auto arcs_a_curve = 4U;
     std::vector<vector_placement> placements(picture.shapes.size());
     const auto dashes = contents<float>(picture.dashes, picture.dash_count);
     const auto storage = std::ranges::fold_left(std::views::indices(view.shape_count), vector_storage{}, [&](const vector_storage& before, std::uint32_t index) {
-        return vector_arranged(view, picture.shapes.data(), picture.strokes.data(), dashes.data(), placements.data(), before, index);
+        return vector_arranged(view, picture.shapes.data(), picture.strokes.data(), placements.data(), before, index);
     });
-    const auto count = [&](this auto&& self, std::uint32_t capacity) -> std::expected<Outline_buffers, Failure> {
+    std::vector<vector_span> placed_spans(storage.spans);
+    const auto most_pieces = vector_placed_measure(view,
+        picture.shapes.data(),
+        picture.strokes.data(),
+        dashes.data(),
+        placements.data(),
+        contents<vector_curve>(picture.curves, picture.curve_count).data(),
+        picture.curve_count,
+        contents<vector_contour>(picture.contours, picture.contour_count).data(),
+        picture.contour_count,
+        contents<vector_span>(picture.spans, picture.curve_count).data(),
+        placed_spans.data());
+    const auto count = [&](this auto&& self, std::uint32_t listed, std::uint32_t capacity) -> std::expected<Outline_buffers, Failure> {
         Storing storing{.device = library.device()};
         const auto shapes = storing.copy(picture.shapes);
         const auto placed = storing.copy(placements);
+        const auto placed_lengths = storing.copy(placed_spans);
+        const auto pieces = storing.room<vector_piece>(listed);
         const auto arcs = storing.room<vector_arc>(capacity);
         const auto tiles = storing.room<vector_tile>(storage.tiles + 1UZ);
         const auto dense = storing.room<vector_tile_reference>(storage.tiles + 1UZ);
         const auto totals = storing.room<vector_totals>(1U, MTLResourceStorageModeShared);
         const auto nothing = storing.room<vector_segment>(0U);
         const id<MTLBuffer> none = nil;
-        const std::array measuring{picture.contours, picture.curves, picture.stations};
-        const std::array tracing{none, shapes, placed, totals, arcs, picture.curves, picture.contours, picture.stations, picture.stroke_records, picture.dashes, picture.widths};
+        const std::array listing{none, shapes, placed, totals, pieces, picture.curves, picture.contours, picture.spans, picture.stroke_records, picture.dashes, none, placed_lengths};
+        const std::array tracing{none, shapes, placed, totals, arcs, picture.curves, picture.contours, picture.spans, picture.stroke_records, pieces, picture.widths, placed_lengths};
         const std::array counting{none, none, placed, tiles, nothing, arcs, totals};
         const std::array ranking{none, none, placed, tiles, totals, dense};
         const Argument viewed_whole{.slot = std::to_underlying(Buffer_slot::view), .value = bytes(view)};
@@ -393,23 +402,15 @@ auto prepare_outlines(vector_picture& picture, const vector_viewport& viewport) 
             Schedule schedule{*library.machine, library.queue, library.pace};
             const std::array passes{
                 Pass{
-                    .kernel = {.name = "vector_arcs"},
-                    .grid = MTLSizeMake(storage.curves, storage.dash_slices, 1U),
-                    .arguments = bindings(tracing, {viewed_whole, {.slot = tracing.size(), .value = bytes(capacity)}})
+                    .kernel = {.name = "vector_pieces"}, .grid = MTLSizeMake(storage.curves, 1U, 1U), .arguments = bindings(listing, {viewed_whole, {.slot = listing.size(), .value = bytes(listed)}})
                 },
+                Pass{.kernel = {.name = "vector_arcs"}, .grid = MTLSizeMake(listed, 1U, 1U), .arguments = bindings(tracing, {viewed_whole, {.slot = tracing.size(), .value = bytes(capacity)}})},
                 Pass{.kernel = {.name = "vector_segments"}, .grid = MTLSizeMake(capacity, 1U, 1U), .arguments = bindings(counting, {viewed_whole})},
                 Pass{.kernel = {.name = "vector_tiles"}, .grid = rows(placements.size()), .arguments = bindings(ranking, {{.slot = ranking.size(), .value = bytes(storage.tiles + 1U)}})},
             };
-            return schedule.finish([&] {
-                return (
-                    picture.measured ? std::expected<void, Failure>{} : schedule.run(Pass{.kernel = {.name = "vector_measure"}, .grid = rows(picture.contour_count), .arguments = bindings(measuring)}))
-                    .and_then([&] { return schedule.fill({.buffer = tiles}); })
-                    .and_then([&] { return schedule.fill({.buffer = totals}); })
-                    .and_then([&] { return schedule.run(passes); });
-            });
+            return schedule.finish([&] { return schedule.fill({.buffer = tiles}).and_then([&] { return schedule.fill({.buffer = totals}); }).and_then([&] { return schedule.run(passes); }); });
         };
         return storing.outcome.and_then(run).and_then([&] -> std::expected<Outline_buffers, Failure> {
-            picture.measured = true;
             const auto found = contents<vector_totals>(totals, 1U).front();
             const auto store = [&] -> std::expected<Outline_buffers, Failure> {
                 const auto used = std::max(found.segments, 1U);
@@ -419,6 +420,7 @@ auto prepare_outlines(vector_picture& picture, const vector_viewport& viewport) 
                 auto sized = view;
                 sized.segment_capacity = used;
                 return storing.outcome.transform([&] {
+                    picture.pieces = std::max(picture.pieces, found.pieces);
                     picture.arcs = std::max(picture.arcs, found.arcs);
                     return Outline_buffers{
                         .view = sized,
@@ -433,12 +435,15 @@ auto prepare_outlines(vector_picture& picture, const vector_viewport& viewport) 
                     };
                 });
             };
-            return found.most == vector_none ? failure(Cause::unsupported, "outline arcs or tile segments exceed the addressable range") : found.arcs > capacity ? self(found.arcs) : store();
+            return found.most == vector_none                        ? failure(Cause::unsupported, "outline pieces, arcs or tile segments exceed the addressable range")
+                   : found.pieces > listed || found.arcs > capacity ? self(std::max(found.pieces, listed), std::max(found.arcs, arcs_a_curve * std::min(found.pieces, vector_none / arcs_a_curve)))
+                                                                    : store();
         });
     };
-    constexpr auto arcs_a_curve = 4U;
+    constexpr auto pieces_expected = 1U << 16U;
+    const auto listed = std::max({picture.pieces, storage.curves, std::min(most_pieces, pieces_expected), 1U});
     return vector_drawable(view, storage)
-               ? count(std::max({picture.arcs, arcs_a_curve * storage.curves, 1U}))
+               ? count(listed, std::max(picture.arcs, arcs_a_curve * listed))
                : failure(Cause::invalid,
                      std::format("a view holds {} pixels a side, {} curves in its layers and {} dashes in a pattern", vector_grid_limit * tile_side, +vector_curve_limit, +vector_dash_limit));
 }

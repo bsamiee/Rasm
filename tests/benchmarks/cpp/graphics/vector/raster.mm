@@ -71,7 +71,7 @@ struct Drawing {
 struct Shared_buffers {
     id<MTLBuffer> curves;
     id<MTLBuffer> contours;
-    id<MTLBuffer> stations;
+    id<MTLBuffer> spans;
     id<MTLBuffer> unused;
     id<MTLTexture> output;
 };
@@ -89,6 +89,8 @@ struct Scene_buffers {
     id<MTLBuffer> strokes;
     id<MTLBuffer> rows;
     id<MTLBuffer> row_shapes;
+    id<MTLBuffer> pieces;
+    id<MTLBuffer> piece_capacity;
     id<MTLBuffer> arcs;
     id<MTLBuffer> arc_capacity;
     id<MTLBuffer> totals;
@@ -118,7 +120,6 @@ auto make_drawing(vector_view view, std::uint32_t count, std::uint32_t frame) ->
         return vector_shape{
             .transform = {.rows = {{box.z, 0}, {0, box.w}, {box.x, box.y}}},
             .bounds = {0, 0, 1, 1},
-            .longest_curve = 0.0F,
             .first_curve = 0U,
             .curve_count = 4U,
             .stroke = vector_none,
@@ -159,7 +160,7 @@ auto make_drawing(vector_view view, std::uint32_t count, std::uint32_t frame) ->
     view.shape_count = static_cast<std::uint32_t>(drawing.shapes.size());
     drawing.placements.resize(drawing.shapes.size());
     drawing.storage = std::ranges::fold_left(std::views::indices(view.shape_count), vector_storage{}, [&](vector_storage before, std::uint32_t index) {
-        return vector_arranged(view, drawing.shapes.data(), drawing.strokes.data(), nullptr, drawing.placements.data(), before, index);
+        return vector_arranged(view, drawing.shapes.data(), drawing.strokes.data(), drawing.placements.data(), before, index);
     });
     const auto grid = vector_tile_grid(view);
     std::vector<std::uint32_t> changes((grid.x + 1UZ) * (grid.y + 1UZ));
@@ -176,6 +177,28 @@ auto bind_buffers(std::initializer_list<id<MTLBuffer>> buffers) -> std::vector<t
     }) | std::ranges::to<std::vector>();
 }
 
+auto list_pieces(const Shared_buffers& shared, const Scene_buffers& scene, std::uint32_t curves) -> Dispatch {
+    return {
+        .entry = "vector_pieces",
+        .grid = MTLSizeMake(curves, 1U, 1U),
+        .buffers = bind_buffers(
+            {scene.sizing_view,
+                scene.shapes,
+                scene.placements,
+                scene.totals,
+                scene.pieces,
+                shared.curves,
+                shared.contours,
+                shared.spans,
+                scene.strokes,
+                shared.unused,
+                shared.unused,
+                shared.unused,
+                scene.piece_capacity}),
+        .pass_label = "pieces"
+    };
+}
+
 auto trace_arcs(const Shared_buffers& shared, const Scene_buffers& scene, std::uint32_t curves) -> Dispatch {
     return {
         .entry = "vector_arcs",
@@ -188,8 +211,9 @@ auto trace_arcs(const Shared_buffers& shared, const Scene_buffers& scene, std::u
                 scene.arcs,
                 shared.curves,
                 shared.contours,
-                shared.stations,
+                shared.spans,
                 scene.strokes,
+                scene.pieces,
                 shared.unused,
                 shared.unused,
                 scene.arc_capacity}),
@@ -210,6 +234,7 @@ auto sizing_passes(const Shared_buffers& shared, const Scene_buffers& scene, std
     return {
         Fill{.buffer = scene.tiles, .value = 0U},
         Fill{.buffer = scene.totals, .value = 0U},
+        list_pieces(shared, scene, curves),
         trace_arcs(shared, scene, curves),
         place_segments(shared, scene, scene.sizing_view, "segment_counts"),
         Dispatch{
@@ -291,6 +316,8 @@ auto prepare_raster_passes(const Compute_harness& harness, const Shared_buffers&
                            id<MTLBuffer> strokes,
                            id<MTLBuffer> rows,
                            id<MTLBuffer> row_shapes,
+                           id<MTLBuffer> pieces,
+                           id<MTLBuffer> piece_capacity,
                            id<MTLBuffer> arcs,
                            id<MTLBuffer> arc_capacity,
                            id<MTLBuffer> totals,
@@ -311,6 +338,8 @@ auto prepare_raster_passes(const Compute_harness& harness, const Shared_buffers&
             .strokes = strokes,
             .rows = rows,
             .row_shapes = row_shapes,
+            .pieces = pieces,
+            .piece_capacity = piece_capacity,
             .arcs = arcs,
             .arc_capacity = arc_capacity,
             .totals = totals,
@@ -336,6 +365,8 @@ auto prepare_raster_passes(const Compute_harness& harness, const Shared_buffers&
         harness.upload(drawing.strokes),
         harness.buffer(grid.y * sizeof(vector_tile_row)),
         harness.buffer(std::max<std::size_t>(drawing.storage.row_shapes, 1U) * sizeof(std::uint32_t)),
+        harness.buffer(std::max(std::size_t{drawing.storage.curves}, 1UZ) * sizeof(vector_piece)),
+        harness.upload(std::array{drawing.storage.curves}),
         harness.buffer(std::size_t{capacity} * sizeof(vector_arc)),
         harness.upload(std::array{capacity}),
         harness.upload(std::array{vector_totals{}}),
@@ -346,37 +377,37 @@ auto prepare_raster_passes(const Compute_harness& harness, const Shared_buffers&
             return harness.upload(std::array{vector_resolve_request{.first = pass * layers, .last = pass + 1U == passes ? 1U : 0U}});
         })))
         .and_then([&](Scene_buffers scene) {
-            auto sizing = sizing_passes(shared, scene, drawing.storage.curves, view.shape_count);
-            sizing.insert(sizing.begin(), Dispatch{.entry = "vector_measure", .buffers = bind_buffers({shared.contours, shared.curves, shared.stations}), .threadgroups = MTLSizeMake(1U, 1U, 1U)});
-            return harness.run(sizing).and_then([&](const auto&) { return harness.read<vector_totals>(scene.totals); }).and_then([&](const std::vector<vector_totals>& result) {
-                const auto totals = result.front();
-                view.segment_capacity = totals.segments + 1U;
-                const std::size_t texels = std::size_t{view.tile_size} * view.tile_size;
-                return lift(
-                    [&](id<MTLBuffer> raster_view, id<MTLBuffer> segments, id<MTLBuffer> areas, id<MTLBuffer> checkpoints, std::vector<id<MTLBuffer>> coverage_requests) {
-                        scene.view = raster_view;
-                        scene.segments = segments;
-                        scene.areas = areas;
-                        scene.coverage_passes = std::views::enumerate(coverage_requests) | std::views::transform([&](const auto& indexed) {
-                            const auto& [round, parameters] = indexed;
-                            const auto request = vector_dense_at(totals, drawing.storage.tiles + 1U, static_cast<std::uint32_t>(round));
-                            const auto work = vector_dense_grid(view, totals, request);
-                            return Dispatch{
-                                .entry = "vector_dense_areas",
-                                .grid = MTLSizeMake(work.x, work.y, work.z),
-                                .buffers = bind_buffers({scene.view, scene.shapes, scene.placements, scene.tiles, scene.segments, scene.dense_tiles, areas, checkpoints, parameters}),
-                                .pass_label = "dense_areas"
-                            };
-                        }) | std::ranges::to<std::vector>();
-                        return raster_passes(shared, scene, view, drawing.storage.curves, pipeline);
-                    },
-                    harness.upload(std::array{view}),
-                    harness.buffer(std::size_t{view.segment_capacity} * sizeof(vector_segment)),
-                    harness.buffer(std::max(texels * totals.coverage, 1UZ) * sizeof(std::uint32_t)),
-                    harness.buffer(std::max(texels * vector_sample_rows * vector_sample_columns * totals.checkpoints, 1UZ) * sizeof(std::int32_t)),
-                    test::metal::collected(std::views::indices(vector_dense_rounds(totals))
-                                           | std::views::transform([&](std::uint32_t round) { return harness.upload(std::array{vector_dense_at(totals, drawing.storage.tiles + 1U, round)}); })));
-            });
+            return harness.run(sizing_passes(shared, scene, drawing.storage.curves, view.shape_count))
+                .and_then([&](const auto&) { return harness.read<vector_totals>(scene.totals); })
+                .and_then([&](const std::vector<vector_totals>& result) {
+                    const auto totals = result.front();
+                    view.segment_capacity = totals.segments + 1U;
+                    const std::size_t texels = std::size_t{view.tile_size} * view.tile_size;
+                    return lift(
+                        [&](id<MTLBuffer> raster_view, id<MTLBuffer> segments, id<MTLBuffer> areas, id<MTLBuffer> checkpoints, std::vector<id<MTLBuffer>> coverage_requests) {
+                            scene.view = raster_view;
+                            scene.segments = segments;
+                            scene.areas = areas;
+                            scene.coverage_passes = std::views::enumerate(coverage_requests) | std::views::transform([&](const auto& indexed) {
+                                const auto& [round, parameters] = indexed;
+                                const auto request = vector_dense_at(totals, drawing.storage.tiles + 1U, static_cast<std::uint32_t>(round));
+                                const auto work = vector_dense_grid(view, totals, request);
+                                return Dispatch{
+                                    .entry = "vector_dense_areas",
+                                    .grid = MTLSizeMake(work.x, work.y, work.z),
+                                    .buffers = bind_buffers({scene.view, scene.shapes, scene.placements, scene.tiles, scene.segments, scene.dense_tiles, areas, checkpoints, parameters}),
+                                    .pass_label = "dense_areas"
+                                };
+                            }) | std::ranges::to<std::vector>();
+                            return raster_passes(shared, scene, view, drawing.storage.curves, pipeline);
+                        },
+                        harness.upload(std::array{view}),
+                        harness.buffer(std::size_t{view.segment_capacity} * sizeof(vector_segment)),
+                        harness.buffer(std::max(texels * totals.coverage, 1UZ) * sizeof(std::uint32_t)),
+                        harness.buffer(std::max(texels * vector_sample_rows * vector_sample_columns * totals.checkpoints, 1UZ) * sizeof(std::int32_t)),
+                        test::metal::collected(std::views::indices(vector_dense_rounds(totals))
+                                               | std::views::transform([&](std::uint32_t round) { return harness.upload(std::array{vector_dense_at(totals, drawing.storage.tiles + 1U, round)}); })));
+                });
         });
 }
 
@@ -400,15 +431,18 @@ auto prepare_raster_passes(const Compute_harness& harness, const Shared_buffers&
         };
         run_workload(state, context, [&](const Compute_harness& harness) {
             const auto curves = diamond_curves();
+            const vector_contour contour{.first_curve = 0U, .curve_count = static_cast<std::uint32_t>(curves.size()), .closed = 1U};
+            std::vector<vector_span> measured(curves.size());
+            vector_paths_measure(curves.data(), contour.curve_count, &contour, 1U, 0U, matrix_identity_float3x3, measured.data());
             const std::array scenes{make_drawing(view, count, 0U), make_drawing(view, count, 1U)};
             const MTLTextureUsage usage = MTLTextureUsageShaderRead | (pipeline == Raster_pipeline::render ? MTLTextureUsageRenderTarget : MTLTextureUsageShaderWrite);
             const auto shared = lift(
-                [](id<MTLBuffer> held, id<MTLBuffer> contours, id<MTLBuffer> stations, id<MTLBuffer> unused, id<MTLTexture> output) {
-                    return Shared_buffers{.curves = held, .contours = contours, .stations = stations, .unused = unused, .output = output};
+                [](id<MTLBuffer> held, id<MTLBuffer> contours, id<MTLBuffer> spans, id<MTLBuffer> unused, id<MTLTexture> output) {
+                    return Shared_buffers{.curves = held, .contours = contours, .spans = spans, .unused = unused, .output = output};
                 },
                 harness.upload(curves),
-                harness.upload(std::array{vector_contour{.first_curve = 0U, .curve_count = static_cast<std::uint32_t>(curves.size()), .closed = 1U, .length = 0}}),
-                harness.buffer(curves.size() * sizeof(vector_station)),
+                harness.upload(std::array{contour}),
+                harness.upload(measured),
                 harness.upload(std::array<std::uint32_t, 64>{}),
                 harness.texture(extent.size(), MTLPixelFormatRGBA16Float, usage));
             return shared.and_then([&](const Shared_buffers& held) {

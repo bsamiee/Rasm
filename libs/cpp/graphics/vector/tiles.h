@@ -46,6 +46,8 @@ typedef struct vector_placement {
     uint32_t shared_mask MEANING("First mask already applied to the whole object when its upper layer has its own masks");
     vector_layer_range mesh MEANING("Four planes per visible outline tile for mesh patches searched across passes");
     vector_layer_range masks MEANING("Four planes per visible tile for nested masks intersected across passes");
+    float unit MEANING("Units of the stroke in one unit of its spans");
+    uint32_t first_span MEANING("First of the spans measured in this view, vector_none where those of the path serve");
 } vector_placement;
 
 typedef struct vector_tile {
@@ -80,7 +82,8 @@ typedef struct vector_tile_reference {
 } vector_tile_reference;
 
 typedef struct vector_totals {
-    uint32_t arcs;
+    uint32_t pieces;
+    uint32_t arcs MEANING("Arcs of the pieces held, all of them once every piece fits");
     uint32_t segments;
     uint32_t dense MEANING("Tiles whose coverage is cached in a single pass");
     uint32_t most MEANING("Segments of the fullest tile, vector_none when the outline exceeds the addressable range");
@@ -144,12 +147,12 @@ typedef struct vector_exposure_cursor {
 static_assert(sizeof(vector_distance_request) == 8U && alignof(vector_distance_request) == 4U);
 static_assert(sizeof(vector_distance_cursor) == 32U && alignof(vector_distance_cursor) == 4U && vector_grid_limit <= 1U << 16U);
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
-static_assert(sizeof(vector_placement) == 64U && alignof(vector_placement) == 8U);
+static_assert(sizeof(vector_placement) == 72U && alignof(vector_placement) == 8U);
 static_assert(__builtin_offsetof(vector_placement, shown) == 16U && __builtin_offsetof(vector_placement, first_tile) == 32U);
 static_assert(sizeof(vector_layer_request) == 24U && alignof(vector_layer_request) == 8U);
 static_assert(sizeof(vector_mask_cursor) == (vector_sample_rows + 4U) * sizeof(uint32_t));
 static_assert(sizeof(vector_tile) == 16U && alignof(vector_tile) == 4U);
-static_assert(sizeof(vector_totals) == 24U && alignof(vector_totals) == 4U);
+static_assert(sizeof(vector_totals) == 28U && alignof(vector_totals) == 4U);
 static_assert(sizeof(vector_tile_bin) == 8U && alignof(vector_tile_bin) == 4U);
 static_assert(sizeof(vector_tile_row) == 12U && alignof(vector_tile_row) == 4U);
 static_assert(sizeof(vector_tile_reference) == 8U && alignof(vector_tile_reference) == 4U);

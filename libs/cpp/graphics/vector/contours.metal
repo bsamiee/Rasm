@@ -114,7 +114,7 @@ struct Field_corners {
         const auto stored = [&] {
             const uint exit = corners.exit_of(entry, level);
             curves[piece] = corners.curve(entry, exit, level, view.smoothness, frame);
-            contours[piece] = {piece, 1U, 0U, 0.0F};
+            contours[piece] = {piece, 1U, 0U};
             pieces[piece] = {position, index, ushort(entry), ushort(exit), vector_none};
         };
         entered&& piece < view.capacity ? stored() : void();

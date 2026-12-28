@@ -15,6 +15,7 @@
 #include <numeric>
 #include <ranges>
 #include <span>
+#include <tuple>
 
 #include "drawings.h"
 #include "paints.h"
@@ -75,18 +76,49 @@ uint32_t vector_distance_rounds(const vector_view view, const vector_totals tota
     return 1U + segments / vector_distance_window + (children + segments % vector_distance_window) / vector_distance_window;
 }
 
-uint32_t vector_dash_slices(const vector_view view, const vector_shape shape, const vector_stroke* _Nullable const strokes, const float* _Nullable const dashes) noexcept {
-    const vector_stroke stroke = vector_stroke_of(shape, strokes);
-    const uint32_t entries = std::min(stroke.dash_count, uint32_t{vector_dash_limit});
-    const uint32_t doubled = (entries & 1U) + 1U;
-    const simd_float4 counts = simd_float(simd_make_uint4(doubled, entries * doubled, vector_none / vector_slice_dashes, vector_slice_dashes));
-    const auto pattern = entries > 0U && dashes != nullptr ? records(dashes, std::size_t{stroke.first_dash} + entries).last(entries) : std::span<const float>{};
-    const auto period = std::ranges::fold_left(pattern, 0.0F, [&](float before, float length) { return before + (length > 0.0F ? counts.x * length : 0.0F); });
-    const float unit = stroke.space == vector_width_space_path ? 1.0F : __builtin_sqrtf(__builtin_fabsf(simd_determinant(vector_shape_matrix(view, shape))));
-    const float cycles = period > 0.0F ? (unit * shape.longest_curve + 2.0F * vector_stroke_reach(stroke)) / period + 4.0F : 0.0F;
-    const float drawn = cycles * 0.5F * counts.y;
-    const float slices = __builtin_ceilf(drawn / counts.w);
-    return slices >= counts.z ? vector_none : slices > 1.0F ? simd_uint(simd_make_float2(slices, 0.0F)).x : 1U;
+uint32_t vector_placed_measure(const vector_view view,
+    const vector_shape* _Nullable const shapes,
+    const vector_stroke* _Nullable const strokes,
+    const float* _Nullable const dashes,
+    const vector_placement* _Nullable const placements,
+    const vector_curve* _Nullable const curves,
+    const uint32_t curve_count,
+    const vector_contour* _Nullable const contours,
+    const uint32_t contour_count,
+    const vector_span* _Nullable const spans,
+    vector_span* _Nullable const placed) noexcept {
+    struct Contours {
+        std::uint32_t first;
+        std::uint32_t end;
+    };
+
+    const auto path = records(spans, curve_count);
+    const auto named = records(contours, contour_count);
+    auto outlines = std::views::zip(records(shapes, view.shape_count), records(placements, view.shape_count))
+                    | std::views::filter([](const auto& pair) static { return std::get<0>(pair).curve_count > 0U && std::get<1>(pair).outline.extent.x > 0U; });
+    const auto contours_of = [&](const vector_shape& shape) { return Contours{.first = path[shape.first_curve].contour, .end = path[shape.first_curve + shape.curve_count - 1U].contour + 1U}; };
+    std::ranges::for_each(outlines | std::views::filter([](const auto& pair) static { return std::get<1>(pair).first_span != vector_none; }), [&](const auto& pair) {
+        const auto& [shape, placement] = pair;
+        const auto range = contours_of(shape);
+        const auto own = records(placed, std::size_t{placement.first_span} + shape.curve_count).subspan(placement.first_span);
+        vector_paths_measure(curves, curve_count, contours, range.end, range.first, vector_shape_matrix(view, shape), own.data());
+    });
+    const auto most = std::ranges::fold_left(outlines, 0.0, [&](double before, const auto& pair) {
+        const auto& [shape, placement] = pair;
+        const auto stroke = vector_stroke_of(shape, strokes);
+        const auto pattern = records(dashes, std::size_t{stroke.first_dash} + stroke.dash_count).last(dashes != nullptr ? stroke.dash_count : 0U);
+        const double period = std::ranges::fold_left(pattern, 0.0, [](double sum, float length) static { return sum + static_cast<double>(std::max(length, 0.0F)); });
+        const auto length = [&](const vector_contour& contour) {
+            const auto beside = contour.first_curve - shape.first_curve;
+            return static_cast<double>(placement.first_span != vector_none ? records(placed, std::size_t{placement.first_span} + shape.curve_count)[placement.first_span + beside].whole
+                                                                           : placement.unit * path[contour.first_curve].whole);
+        };
+        const auto range = contours_of(shape);
+        auto drawn = named.subspan(range.first, period > 0.0 ? range.end - range.first : 0U) | std::views::filter([](const vector_contour& contour) static { return contour.curve_count > 0U; });
+        return std::ranges::fold_left(
+            drawn, before + shape.curve_count, [&](double sum, const vector_contour& contour) { return sum + static_cast<double>(pattern.size()) * (0.5 * length(contour) / period + 2.0); });
+    });
+    return most < static_cast<double>(vector_none) ? static_cast<std::uint32_t>(most) : std::uint32_t{vector_none};
 }
 
 uint32_t vector_shared_mask(const vector_shape* _Nullable const shapes, const vector_shape shape, const uint32_t count) noexcept {
