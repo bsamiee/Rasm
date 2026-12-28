@@ -1,0 +1,59 @@
+#pragma once
+
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "properties.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum { metal_surface_tile_slope = sizeof(metal_surface_properties) / sizeof(float), metal_surface_tile_lanes = metal_surface_tile_slope + 2 };
+
+typedef struct metal_surface_tile {
+    packed_float2 origin MEANING("Place of its first corner on the surface it lies on, right and down");
+    packed_float2 extent MEANING("Size of one repeat, in the lengths of that surface");
+    uint32_t columns MEANING("Cells from the left edge to the right");
+    uint32_t rows MEANING("Cells from the top to the bottom");
+    uint32_t lanes
+        MEANING("Lanes that vary. Their numbers follow the record, 32 bits each: the place of a float in metal_surface_properties, then metal_surface_tile_slope for the rise to the right and one "
+                "more for the rise down. The cells follow them, row by row, a half for each lane");
+    float steepest PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Greatest rise in the tile, by which a host knows how far a clear body bends the view before it draws");
+} metal_surface_tile;
+
+static_assert(sizeof(metal_surface_tile) == 32U && alignof(metal_surface_tile) == 4U);
+
+#ifdef __METAL_VERSION__
+
+struct Tiled_surface {
+    metal_surface_properties surface;
+    float2 slope;
+};
+
+static_assert(__builtin_offsetof(Tiled_surface, slope) == metal_surface_tile_slope * sizeof(float));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Surface at a place, every lane the tile leaves out as it was given") [[gnu::always_inline]] static inline auto tiled(
+    const thread metal_surface_properties& surface, const device metal_surface_tile* const tile, const float2 place) -> Tiled_surface {
+    Tiled_surface made{surface, float2(0.0F)};
+    thread auto* const values = reinterpret_cast<thread float*>(&made);
+    const device auto* const numbers = reinterpret_cast<const device uint*>(tile + 1);
+    const device auto* const cells = reinterpret_cast<const device half*>(numbers + tile->lanes);
+    const uint2 grid(tile->columns, tile->rows);
+    const float2 at = metal::fract((place - float2(tile->origin)) / float2(tile->extent)) * float2(grid) + float2(grid) - 0.5F;
+    const uint2 low = uint2(at) % grid;
+    const uint2 high = (low + 1U) % grid;
+    const float2 share = metal::fract(at);
+    const float2 rest = 1.0F - share;
+    const uint4 corners = tile->lanes * (uint4(low.yy, high.yy) * grid.x + uint4(low.x, high.x, low.x, high.x));
+    const float4 weights = float4(rest.x, share.x, rest.x, share.x) * float4(rest.yy, share.yy);
+    each(Steps<metal_surface_tile_lanes>(tile->lanes), [&](const uint lane) {
+        const uint4 held = corners + lane;
+        values[metal::min(numbers[lane], uint(metal_surface_tile_lanes) - 1U)] = metal::dot(weights, float4(cells[held.x], cells[held.y], cells[held.z], cells[held.w]));
+    });
+    return made;
+}
+
+#endif
