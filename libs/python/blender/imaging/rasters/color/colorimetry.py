@@ -64,8 +64,19 @@ class WhitePoint(msgspec.Struct, frozen=True, kw_only=True):
 
     coolest: ClassVar[float] = 1.0e6 / DATA_ISOTEMPERATURE_LINES_ROBERTSON1968[-1][0]
     hottest: ClassVar[float] = 1.0e6 / DATA_ISOTEMPERATURE_LINES_ROBERTSON1968[1][0]
+    tint_per_duv: ClassVar[float] = 3000.0
     temperature: Annotated[float, msgspec.Meta(ge=coolest, le=hottest)] = 6500.0
     duv: Annotated[float, msgspec.Meta(ge=-0.05, le=0.05)] = 0.0
+
+    @classmethod
+    def from_tint(cls, temperature: float, tint: float, /) -> Self:
+        """Returns the white point of a photo editor's temperature and tint, 3000 tint units to one Duv, keeping a tint past the field bound."""
+        return cls(temperature=temperature, duv=tint / cls.tint_per_duv)
+
+    @property
+    def tint(self) -> float:
+        """Duv in the tint units of photo editors and Blender."""
+        return self.duv * self.tint_per_duv
 
     @property
     def xyz(self) -> NDArray[numpy.float64]:
