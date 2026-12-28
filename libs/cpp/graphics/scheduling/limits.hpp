@@ -98,41 +98,27 @@ auto kept_within(std::span<const std::byte> record, Limits&& limits, std::uint32
     });
 }
 
-template <typename Record, typename... Parts>
-auto among(const Record& record, const Parts&... parts) {
-    return [first = std::as_bytes(std::span{&record, 1UZ}).data(), ... held = std::as_bytes(std::span{&parts, 1UZ})](const Limit& limit) {
-        const auto holds = [&](std::span<const std::byte> part) {
-            const auto start = static_cast<std::size_t>(std::ranges::distance(first, part.data()));
-            return limit.offset >= start && limit.offset < start + part.size();
+template <typename Record, typename... Members>
+auto among(const Record& record, const Members&... members) {
+    return [first = std::as_bytes(std::span{&record, 1UZ}).data(), ... held = std::as_bytes(std::span{&members, 1UZ})](const Limit& limit) {
+        const auto holds = [&](std::span<const std::byte> member) {
+            const auto start = static_cast<std::size_t>(std::ranges::distance(first, member.data()));
+            return limit.offset >= start && limit.offset < start + member.size();
         };
         return (holds(held) || ...);
     };
 }
 
-template <typename Record>
-auto within_limits(const Record& record) -> std::expected<void, scheduling_refusal> {
-    return kept_within(std::as_bytes(std::span{&record, 1UZ}), limits_of<Record>());
+template <typename Record, typename... Members>
+    requires(sizeof...(Members) > 0U)
+auto within_limits(const Record& record, const Members&... members) -> std::expected<void, scheduling_refusal> {
+    return kept_within(std::as_bytes(std::span{&record, 1UZ}), limits_of<Record>() | std::views::filter(among(record, members...)));
 }
 
-template <typename Record, typename... Parts>
-    requires(sizeof...(Parts) > 0U)
-auto within_limits(const Record& record, const Parts&... parts) -> std::expected<void, scheduling_refusal> {
-    return kept_within(std::as_bytes(std::span{&record, 1UZ}), limits_of<Record>() | std::views::filter(among(record, parts...)));
-}
-
-template <typename Record, typename... Parts>
-auto within_limits_besides(const Record& record, const Parts&... parts) -> std::expected<void, scheduling_refusal> {
-    return kept_within(std::as_bytes(std::span{&record, 1UZ}), limits_of<Record>() | std::views::filter(std::not_fn(among(record, parts...))));
-}
-
-template <auto List, typename Entry>
-auto entry_within_limits(const Entry& entry, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
-    return kept_within(std::as_bytes(std::span{&entry, 1UZ}), limits_in<List>(), row);
-}
-
-template <auto List, std::ranges::input_range Rows>
-auto rows_within_limits(Rows&& rows) -> std::expected<void, scheduling_refusal> {
-    return each_row(std::forward<Rows>(rows), entry_within_limits<List, std::ranges::range_value_t<Rows>>);
+template <auto List, typename Entry, typename... Members>
+    requires(sizeof...(Members) > 0U)
+auto entry_within_limits(const Entry& entry, std::uint32_t row, const Members&... members) -> std::expected<void, scheduling_refusal> {
+    return kept_within(std::as_bytes(std::span{&entry, 1UZ}), limits_in<List>() | std::views::filter(among(entry, members...)), row);
 }
 
 }
