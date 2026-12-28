@@ -1102,23 +1102,29 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 // --- [SCRATCHES]
 
 inline auto material_scratches::cut(const Surface_state held) const -> Strand_sample {
+    constexpr float sinking = 0.85F;
+    constexpr float widths = 40.0F;
+    constexpr float straying = 0.5F;
+
     struct Bearing_down {
         float run MEANING("Meters over which a hand bears harder and lets go");
 
-        MEANING("Stray of the pressure from its mean at that place of a stroke") auto operator()(const Dual<2>, const Dual<2> along, const Dual<2>, const uint key) const -> Strand_texture {
+        MEANING("Stray of the pressure from its mean at that place of a stroke, and how much of its variance shows there") auto operator()(
+            const Dual<2>, const Dual<2> along, const Dual<2>, const uint key) const -> Strand_texture {
             const float seen = frequency_clamp(metal::length(along.slope) / run);
-            return {.tone = 0.5F * seen * Strand_sway::drawn(key, along.value / run).value.x};
+            return {.tone = straying * seen * Strand_sway::drawn(key, along.value / run).value.x, .drift = seen * seen};
         }
     };
 
-    constexpr float sinking = 0.85F;
-    constexpr float widths = 40.0F;
     const material_tool_marks tool{.grit = {.grooves = strokes, .grades = 1U}, .lay = lay, .share = 1.0F};
     const Tool_path path = tool.path(held, held.site, strokes.seed);
-    const Strand_sample marks = strokes.sampled(path.guide, Bearing_down{widths * strokes.width});
-    const float pressed = metal::max(1.0F + safe_div(marks.texture.tone, marks.coverage()), 0.0F);
+    const Strand_sample marks = strokes.sampled<4U * material_strand_visits>(path.guide, Bearing_down{widths * strokes.width});
+    const float shares = safe_div(1.0F, marks.coverage());
+    const float pressed = metal::max(1.0F + shares * marks.texture.tone, 0.0F);
+    const float uneven = straying * straying * (1.0F - shares * marks.texture.drift);
+    const Dual<2> hidden(0.0F, 0.0F, metal::float2x2(0.0F), uneven * marks.height.variance, uneven * marks.height.slope_covariance);
     return with<&Strand_sample::height, &Strand_sample::clear, &Strand_sample::edge>(marks,
-        path.gathered(marks.height, held.site) * path.weight * yielding(held.hardness.without_unresolved_variance(), reference, sinking) * pressed,
+        path.gathered(marks.height * pressed + hidden, held.site) * path.weight * yielding(held.hardness.without_unresolved_variance(), reference, sinking),
         metal::saturate(1.0F - marks.coverage() * pressed),
         marks.edge * pressed);
 }
