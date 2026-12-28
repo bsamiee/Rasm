@@ -71,24 +71,6 @@ public static unsafe class ClippingPlanes {
             from added in ObjectEdits.Add(doc, [new GeometryPair(staged, attributes)], history, reference)
             select added[0]).Bracket().OnMainThread;
 
-    public static IO<Guid> Add(
-        RhinoDoc doc, Plane plane, (Interval U, Interval V) extents, Seq<Guid> viewports, Seq<Step<ClippingPlaneSurface>> steps = default,
-        Option<ObjectAttributes> attributes = default, Option<HistoryRecord> history = default, bool reference = false)
-        => (from valid in IO.lift(() => Fault.Unless(
-                plane.IsValid && extents.U.IsValid && extents.V.IsValid && extents.U.Length > 0d && extents.V.Length > 0d,
-                RhinoReason.Invalid, (plane, extents)))
-            let shifted = new Plane(plane.PointAt(extents.U.Min, extents.V.Min), plane.XAxis, plane.YAxis)
-            let record = history.ValueUnsafe()
-            from created in Commits.Write(doc,
-                GeometryPair.WithAttributes(doc.CreateDefaultAttributes, attributes, style =>
-                    IO.lift(() => Conversions.Present(
-                            doc.Objects.AddClippingPlane(shifted, extents.U.Length, extents.V.Length, viewports.Distinct(), style, record, reference))
-                        .ToFin(Fault.Of(RhinoReason.Declined, nameof(ClippingPlaneSurface))))
-                        .Bind(id => steps.IsEmpty
-                            ? IO.pure(id)
-                            : ObjectEdits.Edit(doc, new ObjectTarget.Ids([id]), _ => steps, Some(ObjectModes.Ignored)).Map(_ => id))))
-            select created).OnMainThread;
-
     public static IO<Seq<Guid>> Detach(RhinoDoc doc, Seq<Guid> viewports)
         => IO.lift(() => Calls.Each(viewports, static (id, index) => Conversions.Required(RhinoViewport.FromId(id), index, subject: id)))
             .Bind(found => {
@@ -123,6 +105,12 @@ public static unsafe class ClippingPlanes {
         public Option<double> Depth => Conversions.Present(surface.PlaneDepthEnabled, surface.PlaneDepth);
     }
 
+    public static Step<ClippingPlaneSurface> SetExtents(Interval u, Interval v)
+        => Step.Set<ClippingPlaneSurface, (Interval U, Interval V)>(static surface => (surface.GetExtents(0), surface.GetExtents(1)), static (surface, wanted) => {
+            surface.SetExtents(0, wanted.U, syncDomain: true);
+            surface.SetExtents(1, wanted.V, syncDomain: true);
+        }, Fault.Unless(u is { IsValid: true, Length: > 0d } && v is { IsValid: true, Length: > 0d }, RhinoReason.OutOfRange, (u, v)).Map(_ => (u, v)));
+
     public static Step<ClippingPlaneSurface> Participation(ClipParticipation wanted)
         => Step.Set<ClippingPlaneSurface, ClipParticipation>(ClipParticipation.Of, static (surface, participation) => participation.Write(surface), wanted);
 
@@ -138,8 +126,6 @@ public static unsafe class ClippingPlanes {
 
     public static Step<ClippingPlaneSurface> DimensionStyle(Option<Guid> id)
         => Step.Set<ClippingPlaneSurface, Guid>(static surface => surface.DimensionStyleId, static (surface, wanted) => surface.DimensionStyleId = wanted, Conversions.Unset(id));
-
-    public static Step<ObjectAttributes> LabelStyle(SectionLabelStyle style) => AttributeSteps.ClippingPlaneLabelStyle(style);
 
     public static Step<ClippingPlaneSurface> Viewports(Seq<Guid> viewports) {
         HashSet<Guid> wanted = toHashSet(viewports);

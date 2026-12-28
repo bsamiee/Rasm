@@ -191,7 +191,8 @@ public sealed class PageTests(Fixtures fixtures) {
             from detail in Details.Add(page, "Plan", new BoundingBox(10, 10, 0, 190, 90, 0), DefinedViewportProjection.Top, new DetailState(Scale: DrawingScale.Full),
                 new CameraFit.Extents(new BoundingBox(-50d, -30d, 0d, 50d, 30d, 20d)))
             let viewport = Assert.IsType<DetailViewObject>(doc.Objects.FindId(detail)).DetailGeometry.Viewport.Id
-            from cut in ClippingPlanes.Add(doc, new Plane(new Point3d(-60d, 40d, 10d), Vector3d.XAxis, -Vector3d.YAxis), (new Interval(0d, 120d), new Interval(0d, 80d)), [viewport])
+            from cut in ClippingPlanes.Add(doc, new Plane(new Point3d(-60d, 40d, 10d), Vector3d.XAxis, -Vector3d.YAxis),
+                [ClippingPlanes.SetExtents(new Interval(0d, 120d), new Interval(0d, 80d)), ClippingPlanes.Viewports([viewport])])
             from found in print.Preflight(page)
             from columns in Captures.Each(doc, new PictureSource.Printed(new PageSource.Sheet(new ViewportTarget.Id(page.MainViewport.Id), print)),
                 static (bitmap, _) => IO.lift(() => Enumerable.Range(0, bitmap.Height).Select(y => IsInk(bitmap.GetPixel(bitmap.Width / 2, y))).ToArray()))
