@@ -48,7 +48,7 @@ extension imaging_lighting {
         let reading: [imaging_light_role: Pass.Plan.Resource?] = measures.merging([.scene: scene]) { _, scene in scene }.mapValues { texture in .texture(texture) }
         let writing: [imaging_light_role: Pass.Plan.Resource?] = [.readings: .texture(readings.table), .facings: readings.facings.map { .texture($0) }]
         return Pass.Plan(
-            imaging_lighting_plan, self, size: SIMD2(scene.width, scene.height), reading: reading, writing: writing.compactMapValues(\.self), stream: stream, library: .imaging)
+            unsafe imaging_lighting_plan, self, size: SIMD2(scene.width, scene.height), reading: reading, writing: writing.compactMapValues(\.self), stream: stream, library: .imaging)
     }
 
     public func light(

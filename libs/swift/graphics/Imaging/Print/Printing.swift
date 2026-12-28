@@ -182,6 +182,6 @@ extension Imaging_page_photograph {
         var photographed = self
         (photographed.columns, photographed.rows) = (UInt32(clamping: page.width), UInt32(clamping: page.height))
         let reading = planes.merging([.imaging_scan_role_reflectance: page]) { _, page in page }
-        return Pass.Plan(imaging_page_photograph_plan, photographed, reading: reading.mapValues { .texture($0) }, writing: [.imaging_scan_role_picture: .texture(picture)], library: .imaging)
+        return Pass.Plan(unsafe imaging_page_photograph_plan, photographed, reading: reading.mapValues { .texture($0) }, writing: [.imaging_scan_role_picture: .texture(picture)], library: .imaging)
     }
 }

@@ -78,7 +78,7 @@ public enum ImagePyramid: Sendable {
         return [
             .plan(
                 Pass.Plan(
-                    imaging_pyramid_plan, record, size: SIMD2(source.width, source.height), reading: [.picture: .texture(source)], writing: .init(uniqueKeysWithValues: writing),
+                    unsafe imaging_pyramid_plan, record, size: SIMD2(source.width, source.height), reading: [.picture: .texture(source)], writing: .init(uniqueKeysWithValues: writing),
                     library: .imaging))
         ]
     }

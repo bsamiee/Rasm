@@ -56,14 +56,14 @@ extension imaging_edge_trace {
     }
 
     public func plan(of picture: any MTLTexture, into edges: any MTLTexture) -> Pass.Plan {
-        Pass.Plan(imaging_edge_trace_plan, self, reading: [imaging_edge_trace_role.scene: .texture(picture)], writing: [.edges: .texture(edges)], library: .imaging)
+        Pass.Plan(unsafe imaging_edge_trace_plan, self, reading: [imaging_edge_trace_role.scene: .texture(picture)], writing: [.edges: .texture(edges)], library: .imaging)
     }
 }
 
 extension imaging_coherent_lines {
     public func plan(of picture: any MTLTexture, along form: (any MTLTexture)? = nil, into drawing: any MTLTexture) -> Pass.Plan {
         let reading: [imaging_coherent_lines_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .form: form.map { .texture($0) }]
-        return Pass.Plan(imaging_coherent_lines_plan, self, reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging)
+        return Pass.Plan(unsafe imaging_coherent_lines_plan, self, reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging)
     }
 }
 

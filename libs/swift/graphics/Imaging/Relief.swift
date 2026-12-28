@@ -23,7 +23,7 @@ extension imaging_relief {
     ) throws(RenderingError) -> Pass.Plan {
         let reading = try imaging_relief_role.planes.resources(following: planes, beside: pictures, limit: Int(relief_planes))
         let writing = try imaging_relief_role.carried.resources(following: carried, beside: measures, limit: Int(relief_planes))
-        return Pass.Plan(imaging_relief_plan, self, reading: reading, writing: writing, making: making, library: .imaging)
+        return Pass.Plan(unsafe imaging_relief_plan, self, reading: reading, writing: writing, making: making, library: .imaging)
     }
 }
 
@@ -42,7 +42,7 @@ extension imaging_outline {
         let reading = pictures.mapValues { texture in texture.map { Pass.Plan.Resource.texture($0) } }.merging([.continuations: rows.isEmpty ? nil : .array(rows)]) { held, _ in held }
         var record = self
         record.continuations = UInt32(rows.count)
-        return Pass.Plan(imaging_outline_plan, record, reading: reading, writing: [.distance: .texture(distance)], library: .imaging)
+        return Pass.Plan(unsafe imaging_outline_plan, record, reading: reading, writing: [.distance: .texture(distance)], library: .imaging)
     }
 }
 
@@ -63,7 +63,7 @@ extension imaging_region_search {
         var record = self
         record.continuations = UInt32(rows.count)
         return Pass.Plan(
-            imaging_regions_plan, record, size: SIMD2(values.width, values.height), reading: held.mapValues(Optional.some).merging(stated) { _, stated in stated }, writing: results, making: making,
+            unsafe imaging_regions_plan, record, size: SIMD2(values.width, values.height), reading: held.mapValues(Optional.some).merging(stated) { _, stated in stated }, writing: results, making: making,
             stream: stream, library: .imaging)
     }
 }
@@ -87,7 +87,7 @@ extension imaging_padding {
         var record = self
         record.continuations = UInt32(rows.count)
         return Pass.Plan(
-            imaging_padding_plan, record, size: padded.first.map { SIMD2($0.width, $0.height) }, reading: pictures.merging([.continuations: rows.isEmpty ? nil : .array(rows)]) { held, _ in held },
+            unsafe imaging_padding_plan, record, size: padded.first.map { SIMD2($0.width, $0.height) }, reading: pictures.merging([.continuations: rows.isEmpty ? nil : .array(rows)]) { held, _ in held },
             writing: writing, library: .imaging)
     }
 }
@@ -101,7 +101,7 @@ extension imaging_erosion {
         of levels: any MTLTexture, reading measures: [imaging_erosion_role: any MTLTexture] = [:], into results: [imaging_erosion_role: any MTLTexture] = [:], making: Set<imaging_erosion_role> = []
     ) -> Pass.Plan {
         Pass.Plan(
-            imaging_erosion_plan, self, size: SIMD2(levels.width, levels.height), reading: measures.merging([.levels: levels]) { _, levels in levels }.mapValues { .texture($0) },
+            unsafe imaging_erosion_plan, self, size: SIMD2(levels.width, levels.height), reading: measures.merging([.levels: levels]) { _, levels in levels }.mapValues { .texture($0) },
             writing: results.mapValues { .texture($0) }, making: making, library: .imaging)
     }
 }
