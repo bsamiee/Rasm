@@ -3,7 +3,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/light/optics.h"
-#include "graphics/shading/numerics/rational.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 
 namespace shading {

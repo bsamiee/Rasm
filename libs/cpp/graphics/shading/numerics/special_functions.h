@@ -1,7 +1,21 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include <metal_stdlib>
+#include "graphics/shading/primitives.h"
+#include "iteration.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Monomial {
+    float factor;
+    uchar3 powers;
+};
+
+template <uint Above, uint Below>
+struct Rational {
+    Monomial above[Above];
+    Monomial below[Below];
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,6 +40,260 @@ static inline auto expm1(const T x, const T exponential) -> T {
 template <typename T>
 static inline auto expm1(const T x) -> T {
     return expm1(x, metal::exp(x));
+}
+
+template <typename T>
+static inline auto log1p(const T x) -> T {
+#pragma METAL fp math_mode(safe)
+    const T sum = 1.0F + x;
+    const T added = sum - 1.0F;
+    return metal::select(metal::log(sum) * (x / added), x, added == 0.0F);
+}
+
+static inline auto inverse_box_cox(const float value, const float power) -> float { return metal::exp(power == 0.0F ? value : log1p(power * value) / power); }
+
+// --- [WAVES]
+
+template <typename T>
+static inline auto sinc(const T periods) -> T {
+#pragma METAL fp math_mode(safe)
+    const auto finite = metal::isfinite(periods);
+    return metal::select(T(finite), M_1_PI_F * metal::sinpi(periods) / periods, finite && periods != 0.0F);
+}
+
+template <uint Order>
+static inline auto bessel(const float argument) -> float {
+    constexpr int terms = 16;
+    constexpr int waves = terms / 2;
+    constexpr float rank = float(Order);
+    const float squared = 0.25F * argument * argument;
+    const auto near = [&] {
+        const float leading = unrolled<0, int(Order)>(1.0F, [&](const int index, const float held) { return held * argument * (0.5F / float(index + 1)); });
+        return leading * unrolled<0, terms>(1.0F, [&](const int index, const float held) {
+            const float power = float(terms - index);
+            return 1.0F - squared * held * (1.0F / (power * (power + rank)));
+        });
+    };
+    const auto far = [&] {
+        const float inverse = 1.0F / metal::abs(argument);
+        const float2 wave = unrolled<0, waves>(float2(1.0F, 0.0F), [&](const int index, const float2 held) {
+            const float power = float(waves - index);
+            const float odd = 2.0F * power - 1.0F;
+            return float2(1.0F, 0.0F) + inverse * ((4.0F * rank * rank - odd * odd) / (8.0F * power)) * float2(-held.y, held.x);
+        });
+        const float2 turn = bearing(metal::abs(argument) - (0.5F * rank + 0.25F) * M_PI_F);
+        return (Order % 2U == 1U ? metal::copysign(1.0F, argument) : 1.0F) * metal::sqrt(M_2_PI_F * inverse) * (wave.x * turn.x - wave.y * turn.y);
+    };
+    return metal::abs(argument) < 0.5F * float(terms) ? near() : far();
+}
+
+// --- [NORMAL_DISTRIBUTION]
+
+template <typename T>
+static inline auto normal_density(const T standard) -> T {
+    return 0.5F * M_2_SQRTPI_F * M_SQRT1_2_F * metal::exp(-0.5F * standard * standard);
+}
+
+template <typename T>
+static inline auto normal_survival(const T standard) -> T {
+    constexpr float coefficient = 0.147F;
+    const T squared = 0.5F * standard * standard;
+    const T exponent = squared * (1.0F + (4.0F * M_1_PI_F - 1.0F) / (1.0F + coefficient * squared));
+    const T window = metal::fast::exp(-exponent);
+    const T root = metal::select(metal::sqrt(1.0F - window), metal::sqrt(exponent) * (1.0F - 0.25F * exponent), exponent < metal::sqrt(FLT_EPSILON));
+    const T tail = 0.5F * window / (1.0F + root);
+    return metal::select(tail, 1.0F - tail, standard < 0.0F);
+}
+
+constexpr constant metal::array<float2, 9> erfinv_coefficients{
+    {{2.81022636e-08F, -0.000200214257F},
+        {3.43273939e-07F, 0.000100950558F},
+        {-3.5233877e-06F, 0.00134934322F},
+        {-4.39150654e-06F, -0.00367342844F},
+        {0.00021858087F, 0.00573950773F},
+        {-0.00125372503F, -0.0076224613F},
+        {-0.00417768164F, 0.00943887047F},
+        {0.246640727F, 1.00167406F},
+        {1.50140941F, 2.83297682F}}
+};
+
+template <typename T>
+[[gnu::always_inline]] static inline auto erfinv(const T x, const T w) -> T {
+#pragma METAL fp math_mode(safe)
+    const auto central = w < 5.0F;
+    const T argument = metal::select(metal::fast::sqrt(metal::select(w, T(0.0F), w == INFINITY)) - 3.0F, w - 2.5F, central);
+    const auto coefficient = [&](const float2 row) { return metal::select(T(row.y), T(row.x), central); };
+    const T value = fold(Steps<uint(erfinv_coefficients.size()) - 1U>(), coefficient(erfinv_coefficients[0]), [&](const uint term, const T total) {
+        return metal::fma(total, argument, coefficient(erfinv_coefficients[term + 1U]));
+    });
+    return x * metal::select(value, w, w == INFINITY);
+}
+
+[[gnu::always_inline]] static inline auto erfinv(const float x) -> float {
+#pragma METAL fp math_mode(safe)
+    return erfinv(x, -metal::precise::log(metal::fma(-x, x, 1.0F)));
+}
+
+template <typename T>
+[[gnu::always_inline]] static inline auto normal_quantile_from_tail(const T tail) -> T {
+#pragma METAL fp math_mode(safe)
+    const T twice = 2.0F * metal::abs(tail);
+    return M_SQRT2_F * metal::copysign(erfinv(1.0F - twice, -metal::precise::log(twice * (2.0F - twice))), tail);
+}
+
+template <typename T>
+[[gnu::always_inline]] static inline auto normal_quantile(const T p) -> T {
+#pragma METAL fp math_mode(safe)
+    const T tail = metal::select(1.0F - p, -p, p <= 0.5F);
+    return normal_quantile_from_tail(metal::select(T(NAN), tail, p >= 0.0F && p <= 1.0F));
+}
+
+// --- [TRIANGULAR_DISTRIBUTION]
+
+template <typename T>
+static inline auto triangular_quantile(const T p) -> T {
+    const T centered = 2.0F * p - 1.0F;
+    return metal::copysign(1.0F - metal::sqrt(metal::max(1.0F - metal::abs(centered), 0.0F)), centered);
+}
+
+// --- [GAMMA_DISTRIBUTION]
+
+static inline auto log_gamma(const float shape) -> float {
+    constexpr float lift = 4.0F;
+    constexpr float2 stirling(1.0F / 12.0F, -1.0F / 360.0F);
+    const float x = shape + lift;
+    const float inverse = 1.0F / x;
+    const float rising = shape * (shape + 1.0F) * (shape + 2.0F) * (shape + 3.0F);
+    return (x - 0.5F) * metal::log(x) - x + 0.5F * metal::log(math_tau) + inverse * (stirling.x + inverse * inverse * stirling.y) - metal::log(rising);
+}
+
+static inline auto poisson_mass(const float count, const float mean) -> float { return metal::exp(count * metal::log(mean) - mean - log_gamma(count + 1.0F)); }
+
+static inline auto poisson_reach(const float mean, const float tail) -> float {
+    const float folds = -metal::log(tail);
+    return 2.0F / 3.0F * folds + metal::sqrt(2.0F * folds * mean);
+}
+
+constexpr constant uint gamma_terms = 64U;
+
+[[gnu::noinline]] static inline auto gamma_tails(const float shape, const float value) -> float2 {
+    const float x = metal::clamp(value, 0.0F, FLT_MAX);
+    const auto series = [&] {
+        constexpr uint together = 4U;
+        const Steps<gamma_terms / together> steps(1.0F + (1.0F + poisson_reach(x, FLT_EPSILON)) / float(together));
+        return fold(steps, 1.0F, [&](const uint index, const float held) {
+            const float last = shape + float(together * (steps.count - index));
+            return unrolled<0, int(together)>(held, [&](const int term, const float sum) { return 1.0F + sum * x / (last - float(term)); });
+        });
+    };
+    const auto fraction = [&] {
+        constexpr uint depth = FLT_MANT_DIG;
+        const float first = x + 1.0F - shape;
+        return fold(Steps<depth>(), first + 2.0F * float(depth), [&](const uint index, const float held) {
+            const float order = float(depth - index);
+            return first + 2.0F * (order - 1.0F) + order * (shape - order) / held;
+        });
+    };
+    const auto summed = [&] {
+        const float mass = poisson_mass(shape, x);
+        const bool lower = x < shape + 1.0F;
+        const float share = lower ? mass * series() : shape * mass / fraction();
+        return lower ? float2(share, 1.0F - share) : float2(1.0F - share, share);
+    };
+    const auto peaked = [&] {
+        const float ninth = 1.0F / (9.0F * shape);
+        const float standard = (metal::powr(x / shape, 1.0F / 3.0F) - 1.0F + ninth) / metal::sqrt(ninth);
+        return float2(normal_survival(-standard), normal_survival(standard));
+    };
+    return metal::saturate(shape < float(gamma_terms) ? summed() : peaked());
+}
+
+[[gnu::noinline]] static inline auto gamma_quantile(const float shape, const float tail) -> float {
+    const float below = metal::max(1.0F - tail, 0.5F * FLT_EPSILON);
+    const auto peaked = [&] {
+        const float ninth = 1.0F / (9.0F * shape);
+        const float root = 1.0F - ninth - normal_quantile(tail) * metal::sqrt(ninth);
+        return shape * metal::max(root * root * root, FLT_EPSILON);
+    };
+    const float whole = log_gamma(shape + 1.0F);
+    const auto shallow = [&] {
+        const float lift = metal::exp((metal::log(below) + whole) / shape) / (shape + 1.0F);
+        return lift * (shape + 1.0F) * (1.0F + lift * (1.0F + 0.5F * lift * (3.0F * shape + 5.0F) / (shape + 2.0F)));
+    };
+    const auto deep = [&] {
+        const float decay = metal::log(shape / tail) - whole;
+        return decay - (1.0F - shape) * metal::log(metal::max(decay + 1.0F - shape, FLT_EPSILON));
+    };
+    const auto refined = [&](const float held) {
+        const float x = metal::max(held, FLT_MIN);
+        const float2 tails = metal::max(gamma_tails(shape, x), FLT_MIN);
+        const float rate = shape * poisson_mass(shape, x);
+        const float2 steep = metal::max(rate, FLT_MIN) / tails;
+        const float2 missed = metal::log(float2(below / tails.x, tails.y / tail)) / steep;
+        const float2 step = missed / metal::max(1.0F + 0.5F * missed * float2(shape - x - steep.x, shape - 1.0F - x + steep.y), 0.25F);
+        return tail < 0.5F ? x + x * step.y : x * metal::exp(step.x);
+    };
+    const float start = shape > 1.0F ? (below > 0.1F || shape > 4.0F ? peaked() : shallow()) : metal::log(tail / shape) + whole > metal::log(0.35F) ? shallow() : deep();
+    return shape < float(gamma_terms) ? refined(start) : peaked();
+}
+
+[[gnu::noinline]] static inline auto poisson_quantile(const float mean, const float tail) -> float {
+    constexpr uint below = 9U;
+    constexpr uint above = 3U;
+
+    struct Count {
+        float at;
+        float mass;
+        float beyond;
+        float next;
+
+        static auto of(const float at, const float mass, const float beyond) -> Count { return {at, mass, beyond, beyond + metal::exp(mass)}; }
+    };
+
+    const float deviate = -normal_quantile(tail);
+    const uint expected = uint(metal::max(mean + deviate * metal::sqrt(mean) + (deviate * deviate - 1.0F) / 6.0F, 0.0F));
+    const float last = float(expected + above);
+    const float rate = metal::log(mean);
+    const Count top = Count::of(last, last * rate - mean - log_gamma(last + 1.0F), gamma_tails(last + 1.0F, mean).x);
+    const auto lower = [&](const uint, const Count held) { return Count::of(held.at - 1.0F, held.mass + metal::log(held.at) - rate, held.next); };
+    return fold(Steps<below + above>(expected + above), top, lower, [&](const Count held) { return held.next <= tail; }).at;
+}
+
+// --- [RATIONAL_FUNCTIONS]
+
+template <uint Terms>
+static inline auto polynomial(const constant Monomial (&terms)[Terms], const float3 at) -> float {
+    const float3 squared = at * at;
+    const float3 fourth = squared * squared;
+    return fold(Steps<Terms>(), 0.0F, [&](const uint index, const float sum) {
+        const uchar3 powers = terms[index].powers;
+        const float3 raised = metal::select(1.0F, at, (powers & 1U) != 0U) * metal::select(1.0F, squared, (powers & 2U) != 0U) * metal::select(1.0F, fourth, (powers & 4U) != 0U);
+        return metal::fma(terms[index].factor, raised.x * raised.y * raised.z, sum);
+    });
+}
+
+template <uint Above, uint Below>
+static inline auto rational(const constant Rational<Above, Below>& fit, const float3 at) -> float {
+    return metal::saturate(polynomial(fit.above, at) / (polynomial(fit.below, at) + FLT_MIN));
+}
+
+namespace shading {
+
+template <typename T, typename... Transmission>
+static inline auto survival_integral(const T depth, const Transmission... transmission) -> T {
+    return exprel(-depth, transmission...);
+}
+
+template <typename T, typename... Transmission>
+static inline auto removed_share(const T depth, const Transmission... transmission) -> T {
+    return -expm1(-depth, transmission...);
+}
+
+}
+
+template <typename T>
+static inline auto wave_response(const T periods) -> T {
+    return sinc(periods);
 }
 
 #endif

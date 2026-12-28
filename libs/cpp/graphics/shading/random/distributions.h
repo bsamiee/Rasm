@@ -3,7 +3,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "hash.h"
 #endif
 
@@ -47,115 +47,6 @@ struct Unevenness {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [GAMMA]
-
-static inline auto log_gamma(const float shape) -> float {
-    constexpr float lift = 4.0F;
-    constexpr float2 stirling(1.0F / 12.0F, -1.0F / 360.0F);
-    const float x = shape + lift;
-    const float inverse = 1.0F / x;
-    const float rising = shape * (shape + 1.0F) * (shape + 2.0F) * (shape + 3.0F);
-    return (x - 0.5F) * metal::log(x) - x + 0.5F * metal::log(math_tau) + inverse * (stirling.x + inverse * inverse * stirling.y) - metal::log(rising);
-}
-
-static inline auto poisson_mass(const float count, const float mean) -> float { return metal::exp(count * metal::log(mean) - mean - log_gamma(count + 1.0F)); }
-
-static inline auto poisson_reach(const float mean, const float tail) -> float {
-    const float folds = -metal::log(tail);
-    return 2.0F / 3.0F * folds + metal::sqrt(2.0F * folds * mean);
-}
-
-constexpr constant uint gamma_terms = 64U;
-
-[[gnu::noinline]] static inline auto gamma_tails(const float shape, const float value) -> float2 {
-    const float x = metal::clamp(value, 0.0F, FLT_MAX);
-    const auto series = [&] {
-        constexpr uint together = 4U;
-        const Steps<gamma_terms / together> steps(1.0F + (1.0F + poisson_reach(x, FLT_EPSILON)) / float(together));
-        return fold(steps, 1.0F, [&](const uint index, const float held) {
-            const float last = shape + float(together * (steps.count - index));
-            return unrolled<0, int(together)>(held, [&](const int term, const float sum) { return 1.0F + sum * x / (last - float(term)); });
-        });
-    };
-    const auto fraction = [&] {
-        constexpr uint depth = FLT_MANT_DIG;
-        const float first = x + 1.0F - shape;
-        return fold(Steps<depth>(), first + 2.0F * float(depth), [&](const uint index, const float held) {
-            const float order = float(depth - index);
-            return first + 2.0F * (order - 1.0F) + order * (shape - order) / held;
-        });
-    };
-    const auto summed = [&] {
-        const float mass = poisson_mass(shape, x);
-        const bool lower = x < shape + 1.0F;
-        const float share = lower ? mass * series() : shape * mass / fraction();
-        return lower ? float2(share, 1.0F - share) : float2(1.0F - share, share);
-    };
-    const auto peaked = [&] {
-        const float ninth = 1.0F / (9.0F * shape);
-        const float standard = (metal::powr(x / shape, 1.0F / 3.0F) - 1.0F + ninth) / metal::sqrt(ninth);
-        return float2(normal_survival(-standard), normal_survival(standard));
-    };
-    return metal::saturate(shape < float(gamma_terms) ? summed() : peaked());
-}
-
-[[gnu::noinline]] static inline auto gamma_quantile(const float shape, const float tail) -> float {
-    const float below = metal::max(1.0F - tail, 0.5F * FLT_EPSILON);
-    const auto peaked = [&] {
-        const float ninth = 1.0F / (9.0F * shape);
-        const float root = 1.0F - ninth - normal_quantile(tail) * metal::sqrt(ninth);
-        return shape * metal::max(root * root * root, FLT_EPSILON);
-    };
-    const float whole = log_gamma(shape + 1.0F);
-    const auto shallow = [&] {
-        const float lift = metal::exp((metal::log(below) + whole) / shape) / (shape + 1.0F);
-        return lift * (shape + 1.0F) * (1.0F + lift * (1.0F + 0.5F * lift * (3.0F * shape + 5.0F) / (shape + 2.0F)));
-    };
-    const auto deep = [&] {
-        const float decay = metal::log(shape / tail) - whole;
-        return decay - (1.0F - shape) * metal::log(metal::max(decay + 1.0F - shape, FLT_EPSILON));
-    };
-    const auto refined = [&](const float held) {
-        const float x = metal::max(held, FLT_MIN);
-        const float2 tails = metal::max(gamma_tails(shape, x), FLT_MIN);
-        const float rate = shape * poisson_mass(shape, x);
-        const float2 steep = metal::max(rate, FLT_MIN) / tails;
-        const float2 missed = metal::log(float2(below / tails.x, tails.y / tail)) / steep;
-        const float2 step = missed / metal::max(1.0F + 0.5F * missed * float2(shape - x - steep.x, shape - 1.0F - x + steep.y), 0.25F);
-        return tail < 0.5F ? x + x * step.y : x * metal::exp(step.x);
-    };
-    const float start = shape > 1.0F ? (below > 0.1F || shape > 4.0F ? peaked() : shallow()) : metal::log(tail / shape) + whole > metal::log(0.35F) ? shallow() : deep();
-    return shape < float(gamma_terms) ? refined(start) : peaked();
-}
-
-[[gnu::noinline]] static inline auto poisson_quantile(const float mean, const float tail) -> float {
-    constexpr uint below = 9U;
-    constexpr uint above = 3U;
-
-    struct Count {
-        float at;
-        float mass;
-        float beyond;
-        float next;
-
-        static auto of(const float at, const float mass, const float beyond) -> Count { return {at, mass, beyond, beyond + metal::exp(mass)}; }
-    };
-
-    const float deviate = -normal_quantile(tail);
-    const uint expected = uint(metal::max(mean + deviate * metal::sqrt(mean) + (deviate * deviate - 1.0F) / 6.0F, 0.0F));
-    const float last = float(expected + above);
-    const float rate = metal::log(mean);
-    const Count top = Count::of(last, last * rate - mean - log_gamma(last + 1.0F), gamma_tails(last + 1.0F, mean).x);
-    const auto lower = [&](const uint, const Count held) { return Count::of(held.at - 1.0F, held.mass + metal::log(held.at) - rate, held.next); };
-    return fold(Steps<below + above>(expected + above), top, lower, [&](const Count held) { return held.next <= tail; }).at;
-}
-
-// --- [POWERS]
-
-static inline auto power_extent(const float integral, const float exponent) -> float {
-    return metal::exp(metal::abs(exponent * integral) < metal::sqrt(FLT_EPSILON) ? integral : -metal::log(1.0F - exponent * integral) / exponent);
-}
 
 // --- [LAWS]
 

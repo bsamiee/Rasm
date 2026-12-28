@@ -323,7 +323,7 @@ static inline auto local_scattering(const metal_local_light light, const Phase p
         const float draw = metal::fract(2.0F * segment.draw);
         const float2 turn = bearing(draw * angle);
         const float swept = metal::fma(before, before, squared) * turn.y / (reach * turn.x - before * turn.y);
-        const float flown = mean_depth > metal::sqrt(FLT_EPSILON) ? -segment.width * metal::log(1.0F - draw * mean_depth * survival) / mean_depth : draw * segment.width;
+        const float flown = mean_depth > 0.0F ? -segment.width * log1p(-draw * mean_depth * survival) / mean_depth : draw * segment.width;
         const float inside = metal::clamp(segment.draw < 0.5F ? swept : flown, 0.0F, segment.width);
         const float relative = inside / segment.width;
         const float falloff = 1.0F / metal::fma(before + inside, before + inside, squared);
