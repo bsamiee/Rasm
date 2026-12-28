@@ -402,7 +402,7 @@
         "steel_weld": {
             "source": "The law of stainless held for the seconds an arc takes to pass, 1700 K at the toe. The excess falls by 2.72 over 6.4 mm on 9.5 mm plate of 304L, read on its back (Metals 2025, 15:1371, table 8). Thin sheet carries it further",
             "base": "stainless",
-            "heat": { "temperature": 1700.0, "ambient": 298.0, "reach": 0.0064 },
+            "heat": { "temperature": 1700.0, "ambient": 298.0, "reach": 0.0064, "beyond": 0.0 },
             "hold": 8.0
         }
     },
@@ -427,7 +427,7 @@
             "source": "A closed run round a thin tube, the gas gone while the metal was still hot. The toe stood at the melting point. Sizes and reach are estimates",
             "synonyms": ["orbital weld", "TIG titanium exhaust weld"],
             "base": "gas_tungsten_arc",
-            "tint": { "base": "titanium", "heat": { "temperature": 1941.0, "reach": 0.005 } },
+            "tint": { "base": "titanium", "heat": { "temperature": 1941.0, "reach": 0.005, "beyond": 0.0 } },
             "width": 0.004,
             "shield": 0.003,
             "hand": 0.08,

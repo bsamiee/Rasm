@@ -1,78 +1,26 @@
 [
-    {
-        "name": "brass-brushed",
-        "reference": "Brushed Brass Metal_13339_Poliigon",
-        "width": 0.3,
-        "formed": [
-            { "stage": "material_alloy", "base": "brass" },
-            { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
-            { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
-            { "stage": "material_tarnish", "base": "brass" }
-        ]
-    },
-    {
-        "name": "brass-cast",
-        "reference": "Cast Brass Metal_13341_Poliigon",
-        "width": 0.3,
-        "formed": [
-            { "stage": "material_alloy", "base": "brass" },
-            { "stage": "material_metal_finish", "base": "sand_skin", "waves": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, "uneven", { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }], "seed": 190, "name": "skin" },
-            { "stage": "material_metal_finish", "base": "gas_pores", "seed": 191, "name": "pores" },
-            { "stage": "material_tarnish", "base": "brass" }
-        ]
-    },
-    {
-        "name": "brass-hammered",
-        "reference": "Hammered Brass_Textures",
-        "width": 0.3,
-        "formed": [
-            { "stage": "material_alloy", "base": "brass" },
-            { "stage": "material_metal_finish", "base": "hammer", "waves": [{ "amplitude": 0.0008, "wavelength": 0.12, "stretch": 1.0 }], "seed": 200, "name": "hammer" },
-            { "stage": "material_metal_finish", "base": "buff", "tool": { "removal": 6e-5, "bridging": 0.02 }, "roughness": 0.1, "seed": 201, "name": "buff" },
-            { "stage": "material_tarnish", "base": "aged_brass" },
-            { "stage": "material_corrosion", "base": "brown_copper" }
-        ]
-    },
-    {
-        "name": "brass-polished",
-        "reference": "Polished Brass Metal_13344_Poliigon",
-        "width": 0.3,
-        "formed": [
-            { "stage": "material_alloy", "base": "brass" },
-            { "stage": "material_metal_finish", "base": "buff", "waves": ["sheet", "buffed"], "seed": 110 },
-            { "stage": "material_scratches", "base": "ticks" },
-            { "stage": "material_tarnish", "base": "brass" },
-            { "stage": "material_fingerprints", "base": "carried" }
-        ]
-    },
+    { "name": "brass-brushed", "reference": "Brushed Brass Metal_13339_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "chain": "satin_finish" }, { "stage": "material_tarnish", "base": "brass" }] },
+    { "name": "brass-cast", "reference": "Cast Brass Metal_13341_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "chain": "sand_cast_skin" }, { "stage": "material_tarnish", "base": "brass" }] },
+    { "name": "brass-hammered", "reference": "Hammered Brass_Textures", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "chain": "hammered_finish" }, { "stage": "material_tarnish", "base": "aged_brass" }, { "stage": "material_corrosion", "base": "brown_copper" }] },
+    { "name": "brass-polished", "reference": "Polished Brass Metal_13344_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "stage": "material_metal_finish", "base": "mirror_polish" }, { "stage": "material_tarnish", "base": "brass" }, { "chain": "handling_marks" }] },
     {
         "name": "brass-polished-brushed",
         "reference": "Polished Brushed Brass Metal_13316_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "brass" },
-            { "stage": "material_metal_finish", "base": "polish", "waves": ["sheet", "buffed"], "seed": 260, "name": "polish" },
+            { "stage": "material_metal_finish", "base": "polish", "name": "polish" },
             { "stage": "material_tarnish", "base": "brass" }
         ]
     },
-    {
-        "name": "gold-cast-pitted",
-        "reference": "Pitted Cast Gold Metal_13380_Poliigon",
-        "width": 0.3,
-        "formed": [
-            { "stage": "material_alloy", "base": "gold" },
-            { "stage": "material_metal_finish", "base": "sand_skin", "waves": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, "uneven", { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }], "seed": 290, "dents": [{ "name": "grains", "share": 2.0, "size": 0.0005, "depth": -0.17 }], "name": "skin" },
-            { "stage": "material_metal_finish", "base": "gas_pores", "seed": 291, "dents": [{ "name": "pores", "share": 0.118, "size": 0.0014, "depth": 0.275, "clustering": { "reach": [0.015, 0.015, 0.0], "contrast": 1.8 } }], "name": "pores" },
-            { "stage": "material_tarnish", "base": "fresh" }
-        ]
-    },
+    { "name": "gold-cast-pitted", "reference": "Pitted Cast Gold Metal_13380_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "gold" }, { "chain": "pitted_cast_skin" }, { "stage": "material_tarnish", "base": "fresh" }] },
     {
         "name": "gold-polished",
         "reference": "Polished Gold Metal_13382_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "gold" },
-            { "stage": "material_metal_finish", "base": "buff", "waves": ["sheet", "buffed"], "seed": 110 }
+            { "stage": "material_metal_finish", "base": "mirror_polish" }
         ]
     }
 ]
