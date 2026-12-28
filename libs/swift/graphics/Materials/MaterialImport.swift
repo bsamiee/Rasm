@@ -111,13 +111,13 @@ extension MaterialLibrary {
         let source = try? files.data(name).map { data throws(RenderingError) in try OpenEXRSource(data, named: name) }
         let isOwn = source?.file.attributes.keys.contains { name in name.hasPrefix("material:") } ?? false
         let address = files.place(of: name) ?? name
-        switch isOwn ? source : nil {
-        case nil: return nil
-        case let source?:
+        switch (source, isOwn) {
+        case (let source?, true):
             switch await Result(catching: { () async throws(RenderingError) in try await maps(of: source, named: name, at: address, progress: progress) }) {
             case .success(let material): return material
             case .failure(let error): return MaterialImport(address: address, name: name, surface: .refused(error.named(name)))
             }
+        case (_, _): return nil
         }
     }
 
