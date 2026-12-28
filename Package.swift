@@ -369,7 +369,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "Viewport", "libs/swift/ui/Viewport", ["Concurrency", "Effects", "Interface", "Materials", "MaterialsLayout", "Meshes", "Pointer", "Rendering", "ShadingLayout", "ViewportLayout", "Algorithms", "MemberwiseInit",
-                "OrderedCollections"], swift: resourceSwiftSettings), Suite([], metal: ["Effects", "Rendering"])
+                "OrderedCollections"], swift: resourceSwiftSettings), Suite([], metal: ["Effects", "Meshes", "Rendering"])
     )
 ]
 
