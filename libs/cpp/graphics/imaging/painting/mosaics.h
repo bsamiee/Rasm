@@ -179,8 +179,8 @@ struct Placed_lamp {
         const auto near = [&] {
             const float3 way = setting.distance * setting.lamp.direction() - float3(place, 0.0F);
             const float falloff = metal::powr(setting.distance / metal::length(way), 3.0F);
-            const float light = metal::mix(falloff, 1.0F, setting.lamp.ambient);
-            return Placed_lamp{with<&Sheet_light::toward, &Sheet_light::ambient>(setting.lamp, packed_float3(way), safe_div(setting.lamp.ambient, light)), light};
+            const float attenuation = metal::mix(falloff, 1.0F, setting.lamp.ambient);
+            return Placed_lamp{with<&Sheet_light::toward, &Sheet_light::ambient>(setting.lamp, packed_float3(way), safe_div(setting.lamp.ambient, attenuation)), attenuation};
         };
         return setting.distance > 0.0F ? near() : Placed_lamp{setting.lamp, 1.0F};
     }
