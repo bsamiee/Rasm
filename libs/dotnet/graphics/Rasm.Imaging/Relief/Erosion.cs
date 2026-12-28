@@ -13,6 +13,7 @@ namespace Rasm.Imaging.Relief;
 public sealed record ErosionStorm(
     [property: Description("Depth of water one brings to the mean plane, or to open ground where a picture tells what reaches each face")] UnitsNet.Length Rain,
     [property: Description("How many there are")] float Storms) {
+    [Description("Share of them that come from behind an upright face and miss it, 0 for storms stated as they meet it and 0.595 for those of a year from every side alike")][Range(0f, 1f)] public float Behind { get; init; }
     [Description("Direction that is up, to the right, down and out of a face drawn flat, (0, 0, 1) on a floor. Omit for the way each texel stands")] public Option<Vector3> Up { get; init; }
     [Description("Way rain crosses a face for each meter it comes closer, to the right and down, on an object that of a wall it meets")] public Vector2 Slant { get; init; }
     [Description("Deviation of the slant over its mean, as drops differ. A shelter ends in an edge this soft")][Range(0f, 1f)] public float Scatter { get; init; }
@@ -58,7 +59,7 @@ public sealed record ReliefErosion(ErosionStorm Storm, ErosionGround Ground) {
     public Relief_erosion Parameters() => new() {
         storm = new() {
             up = Storm.Up.IfNone(Vector3.Zero), slant = Storm.Slant, push = new Vector2((float)Storm.Push.Right.Meters, (float)Storm.Push.Down.Meters), scatter = Storm.Scatter, wake = Storm.Wake,
-            rain = (float)Storm.Rain.Meters, film = (float)Storm.Film.InverseMeters, storms = Storm.Storms, fall = Storm.Fall.Map(static fallen => (float)fallen.Depth.Meters).IfNone(0f),
+            rain = (float)Storm.Rain.Meters, film = (float)Storm.Film.InverseMeters, storms = Storm.Storms, behind = Storm.Behind, fall = Storm.Fall.Map(static fallen => (float)fallen.Depth.Meters).IfNone(0f),
             dust = Storm.Fall.Map(static fallen => Gamut.StandardRgb.Linear(fallen.Color).AsVector3()).IfNone(Vector3.Zero),
         },
         ground = new() {
