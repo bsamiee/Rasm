@@ -579,6 +579,18 @@ struct Readings {
         const auto read = plan.inputs | std::views::transform([&](const Input& input) { return of(input.field, reach(reading)); }) | std::ranges::to<std::vector>();
         return plan.constant ? std::vector<std::size_t>{} : joined(read, plan.own | std::views::transform([&](const Followed& found) { return followed(reading, found); }));
     }
+
+    auto places() const -> std::vector<std::size_t> {
+        std::vector<std::size_t> held(count());
+        const auto wanted = [&](std::size_t reading) {
+            auto read = read_by(reading) | std::views::transform([&](std::size_t each) { return held[each]; }) | std::ranges::to<std::vector>();
+            std::ranges::sort(read, std::ranges::greater{});
+            return std::ranges::fold_left(std::views::indices(read.size()), read.size(), [&](std::size_t most, std::size_t index) { return std::max(most, index + read[index]); });
+        };
+        std::ranges::for_each(
+            std::views::indices(plans.size()), [&](std::size_t each) { std::ranges::for_each(reaches, [&](field_reach reach) { held[of(each, reach)] = wanted(of(each, reach)); }); });
+        return held;
+    }
 };
 
 auto reached(std::size_t count, const std::vector<std::size_t>& roots, auto next) -> std::vector<std::size_t> {
@@ -855,7 +867,18 @@ auto lowered(const field_graph& graph, const field_storage* _Nullable stated) ->
     const auto varying = controls | std::views::filter(std::not_fn(even)) | std::ranges::to<std::vector>();
     const auto roots = [&](const std::vector<Followed>& from) { return joined(from | std::views::transform(field_of) | std::ranges::to<std::vector>(), results); };
     const Readings readings{plans};
-    const auto order = reached(readings.count(), roots(varying), std::bind_front(&Readings::read_by, readings));
+    const auto arranged = [&](auto next) {
+        auto steps = reached(readings.count(), roots(varying), next);
+        Places held{readings, steps};
+        return std::pair{std::move(steps), std::move(held)};
+    };
+    const auto deepest = [&, needed = readings.places()](std::size_t reading) {
+        auto read = readings.read_by(reading);
+        std::ranges::stable_sort(read, std::ranges::greater{}, [&](std::size_t each) { return needed[each]; });
+        return read;
+    };
+    const auto first = arranged(deepest);
+    const auto [order, places] = first.second.refused ? arranged(std::bind_front(&Readings::read_by, readings)) : first;
     const auto every = reached(plans.size(), roots(controls), [&](std::size_t field) { return plans[field].reads; });
     const bool moving = std::ranges::any_of(every, [&](std::size_t field) {
         const field_type& type = type_of(graph, plans[field].type);
@@ -883,7 +906,6 @@ auto lowered(const field_graph& graph, const field_storage* _Nullable stated) ->
             .reach = chain.reach
         };
     };
-    const Places places{readings, order};
     const auto broken = earliest(order | std::views::transform([&](std::size_t reading) { return plans[readings.field(reading)].fault; }));
     const auto fault = broken ? broken : earliest(varying | std::views::transform(fault_of));
     const auto crowded = order.size() > field_steps_limit ? std::optional{Refused{.cause = field_refusal_steps, .field = readings.field(order.back()) + 1UZ}} : places.refused;
