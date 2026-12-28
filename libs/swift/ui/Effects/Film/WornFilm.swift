@@ -86,11 +86,7 @@ extension WornFilm {
     public var withoutFlashes: Self {
         with { film in
             film.gate?.motion.flicker = 0
-            film.leaks = leaks.filter { leak in leak.light.place == .gate }.map { leak in
-                var steady = leak
-                steady.light.flicker = 0
-                return steady
-            }
+            film.leaks = leaks.compactMap { leak in leak.light.steady.map { light in Leak(light: light, tint: leak.tint, advance: leak.advance) } }
         }
     }
 
@@ -121,7 +117,7 @@ extension WornFilm {
         let size = SIMD2(max(Float(placed.width), .leastNormalMagnitude), max(Float(placed.height), .leastNormalMagnitude))
         let shown = Film_frame(
             gauge: gauge.covering(picture: SIMD2(gauge.picture.x, gauge.picture.x * size.y / size.x)), stage: .print, index: index(at: time), reel: reel, pixel: gauge.picture.x / size.x, origin: .init())
-        let exposed = leaks.prefix(Int(Light_leak_limit.light_leak_limit_leaks.rawValue))
+        let exposed = leaks.prefix(Int(light_leak_limit_leaks.rawValue))
         let lists = [
             Data(elements: exposed.map { leak in leak.record(on: shown) }), camera?.marks.rows(at: .strip) ?? Data(), print?.marks.rows(at: .strip) ?? Data(), gate?.marks.rows(at: .gate) ?? Data()
         ]

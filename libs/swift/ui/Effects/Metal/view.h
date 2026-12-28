@@ -20,6 +20,22 @@ struct View_layer {
     auto sample(const float2 at) const -> float4 { return metal::all(at > first && at < last) ? float4(layer.sample(at)) : float4(0.0F); }
 };
 
+struct View_picture {
+    Effect_picture image;
+    shading_color_encoding encoding;
+
+    auto get_width(const uint level = 0U) const -> uint { return image.get_width(level); }
+
+    auto get_height(const uint level = 0U) const -> uint { return image.get_height(level); }
+
+    auto get_num_mip_levels() const -> uint { return image.get_num_mip_levels(); }
+
+    auto read(const uint2 texel, const uint level = 0U) const -> float4 {
+        const float4 stored = image.read(texel, level);
+        return image.numbers() ? stored : display_decoded(stored, encoding);
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto swiftui_pixel_width(const float2 position) -> float {
@@ -52,9 +68,9 @@ static inline auto view_site(const Site site, const half4 color, const thread ef
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template <typename Effect>
+template <typename Effect, bool Varied>
 [[stitchable]] half4 effect_view(const float2 position,
-    const decltype(view_input(effect_site<Effect>(metal::declval<Layer_site<View_layer>>(), 0, 0))) input,
+    const decltype(view_input(effect_site<Effect>(metal::declval<Layer_site<View_layer>>(), 0, 0, 0, 0))) input,
     const float4 bounds,
     const device void* const record,
     const int size,
@@ -66,12 +82,18 @@ template <typename Effect>
     const float pixel = swiftui_pixel_width(position);
     const auto shown = [&](const effect_placement placed) __attribute__((always_inline)) {
         const shading_color_encoding encoding = swiftui_display_encoding(palette[0], palette[1]);
-        const Site site{bounds, position, pixel, encoding, part_of(image, placed.picture), float4(0.0F), palette + 2, step_after<Effect>(record), placed.reads};
-        return applied<Effect>(view_site(site, input, placed), record, size, part_of(image, placed.mask), placed);
+        const Placed_rows rows(placement);
+        const auto picture = [&](const uint index) { return View_picture{rows.picture(image, index), encoding}; };
+        const Site site{
+            bounds, position, pixel, encoding, placed.image != 0U ? rows.picture(image, placed.image - 1U) : Effect_picture{}, float4(0.0F), palette + 2, step_after<Effect>(record), placed.reads
+        };
+        return applied<Effect, Varied>(view_site(site, input, placed), record, size, placed, rows.chain(placed.chain), Field_textures{nullptr, bounds.zw}, picture);
     };
     return half4(load_record<effect_placement>(placement, placement_size, [&] { return view_content(input, position); }, shown));
 }
 
-#define INSTANTIATE_NAMED_VIEW(name, ...) INSTANTIATE(name, stitchable, effect_view, __VA_ARGS__)
+#define INSTANTIATE_NAMED_VIEW(name, ...) \
+    INSTANTIATE(name, stitchable, effect_view, __VA_ARGS__, false); \
+    INSTANTIATE(name "_varied", stitchable, effect_view, __VA_ARGS__, true)
 
 #define INSTANTIATE_VIEW(record) INSTANTIATE_NAMED_VIEW(#record "_view", record)

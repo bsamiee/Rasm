@@ -33,8 +33,6 @@ s/\b(0x[0-9a-fA-F.]+p[+-]?[0-9]+|([0-9]+\.[0-9]*|\.[0-9]+)(e[+-]?[0-9]+)?|[0-9]+
 s/\[\[threadgroup_space\([^)]*\)\]\]//g
 s/^( +)threadgroup_space ([^&*()=;]+) ([A-Za-z_][A-Za-z0-9_]*)((\[[^]]*\])*);$/\1\2 (\&\3)\4 = metal::emulation::group_memory<\2\4, decltype([] {})>();/
 s/\bthreadgroup_space\b//g
-s/((static |inline |constexpr )*)auto (([A-Za-z_][A-Za-z0-9_]*::)+)(operator *(\(\)|[^ (]+)|[A-Za-z_][A-Za-z0-9_]*)\(([^()]*)\) const constant_space/template <typename> \1auto \3\5(\7) const/g
-s/((static |inline |constexpr )*)auto (operator *(\(\)|[^ (]+)|[A-Za-z_][A-Za-z0-9_]*)\(([^()]*)\) const constant_space/template <typename = void> \1auto \3(\5) const/g
 s/\b(const +constant_space|constant_space( +const)?)\b/const/g
 s/\.([xyzw]{2,4}|[rgba]{2,4})\b([^(]|$)/.get_\1()\2/g
 s/\.get_(arg|bag|bar|barb|brag|gab|gag|garb|grab|rag)\(\)/.\1/g

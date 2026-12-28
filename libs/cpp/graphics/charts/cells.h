@@ -359,7 +359,7 @@ struct Reading {
 static inline auto isoline_ink(const chart_isolines lines, const value_scale scale, const float value, const float2 slope) -> float {
     constexpr float2 crowded(0.35F, 0.75F);
     const float steep = metal::length(slope);
-    const float rise = value - value_scale_coordinate(scale, lines.origin);
+    const float rise = value_scale_coordinate(scale, value) - value_scale_coordinate(scale, lines.origin);
     const auto drawn = [&](const float interval, const float width) {
         const float open = 1.0F - metal::smoothstep(crowded.x, crowded.y, steep / interval);
         const float away = shading::periodic_distance(rise / interval) * interval / steep;

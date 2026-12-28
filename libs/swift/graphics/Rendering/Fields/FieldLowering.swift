@@ -48,8 +48,11 @@ package struct FieldMeasurement: Equatable, Sendable {
     package var shutter: Double = 0
     package var measurements: [FieldMeasurement] = []
     package var prepared: [Field: FieldPicture] = [:]
+    package var content: FieldPicture? = nil
 
-    fileprivate func record(of field: Field) -> AuthoredRecord { prepared[field].map { picture in Field.picture(picture).record } ?? field.record }
+    fileprivate func shown(_ record: AuthoredRecord) -> AuthoredRecord { content.map(record.showing) ?? record }
+
+    fileprivate func record(of field: Field) -> AuthoredRecord { shown(prepared[field].map { picture in Field.picture(picture).record } ?? field.record) }
 
     fileprivate func order(of roots: [Field]) -> OrderedSet<Field> {
         func visit(_ field: Field, _ order: inout OrderedSet<Field>) {
@@ -65,20 +68,33 @@ package struct FieldMeasurement: Equatable, Sendable {
 }
 
 package struct LoweredRecord: Equatable, Sendable {
+    package let heading: Data
     package let bytes: Data
     package let chain: Data
     package let pictures: [FieldPicture]
     package let reach: Double
     package let isMoving: Bool
     package let readsContent: Bool
+
+    package func heading<Heading: BitwiseCopyable>(as _: Heading.Type) -> Heading { heading.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Heading.self) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LOWERING]
 
+extension Field { package var readsContent: Bool { FieldConditions().order(of: [self]).contains { field in field.record.pictures.contains { picture in picture.source == .content } } } }
+
 extension AuthoredRecord {
+    package func lowered(behind heading: Self, under conditions: FieldConditions = .init(), types: FieldTypes = .shared) throws(FieldRefusal) -> LoweredRecord {
+        try conditions.shown(heading.followed(by: self)).lowered(from: RecordArena.aligned(heading.bytes.count), under: conditions, types: types)
+    }
+
     package func lowered(under conditions: FieldConditions = .init(), types: FieldTypes = .shared) throws(FieldRefusal) -> LoweredRecord {
+        try conditions.shown(self).lowered(from: 0, under: conditions, types: types)
+    }
+
+    private func lowered(from start: Int, under conditions: FieldConditions, types: FieldTypes) throws(FieldRefusal) -> LoweredRecord {
         let results = OrderedSet(fields)
         let order = conditions.order(of: controls.map(\.following.field) + results)
         let records = order.map(conditions.record(of:))
@@ -118,9 +134,10 @@ extension AuthoredRecord {
         let lowered = try unsafe lower(into: chain, slots, sized: sized)
         let numbered = unsafe UnsafeBufferPointer(start: slots, count: Int(lowered.pictures)).compactMap { slot in unsafe writer.picture(in: slot) }
         let bound = OrderedSet(numbered).union(pictures.filter { picture in picture.source != .content })
+        let laid = unsafe packed(record, from: start, pictures: bound)
         return unsafe LoweredRecord(
-            bytes: packed(record, pictures: bound), chain: Data(bytes: chain, count: Int(lowered.bytes)), pictures: bound.elements, reach: Double(lowered.reach), isMoving: lowered.moving != 0,
-            readsContent: lowered.content != 0 || pictures.contains { picture in picture.source == .content })
+            heading: laid.prefix(start), bytes: Data(laid.dropFirst(start)), chain: Data(bytes: chain, count: Int(lowered.bytes)), pictures: bound.elements, reach: Double(lowered.reach),
+            isMoving: lowered.moving != 0, readsContent: lowered.content != 0 || pictures.contains { picture in picture.source == .content })
     }
 
     private static func numbered(_ fields: OrderedSet<Field>) -> [Field: UInt32] { Dictionary(uniqueKeysWithValues: zip(fields, UInt32(1)...)) }
@@ -137,17 +154,18 @@ extension AuthoredRecord {
         }
     }
 
-    @unsafe private func packed(_ record: UnsafeMutableRawPointer, pictures: OrderedSet<FieldPicture>) -> Data {
+    @unsafe private func packed(_ record: UnsafeMutableRawPointer, from start: Int, pictures: OrderedSet<FieldPicture>) -> Data {
         unsafe members.reduce(into: Data(bytes: record, count: bytes.count)) { data, member in
             switch member.content {
             case .field: ()
             case .picture(let picture):
                 unsafe data.store(
-                    field_picture_slot(texture: nil, path: nil, content: picture.holds, form: picture.form, slot: UInt32(pictures.firstIndex(of: picture).map { index in index + 1 } ?? 0)), at: member.offset)
+                    field_picture_slot(texture: nil, path: nil, content: picture.holds, form: picture.form, slot: UInt32(pictures.firstIndex(of: picture).map { index in index + 1 } ?? 0)),
+                    at: member.offset)
             case .rows(let rows, let count):
                 let first = unsafe record.load(fromByteOffset: member.offset, as: UnsafeRawPointer?.self)
-                data.append(Data(count: (RecordArena.alignment - data.count % RecordArena.alignment) % RecordArena.alignment))
-                unsafe data.store(field_knot_rows(first: nil, count: UInt32(count), offset: UInt32(data.count)), at: member.offset)
+                data.append(Data(count: RecordArena.aligned(data.count) - data.count))
+                unsafe data.store(field_knot_rows(first: nil, count: UInt32(count), offset: UInt32(data.count - (member.offset < start ? 0 : start))), at: member.offset)
                 unsafe first.map { first in unsafe data.append(Data(bytes: first, count: rows.count)) }
             }
         }

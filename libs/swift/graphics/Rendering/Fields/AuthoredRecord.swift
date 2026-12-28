@@ -33,6 +33,27 @@ public struct AuthoredRecord: Equatable, Sendable {
         controls = members.compactMap(\.part.control)
     }
 
+    private init(name: String, bytes: Data, members: [Member], controls: [FieldControl]) { (self.name, self.bytes, self.members, self.controls) = (name, bytes, members, controls) }
+
+    package func followed(by rows: Data) -> Self { rows.isEmpty ? self : followed(by: Self(name: name, bytes: rows, members: [], controls: [])) }
+
+    package func followed(by next: Self) -> Self {
+        let start = RecordArena.aligned(bytes.count)
+        return Self(
+            name: name, bytes: bytes + Data(count: start - bytes.count) + next.bytes, members: members + next.members.map { member in Member(offset: member.offset + start, content: member.content) },
+            controls: controls + next.controls.map { control in control.moved(by: start) })
+    }
+
+    internal func showing(_ content: FieldPicture) -> Self {
+        let shown = members.map { member in
+            switch member.content {
+            case .picture(let picture) where picture.source == .content: Member(offset: member.offset, content: .picture(content))
+            case .field, .picture, .rows: member
+            }
+        }
+        return Self(name: name, bytes: bytes, members: shown, controls: controls)
+    }
+
     internal var reads: [Field] { fields + controls.map(\.following.field) }
 
     package var fields: [Field] {

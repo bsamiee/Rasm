@@ -1,7 +1,6 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/light/sources.h"
-#include "graphics/shading/light/surroundings.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"

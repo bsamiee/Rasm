@@ -30,10 +30,13 @@ struct SurfacePicture {
         let positions: any MTLTexture
         let normals: (any MTLTexture)?
         let identities: any MTLTexture
+
+        var textures: [(any MTLTexture)?] { [positions, normals, identities, nil] }
     }
 
     let planes: SurfacePlanes
     let camera: Camera
+    let pixel: Float
     let cuts: [viewport_plane]
     let colors: (buffer: any MTLBuffer, count: UInt32)
     let number: (Int) -> UInt32?
@@ -79,14 +82,14 @@ extension SurfacePicture {
         }
         var record = tones.record
         (record.camera, record.colors) = (try camera.view(of: picture), colors.count)
-        let bindings = Pass.bindings([picture, faces.positions, faces.normals, tones.table, nil, measured?.values, faces.identities], buffers: [.value(record), .buffer(colors.buffer)])
+        let bindings = Pass.bindings([picture] + faces.textures + [tones.table, nil, measured?.values], buffers: [.value(record), .buffer(colors.buffer)])
         return [measured?.pass].compactMap(\.self) + [Pass("viewport_toned", bindings: bindings, library: .bundle(EffectLibrary.bundle))]
     }
 
     private func relieved(_ relief: viewport_relief, over color: any MTLTexture, into picture: any MTLTexture) throws(RenderingError) -> Pass {
         var record = relief
-        record.camera = try camera.view(of: picture)
-        return Pass("viewport_relieved", bindings: Pass.bindings([picture, color, faces.positions, faces.normals], buffers: [.value(record)]), library: .bundle(EffectLibrary.bundle))
+        (record.camera, record.pixel) = (try camera.view(of: picture), pixel)
+        return Pass("viewport_relieved", bindings: Pass.bindings([picture] + faces.textures + [color], buffers: [.value(record)]), library: .bundle(EffectLibrary.bundle))
     }
 
     // --- [MARKS]
@@ -95,7 +98,7 @@ extension SurfacePicture {
         let rows = try marks.marks(numbering: number)
         let ink = try plane(.rgba16Float, "Viewport.Ink", graph: &graph)
         var record = marks.record
-        (record.camera, record.count) = (try camera.view(of: ink), UInt32(rows.count))
+        (record.camera, record.pixel, record.count) = (try camera.view(of: ink), pixel, UInt32(rows.count))
         let origin = SIMD3<Double>(Double(record.frame.origin.x), Double(record.frame.origin.y), Double(record.frame.origin.z))
         let placed = viewport_plane(origin: packed_float3(camera.scene(origin)), across: record.frame.across, up: record.frame.up)
         record.frame = marks.plane.map { plane in plane.record(in: camera) } ?? placed
@@ -108,8 +111,8 @@ extension SurfacePicture {
             record.weights = packed_float3(x: 1, y: 0, z: 0)
             tone = (values, [try measure.pass(over: faces, from: camera, into: values)])
         }
-        let buffers: [Pass.Argument?] = [.value(record), .array(rows), cuts.isEmpty ? nil : .array(cuts)]
-        let drawn = Pass("viewport_marked", bindings: Pass.bindings([ink, faces.positions, tone.picture, faces.normals, faces.identities], buffers: buffers), library: .bundle(EffectLibrary.bundle))
+        let buffers: [Pass.Argument] = [.value(record), .array(rows), .array(cuts.isEmpty ? [record.frame] : cuts)]
+        let drawn = Pass("viewport_marked", bindings: Pass.bindings([ink] + faces.textures + [tone.picture], buffers: buffers), library: .bundle(EffectLibrary.bundle))
         return rows.isEmpty ? [] : tone.passes + [drawn] + (try ImagePresentation().passes(ink, into: picture, load: .load))
     }
 

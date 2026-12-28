@@ -12,9 +12,10 @@ extension VectorPath {
         within reach: Float, rule: vector_fill_rule = .nonzero, placedBy transform: simd_float3x3 = matrix_identity_float3x3, flatness: Float = 0x1p-9, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try RenderingError.require(reach.isFinite && reach >= 0 && points.allSatisfy(\.isFinite), .parameters)
+        func placed(_ point: SIMD2<Float>, weight: Float = 1) -> SIMD3<Float> { weight * simd_mul(transform, SIMD3<Float>(point, 1)) }
         let arcs = curves.flatMap { curve in
-            let ends = [curve.start, curve.start_control, curve.end_control, curve.end]
-            return Self.arcs(zip(ends, [1, curve.weight, curve.weight, 1]).map { end, weight in weight * (transform * SIMD3(end, 1)) }, within: max(flatness, 0x1p-11))
+            let controls = [placed(curve.start), placed(curve.start_control, weight: curve.weight), placed(curve.end_control, weight: curve.weight), placed(curve.end)]
+            return Self.arcs(controls, within: max(flatness, 0x1p-11))
         }
         let count = UInt32(arcs.count)
         let size = unsafe vector_outline_tree_size(arcs, count)
@@ -52,15 +53,16 @@ extension VectorPath {
         let places = controls.map { control in SIMD2(control.x, control.y) / control.z }
         let bend = (places[3] - places[0]) - 3 * (places[2] - places[1])
         let depths = controls.map(\.z)
-        let spread = (depths.max() ?? 1) / (depths.min() ?? 1) - 1
+        let (least, most) = (depths.min() ?? 0, depths.max() ?? 0)
+        let spread = most / least - 1
         let reach = places.map { place in simd_distance(place, places[0]) }.max() ?? 0
         let isFlat = simd_length(bend) <= flatness * Float(432).squareRoot() && spread * reach <= flatness
-        switch depths.min() ?? 0 {
+        switch least {
         case ...0: return []
         case _ where isFlat || depth == 0:
             return [vector_arc(start: places[0], control: 0.75 * (places[1] + places[2]) - 0.25 * (places[0] + places[3]), end: places[3], placed: 0)]
         default:
-            let halves = (1..<controls.count).reductions(controls) { row, _ in zip(row, row.dropFirst()).map { one, next in 0.5 * (one + next) } }
+            let halves = (1..<controls.count).reductions(controls) { row, _ -> [SIMD3<Float>] in zip(row, row.dropFirst()).map { one, next in 0.5 * (one + next) } }
             return arcs(halves.compactMap(\.first), within: flatness, depth: depth - 1) + arcs(halves.reversed().compactMap(\.last), within: flatness, depth: depth - 1)
         }
     }

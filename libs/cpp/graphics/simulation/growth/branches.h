@@ -48,15 +48,101 @@ typedef struct simulation_branch_scene {
 
 static_assert(sizeof(simulation_branch_parameters) == 88U && alignof(simulation_branch_parameters) == 4U && __builtin_offsetof(simulation_branch_parameters, seed) == 60U);
 
+// --- [PRESETS]
+
+PRESET simulation_branch_parameters simulation_branch_parameters_fibrous_root = {
+    .spacing = 0.004F,
+    .reach = 0.03F,
+    .clearance = 0.0025F,
+    .step = 0.001F,
+    .speed = 1.2e-7F,
+    .duration = INFINITY,
+    .persistence = 0.004F,
+    .wander = 0.7F,
+    .forking = 0.5F,
+    .pull = {0.0F, 0.25F, 0.0F},
+    .meeting = simulation_branch_meeting_apart,
+    .generations = 1U,
+    .most = 1U << 16U,
+    .seed = {.seed = 1},
+    .girth = {.tip = 0.00015F, .widest = 0.004F, .power = 2.0F, .thickening = 0.001F}
+};
+PRESET simulation_branch_parameters simulation_branch_parameters_tree_root = {
+    .spacing = 0.012F,
+    .reach = 0.06F,
+    .clearance = 0.006F,
+    .step = 0.001F,
+    .speed = 1.2e-7F,
+    .duration = INFINITY,
+    .persistence = 0.12F,
+    .wander = 0.6F,
+    .forking = 0.35F,
+    .pull = {0.0F, 1.5F, 0.0F},
+    .meeting = simulation_branch_meeting_apart,
+    .generations = 3U,
+    .most = 1U << 16U,
+    .seed = {.seed = 1},
+    .girth = {.tip = 0.00015F, .widest = 0.01F, .power = 2.0F, .thickening = 0.004F}
+};
+PRESET simulation_branch_parameters simulation_branch_parameters_leaf_vein = {
+    .spacing = 0.0012F,
+    .reach = 0.012F,
+    .clearance = 0.0009F,
+    .step = 0.0003F,
+    .speed = 1.2e-7F,
+    .duration = INFINITY,
+    .persistence = 0.0008F,
+    .wander = 0.15F,
+    .forking = 1.0F,
+    .meeting = simulation_branch_meeting_joined,
+    .generations = 4U,
+    .most = 1U << 16U,
+    .seed = {.seed = 1},
+    .girth = {.tip = 3.0e-5F, .widest = 0.0009F, .power = 3.0F}
+};
+PRESET simulation_branch_parameters simulation_branch_parameters_coral = {
+    .spacing = 0.02F,
+    .reach = 0.09F,
+    .clearance = 0.014F,
+    .step = 0.004F,
+    .speed = 3.0e-9F,
+    .duration = INFINITY,
+    .persistence = 0.012F,
+    .wander = 0.4F,
+    .forking = 0.8F,
+    .pull = {0.0F, -0.4F, 0.0F},
+    .meeting = simulation_branch_meeting_apart,
+    .generations = 1U,
+    .most = 1U << 16U,
+    .seed = {.seed = 1},
+    .girth = {.tip = 0.005F, .widest = 0.03F, .power = 2.6F, .thickening = 0.01F}
+};
+PRESET simulation_branch_parameters simulation_branch_parameters_crack = {
+    .spacing = 0.05F,
+    .reach = 0.25F,
+    .clearance = 0.035F,
+    .step = 0.004F,
+    .speed = 0.05F,
+    .duration = INFINITY,
+    .persistence = 0.1F,
+    .wander = 0.7F,
+    .forking = 0.06F,
+    .meeting = simulation_branch_meeting_stopped,
+    .generations = 3U,
+    .most = 1U << 16U,
+    .seed = {.seed = 1},
+    .girth = {.tip = 0.0001F, .widest = 0.0015F, .power = 4.0F}
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING(
-    "Grows trees from their tips toward open ground, after Runions. Gives the stations that takes, and writes them where capacity holds that many. The same scene gives the same rows") size_t
-    simulation_branches_grow(const simulation_branch_scene* scene, field_branch_station* _Nullable stations, size_t capacity, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]]
+MEANING("Grows trees from their tips toward open ground, after Runions. Gives the stations that takes, and writes them where capacity holds that many. The same scene gives the same rows")
+size_t simulation_branches_grow(const simulation_branch_scene* scene, field_branch_station* _Nullable stations, size_t capacity, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

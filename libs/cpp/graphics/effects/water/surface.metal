@@ -2,7 +2,7 @@
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/media.h"
-#include "graphics/shading/light/surroundings.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/lit_surface.h"

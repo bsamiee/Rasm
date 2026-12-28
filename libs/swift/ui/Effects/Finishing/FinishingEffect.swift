@@ -84,7 +84,7 @@ public enum FinishingEffect: Sendable {
             let source = try textures.content()
             try refuseFault()
             try RenderingError.require(textures.picture != nil, .requiredInput)
-            try draw(in: frame).encode(source: source, destination: textures.destination, context: frame.context, into: &graph, image: textures.picture)
+            try draw(in: frame).encode(source: source, destination: textures.destination, in: frame, into: &graph, image: textures.image)
         }
 
         public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {

@@ -29,7 +29,7 @@ struct Placed_layer {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] static inline auto softened(const Layer_site<Placed_layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
-    return at.layer.share > 0.0F ? gathered(at, place, spread) : float4(0.0F);
+    return at.layer.share > 0.0F ? blurs::gathered(at.clamped_linear(), place, spread, at.site.reads, at.site.draw()) : float4(0.0F);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

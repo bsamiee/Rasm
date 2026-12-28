@@ -33,6 +33,16 @@ public struct Following: Equatable, Sendable {
         (self.field, self.lane, self.reach, self.response) = (field, lane, reach, response)
     }
 
+    package var answered: Field { Field(field_value(value: .one, least: 0, most: 1, unit: parameter_unit_one), .varying(\.value, following: self)) }
+
+    package func scaled(from start: Double, to end: Double) -> Self {
+        let place = { (share: SIMD4<Float>) in Float(start) + (Float(end) - Float(start)) * share }
+        let knots = response.knots.isEmpty ? [.init(0, .zero), .init(1, .one)] : response.knots
+        var copy = self
+        copy.response = FieldResponse(knots: knots.map { knot in .init(knot.at, place(knot.value)) }, blend: response.knots.isEmpty ? .linear : response.blend, measure: response.measure)
+        return copy
+    }
+
     public init(_ field: Field, at knots: [FieldResponse.Knot], blend: field_blend = .smooth, measure: field_measure = .value, lane: field_lane = .x, reach: field_reach = .texel) {
         self.init(field, lane: lane, reach: reach, response: FieldResponse(knots: knots, blend: blend, measure: measure))
     }
@@ -44,10 +54,10 @@ public struct FieldControl: Equatable, Sendable {
         package let index: Int
     }
 
-    package let offset: Int
+    package private(set) var offset: Int
     package let lanes: Int
     package let scalar: parameter_scalar
-    package let row: Row?
+    package private(set) var row: Row?
     public let following: Following
 
     public init<Record: BitwiseCopyable, Number: FieldNumber>(_ member: KeyPath<Record, Number>, following: Following) {
@@ -59,6 +69,12 @@ public struct FieldControl: Equatable, Sendable {
         (offset, lanes, scalar) = (MemoryLayout<Rows.Row>.place(of: member), Number.lanes, Number.scalar)
         row = Row(list: MemoryLayout<Record>.place(of: rows), index: index)
         self.following = following
+    }
+
+    internal func moved(by start: Int) -> Self {
+        var copy = self
+        (copy.offset, copy.row) = (row == nil ? offset + start : offset, row.map { row in Row(list: row.list + start, index: row.index) })
+        return copy
     }
 }
 

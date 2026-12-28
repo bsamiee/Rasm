@@ -7,11 +7,10 @@
 #include <stdint.h>
 #endif
 
-#include "graphics/scheduling/plan.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/vector/ribbons.h"
-#include "sections.h"
+#include "model.h"
 #include "view.h"
 
 #ifdef __cplusplus
@@ -142,19 +141,19 @@ typedef struct viewport_drawing {
 #endif
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_drawing_role : uint32_t {
-    viewport_drawing_role_bodies MEANING(
-        "One viewport_body for each body. The buffers their addresses name are reached by the operation. The surfaces bound before it hide lines, and without any every line is "
-        "in view. With identities a cut is left out where another solid covers its own, and drawn once where two solids touch") = viewport_surface_roles,
+    viewport_drawing_role_bodies
+    MEANING("One viewport_body for each body. The buffers their addresses name are reached by the operation. The surfaces bound before it hide lines, and without any every line is "
+            "in view. With identities a cut is left out where another solid covers its own, and drawn once where two solids touch") = viewport_surface_roles,
     viewport_drawing_role_topologies MEANING("One viewport_topology for each body, in the same order. Their buffers are reached too"),
     viewport_drawing_role_segments MEANING("viewport_segment rows, those of one chain in its order"),
-    viewport_drawing_role_joints MEANING(
-        "vector_joint rows. Their values are meters from the eye, meters to the surface behind, meters under the surface in front, and the turn between the faces on both sides. "
-        "Where nothing lies behind, the second is 2^20"),
+    viewport_drawing_role_joints
+    MEANING("vector_joint rows. Their values are meters from the eye, meters to the surface behind, meters under the surface in front, and the turn between the faces on both sides. "
+            "Where nothing lies behind, the second is 2^20"),
     viewport_drawing_role_distances MEANING("Distance of each joint along its path in meters, by which a stroke places its dashes"),
     viewport_drawing_role_paths MEANING("One vector_ribbon_path for each chain"),
-    viewport_drawing_role_ribbons MEANING(
-        "One vector_ribbon for each unbroken stretch in view or hidden, with the number of its part as identity. One that goes all the way round starts at the first joint and ends at "
-        "the end of the last piece"),
+    viewport_drawing_role_ribbons
+    MEANING("One vector_ribbon for each unbroken stretch in view or hidden, with the number of its part as identity. One that goes all the way round starts at the first joint and ends at "
+            "the end of the last piece"),
     viewport_drawing_role_counts MEANING("One viewport_line_counts")
 } viewport_drawing_role;
 
@@ -218,16 +217,6 @@ static_assert(sizeof(viewport_level) == 76U && alignof(viewport_level) == 4U && 
 static_assert(sizeof(viewport_lines) == 64U && alignof(viewport_lines) == 4U && __builtin_offsetof(viewport_lines, crease) == 40U);
 static_assert(sizeof(viewport_segment) == 92U && alignof(viewport_segment) == 4U && __builtin_offsetof(viewport_segment, kept) == 24U);
 static_assert(sizeof(viewport_line_counts) == 24U && sizeof(viewport_junction) == 8U && sizeof(viewport_line_sample) == 16U);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifndef __METAL_VERSION__
-
-[[gnu::nothrow]] MEANING("Finds the lines of a model by kind, joins those of one pen into paths and parts each path into ribbons in view and hidden. The order of the model decides "
-                         "the order of the lines, so a line keeps its dashes in place from frame to frame") size_t
-    viewport_drawing_plan(const viewport_drawing* drawing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-#endif
 
 #pragma clang assume_nonnull end
 

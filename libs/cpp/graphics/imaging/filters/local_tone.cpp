@@ -80,7 +80,10 @@ auto tiled(const Tone_equalization& equalization, const scheduling_request& requ
     constexpr auto most = 64U;
     return every(within("tone.equalization.columns", equalization.columns, 1.0, std::min(request.width, most)),
         within("tone.equalization.rows", equalization.rows, 1.0, std::min(request.height, most)),
-        within("tone.equalization.range", equalization.range, least_normal, greatest_finite));
+        within("tone.equalization.range", equalization.range, least_normal, greatest_finite),
+        within("tone.equalization.darkest", equalization.darkest, -greatest_finite, greatest_finite),
+        within("tone.equalization.limit", equalization.limit, 1.0, greatest_finite),
+        within("tone.equalization.amount", equalization.amount, -greatest_finite, greatest_finite));
 }
 
 auto bounded(std::initializer_list<Bounded> controls) -> std::expected<void, scheduling_refusal> {

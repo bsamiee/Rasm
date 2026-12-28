@@ -42,14 +42,9 @@ public enum EffectLibrary: Sendable {
     }
 
     internal static var stitchablePasses: [InlinePass] {
-        let image = Image(systemName: "square.fill")
         func draws(of family: (some EffectFunction).Type) -> [EffectDraw] { family.allCases.map { function in EffectDraw(function, UInt32.zero) } }
         let bounds = CGRect(x: 0, y: 0, width: 160, height: 120)
-        let charts: [any InlineSurfaceEffect] = [
-            IsolineBands(interval: 0.1, indexEvery: 5, lineWidth: 1, bandFill: 0.5, low: .blue, high: .red, ink: .black),
-            GlyphRevealEffect(glyphs: [.init(span: 0..<12, index: 0)], elapsed: 0.15, stagger: 0.04, duration: 0.25),
-            ImageComparisonEffect(candidate: image, mode: .perceptual(tolerance: 0.02, gain: 1, alignmentRadius: 3), ramp: [.blue, .red])
-        ]
+        let reveal = GlyphRevealEffect(glyphs: [.init(span: 0..<12, index: 0)], elapsed: 0.15, stagger: 0.04, duration: 0.25)
         let crossings: [any PairedTransition] = [
             PictureTransition<FlatGeometry>.crossfade, PictureTransition<effect_transition_prisms>.cards, PictureTransition<effect_transition_panels>.doors,
             PictureTransition<effect_transition_page>.pagePeel, PictureTransition<effect_transition_curtain>.stageCurtain, PictureTransition<effect_transition_melt>.meltingPaint,
@@ -57,7 +52,7 @@ public enum EffectLibrary: Sendable {
         ]
         let glyphs = GlyphRevealEffect.groupShader(phase: 0.5, radius: 2, grain: 0, vertical: false)
         let drawn = [EffectDraw.unchanged] + families.flatMap { family in draws(of: family) }
-        return [InlinePass.layer(glyphs, maxSampleOffset: .zero)] + drawn.map { draw in draw.inline() } + charts.map { effect in effect.inlinePass(in: EffectFrame(size: bounds.size)) }
+        return [InlinePass.layer(glyphs, maxSampleOffset: .zero)] + drawn.map { draw in draw.inline() } + [reveal.inlinePass(in: EffectFrame(size: bounds.size))]
             + crossings.map { transition in transition.layer(in: TransitionStage(progress: 0.5, frame: EffectFrame(size: bounds.size))) }
     }
 
@@ -99,7 +94,8 @@ public enum EffectLibrary: Sendable {
         let target = (destinationSpace ?? context.destination).stored(in: destination.pixelFormat)
         let (width, height, isEncoded) = (source.width, source.height, color != color.linear)
         let needsEncoding = target != color.linear || !isEncoded && StorageIdentity.overlaps(source, destination)
-        let format: MTLPixelFormat = (source.pixelFormat == .rgba32Float || destination.pixelFormat == .rgba32Float) && source.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
+        let isWide = [source, destination].contains { texture in texture.pixelFormat.working == .rgba32Float }
+        let format: MTLPixelFormat = isWide && source.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
         let linear = try session.resources(of: Filter<Owner>.self, for: (width, height, format, isEncoded, needsEncoding), in: graph) { allocator throws(RenderingError) in
             (
                 input: isEncoded ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Light.Source") : nil,

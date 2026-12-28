@@ -7,6 +7,6 @@ add_library(${PROJECT_NAME} STATIC ${plans})
 target_interface(${PROJECT_NAME})
 target_link_libraries(
     ${PROJECT_NAME}
-    PUBLIC rasm-imaging rasm-reconstruction rasm-scheduling-abi rasm-shading rasm-viewport
+    PUBLIC rasm-charts rasm-imaging rasm-reconstruction rasm-scheduling-abi rasm-shading rasm-viewport
     PRIVATE rasm-outcomes
 )
