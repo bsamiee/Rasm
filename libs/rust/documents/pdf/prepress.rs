@@ -41,7 +41,7 @@ pub struct Grid {
 impl Grid {
     pub fn new(bounds: Rect, [columns, rows]: [NonZero<usize>; 2], gutter: Vec2) -> Result<Self, PdfError> {
         let bounds = area(bounds)?;
-        let side = |available: f64, count: NonZero<usize>, gap: f64| (available - (count.get() - 1) as f64 * gap) / count.get() as f64;
+        let side = |available: f64, count: NonZero<usize>, gap: f64| ((count.get() - 1) as f64).mul_add(-gap, available) / count.get() as f64;
         let cell = area(Size::new(side(bounds.width(), columns, gutter.x), side(bounds.height(), rows, gutter.y)).to_rect())?.size();
         (columns.checked_mul(rows).is_some() && gutter.is_finite() && gutter.x >= 0.0 && gutter.y >= 0.0)
             .then_some(Self { area: bounds, columns, rows, cell, gutter })
@@ -59,14 +59,16 @@ impl Grid {
         };
         let columns = fits(available.width(), cell.width, gutter.x)?;
         let rows = fits(available.height(), cell.height, gutter.y)?;
-        let span = Size::new(column_span(columns, cell.width, gutter.x), column_span(rows, cell.height, gutter.y));
-        Self::new(Rect::from_center_size(available.center(), span), [columns, rows], gutter)
+        let span = |count: NonZero<usize>, side: f64, gap: f64| (count.get() as f64).mul_add(side, (count.get() - 1) as f64 * gap);
+        let size = Size::new(span(columns, cell.width, gutter.x), span(rows, cell.height, gutter.y));
+        let bounds = area(Rect::from_center_size(available.center(), size))?;
+        columns.checked_mul(rows).map(|_| Self { area: bounds, columns, rows, cell, gutter }).ok_or(PdfError::Area(available))
     }
 
     pub fn cells(self) -> impl ExactSizeIterator<Item = Rect> + Clone {
         let Self { area: bounds, columns, rows, cell, gutter } = self;
         (0..columns.get() * rows.get()).map(move |index| {
-            let [column, row] = [(index % columns.get()) as f64, (index / columns.get()) as f64];
+            let [column, row] = [(index % columns) as f64, (index / columns) as f64];
             let offset = Vec2::new(column.mul_add(cell.width, column * gutter.x), row.mul_add(cell.height, row * gutter.y));
             Rect::from_origin_size(bounds.origin() + offset, cell)
         })
@@ -81,8 +83,8 @@ impl Grid {
         let sheets = pages.into_iter().chunks(cells.len());
         sheets
             .into_iter()
-            .map(|pages| {
-                iter::zip(pages, cells.clone())
+            .map(|sheet| {
+                iter::zip(sheet, cells.clone())
                     .filter_map(|(placement, cell)| placement.map(|placement| (placement, cell)))
                     .map(|(placement, cell)| {
                         let clip = Some(placement.clip.map_or(cell, |window| cell.intersect(window)));
@@ -98,15 +100,9 @@ impl Grid {
         let dimensions @ [columns, rows] = [self.columns.get(), self.rows.get()];
         let panels = columns * rows;
         panels.checked_mul(2)?;
-        folds
-            .iter()
-            .try_fold(dimensions, |mut remaining, fold| {
-                let (axis, _) = fold.direction();
-                let span = remaining[axis];
-                remaining[axis] = span / 2;
-                (span > 1 && span.is_multiple_of(2)).then_some(remaining)
-            })
-            .filter(|remaining| *remaining == [1, 1])?;
+        let across = folds.iter().filter(|&&fold| fold.direction().0 == Axis::Horizontal).count();
+        let halves = [across, folds.len() - across];
+        (dimensions.into_iter().all(usize::is_power_of_two) && dimensions.map(|span| span.ilog2() as usize) == halves).then_some(())?;
         Some(array::from_fn(|face| {
             let [flip_x, flip_y] = match back_flip {
                 Axis::Horizontal => [face, 0],
@@ -117,7 +113,7 @@ impl Grid {
                 let (depth, [horizontal, vertical]) = folded_panel(dimensions, position, folds);
                 Panel {
                     page: 2 * (panels - 1 - depth) + (usize::from(horizontal ^ vertical) ^ face),
-                    transform: Affine::scale(1.0 - 2.0 * f64::from(u8::from(vertical ^ (flip_y != 0)))),
+                    transform: [Affine::IDENTITY, Affine::scale(-1.)][usize::from(vertical ^ (flip_y != 0))],
                 }
             })
         }))
@@ -133,12 +129,12 @@ pub enum Fold {
 }
 
 impl Fold {
-    const fn direction(self) -> (usize, bool) {
+    const fn direction(self) -> (Axis, bool) {
         match self {
-            Self::LeftOverRight => (0, true),
-            Self::RightOverLeft => (0, false),
-            Self::TopOverBottom => (1, true),
-            Self::BottomOverTop => (1, false),
+            Self::LeftOverRight => (Axis::Horizontal, true),
+            Self::RightOverLeft => (Axis::Horizontal, false),
+            Self::TopOverBottom => (Axis::Vertical, true),
+            Self::BottomOverTop => (Axis::Vertical, false),
         }
     }
 }
@@ -174,12 +170,15 @@ pub struct Sheet<'document> {
     pub intent: Intent<'document> = Intent::Preserve,
 }
 
-// --- [PLANNING] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PLANNING]
 
 pub fn booklet(pages: Range<usize>, sheets_per_signature: NonZero<usize>) -> impl Iterator<Item = Leaf> {
     let capacity = sheets_per_signature.get().saturating_mul(4);
-    (pages.start..pages.end).step_by(capacity).flat_map(move |start| {
-        let length = (pages.end - start).min(capacity);
+    let end = pages.end;
+    pages.step_by(capacity).flat_map(move |start| {
+        let length = (end - start).min(capacity);
         let leaves = length.div_ceil(4);
         (0..leaves).map(move |depth| {
             let outside = (leaves - 1 - depth) * 4;
@@ -191,27 +190,26 @@ pub fn booklet(pages: Range<usize>, sheets_per_signature: NonZero<usize>) -> imp
     })
 }
 
-fn folded_panel(dimensions: [usize; 2], position: [usize; 2], folds: &[Fold]) -> (usize, [bool; 2]) {
-    let (_, _, depth, mirrored) =
-        folds.iter().enumerate().fold((dimensions, position, 0, [false; 2]), |(mut dimensions, mut position, depth, mut mirrored), (step, fold)| {
-            let (axis, from_start) = fold.direction();
-            dimensions[axis] /= 2;
-            let half = dimensions[axis];
-            let offset = position[axis] % half;
-            let depth = match (position[axis] < half, from_start) {
-                (true, true) | (false, false) => {
-                    position[axis] = half - 1 - offset;
-                    mirrored[axis] = !mirrored[axis];
-                    (2 << step) - 1 - depth
-                }
-                (true, false) | (false, true) => {
-                    position[axis] = offset;
-                    depth
-                }
-            };
-            (dimensions, position, depth, mirrored)
-        });
-    (depth, mirrored)
+fn folded_panel([columns, rows]: [usize; 2], [x, y]: [usize; 2], folds: &[Fold]) -> (usize, [bool; 2]) {
+    let initial = ((columns, x, false), (rows, y, false), 0);
+    let (horizontal, vertical, depth) = folds.iter().enumerate().fold(initial, |(across, down, depth), (step, fold)| {
+        let (axis, from_start) = fold.direction();
+        let (span, position, mirrored) = match axis {
+            Axis::Horizontal => across,
+            Axis::Vertical => down,
+        };
+        let half = span / 2;
+        let offset = position % half;
+        let (folded, depth) = match (position < half, from_start) {
+            (true, true) | (false, false) => ((half, half - 1 - offset, !mirrored), (2 << step) - 1 - depth),
+            (true, false) | (false, true) => ((half, offset, mirrored), depth),
+        };
+        match axis {
+            Axis::Horizontal => (folded, down, depth),
+            Axis::Vertical => (across, folded, depth),
+        }
+    });
+    (depth, [horizontal.2, vertical.2])
 }
 
 #[must_use]
@@ -225,7 +223,7 @@ pub fn crop_marks(trim: Rect, offset: PositiveFinite, length: StrictlyPositiveFi
     })
 }
 
-// --- [WRITING] --------------------------------------------------------------------------
+// --- [WRITING]
 
 pub fn impose(sheets: &NEVec<Sheet<'_>>) -> Result<Document, PdfError> {
     Document::from_structure(imposed(sheets)?.0)
@@ -266,7 +264,7 @@ fn write_sheet(
         Ok::<_, PdfError>(())
     })?;
     let mut resources = dictionary! { XOBJECT => sheet_resource };
-    sheet.marks.as_ref().filter(|(_, lines)| !lines.is_empty()).map(|(stroke, lines)| registration(&mut resources, &mut operations, *stroke, lines.iter().map(|line| pdf * *line))).transpose()?;
+    sheet.marks.as_ref().filter(|(_, lines)| !lines.is_empty()).map(|(stroke, lines)| registration(&mut resources, &mut operations, *stroke, lines.iter().map(|&line| pdf * line))).transpose()?;
     let mut stream = Stream::new(Dictionary::new(), Content { operations }.encode()?);
     stream.compress()?;
     let contents = output.try_add_object(stream)?;
@@ -302,18 +300,12 @@ fn registration(
         Operation::new("w", vec![Object::Real(stroke.get())]),
     ]);
     lines.into_iter().try_for_each(|line| {
-        [line.p0, line.p1].into_iter().all(|point| point.is_finite()).then_some(()).ok_or(PdfError::Area(Rect::from_points(line.p0, line.p1)))?;
+        [line.p0, line.p1].into_iter().all(Point::is_finite).ok_or(PdfError::Area(Rect::from_points(line.p0, line.p1)))?;
         operations.extend(iter::zip(["m", "l"], [line.p0, line.p1]).map(|(op, Point { x, y })| Operation::new(op, vec![x.into(), y.into()])));
         Ok::<_, PdfError>(())
     })?;
     operations.extend(["S", "EMC", "Q"].map(|op| Operation::new(op, Vec::new())));
     Ok(())
-}
-
-// --- [GEOMETRY] -------------------------------------------------------------------------
-
-fn column_span(count: NonZero<usize>, side: f64, gap: f64) -> f64 {
-    (count.get() as f64).mul_add(side, (count.get() - 1) as f64 * gap)
 }
 
 fn edges(Rect { x0, y0, x1, y1 }: Rect) -> Vec<Object> {

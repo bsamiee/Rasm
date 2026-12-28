@@ -104,7 +104,7 @@ fn retains_imported_hidden_groups_and_can_bind_the_placement_to_a_target_group()
     let target_layer = filled_layer("Proofs".into(), [(Rect::new(100.0, 0.0, 200.0, 100.0), [0.0, 0.0, 1.0])])?;
     let target = author([simple_page(Size::new(200.0, 100.0), vec![target_layer])?], base_options()?)?;
     let target_groups = groups(&target)?;
-    let (target_group, group) = target_groups.first().ok_or(Location::caller())?;
+    let (target_group, original) = target_groups.first().ok_or(Location::caller())?;
     let green = raw_pdf([b"0 1 0 rg 0 0 200 100 re f"])?;
     let output = compose(
         &target,
@@ -118,9 +118,9 @@ fn retains_imported_hidden_groups_and_can_bind_the_placement_to_a_target_group()
     assert_eq!(all.get(1).map(|(_, group)| (group.name.as_ref(), group.view, group.print)), Some(("Inspection", Visibility::Hidden, Visibility::Visible)));
     let image = Renderer::new(&output, &raster(72.0)?)?.render(0, None)?.image;
     assert_eq!([25, 75, 150].map(|x| image.get_pixel(x, 50).0), [[255, 255, 255, 255], [0, 255, 0, 255], [0, 0, 255, 255]]);
-    let hidden = set(&output, "review", [(*target_group, Group { view: Visibility::Hidden, ..group.clone() })])?;
-    let image = Renderer::new(&hidden, &raster(72.0)?)?.render(0, None)?.image;
-    assert_eq!([25, 75, 150].map(|x| image.get_pixel(x, 50).0), [[255, 255, 255, 255]; 3]);
+    let changed = set(&output, "review", [(*target_group, Group { view: Visibility::Hidden, ..original.clone() })])?;
+    let concealed = Renderer::new(&changed, &raster(72.0)?)?.render(0, None)?.image;
+    assert_eq!([25, 75, 150].map(|x| concealed.get_pixel(x, 50).0), [[255, 255, 255, 255]; 3]);
     Ok(())
 }
 
@@ -131,7 +131,7 @@ fn empty_batches_are_noops_and_missing_groups_refuse_the_whole_batch() -> Result
     assert_eq!(compose(&document, [])?.bytes(), document.bytes());
     let first = Addition { artwork: Placement { source: (&source, 0), .. }, .. };
     let invalid = Addition { group: Some((65536, 0)), ..first };
-    assert!(matches!(compose(&document, [(0, first), (0, invalid)]), Err(PdfError::Group((65536, 0)))));
+    assert_matches!(compose(&document, [(0, first), (0, invalid)]), Err(PdfError::Group((65536, 0))));
     Ok(())
 }
 

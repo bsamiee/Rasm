@@ -1,12 +1,13 @@
 use core::assert_matches;
 use core::panic::Location;
+use std::borrow::Cow;
 
 use jiff::Timestamp;
 use lopdf::{Object, Stream, dictionary, encode_utf8, text_string};
 use nonempty_collections::nev;
 use pdf_oxide::viewer::{Collection, CollectionItem, CollectionItemValue, CollectionValue};
 use rasm_pdf::attachments::portfolio::{self, Column, Field};
-use rasm_pdf::attachments::{self, Association, Replacement, Revision};
+use rasm_pdf::attachments::{self, Association, Description, Replacement, Revision};
 use rasm_pdf::editing::assembly::{Part, assemble};
 use rasm_pdf::{Document, PdfError, Scope};
 use rstest::rstest;
@@ -28,7 +29,7 @@ fn embedded_navigation(alias: &str) -> Result<(Document, [lopdf::ObjectId; 3]), 
         let target = vec![Object::Integer(0), Object::from("Fit")];
         let mut action = dictionary! { "S" => "GoToE", "D" => target, "T" => shared, "Next" => fallback };
         let rectangle = [0_i64, 0, 10, 10].map(Object::Integer).to_vec();
-        let annotation = |action| dictionary! { "Type" => "Annot", "Subtype" => "Link", "P" => page, "Rect" => rectangle.clone(), "A" => action };
+        let annotation = |destination| dictionary! { "Type" => "Annot", "Subtype" => "Link", "P" => page, "Rect" => rectangle.clone(), "A" => destination };
         let local = structure.try_add_object(annotation(action.clone()))?;
         action.set(b"F", text_string("External.pdf"));
         let external = structure.try_add_object(annotation(action))?;
@@ -85,15 +86,15 @@ fn assembly_opens_the_foreign_portfolio_at_its_reassigned_embedded_link() -> Res
     assert_eq!(target(external)?, alias);
     let items = engine.collection_items()?;
     assert_eq!(row(&items, assigned)?, row(&items, "alternate")?);
-    assert!(row(&items, alias)?.is_empty());
+    assert_eq!(row(&items, alias)?, []);
     let [(key, cell)] = row(&items, assigned)?.as_array::<1>().ok_or(Location::caller())?;
     assert_eq!((key.as_str(), &cell.value, cell.prefix.as_deref()), ("Reviewed", &date, Some("on ")));
     let corrected = CollectionValue::Date("D:20261228073000Z".to_owned());
     let updated = portfolio::write(&merged, &opened, [], [(assigned, [("Reviewed", corrected.clone(), None)])])?;
-    let items = updated.engine()?.collection_items()?;
-    let [(_, cell)] = row(&items, "alternate")?.as_array::<1>().ok_or(Location::caller())?;
-    assert_eq!((&cell.value, cell.prefix.as_deref()), (&corrected, None));
-    assert!(row(&items, alias)?.is_empty());
+    let revised = updated.engine()?.collection_items()?;
+    let [(_, result)] = row(&revised, "alternate")?.as_array::<1>().ok_or(Location::caller())?;
+    assert_eq!((&result.value, result.prefix.as_deref()), (&corrected, None));
+    assert_eq!(row(&revised, alias)?, []);
     Ok(())
 }
 
@@ -142,9 +143,9 @@ fn assembly_keeps_conflicting_field_types_on_inline_and_shared_items() -> Result
     let imported = row(&items, "schedule 2")?;
     assert_eq!(row(&items, "mirror")?, imported);
     assert_eq!(row(&items, "inline")?, imported);
-    let [(team, department), (key, deadline)] = imported.as_array::<2>().ok_or(Location::caller())?;
+    let [(team, department), (assigned, deadline)] = imported.as_array::<2>().ok_or(Location::caller())?;
     assert_eq!((team.as_str(), &department.value), ("Team", &CollectionValue::Text("Press".to_owned())));
-    assert_eq!((key, &deadline.value, deadline.prefix.as_deref()), (&due.key, &CollectionValue::Date(date.to_owned()), Some("due ")));
+    assert_eq!((assigned, &deadline.value, deadline.prefix.as_deref()), (&due.key, &CollectionValue::Date(date.to_owned()), Some("due ")));
     Ok(())
 }
 
@@ -184,9 +185,9 @@ fn nested_collection_keeps_independent_row_edits_and_appends_column_order() -> R
         ],
     )?;
     let engine = updated.engine()?;
-    let settings = engine.viewer_settings()?.collection.ok_or(Location::caller())?;
-    assert_eq!(settings.initial_document.as_deref(), Some("inline"));
-    assert_eq!(settings.schema.iter().map(|column| (column.key.as_str(), column.order)).collect::<Vec<_>>(), [("Existing", Some(5)), ("Label", Some(6)), ("Mass", Some(7))]);
+    let opened = engine.viewer_settings()?.collection.ok_or(Location::caller())?;
+    assert_eq!(opened.initial_document.as_deref(), Some("inline"));
+    assert_eq!(opened.schema.iter().map(|column| (column.key.as_str(), column.order)).collect::<Vec<_>>(), [("Existing", Some(5)), ("Label", Some(6)), ("Mass", Some(7))]);
     let items = engine.collection_items()?;
     let inline = row(&items, "inline")?;
     assert_eq!(inline.iter().map(|(key, cell)| (key.as_str(), cell.value.clone(), cell.prefix.as_deref())).collect::<Vec<_>>(), [
@@ -207,12 +208,12 @@ fn nested_collection_keeps_independent_row_edits_and_appends_column_order() -> R
 #[test]
 fn collection_text_selection_refuses_distinct_raw_keys_that_decode_to_the_same_name() -> Result<(), Failure> {
     let (document, ()) = raw_pdf([b""])?.rewrite(|structure| {
-        let file = |structure: &mut lopdf::Document, payload: &[u8]| {
+        let mut file = |payload: &[u8]| {
             let stream = structure.try_add_object(Stream::new(dictionary! { "Type" => "EmbeddedFile" }, payload.to_vec()))?;
             structure.try_add_object(dictionary! { "Type" => "Filespec", "F" => text_string("A"), "EF" => dictionary! { "F" => stream } })
         };
-        let first = file(structure, b"first")?;
-        let second = file(structure, b"second")?;
+        let first = file(b"first")?;
+        let second = file(b"second")?;
         let values = vec![text_string("A"), first.into(), Object::string_literal([0xfe, 0xff, 0, b'A'].as_slice()), second.into()];
         structure.catalog_mut()?.set(b"Names", dictionary! { "EmbeddedFiles" => dictionary! { "Names" => values } });
         Ok(())
@@ -223,7 +224,14 @@ fn collection_text_selection_refuses_distinct_raw_keys_that_decode_to_the_same_n
     let values = [("A", [("Label", CollectionValue::Text("Changed".to_owned()), None)])];
     assert_matches!(portfolio::write(&document, &settings, columns, values), Err(PdfError::Structure(lopdf::Error::DictKey(_))));
     let held = attachments::read(&document)?;
-    assert_eq!(held.iter().map(|file| file.files.first().bytes().map(|bytes| bytes.into_owned())).collect::<Result<Vec<_>, _>>()?, [b"first".to_vec(), b"second".to_vec()]);
+    assert_eq!(held.iter().map(|file| file.files.first().bytes().map(Cow::into_owned)).collect::<Result<Vec<_>, _>>()?, [b"first".to_vec(), b"second".to_vec()]);
+    let aliases = [("A", Some("B"))];
+    let renamed = attachments::revise(&document, |file| (file.id == held[1].id).then_some(Revision { aliases: &aliases, .. }))?;
+    let revised = attachments::read(&renamed)?;
+    let [retained, moved] = revised.as_array::<2>().ok_or(Location::caller())?;
+    assert_eq!(retained.locations, [attachments::Location::Name("A".into())]);
+    assert_eq!(moved.locations, [attachments::Location::Name("B".into())]);
+    assert_eq!([retained.id, moved.id], [held[0].id, held[1].id]);
     Ok(())
 }
 
@@ -270,19 +278,21 @@ fn replacement_moves_only_the_selected_stream_variant_and_its_aliases() -> Resul
     let modified: Timestamp = "2026-12-28T00:10:00Z".parse()?;
     let rewritten = attachments::revise(&document, |file| (file.id == Some(main)).then(|| Revision {
         filename: Some("改訂.json"),
+        description: Some(Description::Set("Edited")),
         payload: Some(Replacement { bytes: revised_content.to_vec(), media_type: Some(b"application/json"), modified: Some(modified), .. }),
         ..
     }))?;
-    let files = attachments::read(&rewritten)?;
-    let [first, second] = files.as_array::<2>().ok_or(Location::caller())?;
-    let replaced = first.files.first();
+    let updated = attachments::read(&rewritten)?;
+    let [edited, shared] = updated.as_array::<2>().ok_or(Location::caller())?;
+    assert_eq!(edited.description.as_deref(), Some("Edited"));
+    let replaced = edited.files.first();
     assert_eq!(replaced.bytes()?.as_ref(), revised_content);
     assert_eq!(replaced.name.as_deref(), Some("改訂.json"));
     assert_eq!(replaced.media_type, Some(b"application/json".as_slice()));
     assert_eq!(replaced.size, Some(revised_content.len()));
     assert_eq!(replaced.modified.as_ref().map(lopdf::DateTime::as_str), Some("20261228001000Z"));
-    assert_eq!(first.files.get(1).ok_or(Location::caller())?.bytes()?.as_ref(), b"legacy");
-    assert_eq!(second.files.first().bytes()?.as_ref(), b"standard");
+    assert_eq!(edited.files.get(1).ok_or(Location::caller())?.bytes()?.as_ref(), b"legacy");
+    assert_eq!(shared.files.first().bytes()?.as_ref(), b"standard");
     let structure = rewritten.structure()?;
     let main_streams = structure.get_dictionary(main)?.get_deref(b"EF", structure)?.as_dict()?;
     assert_ne!(main_streams.get(b"UF")?.as_reference()?, standard);
@@ -290,6 +300,8 @@ fn replacement_moves_only_the_selected_stream_variant_and_its_aliases() -> Resul
     assert_eq!(main_streams.get(b"Unix")?.as_reference()?, legacy);
     let stream = main_streams.get_deref(b"UF", structure)?.as_stream()?;
     assert!(!stream.dict.get_deref(b"Params", structure)?.as_dict()?.has(b"CheckSum"));
+    let cleared = attachments::revise(&rewritten, |file| (file.id == Some(main)).then_some(Revision { description: Some(Description::Remove), .. }))?;
+    assert!(!cleared.structure()?.get_dictionary(main)?.has(b"Desc"));
     Ok(())
 }
 
@@ -324,12 +336,11 @@ fn renaming_and_unlinking_a_portfolio_alias_repairs_every_local_action_hop() -> 
     assert_eq!(external_action.get(b"T")?.as_reference()?, shared);
     assert_eq!(lopdf::decode_text_string(structure.get_dictionary(shared)?.get(b"N")?)?, original);
 
-    let aliases = [(assigned, None)];
-    let unlinked = attachments::revise(&renamed, |_| Some(Revision { aliases: &aliases, .. }))?;
-    let structure = unlinked.structure()?;
-    let collection = structure.catalog()?.get_deref(b"Collection", structure)?.as_dict()?;
-    assert!(!collection.has(b"D"));
-    let action = structure.get_dictionary(local)?.get_deref(b"A", structure)?.as_dict()?;
+    let withdrawal = [(assigned, None)];
+    let unlinked = attachments::revise(&renamed, |_| Some(Revision { aliases: &withdrawal, .. }))?;
+    let retained = unlinked.structure()?;
+    assert!(!retained.catalog()?.get_deref(b"Collection", retained)?.as_dict()?.has(b"D"));
+    let action = retained.get_dictionary(local)?.get_deref(b"A", retained)?.as_dict()?;
     assert_eq!(action.get(b"S")?.as_name()?, b"URI");
     let files = attachments::read(&unlinked)?;
     let [file] = files.as_array::<1>().ok_or(Location::caller())?;
@@ -338,21 +349,24 @@ fn renaming_and_unlinking_a_portfolio_alias_repairs_every_local_action_hop() -> 
 }
 
 #[rstest]
-#[case::direct_successor(false)]
-#[case::indirect_removed_action_before_successor(true)]
-fn removing_the_initial_attachment_prunes_only_its_local_embedded_action(#[case] chained: bool) -> Result<(), Failure> {
+#[case::direct_successor(0)]
+#[case::indirect_removed_action_before_successor(1)]
+#[case::repeated_successor(2)]
+fn removing_the_initial_attachment_prunes_only_its_local_embedded_action(#[case] chain_length: usize) -> Result<(), Failure> {
     let alias = "Résumé";
     let (document, [local, external, shared]) = embedded_navigation(alias)?;
-    let document = match chained {
-        true => document.rewrite(|structure| {
+    let document = match chain_length {
+        0 => document,
+        count => document.rewrite(|structure| {
             let mut action = structure.get_dictionary(local)?.get(b"A")?.as_dict()?.clone();
             let fallback = action.remove(b"Next").ok_or_else(|| lopdf::Error::DictKey("Next".to_owned()))?;
             let removed = structure.try_add_object(action.clone())?;
-            action.set(b"Next", vec![Object::Reference(removed), fallback]);
+            let mut sequence = vec![Object::Reference(removed); count];
+            sequence.push(fallback);
+            action.set(b"Next", sequence);
             structure.get_dictionary_mut(local)?.set(b"A", action);
             Ok(())
         })?.0,
-        false => document,
     };
     let removed = attachments::remove(&document, |_| true)?;
     assert!(attachments::read(&removed)?.is_empty());

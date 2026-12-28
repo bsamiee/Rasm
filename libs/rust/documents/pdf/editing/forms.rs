@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hayro_syntax::object::dict::keys::{ACRO_FORM, ANNOTS, AP, AS, BTN, CO, FIELDS, FT, KIDS, N, OPT, PARENT, RECT, ROOT, SUBTYPE, WIDGET, XFA};
 use hayro_syntax::page::Page;
+use itertools::Itertools as _;
 use kurbo::{Affine, Rect};
 use lopdf::{Dictionary, Object, ObjectId};
 use pdf_oxide::PdfDocument;
@@ -14,7 +15,7 @@ use pdf_oxide::signatures::{DocMdpPermission, certification_permission, count_si
 use pdf_oxide::xfa::{XfaConversionOptions, convert_xfa_document};
 
 use crate::document::frame;
-use crate::objects::{entry, nested, page_id, place, resolved};
+use crate::objects::{entry, nested, page_id, place, references};
 use crate::{Document, PdfError};
 use super::annotations;
 
@@ -22,7 +23,7 @@ use super::annotations;
 
 #[derive(Debug, Clone)]
 pub struct Field<'document> {
-    pub field: FormField,
+    pub source: FormField,
     pub widgets: Vec<Widget<'document>>,
 }
 
@@ -50,7 +51,7 @@ pub enum DataFormat {
 
 impl DataFormat {
     pub fn export(self, document: &Document, selected: impl FnMut(&FormField) -> bool) -> Result<Vec<u8>, PdfError> {
-        let fields = terminals(document.structure()?, &document.engine()?)?
+        let fields = terminals(document.structure()?, document.reader()?)?
             .into_iter()
             .filter(|field| field.flags.unwrap_or_default() & field_flags::NO_EXPORT == 0)
             .filter(selected)
@@ -75,32 +76,21 @@ impl DataFormat {
 
 pub fn read<'document>(document: &'document Document) -> Result<Vec<Field<'document>>, PdfError> {
     let structure = document.structure()?;
-    let fields = terminals(structure, &document.engine()?)?;
-    let mut placements = fields.iter().filter_map(|field| identity(field.object_ref).map(|id| (id, Vec::new()))).collect::<BTreeMap<_, _>>();
-    let pages = (!placements.is_empty()).then(|| document.as_ref().pages().iter()).into_iter().flatten();
-    let mut register = |(parent, widget): (Option<ObjectId>, Widget<'document>)| {
-        let owner = widget.object.filter(|id| placements.contains_key(id)).or(parent);
-        match owner.and_then(|id| placements.get_mut(&id)) {
-            Some(widgets) => widgets.push(widget),
-            None => (),
-        }
+    let mut fields = terminals(structure, document.reader()?)?.into_iter().map(|source| Field { source, widgets: Vec::new() }).collect::<Vec<_>>();
+    let owners = fields.iter().enumerate().filter_map(|(index, field)| Some((identity(field.source.object_ref?), index))).collect::<BTreeMap<_, _>>();
+    let locate = |(parent, widget): (Option<ObjectId>, Widget<'document>)| {
+        let index = widget.object.and_then(|id| owners.get(&id)).or_else(|| owners.get(&parent?))?;
+        Some((*index, widget))
     };
-    pages.enumerate().try_for_each(|(page, sheet)| -> Result<(), PdfError> {
+    let pages = (!owners.is_empty()).then(|| document.as_ref().pages().iter()).into_iter().flatten().enumerate();
+    pages.filter(|(_, page)| page.raw().contains_key(ANNOTS)).try_for_each(|(page, sheet)| -> Result<(), PdfError> {
         let transform = frame(sheet).0;
-        entry(structure, structure.get_dictionary(page_id(sheet)?)?, ANNOTS)?
-            .map(Object::as_array)
-            .transpose()?
-            .into_iter()
-            .flatten()
-            .try_for_each(|item| {
-                placed_widget(structure, page, transform, item)?.into_iter().for_each(&mut register);
-                Ok(())
-            })
+        let items = annotations::listed(structure, structure.get_dictionary(page_id(sheet)?)?)?;
+        let widgets = annotations::distinct(items).map(|item| placed_widget(structure, page, transform, item)).filter_map(Result::transpose);
+        widgets.filter_map_ok(locate).process_results(|placed| placed.for_each(|(index, widget)| fields[index].widgets.push(widget)))?;
+        Ok(())
     })?;
-    Ok(fields
-        .into_iter()
-        .map(|field| Field { widgets: identity(field.object_ref).and_then(|id| placements.remove(&id)).unwrap_or_default(), field })
-        .collect())
+    Ok(fields)
 }
 
 pub fn fill<K>(document: &Document, values: impl IntoIterator<Item = (K, FormFieldValue)>, finish: Finish) -> Result<Document, PdfError>
@@ -109,39 +99,41 @@ where K: AsRef<str> {
 }
 
 pub fn widget_rect(page: &Page<'_>, area: Rect) -> Result<pdf_oxide::geometry::Rect, PdfError> {
-    let area = crate::placement::area(area)?;
-    let raw = frame(page).0.inverse().transform_rect_bbox(area);
-    let [x0, y0, x1, y1] = [raw.x0, raw.y0, raw.x1, raw.y1].map(f64::cast::<f32>);
-    ([x0, y0, x1, y1].into_iter().all(f32::is_finite) && x0 < x1 && y0 < y1)
-        .then(|| pdf_oxide::geometry::Rect::from_points(x0, y0, x1, y1)).ok_or(PdfError::Area(area))
+    annotations::enclosing(frame(page).0.inverse().transform_rect_bbox(crate::placement::area(area)?))
 }
 
 pub fn flatten(document: &Document, mut selected: impl FnMut(&FormField, &Widget<'_>) -> bool) -> Result<(Document, Vec<ObjectId>), PdfError> {
     let fields = read(document)?;
     let mut picked = BTreeMap::<_, BTreeSet<_>>::new();
-    fields.iter().for_each(|field| field.widgets.iter().filter(|widget| selected(&field.field, widget)).for_each(|widget| {
-        widget.object.into_iter().for_each(|id| { picked.entry(widget.page).or_default().insert(id); });
-    }));
-    let prior = document.structure()?;
-    let xfa = nested(prior, prior.catalog()?, &[ACRO_FORM])?.is_some_and(|form| form.has(XFA));
-    (!xfa || picked.is_empty()).then_some(()).ok_or_else(|| pdf_oxide::Error::InvalidOperation("selective flattening requires AcroForm fields independent of XFA".to_owned()))?;
+    fields.iter().flat_map(|field| field.widgets.iter().map(move |widget| (&field.source, widget)))
+        .filter(|(source, widget)| selected(source, widget))
+        .filter_map(|(_, widget)| Some((widget.page, widget.object?)))
+        .for_each(|(page, id)| { picked.entry(page).or_default().insert(id); });
+    let structure = document.structure()?;
+    let xfa = nested(structure, structure.catalog()?, &[ACRO_FORM])?.is_some_and(|form| form.has(XFA));
+    (!xfa || picked.is_empty()).ok_or_else(|| pdf_oxide::Error::InvalidOperation("selective flattening requires AcroForm fields independent of XFA".to_owned()))?;
     annotations::bake_selected(document, &picked, |prior, target, baked| {
-        let removed = baked.iter().copied().collect::<BTreeSet<_>>();
-        fields.iter().filter(|field| field.field.field_type == FieldType::Button).try_for_each(|field| {
-            let keeps = |widget: &Widget<'_>| !widget.object.is_some_and(|id| removed.contains(&id));
-            let meaningful = match &field.field.value {
-                FieldValue::Name(state) if state != "Off" => {
-                    let active = |widget: &Widget<'_>| widget.state == Some(state.as_bytes());
-                    !field.widgets.iter().any(|widget| active(widget) && !keeps(widget))
-                        || !field.widgets.iter().any(keeps)
-                        || field.widgets.iter().any(|widget| active(widget) && keeps(widget))
-                }
-                _ => true,
-            };
-            meaningful.then_some(()).ok_or_else(|| pdf_oxide::Error::InvalidOperation(format!("flattening the active button widget would leave field '{}' without its current state", field.field.full_name)))
-        })?;
+        let locations = fields.iter().flat_map(|field| field.widgets.iter().filter_map(|widget| widget.object)).counts();
+        let removed = baked.iter().copied().counts().into_iter().filter_map(|(id, count)| (locations.get(&id) == Some(&count)).then_some(id)).collect();
+        fields.iter().try_for_each(|field| field.retain_value(&removed))?;
         trim_form(prior, target, removed).map_err(PdfError::from)
     })
+}
+
+impl Field<'_> {
+    fn retain_value(&self, removed: &BTreeSet<ObjectId>) -> Result<(), pdf_oxide::Error> {
+        let kept = |widget: &Widget<'_>| widget.object.is_none_or(|id| !removed.contains(&id));
+        match (&self.source.field_type, &self.source.value) {
+            (FieldType::Button, FieldValue::Name(state)) if state != "Off" && self.widgets.iter().any(kept) => {
+                let active = |widget: &&Widget<'_>| widget.state == Some(state.as_bytes());
+                let mut selected = self.widgets.iter().filter(active).peekable();
+                (selected.peek().is_none() || selected.any(kept)).ok_or_else(|| pdf_oxide::Error::InvalidOperation(
+                    format!("flattening the active button widget would leave field '{}' without its current state", self.source.full_name)
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 pub fn flatten_all(document: &Document) -> Result<(Document, Vec<String>), PdfError> {
@@ -178,24 +170,22 @@ pub fn reset(document: &Document, selected: impl FnMut(&FormField) -> bool) -> R
 fn updated<T>(document: &Document, finish: Finish, edit: impl FnOnce(&mut DocumentEditor) -> Result<T, PdfError>) -> Result<(Document, T), PdfError> {
     let mut editor = document.editor()?;
     let outcome = edit(&mut editor)?;
-    let revision = match (finish, editor.is_modified()) {
-        (Finish::Interactive, false) => document.clone(),
-        (finish, modified) => {
+    let revision = match finish {
+        Finish::Interactive if !editor.is_modified() => document.clone(),
+        Finish::Interactive => {
             let options = match NonZero::new(count_signatures(editor.source())?) {
                 None => Ok(SaveOptions::full_rewrite()),
-                Some(count) => match (finish, certification_permission(editor.source())?) {
-                    (Finish::Interactive, Some(DocMdpPermission::FormFill | DocMdpPermission::FormFillAndAnnotate)) if !document.is_encrypted()? => Ok(SaveOptions::incremental()),
+                Some(count) => match certification_permission(editor.source())? {
+                    Some(DocMdpPermission::FormFill | DocMdpPermission::FormFillAndAnnotate) if !document.is_encrypted()? => Ok(SaveOptions::incremental()),
                     _ => Err(PdfError::Signed(count)),
                 },
             }?;
-            let mut ready = match (finish, modified) {
-                (Finish::Flattened, true) => DocumentEditor::from_bytes(editor.save_to_bytes()?)?,
-                _ => editor,
-            };
-            match finish {
-                Finish::Flattened => flatten_native(document, &mut ready)?.0,
-                Finish::Interactive => document.sealed(ready.save_to_bytes_with_options(options)?)?,
-            }
+            document.sealed(editor.save_to_bytes_with_options(options)?)?
+        }
+        Finish::Flattened => {
+            annotations::unsigned(editor.source())?;
+            let mut filled = editor.is_modified().then(|| DocumentEditor::from_bytes(editor.save_to_bytes()?)).transpose()?;
+            flatten_native(document, filled.as_mut().unwrap_or(&mut editor))?.0
         }
     };
     Ok((revision, outcome))
@@ -218,17 +208,16 @@ fn trim_form(prior: &lopdf::Document, target: &mut lopdf::Document, mut removed:
             let root = prior.trailer.get(ROOT)?.as_reference()?;
             let catalog = prior.get_dictionary(root)?;
             let mut form = form.clone();
-            let calculations = entry(prior, &form, CO)?.map(Object::as_array).transpose()?.map(|entries| {
-                entries.iter().filter(|entry| !entry.as_reference().is_ok_and(|id| removed.contains(&id))).cloned().collect::<Vec<_>>()
-            });
-            calculations.into_iter().for_each(|entries| place(&mut form, CO, (!entries.is_empty()).then_some(Object::Array(entries))));
+            let calculations = entry(prior, &form, CO)?.map(Object::as_array).transpose()?;
+            let remaining = |entry: &&Object| !matches!(entry, Object::Reference(id) if removed.contains(id));
+            let order = calculations.into_iter().flatten().filter(remaining).cloned().collect::<Vec<_>>();
+            place(&mut form, CO, (!order.is_empty()).then_some(Object::Array(order)));
             form.set(FIELDS, kept);
-            match catalog.get(ACRO_FORM)?.as_reference() {
-                Ok(id) => target.set_object(id, form),
-                Err(_) => {
-                    let mut catalog = catalog.clone();
-                    catalog.set(ACRO_FORM, form);
-                    target.set_object(root, catalog);
+            match catalog.get(ACRO_FORM)? {
+                Object::Reference(id) => target.set_object(*id, form),
+                _ => {
+                    let updated = target.objects.entry(root).or_insert_with(|| Object::Dictionary(catalog.clone()));
+                    updated.as_dict_mut()?.set(ACRO_FORM, form);
                 }
             }
             Ok(())
@@ -245,21 +234,20 @@ fn trim_node(
     field: &Object,
     button: bool,
 ) -> Result<Option<Object>, lopdf::Error> {
-    let id = field.as_reference().ok();
-    match id.filter(|id| removed.contains(id)) {
-        Some(_) => return Ok(None),
-        None => id.map(|id| path.insert(id).then_some(()).ok_or(lopdf::Error::ReferenceCycle(id))).transpose()?,
-    };
-    let original = resolved(prior, field)?.as_dict()?;
+    let (id, object) = prior.dereference(field)?;
+    let original = object.as_dict()?;
     let button = entry(prior, original, FT)?.map(Object::as_name).transpose()?.map_or(button, |kind| kind == BTN);
     let kids = entry(prior, original, KIDS)?.map(Object::as_array).transpose()?;
-    let updated = match kids {
-        None => Some(field.clone()),
+    match kids {
+        _ if id.is_some_and(|id| removed.contains(&id)) => Ok(None),
+        None => Ok(Some(field.clone())),
         Some(kids) => {
+            id.map(|id| path.insert(id).ok_or(lopdf::Error::ReferenceCycle(id))).transpose()?;
             let trimmed = kids.iter().enumerate().map(|(index, kid)| trim_node(prior, target, removed, path, kid, button).map(|kept| kept.map(|kept| (index, kept))))
                 .filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
-            match trimmed.is_empty() {
-                true if !kids.is_empty() => {
+            id.into_iter().for_each(|id| { path.remove(&id); });
+            Ok(match &trimmed {
+                deref!([]) if !kids.is_empty() => {
                     removed.extend(id);
                     None
                 }
@@ -278,22 +266,20 @@ fn trim_node(
                         None => Object::Dictionary(updated),
                     })
                 }
-            }
+            })
         }
-    };
-    id.into_iter().for_each(|id| { path.remove(&id); });
-    Ok(updated)
+    }
 }
 
 fn terminals(structure: &lopdf::Document, engine: &PdfDocument) -> Result<Vec<FormField>, PdfError> {
     let fields = FormExtractor::extract_fields(engine)?;
-    let identities = fields.iter().filter_map(|field| identity(field.object_ref)).collect::<BTreeSet<_>>();
+    let identities = fields.iter().filter_map(|field| field.object_ref.map(identity)).collect::<BTreeSet<_>>();
     let is_terminal = |field: &FormField| -> Result<bool, lopdf::Error> {
-        match identity(field.object_ref) {
+        match field.object_ref.map(identity) {
             None => Ok(true),
             Some(id) => {
                 let kids = entry(structure, structure.get_dictionary(id)?, KIDS)?.map(Object::as_array).transpose()?;
-                Ok(!kids.into_iter().flatten().filter_map(|child| child.as_reference().ok()).any(|id| identities.contains(&id)))
+                Ok(!kids.into_iter().flat_map(|children| references(children)).any(|child| identities.contains(&child)))
             }
         }
     };
@@ -307,24 +293,14 @@ fn placed_widget<'document>(
     item: &'document Object,
 ) -> Result<Option<(Option<ObjectId>, Widget<'document>)>, lopdf::Error> {
     match structure.dereference(item) {
-        Ok((object, Object::Dictionary(holder))) if entry(structure, holder, SUBTYPE)?.and_then(|value| value.as_name().ok()) == Some(WIDGET) => {
-            let parent = holder.get(PARENT).ok().and_then(|parent| parent.as_reference().ok());
-            let area = match entry(structure, holder, RECT)?.map(Object::as_array).transpose()?.map(Vec::as_slice) {
-                Some([x0, y0, x1, y1]) => {
-                    let [x0, y0, x1, y1] = [x0, y0, x1, y1].try_map(|value| resolved(structure, value)?.as_float_f64())?;
-                    Some(transform.transform_rect_bbox(Rect::from_points((x0, y0), (x1, y1))))
-                }
-                _ => None,
+        Ok((object, Object::Dictionary(holder))) if entry(structure, holder, SUBTYPE)?.map(Object::as_name).transpose()? == Some(WIDGET) => {
+            let parent = holder.as_hashmap().get(PARENT).filter(|value| !value.is_null()).map(Object::as_reference).transpose()?;
+            let area = annotations::rectangle_of(structure, holder, RECT)?.map(|bounds| transform.transform_rect_bbox(bounds));
+            let normal = nested(structure, holder, &[AP])?.map(|appearance| entry(structure, appearance, N)).transpose()?.flatten();
+            let on_states = match normal {
+                Some(Object::Dictionary(states)) => states.iter().map(|(state, _)| state.as_slice()).filter(|state| *state != b"Off").collect(),
+                _ => BTreeSet::new(),
             };
-            let on_states = nested(structure, holder, &[AP])?
-                .map(|appearance| entry(structure, appearance, N))
-                .transpose()?
-                .flatten()
-                .and_then(|normal| normal.as_dict().ok())
-                .into_iter()
-                .flat_map(Dictionary::iter)
-                .filter_map(|(state, _)| (state != b"Off").then_some(state.as_slice()))
-                .collect();
             let state = entry(structure, holder, AS)?.map(Object::as_name).transpose()?;
             Ok(Some((parent, Widget { page, object, area, state, on_states, attributes: holder })))
         }
@@ -333,4 +309,4 @@ fn placed_widget<'document>(
     }
 }
 
-fn identity(reference: Option<ObjectRef>) -> Option<ObjectId> { reference.map(|reference| (reference.id, reference.r#gen)) }
+fn identity(reference: ObjectRef) -> ObjectId { (reference.id, reference.r#gen) }

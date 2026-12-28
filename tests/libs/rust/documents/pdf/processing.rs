@@ -1,4 +1,5 @@
 use core::assert_matches;
+use core::iter;
 use core::panic::Location;
 use std::sync::Arc;
 
@@ -26,7 +27,7 @@ use crate::fixtures::{TOLERANCE, base_options, filled_layer, raster, simple_page
 fn authored_cutting_art_survives_sheet_placement_with_independent_visibility() -> Result<(), Failure> {
     let size = Size::new(100.0, 100.0);
     let bleed = filled_layer(Arc::from("Artwork"), [(Rect::new(5.0, 5.0, 95.0, 95.0), [0.1, 0.3, 0.2])])?;
-    let cut = Layer {
+    let contour = Layer {
         name: Arc::from("Découpe"),
         elements: vec![Element::Stroke {
             path: Path::try_new(Line::new((10.0, 50.0), (90.0, 50.0)).to_path(TOLERANCE.get())).map_err(LineworkError::from)?,
@@ -40,12 +41,12 @@ fn authored_cutting_art_survives_sheet_placement_with_independent_visibility() -
         print: Visibility::Hidden,
         ..
     };
-    let source = author([simple_page(size, vec![bleed, cut])?], base_options()?)?;
+    let source = author([simple_page(size, vec![bleed, contour])?], base_options()?)?;
     let (id, _) = groups(&source)?.into_iter().find(|(_, group)| group.name.as_ref() == "Découpe").ok_or(Location::caller())?;
     let step = Step::Structural(Structural::Cutting);
     let classified = processing::set(&source, [(id, Some(step.clone()))])?;
     assert!(classified.bytes().starts_with(source.bytes()));
-    assert!(processing::layers(&source)?.is_empty());
+    assert_eq!(processing::layers(&source)?.as_slice(), []);
 
     let output = impose(&nev![Sheet {
         size: Size::new(2.0 * size.width, size.height),
@@ -80,20 +81,21 @@ fn native_metadata_edit_preserves_private_fields_and_other_layer_state() -> Resu
     let source = artwork(["Window", "Guide"])?;
     let groups = groups(&source)?;
     let [(window, _), (guide, _)] = groups.as_array::<2>().ok_or(Location::caller())?;
-    let (source, _) = source.revise(|prior, delta| {
+    let (source, ()) = source.revise(|prior, delta| {
+        let kind = delta.try_add_object(Object::Name(b"Example_Film\x80".to_vec()))?;
         let vendor = delta.try_add_object(dictionary! {
             "GTS_ProcStepsGroup" => Object::Name(b"Example_Finish".to_vec()),
-            "GTS_ProcStepsType" => Object::Name(b"Example_Film\x80".to_vec()),
+            "GTS_ProcStepsType" => kind,
             "GTS_ProcStepsColorant" => Object::Name(b"Default".to_vec()),
             "Example_Field" => text_string("retain")
         })?;
-        let mut layer = prior.get_dictionary(*window)?.clone();
-        layer.set(b"GTS_Metadata", vendor);
-        delta.set_object(*window, layer);
-        let mut layer = prior.get_dictionary(*guide)?.clone();
-        layer.set(b"GTS_Metadata", dictionary! { "Example_Ordinary" => Object::from(true) });
-        delta.set_object(*guide, layer);
-        Ok(())
+        let ordinary = Object::Dictionary(dictionary! { "Example_Ordinary" => true });
+        iter::zip([*window, *guide], [Object::Reference(vendor), ordinary]).try_for_each(|(id, metadata)| {
+            let mut layer = prior.get_dictionary(id)?.clone();
+            layer.set(b"GTS_Metadata", metadata);
+            delta.set_object(id, layer);
+            Ok(())
+        })
     })?;
     let entries = processing::layers(&source)?;
     let [known] = entries.as_array::<1>().ok_or(Location::caller())?;
@@ -102,6 +104,7 @@ fn native_metadata_edit_preserves_private_fields_and_other_layer_state() -> Resu
         kind: Some(b"Example_Film\x80".to_vec()),
         colorant: Some(Colorant::default())
     });
+    assert_eq!(processing::set(&source, [(*window, Some(known.step.clone()))])?.bytes(), source.bytes());
 
     let reclassified = processing::set(&source, [(*window, Some(Step::Primer))])?;
     let classified = processing::layers(&reclassified)?;
@@ -116,7 +119,7 @@ fn native_metadata_edit_preserves_private_fields_and_other_layer_state() -> Resu
     assert_eq!(processing::set(&reclassified, [(*window, Some(Step::Primer))])?.bytes(), reclassified.bytes());
 
     let removed = processing::set(&reclassified, [(*window, None)])?;
-    assert!(processing::layers(&removed)?.is_empty());
+    assert_eq!(processing::layers(&removed)?.as_slice(), []);
     let graph = removed.structure()?;
     assert_eq!(graph.get_dictionary(*window)?.get_deref(b"GTS_Metadata", graph)?.as_dict()?, &dictionary! { "Example_Field" => text_string("retain") });
     assert_matches!(processing::set(&removed, [((u32::MAX, 0), Some(Step::White))]), Err(PdfError::Group((u32::MAX, 0))));
@@ -131,20 +134,17 @@ fn named_plate_replaces_only_the_matching_kind_of_default() -> Result<(), Failur
     let applies = |kind, colorant| Some(Step::PlateMaking { kind, colorant });
     let output = processing::set(&source, [
         (ordinary.0, applies(PlateMaking::Cutting, Colorant::default())),
-        (cyan.0, applies(PlateMaking::Cutting, Colorant::from(b"Cyan".as_slice()))),
-        (varnish.0, applies(PlateMaking::Cutting, Colorant::from(b"Varnish".as_slice()))),
+        (cyan.0, applies(PlateMaking::Cutting, Colorant::try_from(b"Cyan".as_slice())?)),
+        (varnish.0, applies(PlateMaking::Cutting, Colorant::try_from(b"Varnish".as_slice())?)),
         (bleed.0, applies(PlateMaking::Bleed, Colorant::default())),
         (ink.0, Some(Step::White)),
     ])?;
     let steps = processing::layers(&output)?;
-    let selected = |colorant| for_colorant(&steps, colorant).map(|layer| layer.id).collect::<Vec<_>>();
-    assert_eq!(selected(b"Cyan"), [cyan.0, bleed.0, ink.0]);
-    assert_eq!(selected(b"Black"), [ordinary.0, bleed.0, ink.0]);
-    assert_eq!(selected(b"Varnish"), [varnish.0, bleed.0, ink.0]);
-    assert_matches!(
-        processing::set(&output, [(cyan.0, applies(PlateMaking::NoMark, Colorant::from(b"All".as_slice())))]),
-        Err(PdfError::ProcessingColorant(name)) if name == b"All"
-    );
+    let selected = |colorant: &str| for_colorant(&steps, colorant).map(|layer| layer.id).collect::<Vec<_>>();
+    assert_eq!(selected("Cyan"), [cyan.0, bleed.0, ink.0]);
+    assert_eq!(selected("Black"), [ordinary.0, bleed.0, ink.0]);
+    assert_eq!(selected("Varnish"), [varnish.0, bleed.0, ink.0]);
+    assert_matches!(Colorant::try_from(b"All".as_slice()), Err(PdfError::ProcessingColorant(name)) if name == b"All");
     Ok(())
 }
 

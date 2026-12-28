@@ -2,12 +2,13 @@ use core::ops::Range;
 use core::{iter, ptr};
 use std::borrow::Cow;
 
-use itertools::Itertools as _;
 use kurbo::Point;
 use similar::{Algorithm, DiffTag, capture_diff_slices};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::extraction::text::{Matching, Text};
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {
@@ -29,7 +30,10 @@ pub struct Passage<'text> {
     pub bytes: Range<usize>,
 }
 
-impl Passage<'_> {
+impl<'text> Passage<'text> {
+    #[must_use]
+    pub fn text(&self) -> Option<&'text str> { self.page.as_ref().get(self.bytes.clone()) }
+
     pub fn regions(&self) -> impl Iterator<Item = [Point; 4]> { self.page.regions(self.bytes.clone()) }
 }
 
@@ -40,26 +44,25 @@ enum Key<'text> {
     PageBreak,
 }
 
-pub fn differences<'text>([before, after]: [&'text [Text]; 2], options: Options) -> impl Iterator<Item = Change<'text>> {
-    selected([before, after], options, |_, _| true)
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub fn differences(pages: [&[Text]; 2], options: Options) -> impl Iterator<Item = Change<'_>> {
+    selected(pages, options, |_, _| true)
 }
 
-pub(super) fn selected<'text, F>(
-    [before, after]: [&'text [Text]; 2],
+pub(super) fn selected<'text>(
+    pages: [&'text [Text]; 2],
     options: Options,
-    includes: F,
-) -> impl Iterator<Item = Change<'text>>
-where F: Fn(usize, &Passage<'text>) -> bool {
-    let selections = [before, after];
+    includes: impl Fn(usize, &Passage<'text>) -> bool,
+) -> impl Iterator<Item = Change<'text>> {
     let [(old, old_keys), (new, new_keys)] = [0_usize, 1].map(|side| {
-        tokens(selections[side], options).enumerate()
-            .filter(|(_, (passage, _))| includes(side, passage))
-            .map(|(index, (passage, key))| ((index, passage), key))
+        tokens(pages[side], options).enumerate()
+            .filter_map(|(index, (passage, key))| includes(side, &passage).then_some(((index, passage), key)))
             .unzip::<_, _, Vec<_>, Vec<_>>()
     });
     capture_diff_slices(options.algorithm, &old_keys, &new_keys).into_iter().filter_map(move |operation| match operation.as_tag_tuple() {
         (DiffTag::Equal, ..) => None,
-        (tag, removed, added) => Some(Change { tag, before: located(before, &old, removed), after: located(after, &new, added) }),
+        (tag, removed, added) => Some(Change { tag, before: located(pages[0], &old, removed), after: located(pages[1], &new, added) }),
     })
 }
 
@@ -91,14 +94,11 @@ fn located<'text>(pages: &'text [Text], positions: &[(usize, Passage<'text>)], r
             (None, None) => Vec::new(),
         },
         selected => selected
-            .iter()
-            .enumerate()
-            .chunk_by(|(offset, (position, passage))| (ptr::from_ref(passage.page), *position - *offset))
-            .into_iter()
-            .filter_map(|(_, mut group)| {
-                let (_, (_, first)) = group.next()?;
-                let end = group.last().map_or(first.bytes.end, |(_, (_, last))| last.bytes.end);
-                Some(Passage { page: first.page, bytes: first.bytes.start..end })
+            .chunk_by(|(left, first), (right, second)| left + 1 == *right && ptr::eq(first.page, second.page))
+            .filter_map(|group| {
+                let (_, first) = group.first()?;
+                let (_, last) = group.last()?;
+                Some(Passage { page: first.page, bytes: first.bytes.start..last.bytes.end })
             })
             .collect(),
     }

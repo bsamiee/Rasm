@@ -1,16 +1,14 @@
-use core::num::NonZero;
-
 use hayro_interpret::RenderContent;
 use image::GrayImage;
 use itertools::Itertools as _;
 use kurbo::{Point, Rect};
 use pdf_oxide::rendering::SeparationPlate;
 
-use super::separations::{self, Separations};
+use super::separations::Separations;
 use crate::editing::annotations;
 use crate::layers::{Event, Session};
 use crate::proofs::{Raster, Renderer};
-use crate::{Document, PageError, PdfError};
+use crate::{Document, PdfError};
 
 // --- [TYPES] ----------------------------------------------------------------------------
 
@@ -33,14 +31,6 @@ impl Preview {
         raster.interpreter.get_or_insert_default().render_content = RenderContent::PAGE;
         Renderer::new(&self.document, &raster)
     }
-
-    pub fn plates(&self, pages: impl IntoIterator<Item = usize>, dpi: NonZero<u32>) -> Result<impl Iterator<Item = Result<Separations, PageError>>, PdfError> {
-        separations::plates(&self.document, pages, dpi)
-    }
-
-    pub fn plate(&self, page: usize, ink: &str, dpi: NonZero<u32>) -> Result<Separations, PdfError> {
-        separations::plate(&self.document, page, ink, dpi)
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -57,21 +47,25 @@ impl<'page, 'selection> Inks<'page, 'selection> {
         self.page.plates.iter().filter(move |plate| self.includes(&plate.ink_name))
     }
 
+    #[must_use]
     pub fn samples(&self, point: Point) -> Option<impl Iterator<Item = (&'page str, u8)>> {
         self.page.sample(point).map(|samples| samples.filter(move |(name, _)| self.includes(name)))
     }
 
+    pub fn coverage(&self) -> impl ExactSizeIterator<Item = f32> {
+        let planes = self.plates().map(|plate| plate.data.as_slice()).collect::<Vec<_>>();
+        (0..planes.first().map_or(0, |plane| plane.len())).map(move |index| {
+            let sum = planes.iter().map(|plane| u32::from(plane[index])).sum::<u32>();
+            sum as f32 * 100. / f32::from(u8::MAX)
+        })
+    }
+
     pub fn over_limit(&self, percent: f32) -> impl Iterator<Item = Rect> {
-        let plates = self.plates().collect::<Vec<_>>();
         let mapper = self.page.pixels_to_page;
         let bounds = self.page.size.to_rect();
-        let (width, samples) = plates.first().map_or((1, 0), |plate| (plate.width as usize, plate.data.len()));
-        (0..samples).filter(move |&index| {
-            let sum = plates.iter().map(|plate| u32::from(plate.data[index])).sum::<u32>();
-            sum as f32 * 100. / f32::from(u8::MAX) > percent
-        }).map(move |index| (index, index + 1)).coalesce(move |(start, end), next| match end == next.0 && !end.is_multiple_of(width) {
-            true => Ok((start, next.1)),
-            false => Err(((start, end), next)),
+        let width = self.page.grid.width as usize;
+        self.coverage().enumerate().filter_map(move |(index, amount)| (amount > percent).then_some((index, index + 1))).coalesce(move |(start, end), next| {
+            (end == next.0 && !end.is_multiple_of(width)).then_some((start, next.1)).ok_or(((start, end), next))
         }).map(move |(start, end)| {
             let x = (start % width) as f64;
             let y = (start / width) as f64;
@@ -84,7 +78,7 @@ impl<'page, 'selection> Inks<'page, 'selection> {
             let SeparationPlate { width, height, data, .. } = plate;
             let error = || PdfError::Raster { width: u64::from(*width), height: u64::from(*height) };
             let mut samples = Vec::new();
-            samples.try_reserve_exact(data.len()).map_err(|_| error())?;
+            samples.try_reserve_exact(data.len())?;
             samples.extend(data.iter().map(|&sample| u8::MAX - sample));
             GrayImage::from_raw(*width, *height, samples).ok_or_else(error)
         }).transpose()

@@ -1,9 +1,10 @@
 use core::convert;
+use core::hash::Hash;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use hayro_syntax::object::dict::keys::{
-    AS, BASE_STATE, D, EXPORT, EXPORT_STATE, INTENT, NAME, OCGS, OCPROPERTIES, OFF, ON, PRINT, PRINT_STATE, ROOT, USAGE, VIEW, VIEW_STATE,
+    AS, BASE_STATE, D, EXPORT, EXPORT_STATE, INTENT, NAME, OCGS, OCPROPERTIES, OFF, ON, PRINT, PRINT_STATE, ROOT, UNCHANGED, USAGE, VIEW, VIEW_STATE,
 };
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, decode_text_string};
@@ -59,10 +60,13 @@ impl Event {
 
 // --- [CONFIGURATION]
 
-fn visibility(hidden: bool) -> Visibility {
-    match hidden {
-        true => Visibility::Hidden,
-        false => Visibility::Visible,
+fn initial<T: Eq + Hash>(id: &T, base: &[u8], on: &HashSet<T>, off: &HashSet<T>) -> Option<Visibility> {
+    match base {
+        _ if off.contains(id) => Some(Visibility::Hidden),
+        _ if on.contains(id) => Some(Visibility::Visible),
+        OFF => Some(Visibility::Hidden),
+        UNCHANGED => None,
+        _ => Some(Visibility::Visible),
     }
 }
 
@@ -90,34 +94,29 @@ fn configuration<'structure>(structure: &'structure lopdf::Document, properties:
 }
 
 fn projected(document: &Document, index: usize, visibility: impl Fn(ObjectId) -> Option<Visibility>) -> Result<Document, PdfError> {
-    let prior = document.structure()?;
-    match properties(prior)? {
-        None => Ok(document.clone()),
-        Some(properties) => {
-            let root = prior.trailer.get(ROOT)?.as_reference()?;
-            let mut catalog = prior.get_dictionary(root)?.clone();
-            let mut properties = properties.clone();
-            let selected = configuration(prior, &properties, index)?;
-            let mut active = configuration(prior, &properties, 0)?.cloned().unwrap_or_default();
-            place(&mut active, INTENT, selected.and_then(|configuration| configuration.get(INTENT).ok()).cloned());
-            catalog::states(prior, &mut active, |id| visibility(id) == Some(Visibility::Hidden))?;
-            active.remove(AS);
-            document.revise(|_, delta| {
-                let groups = identifiers(prior)?.collect::<Result<Vec<_>, _>>()?;
-                let anchor = groups.iter().copied().find(|&id| visibility(id).is_some());
-                let mut membership = membership::Membership::new(prior, visibility, anchor.or_else(|| groups.first().copied()));
-                prior.objects.iter().filter(|(id, _)| **id != root).try_for_each(|(&id, object)| {
-                    graph::changed(object, &mut |fields| membership.resolve(fields))?.into_iter().for_each(|object| delta.set_object(id, object));
-                    Ok::<_, PdfError>(())
-                })?;
-                (anchor.is_none() && !delta.objects.is_empty()).then(|| active.set(INTENT, Object::Name(ALL_INTENTS.to_vec())));
-                properties.set(D, active);
-                catalog.set(OCPROPERTIES, properties);
-                delta.set_object(root, catalog);
-                Ok(())
-            }).map(|(document, ())| document)
-        }
-    }
+    document.revise(|prior, delta| {
+        let root = prior.trailer.get(ROOT)?.as_reference()?;
+        let mut catalog = prior.get_dictionary(root)?.clone();
+        let mut properties = properties(prior)?.ok_or(lopdf::Error::ObjectIdMismatch)?.clone();
+        let selected = configuration(prior, &properties, index)?;
+        let mut active = configuration(prior, &properties, 0)?.cloned().unwrap_or_default();
+        place(&mut active, INTENT, selected.and_then(|config| config.as_hashmap().get(INTENT)).cloned());
+        let groups = identifiers(prior)?.collect::<Result<Vec<_>, _>>()?;
+        let anchor = groups.iter().copied().find(|&id| visibility(id).is_some());
+        catalog::states(&mut active, groups.iter().copied(), |id| visibility(id) == Some(Visibility::Hidden));
+        active.remove(AS);
+        let mut membership = membership::Membership::new(prior, visibility, anchor.or_else(|| groups.first().copied()));
+        let mut resolve = |fields: &Dictionary| membership.resolve(fields);
+        prior.objects.iter().filter(|(id, _)| **id != root).try_for_each(|(&id, object)| {
+            graph::changed(object, &mut resolve)?.into_iter().for_each(|object| delta.set_object(id, object));
+            Ok::<_, PdfError>(())
+        })?;
+        (anchor.is_none() && !delta.objects.is_empty()).then(|| active.set(INTENT, Object::Name(ALL_INTENTS.to_vec())));
+        properties.set(D, active);
+        catalog.set(OCPROPERTIES, properties);
+        delta.set_object(root, catalog);
+        Ok(())
+    }).map(|(projected, ())| projected)
 }
 
 // --- [READING]
@@ -137,7 +136,7 @@ pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Grou
         .map3(Validated::from(indexed(OFF).map_err(PdfError::from)), Validated::from(usage_groups(structure, configuration)), |on, off, governed| (on, off, governed))
         .map_err(Subject::Configuration.located())
         .ok()?;
-    let default_off = entry(structure, configuration, BASE_STATE)?.map(Object::as_name).transpose()? == Some(OFF);
+    let base = entry(structure, configuration, BASE_STATE)?.map(Object::as_name).transpose()?.unwrap_or(ON);
     let selected = intents(structure, configuration)?;
     identifiers(structure)?
         .map(|id| {
@@ -145,15 +144,14 @@ pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Grou
             let ocg = structure.get_dictionary(id).map_err(NEVec::new)?;
             let name = ocg.get_deref(NAME, structure).and_then(decode_text_string).map(Arc::from).map_err(NEVec::new)?;
             let group = intents(structure, ocg).map_err(NEVec::new)?;
-            let states = match shares_intent(selected.iter().copied(), group.iter().copied()) {
-                false => Ok((Visibility::Visible, Visibility::Visible)),
-                true => Validated::from(usage_visibility(structure, id, ocg, &governed, Event::View))
-                    .map2(Validated::from(usage_visibility(structure, id, ocg, &governed, Event::Print)), |view, print| {
-                        let view = view.unwrap_or_else(|| visibility(off.contains(&id) || (default_off && !on.contains(&id))));
-                        (view, print.unwrap_or(view))
-                    }).ok(),
-            }?;
-            Ok((id, Group { name, view: states.0, print: states.1 }))
+            let (view, print) = shares_intent(selected.iter(), group.iter()).then(|| {
+                let usage = |event| Validated::from(usage_visibility(structure, id, ocg, &governed, event));
+                usage(Event::View).map2(usage(Event::Print), |view, print| {
+                    let view = view.or(initial(&id, base, &on, &off)).unwrap_or(Visibility::Visible);
+                    (view, print.unwrap_or(view))
+                }).ok()
+            }).transpose()?.unwrap_or((Visibility::Visible, Visibility::Visible));
+            Ok((id, Group { name, view, print }))
         })
         .enumerate()
         .map(|(index, read)| read.map_err(Subject::Group(index).located()))
@@ -214,6 +212,6 @@ fn applications<'structure>(structure: &'structure lopdf::Document, configuratio
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub(crate) use catalog::bind;
+pub(crate) use catalog::{bind, register};
 pub use catalog::{add, set};
 pub use session::Session;

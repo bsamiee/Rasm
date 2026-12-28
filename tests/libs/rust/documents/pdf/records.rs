@@ -8,7 +8,7 @@ use rasm_pdf::attachments::portfolio::{self, Column, Field};
 use rasm_pdf::attachments::{self, Association, Binding, Embedding, Replacement, Revision};
 use rasm_pdf::editing::assembly::{self, Part};
 use rasm_pdf::prepress::parts::{self, Content, Parts};
-use rasm_pdf::{Document, PdfError, Scope};
+use rasm_pdf::{Document, Scope};
 
 use crate::errors::Failure;
 use crate::fixtures::raw_pdf;
@@ -66,11 +66,11 @@ fn statement(recipient: &str, weight: i64, names: &[&str]) -> Result<Document, F
 fn revising_a_repeated_record_preserves_the_other_copies_and_their_shared_assets() -> Result<(), Failure> {
     let copies = assembly::split(&statement("Lina", 90, &["明細"])?, [nev![1, 2, 0, 0]], "Reprints")?;
     let [batch] = copies.as_array::<1>().ok_or(Location::caller())?;
-    let (revised, ()) = parts::edit(batch, |parts| {
-        let record = parts.as_mut().and_then(|parts| parts.records_mut().nth(1)).ok_or(PdfError::Parts("missing reprint"))?;
-        record.metadata.as_mut().ok_or(PdfError::Parts("missing statement metadata"))?.set("Route", text_string("Proof"));
-        Ok(())
+    let (revised, changed) = parts::edit(batch, |parts| {
+        let record = parts.as_mut().and_then(|tree| tree.records_mut().nth(1));
+        Ok(record.and_then(|proof| proof.metadata.as_mut()).map(|metadata| metadata.set("Route", text_string("Proof"))))
     })?;
+    changed.ok_or(Location::caller())?;
     let owners = backlinks(&revised)?;
     let &[opening, continuation, proof, final_copy] = owners.as_array::<4>().ok_or(Location::caller())?;
     assert_eq!(opening, continuation);
@@ -91,8 +91,8 @@ fn revising_a_repeated_record_preserves_the_other_copies_and_their_shared_assets
     let paper = records.first().ok_or(Location::caller())?.2;
     assert_eq!(raw.get_dictionary(paper)?.get(b"Grammage")?.as_i64()?, 90);
     assert_eq!(records, [(0..2, None, paper), (2..3, Some("Proof".to_owned()), paper), (3..4, None, paper)]);
-    let files = attachments::read(&edition)?;
-    let [original, supplement] = files.as_array::<2>().ok_or(Location::caller())?;
+    let attached = attachments::read(&edition)?;
+    let [original, supplement] = attached.as_array::<2>().ok_or(Location::caller())?;
     let association = |object| attachments::Location::Associated { object, path: Vec::new(), property: b"AF" };
     assert_eq!((original.id, original.relationship, supplement.relationship), (indexed.id, Some(b"Data".as_slice()), Some(b"Supplement".as_slice())));
     assert_eq!(original.locations, [attachments::Location::Name("明細".into()), association(opening), association(final_copy)]);
@@ -119,10 +119,10 @@ fn interleaved_reprints_share_their_own_portfolio_file_and_stock() -> Result<(),
     assert_ne!(restart, duplicate);
 
     let files = attachments::read(reprint)?;
-    let file = |alias: &str| files.iter().find(|file| file.locations.contains(&attachments::Location::Name(alias.to_owned()))).ok_or(Location::caller());
-    let lina = file("明細")?;
-    let noe = file("明細 3")?;
-    assert_eq!((files.len(), file("明細 2")?.id), (2, noe.id));
+    let named = |alias: &str| files.iter().find(|file| file.locations.iter().any(|location| matches!(location, attachments::Location::Name(name) if name == alias))).ok_or(Location::caller());
+    let lina = named("明細")?;
+    let noe = named("明細 3")?;
+    assert_eq!((files.len(), named("明細 2")?.id), (2, noe.id));
     assert_eq!(lina.files.first().bytes()?.as_ref(), b"recipient\nLina");
     assert_eq!(noe.files.first().bytes()?.as_ref(), "recipient\nNoé".as_bytes());
     assert_eq!(recipients(reprint)?, BTreeMap::from([
@@ -149,11 +149,11 @@ fn interleaved_reprints_share_their_own_portfolio_file_and_stock() -> Result<(),
     assert_eq!(noe.locations, [attachments::Location::Name("明細 2".into()), attachments::Location::Name("明細 3".into()), association(second), association(last)]);
 
     let alias = "明細 3";
-    let (indexed, [root, list, action]) = reprint.rewrite(|structure| {
+    let (indexed, [root, entries, action]) = reprint.rewrite(|structure| {
         let mut names = structure.catalog()?.get_deref(b"Names", structure)?.as_dict()?.clone();
         let mut root = names.get_deref(b"EmbeddedFiles", structure)?.as_dict()?.clone();
-        let list = structure.try_add_object(root.get_deref(b"Names", structure)?.clone())?;
-        root.set("Names", list);
+        let entries = structure.try_add_object(root.get_deref(b"Names", structure)?.clone())?;
+        root.set("Names", entries);
         let root = structure.try_add_object(root)?;
         names.set("EmbeddedFiles", root);
         let action = structure.try_add_object(dictionary! {
@@ -165,7 +165,7 @@ fn interleaved_reprints_share_their_own_portfolio_file_and_stock() -> Result<(),
         catalog.set("Collection", collection);
         catalog.set("OpenAction", action);
         catalog.set("Names", names);
-        Ok([root, list, action])
+        Ok([root, entries, action])
     })?;
     let proof = raw_pdf([b"0.25 g"])?;
     let selected = [attachments::Location::Name(alias.into()), association(last)];
@@ -178,8 +178,8 @@ fn interleaved_reprints_share_their_own_portfolio_file_and_stock() -> Result<(),
     let settings = revised.engine()?.viewer_settings()?.collection.ok_or(Location::caller())?;
     assert_eq!(settings.initial_document.as_deref(), Some(alias));
     let edition = portfolio::write(&revised, &settings, [], [(alias, [("Recipient", CollectionValue::Text("Noé · Proof".into()), None)])])?;
-    let files = attachments::read(&edition)?;
-    let [unchanged, original, private] = files.as_array::<3>().ok_or(Location::caller())?;
+    let revised_files = attachments::read(&edition)?;
+    let [unchanged, original, private] = revised_files.as_array::<3>().ok_or(Location::caller())?;
     assert_eq!((unchanged.id, &unchanged.locations), (lina.id, &lina.locations));
     assert_eq!(original.id, noe.id);
     assert_eq!(original.locations, [attachments::Location::Name("明細 2".into()), association(second)]);
@@ -194,7 +194,7 @@ fn interleaved_reprints_share_their_own_portfolio_file_and_stock() -> Result<(),
     let structure = edition.structure()?;
     let catalog = structure.catalog()?;
     assert_eq!(catalog.get_deref(b"Names", structure)?.as_dict()?.get(b"EmbeddedFiles")?.as_reference()?, root);
-    assert_eq!(structure.get_dictionary(root)?.get(b"Names")?.as_reference()?, list);
+    assert_eq!(structure.get_dictionary(root)?.get(b"Names")?.as_reference()?, entries);
     assert_eq!(catalog.get(b"OpenAction")?.as_reference()?, action);
     assert_eq!(structure.get_dictionary(action)?, indexed.structure()?.get_dictionary(action)?);
     let id = original.id.ok_or(Location::caller())?;
@@ -202,8 +202,8 @@ fn interleaved_reprints_share_their_own_portfolio_file_and_stock() -> Result<(),
         bindings: file.locations.iter().cloned().map(|location| (location, Binding::Existing(id))).collect(),
         ..
     }))?;
-    let files = attachments::read(&restored)?;
-    let [_, restored] = files.as_array::<2>().ok_or(Location::caller())?;
-    assert_eq!((restored.id, &restored.locations), (noe.id, &noe.locations));
+    let reunited = attachments::read(&restored)?;
+    let [_, shared] = reunited.as_array::<2>().ok_or(Location::caller())?;
+    assert_eq!((shared.id, &shared.locations), (noe.id, &noe.locations));
     Ok(())
 }

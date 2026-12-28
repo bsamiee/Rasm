@@ -2,13 +2,13 @@ use core::iter;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use hayro_syntax::object::dict::keys::ORDER;
+use hayro_syntax::object::dict::keys::{OFF, ON, ORDER};
 use pdf_oxide::annotations::LinkAction;
 use pdf_oxide::object::ObjectRef;
 use pdf_oxide::optional_content::{OcConfig, OcProperties};
 use rasm_drawing::Visibility;
 
-use super::{Event, RADIO_GROUPS, configuration, projected, properties, shares_intent, usage_groups, usage_visibility, visibility};
+use super::{Event, RADIO_GROUPS, configuration, initial, projected, properties, shares_intent, usage_groups, usage_visibility};
 use super::catalog::save;
 use crate::objects::entry;
 use crate::{Document, PdfError};
@@ -46,7 +46,7 @@ impl Changes<'_> {
 
 impl<'document> Session<'document> {
     pub fn new(document: &'document Document) -> Result<Option<Self>, PdfError> {
-        document.engine()?.optional_content()?.map(|mut inventory| {
+        document.reader()?.optional_content()?.map(|mut inventory| {
             let structure = document.structure()?;
             let properties = properties(structure)?.ok_or(lopdf::Error::ObjectIdMismatch)?;
             inventory.configs.iter_mut().enumerate().try_for_each(|(index, alternate)| {
@@ -67,12 +67,8 @@ impl<'document> Session<'document> {
         let off = configuration.off.iter().copied().collect::<HashSet<_>>();
         let mut state = self.inventory.groups.iter().map(|group| {
             let id = group.id;
-            let hidden = match configuration.base_state.as_str() {
-                "OFF" => !on.contains(&id),
-                "Unchanged" => !on.contains(&id) && self.state.get(&id) == Some(&Visibility::Hidden),
-                _ => false,
-            };
-            (id, visibility(participates(configuration, &group.intents) && (hidden || off.contains(&id))))
+            let state = initial(&id, configuration.base_state.as_bytes(), &on, &off).or_else(|| self.visibility(id));
+            (id, state.filter(|_| participates(configuration, &group.intents)).unwrap_or(Visibility::Visible))
         }).collect();
         self.apply(index, Event::View, &mut state)?;
         self.state = state;
@@ -150,10 +146,13 @@ impl<'document> Session<'document> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn transition(operation: &str) -> Result<fn(Visibility) -> Visibility, PdfError> {
-    match operation {
-        "ON" => Ok(|_| Visibility::Visible),
-        "OFF" => Ok(|_| Visibility::Hidden),
-        "Toggle" => Ok(|current| visibility(current == Visibility::Visible)),
+    match operation.as_bytes() {
+        ON => Ok(|_| Visibility::Visible),
+        OFF => Ok(|_| Visibility::Hidden),
+        b"Toggle" => Ok(|current| match current {
+            Visibility::Visible => Visibility::Hidden,
+            Visibility::Hidden => Visibility::Visible,
+        }),
         _ => Err(pdf_oxide::Error::InvalidOperation(format!("unrecognized optional content state operation {operation:?}")).into()),
     }
 }

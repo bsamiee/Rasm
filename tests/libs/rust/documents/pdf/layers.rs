@@ -41,7 +41,7 @@ fn empty_layer_does_not_shift_content_associations(#[case] insertion: usize) -> 
     let page = extracted.first().ok_or(Location::caller())?;
     let actual = page.marks.iter().map(|mark| {
         let layer = mark.layer.ok_or(Location::caller())?;
-        let group = groups.iter().find(|((id, generation), _)| *id == layer.obj_number && i32::from(*generation) == layer.gen_number).ok_or(Location::caller())?;
+        let group = groups.iter().find(|&&((id, generation), _)| id == layer.obj_number && i32::from(generation) == layer.gen_number).ok_or(Location::caller())?;
         Ok::<_, Failure>((group.1.name.as_ref(), mark.display_path().bounding_box()))
     }).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(actual, vec![("Walls", Rect::new(10.0, 12.0, 50.0, 39.0)), ("Doors", Rect::new(70.0, 60.0, 92.0, 87.0))]);
@@ -176,8 +176,8 @@ fn distinct_equal_labels_follow_their_own_order_and_visibility() -> Result<(), F
     let projected = session.preview(Event::View)?;
     let raster = raster(72.0)?;
     let mut rendered = Renderer::new(&projected, &raster)?;
-    [0, 1].into_iter().try_for_each(|page| {
-        let image = rendered.render(page, None)?.image;
+    [0, 1].into_iter().try_for_each(|index| {
+        let image = rendered.render(index, None)?.image;
         assert_eq!([20, 70].map(|x| image.get_pixel(x, 20).0), [[255, 0, 0, 255], [255, 255, 255, 255]]);
         Ok(())
     })
@@ -197,7 +197,7 @@ fn alternate_config_inherits_only_missing_lists_and_keeps_radio_and_locked_state
         defaults.set(b"Order", vec![Object::Array(vec![text_string("Variants"), first.clone(), second.clone()]), fixed.clone(), other.clone()]);
         defaults.set(b"ON", vec![first.clone(), fixed.clone()]);
         defaults.set(b"OFF", vec![second.clone(), other.clone()]);
-        defaults.set(b"RBGroups", vec![Object::Array(vec![first.clone(), second.clone()]), Object::Array(vec![fixed.clone(), other.clone()])]);
+        defaults.set(b"RBGroups", vec![Object::Array(vec![first, second]), Object::Array(vec![fixed.clone(), other])]);
         defaults.set(b"Locked", vec![fixed.clone()]);
         let selected = dictionary! { "Name" => text_string("Keep current"), "BaseState" => Object::Name(b"Unchanged".to_vec()), "Locked" => vec![fixed] };
         let empty = dictionary! {
@@ -214,15 +214,15 @@ fn alternate_config_inherits_only_missing_lists_and_keeps_radio_and_locked_state
 
     let mut session = Session::new(&document)?.ok_or(Location::caller())?;
     let [first, second, fixed, other] = session.inventory.groups.as_array::<4>().ok_or(Location::caller())?.each_ref().map(|group| group.id);
-    assert!(matches!(session.inventory.configs[0].order.first(), Some(OcOrderItem::Labeled { label: Some(label), items }) if label == "Variants" && items.len() == 2));
+    assert_matches!(session.inventory.configs[0].order.first(), Some(OcOrderItem::Labeled { label: Some(label), items }) if label == "Variants" && items.len() == 2);
     assert_eq!(session.inventory.configs[0].rb_groups, session.inventory.default_config.rb_groups);
     assert!(session.inventory.configs[1].order.is_empty() && session.inventory.configs[1].rb_groups.is_empty());
     session.show(second, Visibility::Visible)?;
     session.select(1)?;
     assert_eq!([first, second].map(|group| session.visibility(group)), [Some(Visibility::Hidden), Some(Visibility::Visible)]);
-    assert!(session.show(other, Visibility::Visible).is_err());
+    assert_matches!(session.show(other, Visibility::Visible), Err(PdfError::Engine(pdf_oxide::Error::InvalidOperation(_))));
     assert_eq!([fixed, other].map(|group| session.visibility(group)), [Some(Visibility::Visible), Some(Visibility::Hidden)]);
-    assert!(session.select(100).is_err());
+    assert_matches!(session.select(100), Err(PdfError::Engine(pdf_oxide::Error::InvalidOperation(_))));
     assert_eq!(session.selected, 1);
     session.show(second, Visibility::Hidden)?;
     assert_eq!(session.visibility(first), Some(Visibility::Hidden));
@@ -232,13 +232,14 @@ fn alternate_config_inherits_only_missing_lists_and_keeps_radio_and_locked_state
 
     let projected = session.preview(Event::View)?;
     assert!(projected.bytes().starts_with(document.bytes()));
-    let configs = |document: &Document| {
-        let graph = document.structure()?;
+    let configs = |input: &Document| {
+        let graph = input.structure()?;
         graph.catalog()?.get_deref(b"OCProperties", graph)?.as_dict()?.get_deref(b"Configs", graph).cloned().map_err(PdfError::from)
     };
     assert_eq!(configs(&document)?, configs(&projected)?);
 
-    assert!(session.action(&LinkAction::SetOcgState { state: vec![("ON".to_owned(), vec![second]), ("Invalid".to_owned(), vec![first])], preserve_rb: true }).is_err());
+    let invalid = LinkAction::SetOcgState { state: vec![("ON".to_owned(), vec![second]), ("Invalid".to_owned(), vec![first])], preserve_rb: true };
+    assert_matches!(session.action(&invalid), Err(PdfError::Engine(pdf_oxide::Error::InvalidOperation(_))));
     assert_eq!(session.visibility(second), Some(Visibility::Hidden));
     assert!(session.action(&LinkAction::SetOcgState { state: vec![("ON".to_owned(), vec![first, second])], preserve_rb: false })?);
     assert_eq!([first, second].map(|id| session.visibility(id)), [Some(Visibility::Visible); 2]);

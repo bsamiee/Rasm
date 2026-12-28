@@ -9,6 +9,7 @@ use pdf_oxide::annotation_types::AnnotationSubtype;
 use pdf_oxide::redaction::{DEFAULT_EDGE_PADDING, RedactionOptions, RedactionRegion, RedactionReport};
 use validated::Validated;
 
+use super::annotations::enclosing;
 use crate::authoring::extent;
 use crate::placement::area;
 use crate::proofs::{Raster, Rasterized, Renderer};
@@ -36,22 +37,22 @@ pub fn apply(document: &Document, redactions: impl IntoIterator<Item: Borrow<Red
 pub fn image_only(document: &Document, redactions: impl IntoIterator<Item: Borrow<Redaction>>, raster: &Raster) -> Result<Document, PdfError> {
     let mut selected = regions(document, redactions)?.into_iter().into_group_map();
     let mut renderer = Renderer::new(document, raster)?;
-    let engine = document.engine()?;
+    let engine = document.reader()?;
     let mut output = krilla::Document::new();
     (0..document.page_count()).try_for_each(|index| {
         let (display, size) = frame(document.page(index)?);
         let paper = extent(size)?;
-        let mut rendered = renderer.render(index, None)?;
-        let transform = rendered.pixels_to_page.inverse() * display;
+        let mut rasterized = renderer.render(index, None)?;
+        let transform = rasterized.pixels_to_page.inverse() * display;
         let pending = engine.get_annotations(index)?;
         pending.into_iter().filter(|annotation| annotation.subtype_enum == AnnotationSubtype::Redact).try_for_each(|annotation| {
             let [left, bottom, right, top] = annotation.rect.ok_or_else(|| pdf_oxide::Error::InvalidPdf("redaction has no rectangle".to_owned()))?;
-            let region = region(area(Rect::new(left, bottom, right, top).abs())?, None);
-            erase(&mut rendered, transform, region)
+            let region = region(Rect::new(left, bottom, right, top).abs(), None)?;
+            erase(&mut rasterized, transform, region)
         })?;
-        selected.remove(&index).into_iter().flatten().try_for_each(|region| erase(&mut rendered, transform, region))?;
-        let (width, height) = rendered.image.dimensions();
-        let image = Image::from_rgba8(rendered.image.into_raw(), width, height);
+        selected.remove(&index).into_iter().flatten().try_for_each(|region| erase(&mut rasterized, transform, region))?;
+        let (width, height) = rasterized.image.dimensions();
+        let image = Image::from_rgba8(rasterized.image.into_raw(), width, height);
         output.start_page_with(PageSettings::new(paper)).surface().draw_image(image, paper);
         Ok::<_, PdfError>(())
     })?;
@@ -63,21 +64,21 @@ fn regions(document: &Document, redactions: impl IntoIterator<Item: Borrow<Redac
         let &Redaction { page, area: bounds, fill } = redaction.borrow();
         document.page(page).and_then(|sheet| {
             let placed = frame(sheet).0.inverse().transform_rect_bbox(area(bounds)?);
-            Ok((page, region(placed, fill)))
+            Ok((page, region(placed, fill)?))
         }).map_err(|error| (Subject::Page(page), error))
     }).collect::<Validated<Vec<_>, _>>().ok().map_err(PdfError::Refused)
 }
 
-fn region(Rect { x0, y0, x1, y1 }: Rect, fill: Option<OpaqueColor<Srgb>>) -> RedactionRegion {
-    let [x0, y0, x1, y1] = [x0, y0, x1, y1].map(f64::cast::<f32>);
-    RedactionRegion::from_rect(x0, y0, x1, y1, fill.map(|color| color.components))
+fn region(area: Rect, fill: Option<OpaqueColor<Srgb>>) -> Result<RedactionRegion, PdfError> {
+    let bounds = enclosing(area)?;
+    Ok(RedactionRegion::from_rect(bounds.left(), bounds.y_min(), bounds.right(), bounds.y_max(), fill.map(|color| color.components)))
 }
 
-fn erase(rendered: &mut Rasterized, transform: Affine, region: RedactionRegion) -> Result<(), PdfError> {
-    let image = &mut rendered.image;
+fn erase(rasterized: &mut Rasterized, transform: Affine, region: RedactionRegion) -> Result<(), PdfError> {
+    let image = &mut rasterized.image;
     let padded = region.padded_rect(DEFAULT_EDGE_PADDING);
     let bounds = Rect::new(0., 0., f64::from(image.width()), f64::from(image.height()));
-    let placed = Rect::new(padded.x.into(), padded.y.into(), (padded.x + padded.width).into(), (padded.y + padded.height).into());
+    let placed = Rect::new(padded.left().into(), padded.y_min().into(), padded.right().into(), padded.y_max().into());
     let clipped = area(transform.transform_rect_bbox(area(placed)?).expand().intersect(bounds))?;
     let [x0, y0, x1, y1] = [clipped.x0, clipped.y0, clipped.x1, clipped.y1].map(f64::to_int_saturating::<usize>);
     let fill = OpaqueColor::<Srgb>::new(region.fill.unwrap_or_else(|| RedactionOptions::default().default_fill)).to_rgba8().to_u8_array();

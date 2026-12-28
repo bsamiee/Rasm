@@ -8,12 +8,13 @@ use kurbo::{Point, Rect};
 use lopdf::{Object, Stream, dictionary, text_string};
 use pdf_oxide::signatures::{DocMdpPermission, DocumentSignatureVerdict, SignOptions, SignTarget, verify_all_signatures};
 use pdf_writer::types::{AnnotationFlags, AnnotationType};
-use pdf_writer::{Name, Pdf, Ref};
+use pdf_writer::{Finish as _, Name, Pdf, Ref};
 use rasm_drawing::Visibility;
 use rasm_pdf::editing::annotations;
 use rasm_pdf::editing::signing::{Level, sign};
 use rasm_pdf::layers::Session;
 use rasm_pdf::prepress::preview::{Inks, Preview};
+use rasm_pdf::prepress::separations::Output;
 use rasm_pdf::proofs::Raster;
 use rasm_pdf::{Document, PdfError};
 use uom::si::area::square_inch;
@@ -71,8 +72,7 @@ fn press_projection_pairs_alternate_proof_with_native_plate_display_and_sampling
     assert_eq!(cropped.pixels_to_page * Point::new(30.5, 30.5), Point::new(130.5, 40.5));
     assert_eq!(cropped.image.get_pixel(30, 30).0, [0, 0, 0, 255]);
 
-    let dpi = NonZero::new(72).ok_or(Location::caller())?;
-    let page = press.plates([0], dpi)?.next().ok_or(Location::caller())??;
+    let page = Output::All.page(press.as_ref(), 0, const { NonZero::new(72).unwrap() })?;
     let chosen = Inks::new(&page, Some(&["Varnish", "Absent"]));
     let measured = |point| chosen.samples(point).map(Iterator::collect::<Vec<_>>);
     assert_eq!(measured(Point::new(130.5, 40.5)), Some(vec![("Varnish", 255)]));
@@ -97,16 +97,14 @@ fn certified_sheet_prints_the_selected_normal_appearance_at_its_physical_positio
     let bounds = pdf_writer::Rect::new(0., 0., 4., 2.);
     pdf.form_xobject(off, b"").bbox(bounds).resources();
     pdf.form_xobject(on, b"/Ink cs 1 scn 0 0 2 2 re f").bbox(bounds).matrix([0., 1., -1., 0., 2., 0.]).resources().color_spaces().pair(Name(b"Ink"), ink);
-    {
-        let mut color = pdf.color_space(ink).separation(Name(b"Foil"));
-        color.alternate_color_space().device_gray();
-        color.tint_exponential().domain([0., 1.]).c0([1.]).c1([0.]).n(1.);
-    }
-    let print = AnnotationFlags::PRINT;
+    let mut color = pdf.color_space(ink).separation(Name(b"Foil"));
+    color.alternate_color_space().device_gray();
+    color.tint_exponential().domain([0., 1.]).c0([1.]).c1([0.]).n(1.);
+    color.finish();
     let marks = [
-        (10., print | AnnotationFlags::NO_VIEW | AnnotationFlags::NO_ROTATE),
-        (30., print),
-        (50., print | AnnotationFlags::HIDDEN),
+        (10., AnnotationFlags::PRINT | AnnotationFlags::NO_VIEW | AnnotationFlags::NO_ROTATE),
+        (30., AnnotationFlags::PRINT),
+        (50., AnnotationFlags::PRINT | AnnotationFlags::HIDDEN),
         (70., AnnotationFlags::empty()),
     ].map(|(x, flags)| {
         let id = ids.bump();
@@ -122,10 +120,10 @@ fn certified_sheet_prints_the_selected_normal_appearance_at_its_physical_positio
     let target = Level::Target(SignTarget::new().certified(DocMdpPermission::NoChanges));
     let document = sign(&Document::new(pdf.finish(), None)?, &self_signed_credentials()?, SignOptions::default(), &target)?;
     let preview = Preview::new(&document)?;
-    let dpi = NonZero::new(72).ok_or(Location::caller())?;
+    let dpi = const { NonZero::new(72).unwrap() };
     let proof = preview.renderer(&raster(72.)?)?.render(0, None)?;
-    let plates = preview.plates([0], dpi)?.next().ok_or(Location::caller())??;
-    let foil = preview.plate(0, "Foil", dpi)?;
+    let plates = Output::All.page(preview.as_ref(), 0, dpi)?;
+    let foil = Output::Ink("Foil").page(preview.as_ref(), 0, dpi)?;
     let cells = [(60, 27), (60, 22), (42, 30), (42, 70), (42, 110), (42, 150)];
     let black = [0, 0, 0, 255];
     assert_eq!(cells.map(|(x, y)| proof.image.get_pixel(x, y).0), [black, [255; 4], [255; 4], black, [255; 4], [255; 4]]);
@@ -146,17 +144,18 @@ fn certified_sheet_prints_the_selected_normal_appearance_at_its_physical_positio
 fn a_targeted_native_plate_keeps_missing_ink_blank_and_an_empty_selection_empty() -> Result<(), Failure> {
     let document = raw_pdf([b"1 0 0 0 k 0 0 200 100 re f"])?;
     let press = Preview::new(&document)?;
-    let dpi = NonZero::new(72).ok_or(Location::caller())?;
+    let dpi = const { NonZero::new(72).unwrap() };
     let at = Point::new(10.5, 10.5);
-    let absent = press.plate(0, "Unused", dpi)?;
+    let absent = Output::Ink("Unused").page(press.as_ref(), 0, dpi)?;
     let inks = Inks::new(&absent, None);
     assert_eq!(inks.samples(at).ok_or(Location::caller())?.collect::<Vec<_>>(), vec![("Unused", 0)]);
     assert!(inks.image("Unused")?.ok_or(Location::caller())?.into_raw().into_iter().all(|sample| sample == u8::MAX));
 
-    let cyan = press.plate(0, "Cyan", dpi)?;
+    let cyan = Output::Ink("Cyan").page(press.as_ref(), 0, dpi)?;
     assert_eq!(Inks::new(&cyan, None).samples(at).ok_or(Location::caller())?.collect::<Vec<_>>(), vec![("Cyan", 255)]);
     let none = Inks::new(&cyan, Some(&[]));
     assert_eq!(none.samples(at).ok_or(Location::caller())?.count(), 0);
+    assert_eq!((none.coverage().len(), none.over_limit(1.).count()), (0, 0));
     assert!(none.image("Cyan")?.is_none());
     Ok(())
 }

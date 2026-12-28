@@ -111,9 +111,9 @@ fn repeated_sections_preserve_tag_owners_source_drawings_and_calibrated_layer_pr
     assert_ne!(section, detail);
 
     let tags = tree(&packet)?.ok_or(Location::caller())?;
-    let content = tags.reading_order().filter_map(|(parent, child)| match *child {
+    let content = tags.reading_order().filter_map(|(parent, &child)| match child {
         marked @ Child::Marked { .. } => Some((parent?, marked)),
-        _ => None,
+        Child::Element(_) | Child::Inline(_) | Child::Object { .. } => None,
     }).collect::<Vec<_>>();
     let &[(title, heading), (figure, linework), (caption, label), (profile, outline)] = content.as_array::<4>().ok_or(Location::caller())?;
     assert_eq!(tags.get(profile).ok_or(Location::caller())?.properties.get(b"ID")?.as_str()?, b"section_2");

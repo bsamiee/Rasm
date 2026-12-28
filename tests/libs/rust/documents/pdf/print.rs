@@ -8,7 +8,7 @@ use rasm_drawing::Visibility;
 use rasm_pdf::Document;
 use rasm_pdf::layers::Session;
 use rasm_pdf::prepress::preview::Preview;
-use rasm_pdf::prepress::separations::Separations;
+use rasm_pdf::prepress::separations::{Output, Separations};
 use rasm_pdf::proofs::Renderer;
 use rstest::rstest;
 use uom::si::area::square_inch;
@@ -67,8 +67,8 @@ fn sheet(print_only_variants: bool) -> Result<Document, Failure> {
         print.pair(Name(b"Event"), Name(b"Print")).insert(Name(b"Category")).array().item(Name(b"Print"));
         print_only_variants.then(|| {
             print.insert(Name(b"OCGs")).array().items([foil, varnish]);
-        });
-    }
+        })
+    };
     pdf.catalog(catalog).pages(tree).version(1, 7).pair(Name(b"OCProperties"), properties);
     Document::new(pdf.finish(), None).map_err(Failure::from)
 }
@@ -84,7 +84,7 @@ fn ink(page: &Separations, point: Point, name: &str) -> u8 {
 #[case::listed_groups(true, u8::MAX)]
 fn printing_uses_spot_identity_for_equal_layer_names_and_preserves_the_session(#[case] print_only_variants: bool, #[case] cut_tint: u8) -> Result<(), Failure> {
     let document = sheet(print_only_variants)?;
-    let dpi = NonZero::new(72).ok_or(Location::caller())?;
+    let dpi = const { NonZero::new(72).unwrap() };
     let settings = raster(f64::from(dpi.get()))?;
     let view = Renderer::new(&document, &settings)?.render(0, None)?;
     let mut session = Session::new(&document)?.ok_or(Location::caller())?;
@@ -95,7 +95,7 @@ fn printing_uses_spot_identity_for_equal_layer_names_and_preserves_the_session(#
     session.show(groups[2], Visibility::Visible)?;
     let preview = Preview::from_session(&session)?;
     let print = preview.renderer(&settings)?.render(0, None)?;
-    let plates = preview.plates([0], dpi)?.next().ok_or(Location::caller())??;
+    let plates = Output::All.page(preview.as_ref(), 0, dpi)?;
     let [foil_center, varnish_center] = [Point::new(12.5, 23.5), Point::new(34.5, 61.5)];
     assert_eq!(view.image.dimensions(), (45, 101));
     assert_eq!(print.image.dimensions(), view.image.dimensions());
@@ -106,9 +106,9 @@ fn printing_uses_spot_identity_for_equal_layer_names_and_preserves_the_session(#
     assert_eq!(ink(&plates, foil_center, "Foil"), 0);
     assert_eq!(ink(&plates, foil_center, "Varnish"), 0);
     assert_eq!(ink(&plates, varnish_center, "Foil"), 0);
-    let varnish = ink(&plates, varnish_center, "Varnish");
-    assert_eq!(varnish, u8::MAX.div_ceil(2));
-    assert_eq!(ink(&preview.plate(0, "Varnish", dpi)?, varnish_center, "Varnish"), varnish);
+    let tint = ink(&plates, varnish_center, "Varnish");
+    assert_eq!(tint, u8::MAX.div_ceil(2));
+    assert_eq!(ink(&Output::Ink("Varnish").page(preview.as_ref(), 0, dpi)?, varnish_center, "Varnish"), tint);
     assert_eq!(ink(&plates, Point::new(32.25, 98.25), "Cut"), cut_tint);
     let cropped = plates.ink_areas(Rect::new(29.0, 100.25, 37.0, 101.25))
         .find(|(name, _)| *name == "Cut")
@@ -124,7 +124,7 @@ fn printing_uses_spot_identity_for_equal_layer_names_and_preserves_the_session(#
 fn printing_samples_keep_physical_pitch_at_a_fractional_extent(#[case] dpi: u32) -> Result<(), Failure> {
     let document = sheet(false)?;
     let preview = Preview::new(&document)?;
-    let page = preview.plates([0], NonZero::new(dpi).ok_or(Location::caller())?)?.next().ok_or(Location::caller())??;
+    let page = Output::All.page(preview.as_ref(), 0, NonZero::new(dpi).ok_or(Location::caller())?)?;
     let pitch = 72.0 / f64::from(dpi);
     assert_eq!(page.pixels_to_page * Point::new(4.0, 7.0), Point::new(4.0 * pitch, 7.0 * pitch));
     let tint = ink(&page, Point::new(32.25, 53.25), "Varnish");

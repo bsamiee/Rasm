@@ -27,6 +27,7 @@ struct Source {
     password: Option<SecretString>,
     memory: OnceLock<Arc<Vec<u8>>>,
     structure: OnceLock<lopdf::Document>,
+    reader: OnceLock<Box<PdfDocument>>,
     encrypted: OnceLock<bool>,
 }
 
@@ -65,7 +66,7 @@ impl Document {
             Some(secret) => Pdf::new_with_password(bytes, secret.expose_secret()),
             None => Pdf::new(bytes),
         }?;
-        Ok(Self(Arc::new(Source { pdf, password: password.cloned(), memory, structure: OnceLock::new(), encrypted: OnceLock::new() })))
+        Ok(Self(Arc::new(Source { pdf, password: password.cloned(), memory, structure: OnceLock::new(), reader: OnceLock::new(), encrypted: OnceLock::new() })))
     }
 
     pub(crate) fn from_structure(structure: lopdf::Document) -> Result<Self, PdfError> { Self::new(serialize(structure)?, None) }
@@ -100,6 +101,8 @@ impl Document {
         let engine = PdfDocument::from_bytes(self.shared())?;
         engine.authenticate(self.0.password.as_ref().map_or(&[], |secret| secret.expose_secret().as_bytes()))?.then_some(engine).ok_or_else(|| pdf_oxide::Error::EncryptedPdf.into())
     }
+
+    pub(crate) fn reader(&self) -> Result<&PdfDocument, PdfError> { self.0.reader.get_or_try_init(|| self.engine().map(Box::new)).map(Box::as_ref) }
 
     pub fn is_encrypted(&self) -> Result<bool, PdfError> {
         self.0

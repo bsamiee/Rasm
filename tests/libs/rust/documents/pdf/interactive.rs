@@ -8,7 +8,7 @@ use pdf_oxide::annotation_types::{AnnotationSubtype, TextMarkupType};
 use pdf_oxide::editor::FormFieldValue;
 use pdf_oxide::extractors::forms::FieldValue;
 use pdf_oxide::signatures::{DocMdpPermission, DocumentSignatureVerdict, SignOptions, SignTarget, verify_all_signatures};
-use pdf_writer::types::{AnnotationType, FieldType};
+use pdf_writer::types::{AnnotationFlags, AnnotationType, FieldType};
 use pdf_writer::{Finish as _, Name, Pdf, Ref, Str, TextStr};
 use rasm_drawing::Visibility;
 use rasm_pdf::{Document, PdfError, layers};
@@ -63,10 +63,10 @@ fn form() -> Result<Document, Failure> {
 fn fields_locate_every_widget_from_page_membership_in_display_points() -> Result<(), Failure> {
     let document = form()?;
     let fields = forms::read(&document)?;
-    let [billing, shipping] = <&[_; 2]>::try_from(fields.as_slice()).map_err(|_| Location::caller())?;
-    assert_eq!(billing.field.full_name, "billing.city");
-    assert_eq!(shipping.field.full_name, "shipping.city");
-    assert_eq!(billing.field.default_value, Some(FieldValue::Text("London".to_owned())));
+    let [billing, shipping] = fields.as_array::<2>().ok_or(Location::caller())?;
+    assert_eq!(billing.source.full_name, "billing.city");
+    assert_eq!(shipping.source.full_name, "shipping.city");
+    assert_eq!(billing.source.default_value, Some(FieldValue::Text("London".to_owned())));
     assert_eq!(
         billing.widgets.iter().map(|widget| (widget.page, widget.area)).collect::<Vec<_>>(),
         [(0, Some(Rect::new(34.0, 55.0, 74.0, 70.0))), (1, Some(Rect::new(20.0, 48.0, 50.0, 128.0)))]
@@ -84,11 +84,11 @@ fn form_data_round_trips_and_reset_selects_a_full_field_name() -> Result<(), Fai
         let data = format.export(&filled, |_| true)?;
         let (imported, report) = format.import(&document, &data, Finish::Interactive)?;
         assert_eq!(report.applied, 2);
-        assert!(report.unmatched.is_empty());
-        assert_eq!(forms::read(&imported)?[0].field.value, FieldValue::Text("Zürich".to_owned()));
+        assert_eq!(report.unmatched.len(), 0);
+        assert_eq!(forms::read(&imported)?[0].source.value, FieldValue::Text("Zürich".to_owned()));
         let reset = forms::reset(&imported, |field| field.full_name == "billing.city")?;
         assert_eq!(
-            forms::read(&reset)?.into_iter().map(|entry| entry.field.value).collect::<Vec<_>>(),
+            forms::read(&reset)?.into_iter().map(|entry| entry.source.value).collect::<Vec<_>>(),
             [FieldValue::Text("London".to_owned()), FieldValue::Text("Rome".to_owned())]
         );
         Ok::<_, Failure>(())
@@ -123,7 +123,7 @@ fn flatten_bakes_the_right_value_into_every_widget_of_each_field() -> Result<(),
         Finish::Flattened,
     )?;
     assert!(forms::read(&flattened)?.is_empty());
-    let engine = pdf_oxide::PdfDocument::from_bytes(flattened.bytes().to_vec())?;
+    let engine = flattened.engine()?;
     assert_eq!(engine.extract_text(0)?.trim(), "Billing");
     let second = engine.extract_text(1)?;
     assert!(second.contains("Billing") && second.contains("Shipping"), "{second:?}");
@@ -142,12 +142,12 @@ fn selective_forms_flattening_keeps_other_widgets_and_prunes_only_empty_fields()
     assert_eq!(forms::read(&one)?[0].widgets.iter().map(|widget| widget.page).collect::<Vec<_>>(), [1]);
     assert_eq!(one.engine()?.extract_text(0)?.trim(), "Billing");
 
-    let (rest, baked) = forms::flatten(&one, |field, _| field.full_name == "billing.city")?;
-    assert_eq!(baked.len(), 1);
+    let (rest, remaining) = forms::flatten(&one, |field, _| field.full_name == "billing.city")?;
+    assert_eq!(remaining.len(), 1);
     let fields = forms::read(&rest)?;
-    let [shipping] = <&[_; 1]>::try_from(fields.as_slice()).map_err(|_| Location::caller())?;
-    assert_eq!(shipping.field.full_name, "shipping.city");
-    assert_eq!(shipping.field.value, FieldValue::Text("Shipping".to_owned()));
+    let [shipping] = fields.as_array::<1>().ok_or(Location::caller())?;
+    assert_eq!(shipping.source.full_name, "shipping.city");
+    assert_eq!(shipping.source.value, FieldValue::Text("Shipping".to_owned()));
     assert_eq!(shipping.widgets.len(), 1);
     assert!(rest.engine()?.extract_text(1)?.contains("Shipping"));
     let changed = forms::fill(&rest, [("shipping.city", FormFieldValue::Text("New".to_owned()))], Finish::Interactive)?;
@@ -169,9 +169,9 @@ fn static_xfa_conversion_creates_fillable_acroform_widgets_at_the_requested_page
     let converted = forms::convert_xfa(&xfa, Some(options))?;
     assert_eq!(rasm_pdf::frame(converted.page(0)?).1, kurbo::Size::new(425.0, 575.0));
     let fields = forms::read(&converted)?;
-    let [field] = <&[_; 1]>::try_from(fields.as_slice()).map_err(|_| Location::caller())?;
-    let filled = forms::fill(&converted, [(&field.field.full_name, FormFieldValue::Text("Nadia".to_owned()))], Finish::Interactive)?;
-    assert_eq!(forms::read(&filled)?[0].field.value, FieldValue::Text("Nadia".to_owned()));
+    let [field] = fields.as_array::<1>().ok_or(Location::caller())?;
+    let filled = forms::fill(&converted, [(&field.source.full_name, FormFieldValue::Text("Nadia".to_owned()))], Finish::Interactive)?;
+    assert_eq!(forms::read(&filled)?[0].source.value, FieldValue::Text("Nadia".to_owned()));
     Ok(())
 }
 
@@ -179,28 +179,28 @@ fn static_xfa_conversion_creates_fillable_acroform_widgets_at_the_requested_page
 fn custom_checkbox_state_survives_filling_and_is_drawn_when_flattened() -> Result<(), Failure> {
     let mut pdf = Pdf::new();
     let mut ids = Ref::new(1);
-    let [widget, off, on] = core::array::from_fn(|_| ids.bump());
+    let [button, off, on] = core::array::from_fn(|_| ids.bump());
     let (tree, [page]) = raw_pages(&mut pdf, &mut ids, [200.0, 100.0], [b""], |_, page| {
-        page.annotations([widget]);
+        page.annotations([button]);
     })?;
     let [disabled, enabled] = [Name(b"Off"), Name(b"Approved")];
-    let mut field = pdf.form_field(widget);
-    field.field_type(FieldType::Button).partial_name(TextStr("approval")).pair(Name(b"V"), disabled);
-    let mut annotation = field.into_annotation();
+    let mut checkbox = pdf.form_field(button);
+    checkbox.field_type(FieldType::Button).partial_name(TextStr("approval")).pair(Name(b"V"), disabled);
+    let mut annotation = checkbox.into_annotation();
     annotation.page(page).rect(pdf_writer::Rect::new(10.0, 10.0, 50.0, 30.0)).appearance_state(disabled);
     annotation.appearance().normal().streams().pair(disabled, off).pair(enabled, on);
     annotation.finish();
     let bounds = pdf_writer::Rect::new(0.0, 0.0, 40.0, 20.0);
     pdf.form_xobject(off, b"1 g 0 0 40 20 re f").bbox(bounds).resources();
     pdf.form_xobject(on, b"1 0 0 rg 0 0 40 20 re f").bbox(bounds).resources();
-    pdf.catalog(ids.bump()).pages(tree).form().fields([widget]);
+    pdf.catalog(ids.bump()).pages(tree).form().fields([button]);
     let document = Document::new(pdf.finish(), None)?;
     let values = [("approval", FormFieldValue::Boolean(true))];
 
     let filled = forms::fill(&document, values.clone(), Finish::Interactive)?;
     let fields = forms::read(&filled)?;
     let field = fields.first().ok_or(Location::caller())?;
-    assert_eq!(field.field.value, FieldValue::Name("Approved".to_owned()));
+    assert_eq!(field.source.value, FieldValue::Name("Approved".to_owned()));
     let widget = field.widgets.first().ok_or(Location::caller())?;
     assert_eq!(widget.state, Some(b"Approved".as_slice()));
     assert_eq!(widget.on_states.iter().copied().collect::<Vec<_>>(), [b"Approved".as_slice()]);
@@ -209,9 +209,9 @@ fn custom_checkbox_state_survives_filling_and_is_drawn_when_flattened() -> Resul
     let blue = raw_pdf([b"0 0 1 rg 0 0 200 100 re f"])?;
     let artwork = Placement { source: (&blue, 0), .. }.centered(Boundary::Crop, area, Fit::Stretch)?;
     let revised = annotations::replace_appearance(&filled, 0, widget.object.ok_or(Location::caller())?, None, artwork)?;
-    let fields = forms::read(&revised)?;
-    assert_eq!(fields[0].field.value, FieldValue::Name("Approved".to_owned()));
-    assert_eq!(fields[0].widgets[0].on_states, widget.on_states);
+    let revision = forms::read(&revised)?;
+    assert_eq!(revision[0].source.value, FieldValue::Name("Approved".to_owned()));
+    assert_eq!(revision[0].widgets[0].on_states, widget.on_states);
     let baked = forms::flatten(&revised, |_, _| true)?.0;
     let pixels = Renderer::new(&baked, &raster(72.0)?)?.render(0, None)?.image;
     assert_eq!(pixels.get_pixel(20, 80).0, [0, 0, 255, 255]);
@@ -297,13 +297,84 @@ fn selective_annotations_bake_the_transformed_appearance_and_keep_other_annotati
     let (changed, baked) = annotations::flatten(&document, [0], |annotation| annotation.source.subtype_enum == AnnotationSubtype::Stamp)?;
     assert_eq!(baked, [(u32::try_from(stamp.get())?, 0)]);
     let annotations = annotations::read(&changed, [0])?;
-    let [comment] = <&[_; 1]>::try_from(annotations[0].as_slice()).map_err(|_| Location::caller())?;
-    assert_eq!(comment.source.contents.as_deref(), Some("Retain this note"));
+    let [retained] = annotations[0].as_array::<1>().ok_or(Location::caller())?;
+    assert_eq!(retained.source.contents.as_deref(), Some("Retain this note"));
     let raster = raster(72.0)?;
     let before = Renderer::new(&document, &raster)?.render(0, None)?.image;
     let after = Renderer::new(&changed, &raster)?.render(0, None)?.image;
     assert_eq!(after.get_pixel(20, 65).0, [255, 0, 0, 255]);
     assert_eq!(after, before);
+    Ok(())
+}
+
+#[test]
+fn display_and_press_apply_annotation_flags_to_each_appearance_once() -> Result<(), Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let appearance = ids.bump();
+    pdf.form_xobject(appearance, b"0 g 0 0 10 10 re f").bbox(pdf_writer::Rect::new(0., 0., 10., 10.)).resources();
+    let print = AnnotationFlags::PRINT;
+    let marks = [
+        (10., AnnotationFlags::empty()),
+        (30., print | AnnotationFlags::NO_VIEW),
+        (50., print | AnnotationFlags::HIDDEN),
+        (70., print | AnnotationFlags::NO_ZOOM),
+        (90., print | AnnotationFlags::NO_ROTATE),
+        (110., print | AnnotationFlags::TOGGLE_NO_VIEW),
+        (130., print | AnnotationFlags::INVISIBLE),
+    ].map(|(left, flags)| {
+        let id = ids.bump();
+        let mut mark = pdf.annotation(id);
+        mark.subtype(AnnotationType::Square).flags(flags).rect(pdf_writer::Rect::new(left, 20., left + 10., 30.));
+        mark.appearance().normal().stream(appearance);
+        id
+    });
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, [160., 50.], [b""], |_, page| {
+        page.annotations(core::iter::chain(marks, [marks[0]]));
+    })?;
+    pdf.catalog(ids.bump()).pages(tree);
+    let document = Document::new(pdf.finish(), None)?;
+    let (screen, baked) = annotations::flatten(&document, [0], |_| true)?;
+    let objects = marks.try_map(|id| u32::try_from(id.get()).map(|number| (number, 0)))?;
+    assert_eq!(baked, [objects[0], objects[6]]);
+    let retained = annotations::read(&screen, [0])?;
+    assert_eq!(retained[0].iter().filter_map(|annotation| annotation.object).collect::<Vec<_>>(), objects[1..6]);
+    let options = raster(72.)?;
+    let pixels = Renderer::new(&screen, &options)?.render(0, None)?.image;
+    assert_eq!(pixels.get_pixel(15, 25).0, [0, 0, 0, 255]);
+    [&document, &screen].into_iter().try_for_each(|version| {
+        let preview = rasm_pdf::prepress::preview::Preview::new(version)?;
+        let sheet = preview.renderer(&options)?.render(0, None)?;
+        assert_eq!([15, 35, 55, 75, 95, 115, 135].map(|x| sheet.image.get_pixel(x, 25).0[0]), [255, 0, 255, 0, 0, 0, 0]);
+        Ok::<_, Failure>(())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn a_shared_widget_stays_attached_until_its_last_page_is_flattened() -> Result<(), Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let [field, appearance] = core::array::from_fn(|_| ids.bump());
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, [200., 100.], [b"", b""], |_, page| {
+        page.annotations([field, field]);
+    })?;
+    let rect = pdf_writer::Rect::new(0., 0., 40., 20.);
+    pdf.form_xobject(appearance, b"0 g 0 0 40 20 re f").bbox(rect).resources();
+    let mut city = pdf.form_field(field);
+    city.field_type(FieldType::Text).partial_name(TextStr("city")).text_value(TextStr("Milan"));
+    city.into_annotation().rect(rect).appearance().normal().stream(appearance);
+    pdf.catalog(ids.bump()).pages(tree).form().fields([field]);
+    let document = Document::new(pdf.finish(), None)?;
+    let (first, painted) = forms::flatten(&document, |_, widget| widget.page == 0)?;
+    assert_eq!(painted, [(u32::try_from(field.get())?, 0)]);
+    let fields = forms::read(&first)?;
+    let [remaining] = fields.as_array::<1>().ok_or(Location::caller())?;
+    assert_eq!(remaining.source.value, FieldValue::Text("Milan".to_owned()));
+    assert_eq!(remaining.widgets.iter().map(|widget| widget.page).collect::<Vec<_>>(), [1]);
+    let (both, last) = forms::flatten(&first, |_, _| true)?;
+    assert_eq!(last, painted);
+    assert_eq!(forms::read(&both)?.len(), 0);
     Ok(())
 }
 
@@ -325,7 +396,7 @@ fn certified_revisions_allow_field_filling_at_p2_and_vector_annotations_at_p3() 
     assert_matches!(annotations::append(&form_fill, [annotation.clone()]), Err(PdfError::Engine(pdf_oxide::Error::InvalidOperation(_))));
     let filled = forms::fill(&form_fill, [("billing.city", FormFieldValue::Text("Dublin".to_owned()))], Finish::Interactive)?;
     assert!(filled.bytes().starts_with(form_fill.bytes()));
-    assert_eq!(forms::read(&filled)?[0].field.value, FieldValue::Text("Dublin".to_owned()));
+    assert_eq!(forms::read(&filled)?[0].source.value, FieldValue::Text("Dublin".to_owned()));
     assert_eq!(verify_all_signatures(&filled.engine()?)?, DocumentSignatureVerdict::Modified);
 
     let annotations_allowed = certified(DocMdpPermission::FormFillAndAnnotate)?;

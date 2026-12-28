@@ -1,8 +1,10 @@
 use core::cmp::Reverse;
-use core::ptr;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use core::{iter, ptr};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hayro_syntax::object::dict::keys::{AF, AF_RELATIONSHIP, EF, SUBTYPE};
+use indexmap::IndexMap;
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, Stream};
 
@@ -30,8 +32,8 @@ pub fn associate<'data>(document: &Document, associations: impl IntoIterator<Ite
 }
 
 pub(super) fn gather<'document>(structure: &'document lopdf::Document, bind: &mut impl FnMut(&'document Object, Location<'document>) -> Result<(), lopdf::Error>) -> Result<(), lopdf::Error> {
-    let mut path = Vec::new();
-    reachable(structure)?.try_for_each(|(object, root)| visit(structure, root, &mut path, &mut |path, property, specification| {
+    let mut ancestry = Vec::new();
+    reachable(structure)?.try_for_each(|(object, root)| visit(structure, root, &mut ancestry, &mut |path, property, specification| {
         bind(specification, Location::Associated { object, path: path.to_vec(), property })
     }))
 }
@@ -45,10 +47,10 @@ pub(super) fn edit<'document, 'location, T>(
     owners.into_iter().sorted_by_key(|((_, path, _), _)| Reverse(path.len())).try_for_each(|((id, owner, key), edits)| {
         let original = array(previous, at(previous, id, &owner)?, key)?;
         let edited = array(structure, at(structure, id, &owner)?, key)?;
-        let kept = original.iter().zip(edited).map(|(before, after)| resolved(previous, before).map(|file| change(&edits, file, after)))
+        let kept = iter::zip(original, edited).map(|(before, after)| resolved(previous, before).map(|file| change(&edits, file, after)))
             .filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
         let revised = owner.iter().try_fold(structure.get_object_mut(id)?, |object, step| match step {
-            Step::Key(key) => dictionary_mut(object)?.get_mut(key),
+            Step::Key(field) => dictionary_mut(object)?.get_mut(field),
             Step::Index(index) => object.as_array_mut()?.get_mut(*index).ok_or(lopdf::Error::InvalidOffset(*index)),
         })?;
         place(dictionary_mut(revised)?, key, (!kept.is_empty()).then_some(Object::Array(kept)));
@@ -63,41 +65,28 @@ fn associate_files(
 ) -> Result<(), lopdf::Error> {
     let reachable = structure.traverse_objects(|_| {});
     let mut mapped = HashMap::new();
+    let mut variant = |target: &mut lopdf::Document, file: &Attachment<'_>, relationship| {
+        let id = match mapped.entry((ptr::from_ref(file.specification), relationship)) {
+            Entry::Occupied(held) => *held.get(),
+            Entry::Vacant(slot) => *slot.insert(register_variant(target, file, relationship)?),
+        };
+        Ok::<_, lopdf::Error>(Object::Reference(id))
+    };
     owners.iter().try_for_each(|(&owner, &relationship)| {
         let mut revised = files.iter().map(|file| {
             let specification = ptr::from_ref(file.specification);
-            let replacement = relationship.map(|relationship| -> Result<Object, lopdf::Error> {
-                let variant = match mapped.get(&(specification, relationship)).copied() {
-                    Some(id) => id,
-                    None => register_variant(structure, file, relationship)?,
-                };
-                mapped.insert((specification, relationship), variant);
-                Ok(Object::Reference(variant))
-            }).transpose()?;
+            let replacement = relationship.map(|role| variant(structure, file, role)).transpose()?;
             Ok::<_, lopdf::Error>((specification, replacement))
-        }).collect::<Result<HashMap<_, _>, _>>()?;
-        let mut seen = HashSet::new();
+        }).collect::<Result<IndexMap<_, _>, _>>()?;
         let mut items = array(previous, dictionary(previous.get_object(owner)?)?, AF)?.iter().map(|item| {
-            let specification = previous.dereference(item)?.1;
-            let pointer = ptr::from_ref(specification);
-            Ok::<_, lopdf::Error>(follow(item, pointer, &mut revised, &mut seen))
+            let pointer = ptr::from_ref(resolved(previous, item)?);
+            Ok::<_, lopdf::Error>(revised.get_mut(&pointer).map_or_else(|| Some(item.clone()), Option::take))
         }).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
-        items.extend(files.iter().filter_map(|file| revised.remove(&ptr::from_ref(file.specification)).flatten()));
+        items.extend(revised.into_values().flatten());
         set_array(structure, owner, AF, items)
     })?;
     remove_orphans(structure, reachable);
     Ok(())
-}
-
-fn follow(item: &Object, identity: *const Object, revised: &mut HashMap<*const Object, Option<Object>>, seen: &mut HashSet<*const Object>) -> Option<Object> {
-    match (revised.remove(&identity), seen.contains(&identity)) {
-        (None, false) => Some(item.clone()),
-        (None, true) => None,
-        (Some(replacement), _) => {
-            seen.insert(identity);
-            replacement
-        }
-    }
 }
 
 fn register_variant(structure: &mut lopdf::Document, file: &Attachment<'_>, relationship: &[u8]) -> Result<ObjectId, lopdf::Error> {
@@ -115,7 +104,7 @@ fn register_variant(structure: &mut lopdf::Document, file: &Attachment<'_>, rela
 
 fn embed_media_type(structure: &mut lopdf::Document, source: &Dictionary) -> Result<(), lopdf::Error> {
     let embedded = nested(structure, source, &[EF])?.into_iter().flat_map(Dictionary::iter).map(|(_, object)| structure.dereference(object))
-        .filter_map(|stream| stream.map(|(id, object)| match object {
+        .filter_map(|result| result.map(|(id, object)| match object {
             Object::Stream(stream) if !stream.dict.has(SUBTYPE) => id,
             _ => None,
         }).transpose()).collect::<Result<BTreeSet<_>, _>>()?;

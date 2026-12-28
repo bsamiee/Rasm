@@ -71,24 +71,18 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
     }
 
     (!document.is_encrypted()?).ok_or(PdfError::Encrypted)?;
-    let unvalidated = RevocationMaterial::default();
-    let (pades, authority, material) = match level {
-        Level::Basic => (PadesLevel::BB, None, &unvalidated),
-        Level::Target(target) => return Document::new(sign_pdf_bytes_targeted(document.bytes(), credentials, options, target)?, None),
-        Level::Timestamp(authority) => (PadesLevel::BT, Some(authority), &unvalidated),
-        Level::LongTerm { authority, material } => (PadesLevel::BLt, Some(authority), material),
-        Level::Archive { authority, material } => (PadesLevel::BLta, Some(authority), material),
+    let pades = |options: SignOptions, profile, authority: Option<&Authority>, material: &RevocationMaterial| {
+        let algorithm = options.digest_algorithm;
+        let stamp = authority.map(|service| move |message: &[u8]| token(service, algorithm, message).map_err(|error| pdf_oxide::Error::from(io::Error::other(error))));
+        sign_pdf_bytes_pades(document.bytes(), credentials, options, profile, stamp.as_ref().map(|request| request as &dyn Fn(&[u8]) -> pdf_oxide::Result<Vec<u8>>), material)
     };
-    let algorithm = options.digest_algorithm;
-    let timestamper = authority.map(|authority| move |message: &[u8]| token(authority, algorithm, message).map_err(|error| pdf_oxide::Error::from(io::Error::other(error))));
-    let signed = sign_pdf_bytes_pades(
-        document.bytes(),
-        credentials,
-        options,
-        pades,
-        timestamper.as_ref().map(|stamp| stamp as &dyn Fn(&[u8]) -> pdf_oxide::Result<Vec<u8>>),
-        material,
-    )
+    let signed = match level {
+        Level::Target(target) => sign_pdf_bytes_targeted(document.bytes(), credentials, options, target),
+        Level::Basic => pades(options, PadesLevel::BB, None, &RevocationMaterial::default()),
+        Level::Timestamp(authority) => pades(options, PadesLevel::BT, Some(authority), &RevocationMaterial::default()),
+        Level::LongTerm { authority, material } => pades(options, PadesLevel::BLt, Some(authority), material),
+        Level::Archive { authority, material } => pades(options, PadesLevel::BLta, Some(authority), material),
+    }
     .map_err(|engine| match engine {
         pdf_oxide::Error::Io(carried) => carried.downcast::<PdfError>().unwrap_or_else(|other| PdfError::Engine(other.into())),
         other => PdfError::Engine(other),

@@ -2,7 +2,7 @@ use core::{assert_matches, num::NonZero};
 use core::panic::Location;
 
 use kurbo::{Affine, Axis, Point, Rect, Size, Vec2};
-use lopdf::{Dictionary, Object, Stream, dictionary, text_string};
+use lopdf::{Dictionary, Object, ObjectId, Stream, dictionary, text_string};
 use moxcms::RenderingIntent;
 use nonempty_collections::nev;
 use pdf_writer::{Pdf, Ref};
@@ -19,7 +19,14 @@ use typed_floats::as_const;
 use crate::errors::Failure;
 use crate::fixtures::{base_options, cmyk_intent, filled_layer, raster, raw_pages, raw_pdf, simple_page};
 
-// --- [TESTS] ----------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn forms(structure: &lopdf::Document, page: ObjectId) -> Result<Vec<ObjectId>, lopdf::Error> {
+    let resources = structure.get_dictionary(page)?.get_deref(b"Resources", structure)?.as_dict()?;
+    resources.get_deref(b"XObject", structure)?.as_dict()?.iter().map(|(_, reference)| reference.as_reference()).collect()
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn fits_a_centered_grid_at_actual_size() -> Result<(), Failure> {
@@ -38,6 +45,16 @@ fn fits_a_centered_grid_at_actual_size() -> Result<(), Failure> {
             Rect::new(173.0, 62.5, 243.0, 92.5),
         ],
     );
+    Ok(())
+}
+
+#[test]
+fn actual_size_preserves_fractional_stock_at_an_offset_origin() -> Result<(), Failure> {
+    let size = Size::new(12.125, 7.6);
+    let grid = Grid::fit(Rect::new(12.75, 18.5, 64., 37.), size, Vec2::new(0.7, 1.3))?;
+    assert_eq!((grid.columns.get(), grid.rows.get(), grid.cell), (4, 2, size));
+    assert!(grid.fold(&[Fold::RightOverLeft, Fold::LeftOverRight, Fold::TopOverBottom], Axis::Vertical).is_some());
+    assert!(grid.fold(&[Fold::RightOverLeft, Fold::TopOverBottom, Fold::BottomOverTop], Axis::Vertical).is_none());
     Ok(())
 }
 
@@ -114,16 +131,15 @@ fn reuses_forms_and_keeps_sources_distinct() -> Result<(), Failure> {
         Sheet { size: Size::new(600.0, 100.0), placements: vec![first], .. }
     ])?;
     assert_eq!(output.page_count(), 2);
-    assert_eq!(
-        output
-            .structure()?
-            .objects
-            .values()
-            .filter_map(|object| object.as_stream().ok())
-            .filter(|stream| stream.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Form"))
-            .count(),
-        2,
-    );
+    let structure = output.structure()?;
+    let mut pages = structure.page_iter();
+    let pair = forms(structure, pages.next().ok_or(Location::caller())?)?;
+    let single = forms(structure, pages.next().ok_or(Location::caller())?)?;
+    let [red_form, blue_form] = pair.as_array::<2>().ok_or(Location::caller())?;
+    assert_ne!(red_form, blue_form);
+    assert_eq!(single, [*red_form]);
+    let subtypes = pair.iter().map(|&id| structure.get_object(id)?.as_stream()?.dict.get_deref(b"Subtype", structure)?.as_name()).collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(subtypes, [b"Form".as_slice(); 2]);
     let image = Renderer::new(&output, &raster(72.0)?)?.render(0, None)?.image;
     assert_eq!([100, 300, 500].map(|x| image.get_pixel(x, 50).0), [[255, 0, 0, 255], [0, 0, 255, 255], [255, 0, 0, 255]]);
     Ok(())
@@ -173,10 +189,11 @@ fn preserves_source_group_color_space_and_print_visibility() -> Result<(), Failu
         ..
     }])?;
     let parsed = output.structure()?;
-    let color_spaces = parsed.objects.values().filter_map(|object| object.as_stream().ok()).filter_map(|stream| {
-        stream.dict.get_deref(b"Group", parsed).and_then(Object::as_dict).and_then(|group| group.get_deref(b"CS", parsed)).and_then(Object::as_name).ok()
-    });
-    assert!(color_spaces.into_iter().any(|space| space == b"DeviceCMYK"));
+    let page = parsed.page_iter().next().ok_or(Location::caller())?;
+    let source = forms(parsed, page)?.into_iter().next().ok_or(Location::caller())?;
+    let group = parsed.get_object(source)?.as_stream()?.dict.get_deref(b"Group", parsed)?.as_dict()?;
+    assert_eq!(group.get_deref(b"CS", parsed)?.as_name()?, b"DeviceCMYK");
+    assert!(group.get_deref(b"I", parsed)?.as_bool()?);
     let inherited = groups(&output)?.into_iter().map(|(_, group)| (group.print, group.view)).collect::<Vec<_>>();
     assert_eq!(inherited, [(Visibility::Visible, Visibility::Hidden)]);
     Ok(())
@@ -269,9 +286,9 @@ fn same_side_conflicts_require_an_explicit_policy() -> Result<(), Failure> {
     let first = press_pages(&stock, "First")?;
     let second = press_pages(&coated, "Second")?;
     let unknown = raw_pdf([b"0 0 1 0 k 0 0 200 100 re f"])?;
-    let sheet = |second, intent| Sheet {
+    let sheet = |other, intent| Sheet {
         size: Size::new(400.0, 100.0),
-        placements: vec![Placement { source: (&first, 0), .. }, Placement { source: (second, 0), transform: Affine::translate((200.0, 0.0)), .. }],
+        placements: vec![Placement { source: (&first, 0), .. }, Placement { source: (other, 0), transform: Affine::translate((200.0, 0.0)), .. }],
         intent,
         ..
     };

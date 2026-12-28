@@ -154,12 +154,12 @@ fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result
 
     let initial = forms::read(&doc)?;
     assert_eq!(initial.len(), 1);
-    assert_eq!((&*initial[0].field.full_name, &initial[0].field.value), ("ProjectName", &FieldValue::Text("Before".to_owned())));
+    assert_eq!((&*initial[0].source.full_name, &initial[0].source.value), ("ProjectName", &FieldValue::Text("Before".to_owned())));
 
     let interactive = fill(&doc, [("ProjectName", FormFieldValue::Text("After".to_owned()))], Finish::Interactive)?;
     let after_fill = forms::read(&interactive)?;
     assert_eq!(after_fill.len(), 1);
-    assert_eq!((&*after_fill[0].field.full_name, &after_fill[0].field.value), ("ProjectName", &FieldValue::Text("After".to_owned())));
+    assert_eq!((&*after_fill[0].source.full_name, &after_fill[0].source.value), ("ProjectName", &FieldValue::Text("After".to_owned())));
     let interactive_pdf = lopdf::Document::load_mem(interactive.bytes())?;
     let field_tree = interactive_pdf.catalog()?.get_deref(ACRO_FORM, &interactive_pdf)?.as_dict()?;
     let field = interactive_pdf.dereference(&field_tree.get(b"Fields")?.as_array()?[0])?.1.as_dict()?;
@@ -208,7 +208,7 @@ fn intersecting_forms_require_explicit_image_only_redaction() -> Result<(), Fail
     assert_matches!(apply(&doc, [selected], RedactionOptions::default()), Err(PdfError::Engine(pdf_oxide::Error::Unsupported(_))));
     let redacted = image_only(&doc, [selected], &raster(144.)?)?;
     assert_eq!(redacted.structure()?.revision_count(), 1);
-    assert!(rasm_pdf::layers::groups(&redacted)?.is_empty());
+    assert_eq!(rasm_pdf::layers::groups(&redacted)?.len(), 0);
     let rendered = Renderer::new(&redacted, &raster(72.0)?)?.render(0, None)?.image;
     let inside = rendered.get_pixel(25, 25);
     assert!(inside[0] < 20 && inside[1] < 20 && inside[2] < 20, "redacted region filled black: {inside:?}");
@@ -230,12 +230,13 @@ fn image_only_consumes_pending_marks_and_omits_prior_revisions() -> Result<(), F
         let mut page = prior.get_dictionary(id)?.clone();
         let mark = changed.try_add_object(lopdf::dictionary! { "Type" => "Annot", "Subtype" => "Redact", "Rect" => vec![20.into(), 30.into(), 60.into(), 50.into()] })?;
         page.set("Annots", vec![Object::Reference(mark)]);
-        Ok(changed.set_object(id, page))
+        changed.set_object(id, page);
+        Ok(())
     })?;
     let redacted = image_only(&marked, [Redaction { page: 1, area: Rect::new(10., 50., 120., 100.), fill: None }], &raster(72.)?)?;
     assert_eq!(redacted.page_count(), 2);
     assert_eq!(redacted.structure()?.revision_count(), 1);
-    assert!(redacted.engine()?.extract_text(1)?.trim().is_empty());
+    assert_eq!(redacted.engine()?.extract_text(1)?.trim(), "");
     assert!(!redacted.bytes().windows(7).any(|bytes| bytes == b"Private"));
     let image = Renderer::new(&redacted, &raster(72.)?)?.render(0, None)?.image;
     assert_eq!(image.get_pixel(25, 65).0, [0, 0, 0, 255]);

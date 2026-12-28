@@ -22,7 +22,7 @@ bench   = false
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
-geospatial  = ["dep:geo-types", "dep:nalgebra", "dep:rasm-site", "dep:serde_json"]
+geospatial  = ["dep:geo-types", "dep:nalgebra", "dep:rasm-site", "dep:serde", "dep:serde_json"]
 ocr         = ["pdf_oxide/ocr-tract", "dep:pdf-writer", "dep:unicode-bidi"]
 office      = ["pdf_oxide/office", "dep:office_oxide"]
 separations = ["pdf_oxide/rendering"]
@@ -73,7 +73,9 @@ geo-types            = { workspace = true, public = true, optional = true }
 nalgebra             = { workspace = true, optional = true }
 rasm-site            = { workspace = true, public = true, optional = true }
 rstar                = { workspace = true }
-serde_json           = { workspace = true, optional = true }
+serde                = { workspace = true, optional = true }
+serde_json           = { workspace = true, optional = true, public = true }
+xxhash-rust          = { workspace = true }
 similar              = { workspace = true, public = true }
 linesweeper          = { workspace = true }
 usvg                 = { workspace = true, public = true }
