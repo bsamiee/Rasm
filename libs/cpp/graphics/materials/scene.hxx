@@ -13,7 +13,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_path_steps = 16, material_stored_paths = 1U << 19U, material_shaded_lamps = 3, material_sky_sectors = 8, material_sky_rows = 512, material_sun_rings = 96 };
+enum { material_path_side = 8, material_path_steps = 16, material_stored_paths = 1U << 19U, material_shaded_lamps = 3, material_sky_sectors = 8, material_sky_rows = 512, material_sun_rings = 96 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -200,7 +200,7 @@ struct material_path_view {
     float white_luminance;
     float exterior_ior;
     uint32_t seen MEANING("Edit of the scene the picture before showed");
-    uint32_t row MEANING("First row of the strip whose paths are stored");
+    uint32_t row MEANING("First row in dispatch order of the strip whose paths are stored");
     uint32_t round MEANING("Dispatches this sample already took");
     uint32_t rounds MEANING("Dispatches the sample may take");
     uint32_t mask_count;

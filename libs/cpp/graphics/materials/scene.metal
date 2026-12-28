@@ -1653,6 +1653,17 @@ material_relief_opening(const uint instance [[instance_id]],
 
 // --- [PICTURES]
 
+MEANING("Full groups start at mid-height and visit each band in turn so the queue learns the cost of the picture even where it starts with sky. The short tail keeps its rows") static inline auto
+traced_row(const uint row, const uint height) -> uint {
+    constexpr uint side = material_path_side;
+    const uint groups = height / side;
+    const uint group = row / side;
+    const uint band = group % side;
+    const uint across = band * (groups / side) + metal::min(band, groups % side) + group / side;
+    const uint placed = (groups / 2U + across) % metal::max(groups, 1U);
+    return group < groups ? placed * side + row % side : row;
+}
+
 template <bool Traces>
 [[kernel]] void traced(metal::texture2d<float, metal::access::read_write> picture [[texture(0)]],
     metal::texture2d<float, metal::access::read_write> reflected [[texture(1)]],
@@ -1663,9 +1674,10 @@ template <bool Traces>
     constant metal::raytracing::intersection_function_buffer_arguments& openings [[buffer(4)]],
     device material_path* paths [[buffer(5)]],
     constant uint& faces [[buffer(6)]]) {
-    const uint2 pixel = grid_position();
+    const uint2 index = grid_position();
+    const uint2 pixel(index.x, traced_row(index.y, view.view.camera.lens.height));
     const uint2 target = pixel + uint2(view.corner.x, view.corner.y);
-    const uint slot = view.rounds > 1U ? (pixel.y - view.row) * view.view.camera.lens.width + pixel.x : 0U;
+    const uint slot = view.rounds > 1U ? (index.y - view.row) * view.view.camera.lens.width + index.x : 0U;
     const bool lasts = view.round + 1U < view.rounds;
     const Scene<Traces> scene{&view, &tables, lights, shapes, &openings, &faces};
     const auto advanced = [&](const material_path& start) {

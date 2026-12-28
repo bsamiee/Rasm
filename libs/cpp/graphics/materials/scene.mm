@@ -133,7 +133,6 @@ constexpr auto plane_count = offsetof(material_picture, follows) / sizeof(void*)
 constexpr auto first_guide = offsetof(material_picture, normals) / sizeof(void*);
 constexpr auto depth_plane = offsetof(material_picture, depths) / sizeof(void*);
 constexpr auto seen_planes = 4UZ;
-constexpr auto traced_side = 8UZ;
 constexpr auto rays_at_surface = 3U;
 constexpr auto most_samples = 65536U;
 constexpr auto usual_settled = 256U;
@@ -2106,12 +2105,12 @@ auto trace(Drawing& drawing, Schedule& schedule, const material_path_view& first
     const auto steps = drawing.shapes->scatters() ? 2U * surfaces + first.scatterings : surfaces;
     const auto rounds = pieces(steps, material_path_steps);
     const auto height = std::size_t{lens.height};
-    const auto rows = rounds == 1U ? height : std::min(height, full >= traced_side ? full / traced_side * traced_side : std::max(full, 1UZ));
-    const bool raised = std::ranges::any_of(drawing.shapes->placed | std::views::transform(&Placed_shape::surfaces) | std::views::join, &Surface_rows::is_raised);
+    const auto rows = rounds == 1U ? height : std::min(height, full >= material_path_side ? full / material_path_side * material_path_side : std::max(full, 1UZ));
+    const auto strips = pieces(height, rows);
     const auto length = sizeof(material_path) * (rounds > 1U ? lens.width * rows : 1U);
-    const auto traced = [&](std::uint32_t sample, std::size_t opening, std::size_t index) {
-        const auto strip = index / rounds;
-        const auto row = strip == 0U ? 0UZ : opening + (strip - 1U) * rows;
+    const auto workload = digest_of(drawing.shapes.get(), drawing.shapes->edit, drawing.lighting.get(), first.view, first.focus, first.centered, first.bounces, first.scatterings);
+    const auto traced = [&](std::uint32_t sample, std::size_t index) {
+        const auto row = index / rounds * rows;
         auto view = first;
         view.frame += sample;
         view.row = static_cast<std::uint32_t>(row);
@@ -2119,25 +2118,22 @@ auto trace(Drawing& drawing, Schedule& schedule, const material_path_view& first
         view.rounds = static_cast<std::uint32_t>(rounds);
         return schedule.run(Pass{
             .kernel = drawing.traced_openings != nil ? tracing("material_traced") : Kernel{.name = "material_traced_plane"},
-            .grid = MTLSizeMake(lens.width, strip == 0U ? opening : std::min(rows, height - row), 1U),
+            .grid = MTLSizeMake(lens.width, std::min(rows, height - row), 1U),
             .origin = MTLSizeMake(0U, row, 0U),
             .textures = planes,
             .arguments = arguments_of(drawing, view, drawing.traced_openings, drawing.paths),
             .reached = drawing.reached,
-            .group = square(traced_side),
+            .group = square(material_path_side),
             .weight = static_cast<double>(rays_at_surface * std::min(steps, std::size_t{material_path_steps})),
-            .workload = raised
+            .cut = scheduling_axis_flags_y,
+            .workload = digest_of(workload.value(), view.round).value()
         });
     };
     const auto stored = [&]() -> std::expected<void, Failure> {
         const auto keep = [&](id<MTLBuffer> made) { drawing.paths = made; };
         return drawing.paths.length >= length ? std::expected<void, Failure>{} : buffer(library.queue->memory(), length).transform(keep);
     };
-    const auto drawn = [&](std::uint32_t sample) {
-        const auto opening = first.frame == 0U && sample == 0U ? std::min(traced_side, rows) : rows;
-        const auto strips = 1UZ + pieces(height - opening, rows);
-        return each(std::views::indices(strips * rounds), [&](std::size_t index) { return traced(sample, opening, index); });
-    };
+    const auto drawn = [&](std::uint32_t sample) { return each(std::views::indices(strips * rounds), [&](std::size_t index) { return traced(sample, index); }); };
     return stored().and_then([&] { return gathered(samples, progress, drawn); });
 }
 
