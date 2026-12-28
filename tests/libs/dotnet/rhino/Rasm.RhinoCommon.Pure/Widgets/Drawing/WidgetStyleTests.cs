@@ -2,7 +2,7 @@ using CsCheck;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Widgets.Pure.Tests.Drawing;
+namespace Rasm.RhinoCommon.Pure.Tests.Widgets.Drawing;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

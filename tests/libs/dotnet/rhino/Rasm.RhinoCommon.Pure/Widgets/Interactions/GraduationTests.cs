@@ -4,7 +4,7 @@ using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Widgets.Pure.Tests.Interactions;
+namespace Rasm.RhinoCommon.Pure.Tests.Widgets.Interactions;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

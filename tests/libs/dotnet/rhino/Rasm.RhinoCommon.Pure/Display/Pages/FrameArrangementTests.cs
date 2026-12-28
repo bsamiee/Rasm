@@ -5,7 +5,7 @@ using Rasm.Skia.Layout;
 using Rhino.Geometry;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Display.Pure.Tests.Pages;
+namespace Rasm.RhinoCommon.Pure.Tests.Display.Pages;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

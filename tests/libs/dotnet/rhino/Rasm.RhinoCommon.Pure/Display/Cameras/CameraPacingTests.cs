@@ -4,7 +4,7 @@ using Rasm.RhinoCommon.Display.Cameras;
 using Rhino.Geometry;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Display.Pure.Tests.Cameras;
+namespace Rasm.RhinoCommon.Pure.Tests.Display.Cameras;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -6,7 +6,7 @@ using Rasm.Storage.Files;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Pure.Tests.Settings;
+namespace Rasm.RhinoCommon.Pure.Tests.Documents.Settings;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

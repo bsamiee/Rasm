@@ -7,7 +7,7 @@ using Rasm.Storage.Records;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Render.Pure.Tests.Queues;
+namespace Rasm.RhinoCommon.Pure.Tests.Render.Queues;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -4,7 +4,7 @@ using Rasm.Testing;
 using Rhino.UI;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Pure.Tests.Units;
+namespace Rasm.RhinoCommon.Pure.Tests.Documents.Units;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

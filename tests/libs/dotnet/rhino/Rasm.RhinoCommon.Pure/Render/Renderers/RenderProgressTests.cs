@@ -3,7 +3,7 @@ using NodaTime;
 using Rasm.RhinoCommon.Render.Renderers;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Render.Pure.Tests.Renderers;
+namespace Rasm.RhinoCommon.Pure.Tests.Render.Renderers;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

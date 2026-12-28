@@ -74,6 +74,7 @@ dotnet_diagnostic.IDE0100.severity = none # `RCS1033` and `RCS1049` own comparis
 # `RCS1077` owns LINQ chains that can use one call
 dotnet_diagnostic.IDE0120.severity = none
 dotnet_diagnostic.IDE0121.severity = none
+dotnet_diagnostic.JSON002.severity = none # Asks for a `lang=json` comment beside a string of JSON, which source holds none of
 
 # --- [LOGGING_GENERATOR] ----------------------------------------------------------------
 

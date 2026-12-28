@@ -3,7 +3,7 @@ using Rasm.Testing;
 using Rhino.Geometry;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Compute.Pure.Tests;
+namespace Rasm.RhinoCommon.Pure.Tests.Compute;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

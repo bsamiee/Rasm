@@ -13,7 +13,7 @@ using Rhino.Geometry;
 using Rhino.Geometry.Intersect;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Compute.Pure.Tests;
+namespace Rasm.RhinoCommon.Pure.Tests.Compute;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

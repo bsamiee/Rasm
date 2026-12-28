@@ -2,7 +2,7 @@ using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Pure.Tests.Tables;
+namespace Rasm.RhinoCommon.Pure.Tests.Documents.Tables;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -5,7 +5,7 @@ using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Widgets.Pure.Tests;
+namespace Rasm.RhinoCommon.Pure.Tests.Widgets;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

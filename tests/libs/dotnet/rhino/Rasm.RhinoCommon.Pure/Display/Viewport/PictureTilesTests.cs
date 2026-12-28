@@ -2,7 +2,7 @@ using System.Drawing;
 using Rasm.RhinoCommon.Display.Viewport;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Display.Pure.Tests.Viewport;
+namespace Rasm.RhinoCommon.Pure.Tests.Display.Viewport;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

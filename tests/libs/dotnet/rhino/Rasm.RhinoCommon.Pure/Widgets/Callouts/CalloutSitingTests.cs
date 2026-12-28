@@ -2,7 +2,7 @@ using Rasm.RhinoCommon.Widgets.Callouts;
 using Rhino.Geometry;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Widgets.Pure.Tests.Callouts;
+namespace Rasm.RhinoCommon.Pure.Tests.Widgets.Callouts;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

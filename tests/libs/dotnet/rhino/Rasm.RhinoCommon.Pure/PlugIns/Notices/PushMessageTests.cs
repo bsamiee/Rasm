@@ -5,7 +5,7 @@ using Microsoft.Extensions.Time.Testing;
 using Rasm.RhinoCommon.PlugIns.Notices;
 using Xunit;
 
-namespace Rasm.RhinoCommon.PlugIns.Pure.Tests.Notices;
+namespace Rasm.RhinoCommon.Pure.Tests.PlugIns.Notices;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

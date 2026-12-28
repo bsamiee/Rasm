@@ -4,7 +4,7 @@ using Rasm.Testing;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.PlugIns.Pure.Tests.Toolbars;
+namespace Rasm.RhinoCommon.Pure.Tests.PlugIns.Toolbars;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

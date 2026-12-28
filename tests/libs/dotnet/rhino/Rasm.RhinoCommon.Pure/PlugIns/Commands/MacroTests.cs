@@ -2,7 +2,7 @@ using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.RhinoCommon.PlugIns.Pure.Tests.Commands;
+namespace Rasm.RhinoCommon.Pure.Tests.PlugIns.Commands;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

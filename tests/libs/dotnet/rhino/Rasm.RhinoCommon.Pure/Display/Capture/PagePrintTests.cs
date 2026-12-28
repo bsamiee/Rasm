@@ -3,7 +3,7 @@ using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Display.Capture;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Display.Pure.Tests.Capture;
+namespace Rasm.RhinoCommon.Pure.Tests.Display.Capture;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

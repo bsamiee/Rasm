@@ -4,7 +4,7 @@ using Rhino.Geometry;
 using Rhino.Render;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Render.Pure.Tests.Renderers;
+namespace Rasm.RhinoCommon.Pure.Tests.Render.Renderers;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
