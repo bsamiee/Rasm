@@ -11,8 +11,8 @@
 #include <optional>
 
 #include "graphics/materials/library.hpp"
-#include "graphics/scheduling/transients.hpp"
 #include "graphics/reconstruction/denoised_scaling.hpp"
+#include "graphics/scheduling/transients.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -655,7 +655,7 @@ auto view_to_clip(const material_camera& camera) -> simd_float4x4 {
 
 auto make_temporal_scaler(const Library& library, MTLSize size, id<MTLTexture> output) -> std::expected<material_scene::Temporal_scaler, Failure> {
     const auto scaler = [graphics::reconstruction::create_scaler_descriptor(guide_formats, size, output) newTemporalDenoisedScalerWithDevice:library.device()
-                                                                                                                              compiler:library.machine->pipelines().compiler()];
+                                                                                                                                    compiler:library.machine->pipelines().compiler()];
     return required(scaler, nil, "MetalFX makes no scaler between these sizes and formats", Cause::unsupported).and_then([&](id<MTL4FXTemporalDenoisedScaler> made) {
         const auto guide = [&](std::size_t index) {
             const auto usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | graphics::reconstruction::guide_bindings[index].usage(made);
@@ -682,7 +682,9 @@ auto render_scene(material_scene& scene, const material_studio& studio, material
         const auto& [scaler, guides] = screen;
         std::array<id<MTLTexture> _Nullable, sizeof(material_picture) / sizeof(void*)> targets{};
         std::ranges::transform(std::views::indices(targets.size()), targets.begin(), [&](std::size_t at) { return guides.texture(at); });
-        graphics::reconstruction::Temporal_frame frame{.world_to_view = world_to_view(shot.camera), .view_to_clip = view_to_clip(shot.camera), .jitter_offset_pixels = -offset, .reset_history = !proceeds};
+        graphics::reconstruction::Temporal_frame frame{
+            .world_to_view = world_to_view(shot.camera), .view_to_clip = view_to_clip(shot.camera), .jitter_offset_pixels = -offset, .reset_history = !proceeds
+        };
         std::ranges::copy(targets, frame.textures.begin());
         graphics::reconstruction::bind_scaler_frame(scaler, frame, output);
         const graphics::scheduling::Framework denoise{.touched = touching(targets, {{.resource = output, .written = true}}), .encode = [denoiser = scaler](id<MTL4CommandBuffer> commands) {
