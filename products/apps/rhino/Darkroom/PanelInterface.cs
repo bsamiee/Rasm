@@ -176,7 +176,7 @@ internal static class PanelInterface {
                 Move = Move,
             },
             Tiers = host.Tiers.Map((tier, style) => tier == Tier.Strip || tier == Tier.Tag || tier == Tier.Card
-                ? style.Translucent(Overlays.Glass, new Unicolour(ColourSpace.Rgb, 24d / byte.MaxValue), new Unicolour(ColourSpace.Rgb, 252d / byte.MaxValue))
+                ? style.Translucent(new Unicolour(ColourSpace.Rgb, 24d / byte.MaxValue), new Unicolour(ColourSpace.Rgb, 252d / byte.MaxValue))
                 : tier == Tier.Panel ? style with { AccentFloor = host.ColorScheme.Dark ? 8.5d : 4.6d } : style),
         },
     };

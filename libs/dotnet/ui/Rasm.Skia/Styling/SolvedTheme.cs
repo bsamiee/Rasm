@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using MathNet.Numerics.RootFinding;
 using Rasm.Editing.Values;
@@ -16,6 +17,7 @@ namespace Rasm.Skia.Styling;
 public sealed record SolvedTheme {
     private static readonly Seq<Cvd> s_cvds = [.. Enum.GetValues<Cvd>()];
     private static readonly DerivedCache<SolvedTheme, (Tier Tier, Option<LuminanceRange> Beneath), PaneColors> s_panes = new(capacity: 64);
+    private static readonly StyleRole s_pane = new();
 
     private readonly Lazy<Seq<Unicolour>> _categories;
 
@@ -32,6 +34,7 @@ public sealed record SolvedTheme {
     private (Unicolour Ground, HashMap<Ink, Unicolour> Inks) Surface { get; }
     private HashMap<(Tier Tier, bool Light), (Unicolour Ground, HashMap<Ink, Unicolour> Inks)> Surfaces { get; }
     private HashMap<TypeRole, SolvedType> Types { get; }
+    private HashMap<Tier, ElementStyle> Grounds { get; }
 
     internal SolvedTheme(Theme theme, HostAppearance host, (double Strong, double Soft, double Mark) floors, HashMap<TypeRole, SolvedType> types, float stem) {
         (Theme, Host, Floors, Types, Stem) = (theme, host, floors, types, stem);
@@ -43,6 +46,11 @@ public sealed record SolvedTheme {
                              from color in row.Color.ToSeq()
                              select ((tier, row.Light), SurfaceOver(color)));
         Control = theme.Metrics.Control;
+        Grounds = toHashMap(from tier in toSeq(Tier.Items)
+                            let backdrop = Tiered(tier).Backdrop
+                            let shadows = Shadows(tier)
+                            where backdrop.IsSome || !shadows.IsEmpty
+                            select (tier, ElementStyle.Styled(s_pane, new ViewStyle { Fills = Seq<Paint>(new ColorValue.Ground()), Backdrop = backdrop, Shadows = shadows })));
         Motion = theme.Motion.Lower(host.Choices.Contains(DisplayChoice.LessMotion) ? MotionLevel.Less : MotionLevel.Full);
         Timing = theme.Timing.At(Motion);
 
@@ -66,7 +74,11 @@ public sealed record SolvedTheme {
 
     public TierStyle Tiered(Tier tier)
         => Theme.Tiers.Find(tier).IfNone(() => TierStyle.Standard[tier]) switch {
-            var style when Host.Choices.Contains(DisplayChoice.LessTransparency) => style with { Backdrop = new Backdrop.Solid() },
+            var style when Host.Choices.Contains(DisplayChoice.LessTransparency) => style with {
+                Backdrop = style.Backdrop.Map(static Backdrop (_) => new Backdrop.Solid()),
+                Least = Fraction.MaxValue,
+                Most = Fraction.MaxValue,
+            },
             var style => style,
         };
 
@@ -92,6 +104,10 @@ public sealed record SolvedTheme {
 
     // --- [PANES]
 
+    [Description("The view of a pane on the ground, the backdrop and the shadow its tier states")]
+    internal View Grounded(Tier tier, View view)
+        => Grounds.Find(tier).Map<View>(ground => new View.Layers(view) { Style = ground with { Motion = view.Style.Motion } }).IfNone(view);
+
     public PaneColors Over(Tier tier, Option<LuminanceRange> beneath) => s_panes.GetOrAdd(this, (tier, beneath), static (key, theme) => theme.Colored(key.Tier, key.Beneath));
 
     private PaneColors Colored(Tier tier, Option<LuminanceRange> beneath) {
@@ -105,10 +121,10 @@ public sealed record SolvedTheme {
         double most = (float)style.Most;
         double least = light ? double.Clamp((float)style.LightOpacity.IfNone(style.Least), (float)style.Least, most) : (float)style.Least;
         double ink = inks[Ink.Strong].RelativeLuminance;
-        double opacity = (panel, style.Backdrop, beneath.IsSome) switch {
-            (_, Backdrop.Solid, _) or (true, Backdrop.Blur or Backdrop.Glass, _) => 1d,
-            (false, Backdrop.Blur or Backdrop.Glass, false) => most,
-            (false, Backdrop.Blur or Backdrop.Glass, true) => PaneColors.Passing(Margin, least, most).IfNone(most),
+        double opacity = (panel || style.Backdrop.Exists(static held => held is Backdrop.Solid), beneath.IsSome) switch {
+            (true, _) => 1d,
+            (false, false) => most,
+            (false, true) => PaneColors.Passing(Margin, least, most).IfNone(most),
         };
         LuminanceRange grounds = shown.Toward(surface, opacity);
         HashMap<Ink, Unicolour> reached = grounds == LuminanceRange.At(surface) ? inks : Theme.InksOver(Theme.ColorScheme.Ink, ground, grounds, Floors);

@@ -61,6 +61,6 @@ internal static class StudioTheme {
         Rounding = host.Rounding with { Share = 0.2f, Most = new StyleLength(7f) },
         Tiers = host.Tiers.Map(static (tier, style) => tier == Tier.Body || tier == Tier.Modal
             ? style
-            : style.Translucent(s_frost, new Unicolour(ColourSpace.Rgb, 0.095d, 0.101d, 0.105d), new Unicolour(ColourSpace.Rgb, 0.982d, 0.978d, 0.966d))),
+            : style.Translucent(new Unicolour(ColourSpace.Rgb, 0.095d, 0.101d, 0.105d), new Unicolour(ColourSpace.Rgb, 0.982d, 0.978d, 0.966d))),
     };
 }

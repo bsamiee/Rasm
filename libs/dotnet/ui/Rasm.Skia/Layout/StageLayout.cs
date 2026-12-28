@@ -256,7 +256,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCatalog F
         SKSize offered = new(width, Stage.Bounds.Height);
         LayoutPass pass = Pass(prior, content, width, live, hovered) with { Height = offered.Height };
         Cascade root = Cascade.Root(Theme, prior.Map(static tree => tree.Colors).IfNone(() => Theme.Over(content.Tier, None)), content.Tier);
-        LayoutNode built = Layouts.Built(pass, root, Seq(content.Pane), content.Content, prior.Map(static tree => tree.Layout), Some(offered));
+        LayoutNode built = Layouts.Built(pass, root, Seq(content.Pane), Theme.Grounded(content.Tier, content.Content), prior.Map(static tree => tree.Layout), Some(offered));
         fitted[(content.Pane, width)] = built;
         return Layouts.Preferred(pass, built, offered);
     }

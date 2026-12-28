@@ -391,6 +391,21 @@ public sealed class MountTests(RasterFixture raster) {
     }
 
     [Fact]
+    public void APaneStandsOnTheBackdropItsTierStatesAndOnNoneByDefault() {
+        PaneContent card = Floating(Pane, new View.Layers { Width = Fixed(60f), Height = Fixed(30f) }) with { Tier = Tier.Card };
+        Seq<BackdropShape> Beneath(SolvedTheme theme)
+            => Shown(raster.Over(new Stage(SKRect.Create(360f, 240f), 1f), theme).Show([card], NodaTime.Duration.Zero).ThrowIfFail().Next)
+                .Find(Pane).Map(static shown => shown.Backdrops).IfNone([]);
+        SolvedTheme raised = (raster.Solved.Theme with { Tiers = TierStyle.Raised }).Solved(raster.Host).ThrowIfFail();
+
+        BackdropShape shape = Assert.Single(Beneath(raised));
+
+        Assert.IsType<Backdrop.Blur>(shape.Backdrop);
+        Assert.Equal(new SKSize(60f, 30f), shape.Frame.Size);
+        Assert.Empty(Beneath(raster.Solved));
+    }
+
+    [Fact]
     public void DirtyPixelsRepaintAReadingGlassPaneWithoutRepaintingDistantSiblings() {
         Key glassKey = new Key.Named("glass");
         Key changedKey = new Key.Named("changed");

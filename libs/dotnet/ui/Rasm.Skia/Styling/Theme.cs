@@ -36,10 +36,14 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
             Rules = host.Rules.Combine(StyleSheet.Hueless),
         };
 
+    [Description("Panes that float stand on glass, as high as their tier states")]
     public static Theme Glass(Theme host)
         => host with {
             Tiers = TierStyle.Standard.Union(host.Tiers, static (_, _, stated) => stated)
-                .Map(static (tier, style) => tier == Tier.Panel || tier == Tier.Body ? style : style with { Backdrop = new Backdrop.Glass(GlassStyle.Regular) }),
+                .Map(static (tier, style) => tier == Tier.Panel || tier == Tier.Body ? style : style with {
+                    Backdrop = new Backdrop.Glass(GlassStyle.Regular),
+                    Least = style.Least == Fraction.MaxValue ? Fraction.MinValue : style.Least,
+                }),
         };
 
     [Description("Quiet lines on black for a dense panel. Only letters and data reach white")]
@@ -264,19 +268,31 @@ public sealed partial class Tier {
     public StyleRole Role { get; }
 }
 
-public sealed record TierStyle(Backdrop Backdrop) {
+public sealed record TierStyle {
     private static readonly Backdrop.Blur s_frost = new(Gap.Margin) { Saturation = 1.8d };
+    private static readonly TierStyle s_opaque = new() { Least = Fraction.MaxValue };
 
+    [Description("Panes draw no ground of their own. What stands in them does, as far as its style states one")]
     public static HashMap<Tier, TierStyle> Standard { get; } = [
-        (Tier.Panel, new TierStyle(new Backdrop.Solid())),
-        (Tier.Card, new TierStyle(s_frost) { Elevation = 1f }),
-        (Tier.Strip, new TierStyle(s_frost) { Elevation = 1f }),
-        (Tier.Tag, new TierStyle(s_frost with { Radius = Gap.Float }) { Elevation = 0.5f }),
-        (Tier.Menu, new TierStyle(s_frost) { Elevation = 1f }),
-        (Tier.Modal, new TierStyle(new Backdrop.Solid()) { Elevation = 1.5f }),
-        (Tier.Body, new TierStyle(new Backdrop.Solid())),
+        (Tier.Panel, s_opaque), (Tier.Card, new TierStyle()), (Tier.Strip, new TierStyle()), (Tier.Tag, new TierStyle()), (Tier.Menu, new TierStyle()),
+        (Tier.Modal, s_opaque), (Tier.Body, s_opaque),
     ];
 
+    [Description("Panes that float stand on frosted ground and cast a shadow")]
+    public static HashMap<Tier, TierStyle> Raised { get; } = [
+        (Tier.Panel, s_opaque),
+        (Tier.Card, new TierStyle { Backdrop = s_frost, Elevation = 1f }),
+        (Tier.Strip, new TierStyle { Backdrop = s_frost, Elevation = 1f }),
+        (Tier.Tag, new TierStyle { Backdrop = s_frost with { Radius = Gap.Float }, Elevation = 0.5f }),
+        (Tier.Menu, new TierStyle { Backdrop = s_frost, Elevation = 1f }),
+        (Tier.Modal, s_opaque with { Elevation = 1.5f }),
+        (Tier.Body, s_opaque),
+    ];
+
+    [Description("What lies beneath the pane, with its ground over it")]
+    public Option<Backdrop> Backdrop { get; init; }
+
+    [Description("How high the pane stands, in controls. Its shadow follows the Elevation of the theme")]
     public float Elevation { get; init; }
     public Fraction Least { get; init; }
     public Fraction Most { get; init; } = Fraction.MaxValue;
@@ -288,9 +304,8 @@ public sealed record TierStyle(Backdrop Backdrop) {
     public Option<double> MarkFloor { get; init; }
     public Option<Unicolour> MarkSurface { get; init; }
 
-    public TierStyle Translucent(Backdrop backdrop, Unicolour surface, Unicolour lightSurface)
+    public TierStyle Translucent(Unicolour surface, Unicolour lightSurface)
         => this with {
-            Backdrop = backdrop,
             Surface = surface,
             LightSurface = lightSurface,
             LightOpacity = Fraction.Create(0.62f),

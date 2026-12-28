@@ -334,7 +334,7 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
 
     internal static Fin<Reconciliation> Of(Option<PaneTree> prior, PaneContent content, Cascade root, SKSize size, LayoutPass pass,
         HashMap<Seq<Key>, Fin<ImageSource>> pictures) {
-        LayoutNode arranged = Layouts.Arrange(pass, root, content.Pane, content.Content, size);
+        LayoutNode arranged = Layouts.Arrange(pass, root, content.Pane, root.Theme.Grounded(content.Tier, content.Content), size);
         LayoutNode resolved = arranged.HasTrait(NodeTrait.LivePicture) ? Pictured(arranged, None).Cornered() : arranged;
         return Layouts.Unique(resolved, pass.Prior).Map(main => prior
             .Filter(tree => tree.Tier == content.Tier && ReferenceEquals(tree.Layout, main)).Map(Unchanged)
