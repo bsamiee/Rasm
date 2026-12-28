@@ -23,7 +23,7 @@ from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.textures import uploaded
-from rasm.editors.elements.panels import Beside, Sidebar
+from rasm.editors.interface.panels import EditorRegion
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery, EditorArea, view_rect
 from rasm.editors.screens.arrangements import Arrangement, EditorState
@@ -44,7 +44,7 @@ RENDER_VIEWER: Final[Condition] = Equals(descriptor=Descriptor(root=bpy.types.Sp
 class RenderView(msgspec.Struct, frozen=True, kw_only=True):
     """Command opening the scene's render with its sidebar at a tab, at a render stage, compositor output and slot when given."""
 
-    at: Beside | Sidebar
+    at: EditorRegion
     stage: "rna_enums.SpaceImageRenderStageItems | None" = None
     compositor: Literal["OUTPUT", "ACTIVE_VIEWER"] | None = None
     slot: str | None = None
@@ -56,8 +56,8 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
 
     def show_render_view(self, call: Call[Empty]) -> Outcome[Answer]:
         """Opens the render view and its sidebar tab, applying the declared display settings."""
-        category = self.at.members().get("bl_category")
-        tabbed = EditorState.of(bpy.types.Region, {("active_panel_category",): category}, "UI").map(lambda state: (state,)) if isinstance(category, str) else Ok(())
+        category = self.at.category
+        tabbed = EditorState.of(bpy.types.Region, {("active_panel_category",): category}, "UI").map(lambda state: (state,)) if category else Ok(())
         chosen = (("render_stage", self.stage), ("render_display_compositor", self.compositor), ("render_slot", self.slot))
         settings: dict[RnaPath, Value] = {("show_region_ui",): True, **{(name,): value for name, value in chosen if value is not None}}
 

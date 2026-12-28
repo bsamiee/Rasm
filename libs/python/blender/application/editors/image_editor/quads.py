@@ -25,10 +25,8 @@ from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.geometry import Geometry
 from rasm.editors.drawing.overlays import Overlay, RedrawTrigger
-from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
-from rasm.editors.elements.gizmos.handles import point_handle
-from rasm.editors.elements.gizmos.targets import TargetHandler
 from rasm.editors.image_editor.viewers import image_editors, image_rect, RENDER_SHOWN
+from rasm.editors.interface.gizmos import Gizmo, GizmoGroup, point_handle, TargetHandler
 from rasm.editors.rectangles import Rect
 from rasm.editors.theme import display_color, Metrics
 from rasm.records.faults import combined, Fault, Outcome, Reason
@@ -78,17 +76,16 @@ class QuadHandles(msgspec.Struct, frozen=True, kw_only=True):
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
         """Returns the handles, and the outline when corners show."""
-        handler = TargetHandler[tuple[QuadEdit, Rect]]
         cage = Gizmo(
             kind="GIZMO_GT_cage_2d",
-            place=lambda state: Ok(Some(Matrix.Translation((*_origin(state), 0.0)))),
-            bind=handler.vector(read=_cage, write=self._transformed),
+            matrix=lambda state: Ok(Some(Matrix.Translation((*_origin(state), 0.0)))),
+            target=TargetHandler(get=_cage, set=self._transformed),
             properties={"transform": self.transform, "draw_options": frozenset()},
         )
-        group = partial(GizmoGroup[tuple[QuadEdit, Rect]], key=self.key, space="IMAGE_EDITOR", read=self._held, condition=Some(self.shown))
+        group = partial(GizmoGroup[tuple[QuadEdit, Rect]], key=self.key, space="IMAGE_EDITOR", read=self._held, condition=self.shown)
         if not self.corners:
             return (group(gizmos=(cage,)),)
-        points = tuple(point_handle(handler.vector(read=partial(_corner, index), write=partial(self._moved, index)), size=HANDLE_SCALE, origin=_origin, style="CROSS_2D") for index in range(4))
+        points = tuple(point_handle(TargetHandler(get=partial(_corner, index), set=partial(self._moved, index)), size=HANDLE_SCALE, origin=_origin, style="CROSS_2D") for index in range(4))
 
         @lru_cache(maxsize=64)
         def outline(corners: Corners) -> Geometry:
@@ -102,7 +99,7 @@ class QuadHandles(msgspec.Struct, frozen=True, kw_only=True):
 
         return (group(gizmos=(*points, cage)), Overlay(area=image_editors(self.shown), read=read, draw=draw, draw_type="POST_VIEW", triggers=self.triggers))
 
-    def _held(self, context: bpy.types.Context) -> Outcome[Option[tuple[QuadEdit, Rect]]]:
+    def _held(self, _identity: Identity, context: bpy.types.Context) -> Outcome[Option[tuple[QuadEdit, Rect]]]:
         frame = context_member(context, bpy.types.Region).to_option().map(image_rect).filter(lambda rect: rect.width > 0.0 and rect.height > 0.0)
         return self.read(context).map(lambda found: found.map2(lambda edit, rect: (edit, rect), frame))
 
