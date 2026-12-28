@@ -225,12 +225,12 @@ inline auto material_detachment::lost(const Surface_state ground, const material
     const auto& set = cracks.network;
     const bool divided = set.divides();
     const bool failing = age > 0.0F && (fronts.active() || metal::min(fronts.sites.speed, border_delay) > 0.0F);
-    const float whole = divided ? breakage * frequency_clamp(ground.site.footprint() / metal::min(set.across, set.along)) : 0.0F;
+    const float whole = divided ? breakage * frequency_clamp(ground.site.footprint() / metal::min(set.spacing, set.length)) : 0.0F;
     const float4 pose = divided ? unit_draws(int4(as_type<int>(crack.piece), 0, 0, 0), branch(seed, 2U)) : float4(0.5F);
     const auto receded = [&] {
         const auto anchored = [&] {
             const float3 normal = set.attitude()[2];
-            const auto shift = [&](const float3 offset) { return whole * (set.down > 0.0F ? offset : offset - normal * metal::dot(normal, offset)); };
+            const auto shift = [&](const float3 offset) { return whole * (set.depth > 0.0F ? offset : offset - normal * metal::dot(normal, offset)); };
             const Surface_location site = ground.site;
             return ground.with<&Surface_state::site>(Surface_location{site.point + shift(crack.center - site.point), site.dx - shift(site.dx), site.dy - shift(site.dy)});
         };

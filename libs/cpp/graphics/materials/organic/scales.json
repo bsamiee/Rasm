@@ -47,7 +47,11 @@
             "source": "Smooth dorsal scales twice as long as wide, CITES guide to snake skins, 69 to 79 rows at midbody of a reticulated python. Sizes authored",
             "marking": "python"
         },
-        "reticulated_python": { "base": "python", "wrinkles": { "base": "crushed", "lines": { "walls": { "amplitude": 7.09e-05, "wavelength": 0.0017 }, "across": 0.0017, "along": 0.005, "aperture": 0.00013, "sheets": 1, "seed": 8, "band": [0.008, 0.0025], "finest": 0.001 }, "steepness": 0.13 }, "marking": "reticulated" },
+        "reticulated_python": {
+            "base": "python",
+            "wrinkles": { "base": "crushed", "lines": { "walls": { "amplitude": 7.09e-5, "wavelength": 0.0017 }, "spacing": 0.0017, "length": 0.005, "aperture": 0.00013, "sheets": 1, "seed": 8, "band": [0.008, 0.0025], "finest": 0.001 }, "steepness": 0.13 },
+            "marking": "reticulated"
+        },
         "lizard": {
             "plate": "horn",
             "hinge": "hinge",

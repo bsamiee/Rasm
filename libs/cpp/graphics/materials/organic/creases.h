@@ -261,7 +261,7 @@ static inline auto sample_creases(const material_creases& set, const Surface_loc
     const Trace whole = fold(Steps<material_fracture_sheets>(lines.sheets), grown.state, [&](const uint generation, const Trace& held) {
         return sheets(lines, frame, generation, with<&Trace::most>(held, INFINITY), crossed);
     });
-    const float youngest = lines.divides() ? lines.aperture * metal::powr(lines.finest / metal::sqrt(lines.across * lines.along), lines.scaling) : 0.0F;
+    const float youngest = lines.divides() ? lines.aperture * metal::powr(lines.finest / metal::sqrt(lines.spacing * lines.length), lines.scaling) : 0.0F;
     const float lost =
         frame.gathered.value * lines.share * set.steepness * set.steepness * metal::min(safe_div(youngest, lines.finest), 1.0F) * (1.0F - frequency_clamp(safe_div(pixel.value, youngest, 1.0F)));
     return {

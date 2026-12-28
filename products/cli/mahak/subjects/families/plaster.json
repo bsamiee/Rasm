@@ -56,7 +56,7 @@
         "formed": [
             { "stage": "material_concrete", "base": "worn", "paste": { "cement": { "color": [0.636, 0.5512, 0.4346] }, "shade": [0.45, 0.39, 0.3075] }, "dressing": { "share": 0.55, "patch": 0.16, "depth": 0.006, "relief": 0.005, "pitch": 0.04, "persistence": 0.62, "exposure": { "recess": 0.001 }, "fray": 0.3 } },
             { "stage": "material_paint", "base": "peeling_plaster", "color": { "film": { "thickness": 0.0018 } } },
-            { "stage": "material_fractures", "base": "hairlines", "network": { "across": 0.2, "along": 0.3, "aperture": 0.0015, "share": 0.5 } }
+            { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.2, "length": 0.3, "aperture": 0.0015, "share": 0.5 } }
         ]
     },
     {
@@ -147,7 +147,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "body": { "color": [0.5562, 0.4439, 0.3708], "roughness": 0.83 }, "sand": { "color": [0.702, 0.5603, 0.468], "dark": [0.27, 0.2155, 0.18] }, "mottle": 0.05, "relief": 0.0009, "pitch": 0.5 } } } },
-            { "stage": "material_fractures", "base": "hairlines", "network": { "across": 0.45, "along": 0.6, "aperture": 0.0009, "share": 0.5, "zone": 1.2, "zoning": 0.9 }, "filling": { "body": { "color": [0.16, 0.1, 0.075] } } }
+            { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.45, "length": 0.6, "aperture": 0.0009, "share": 0.5, "zone": 1.2, "zoning": 0.9 }, "filling": { "body": { "color": [0.16, 0.1, 0.075] } } }
         ]
     },
     {

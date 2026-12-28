@@ -50,8 +50,8 @@
             "source": "Charcoal 2.3 mm deep after 30 minutes of contact with a hot plate: PMC9182028",
             "cracks": {
                 "walls": { "amplitude": 0.000461, "wavelength": 0.012, "hurst": 0.8 },
-                "across": 0.075,
-                "along": 0.09,
+                "spacing": 0.075,
+                "length": 0.09,
                 "turn": 0.12,
                 "spread": 0.7,
                 "bend": 0.2,
@@ -67,7 +67,7 @@
                 "taper": 0.5,
                 "segment": 1.0,
                 "seed": 31,
-                "down": 0.0028,
+                "depth": 0.0028,
                 "closing": 0.5
             },
             "motion": { "rise": 0.0004, "tilt": 0.02, "curl_reach": 0.01 },

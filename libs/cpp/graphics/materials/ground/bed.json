@@ -683,9 +683,9 @@
             "cracks": {
                 "network": {
                     "walls": { "amplitude": 0.00917, "wavelength": 0.3, "hurst": 0.7, "ductility": 0.6 },
-                    "across": 1.04,
-                    "along": 1.04,
-                    "down": 0.16,
+                    "spacing": 1.04,
+                    "length": 1.04,
+                    "depth": 0.16,
                     "closing": 0.5,
                     "turn": 0.9,
                     "spread": 0.6,
@@ -783,8 +783,8 @@
                 "network": {
                     "walls": { "amplitude": 0.00931, "wavelength": 0.3, "hurst": 0.62, "ductility": 0.1 },
                     "attitude": { "strike": 1.5708 },
-                    "across": 0.26,
-                    "along": 1.6,
+                    "spacing": 0.26,
+                    "length": 1.6,
                     "turn": 0.12,
                     "spread": 0.9,
                     "bend": 0.15,
@@ -803,7 +803,7 @@
                     "branch_angle": 0.45,
                     "branch_length": 0.3,
                     "seed": 5,
-                    "down": 0.04,
+                    "depth": 0.04,
                     "closing": 0.3
                 },
                 "filling": "grit"
@@ -899,8 +899,8 @@
             "cracks": {
                 "network": {
                     "walls": { "amplitude": 0.005, "wavelength": 0.12, "hurst": 0.65, "ductility": 0.1 },
-                    "across": 0.32,
-                    "along": 0.32,
+                    "spacing": 0.32,
+                    "length": 0.32,
                     "turn": 0.9,
                     "spread": 0.8,
                     "bend": 0.2,
@@ -914,7 +914,7 @@
                     "zone": 1.6,
                     "zoning": 0.9,
                     "seed": 96,
-                    "down": 0.04,
+                    "depth": 0.04,
                     "closing": 0.3
                 },
                 "motion": { "rise": 0.0015, "tilt": 0.02 },
@@ -929,9 +929,9 @@
             "cracks": {
                 "network": {
                     "walls": { "amplitude": 0.00843, "wavelength": 0.4, "hurst": 0.65, "ductility": 0.15 },
-                    "across": 1.8,
-                    "along": 1.8,
-                    "down": 0.04,
+                    "spacing": 1.8,
+                    "length": 1.8,
+                    "depth": 0.04,
                     "closing": 0.3,
                     "turn": 0.15,
                     "spread": 0.5,
@@ -955,8 +955,8 @@
                 "network": {
                     "walls": { "amplitude": 0.00931, "wavelength": 0.3, "hurst": 0.62, "ductility": 0.1 },
                     "attitude": { "strike": 1.5708 },
-                    "across": 2.6,
-                    "along": 6.0,
+                    "spacing": 2.6,
+                    "length": 6.0,
                     "turn": 0.12,
                     "spread": 0.9,
                     "bend": 0.15,

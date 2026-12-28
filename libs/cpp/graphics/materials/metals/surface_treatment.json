@@ -30,8 +30,8 @@
             "cracks": {
                 "network": {
                     "walls": { "amplitude": 0.000159, "wavelength": 0.006, "hurst": 0.7 },
-                    "across": 0.007,
-                    "along": 0.016,
+                    "spacing": 0.007,
+                    "length": 0.016,
                     "turn": 0.5,
                     "spread": 0.8,
                     "bend": 0.4,
@@ -54,7 +54,7 @@
             "film": { "thickness": 9e-5, "leveling": 0.0001, "cling": 0.7, "roughness": 0.6, "ior": 2.4 },
             "pigments": { "colorants": [{ "pigment": { "color": [0.06, 0.06, 0.064], "scattering": 400000.0 }, "share": 1.0 }] },
             "cracks": {
-                "network": { "walls": { "amplitude": 0.000319, "wavelength": 0.008, "hurst": 0.7 }, "across": 0.012, "along": 0.02, "turn": 0.8, "spread": 0.8, "bend": 0.4, "share": 0.9, "aperture": 0.0002, "aperture_spread": 0.7, "scaling": 0.7, "finest": 0.00097, "division": 0.85, "seed": 88 },
+                "network": { "walls": { "amplitude": 0.000319, "wavelength": 0.008, "hurst": 0.7 }, "spacing": 0.012, "length": 0.02, "turn": 0.8, "spread": 0.8, "bend": 0.4, "share": 0.9, "aperture": 0.0002, "aperture_spread": 0.7, "scaling": 0.7, "finest": 0.00097, "division": 0.85, "seed": 88 },
                 "motion": { "curl": 0.0004, "curl_reach": 0.003 }
             },
             "loss": { "fronts": { "preference": { "edge": 1.5, "reach": 0.005, "clustering": 1.0, "cluster": 0.15 }, "sites": { "spacing": 0.05, "delay": 3.0, "speed": 0.012, "speed_spread": 1.5, "raggedness": 0.6, "generations": 4 }, "seed": 89 }, "breakage": 0.9, "scatter": 0.005, "age": 1.8 },
@@ -64,7 +64,7 @@
             "film": { "thickness": 9e-5, "leveling": 0.003, "cling": 0.4, "roughness": 0.13, "haze": 0.2, "haze_spread": 0.3, "ior": 1.5 },
             "pigments": { "colorants": [{ "pigment": { "color": [0.92, 0.022, 0.02], "scattering": 90000.0 }, "share": 0.4 }] },
             "strokes": "spray",
-            "cracks": { "network": { "walls": { "amplitude": 0.00025, "wavelength": 0.006, "hurst": 0.6 }, "across": 0.006, "along": 0.012, "turn": 0.6, "spread": 0.9, "bend": 0.3, "scaling": 0.7, "finest": 0.00053, "division": 0.8, "seed": 101 } },
+            "cracks": { "network": { "walls": { "amplitude": 0.00025, "wavelength": 0.006, "hurst": 0.6 }, "spacing": 0.006, "length": 0.012, "turn": 0.6, "spread": 0.9, "bend": 0.3, "scaling": 0.7, "finest": 0.00053, "division": 0.8, "seed": 101 } },
             "loss": {
                 "fronts": { "preference": { "edge": 2.0, "reach": 0.004, "clustering": 1.2, "cluster": 0.15 }, "sites": { "spacing": 0.09, "delay": 6.0, "speed": 0.008, "speed_spread": 1.5, "raggedness": 0.8, "generations": 5 }, "drift": [0.004, 0.008], "seed": 102 },
                 "breakage": 0.5,

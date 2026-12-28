@@ -73,7 +73,7 @@
                 "share": 0.85,
                 "roughness": 0.22,
                 "plates": {
-                    "network": { "walls": { "amplitude": 0.00417, "wavelength": 0.12, "hurst": 0.7, "ductility": 0.2 }, "across": 0.32, "along": 0.32, "turn": 0.6, "spread": 0.7, "bend": 0.3, "share": 0.45, "aperture": 0.006, "aperture_spread": 0.6, "finest": 0.09, "division": 0.5, "rounding": 0.02, "seed": 14 },
+                    "network": { "walls": { "amplitude": 0.00417, "wavelength": 0.12, "hurst": 0.7, "ductility": 0.2 }, "spacing": 0.32, "length": 0.32, "turn": 0.6, "spread": 0.7, "bend": 0.3, "share": 0.45, "aperture": 0.006, "aperture_spread": 0.6, "finest": 0.09, "division": 0.5, "rounding": 0.02, "seed": 14 },
                     "motion": { "rise": 0.003, "tilt": 0.05 },
                     "filling": { "body": { "color": [0.93, 0.95, 0.97], "roughness": 0.85, "ior": 1.31 }, "rise": -0.02, "opacity": 1.0, "batter": 0.1 }
                 }

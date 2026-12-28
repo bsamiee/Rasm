@@ -76,11 +76,11 @@ inline auto material_shrinkage::breadth(const float layer) const -> float {
     constexpr float bending = 0.75F;
     constexpr float middle = 0.25F;
     const float plate = breadth(layer);
-    const float drawn = pattern.network.finest > 0.0F ? pattern.network.finest : metal::min(pattern.network.across, pattern.network.along);
+    const float drawn = pattern.network.finest > 0.0F ? pattern.network.finest : metal::min(pattern.network.spacing, pattern.network.length);
     const material_fracture_network scaled = pattern.network.spaced(plate / drawn);
     const float lifted = metal::min(loosened * layer, middle * plate);
-    const auto network = with<&material_fracture_network::down, &material_fracture_network::aperture, &material_fracture_network::maturity, &material_fracture_network::seed>(
-        scaled, layer, loss * metal::min(scaled.across, scaled.along), metal::mix(scaled.maturity, 1.0F, ripened()), piece != 0U ? branch(scaled.seed, piece) : scaled.seed);
+    const auto network = with<&material_fracture_network::depth, &material_fracture_network::aperture, &material_fracture_network::maturity, &material_fracture_network::seed>(
+        scaled, layer, loss * metal::min(scaled.spacing, scaled.length), metal::mix(scaled.maturity, 1.0F, ripened()), piece != 0U ? branch(scaled.seed, piece) : scaled.seed);
     const auto motion = with<&material_fracture_motion::curl, &material_fracture_motion::curl_reach>(pattern.motion, bending * loss * curl * lifted * lifted / layer, lifted);
     return with<&material_fractures::network, &material_fractures::motion>(pattern, network, motion);
 }
@@ -91,7 +91,7 @@ inline auto material_shrinkage::breadth(const float layer) const -> float {
 
     constexpr float fraying = 0.5F;
     const Fractured found = fractures(set, ground, reached, beyond);
-    const float plate = metal::min(set.network.across, set.network.along);
+    const float plate = metal::min(set.network.spacing, set.network.length);
     const auto drawn_back = [&] {
         const uint own = branch(set.network.seed, seam);
         const auto weakness = [&] { return rough<2U>(ground.stock, float3(plate), brownian, own); };
@@ -100,7 +100,7 @@ inline auto material_shrinkage::breadth(const float layer) const -> float {
         const Dual<2> edge = abs(ground.edge) - opening;
         const float altered = open.value * metal::exp(-safe_div(metal::max(edge.value, 0.0F), set.filling.alteration_reach, INFINITY));
         const Fractured wall = with<&Fractured::edge, &Fractured::opening, &Fractured::presence, &Fractured::altered, &Fractured::name, &Fractured::side, &Fractured::deep>(
-            found, edge, opening, open, altered, own, 1.0F, set.network.down);
+            found, edge, opening, open, altered, own, 1.0F, set.network.depth);
         return wall.joined(found, set.network.rounding * plate);
     };
     return seams > 0.0F && metal::abs(ground.edge.value) < plate ? drawn_back() : found;

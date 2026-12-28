@@ -102,7 +102,7 @@ inline auto material_glaze::reached(const Surface_state clay) const -> float {
 inline auto material_glaze::doublings(const float kelvin) const -> float { return flow.knots.count > 0U ? flow(kelvin - maturity).x : 0.0F; }
 
 [[gnu::always_inline]] inline auto material_glaze::melted(const float kelvin) const -> material_coating {
-    const float apart = crazing.knots.count > 0U ? safe_div(crazing(film.thickness).x, cracks.network.across, 1.0F) : 1.0F;
+    const float apart = crazing.knots.count > 0U ? safe_div(crazing(film.thickness).x, cracks.network.spacing, 1.0F) : 1.0F;
     const material_fracture_network scaled = cracks.network.spaced(apart);
     const float parted = cracks_depth > 0.0F ? cracks_depth : film.thickness;
     const material_coating laid{
@@ -110,7 +110,7 @@ inline auto material_glaze::doublings(const float kelvin) const -> float { retur
         .strokes = strokes,
         .load = load,
         .runs = runs,
-        .cracks = with<&material_fractures::network>(cracks, with<&material_fracture_network::down>(scaled, scaled.closing > 0.0F ? parted : scaled.down)),
+        .cracks = with<&material_fractures::network>(cracks, with<&material_fracture_network::depth>(scaled, scaled.closing > 0.0F ? parted : scaled.depth)),
         .cracks_depth = cracks_depth,
         .blisters = blisters,
         .loss = loss,

@@ -1,6 +1,31 @@
 [
-    { "name": "ambientcg-grate-002", "title": "Grate 002_ambientCG", "missing": "A model, not a surface: frame, bars and the hole below. Its iron is the chain", "formed": [{ "stage": "material_alloy", "base": "iron" }, { "stage": "material_finish", "base": "cast" }, { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 }, { "stage": "material_corrosion", "base": "layered_rust", "age": 15 }] },
-    { "name": "corrugated-rust", "title": "Rusted Corrugated Metal_11651_Poliigon", "width": 2.5, "formed": [{ "stage": "material_profile", "base": "trapezoidal", "pitch": 0.25, "fasteners": { "radius": 0.01 } }, { "stage": "material_alloy", "base": "zinc" }, { "stage": "material_metal_finish", "base": "hot_dipped" }, { "stage": "material_grain_structure", "base": "regular_spangle" }], "weathered": [{ "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "drift": [0.18, 1.0] } }, "run": 0.0 }, { "stage": "material_corrosion", "base": "pitted_rust", "age": 2, "system": { "attack": { "preference": { "pit": 4.0, "runoff": 3.0, "moisture": 2.0, "reach": 0.025 }, "sites": { "delay": 18 } } } }, { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "drift": [0.18, 1.0] } }, "run": 0.23 }, { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }] },
+    {
+        "name": "ambientcg-grate-002",
+        "title": "Grate 002_ambientCG",
+        "missing": "A model, not a surface: frame, bars and the hole below. Its iron is the chain",
+        "formed": [
+            { "stage": "material_alloy", "base": "iron" },
+            { "stage": "material_finish", "base": "cast" },
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 15 }
+        ]
+    },
+    {
+        "name": "corrugated-rust",
+        "title": "Rusted Corrugated Metal_11651_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_profile", "base": "trapezoidal", "pitch": 0.25, "fasteners": { "radius": 0.01 } },
+            { "stage": "material_alloy", "base": "zinc", "grains": { "slope": 0.0 } },
+            { "stage": "material_metal_finish", "base": "hot_dipped" },
+            { "stage": "material_grain_structure", "base": "regular_spangle" }
+        ],
+        "weathered": [
+            { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "drift": [0.18, 1.0] } }, "run": 0.0 },
+            { "stage": "material_corrosion", "base": "pitted_rust", "age": 2, "system": { "attack": { "preference": { "pit": 4.0, "runoff": 3.0, "moisture": 2.0, "reach": 0.025 }, "sites": { "delay": 18 } } } },
+            { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "drift": [0.18, 1.0] } }, "run": 0.23 },
+            { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }
+        ]
+    },
     {
         "name": "peeling-paint-rust",
         "title": "Peeling Paint Rusted Metal_11280_Poliigon",
@@ -84,7 +109,7 @@
                 "paint": {
                     "color": {
                         "film": { "colorants": [{ "name": "phthalo_green", "pigment": "pigment_titanium_white", "share": 0.15 }, { "name": "iron_oxide_yellow", "pigment": "pigment_yellow_ochre", "share": 0.03 }, { "share": 0.004 }], "roughness": 0.6, "thickness": 0.0005 },
-                        "cracks": { "network": { "across": 0.12, "along": 0.16, "finest": 0.035 }, "motion": { "curl": 0.005, "curl_reach": 0.02 } }
+                        "cracks": { "network": { "spacing": 0.12, "length": 0.16, "finest": 0.035 }, "motion": { "curl": 0.005, "curl_reach": 0.02 } }
                     }
                 },
                 "failure": { "sites": { "spacing": 0.4, "delay": 10, "speed": 0.02 }, "preference": { "clustering": 0.8 } },

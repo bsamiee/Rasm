@@ -393,7 +393,7 @@ template <typename Body>
     const float parting = cracks_depth > 0.0F ? metal::min(cracks_depth, total) : total;
     const auto spaced = cracks.network.spaced(metal::powr(float(film.count()), growth));
     const material_fractures split = with<&material_fractures::network, &material_fractures::filling>(
-        cracks, with<&material_fracture_network::down>(spaced, spaced.closing > 0.0F ? parting : spaced.down), with<&material_fracture_filling::open>(cracks.filling, 0.0F));
+        cracks, with<&material_fracture_network::depth>(spaced, spaced.closing > 0.0F ? parting : spaced.depth), with<&material_fracture_filling::open>(cracks.filling, 0.0F));
     const auto met = with<&Fracture_ground::pieces, &Fracture_ground::worn>(Fracture_ground(bare.site), bare.pieces, laying.worn.value);
     const Fractured crack = split.network.active() ? fractures(split, met, max(1.0F + fill * (1.0F / total), 0.0F)) : Fractured{.edge = INFINITY, .stock = bare.site};
     const bool cracked = metal::isfinite(crack.edge.value) || crack.unseen.value > 0.0F;

@@ -255,7 +255,7 @@
             "cement": { "base": "lean", "water": 0.55, "laitance": 0.12 },
             "air": { "volume": 0.0002 },
             "aggregate": { "base": "concrete", "packing": { "film": 0.003 } },
-            "cracks": { "base": "hairlines", "network": { "across": 0.9, "along": 0.9, "aperture": 0.0003, "share": 0.35 } },
+            "cracks": { "base": "hairlines", "network": { "spacing": 0.9, "length": 0.9, "aperture": 0.0003, "share": 0.35 } },
             "joints": "slab",
             "seed": 19
         }
