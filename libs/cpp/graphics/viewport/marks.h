@@ -11,10 +11,6 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/random/hash.h"
-#else
-#include <stddef.h>
-
-#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -31,25 +27,28 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_mark_role : ui
 typedef enum __attribute__((enum_extensibility(closed))) viewport_paper : uint32_t {
     viewport_paper_model MEANING("The three planes of the frame, each on the surfaces that face it"),
     viewport_paper_plane MEANING("The plane alone, seen straight on through every surface"),
+    viewport_paper_ground MEANING("The plane itself, endless and without an outline, behind the surfaces in front of it"),
     viewport_paper_screen MEANING("The picture, whose marks stay in place as the model turns"),
     viewport_paper_cut MEANING("The plane that opened each cut, bound beside the marks. Surfaces of the model take the planes of the frame")
 } viewport_paper;
 
 typedef struct viewport_mark {
-    hatch_family family MEANING("Lines, dashes, dots or strokes, their lengths in units of the pattern. Its line and repeat are those at the origin of the plane the marks lie on");
+    hatch_family family
+        MEANING("Lines, dashes, dots or strokes, their lengths in units of the pattern and their pen in points. Its line and repeat are those at the origin of the plane the marks lie on");
     packed_float4 ink;
     uint32_t material MEANING("Material marked, viewport_every_surface for each");
     uint32_t cut MEANING("Cutting plane whose surfaces are marked, counted from 1, 0 for surfaces no plane opened, viewport_every_surface for all");
-    int32_t lines[2] MEANING("Numbers of the lines through the origin on the planes that face across and up of the frame, as the family holds that of the frame");
-    int32_t repeats[2] MEANING("Numbers of the repeats that begin there. A new start of a pattern that grows moves by lines and repeats its largest step divides");
+    int32_t lines MEANING("Numbers of the lines through the origin on the planes that face across and up of the frame, as the family holds that of the frame")[2];
+    int32_t repeats MEANING("Numbers of the repeats that begin there. A new start of a pattern that grows moves by lines and repeats its largest step divides")[2];
 } viewport_mark;
 
 typedef struct viewport_marks {
     shading_camera_view camera;
     viewport_plane frame MEANING("Plane the marks lie on. Their pattern starts at its origin");
     viewport_paper paper;
-    float unit PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Length of one unit of the pattern, in pixels on the screen") USUAL(0.000001F, 1.0F);
-    float least PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Size below which a unit of the pattern grows by its next step. 0 keeps one size at every distance") USUAL(0.0F, 32.0F);
+    float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the picture, so a finer picture draws the same marks") USUAL(0.25F, 1.0F);
+    float unit PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Length of one unit of the pattern, in points on the screen") USUAL(0.000001F, 1.0F);
+    float least PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points below which a unit of the pattern grows by its next step. 0 keeps one size at every distance") USUAL(0.0F, 32.0F);
     float growth PARAMETER(parameter_unit_one, 2.0F, INFINITY, "Whole number a unit grows by at each step, so that lines stay where they are") USUAL(2.0F, 10.0F);
     float steps PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Steps a unit may grow by, infinity for any number. A pattern moved by a repeat of its last step looks the same at every one");
     float aspect PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least share of the wider step across a pixel the narrower one counts for, so marks stay apart at a glancing angle") USUAL(0.1F, 0.5F);
@@ -60,7 +59,7 @@ typedef struct viewport_marks {
     float gamma PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Power of the eye that spaces the tones between. 1 spaces them as light") USUAL(1.0F, 2.4F);
     packed_float4 ground MEANING("Color under the marks");
     packed_float4 outline MEANING("Color of a line along the edge of the marked surface");
-    uint32_t outline_width PARAMETER(parameter_unit_pixel, 0U, 64U, "Width of that line");
+    float outline_width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across that line, at least a pixel. 0 for none") USUAL(0.0F, 4.0F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from the eye at which marks have faded, infinity for never");
     uint32_t count PARAMETER(parameter_unit_one, 0U, viewport_most_marks, "Marks bound, each laid over the ones before it");
     uint32_t seed;
@@ -78,26 +77,12 @@ typedef struct viewport_marking {
 
 static_assert(sizeof(viewport_mark) == 164U && alignof(viewport_mark) == 4U);
 static_assert(__builtin_offsetof(viewport_mark, ink) == 124U && __builtin_offsetof(viewport_mark, material) == 140U);
-static_assert(sizeof(viewport_marks) == 300U && alignof(viewport_marks) == 4U);
-static_assert(__builtin_offsetof(viewport_marks, paper) == 196U && __builtin_offsetof(viewport_marks, weights) == 228U && __builtin_offsetof(viewport_marks, ground) == 252U);
+static_assert(sizeof(viewport_marks) == 304U && alignof(viewport_marks) == 4U);
+static_assert(__builtin_offsetof(viewport_marks, paper) == 196U && __builtin_offsetof(viewport_marks, weights) == 232U && __builtin_offsetof(viewport_marks, ground) == 256U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-[[gnu::nothrow]] MEANING("Passes that lay hatches, dots and strokes on a surface") size_t
-    viewport_mark_plan(const viewport_marking* _Nonnull marking, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] MEANING("Passes that lay the same marks on the plane of their frame, behind the surfaces in front of it") size_t
-    viewport_grid_plan(const viewport_marking* _Nonnull marking, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-#ifdef __cplusplus
-}
-#endif
-#else
+#ifdef __METAL_VERSION__
 namespace viewport {
 
 template <typename Plate>
@@ -107,7 +92,7 @@ template <typename Plate>
     const float wide = 0.5F * (sides.x + sides.y);
     const float pixel = metal::max(0.5F * (sides.x - sides.y), marks.aspect * wide);
     const float ratio = metal::max(marks.growth, 2.0F);
-    const float level = metal::clamp(metal::log2(metal::max(marks.least * pixel / marks.unit, FLT_MIN)) / metal::log2(ratio), 0.0F, metal::floor(marks.steps));
+    const float level = metal::clamp(metal::log2(metal::max(marks.least / marks.pixel * pixel / marks.unit, FLT_MIN)) / metal::log2(ratio), 0.0F, metal::floor(marks.steps));
     const auto drawn = [&](const float size) {
         const metal::float2x2 across = step * (1.0F / size);
         const float reach = metal::length(across[0]) + metal::length(across[1]);
@@ -133,9 +118,9 @@ template <typename Mark>
     return sharpness > 0.0F && peak > FLT_MIN ? blended() : mark(facing.x == peak ? 0U : facing.y == peak ? 1U : 2U);
 }
 
-static inline auto started(const viewport_mark mark, const uint axis, const int grown) -> hatch_family {
+static inline auto started(const viewport_mark mark, const uint axis, const int grown, const float pixel) -> hatch_family {
     const int2 first = axis < 2U ? int2(mark.lines[axis], mark.repeats[axis]) : int2(mark.family.line, mark.family.repeat);
-    return with<&hatch_family::line, &hatch_family::repeat>(mark.family, first.x / grown, first.y / grown);
+    return with<&hatch_family::line, &hatch_family::repeat, &hatch_family::pen>(mark.family, first.x / grown, first.y / grown, mark.family.pen / pixel);
 }
 
 template <typename Records>
@@ -149,7 +134,9 @@ template <typename Records>
             return fold(Steps<viewport_most_marks>(marks.count), premultiply(float4(marks.ground)), [&](const uint index, const float4 held) {
                 const viewport_mark mark = rows[index];
                 const bool chosen = (mark.material == viewport_every_surface || mark.material == surface.identity.material) && (mark.cut == viewport_every_surface || mark.cut == surface.identity.cut);
-                const auto inked = [&] { return source_over(held, premultiply(float4(mark.ink), hatch_coverage(started(mark, axis, grown), at, across, darkness, branch(marks.seed, index)))); };
+                const auto inked = [&] {
+                    return source_over(held, premultiply(float4(mark.ink), hatch_coverage(started(mark, axis, grown, marks.pixel), at, across, darkness, branch(marks.seed, index))));
+                };
                 return chosen ? inked() : held;
             });
         });
@@ -161,8 +148,17 @@ template <typename Records>
         };
         return laid(axis, project(surface.position - float3(sheet.origin)), metal::float2x2(project(surface.across), project(surface.down)));
     };
-    const auto shown = [&] { return laid(2U, shading::sample_position(pixel) * float2(1.0F, -1.0F), metal::float2x2(float2(1.0F, 0.0F), float2(0.0F, -1.0F))); };
-    return marks.paper == viewport_paper_screen ? shown() : cut || marks.paper == viewport_paper_plane ? placed(2U) : facing_planes(surface.normal * frame, marks.sharpness, placed);
+    const auto shown = [&] { return laid(2U, marks.pixel * shading::sample_position(pixel) * float2(1.0F, -1.0F), metal::float2x2(float2(marks.pixel, 0.0F), float2(0.0F, -marks.pixel))); };
+    switch (marks.paper) {
+    case viewport_paper_screen:
+        return shown();
+    case viewport_paper_plane:
+    case viewport_paper_ground:
+        return placed(2U);
+    case viewport_paper_model:
+    case viewport_paper_cut:
+        return cut ? placed(2U) : facing_planes(surface.normal * frame, marks.sharpness, placed);
+    }
 }
 
 static inline auto faded(const float reach, const float distance) -> float {

@@ -89,9 +89,7 @@ auto sought_burn(double seconds) {
         const auto extent = extent_of(state);
         return Work{
             .planner = reinterpret_cast<scheduling_planner>(imaging_film_burn_plan),
-            .record = std::make_shared<Imaging_film_burning>(Imaging_film_burning{
-                .seconds = seconds, .before = 0.0, .burn = imaging_film_burn_stuck_frame, .stop = {}, .frame = film_frame_shown(film_gauge_super8, extent.width, extent.height, 0.0), .stopped = 0
-            }),
+            .record = std::make_shared<Imaging_film_burning>(imaging_film_burning_shown(imaging_film_burn_stuck_frame, {}, film_gauge_super8, extent.width, extent.height, seconds)),
             .picture = imaging_film_burn_role_transmitted,
             .given = {{.role = imaging_film_burn_role_picture, .texel = lit}},
             .holds = [](std::span<const Texel> texels) static { return std::ranges::any_of(texels, [](const Texel& texel) static { return texel.lanes[0] > _Float16{0.3F}; }); }

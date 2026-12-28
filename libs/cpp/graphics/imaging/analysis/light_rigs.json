@@ -97,8 +97,21 @@
                 { "role": "fill", "azimuth": -20, "elevation": 0, "size": 60, "stops": -2.737, "kelvin": 4800 }
             ]
         },
+        "gloss": {
+            "illuminance": 2145.7,
+            "distance": 2.5,
+            "lamps": [
+                { "role": "key", "azimuth": -75, "elevation": 0, "size": 17, "stops": 0, "kelvin": 5600, "shape": "rectangle", "aspect": 0.25, "edge": 0.5, "fade": 0.5 },
+                { "role": "fill", "azimuth": 75, "elevation": 0, "size": 17, "stops": -1, "kelvin": 5600, "shape": "rectangle", "aspect": 0.25, "edge": 0.5, "fade": 0.5 }
+            ],
+            "cards": [
+                { "azimuth": -40, "elevation": 0, "size": 20, "distance": 2, "aspect": 0.25, "color": [0, 0, 0] },
+                { "azimuth": 40, "elevation": 0, "size": 20, "distance": 2, "aspect": 0.25, "color": [0, 0, 0] }
+            ]
+        },
         "dark_field_glass": { "title": "Dark-Field Glass", "illuminance": 2145.7, "distance": 2.5, "lamps": [{ "role": "key", "azimuth": 180, "elevation": 0, "size": 100, "stops": 0, "kelvin": 5600, "shape": "rectangle" }], "cards": [{ "azimuth": 180, "elevation": 0, "size": 50, "distance": 2, "color": [0, 0, 0] }] }
     },
+    "days": { "outdoor": { "azimuth": 40, "elevation": 50 }, "sunset": { "azimuth": 60, "elevation": 5 } },
     "matches": {
         "auto": { "distance": 2.5, "color_strength": 0.85, "size": 17, "tint": [1, 1, 1], "rim": 0 },
         "portrait": { "distance": 2.4, "color_strength": 0.85, "size": 19, "tint": [1, 0.97, 0.92], "rim": 0 },
@@ -112,8 +125,6 @@
         "product": { "distance": 2.7, "color_strength": 0.6, "size": 33, "tint": [1, 1, 1], "fill": -0.737 },
         "soft_even": { "distance": 3, "color_strength": 0.5, "size": 48, "tint": [1, 1, 1], "fill": -0.074 },
         "strong_rim": { "distance": 2.5, "color_strength": 0.85, "size": 17, "tint": [1, 0.98, 0.95], "fill": -1.737, "rim": 1 },
-        "outdoor": { "distance": 3, "color_strength": 0.85, "kind": "sun", "size": 0.53, "tint": [1, 0.97, 0.9], "fill": -1.3219 },
-        "sunset": { "distance": 3, "color_strength": 1, "kind": "sun", "size": 0.53, "tint": [1.1, 0.82, 0.55], "fill": -1.5146 },
         "twilight": { "distance": 2.9, "color_strength": 0.9, "size": 27, "tint": [0.7, 0.8, 1.05], "fill": -0.737 },
         "neon": { "distance": 2.5, "color_strength": 1, "size": 17, "tint": [1, 1, 1], "fill": -1.3219, "rim": 0.4854 },
         "candlelight": { "distance": 2.4, "color_strength": 1, "kind": "bulb", "size": 24, "tint": [1.12, 0.72, 0.42], "fill": -1 },

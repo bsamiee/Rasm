@@ -48,7 +48,13 @@
             "dissolving": 0.0002,
             "source": "ISO 9223:2012 dose-response function and ISO 9224:2012 exponent B1. The runoff is an estimate"
         },
-        "silver": { "sulfur": { "loss": 0.012, "humidity": 1.5, "reference": 293.15 }, "exponent": 0.7, "steady": 20.0, "density": 10490.0, "source": "Estimate of 40 nm of sulfide in the first year of a room" }
+        "silver": {
+            "sulfide": { "loss": 0.0103, "exponent": 1.0, "reference": 293.15 },
+            "exponent": 0.7,
+            "steady": 20.0,
+            "density": 10490.0,
+            "source": "Tarnish of 0.1 nm in an hour, 0.3 to 0.6 in a day, 1.5 to 3 in a week and 6 in a month in air below 2 parts of sulfide in 10¹⁰, J. Appl. Phys. 1969, 40:3351, read in an abstract. The year follows from the exponent, and a rate in proportion to the gas is an assumption"
+        }
     },
     "material_corrosion_product": {
         "magnetite": { "matter": { "fresh": { "color": [0.06, 0.045, 0.038], "roughness": 0.6 }, "aged": { "color": [0.07, 0.062, 0.058], "roughness": 0.7 }, "turning": 1.0, "scattering": 200000.0, "porosity": 0.1, "ior": 2.42 }, "density": 5170.0, "metal": 0.724, "share": 1.0, "limit": 6e-5, "wetness": 1.5 },
@@ -118,6 +124,8 @@
         "young_patina": {
             "base": "lepidocrocite",
             "matter": { "fresh": { "color": [0.1588, 0.0585, 0.0227], "roughness": 0.86 }, "aged": { "color": [0.1289, 0.0402, 0.0146], "roughness": 0.82 }, "turning": 0.5, "separation": 0.6 },
+            "share": 0.2,
+            "rain": 1.6,
             "lasting": 2.5,
             "source": "CIELAB of a natural weathering steel patina, Crespo et al. 2022, Metals 12:977, D65/10°, 3 and 6 months"
         },
@@ -138,13 +146,27 @@
             },
             "density": 4260.0,
             "metal": 0.629,
-            "share": 1.0,
+            "share": 0.2,
+            "rain": 1.6,
             "limit": 0.0006,
             "forming": 1.5,
             "source": "CIELAB of a natural weathering steel patina, Crespo et al. 2022, Metals 12:977, D65/10°, 12 and 24 months. The darker tones of later years are estimates"
         },
+        "covered_patina": {
+            "base": "nanogoethite",
+            "matter": { "fresh": { "color": [0.093, 0.052, 0.042] }, "aged": { "color": [0.089, 0.05, 0.041] }, "dried": { "color": [0.075, 0.034, 0.025] }, "separation": 1.0 },
+            "share": 1.0,
+            "rain": -3.0,
+            "forming": 0.3,
+            "source": "Weathering steel one year under cover at Rimini, three starts, M. Nobili, doctoral thesis, Bologna 2018, table 6.1, taken as D65. How fast rain turns it into the orange patina is an estimate"
+        },
         "cuprite": { "matter": "cuprite", "density": 6100.0, "metal": 0.888, "share": 1.0, "limit": 7e-6, "source": "Natural layers of 5 to 10 µm, Coatings 2019 9:837. Full color at 0.8 µm, Leygraf et al. 2019, Corrosion Science 157:337" },
         "tenorite": { "matter": "tenorite", "density": 6310.0, "metal": 0.799, "share": 1.0, "limit": 1.5e-5 },
+        "bronze_film": {
+            "base": "tenorite",
+            "matter": { "fresh": { "color": [0.396, 0.255, 0.144], "roughness": 0.35 }, "aged": { "color": [0.235, 0.171, 0.118], "roughness": 0.42 }, "dried": { "color": [0.045, 0.034, 0.027], "roughness": 0.45 }, "turning": 0.1, "drying": 5.0, "separation": 0.8, "scattering": 700000.0 },
+            "source": "CIELAB of copper with 7% tin after 2 and 10 weeks in Rome, Color Culture and Science 02/2014, pp. 38 to 43, D65/10°. The darkening of later years is an estimate"
+        },
         "chalcocite": { "matter": "chalcocite", "density": 5650.0, "metal": 0.799, "share": 1.0, "limit": 4e-6 },
         "brochantite": { "matter": "brochantite", "density": 3970.0, "metal": 0.562, "share": 1.0, "limit": 4.5e-5, "forming": 12.0, "sulfur": 4.0, "source": "Natural layers of 5 to 40 µm, Coatings 2019 9:837. 12 µm hide the cuprite, Leygraf et al. 2019, Corrosion Science 157:337" },
         "atacamite": {
@@ -255,7 +277,7 @@
         "lapped_steel": {
             "base": "steel",
             "attack": { "preference": { "edge": 0.5, "seam": 6.0, "pit": 0.5, "reach": 0.0012, "clustering": 0.7, "cluster": 0.05 }, "sites": { "spacing": 0.012, "delay": 60.0, "speed": 0.0012, "raggedness": 0.55, "generations": 4 }, "drift": [0.0, 0.0006], "seed": 21 },
-            "crust": { "crystal": 0.0004, "crumble": 0.08, "patch": 0.03 },
+            "crust": { "crystal": 0.00015, "crumble": 0.08, "patch": 0.008 },
             "bleed": 0.004,
             "settling": 0.6,
             "crevice": 0.0012
@@ -274,6 +296,7 @@
             "outer": [
                 { "name": "young_patina", "base": "young_patina" },
                 { "name": "nanogoethite", "base": "nanogoethite" },
+                { "name": "covered_patina", "base": "covered_patina" },
                 { "name": "akaganeite", "base": "akaganeite" }
             ],
             "attack": { "preference": { "runoff": 1.0, "reach": 0.002, "clustering": 0.4, "cluster": 0.4 }, "sites": { "spacing": 0.01, "delay": 0.03, "speed": 0.2, "speed_spread": 1.0, "raggedness": 0.3 }, "seed": 41 },
@@ -300,6 +323,17 @@
             "attack": { "preference": { "seam": 0.5, "moisture": 1.0, "runoff": 0.5, "reach": 0.01, "clustering": 0.35, "cluster": 0.25 }, "sites": { "spacing": 0.01, "delay": 0.05, "speed": 0.35, "speed_spread": 1.0, "raggedness": 0.2 }, "seed": 51 },
             "crust": { "sites": { "spacing": 0.0046, "delay": 25.0, "speed": 6e-5, "speed_spread": 1.0, "raggedness": 0.5, "generations": 3 }, "relief": 0.05, "gathering": 1.0, "crystal": 0.00115, "crumble": 0.25, "variation": 0.6, "patch": 0.035 },
             "bleed": 0.004,
+            "scaling": {
+                "shedding": {
+                    "fronts": { "preference": { "edge": 1.0, "runoff": 0.5, "reach": 0.004, "clustering": 1.2, "cluster": 0.2 }, "sites": { "spacing": 0.05, "delay": 150.0, "speed": 0.0004, "speed_spread": 1.5, "raggedness": 0.4, "generations": 4 }, "seed": 54 },
+                    "age": 100.0,
+                    "sheet": 8e-6,
+                    "tread": 0.002,
+                    "edge": 1.0,
+                    "seed": 55
+                },
+                "regrowth": 0.6
+            },
             "settling": 0.3,
             "crevice": 0.0005,
             "streaking": {
@@ -314,7 +348,7 @@
         "bronze": {
             "base": "copper",
             "metal": "bronze",
-            "inner": "tenorite",
+            "inner": "bronze_film",
             "outer": [
                 { "name": "brochantite", "base": "brochantite" },
                 { "name": "atacamite", "base": "atacamite" }
@@ -387,13 +421,15 @@
         "flash_rust": { "system": "steel", "climate": "urban", "age": 0.05 },
         "pitted_rust": { "system": "marine_steel", "climate": "marine", "age": 8.0 },
         "layered_rust": { "synonyms": ["rusted through"], "system": "steel", "climate": "industrial", "age": 25.0 },
-        "lapped_rust": { "system": "lapped_steel", "climate": "marine", "age": 2.0, "rubbing": 6e-5 },
+        "lapped_rust": { "system": "lapped_steel", "climate": "cellar", "age": 4.0, "rubbing": 3e-5 },
         "weathering_steel_3_months": { "synonyms": ["new corten"], "system": "weathering_steel", "climate": "urban", "age": 0.25 },
         "weathering_steel": { "synonyms": ["corten"], "system": "weathering_steel", "climate": "urban", "age": 2.0 },
+        "covered_weathering_steel": { "synonyms": ["corten under a roof"], "system": "weathering_steel", "climate": "sheltered", "age": 1.0 },
         "weathering_steel_10_years": { "synonyms": ["old corten"], "system": "weathering_steel", "climate": "urban", "age": 10.0 },
         "brown_copper": { "system": "copper", "climate": "rural", "age": 3.0 },
         "green_copper": { "synonyms": ["verdigris", "copper roof"], "system": "copper", "climate": "urban", "age": 60.0 },
         "sea_green_copper": { "synonyms": ["verdigris"], "system": "copper", "climate": "marine", "age": 40.0 },
+        "young_bronze": { "synonyms": ["new bronze outdoors"], "system": "bronze", "climate": "rome", "age": 0.2 },
         "bronze_streaks": { "system": "bronze", "climate": "industrial", "age": 80.0 },
         "handled_bronze": { "system": { "base": "bronze", "streaking": { "tracks": { "sites": { "spacing": 0.0 } } } }, "climate": "urban", "age": 45.0, "rubbing": 9e-5, "hollow": 0.0002 },
         "black_sulfide": { "system": "sulfide", "climate": "indoor", "age": 3.0 },

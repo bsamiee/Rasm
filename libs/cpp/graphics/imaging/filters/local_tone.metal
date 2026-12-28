@@ -43,8 +43,8 @@ auto near_offset(const metal::texture2d<float, metal::access::read> picture, con
     return sum.x / sum.y;
 }
 
-auto passed_light(const metal::texture2d_array<float, metal::access::sample> level, const float2 at, const float own, const Local_tone_pass pass, const uint first) -> float {
-    const auto read = [&](const uint pair) { return level.sample(half_step, at, first + pair); };
+auto passed_light(const metal::texture2d_array<float, metal::access::sample> level, const float2 at, const float own, const Local_tone_pass pass) -> float {
+    const auto read = [&](const uint pair) { return level.sample(half_step, at, pair); };
     const toning::Place place = toning::reference_place(own, pass);
     const float4 held = read(place.low / 2U);
     const float4 ends = place.low % 2U == 0U ? held : float4(held.zw, read(place.low / 2U + 1U).xy);
@@ -170,59 +170,6 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
 
 // --- [LEVELS]
 
-[[kernel]] void imaging_tone_levels(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
-    metal::texture2d<float, metal::access::sample> air [[texture(2)]],
-    metal::texture2d<float, metal::access::read> veil [[texture(3)]],
-    constant Local_tone_pass& parameters [[buffer(0)]]) {
-    constexpr float4 across(0.125F, 0.375F, 0.375F, 0.125F);
-    const uint2 position = grid_position();
-    const Local_tone_pass pass = parameters;
-    const Local_tone tone = pass.tone;
-    const uint bases = toning::base_slices(pass);
-    const bool veiled = output.get_array_size() > bases;
-    const int2 origin = int2(2U * position);
-    const float3 light = veiled ? air_toward(air, 2.0F * shading::sample_position(position) / float2(texture_extent(picture)), tone.haze) : float3(1.0F);
-    const auto placed = [&](const float4 color, const int2 offset) {
-        const auto passed = [&] {
-            const float share = metal::is_null_texture(veil) ? toning::least_transmission(unpremultiply(color).rgb, light) : 1.0F - metal::saturate(clamped(veil, origin, offset).r);
-            return metal::powr(share, tone.haze.veil_power);
-        };
-        return float3(toning::level_of(color, tone), metal::saturate(color.a), veiled ? passed() : 0.0F);
-    };
-    const auto row = [&](const int y, const float weight) {
-        const auto [a, b] = clamped_pair<2, 1>(picture, origin, int2(-1, y));
-        const auto [c, d] = clamped_pair<2, 1>(picture, origin, int2(1, y));
-        const metal::float3x4 taps = metal::transpose(metal::float4x3(placed(a, int2(-1, y)), placed(b, int2(0, y)), placed(c, int2(1, y)), placed(d, int2(2, y))));
-        return metal::float3x4(taps[0], taps[1] * across * weight, taps[2]);
-    };
-    const metal::float3x4 window[] = {row(-1, across.x), row(0, across.y), row(1, across.z), row(2, across.w)};
-    const auto summed = [&](const auto term) {
-        return fold(Steps<16U>(), float4(0.0F), [&](const uint tap, const float4 held) {
-            const metal::float3x4 taps = window[tap / 4U];
-            const uint lane = tap % 4U;
-            return held + taps[1][lane] * term(taps[0][lane], taps[2][lane]);
-        });
-    };
-    each(Steps<local_tone_references / 4U + 1U>(bases), [&](const uint slice) {
-        const float4 references = toning::references_at(4.0F * float(slice) + float4(-1.0F, 0.0F, 1.0F, 2.0F), pass);
-        const auto pulled = [&](const float level, const float) {
-            const float4 offsets = toning::pulled(level - references, tone.edge);
-            return slice == 0U ? float4(1.0F, offsets.yzw) : offsets;
-        };
-        output.write(summed(pulled), position, slice);
-    });
-    each(Steps<local_tone_references / 2U>(veiled ? (toning::reference_count(pass) + 1U) / 2U : 0U), [&](const uint pair) {
-        const float2 references = toning::references_at(2.0F * float(pair) + float2(0.0F, 1.0F), pass);
-        const auto cleared = [&](const float level, const float passed) {
-            const float2 offset = (level - references) / tone.edge;
-            const float2 near = 1.0F / ((1.0F + offset * offset) * (1.0F + offset * offset));
-            return float4(passed * near.x, near.x, passed * near.y, near.y);
-        };
-        output.write(summed(cleared), position, bases + pair);
-    });
-}
-
 [[kernel]] void imaging_tone_averages(metal::texture2d_array<float, metal::access::write> bases [[texture(0)]],
     metal::texture2d_array<float, metal::access::write> hazes [[texture(1)]],
     metal::texture2d<float, metal::access::read> picture [[texture(2)]],
@@ -276,51 +223,6 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
 
 // --- [PICTURE]
 
-[[kernel]] void imaging_local_tone(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
-    metal::texture2d<float, metal::access::sample> curves [[texture(2)]],
-    metal::texture2d<float, metal::access::sample> air [[texture(3)]],
-    metal::texture2d<float, metal::access::read> veil [[texture(4)]],
-    const metal::array<metal::texture2d_array<float, metal::access::sample>, local_tone_levels> levels [[texture(5)]],
-    constant Local_tone_pass& parameters [[buffer(0)]],
-    const device float* gains [[buffer(2)]]) {
-    const uint2 position = grid_position();
-    const Local_tone_pass pass = parameters;
-    const Local_tone tone = pass.tone;
-    const float4 color = picture.read(position);
-    const auto adjusted = [&] {
-        const float2 at = shading::sample_position(position);
-        const float2 uv = at / float2(texture_extent(picture));
-        const float level = toning::level_of(color, tone);
-        const auto within = [&](const uint index) { return at * metal::exp2(-float(index)); };
-
-        struct Walk {
-            float finer;
-            float detail;
-            float base;
-        };
-
-        const Walk walked = fold(Steps<local_tone_levels>(pass.levels), Walk{0.0F, 0.0F, 0.0F}, [&](const uint octave, const Walk held) {
-            const uint above = octave + 1U;
-            const bool read = gains[octave] != 0.0F || above == pass.base || (above < pass.levels && gains[above] != 0.0F);
-            const float coarser = read ? base_offset(levels[octave], within(above), level, pass) : 0.0F;
-            const float detail = gains[octave] != 0.0F ? gains[octave] * toning::kept_detail(held.finer - coarser, level, octave, tone) : 0.0F;
-            return Walk{coarser, held.detail + detail, above == pass.base ? coarser : held.base};
-        });
-        const float base = level + walked.base;
-        const float curved = metal::is_null_texture(curves) || tone.equalization.amount == 0.0F ? 0.0F : equalized(curves, uv, base, tone.equalization);
-        const auto cleared = [&] {
-            const float3 light = air_toward(air, uv, tone.haze);
-            const auto given = [&] { return metal::max(1.0F - metal::saturate(veil.read(position).r), toning::least_transmission(unpremultiply(color).rgb, light)); };
-            const uint shared = metal::min(pass.veil, uint(local_tone_levels));
-            return toning::dehazed(color, shared > 0U ? passed_light(levels[shared - 1U], within(shared), level, pass, toning::base_slices(pass)) : given(), light, tone.haze);
-        };
-        const float4 clear = tone.haze.strength != 0.0F ? cleared() : color;
-        return float4(clear.rgb * metal::exp2(toning::tone_change(base, tone) + curved + walked.detail), clear.a);
-    };
-    output.write(color.a > 0.0F ? adjusted() : color, position);
-}
-
 [[kernel]] void imaging_tone_by_area(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     metal::texture2d<float, metal::access::sample> curves [[texture(2)]],
@@ -359,7 +261,7 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
         const auto cleared = [&] {
             const float3 light = air_toward(air, uv, tone.haze);
             const auto given = [&] { return metal::max(1.0F - metal::saturate(veil.read(position).r), toning::least_transmission(unpremultiply(color).rgb, light)); };
-            return toning::dehazed(color, metal::is_null_texture(haze) ? given() : passed_light(haze, within(pass.veil), level, pass, 0U), light, tone.haze);
+            return toning::dehazed(color, metal::is_null_texture(haze) ? given() : passed_light(haze, within(pass.veil), level, pass), light, tone.haze);
         };
         const float4 clear = tone.haze.strength != 0.0F ? cleared() : color;
         return float4(clear.rgb * metal::exp2(toning::tone_change(base, tone) + curved + walked.detail), clear.a);

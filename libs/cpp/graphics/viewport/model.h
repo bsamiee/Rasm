@@ -1,0 +1,160 @@
+#pragma once
+
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+#else
+#include <stdint.h>
+#endif
+
+#include "graphics/shading/camera.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "view.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t { viewport_section_most_planes = 8U, viewport_section_curve_vertices MEANING("Vertices drawn for each triangle of a mesh whose cut is filled by its curve") = 12U };
+
+typedef enum viewport_section_constant : uint32_t {
+    viewport_section_constant_notched MEANING("True takes away only what lies beyond every plane, as a cutaway does. False takes away what lies beyond any of them, as a section box does"),
+    viewport_section_constant_colored MEANING("True writes the color each corner carries to a fifth attachment, white on a cut")
+} viewport_section_constant;
+
+enum : uint32_t { viewport_most_layers = 4U };
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [BODIES]
+
+typedef enum __attribute__((enum_extensibility(closed))) viewport_fill : uint32_t {
+    viewport_fill_none MEANING("Nothing, for a sheet whose cut is a line alone"),
+    viewport_fill_solid MEANING("All its faces enclose, for a body without holes in them"),
+    viewport_fill_enclosed MEANING("Every place the cut closes around, for a mesh left open elsewhere, as a wall without its ends"),
+    viewport_fill_below MEANING("All that lies under the cut, against the up of its plane, as earth under a terrain")
+} viewport_fill;
+
+typedef struct viewport_body {
+#ifdef __METAL_VERSION__
+    const device packed_float3* positions;
+    const device uint* triangles;
+    const device packed_float3* normals;
+    const device uint* slots;
+    const device uint* materials;
+    const device uint* parts;
+    const device packed_float4* colors;
+#else
+    uint64_t positions MEANING("GPU address of the vertices");
+    uint64_t triangles MEANING("GPU address of three vertices for each triangle, counterclockwise from outside");
+    uint64_t normals MEANING("GPU address of the outward normal at each triangle corner, 0 for flat faces");
+    uint64_t slots MEANING("GPU address of the material slot of each triangle, 0 for one slot numbered 0");
+    uint64_t materials MEANING("GPU address of the material in each slot, 0 to count slots up from the body's own material");
+    uint64_t parts MEANING("GPU address of the part each triangle belongs to, counted from 0 and added to the number of the object. 0 for a body of one part. A cut names the first part, so solids "
+                           "a cut tells apart are bodies of their own");
+    uint64_t colors MEANING("GPU address of a color at each triangle corner, linear with its opacity apart, which multiplies that of the material, as a scan has. 0 for none");
+#endif
+    packed_float3 x MEANING("Meters in the scene for one unit along the first axis of the body");
+    packed_float3 y;
+    packed_float3 z;
+    packed_float3 origin;
+    uint32_t object MEANING("Number of the object, or of its first part");
+    uint32_t material MEANING("Material of slot 0, used where no list of materials is given");
+    uint32_t cut_material MEANING("Material a cut through this body shows");
+    uint32_t precedence MEANING("Decides which of two overlapping bodies a cut shows. The greater wins, then the later");
+    viewport_fill fill MEANING("What a cut through this body fills");
+    uint32_t count MEANING("Triangles of the body. A draw that asks for more shows nothing beyond them. 0 for as many as the draw asks for");
+} viewport_body;
+
+// --- [SECTIONS]
+
+typedef struct viewport_section {
+    shading_camera_view camera;
+    viewport_plane planes MEANING("Planes whose normal points to the side taken away")[viewport_section_most_planes];
+    uint32_t count PARAMETER(parameter_unit_one, 0U, viewport_section_most_planes, "Planes used, 0 for the whole model");
+    float tolerance PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from a plane within which a face counts as lying in it") USUAL(0.0F, 0.001F);
+} viewport_section;
+
+// --- [LAYERS]
+
+typedef struct viewport_layers {
+    packed_float4 tint MEANING("Multiplies the color and the opacity of every surface");
+    float facing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its opacity a surface keeps where it faces the eye. 1 for the same at every angle");
+    float rim PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Power that draws the opacity toward the edge of a shape") USUAL(1.0F, 8.0F);
+    uint32_t focus MEANING("First part that keeps all of its opacity");
+    uint32_t focused MEANING("Parts from that one on that keep it too");
+    float others PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its opacity every other part keeps");
+    float hidden PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its opacity a surface keeps just behind the scene");
+    float fade PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance behind the scene at which a surface is gone, infinity for never");
+    float bias PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its distance a surface may lie behind the scene and still count as in front") USUAL(0.0F, 0.05F);
+    float stain PARAMETER(
+        parameter_unit_meter, 0.0F, INFINITY, "Thickness of a solid that colors what is seen through it as its surface is colored, infinity for sheets that color nothing behind them");
+    uint32_t ordered PARAMETER(parameter_unit_one, 0U, viewport_most_layers, "Nearest surfaces laid over one another in order. All others mix by their density");
+    float falloff PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Loss of weight in that mix with distance from the eye") USUAL(0.0F, 4.0F);
+    float rest PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its opacity that mix keeps");
+    uint32_t colors MEANING("Colors bound by the number of a material, linear with their opacity apart. 0 for white");
+} viewport_layers;
+
+static_assert(sizeof(viewport_body) == 128U && alignof(viewport_body) == 8U);
+static_assert(__builtin_offsetof(viewport_body, x) == 56U && __builtin_offsetof(viewport_body, object) == 104U && __builtin_offsetof(viewport_body, fill) == 120U);
+static_assert(sizeof(viewport_section) == 456U && alignof(viewport_section) == 4U);
+static_assert(__builtin_offsetof(viewport_section, planes) == 160U && __builtin_offsetof(viewport_section, count) == 448U);
+static_assert(sizeof(viewport_layers) == 68U && alignof(viewport_layers) == 4U && __builtin_offsetof(viewport_layers, facing) == 16U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+constant bool notched [[function_constant(viewport_section_constant_notched)]];
+
+namespace viewport {
+
+// --- [BODIES]
+
+struct Placement {
+    metal::float3x3 axes;
+    metal::float3x3 facing;
+    float3 origin;
+    bool mirrored;
+
+    [[gnu::always_inline]] static auto of(const device viewport_body& body) -> Placement {
+        const metal::float3x3 axes{float3(body.x), float3(body.y), float3(body.z)};
+        const metal::float3x3 facing(metal::cross(axes[1], axes[2]), metal::cross(axes[2], axes[0]), metal::cross(axes[0], axes[1]));
+        return {axes, facing, float3(body.origin), metal::dot(axes[0], facing[0]) < 0.0F};
+    }
+
+    auto point(const float3 local) const -> float3 { return axes * local + origin; }
+
+    auto outward(const float3 normal) const -> float3 { return (mirrored ? -1.0F : 1.0F) * (facing * normal); }
+};
+
+static inline auto draws(const device viewport_body& body, const uint triangle) -> bool { return body.count == 0U || triangle < body.count; }
+
+static inline auto corner_normal(const device viewport_body& body, const uint corner) -> float3 {
+    const float3 stored = body.normals != nullptr ? float3(body.normals[corner]) : float3(0.0F);
+    const auto flat = [&] {
+        const auto place = [&](const uint at) { return float3(body.positions[body.triangles[corner / 3U * 3U + at]]); };
+        return metal::cross(place(1U) - place(0U), place(2U) - place(0U));
+    };
+    return metal::any(stored != 0.0F) ? stored : flat();
+}
+
+static inline auto corner_color(const device viewport_body& body, const uint corner) -> float4 { return body.colors != nullptr ? float4(body.colors[corner]) : float4(1.0F); }
+
+static inline auto identity_of(const device viewport_body& body, const uint triangle) -> viewport_identity {
+    const uint slot = body.slots != nullptr ? body.slots[triangle] : 0U;
+    return {body.object + (body.parts != nullptr ? body.parts[triangle] : 0U), body.materials != nullptr ? body.materials[slot] : body.material + slot, 0U};
+}
+
+// --- [SECTIONS]
+
+static inline auto beyond(const viewport_plane plane, const float3 point) -> float { return metal::dot(plane.normal(), point - float3(plane.origin)); }
+
+static inline auto taken(constant viewport_section& section, const float3 point) -> bool {
+    const Steps<viewport_section_most_planes> planes(section.count);
+    const uint passed = fold(planes, 0U, [&](const uint index, const uint held) { return held + uint(beyond(section.planes[index], point) > -section.tolerance); });
+    return planes.count > 0U && passed >= (notched ? planes.count : 1U);
+}
+
+}
+#endif

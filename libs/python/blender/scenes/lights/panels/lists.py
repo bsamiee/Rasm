@@ -22,8 +22,7 @@ from rasm.addons.operators.scopes import ScopeForm
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.ids.scopes import Scenes
-from rasm.datablocks.objects.selection import active_object
+from rasm.datablocks.ids.scopes import active_object, Scenes
 from rasm.datablocks.rna.structs import bpy_type, context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport

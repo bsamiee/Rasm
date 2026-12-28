@@ -18,14 +18,13 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
-from rasm.render.execution.render import Renderer
+from rasm.render.execution.renderers import Renderer
 from rasm.render.files.routing import PassRouting
 from rasm.render.queues.plans import Dispatch, Plan, plan_scenes
 from rasm.render.queues.preferences import Queued, QueuePreferences
 from rasm.render.queues.progress import Observed, QueueState
 from rasm.render.queues.records import Refused, REFUSED_DECODER
 from rasm.render.queues.temporal import Temporal
-from rasm.render.resolution.overscan import Framed
 from rasm.render.sets.members import Members
 from rasm.render_jobs.queues.files import QueueFile, QueueFiles, RunFile, Watched
 from rasm.render_jobs.queues.notices import Listener, Notice, publish
@@ -40,7 +39,6 @@ class Dispatcher(msgspec.Struct, frozen=True):
     addon: Addon
     state: QueueState
     members: Members
-    framed: Framed
     routing: PassRouting
     queued: Attached[Queued]
     render: Renderer

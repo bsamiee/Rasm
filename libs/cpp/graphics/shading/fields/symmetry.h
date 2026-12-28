@@ -45,6 +45,11 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_border_corner :
     shading_border_corner_round MEANING("One run bends around every corner")
 } shading_border_corner;
 
+#ifdef __METAL_VERSION__
+template <int N>
+struct Border_place;
+#endif
+
 typedef struct shading_border {
     packed_float2 half_extent PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Half the width and height of the outer edge. An outline with equal sides takes the first, from the middle to a side")
         SUBJECT(pattern);
@@ -55,7 +60,7 @@ typedef struct shading_border {
     shading_border_corner corner SUBJECT(pattern);
 #ifdef __METAL_VERSION__
     template <int N>
-    auto operator()(const Dual_vector<2, N> at) const -> struct Border_place<N>;
+    auto operator()(const Dual_vector<2, N> at) const -> Border_place<N>;
 #endif
 } shading_border;
 

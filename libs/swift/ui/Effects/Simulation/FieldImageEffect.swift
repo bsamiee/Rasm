@@ -1,5 +1,5 @@
 public import CoreGraphics
-public import EffectsLayout
+internal import EffectsLayout
 internal import Imaging
 internal import ImagingLayout
 internal import Interface
@@ -33,13 +33,19 @@ public enum FieldImageEffect: ComputeEffect {
     private func distance(threshold: Float, mask: any MTLTexture, output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         try output.requireExtent(of: [mask])
         try output.requireFormat(in: [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
-        try EffectLibrary.encode(Self.edge(of: mask, above: threshold).passes(from: mask, field: output), into: &graph)
+        try graph.encode(Self.edge(of: mask, above: threshold).plan(of: mask, field: output))
     }
 
     fileprivate static func edge(of mask: any MTLTexture, above threshold: Float) -> imaging_distance_transform { .edge(of: mask.pixelFormat.defaultCoverageChannel.rawValue, above: threshold) }
 }
 
 @MemberwiseInit(.public) public struct AlphaOutline: ComputeEffect, Equatable {
+    public enum Position: Float, Sendable {
+        case inside = -1
+        case center = 0
+        case outside = 1
+    }
+
     private struct Frame: DrawnEffect {
         let outline: AlphaOutline
         let distance: Image
@@ -58,7 +64,7 @@ public enum FieldImageEffect: ComputeEffect {
 
     public var width: Varying = 2
     public var maxDistance: CGFloat = 8
-    public var position: shader_stroke_position = .outside
+    public var position: Position = .outside
     public var alphaThreshold: Float = 0.5
     public var color: Color? = nil
 
@@ -91,7 +97,7 @@ public enum FieldImageEffect: ComputeEffect {
             ? try textures.session.resources(of: Self.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
                 try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Unorm, label: "Effects.AlphaOutline.Sites")
             } : nil
-        let nearest = try sites.map { sites throws(RenderingError) in try FieldImageEffect.edge(of: source, above: alphaThreshold).passes(from: source, sites: sites) } ?? []
+        let nearest = sites.map { sites in [Pass.plan(FieldImageEffect.edge(of: source, above: alphaThreshold).plan(of: source, sites: sites))] } ?? []
         let paint = EffectLibrary.pass(
             "alpha_outline_field", textures: [textures.destination, source, sites, textures.picture], buffers: [.value(placed), .value(outline), .value(premultiplied), .value(input)])
         try EffectLibrary.encode(nearest + [paint], into: &graph, label: "Alpha Outline")
@@ -103,12 +109,6 @@ public enum FieldImageEffect: ComputeEffect {
     }
 
     private func record(at time: Double, range: Float) -> shader_alpha_outline {
-        let alignment: Float =
-            switch position {
-            case .inside: -1
-            case .center: 0
-            case .outside: 1
-            }
-        return shader_alpha_outline(width: width.record(at: time), reach: Float(maxDistance), alignment: alignment, range: range)
+        shader_alpha_outline(width: width.record(at: time), reach: Float(maxDistance), alignment: position.rawValue, range: range)
     }
 }

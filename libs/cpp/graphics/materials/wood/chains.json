@@ -767,6 +767,73 @@
                 { "stage": "material_pointing", "base": "glue_line" }
             ]
         },
+        "bamboo_fence": {
+            "synonyms": ["dried bamboo wall"],
+            "width": 2.0,
+            "stages": [
+                { "stage": "material_units", "base": "culm_fence" },
+                { "stage": "material_sawing", "base": "fence_culm" },
+                { "stage": "material_culm", "base": "dried" },
+                { "stage": "material_lashing", "base": "wire" }
+            ]
+        },
+        "bamboo_garden_wall": {
+            "synonyms": ["split bamboo screen", "lashed bamboo fence"],
+            "source": "Split and whole culms tied to rails 0.9 m apart, which show through the gaps",
+            "width": 1.8,
+            "stages": [
+                {
+                    "stage": "material_layer",
+                    "share": 1.0,
+                    "thickness": 0.04,
+                    "leveling": 1.0,
+                    "on": [
+                        { "stage": "material_units", "base": "scaffold", "joint": [0.0, 0.809], "angle": 0.0 },
+                        { "stage": "material_sawing", "base": "scaffold_culm" },
+                        { "stage": "material_culm", "base": "mature" }
+                    ],
+                    "with": [
+                        { "stage": "material_units", "base": "culm_fence" },
+                        { "stage": "material_sawing", "base": "split_fence_culm" },
+                        { "stage": "material_culm", "base": "weathered" },
+                        { "stage": "material_lashing", "base": "crossed_twine", "spacing": 0.9 }
+                    ]
+                }
+            ]
+        },
+        "bamboo_gutter_roof": {
+            "synonyms": ["split bamboo roof"],
+            "source": "Steamed culms split in half, hollow side up, over scaffold poles",
+            "width": 1.8,
+            "stages": [
+                {
+                    "stage": "material_layer",
+                    "share": 1.0,
+                    "thickness": 0.095,
+                    "leveling": 1.0,
+                    "on": [
+                        { "stage": "material_units", "base": "scaffold", "joint": [0.0, 0.809], "angle": 0.0 },
+                        { "stage": "material_sawing", "base": "scaffold_culm" },
+                        { "stage": "material_culm", "base": "mature" }
+                    ],
+                    "with": [
+                        { "stage": "material_units", "base": "culm_roof" },
+                        { "stage": "material_sawing", "base": "gutter" },
+                        { "stage": "material_culm", "base": "steamed" }
+                    ]
+                }
+            ]
+        },
+        "pine_log_wall": {
+            "synonyms": ["log cabin wall", "round timber wall"],
+            "width": 2.4,
+            "stages": [
+                { "stage": "material_units", "base": "logs" },
+                { "stage": "material_sawing", "base": "log" },
+                { "stage": "material_log", "base": "pine", "stem": { "base": "conifer", "radius": 0.115, "sweep": 0.004 } },
+                { "stage": "material_greying", "base": "seasoned" }
+            ]
+        },
         "wire_brushed_charred_cedar": {
             "synonyms": ["brushed shou sugi ban"],
             "source": "Charred, then brushed. Char 2.3 mm after 30 min of contact: PMC9182028",

@@ -3,6 +3,7 @@
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/print/sheet_light.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -20,7 +21,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_mosaic_margin = 4, imaging_mosaic_lanes = 4, imaging_mosaic_strip = 32, imaging_mosaic_window = 24 };
+enum { mosaic_constant_summed, imaging_mosaic_margin = 4, imaging_mosaic_lanes = 4, imaging_mosaic_strip = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,7 +40,7 @@ typedef struct Mosaic_sites {
 
 // --- [ARRANGEMENTS]
 
-typedef enum imaging_mosaic_arrangement : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_mosaic_arrangement : uint32_t {
     imaging_mosaic_arrangement_lattice MEANING("A grid, or sites scattered from one"),
     imaging_mosaic_arrangement_rows MEANING("Rows of tesserae along the form of the picture"),
     imaging_mosaic_arrangement_points MEANING("A tessera at each point the caller supplies"),
@@ -53,54 +54,67 @@ typedef struct imaging_mosaic_cuts {
     metal_seed_parameters seed;
 } imaging_mosaic_cuts;
 
-typedef struct imaging_mosaic_grid {
-    uint32_t columns MEANING("Pieces across the picture, which they fit a whole number of times");
-    uint32_t rows MEANING("Pieces down the picture");
-    imaging_mosaic_cuts cuts;
-} imaging_mosaic_grid;
-
 typedef struct imaging_mosaic_fitting {
     float settled PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way each round moves a tessera to the middle of the room it has");
     float fitted PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which it takes the size of that room, 0 to keep the size its row or point gave it");
     float slack PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Share by which it may be cut larger than its size to close a gap. What remains is mortar") USUAL(0.0F, 0.3F);
 } imaging_mosaic_fitting;
 
-typedef struct imaging_mosaic_laying {
-    packed_float2 extent MEANING("Width and height of the picture in pixels");
-    packed_float2 half_extent MEANING("Half the length and half the width in pixels of a tessera that starts from a point");
-    uint32_t columns MEANING("Texels across the picture of tesserae, each of which holds one or none");
-    uint32_t rows;
-    float stagger MEANING("Shift of each row along the last, in tesserae, as the solved rows hold it");
-    float reach PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Half the diagonal of the largest tessera");
-    imaging_mosaic_fitting fitting;
-} imaging_mosaic_laying;
-
 typedef struct imaging_mosaic_leading {
-    float line PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Width of the line drawn between regions, whose middle a raised or raked joint follows. 0 where regions touch");
+    float line PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Width of the line drawn between regions, whose middle a raised or raked joint follows. 0 where regions touch") USUAL(0.0F, 0.01F);
     metal_wrap_mode_code across MEANING("Periodic where regions go on over the right edge at the left one. Every other mode ends there");
     metal_wrap_mode_code down;
 } imaging_mosaic_leading;
 
-// --- [SETTING]
+typedef struct imaging_mosaic_laying {
+    packed_float2 extent MEANING("Width and height of the whole picture in pixels");
+    metal_grid_origin origin MEANING("Pixel of it at the first pixel of this part");
+    packed_float2 half_extent MEANING("Half the length and half the width in pixels of a tessera that starts from a point");
+    uint32_t columns MEANING("Pieces across and down a lattice, or texels of the picture of tesserae, each of which holds one or none");
+    uint32_t rows;
+    uint32_t stride MEANING("Texels from one place to the next in this round of the search for the nearest tessera");
+    float stagger MEANING("Shift of each row along the last, in tesserae, as the solved rows hold it");
+    float contrast;
+    imaging_mosaic_cuts cuts;
+    imaging_mosaic_fitting fitting;
+    imaging_mosaic_leading leading;
+} imaging_mosaic_laying;
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_mosaic_summed : uint32_t {
+    imaging_mosaic_summed_light MEANING("The picture under each piece"),
+    imaging_mosaic_summed_places MEANING("The places nearest to each tessera"),
+    imaging_mosaic_summed_points MEANING("The points that lie in each texel of the tesserae")
+} imaging_mosaic_summed;
 
 typedef struct imaging_mosaic_sum {
     uint32_t lanes[imaging_mosaic_lanes][2];
 } imaging_mosaic_sum;
 
+// --- [SETTING]
+
+typedef struct imaging_mosaic_face {
+    packed_float2 lean MEANING("Slope these faces are set at, its rise to the right and down");
+    float facing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way they turn from there to mirror the lamp to the viewer from where it hung when they were set");
+    float tilt PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the slope from one face to the next") USUAL(0.0F, 0.3F);
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of these faces") USUAL(0.1F, 0.6F);
+} imaging_mosaic_face;
+
 typedef struct imaging_mosaic_setting {
     packed_float4 grout MEANING("Linear color of the joint, and in alpha its share over the pieces beside it");
-    float joint PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Width of the joint between two faces, added to any joint the pattern leaves");
+    float joint PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Width of the joint between two faces, added to any joint the pattern leaves") USUAL(0.0F, 0.005F);
     float crown PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Height of the middle of the joint over the faces beside it, in half widths. Below 0 it is raked out, 1 is a round lead") USUAL(-0.5F, 1.0F);
-    float bevel PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Width of the rim that falls from a face to its joint");
+    float bevel PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Width of the rim that falls from a face to its joint") USUAL(0.0F, 0.005F);
     float incline PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Slope of that rim where it meets the joint") USUAL(0.2F, 1.0F);
-    packed_float2 lean MEANING("Slope at which every face is set, its rise to the right and down");
-    float tilt PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the slope each face is set at") USUAL(0.0F, 0.3F);
     float variation PARAMETER(parameter_unit_stop, 0.0F, 4.0F, "Standard deviation of the light of one piece against the next") USUAL(0.0F, 0.3F);
-    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the faces") USUAL(0.1F, 0.6F);
     float joint_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the joint") USUAL(0.5F, 1.0F);
-    float metal PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its color a face returns as a mirror does, 1 for gold leaf");
     float joint_metal PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its color the joint returns as a mirror does, 1 for lead");
-    uint32_t seed MEANING("Draw of the slopes and the light");
+    float metal PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its color a face returns as a mirror does where no glass on hand states its own, 1 for gold leaf");
+    float mingling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which two glasses, side by side, stand for a color between them. 0 takes the nearest glass alone");
+    imaging_mosaic_face stone MEANING("How stone and clear or opaque glass are set");
+    imaging_mosaic_face gold MEANING("How faces that mirror are set. One that mirrors in part lies between the two");
+    packed_float3 hung MEANING("Where the lamp hung when the faces were set: right of the middle of the picture, down from it and out toward the viewer, in shorter sides");
+    float distance PARAMETER(parameter_unit_short_side, 0.0F, 1000.0F, "Distance of the lamp from the middle of the picture, 0 for light as even as that of the sun") USUAL(0.0F, 4.0F);
+    uint32_t seed MEANING("Draw of the slopes, the light and the mingled glasses");
     Sheet_light lamp MEANING("Lamp over the mosaic, all ambient for its colors alone");
 } imaging_mosaic_setting;
 
@@ -108,30 +122,40 @@ typedef struct imaging_mosaic_setting {
 
 typedef struct imaging_mosaic_work {
     imaging_mosaic_arrangement arrangement MEANING("Read where the caller holds no pieces of their own");
-    packed_float2 piece MEANING("Width and height of a piece in pixels, along its row and across it for tesserae");
+    packed_float2 piece MEANING("Width and height of a piece in shares of the shorter side, along its row and across it for tesserae");
     imaging_mosaic_cuts cuts;
     Stripes rows MEANING("How rows follow the form and close up over detail, and how far sizes differ from the stated one, points included. The plan fills in their spacing and pitch");
-    float smoothing PARAMETER(parameter_unit_pixel, 0.0F, 1024.0F, "Size of the detail whose direction rows pass over");
+    float smoothing PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Size of the detail that neither rows nor cuts follow") USUAL(0.001F, 0.02F);
+    float contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least step of lightness or color, 1 from black to white, along which tesserae are cut. 0 cuts them along drawn outlines alone")
+        USUAL(0.03F, 0.2F);
     uint32_t rounds PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Rounds in which tesserae settle") USUAL(0.0F, 3.0F);
     imaging_mosaic_fitting fitting;
     imaging_mosaic_leading leading MEANING("Read for a drawing");
-    uint32_t points MEANING("Texels across and down the picture of points")[2];
+    uint32_t texels MEANING("Texels across and down the picture of points, or that of tesserae laid before")[2];
     uint32_t numbers MEANING("Greatest number in a drawing or in pieces of the caller's own");
+    metal_grid_origin origin MEANING("Pixel of the whole picture at the first pixel of this one");
+    uint32_t width MEANING("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the colors, and any tesserae and contours, that the whole was laid with "
+                           "at any size");
+    uint32_t height;
     imaging_mosaic_setting setting;
 } imaging_mosaic_work;
 
-typedef enum imaging_mosaic_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_mosaic_role : uint32_t {
     imaging_mosaic_role_picture MEANING("Picture to redraw, premultiplied linear light"),
     imaging_mosaic_role_form MEANING("Direction of form as a structure tensor, in place of that of the picture"),
     imaging_mosaic_role_detail MEANING("Where tesserae shrink, weighed by the tone of the rows"),
-    imaging_mosaic_role_contours MEANING("1 in red where no tessera should lie across, 0 elsewhere"),
+    imaging_mosaic_role_outlines MEANING("Outlines that rows and tesserae stop at, in place of those found in the picture: red on one side and green on the other, or both on a drawn line"),
     imaging_mosaic_role_points MEANING("A point in each texel, its place in pixels to the right and down, below 0 for none"),
     imaging_mosaic_role_drawing MEANING("Number of the region at each pixel, from 1. 0 on a drawn line and on empty ground"),
+    imaging_mosaic_role_glasses MEANING("The glasses on hand, a texel for each: linear color, and in alpha the share of it that the face mirrors, 1 for gold leaf"),
+    imaging_mosaic_role_tesserae
+    MEANING("Tesserae as they were laid, one or none in each texel: middle in shares of the picture, then half its length and width in shares of the shorter side, then its direction"),
+    imaging_mosaic_role_contours MEANING("The nearest point of a contour that tesserae are cut along, in pixels of this picture, and the direction across it. 0 where there is none"),
     imaging_mosaic_role_pieces MEANING("Number of the piece at each pixel and on the joint around it, from 1. 0 where there is none"),
-    imaging_mosaic_role_edges MEANING(
-        "Distance to the edge of that piece in pixels, below 0 in a joint of the pattern's own. Its gradient to the right and down, which fades as a piece shrinks under a pixel. The "
-        "width of the joint the pattern leaves there"),
-    imaging_mosaic_role_colors MEANING("Mean color of each piece, a texel for each number, row by row"),
+    imaging_mosaic_role_edges
+    MEANING("Distance to the edge of that piece in pixels, below 0 in a joint of the pattern's own. Its gradient to the right and down, which fades as a piece shrinks under a pixel. The "
+            "width of the joint the pattern leaves there"),
+    imaging_mosaic_role_colors MEANING("Color of each piece, a texel for each number, row by row, and in alpha the share of it that the face mirrors"),
     imaging_mosaic_role_surface MEANING("Height in pixels, its slope to the right and down, and the share the face has of the pixel"),
     imaging_mosaic_role_shown MEANING("The finished mosaic, premultiplied with the coverage of the picture")
 } imaging_mosaic_role;
@@ -139,10 +163,10 @@ typedef enum imaging_mosaic_role : uint32_t {
 static_assert(sizeof(Mosaic_finish) == 16U && alignof(Mosaic_finish) == 4U);
 static_assert(sizeof(Mosaic_sites) == 160U && alignof(Mosaic_sites) == 4U);
 static_assert(__builtin_offsetof(Mosaic_sites, seed) == 132U);
-static_assert(
-    sizeof(imaging_mosaic_cuts) == 24U && sizeof(imaging_mosaic_grid) == 32U && sizeof(imaging_mosaic_fitting) == 12U && sizeof(imaging_mosaic_laying) == 44U && sizeof(imaging_mosaic_leading) == 12U);
-static_assert(sizeof(imaging_mosaic_sum) == 32U && sizeof(imaging_mosaic_setting) == 68U + sizeof(Sheet_light) && alignof(imaging_mosaic_setting) == 4U);
-static_assert(__builtin_offsetof(imaging_mosaic_laying, fitting) == 32U && __builtin_offsetof(imaging_mosaic_setting, lamp) == 68U);
+static_assert(sizeof(imaging_mosaic_cuts) == 24U && sizeof(imaging_mosaic_fitting) == 12U && sizeof(imaging_mosaic_leading) == 12U && sizeof(imaging_mosaic_sum) == 32U);
+static_assert(sizeof(imaging_mosaic_laying) == 92U && alignof(imaging_mosaic_laying) == 4U && __builtin_offsetof(imaging_mosaic_laying, cuts) == 44U);
+static_assert(sizeof(imaging_mosaic_face) == 20U && sizeof(imaging_mosaic_setting) == 112U + sizeof(Sheet_light) && alignof(imaging_mosaic_setting) == 4U);
+static_assert(__builtin_offsetof(imaging_mosaic_setting, stone) == 52U && __builtin_offsetof(imaging_mosaic_setting, lamp) == 112U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

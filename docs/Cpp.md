@@ -175,6 +175,7 @@ Functions a manifest calls:
 |  [05]   | `target_metallib(<target> …)`           | Compiles the shader library of a target, after `include(metallib)`            |
 
 - Leave `LANGUAGES` out of `project()`, as the root enables the languages of each system and Linux has no `OBJCXX`
+- Name the target in each `add_library` itself, as Nx reads a loop variable there as one target called `${library}`
 - Calls go in any order, as `package_member` settles what a package publishes after the last line of its manifest
 - Read `SOURCE_SET_kernels` after `target_interface`, which fills it
 - `project()` brings the `CMAKE_INSTALL_*` folders of `GNUInstallDirs`
@@ -240,6 +241,7 @@ Shared libraries serve runtimes outside C++ and Swift, which load one file:
 - Components bring the packages they link publicly, and a consumer of the library needs none of them installed
 - Compose a library of one `OBJECT` target where its suites link the same units
 - Shared libraries of one project publish the same headers, as they share one `interface_digest.h`
+- Each looks for the shared libraries it links beside itself, installed or copied from the build. Put them in one folder
 
 ## [04]-[SETTINGS]
 
@@ -456,6 +458,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - The materials project supplies its stage declarations and public headers in `INTERFACE`. Their contents pair the shader library with its listing
 - The precompiled textures module records the SDK modules it imports in its dependency file. Their signatures can change when the system rebuilds the module cache
 - `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`, and adds its folder to where they look
+- Release builds move the sources and line tables of a Metal library to `<target>.metallibsym` beside it, which Xcode opens to show the source of a capture
 - `LINK_OPTIONS` reaches the link alone. `LINK_LIBRARIES` names targets whose Metal libraries this one links against
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`
 
@@ -481,7 +484,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 
 ## [07]-[PUBLISHING]
 
-In a versioned project, `package.cmake` packages each interface, static or shared library publishing a header.
+In a versioned project, `package.cmake` packages each interface, static or shared library publishing headers or sources in a file set.
 
 - Each packaged target installs every set in `INTERFACE_HEADER_SETS` and `INTERFACE_SOURCE_SETS`, and the `.metallib` `target_metallib` builds for it
 - Manifests install other runtime files themselves

@@ -7,7 +7,6 @@ Tags:
     - { Name: effect_layer_section, SwiftConformsTo: Swift.Equatable }
     - { Name: shader_texture_channel, EnumKind: CFClosedEnum }
     - { Name: shader_coverage_kind, EnumKind: CFClosedEnum }
-    - { Name: shader_stroke_position, EnumKind: CFClosedEnum }
     - { Name: shader_tile_map, EnumKind: CFClosedEnum }
     - { Name: effect_foil_relief, SwiftConformsTo: Swift.Equatable }
     - { Name: effect_background_grain, SwiftConformsTo: Swift.Equatable }
@@ -19,7 +18,6 @@ Tags:
     - { Name: shader_image_pairing, EnumKind: CFClosedEnum }
     - { Name: shader_particle_emitter, EnumKind: CFClosedEnum }
     - { Name: shader_particle_occasion, EnumKind: CFClosedEnum }
-    - { Name: shader_comparison_mode, EnumKind: CFClosedEnum }
     - { Name: shader_glyph_look, EnumKind: CFClosedEnum }
 Globals:
     - { Name: effect_foil_relief_flat, SwiftName: effect_foil_relief.flat }

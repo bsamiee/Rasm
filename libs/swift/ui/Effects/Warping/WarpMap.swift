@@ -93,7 +93,7 @@ extension WarpMap {
 
     public init(_ motion: Warp_motion, in texture: any MTLTexture) {
         self.init(.motion, texture: texture) { map in
-            var stated = motion
+            var stated = Pass.attach(motion, [(\.plane, texture)])
             stated.map = map
             return Data(padded: stated)
         }
@@ -109,12 +109,13 @@ extension WarpMap {
             switch plane {
             case .grid(let texels, let columns):
                 Data(padded: effect_plane(width: UInt32(columns), height: UInt32(texels.count / max(1, columns)), source: .rows, reserved: 0), payload: Data(elements: texels))
-            case .image, .texture: Data(padded: effect_plane(width: 0, height: 0, source: .image, reserved: 0))
+            case .image: Data(padded: effect_plane(width: 0, height: 0, source: .image, reserved: 0))
+            case .texture: Data(padded: effect_plane(width: 0, height: 0, source: .table, reserved: 0))
             case .light(let texel): measured(texel, .light)
             case .coverage(let coverage, let texel): measured(texel, .coverage, Data(elements: [coverage.record(at: frame.context.time)]))
             }
         self.init(.picture, payload: payload, picture: plane.picture, texture: plane.texture) { map in
-            var stated = Warp_picture(reading, gain: gain, farthest: farthest, sampling: sampling)
+            var stated = Pass.attach(Warp_picture(reading, gain: gain, farthest: farthest, sampling: sampling), [(\.plane, plane.texture)])
             stated.map = map
             return Data(padded: stated)
         }

@@ -9,6 +9,7 @@ internal import Rendering
     public var bounds: CGRect
     public var context: EffectContext = .idle
     public var budget: EffectBudget = .full
+    public var canvas: CGRect? = nil
 }
 
 @MemberwiseInit(.public) public struct EffectTextures: Sendable {
@@ -17,7 +18,7 @@ internal import Rendering
     public var mask: Coverage.Raster? = nil
     public var destination: any MTLTexture
     public var session: ComputeEffectSession
-    @Init(.ignore) internal var limit: EffectLimit.Prepared? = nil
+    @Init(.ignore) internal var limit: EffectLimit.Stated? = nil
 
     internal var unmasked: Self {
         var copy = self
@@ -25,7 +26,7 @@ internal import Rendering
         return copy
     }
 
-    internal func limited(by limit: EffectLimit.Prepared, into target: any MTLTexture) -> Self {
+    internal func limited(by limit: EffectLimit.Stated, into target: any MTLTexture) -> Self {
         var copy = unmasked
         (copy.limit, copy.destination) = (limit, target)
         return copy
@@ -42,7 +43,10 @@ internal import Rendering
 extension EffectFrame {
     public init(size: CGSize, context: EffectContext = .idle, budget: EffectBudget = .full) { self.init(bounds: CGRect(origin: .zero, size: size), context: context, budget: budget) }
 
-    public init(covering texture: any MTLTexture, context: EffectContext = .idle, budget: EffectBudget = .full) { self.init(size: context.size(of: texture), context: context, budget: budget) }
+    public init(covering texture: any MTLTexture, layer: CGRect? = nil, context: EffectContext = .idle, budget: EffectBudget = .full) {
+        let whole = CGRect(origin: .zero, size: context.size(of: texture))
+        self.init(bounds: layer ?? whole, context: context, budget: budget, canvas: whole)
+    }
 
     public func points(_ length: EffectLength) -> Double {
         let points = length.points + length.share * Double(min(bounds.width, bounds.height))
@@ -56,12 +60,24 @@ extension EffectFrame {
         return Int(min(max(share, Double(range.lowerBound)), Double(range.upperBound)))
     }
 
-    internal func with(context: EffectContext) -> Self { Self(bounds: bounds, context: context, budget: budget) }
+    internal var margin: SIMD4<Float> {
+        let whole = canvas ?? bounds
+        let sides = SIMD4(Float(bounds.minX - whole.minX), Float(bounds.minY - whole.minY), Float(whole.maxX - bounds.maxX), Float(whole.maxY - bounds.maxY))
+        return pointwiseMax(sides, .zero)
+    }
+
+    internal func with(context: EffectContext) -> Self {
+        var copy = self
+        copy.context = context
+        return copy
+    }
 
     public func at(_ time: Double) -> Self { with(context: context.withTime(time)) }
 }
 
 extension EffectTextures {
+    internal var image: FieldPicture? { picture.map { picture in .texture(picture) } }
+
     internal func given() throws(RenderingError) -> (any MTLTexture)? {
         try RenderingError.require(mask == nil, .parameters)
         return source

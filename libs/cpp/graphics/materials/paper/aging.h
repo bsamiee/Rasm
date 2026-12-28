@@ -85,11 +85,11 @@ inline auto material_foxing::operator()(const Surface_state held) const -> Surfa
             const float2 doses = metal::exp(variation * (normal_quantile(metal::clamp(mark.draw.zw, FLT_EPSILON, 1.0F - FLT_EPSILON)) - 0.5F * variation));
             const float rust = metal::max(metal::exp(-0.5F * away * away / rusted) - edge, 0.0F) / (1.0F - edge);
             const float cloud = metal::max(1.0F - away * away, 0.0F);
-            const bool grown = mark.draw.y < clustering.accepted(at.point - float3(local * mark.radius, 0.0F), 2.0F * mark.radius, crowds);
+            const bool grown = mark.draw.y < clustering.accepted(at.shifted(float3(local * -mark.radius, 0.0F)).widened(0.0F), 2.0F * mark.radius, crowds);
             return grown ? sum + doses * float2(rust, cloud * metal::mix(cloud, 1.0F, softest)) : sum;
         };
         const auto thinned = [&](const float2 sum, const float2 drawn, const Boolean_level level) {
-            const float2 mean = level.share * float2(2.0F * rusted - edge / (1.0F - edge), (2.0F + softest) / 6.0F) * (clustering.content(at, crowds).value / clustering.ceiling());
+            const float2 mean = level.share * float2(2.0F * rusted - edge / (1.0F - edge), (2.0F + softest) / 6.0F) * (clustering.crowd(at, crowds).content.value / clustering.ceiling());
             return sum + metal::mix(mean, drawn, level.seen);
         };
         const Boolean_model law{.size = size, .least = least, .spacing = spacing * metal::rsqrt(clustering.ceiling()), .stray = raggedness};

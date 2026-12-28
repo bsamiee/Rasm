@@ -110,7 +110,7 @@ internal enum LayerFunction: String, EffectFunction {
                 }
             }
             try graph.encode(plan)
-        default: try draw(in: frame).encode(source: source, destination: target, context: frame.context, budget: frame.budget, into: &graph, image: textures.picture)
+        default: try draw(in: frame).encode(source: source, destination: target, in: frame, into: &graph, image: textures.image)
         }
     }
 

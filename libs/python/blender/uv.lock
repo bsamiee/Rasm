@@ -1538,7 +1538,6 @@ dependencies = [
     { name = "rasm-blender-datablocks" },
     { name = "rasm-records" },
     { name = "structlog" },
-    { name = "typing-extensions" },
     { name = "uniseg" },
 ]
 
@@ -1953,6 +1952,7 @@ dependencies = [
     { name = "rasm-textures" },
     { name = "rasm-visual-effects" },
     { name = "scipy" },
+    { name = "structlog" },
     { name = "tenacity" },
 ]
 

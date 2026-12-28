@@ -222,11 +222,13 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
         const Film_laying flowed = laid_over(level, film, bare.clay, [&](const Surface_state at) { return dressed(at, mixture, film).clay; });
         const bool late = unit_draws(int4(as_type<int>(held.element), 0, 0, 0), branch(seed, breaking)).x < chipped;
         const Dual<2> poured = max(bare.load + glaze.pour(piece.stock, glaze.melt.seed) * (1.0F / film.total()), 0.0F);
-        const Film_laying laying = with<&Film_laying::place, &Film_laying::crest, &Film_laying::load, &Film_laying::margin, &Film_laying::broken>(
-            flowed, piece.stock, metal::max(settled.crest, flowed.crest), poured * (1.0F - own.bare(piece.stock)), bare.margin, late ? held.unit.broken.field() : Dual<2>());
-        return glaze.over(bare.clay.with<&Surface_state::edge>(frame.rim(held)), raw, kelvin, laying, bare.mixture, [&](const Surface_state glass, const Dual<2> kept) {
+        const Film_laying laying = with<&Film_laying::place, &Film_laying::crest, &Film_laying::load, &Film_laying::margin>(
+            flowed, piece.stock, metal::max(settled.crest, flowed.crest), poured * (1.0F - own.bare(piece.stock)), bare.margin);
+        const Surface_state coated = glaze.over(bare.clay.with<&Surface_state::edge>(frame.rim(held)), raw, kelvin, laying, bare.mixture, [&](const Surface_state glass, const Dual<2> kept) {
             return enameled(glass, kept, film.ior, mixture.reduction);
         });
+        const Dual<2> broken = late ? held.unit.broken.field() : Dual<2>();
+        return broken.value > 0.0F ? covered(coated, bare.clay, broken) : coated;
     };
     const Surface_state finished = chosen < glazes.count ? glazed(glazes.first[chosen]) : enameled(dressed(piece, {}, {}).clay, 1.0F, flux, 0.0F);
     const Surface_state face = finished.with<&Surface_state::element, &Surface_state::stock, &Surface_state::edge>(held.element, held.stock, held.edge);

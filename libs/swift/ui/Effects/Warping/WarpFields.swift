@@ -54,16 +54,40 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] { poles.isEmpty ? [] : [WarpMap(poles)] }
 
-        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.share == rhs.share && lhs.poles.elementsEqual(rhs.poles) { lhs, rhs in lhs.stated == rhs.stated } }
+        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.share == rhs.share && lhs.poles.elementsEqual(rhs.poles, by: identical) }
     }
 
     @MemberwiseInit(.public) public struct Brush: WarpStep {
+        private struct Laid: WarpStep {
+            let offsets: any MTLTexture
+            let share: Varying
+
+            func maps(in frame: EffectFrame) -> [WarpMap] { [WarpMap(.texture(offsets), reading: .offsets, sampling: .cubic, in: frame)] }
+
+            static func == (lhs: Self, rhs: Self) -> Bool { lhs.offsets === rhs.offsets && lhs.share == rhs.share }
+        }
+
+        private static let mostTraced = 20
+
         public var strokes: [Warp_stroke] = []
         public var share: Varying = 1
 
         public func maps(in frame: EffectFrame) -> [WarpMap] { strokes.isEmpty ? [] : [WarpMap(strokes)] }
 
-        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.share == rhs.share && lhs.strokes.elementsEqual(rhs.strokes) { lhs, rhs in lhs.stated == rhs.stated } }
+        public func laid(over source: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> any WarpStep {
+            switch strokes.count {
+            case ...Self.mostTraced: return self
+            default:
+                let picture = SIMD2(source.width, source.height)
+                let shape = SIMD2<Float>(picture)
+                let detail = min(shape.min(), exp2(log2(strokes.detail(over: picture)).rounded(.up)))
+                let size = SIMD2<Int>((shape * detail / shape.min()).rounded(.up))
+                let planes = try session.resources(of: Self.self, for: (size.x, size.y), in: graph) { allocator throws(RenderingError) in try StrokePlanes(size, from: allocator) }
+                return Laid(offsets: try planes.laid(strokes, over: picture, into: &graph), share: share)
+            }
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.share == rhs.share && lhs.strokes.elementsEqual(rhs.strokes, by: identical) }
     }
 
     @MemberwiseInit(.public) public struct Drag: WarpStep {
@@ -327,10 +351,6 @@ extension motion_field {
         }
     }
 }
-
-extension Warp_pole { fileprivate var stated: [Float] { [center.x, center.y, strength, circulation, exponent, core] } }
-
-extension Warp_stroke { fileprivate var stated: [Float] { [center.x, center.y, travel.x, travel.y, radius, pressure, turn, falloff, restored, frozen, resting] } }
 
 extension SurfaceEffect where Self == Warp.Radial {
     public static var twirl: Self { .twirl }

@@ -7,7 +7,7 @@ import sys
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Error, Ok, option, Some, try_downcast
+from expression import Error, Ok, option, try_downcast
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -44,8 +44,7 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Raster, StMap
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.resolution.overscan import FrameSize
-from rasm.render.resolution.regions import Whole
+from rasm.render.resolution.regions import Framing, Whole
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -299,8 +298,8 @@ def export_st_map(call: Call[Named]) -> Outcome[Finished]:
 
     def exported(scene: bpy.types.Scene) -> Outcome[Finished]:
         lens = lens_distortion.named(call.addon, scene, call.properties.name).bind(partial(lens_distortion.read, call.addon)).map(lambda held: held.record)
-        framing = FrameSize().bound(call.addon).map(lambda framed: framed.read(scene, Some(Whole()))).bind(lambda found: found.rendered()).map(lambda found: found[0].rasters(found[0])[1])
-        return combined(lens, framing).bind(written)
+        whole = msgspec.structs.replace(Framing.of(scene.render), extent=Whole()).rendered()
+        return combined(lens, whole.map(lambda framing: framing.rasters(framing)[1])).bind(written)
 
     return context_member(call.context, bpy.types.Scene).bind(exported)
 

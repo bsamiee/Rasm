@@ -4,11 +4,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "view.h"
-#ifndef __METAL_VERSION__
-#include <stddef.h>
-
-#include "graphics/scheduling/plan.h"
-#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,6 +47,7 @@ typedef struct viewport_tone_table {
 
 typedef struct viewport_relief {
     shading_camera_view camera;
+    float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the picture, so a finer picture draws the same relief") USUAL(0.25F, 1.0F);
     float ridge PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light an edge that stands out gains") USUAL(0.0F, 2.0F);
     float valley PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light a crease loses") USUAL(0.0F, 2.0F);
     float edge PARAMETER(parameter_unit_stop,
@@ -59,8 +55,8 @@ typedef struct viewport_relief {
         INFINITY,
         "Light lost at a surface twice as far as the neighbor it lies behind, its slope left out. A parallel view counts from an eye as far away as its picture is high") USUAL(0.0F, 4.0F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Way to a neighbor beyond which it belongs to another surface and forms no ridge or valley");
-    uint32_t near_radius PARAMETER(parameter_unit_pixel, 1U, 128U, "Distance to the neighbors that draw fine edges");
-    uint32_t far_radius PARAMETER(parameter_unit_pixel, 1U, 128U, "Distance to the neighbors that part large shapes");
+    float near_radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points to the neighbors that draw fine edges, at least a pixel") USUAL(0.0F, 4.0F);
+    float far_radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points to the neighbors that part large shapes, at least a pixel") USUAL(2.0F, 32.0F);
     float far_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of the farther neighbors against the near ones");
 } viewport_relief;
 
@@ -74,22 +70,4 @@ typedef struct viewport_toning {
 static_assert(sizeof(viewport_tone_axis) == 12U && alignof(viewport_tone_axis) == 4U);
 static_assert(sizeof(viewport_tone_table) == 216U && alignof(viewport_tone_table) == 4U);
 static_assert(__builtin_offsetof(viewport_tone_table, light) == 184U && __builtin_offsetof(viewport_tone_table, turn) == 196U);
-static_assert(sizeof(viewport_relief) == 188U && alignof(viewport_relief) == 4U);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifndef __METAL_VERSION__
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-[[gnu::nothrow]] MEANING("Passes that shade a surface by a table of tones, or by the color of its material alone") size_t
-    viewport_tone_plan(const viewport_toning* _Nonnull toning, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] MEANING("Passes that lighten ridges, darken creases and part near from far over a picture") size_t
-    viewport_relief_plan(const viewport_relief* _Nonnull relief, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-#ifdef __cplusplus
-}
-#endif
-#endif
+static_assert(sizeof(viewport_relief) == 192U && alignof(viewport_relief) == 4U);

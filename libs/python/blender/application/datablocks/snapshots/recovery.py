@@ -15,12 +15,11 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import indexed, joined
 from rasm.datablocks.rna.structs import is_collection, path_from_id, RnaOwner
 from rasm.datablocks.rna.writes import governed, Held, owned_tree, WriteReport, written_tree
-from rasm.datablocks.snapshots.capture import held_value
-from rasm.datablocks.snapshots.records import Snapshot
+from rasm.datablocks.snapshots.records import held_value, Snapshot
 from rasm.datablocks.snapshots.storage import PropertyOwner, RecordProperty
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
 from rasm.records.trees import Node, Tree
 

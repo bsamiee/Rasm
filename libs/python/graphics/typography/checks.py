@@ -19,7 +19,7 @@ lazy import ots
 lazy from pathops import PathOpsError
 
 lazy from rasm.records.faults import Fault, Outcome, Reason
-lazy from rasm.records.traversal import reachable
+lazy from rasm.records.iterables import reachable
 lazy from rasm.typography.approvals import ShapingTests
 lazy from rasm.typography.compiled import CompiledFont
 lazy from rasm.typography.corpora import Corpus

@@ -171,12 +171,13 @@ auto turned_crystal(const effect_halo_population kind, const float2 strayed, con
 // --- [DROPLETS]
 
 [[kernel]] void effect_droplet_scattering(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant effect_halo_droplets& drops [[buffer(0)]]) {
+    constexpr float widest = 2.5e-3F;
     const uint2 pixel = grid_position();
     const Steps<effect_halo_most_sizes> sizes(metal::max(drops.sizes, 1U));
     const float3 index(drops.index);
     const metal::float2x3 sum = fold(sizes, metal::float2x3(0.0F), [&](const uint size, const metal::float2x3 held) {
         const float rank = (float(size) + 0.5F) / float(sizes.count);
-        const float width = drops.diameter * metal::max(1.0F + drops.spread * normal_quantile(rank), 0.1F);
+        const float width = metal::min(drops.diameter * metal::max(1.0F + drops.spread * normal_quantile(rank), 0.1F), widest);
         const float angle = M_PI_F * (float(pixel.x) + (pixel.x == 0U ? 0.0F : metal::fract(rank * 7.0F) - 0.5F)) / float(output.get_width() - 1U);
         const Amplitudes found = scattered_by(width, index, metal::clamp(angle, 0.0F, M_PI_F));
         return held + metal::float2x3(found.intensity(), found.whole);
@@ -209,8 +210,8 @@ auto turned_crystal(const effect_halo_population kind, const float2 strayed, con
 // --- [CRYSTALS]
 
 [[kernel]] void effect_crystal_rays(device metal::atomic_uint* const bins [[buffer(0)]], constant effect_halo_crystals& ice [[buffer(1)]], constant packed_uint2& extent [[buffer(2)]]) {
-    const uint3 thread = grid_index();
-    const uint key = branch(branch(ice.seed, thread.y), thread.x);
+    const uint3 ray = grid_index();
+    const uint key = branch(branch(ice.seed, ray.y), ray.x);
     const auto drawn = [&](const uint event) { return unit_draws(int2(int(event), 0), key); };
     const Steps<effect_halo_most_populations> kinds(ice.count);
     const float whole = fold(kinds, 0.0F, [&](const uint kind, const float held) { return held + ice.populations[kind].share; });

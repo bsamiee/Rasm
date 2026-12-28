@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.arrays import member_values
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.limits import storable_floats
+from rasm.datablocks.rna.values import storable_floats
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

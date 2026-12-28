@@ -1,36 +1,36 @@
 """Pictures of a subject at any width, in any light and as a study views it, for whoever is making it."""
 
 from collections.abc import AsyncGenerator
-from contextlib import nullcontext
 from functools import partial
 from itertools import batched, chain, product
 from pathlib import Path
 import re
-import shlex
 from typing import Annotated, override
 
-from anyio import CapacityLimiter, to_thread
+from anyio import to_thread
 from cyclopts import Parameter
 from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
 from expression import Error, Ok
 import msgspec
 
 from rasm.cli.folders import Folders
-from rasm.mahak.rendering import shaders, workers
+from rasm.mahak.rendering import workers
 from rasm.mahak.rendering.drawings import Drawing
+from rasm.mahak.rendering.settings import Machines, Sources
+from rasm.mahak.rendering.shaders import Shaders
 from rasm.mahak.rendering.surfaces import surfaced
 from rasm.mahak.subjects.captures import Evidence
-from rasm.mahak.subjects.catalog import Catalog, Subject
+from rasm.mahak.subjects.catalog import Subject
 from rasm.mahak.subjects.designs import Design
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Frame, requested, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.shots import Form, View
+from rasm.mahak.views.shots import Form, STILL, View
 from rasm.mahak.views.windows import placed
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, read_bytes
 from rasm.records.hashes import content_hash
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -116,15 +116,11 @@ async def draw(
     light: Annotated[tuple[Light, ...], Parameter(consume_multiple=True)] = (),
     thickness: PositiveFloat | None = None,
     backdrop: PositiveFloat | None = None,
-    pixels: PositiveInt = 2048,
+    pixels: PositiveInt = STILL,
     output: Path = Path(),
-    library: Annotated[tuple[Path, ...], Parameter(consume_multiple=True)] = (),
-    source: Path | None = None,
-    revision: str = "",
     seed: NonNegativeInt = 0,
-    worker: str = "",
-    parallel: Annotated[PositiveInt, Parameter(name="workers")] = 1,
-    blender: Path | None = None,
+    sources: Sources | None = None,
+    machines: Machines | None = None,
     folders: Folders,
 ) -> AsyncGenerator[Outcome[Picture]]:
     """Draw subjects square on at any width, or as a study views them, and keep each picture that is already there.
@@ -133,21 +129,17 @@ async def draw(
     how another machine draws.
 
     Args:
-        subjects: Preset chains, design JSON, rows of comparison lists, folders of maps or titles of the library.
+        subjects: Presets, design JSON, rows of comparison lists, folders of maps or titles of the library.
         width: Meters a picture spans.
         view: Stills of a study, each at its own width, camera and lights. `sheet hand loupe microscope tilted` shows a print whole, at 10 cm, 1 cm and 1 mm, and leaning into the light.
         light: Lights to draw in, overcast for a width and all of its own for a view when omitted.
-        thickness: Meters light from behind crosses in a slab. Without them the surface is a thin sheet.
+        thickness: Meters light from behind crosses in the substance. Without them the surface is a thin sheet.
         backdrop: Meters from the surface to a ruled grid behind it, in light from behind.
-        pixels: Columns and rows of a picture.
+        pixels: Columns and rows of a drawn still.
         output: Folder the pictures go to.
-        library: Folders holding references by title.
-        source: Include root of the native library, which forms preset chains and designs of materials and prints.
-        revision: Revision of the native library, or the files as they stand.
         seed: Seed of the place on the surface, which every light and revision shares.
-        worker: Words that run a shell line on another machine that has Mahak installed, such as `ssh studio`.
-        parallel: Workers drawing side by side.
-        blender: Blender that draws.
+        sources: Where a word is looked up.
+        machines: What draws.
         folders: Folders drawn views are kept in.
 
     Yields:
@@ -155,7 +147,7 @@ async def draw(
     """
     match subjects, (*width, *view):
         case (), _:
-            answered = await to_thread.run_sync(workers.draw, Path(), blender)
+            answered = await to_thread.run_sync(workers.draw, Path(), None if machines is None else machines.blender)
             for faults in (answered.error,) if isinstance(answered, Error) else ():
                 yield Error(faults)
             return
@@ -166,15 +158,16 @@ async def draw(
             stills = (frame for frame in requested(Side.CANDIDATE, dict.fromkeys(view), thickness=thickness) if frame.light in (light or Light) and not frame.moving)
             frames = (
                 *(framed(across, lamp, pixels=pixels, thickness=thickness, backdrop=backdrop) for across, lamp in product(dict.fromkeys(width), dict.fromkeys(light or (Light.OVERCAST,)))),
-                *(msgspec.structs.replace(frame, columns=pixels, rows=pixels, resolution=pixels) for frame in stills),
+                *(msgspec.structs.replace(frame, columns=pixels, rows=pixels) for frame in stills),
             )
-    catalog = Catalog(cache=folders.cache, library=tuple(folder.expanduser() for folder in library), presets=source is not None)
+    looked, drawing = sources or Sources(), machines or Machines()
+    catalog = looked.catalog(folders.cache)
 
     def ready() -> tuple[Outcome[Sheet], ...]:
-        with nullcontext() if source is None else shaders.shaders(source, revision) as snapshot:
-            return tuple(named.bind(partial(prepared, snapshot)) for named in chain.from_iterable(map(catalog.subjects, subjects)))
+        with looked.snapshot() as library:
+            return tuple(named.bind(partial(prepared, library)) for named in chain.from_iterable(map(catalog.subjects, subjects)))
 
-    match await workers.Renderer.open(tuple(shlex.split(worker)), CapacityLimiter(parallel), folders.cache, blender):
+    match await drawing.opened(folders.cache):
         case Error(faults):
             yield Error(faults)
             return
@@ -188,7 +181,7 @@ async def draw(
             case Error() as refused:
                 return (refused,)
 
-    for group in batched(sheets, parallel, strict=False):
+    for group in batched(sheets, drawing.workers, strict=False):
         for outcome in chain.from_iterable(await gathered(*map(pictured, group))):
             yield outcome
 
@@ -208,11 +201,14 @@ def framed(across: float, light: Light, /, *, pixels: int, thickness: float | No
         backdrop=grid,
         columns=pixels,
         rows=pixels,
-        resolution=pixels,
     )
 
 
-def prepared(source: shaders.Shaders | None, subject: Subject, /) -> Outcome[Sheet]:
-    """Resolves a subject into the surface it is drawn from."""
-    revision = source.revision if source is not None and isinstance(subject.source, Design) else ""
-    return surfaced(subject, source).map(lambda drawing: Sheet(subject=subject.name, revision=revision, drawing=drawing))
+def prepared(source: Outcome[Shaders | None], subject: Subject, /) -> Outcome[Sheet]:
+    """Forms a design from the shader source, or measures the maps of a set."""
+
+    def sheet(library: Shaders | None, /) -> Outcome[Sheet]:
+        revision = library.revision if library is not None and isinstance(subject.source, Design) else ""
+        return surfaced(subject, library).map(lambda drawing: Sheet(subject=subject.name, revision=revision, drawing=drawing))
+
+    return (source if isinstance(subject.source, Design) else Ok(None)).bind(sheet)

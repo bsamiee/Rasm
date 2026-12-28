@@ -32,14 +32,7 @@
             ],
             "joining": 0.03
         },
-        "cloven_hoof": {
-            "parts": [
-                { "near": [-0.2, -0.33], "far": [-0.12, 0.36], "breadth": 0.36, "taper": 0.45, "load": 1.0 },
-                { "near": [0.2, -0.33], "far": [0.12, 0.36], "breadth": 0.36, "taper": 0.45, "load": 1.0 }
-            ],
-            "joining": 0.02,
-            "crown": 0.2
-        },
+        "cloven_hoof": { "parts": [{ "near": [-0.2, -0.33], "far": [-0.12, 0.36], "breadth": 0.36, "taper": 0.45, "load": 1.0 }, { "near": [0.2, -0.33], "far": [0.12, 0.36], "breadth": 0.36, "taper": 0.45, "load": 1.0 }], "joining": 0.02, "crown": 0.2 },
         "paw": {
             "parts": [
                 { "near": [-0.12, -0.24], "far": [0.12, -0.24], "breadth": 0.34, "taper": 1.0, "load": 1.0 },
@@ -83,14 +76,13 @@
         "bare_foot": { "base": "boot", "outline": "bare_foot", "tread": { "depth": 0.0 }, "length": 0.25 },
         "cow_hoof": { "outline": "cloven_hoof", "length": 0.115, "pressure": 220000.0, "source": "studies/evidence/masonry/ground.md [02]: a walking cow presses with 220 kPa on 90 cm2" },
         "shod_hoof": { "outline": "horseshoe", "length": 0.13, "pressure": 260000.0, "source": "studies/evidence/masonry/ground.md [02]: a sole 115 to 132 mm long" },
-        "dog_paw": { "outline": "paw", "length": 0.07, "pressure": 50000.0 },
-        "gull_foot": { "outline": "bird_foot", "length": 0.055, "pressure": 14000.0 },
-        "car_tire": { "tread": "zigzag", "width": 0.2, "pressure": 220000.0 },
+        "dog_paw": { "outline": "paw", "length": 0.07, "pressure": 50000.0, "source": "Assumed: a dog of 30 kg on two feet" },
+        "gull_foot": { "outline": "bird_foot", "length": 0.055, "pressure": 14000.0, "source": "Assumed: a gull of 1 kg on one foot" },
+        "car_tire": { "tread": "zigzag", "width": 0.2, "pressure": 220000.0, "source": "Assumed: a tire presses with about its pressure, 2.2 bar" },
         "tractor_tire": { "tread": "tractor_lugs", "width": 0.65, "pressure": 120000.0, "source": "studies/evidence/masonry/ground.md [02]: tire 650/75 R32 with lugs 39 mm high and 44 mm wide" },
-        "bicycle_tire": { "tread": { "depth": 0.003, "draft": 0.001, "pitch": 0.018, "land": 0.5, "lean": 0.6, "stagger": 0.5 }, "width": 0.045, "pressure": 300000.0 },
-        "cart_wheel": { "width": 0.12, "pressure": 250000.0 },
-        "lorry_tire": { "width": 0.25, "pressure": 700000.0 },
-        "rake_tooth": { "width": 0.022, "pressure": 250000.0, "source": "studies/evidence/masonry/ground.md [01]: a wooden rake of 12 teeth 63 mm apart" },
+        "bicycle_tire": { "tread": { "depth": 0.003, "draft": 0.001, "pitch": 0.018, "land": 0.5, "lean": 0.6, "stagger": 0.5 }, "width": 0.045, "pressure": 300000.0, "source": "Assumed: a tire of 3 bar" },
+        "cart_wheel": { "width": 0.12, "pressure": 250000.0, "source": "Assumed: a quarter of a loaded cart on an iron rim" },
+        "lorry_tire": { "width": 0.25, "pressure": 700000.0, "source": "studies/evidence/masonry/ground.md [04]: a lorry tire at 700 kPa" },
         "hand": { "outline": "hand", "length": 0.19, "pressure": 15000.0, "source": "Assumed: 150 N on a palm and fingers of 0.01 m2" },
         "round_stamp": { "outline": "disc", "length": 0.05, "pressure": 300000.0, "source": "Assumed: a seal 50 mm wide leaned on with 600 N" }
     },
@@ -120,6 +112,49 @@
         "leather_hard_clay": { "base": "soft_clay", "pressure": 770000.0, "stiffening": 0.4, "heave": 0.4, "crumb": 0.0005, "source": "Assumed: 150 kPa undrained strength, 5.14 times which bears a plate" },
         "packed_snow": { "base": "snow", "pressure": 400000.0, "stiffening": 0.8, "packing": 0.5, "source": "Assumed: snow of 465 kg/m3 as vehicles leave it, studies/evidence/masonry/ground.md [05]" },
         "rubber": { "pressure": 1000000.0, "stiffening": 1.0, "recovery": 0.97, "repose": 1.2, "standing": 1.0, "binding": 1.0, "source": "Assumed: a sheet of 5 MPa stiffness, which keeps a few hundredths of the depth pressed into it" }
+    },
+    "material_lanes": {
+        "car_lane": { "spacing": 3.0, "share": 1.0, "gauge": 1.55, "wander": 0.06, "reach": 6.0, "seed": 6 },
+        "road_lane": { "spacing": 3.6, "share": 1.0, "gauge": 1.8, "wander": 0.2, "seed": 10, "source": "Assumed: a lane of 3.6 m whose wheels stray 0.2 m" }
+    },
+    "material_wheel_paths": {
+        "road_wheels": { "lanes": "road_lane", "width": 0.25 },
+        "car_wheels": { "lanes": "car_lane", "width": 0.2 }
+    },
+    "material_tracks": {
+        "walkers": {
+            "lanes": { "spacing": 1.1, "share": 0.6, "gauge": 0.13, "wander": 0.07, "reach": 3.0, "seed": 1 },
+            "indenter": "boot",
+            "stride": 1.35,
+            "splay": 0.12,
+            "unevenness": 0.2,
+            "passes": 1.0,
+            "disorder": 0.5,
+            "crossings": 3,
+            "breaking": "crushed",
+            "source": "Assumed: steps of 0.68 m with the feet 0.13 m apart, on three ways through one place"
+        },
+        "bare_feet": { "base": "walkers", "lanes": { "spacing": 1.6 }, "indenter": "bare_foot", "stride": 1.25, "crossings": 2 },
+        "cattle": {
+            "base": "walkers",
+            "lanes": { "spacing": 0.5, "share": 0.9, "gauge": 0.3, "wander": 0.12, "reach": 2.0, "seed": 2 },
+            "indenter": "cow_hoof",
+            "stride": 0.75,
+            "splay": 0.1,
+            "unevenness": 0.3,
+            "disorder": 3.1416,
+            "crossings": 5,
+            "wetness": 0.95,
+            "source": "studies/evidence/masonry/ground.md [02]: cows at 220 kPa sink 38 mm into wet clay loam. Their steps are a choice"
+        },
+        "shod_horse": { "base": "walkers", "lanes": { "spacing": 1.6, "share": 0.5, "gauge": 0.24, "wander": 0.06, "reach": 4.0, "seed": 3 }, "indenter": "shod_hoof", "stride": 0.9, "splay": 0.05, "disorder": 0.2, "crossings": 2 },
+        "dog": { "base": "walkers", "lanes": { "spacing": 2.2, "share": 0.5, "gauge": 0.1, "wander": 0.08, "reach": 2.0, "seed": 4 }, "indenter": "dog_paw", "stride": 0.5, "splay": 0.06, "disorder": 3.1416, "crossings": 1 },
+        "gull": { "base": "dog", "lanes": { "spacing": 1.4, "gauge": 0.05, "wander": 0.05, "reach": 0.8, "seed": 5 }, "indenter": "gull_foot", "stride": 0.2, "splay": -0.15, "crossings": 2 },
+        "car": { "lanes": "car_lane", "indenter": "car_tire", "unevenness": 0.1, "passes": 4.0, "crossings": 1, "breaking": "crushed", "source": "Assumed: wheels 1.55 m apart, each way taken twice there and back" },
+        "tractor": { "base": "car", "lanes": { "spacing": 4.0, "gauge": 1.8, "wander": 0.05, "reach": 10.0, "seed": 7 }, "indenter": "tractor_tire", "unevenness": 0.0, "passes": 1.0 },
+        "cart": { "base": "car", "lanes": { "spacing": 2.6, "gauge": 1.4, "wander": 0.05, "reach": 5.0, "seed": 8 }, "indenter": "cart_wheel", "unevenness": 0.15, "passes": 12.0 },
+        "bicycle": { "base": "car", "lanes": { "spacing": 0.9, "share": 0.5, "gauge": 0.0, "wander": 0.08, "reach": 3.0, "seed": 9 }, "indenter": "bicycle_tire", "passes": 1.0, "disorder": 0.15, "crossings": 2 },
+        "road_wheels": { "base": "car", "lanes": "road_lane", "indenter": "lorry_tire", "unevenness": 0.0, "passes": 1000000.0, "strength": "asphalt", "source": "studies/evidence/masonry/ground.md [04]: a rut of 6 to 13 mm rates as low severity. A million wheels leave about 7 mm in this ground" }
     },
     "material_imprints": {
         "hands_in_concrete": {

@@ -280,6 +280,19 @@ MEANING("Times its first step is taken before the tile comes round, for lines on
 
 inline auto Repeating_lattice::columns() const -> int { return int(shared_step(uint2(metal::abs(int2(steps[0].x, steps[1].x))))); }
 
+static inline auto tile_axes(const metal::float2x2 sides) -> metal::float2x2 {
+    const auto beside = [](const float2 side) { return float2(-side.y, side.x); };
+    const float2 along = metal::any(sides[0] != 0.0F) ? sides[0] : metal::any(sides[1] != 0.0F) ? beside(sides[1]) : float2(1.0F, 0.0F);
+    return metal::float2x2(metal::normalize(along), metal::normalize(beside(along)));
+}
+
+static inline auto tile_axes(const metal::float2x3 sides) -> metal::float3x3 {
+    const auto beside = [](const float3 side) { return metal::any(side.xy != 0.0F) ? float3(-side.y, side.x, 0.0F) : float3(1.0F, 0.0F, 0.0F); };
+    const float3 along = metal::normalize(metal::any(sides[0] != 0.0F) ? sides[0] : metal::any(sides[1] != 0.0F) ? beside(sides[1]) : float3(1.0F, 0.0F, 0.0F));
+    const float3 down = metal::normalize(metal::any(sides[1] != 0.0F) ? sides[1] : beside(along));
+    return metal::float3x3(along, down, metal::cross(along, down));
+}
+
 static inline auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); }
 
 MEANING("Lattice of two steps as the tile takes it. A second step of 0 makes lines one step apart that never end")

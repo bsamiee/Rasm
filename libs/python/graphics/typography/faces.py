@@ -7,8 +7,8 @@ import msgspec
 from ufoLib2.objects.info import WidthClass
 lazy from ufo2ft.fontInfoData import normalizeNameForPostscript, normalizeStringForPostscript
 
-from rasm.records.enums import FieldEnum
 from rasm.records.fields import Name
+from rasm.records.structs import FieldEnum
 from rasm.typography.scripts.coverage import Coverage
 from rasm.typography.scripts.languages import Script
 

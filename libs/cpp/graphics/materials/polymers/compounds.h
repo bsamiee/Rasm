@@ -24,6 +24,7 @@ typedef struct material_flake {
 
 typedef struct ROLE(substance, 0.1F) material_compound {
     material_constituent body MEANING("Resin or rubber with its fillers and pigment, its roughness what a polished mold leaves");
+    metal_colorant_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the reflection a wider lobe takes, as fillers and crystallites below the face scatter it");
     float haze_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of that lobe between the roughness and 1");
     float diffuse_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the body's falloff, as fillers at a matte face turn light back");
@@ -70,7 +71,7 @@ typedef struct ROLE(substance, 0.1F) material_compound {
 // --- [COMPOUND]
 
 [[gnu::always_inline]] inline auto material_compound::operator()(const Surface_state held) const -> Surface_state {
-    const auto face = hazed(with<&metal_surface_properties::diffuse_roughness>(body.surface(held.surface), diffuse_roughness), haze, haze_spread);
+    const auto face = hazed(with<&metal_surface_properties::diffuse_roughness>(body.pigmented(pigments).surface(held.surface), diffuse_roughness), haze, haze_spread);
     const auto flaked = [&] {
         const auto bed = with<&metal_surface_properties::conductor,
             &metal_surface_properties::edge,

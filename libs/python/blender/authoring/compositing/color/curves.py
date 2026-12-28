@@ -9,7 +9,7 @@ import bpy
 from expression import Some
 import msgspec
 
-from rasm.datablocks.rna.availability import find_struct
+from rasm.datablocks.rna.structs import find_struct
 from rasm.nodes.expressions.values import clamp, elementwise, Expr, Input, math
 from rasm.nodes.expressions.zones import Closure
 from rasm.nodes.settings.curves import CurvePoints, Handle

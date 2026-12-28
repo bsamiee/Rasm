@@ -36,6 +36,15 @@
                 },
                 { "stage": "material_weathering", "base": "wall_rain" }
             ]
+        },
+        "sgraffito": {
+            "source": "A coat of 2 mm scratched away to the dark one beneath while both are soft, by the figure of material_engraving/scraped, which a design replaces with its own",
+            "width": 1.0,
+            "synonyms": ["scratched plaster", "cut plaster"],
+            "stages": [
+                { "stage": "material_plaster", "base": "sgraffito" },
+                { "stage": "material_engraving", "base": "scraped" }
+            ]
         }
     }
 }

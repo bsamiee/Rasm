@@ -21,8 +21,7 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.objects.creation import acquire_object
 from rasm.datablocks.objects.geometry import write_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.limits import storable_floats
-from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.values import storable_floats, Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.lighting_design.rigs.emitters import AngularSize

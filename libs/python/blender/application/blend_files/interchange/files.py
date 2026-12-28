@@ -16,7 +16,7 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.blend_files.interchange.losses import held_parts, lost_parts
-from rasm.blend_files.interchange.usd import register_hook, translated, untranslated, UsdHookFactory, write_layer
+from rasm.blend_files.interchange.usd import by_translation, register_hook, UsdHookFactory, write_layer
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.operators import call_operator, operator_idname, operator_type, OperatorFunction, OperatorValue
 from rasm.datablocks.rna.structs import context_member, owning_id
@@ -102,8 +102,8 @@ def export_collection(
     def exported(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, settings: Mapping[str, object]) -> Outcome[ExportedFile]:
         values: dict[str, OperatorValue] = {"collection": "" if collection == scene.collection else collection.name, **options}
 
-        def run(target: Path, changes: Mapping[str, bool]) -> Outcome[object]:
-            return call_operator(operator, {**values, **changes, "filepath": str(target)}, override=bpy.context.temp_override(scene=scene, view_layer=layer))
+        def run(target: Path) -> Outcome[object]:
+            return call_operator(operator, {**values, "filepath": str(target)}, override=bpy.context.temp_override(scene=scene, view_layer=layer))
 
         return write_export(operator_idname(operator), path, settings, run, scene=scene, objects=collection.all_objects, hook=hook)
 
@@ -139,7 +139,8 @@ def import_file(operator: OperatorFunction, path: Path, /, *, view_layer: bpy.ty
         case Error(faults):
             return Error((*faults, *remove_ids(created).swap().default_value(())))
         case _:
-            return Ok(ImportedFile(path=path, blocks=created, warnings=warnings, translated=translated(reports), untranslated=untranslated(reports)))
+            translated, untranslated = by_translation(reports)
+            return Ok(ImportedFile(path=path, blocks=created, warnings=warnings, translated=translated, untranslated=untranslated))
 
 
 # --- [WRITING]
@@ -149,7 +150,7 @@ def write_export(
     operator: str,
     path: Path | None,
     settings: Mapping[str, object],
-    run: Callable[[Path, Mapping[str, bool]], Outcome[object]],
+    run: Callable[[Path], Outcome[object]],
     /,
     *,
     scene: bpy.types.Scene,
@@ -160,7 +161,7 @@ def write_export(
     held = tuple(objects)
     contents = held_parts((*held, *dict.fromkeys(slot.material for item in held for slot in item.material_slots if slot.material is not None)))
     if path is None:
-        done, printed, warnings = _reported(lambda: run(Path(), {}))
+        done, printed, warnings = _reported(lambda: run(Path()))
         files = tuple(map(Path, re.findall(r"(?m)Exported '(.+)'$", printed)))
         return done.bind(lambda _: Ok(ExportedFile(files=files, contents=contents, warnings=warnings)) if files else Error(Fault.of(Reason.ABSENT, operator, member="exported file")))
     asked = Path(bpy.path.abspath(str(path))).absolute()
@@ -169,7 +170,7 @@ def write_export(
         target = folder.resolve() / asked.name
         if operator == operator_idname(bpy.ops.wm.usd_export):
             return write_layer(target, settings, run, scene=scene, hook=hook)
-        return _write_files(target, lambda stage: run(stage, {})).map(lambda files: (files, MappingProxyType({})))
+        return _write_files(target, run).map(lambda files: (files, MappingProxyType({})))
 
     answer, _, warnings = _reported(lambda: make_folder(asked.parent).bind(written))
     return answer.map(lambda parts: ExportedFile(files=parts[0], contents=contents, warnings=warnings, translated=parts[1]))

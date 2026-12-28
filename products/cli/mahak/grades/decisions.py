@@ -2,28 +2,25 @@
 
 from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime
-from itertools import groupby
+from itertools import chain
 import math
-from pathlib import Path
 import re
 import statistics
-from typing import Final, override
+from typing import Final
 
-import msgspec
-
-from rasm.mahak.comparisons.comparison import Comparison, marked
+from rasm.mahak.comparisons.comparison import Comparison
 from rasm.mahak.comparisons.pairs import Role
-from rasm.mahak.grades.calibration import Calibration, CONFIDENCE, margin, Scores, Share
-from rasm.mahak.judging.panels import certain, foreseen, named, told, unreliable
-from rasm.mahak.judging.responses import Difference, Judgment
-from rasm.mahak.judging.sessions import wording
-from rasm.mahak.rubric.attributes import Attribute, CONTESTS, Discrimination, FLOOR, HALVES, overall, PASS, Severity, TRIALS, UNNAMED
-from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Anchor, Provenance
-from rasm.mahak.views.coverage import Coverage
-from rasm.mahak.views.frames import Frame, Side
+from rasm.mahak.grades.calibration import margin, Scores
+from rasm.mahak.grades.choices import Choice, choices, Contest, doubts, mistakes
+from rasm.mahak.grades.findings import fallen, findings
+from rasm.mahak.grades.record import Grade, scales
+from rasm.mahak.judging.responses import Judgment, Recognition, weakest
+from rasm.mahak.judging.sessions import rubric
+from rasm.mahak.rubric.attributes import Attribute, Discrimination, FLOOR, HALVES, overall, PASS, UNNAMED
+from rasm.mahak.subjects.captures import Provenance
+from rasm.mahak.views.coverage import worded
+from rasm.mahak.views.frames import Side
 from rasm.records.faults import completed, Outcome
-from rasm.records.hashes import content_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -32,125 +29,139 @@ APART: Final = 0.5
 STRAY: Final = 1.0
 MOVING: Final[Mapping[str, float]] = {"drift": 0.03, "flicker": 0.01}
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Finding(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """A difference located in the source picture, with its size on the thing where known.
-
-    `foreseen` names the judges who marked the place for this attribute before they knew the sides.
-    """
-
-    judge: str
-    difference: Difference
-    foreseen: tuple[str, ...] = ()
-    millimeters: float | None = None
-    source_pixel: tuple[float, float] | None = None
-    position: tuple[float, float] | None = None
-    crop: str = ""
-
-    @override
-    def __str__(self) -> str:
-        """The attribute, the place and the loss in one sentence, with who saw it blind."""
-        defect = self.difference.defect
-        blind = f"seen blind by {', '.join(self.foreseen)}" if self.foreseen else "first named after the reveal"
-        return f"{self.difference.attribute.label} is lost at x {defect.x}, y {defect.y} of {defect.picture}, {blind}: {self.difference.candidate}"
-
-
-class Grade(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """One study: the blind grades, how sure they are, what limits them and the differences located afterwards.
-
-    `overall` covers the attributes judged. `rubric` identifies the text every judge scored by, `margin` is how far the
-    overall grade can lie above the true one. `hidden` counts the independent specimens no judge told from the real thing,
-    `wanted` those chosen over it, and `pairs` the answers behind both.
-    """
-
-    at: datetime
-    commit: str
-    subject: str
-    token: str
-    medium: Medium
-    digest: str
-    rubric: str
-    route: str = ""
-    study: str = ""
-    evidence: str = ""
-    scope: str = ""
-    sources: Mapping[Side, str] = {}
-    samples: frozenset[str] = frozenset()
-    origins: Mapping[Side, Provenance] = {}
-    anchor: Anchor | None = None
-    calibrations: Mapping[str, Calibration] = {}
-    unusable: tuple[str, ...] = ()
-    capped: tuple[str, ...] = ()
-    provisional: tuple[str, ...] = ()
-    attributes: Mapping[Attribute, float] = {}
-    overall: float | None = None
-    margin: float | None = None
-    passed: bool = False
-    told: Mapping[Discrimination, int] = {}
-    hidden: Share = Share(0.0, 0)
-    wanted: Share = Share(0.0, 0)
-    pairs: int = 0
-    measures: Mapping[str, float] = {}
-    statistics: Mapping[str, float] = {}
-    findings: tuple[Finding, ...] = ()
-    keep: tuple[str, ...] = ()
-    judges: Mapping[str, Scores] = {}
-
-    @override
-    def __str__(self) -> str:
-        """The number with what it covers and how sure it is, each attribute, the lowest place, what is missing and the folder."""
-        absent = tuple(attribute.label.casefold() for attribute in Attribute if attribute not in self.attributes)
-        number = (
-            "unusable" if self.unusable else "no grade" if self.overall is None else f"{self.overall:.1f} over {len(self.attributes)} of {len(Attribute)}",
-            f"{', '.join(absent)} not shown" if absent and self.attributes else "",
-            f"above {self.overall - self.margin:.1f} at {CONFIDENCE:.0%}" if self.overall is not None and self.margin is not None else "",
-            "passed" if self.passed else "",
-        )
-        shown = ", ".join(f"{attribute.label.casefold()} {self.attributes[attribute]:g}" for attribute in Attribute if attribute in self.attributes)
-        states = (("unusable", self.unusable), ("capped", self.capped), ("provisional", self.provisional))
-        return "  ".join(
-            filter(
-                None,
-                (
-                    f"{self.subject}  {', '.join(filter(None, number))}",
-                    shown,
-                    self.scope,
-                    next(map(str, self.findings), ""),
-                    f"not told apart {self.hidden}" if self.hidden.of else "",
-                    f"wanted {self.wanted}" if self.wanted.of else "",
-                    *(f"{name}: {'; '.join(causes)}" for name, causes in states if causes),
-                    str(Path(self.evidence).parent) if self.evidence else "",
-                ),
-            )
-        )
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def grade(comparison: Comparison, judgments: tuple[Judgment, ...], history: Iterable[Grade], /, *, at: datetime) -> Outcome[Grade]:
+    """Grades a study from its blind ratings, and passes one whose judges are settled, whose evidence is whole and which stands beside the real thing untold or is wanted over a made one.
+
+    Judges with a settled scale decide alone once a medium has enough of them. Until then every judge without a mistake
+    counts, and the grade stays provisional. A study that calibrates judges passes nothing.
+
+    Returns:
+        The grade with all that holds it back, or the fault of a picture a finding could not be marked in.
+    """
+    medium, alone, earlier = comparison.medium, comparison.anchor is None, tuple(history)
+    whole = tuple(judgment for judgment in judgments if judgment.ratings and not judgment.lacking)
+    doubted = doubts(comparison, whole)
+    aside = dict(_aside(comparison, whole, doubted)) if alone else {}
+    heard = {judgment.judge: scored(comparison, judgment, aside.get(judgment.judge, "")) for judgment in judgments}
+    held = scales(old for old in earlier if old.medium is medium and old.study != comparison.study and not seen(comparison, old)) if alone else {}
+    known = {judge: scale for judge, scores in heard.items() if (scale := held.get((medium, judge, scores.model))) is not None}
+    reliable = tuple(judgment for judgment in whole if judgment.judge not in aside)
+    uncovered = {judgment.judge: tuple(known[judgment.judge].uncovered(heard[judgment.judge])) if judgment.judge in known else (f"has no settled scale for {medium}",) for judgment in reliable}
+    settled = tuple(judgment for judgment in reliable if not uncovered[judgment.judge])
+    counted = settled if len(settled) >= medium.judges else reliable
+
+    given = {attribute: sorted(scores.candidate[attribute] for judgment in counted for scores in (heard[judgment.judge],) if attribute in scores.candidate) for attribute in Attribute}
+    grades = {attribute: statistics.median_low(scores) for attribute, scores in given.items() if scores}
+    chosen = tuple(chain.from_iterable(choices(comparison, judgment.preferences) for judgment in counted))
+    contest = Contest.of(comparison, chosen)
+    caps = limits(comparison, counted, chosen)
+    score = min((overall(grades.values()), *caps.values())) if grades else None
+    within = margin(known[judgment.judge] for judgment in counted) if all(judgment.judge in known for judgment in counted) else None
+    provisional = (
+        *(line for judgment in judgments for line in unfinished(judgment, aside.get(judgment.judge, ""))),
+        *(f"{judge} moved {scores.repeat:.1f} points on pictures it saw twice" for judge, scores in heard.items() if scores.repeat is not None and scores.repeat > STRAY),
+        *(f"{side} states no {', '.join(origin.lacking)}" for side, origin in comparison.origins.items() if origin.lacking),
+        *comparison.omitted,
+        *(f"{name} {comparison.motion[name] / limit:.1f} times its limit" for name, limit in MOVING.items() if comparison.motion.get(name, 0.0) > limit),
+        *(lacking(comparison, counted, given, doubted) if alone else ()),
+        *(f"{judgment.judge} {cause}" for judgment in counted if alone for cause in uncovered[judgment.judge]),
+        *(repeated(comparison, heard, earlier) if alone else ()),
+        *filter(None, (contest.unproven(comparison, SHARE) if alone and counted and Side.REFERENCE in comparison.origins else "",)),
+        *((f"spread of the judges reaches {score - within:.1f}",) if score is not None and within is not None and score >= PASS and score - within <= HALVES else ()),
+    )
+    reached = grades.keys() == set(Attribute) and score is not None and score >= PASS and min(grades.values()) >= FLOOR
+    return completed(findings(comparison, counted, grades) if alone else ()).map(
+        lambda located: Grade(
+            at=at,
+            subject=comparison.subject,
+            word=comparison.word,
+            medium=medium,
+            study=comparison.study,
+            digest=comparison.digest,
+            rubric=rubric(medium),
+            route=comparison.route,
+            folder=str(comparison.folder),
+            scope=comparison.coverage.scope,
+            sources=comparison.sources,
+            samples=frozenset() if alone else frozenset(frame.source for frame in comparison.frames),
+            origins=comparison.origins,
+            anchor=comparison.anchor,
+            calibrations=known,
+            attributes={} if comparison.faults else grades,
+            overall=None if comparison.faults else score,
+            margin=within,
+            passed=reached and alone and not (comparison.faults or provisional or caps),
+            unusable=comparison.faults,
+            capped=() if comparison.faults else tuple(caps),
+            provisional=provisional,
+            open=tuple(line for judgment in reliable for line in _addable(judgment, heard[judgment.judge], () if judgment in counted else uncovered[judgment.judge])) if alone else (),
+            hidden=contest.hidden,
+            wanted=contest.wanted,
+            measures=comparison.measures,
+            statistics={**comparison.statistics, **comparison.motion},
+            findings=located,
+            keep=tuple(dict.fromkeys(strength for judgment in counted if judgment.diagnosis is not None for strength in judgment.diagnosis.strengths))[:3],
+            judges=heard,
+        )
+    )
+
 
 # --- [JUDGES]
 
 
-def rubric(medium: Medium, /) -> str:
-    """Identifies the text a judge scores this medium by, so a scale settled on other words stops counting."""
-    return content_hash(Grade, wording(medium)).hex()
-
-
-def scales(history: Iterable[Grade], /) -> Mapping[tuple[Medium, str], Calibration]:
-    """Reads the scale of every model in every medium from the studies of originals, under the words judges read today."""
-    sittings = sorted(
-        (
-            (grade.medium, heard.model, grade.at, grade.anchor, heard)
-            for grade in history
-            if grade.anchor is not None and not grade.unusable and grade.rubric == rubric(grade.medium)
-            for heard in grade.judges.values()
-            if not heard.replaced
-        ),
-        key=lambda sitting: sitting[:3],
+def scored(comparison: Comparison, judgment: Judgment, aside: str, /) -> Scores:
+    """Keeps what one judge gave both sides, with its view of the hidden photograph and of the pictures it saw twice."""
+    originals = tuple(score for rating in judgment.reference if (score := rating.score) is not None) if comparison.real_reference else ()
+    chosen = tuple(choices(comparison, judgment.preferences))
+    return Scores(
+        model=judgment.model,
+        candidate=weakest(judgment.ratings),
+        reference=weakest(judgment.reference),
+        told={moment: count for moment in Discrimination if comparison.real_reference and (count := sum(choice.told is moment for choice in chosen))},
+        wanted={side: count for side in Side if (count := sum(choice.wanted is side for choice in chosen))},
+        original=statistics.fmean(originals) if originals else None,
+        repeat=math.sqrt(statistics.fmean(move * move for move in judgment.moves)) if judgment.moves else None,
+        substance=named(comparison, judgment.recognitions, Side.CANDIDATE) or "",
+        aside=aside,
+        lacking=judgment.lacking,
+        fallen=fallen(comparison, judgment),
+        usage=judgment.usage,
     )
-    held = ((key, Calibration.of(key[0], ((anchor, heard) for _, _, _, anchor, heard in group))) for key, group in groupby(sittings, key=lambda sitting: sitting[:2]))
-    return {key: scale for key, scale in held if scale is not None}
+
+
+def _aside(comparison: Comparison, judgments: tuple[Judgment, ...], doubted: frozenset[str], /) -> Iterator[tuple[str, str]]:
+    """Names each judge that does not count with the reason: a second voice of one model, or a mistake where the answer is known."""
+    for nth, judgment in enumerate(judgments):
+        twin = next((other.judge for other in judgments[:nth] if not judgment.voices.isdisjoint(other.voices)), None)
+        reasons = (*(() if twin is None else (f"is a second voice of the model behind {twin}",)), *mistakes(comparison, judgment.preferences, doubted))
+        if reasons:
+            yield judgment.judge, "; ".join(reasons)
+
+
+def unfinished(judgment: Judgment, aside: str, /) -> Iterator[str]:
+    """Says what a judge still has to answer and where, or why it does not count."""
+    asked, why = judgment.usage.questions + judgment.lacking, f": {'; '.join(judgment.refusals)}" if judgment.refusals else ""
+    match judgment:
+        case Judgment(lacking=0):
+            yield from (f"{judgment.judge} does not count, as it {aside}" for _ in filter(None, (aside,)))
+        case Judgment(folder=""):
+            yield f"{judgment.judge} gave no answer to {judgment.lacking} of {asked} questions{why}"
+        case Judgment(folder=folder):
+            yield f"{judgment.judge} has answered {judgment.usage.questions} of {asked} questions, and the rest wait in {folder}{why}"
+
+
+def _addable(judgment: Judgment, scores: Scores, uncovered: tuple[str, ...], /) -> Iterator[str]:
+    """Names what a judge could still add to a grade that stands without it, `uncovered` why its scale does not count beside settled ones."""
+    if uncovered and scores.candidate:
+        yield f"{judgment.judge} gives {overall(scores.candidate.values()):.1f} and is not counted beside settled judges, as it {'; '.join(uncovered)}"
+    if judgment.diagnosis is None and judgment.marks:
+        yield f"{judgment.judge} can look at its marks beside the reference{f' in {judgment.folder}' if judgment.folder else ''}{f': {"; ".join(judgment.refusals)}' if judgment.refusals else ''}"
+
+
+# --- [EVIDENCE]
 
 
 def seen(comparison: Comparison, grade: Grade, /) -> bool:
@@ -162,243 +173,76 @@ def seen(comparison: Comparison, grade: Grade, /) -> bool:
     return not traces(grade.samples, grade.origins).isdisjoint(traces((frame.source for frame in comparison.frames), comparison.origins))
 
 
-def screened(comparison: Comparison, judgments: tuple[Judgment, ...], known: Mapping[str, Calibration], /) -> tuple[Judgment, ...]:
-    """Sets aside a second voice of one model, an unreliable judge and one whose 9.5 is not settled."""
-    whole = tuple(judgment for judgment in judgments if judgment.ratings and not (judgment.replaced or judgment.waiting))
-    voices = {judgment.model.strip().casefold(): judgment.judge for judgment in reversed(whole)}
-    answered = tuple(judgment for judgment in whole if voices[judgment.model.strip().casefold()] == judgment.judge)
-    doubted = doubts(comparison, answered)
+def repeated(comparison: Comparison, heard: Mapping[str, Scores], history: Iterable[Grade], /) -> Iterator[str]:
+    """Names what earlier studies of the same two things hold against this one, so that nobody asks again until the answer pleases.
 
-    def cause(judgment: Judgment, /) -> str:
-        match judgment:
-            case Judgment(replaced=str(reason)) if reason or judgment.waiting:
-                return reason
-            case _ if judgment not in answered:
-                return "duplicate model or missing ratings"
-            case _:
-                strayed = known[judgment.judge].doubts if judgment.judge in known else ()
-                return "; ".join(filter(None, (unreliable(comparison, judgment.preferences, doubted), *strayed)))
+    A study that gave these pictures less than a pass stands until it is resumed or the thing is changed, and a judge
+    who answered in this study stays in it.
 
-    return tuple(msgspec.structs.replace(judgment, replaced=cause(judgment)) for judgment in judgments)
+    Yields:
+        One line for each such study.
+    """
+    latest = {held.study: held for held in history if held.anchor is None and held.sources == comparison.sources and held.rubric == rubric(comparison.medium)}
+    for study, held in latest.items():
+        gone = tuple(judge for judge, scores in held.judges.items() if judge not in heard and not (scores.aside or scores.lacking)) if study == comparison.study else ()
+        if gone:
+            yield f"{', '.join(gone)} graded this study before and has to stay in it"
+        if study != comparison.study and held.overall is not None and held.overall < PASS:
+            yield f"study {study} gave the same pictures {held.overall:.1f}"
 
 
-def doubts(comparison: Comparison, judgments: tuple[Judgment, ...], /) -> frozenset[str]:
-    """Names the pairs of two real pictures in which every judge saw a made one."""
-    return frozenset.intersection(*(certain(comparison, judgment.preferences) for judgment in judgments)) if len(judgments) > 1 else frozenset()
-
-
-def scored(comparison: Comparison, judgment: Judgment, /) -> Scores:
-    """Keeps what one judge gave both sides, with its view of the hidden photograph and of the pictures it saw twice."""
-    originals = tuple(score for rating in judgment.reference if (score := rating.score) is not None) if comparison.real_reference else ()
-    changes = tuple(second - first for before, after in judgment.repeated if (first := before.score) is not None and (second := after.score) is not None)
-    moments, _, _ = told(comparison, (judgment,))
-    return Scores(
-        model=judgment.model,
-        candidate=judgment.grades,
-        reference=judgment.opponent,
-        told=moments,
-        original=statistics.fmean(originals) if originals else None,
-        repeat=math.sqrt(statistics.fmean(change * change for change in changes)) if changes else None,
-        substance=named(comparison, judgment.recognitions, Side.CANDIDATE) or "",
-        replaced=judgment.replaced,
-        open=judgment.open,
-        waiting=judgment.waiting,
-        fallen=judgment.fallen,
-        usage=judgment.usage,
+def lacking(comparison: Comparison, judges: tuple[Judgment, ...], given: Mapping[Attribute, list[float]], doubted: frozenset[str], /) -> tuple[str, ...]:
+    """Names the evidence a complete grade still needs."""
+    least, coverage = comparison.medium.judges, comparison.coverage
+    controls = sum(pair.role is Role.REFERENCE for pair in comparison.pairs)
+    opposite = tuple(weakest(judgment.reference) for judgment in judges)
+    few = tuple(attribute for attribute, scores in given.items() if attribute in coverage.settled and len(scores) < least)
+    unopposed = tuple(attribute for attribute in Attribute if attribute in coverage.settled and sum(attribute in scores for scores in opposite) < least)
+    apart = tuple(attribute for attribute, scores in given.items() if len(scores) == 2 and (scores[-1] - scores[0] > APART if scores[-1] < HALVES else scores[0] != scores[-1]))
+    requirements = (
+        (Side.REFERENCE not in comparison.origins, "something real or made to stand beside"),
+        (len(comparison.sources) > 1 and len(set(comparison.sources.values())) == 1, "two different things, as both sides hold the same pictures"),
+        (bool(comparison.missing), comparison.missing),
+        (len(judges) < least, f"{least} judges, each a person or a model of its own, and {len(judges)} count"),
+        (len(judges) >= least and bool(few), f"{least} grades for {worded(few)}, which the pictures show"),
+        (len(judges) >= least and bool(unopposed), f"{least} grades of the reference for {worded(unopposed)}"),
+        (comparison.real_reference and controls < 2, f"two pairs of real pictures at one scale, and it has {controls}"),
+        (bool(apart), f"judges who agree on {worded(apart)}"),
+        (bool(doubted), f"a reference no judge takes for made, as all do in {len(doubted)} of {controls} pairs of it"),
     )
+    return (*coverage.lacking, *(reason for applies, reason in requirements if applies))
 
 
-# --- [GRADES]
+# --- [CAPS]
 
 
-def grade(
-    comparison: Comparison,
-    coverage: Coverage,
-    token: str,
-    families: frozenset[str],
-    judgments: tuple[Judgment, ...],
-    measures: Mapping[str, float],
-    texture: Mapping[str, float],
-    history: Iterable[Grade],
-    /,
-    *,
-    at: datetime,
-) -> Outcome[Grade]:
-    """Grades a study from its blind ratings, and passes one whose judges are settled, whose evidence is whole and whose specimens stand beside the real thing untold or are wanted over a made one."""
-    medium, anchor = comparison.medium, comparison.anchor
-    settled = scales(previous for previous in history if previous.medium is medium and previous.study != comparison.study and not seen(comparison, previous)) if anchor is None else {}
-    known = {judgment.judge: settled[medium, judgment.model] for judgment in judgments if (medium, judgment.model) in settled}
-    judgments = screened(comparison, judgments, known)
-    counted = tuple(judgment for judgment in judgments if judgment.ratings and not (judgment.replaced or judgment.waiting))
-    heard = {judgment.judge: scored(comparison, judgment) for judgment in judgments}
-    given = {attribute: sorted(judgment.grades[attribute] for judgment in counted if attribute in judgment.grades) for attribute in Attribute}
-    grades = {attribute: statistics.median_low(scores) for attribute, scores in given.items() if scores}
-    moments, chosen, pairs = told(comparison, counted)
-    specimens = comparison.independent if pairs else 0
-    hidden = Share(specimens * moments.get(Discrimination.NOT_AT_ALL, 0) / max(pairs, 1), specimens if comparison.real_reference else 0)
-    wanted = Share(specimens * chosen / max(pairs, 1), specimens)
-    beside = hidden.majority if comparison.real_reference else wanted.of >= CONTESTS and wanted.mean >= SHARE
-    caps = limits(comparison, counted, families, moments)
-    score = min((overall(grades.values()), *caps.values())) if grades else None
-    within = margin(known[judgment.judge] for judgment in counted) if counted and all(judgment.judge in known for judgment in counted) else None
-    provisional = (
-        *(coverage.lacking if anchor is None else ()),
-        *lacking(comparison, counted, given, pairs),
-        *(f"{judgment.judge} replaced: {judgment.replaced}" for judgment in judgments if judgment.replaced),
-        *(f"waits for {judgment.judge}: {', '.join(judgment.waiting)}" for judgment in judgments if judgment.waiting),
-        *(f"{judgment.judge} {issue}" for judgment in judgments for issue in judgment.open),
-        *(f"{name} {comparison.motion[name] / limit:.1f} times its limit" for name, limit in MOVING.items() if comparison.motion.get(name, 0.0) > limit),
-        *(f"{judge} moved {scores.repeat:.1f} points on pictures it saw twice" for judge, scores in heard.items() if scores.repeat is not None and scores.repeat > STRAY),
-        *(cause for judgment in counted if anchor is None for cause in unsettled(medium, heard[judgment.judge], known.get(judgment.judge), judgment.judge)),
-        *((unproven(hidden, wanted),) if anchor is None and pairs and not beside else ()),
-        *((f"spread of the judges reaches {score - within:.1f}",) if score is not None and within is not None and score >= PASS and score - within <= HALVES else ()),
-    )
-    reached = grades.keys() == set(Attribute) and score is not None and score >= PASS and min(grades.values()) >= FLOOR
-    return completed(findings(comparison, counted, grades)).map(
-        lambda located: Grade(
-            at=at,
-            commit=comparison.commit,
-            subject=comparison.subject,
-            token=token,
-            medium=medium,
-            digest=comparison.digest,
-            rubric=rubric(medium),
-            route=comparison.route,
-            study=comparison.study,
-            evidence=str(comparison.folder / "comparison.json"),
-            scope=coverage.scope,
-            sources=comparison.sources,
-            samples=frozenset(frame.source for frame in comparison.frames) if anchor is not None else frozenset(),
-            origins=comparison.origins,
-            anchor=anchor,
-            calibrations=known,
-            unusable=comparison.faults,
-            capped=() if comparison.faults else tuple(caps),
-            provisional=provisional,
-            attributes={} if comparison.faults else grades,
-            overall=None if comparison.faults else score,
-            margin=within,
-            passed=reached and anchor is None and not (comparison.faults or provisional or caps),
-            told=moments,
-            hidden=hidden,
-            wanted=wanted,
-            pairs=pairs,
-            measures=measures,
-            statistics={**texture, **comparison.motion},
-            findings=located,
-            keep=tuple(dict.fromkeys(strength for judgment in counted for strength in judgment.diagnosis.strengths))[:3],
-            judges=heard,
-        )
-    )
+def named(comparison: Comparison, recognitions: Mapping[str, Recognition], side: Side, /) -> str | None:
+    """The substance a judge named on one side without knowing the subject."""
+    return next((recognition.substance for file, recognition in recognitions.items() if comparison.pictures[file].side is side), None)
 
 
-def unproven(hidden: Share, wanted: Share, /) -> str:
-    """Says what the choices of the judges do not show yet, beside the real thing or beside a made one."""
-    return (
-        f"not told from the real thing in {hidden} specimens, which does not show that most cannot be told"
-        if hidden.of
-        else f"wanted in {wanted} specimens, where a made opponent takes {SHARE:.0%} of {CONTESTS} or more"
-    )
-
-
-def limits(comparison: Comparison, judges: tuple[Judgment, ...], families: frozenset[str], moments: Mapping[Discrimination, int], /) -> Mapping[str, float]:
+def limits(comparison: Comparison, judges: tuple[Judgment, ...], chosen: tuple[Choice, ...], /) -> Mapping[str, float]:
     """Gives each reason that caps the grade, with the highest grade it leaves."""
 
     def family(name: str, /) -> bool:
         words = set(re.findall(r"\w+", name.casefold()))
-        return any(set(re.findall(r"\w+", kind.casefold())) <= words for kind in families if kind.strip())
+        return any(set(re.findall(r"\w+", kind.casefold())) <= words for kind in comparison.families if kind.strip())
 
     called = tuple(
         own
         for judgment in judges
-        if families
-        and comparison.real_reference
+        if comparison.real_reference
         and (real := named(comparison, judgment.recognitions, Side.REFERENCE)) is not None
         and family(real)
         and (own := named(comparison, judgment.recognitions, Side.CANDIDATE)) is not None
     )
     strange = tuple(name for name in called if not family(name))
-    total, soon = sum(moments.values()), moments.get(Discrimination.AT_ONCE, 0)
-    late = soon + moments.get(Discrimination.AFTER_A_LOOK, 0)
+    total = len(chosen) if comparison.real_reference else 0
+    soon = sum(choice.told is Discrimination.AT_ONCE for choice in chosen)
+    late = sum(choice.told is not Discrimination.NOT_AT_ALL for choice in chosen)
     reasons = (
         (len(called) >= 2 and 2 * len(strange) > len(called), f"called {', '.join(sorted(set(strange)))} by {len(strange)} of {len(called)}", UNNAMED),
         (total > 0 and soon >= SHARE * total, f"told at once in {soon} of {total} pairs", Discrimination.AT_ONCE.leaves),
         (late >= SHARE * total > soon, f"told in {late} of {total} pairs", Discrimination.AFTER_A_LOOK.leaves),
     )
     return {reason: limit for applies, reason, limit in reasons if applies}
-
-
-def lacking(comparison: Comparison, judges: tuple[Judgment, ...], given: Mapping[Attribute, list[float]], pairs: int, /) -> tuple[str, ...]:
-    """Names the evidence a complete grade still needs."""
-    alone, least = comparison.anchor is None, comparison.medium.judges
-    expected = max(least, len(judges)) * (TRIALS if comparison.real_reference else CONTESTS)
-    few = tuple(attribute for attribute, scores in given.items() if len(scores) < least)
-    unopposed = tuple(attribute for attribute in Attribute if sum(attribute in judgment.opponent for judgment in judges) < least)
-    apart = tuple(attribute for attribute, scores in given.items() if len(scores) == 2 and (scores[-1] - scores[0] > APART if scores[-1] < HALVES else scores[0] != scores[-1]))
-    controls = sum(pair.role is Role.REFERENCE for pair in comparison.pairs)
-    doubted = doubts(comparison, judges)
-    requirements = (
-        (alone and Side.REFERENCE not in comparison.origins, "reference captures absent"),
-        (len(comparison.sources) > 1 and len(set(comparison.sources.values())) == 1, "identical candidate and reference media"),
-        (bool(comparison.missing), f"subject gap: {comparison.missing}"),
-        (len(judges) < least, f"{len(judges)} of {least} judges"),
-        (bool(few), f"insufficient ratings for {' '.join(few)}"),
-        (alone and bool(unopposed), f"insufficient reference ratings for {' '.join(unopposed)}"),
-        (alone and comparison.real_reference and controls < 2, f"only {controls} matched reference controls"),
-        (bool(apart), f"judges apart on {' '.join(apart)}"),
-        (alone and bool(doubted), f"reference reads as made in {' '.join(sorted(doubted))}"),
-        (alone and pairs < expected, f"{pairs} of {expected} independent blind decisions"),
-    )
-    return (
-        *(f"{side} states no {', '.join(origin.lacking)}" for side, origin in comparison.origins.items() if origin.lacking),
-        *(reason for applies, reason in requirements if applies),
-        *comparison.omitted,
-    )
-
-
-def unsettled(medium: Medium, scores: Scores, scale: Calibration | None, judge: str, /) -> tuple[str, ...]:
-    """Says why the scale of a judge does not cover what it graded here."""
-    match scale:
-        case None:
-            return (f"{judge} has no settled scale for {medium}",)
-        case _:
-            untested = scores.candidate.keys() - scale.attributes
-            drifted = scores.original is not None and abs(scores.original - scale.center) > scale.reach
-    return (
-        *((f"{judge} was never shown a known loss of {' '.join(sorted(untested))}",) if untested else ()),
-        *((f"{judge} gives this photograph {scores.original:.1f} and its originals {scale.center:.1f} ± {scale.reach:.1f}",) if drifted else ()),
-    )
-
-
-# --- [DEFECTS]
-
-
-def findings(comparison: Comparison, judges: tuple[Judgment, ...], grades: Mapping[Attribute, float], /) -> Iterator[Outcome[Finding]]:
-    """Locates the five most severe differences of each attribute in their source picture, weakest attribute first."""
-    severities = tuple(Severity)
-    found = sorted(
-        (
-            (grades.get(difference.attribute, math.inf), difference.attribute, severities.index(difference.defect.severity), judgment.judge, difference, frame)
-            for judgment in judges
-            for difference in judgment.diagnosis.differences
-            if (frame := comparison.pictures.get(difference.defect.picture)) is not None and frame.side is Side.CANDIDATE and difference.defect.located(frame)
-        ),
-        key=lambda entry: entry[:4],
-    )
-
-    def located(judge: str, difference: Difference, frame: Frame, /) -> Outcome[Finding]:
-        defect = difference.defect
-        target = comparison.folder / "defects" / f"{difference.attribute}-{judge}-{content_hash(Difference, difference).hex()}.png"
-        return marked(comparison, frame, (defect.x, defect.y), defect.across, target).map(
-            lambda path: Finding(
-                judge=judge,
-                difference=difference,
-                foreseen=foreseen(comparison, judges, difference),
-                millimeters=None if frame.pitch is None else 1000.0 * frame.pitch * defect.across,
-                source_pixel=frame.source_pixel(defect.x, defect.y),
-                position=frame.position(defect.x + 0.5, defect.y + 0.5),
-                crop=str(path),
-            )
-        )
-
-    return (located(judge, difference, frame) for _, group in groupby(found, key=lambda entry: entry[1]) for _, _, _, judge, difference, frame in tuple(group)[:5])

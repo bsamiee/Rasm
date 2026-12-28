@@ -120,7 +120,7 @@ private:
         -> std::vector<graphics::materials::Forming_task>;
     auto survey_steps(std::size_t index, const graphics::materials::Window& need) -> std::vector<graphics::materials::Forming_task>;
     auto measuring_steps(const graphics::materials::Window& window, std::size_t surface) -> std::vector<graphics::materials::Forming_task>;
-    auto preparing_steps() -> std::vector<graphics::materials::Forming_task>;
+    auto preparing_steps(bool returns = true) -> std::vector<graphics::materials::Forming_task>;
     auto comparing_steps(material_bake& other, const std::function<void(const graphics::materials::Window&)>& compared) -> std::vector<graphics::materials::Forming_task>;
 
     auto plan_storms() -> void;
@@ -128,7 +128,7 @@ private:
     auto entire_steps() -> std::vector<graphics::materials::Forming_task>;
     auto fit(std::uint32_t reduction, double beside = 0.0) -> void;
     auto fitted(std::uint32_t reduction, double beside = 0.0) -> std::expected<void, graphics::scheduling::Failure>;
-    auto begin_writing(const material_window& window) -> std::expected<void, graphics::scheduling::Failure>;
+    auto begin_writing(const material_window& window, bool returns = true) -> std::expected<void, graphics::scheduling::Failure>;
     auto advance(graphics::materials::Progress progress) -> std::expected<void, graphics::scheduling::Failure>;
     auto stop() -> void;
     auto forget() -> void;

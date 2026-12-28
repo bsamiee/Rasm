@@ -3,7 +3,7 @@
 from collections.abc import Collection, Iterable, Iterator, Mapping
 import datetime
 from enum import auto, Enum, IntEnum
-from functools import reduce
+from functools import cached_property, reduce
 from itertools import chain, islice, takewhile
 import math
 from operator import add
@@ -84,7 +84,7 @@ class Forecast(msgspec.Struct, frozen=True, kw_only=True):
     finish: Option[datetime.datetime]
 
 
-class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, dict=True):
     """State of a run, one record for every machine in it.
 
     Finished tasks are held by job key, so they outlast an edited queue. `machines` holds the tasks each machine has taken and not finished.
@@ -173,7 +173,7 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
         seconds = math.fsum(queue.weight(task) * paces.get(task.job, mean) for task in self.remaining(queue)) / max(len(self.machines), 1)
         return catch(datetime.timedelta, exception=OverflowError)(seconds=seconds).to_option().map(lambda left: Forecast(left=left, finish=catch(add, exception=OverflowError)(now, left).to_option()))
 
-    @property
+    @cached_property
     def _tasks(self) -> frozenset[Task]:
         return frozenset(Task(job=key, frame=rendered.frame, tile=rendered.tile) for key, marks in self.finished.items() for rendered in marks)
 

@@ -16,7 +16,7 @@ from rasm.addons.registration.lifetimes import scoped
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 
 if TYPE_CHECKING:
     from rasm.addons.registration.declarations import Declarations

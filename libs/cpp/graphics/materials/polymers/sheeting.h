@@ -5,6 +5,7 @@
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/folding.h"
 #include "graphics/materials/structure/interlacing.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -12,14 +13,12 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/impressions.h"
 #include "graphics/materials/structure/ridges.h"
-#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -46,9 +45,9 @@ typedef struct material_lapping {
     float lean PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction a turn runs in");
     float stray PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Farthest an edge lies from its even place") USUAL(0.0F, 0.03F);
     float bead PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height of the thick edge a stretched web draws into") USUAL(0.0F, 0.0003F);
-    float cling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a lap that lies on the one below with no air between, so that light meets no face there") USUAL(0.0F, 0.9F);
+    float cling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a lap that lies on the one below with no pocket between, so that light meets no face there") USUAL(0.0F, 0.9F);
 #ifdef __METAL_VERSION__
-    auto wound(const Surface_location at, const uint seed) const -> struct Lapped_sheet;
+    auto wound(const Surface_location at, const Pattern_period period, const uint seed) const -> struct Lapped_sheet;
 #endif
 } material_lapping;
 
@@ -67,10 +66,8 @@ typedef struct ROLE(finish, 0.1F) material_sheeting {
     float flattening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief below that the press irons out") USUAL(0.0F, 0.7F);
     float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hollows left below that a sheet pressed on them sinks into");
     float matting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Gloss the pores of what lies below cost the face");
-    float air PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face where it does not touch what it lies on") USUAL(0.0F, 0.4F);
-    float pocket PARAMETER(parameter_unit_meter, 0.00001F, 1.0F, "Size of the largest pocket of that air") USUAL(0.001F, 0.03F);
+    material_patches air MEANING("Pockets where it does not touch what it lies on, and where one lap does not touch the next");
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height the sheet stands over a pocket") USUAL(0.0F, 0.0005F);
-    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of the outline of a pocket, 1 for smooth bays, 0.4 for ragged ones and 4 for one size alone") USUAL(0.4F, 1.0F);
     float drawing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the edges it is drawn tight over and of the hollows it bridges, 0 for a sheet laid without a pull") USUAL(0.0F, 0.1F);
     material_marks grains MEANING("Dust and grit caught beneath it, a depth below 0 standing the sheet up in a tent around each");
     packed_float3 dirt COLOR("Color of the dust its adhesive and laps caught, linear Rec.709");
@@ -120,17 +117,16 @@ inline auto material_strip::edge(const Surface_location own, const material_inte
 
 // --- [LAPS]
 
-inline auto material_lapping::wound(const Surface_location at, const uint seed) const -> Lapped_sheet {
+inline auto material_lapping::wound(const Surface_location at, const Pattern_period period, const uint seed) const -> Lapped_sheet {
     constexpr uint most = 12U;
     const auto turned = [&] {
-        const float2 heading = bearing(lean);
-        const Dual<2> climb = plane_axis(at, float2(-heading.y, heading.x));
-        const float first = metal::floor((climb.value - width - stray) / advance);
-        const Steps<most> turns(metal::ceil((width + 2.0F * stray) / advance) + 1.0F);
-        const Lapped_sheet found = fold(turns, Lapped_sheet{0.0F}, [&](const uint index, const Lapped_sheet held) -> Lapped_sheet {
+        const Repeating_guide turns = straight_guide(at, lean, float2(0.0F, advance), period);
+        const Dual<2> climb = turns.path.across;
+        const float first = metal::floor((climb.value - width - stray) / turns.step.y);
+        const Lapped_sheet found = fold(Steps<most>(metal::ceil((width + 2.0F * stray) / turns.step.y) + 1.0F), Lapped_sheet{0.0F}, [&](const uint index, const Lapped_sheet held) -> Lapped_sheet {
             const float number = first + float(index);
-            const float2 draw = stray * (2.0F * unit_draws(as_type<uint>(int(number)), seed).xy - 1.0F);
-            const Dual<2> above = climb - (number * advance + draw.x);
+            const float2 draw = stray * (2.0F * unit_draws(as_type<uint>(turns.row(number)), seed).xy - 1.0F);
+            const Dual<2> above = climb - (number * turns.step.y + draw.x);
             const Dual<2> inside = min(above, width + draw.y - draw.x - above);
             return {held.layers + shape_coverage(-inside), held.ridge + mound(inside, Dual<2>(3.0F * bead), Dual<2>(at.footprint())) * bead, min(held.edge, abs(inside))};
         });
@@ -147,72 +143,65 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
     return (1.0F + returned) / (1.0F - returned);
 }
 
-static inline auto bridged(const Surface_state held, const float radius) -> Dual<2> {
-    const float finest = held.surroundings.finest;
-    const auto spanned = [&] {
-        const Surface_shape shape = held.shape(radius);
-        const float2 broad = held.site.differential(surface_axes(held.site) * float3(shape.slope, 0.0F));
-        const float weight = metal::min(radius / finest, 1.0F);
-        return max(Dual<2>(-0.5F * radius * radius * (shape.convexity.x + shape.convexity.y), (broad - held.coat.slope) * (weight * weight)), 0.0F);
-    };
-    return radius * finest > 0.0F ? spanned() : Dual<2>();
-}
-
 inline auto material_sheeting::operator()(const Surface_state held) const -> Surface_state {
     const auto laid_on = [&] {
         const Surface_location at = held.site;
-        const Surface_location own = lay_axes(strip.direction, 1.0F) * at.moved(float3(float2(strip.place), 0.0F), Dual<2>(-1.0F));
-        const Lapped_sheet wound = laps.wound(at, branch(seed, 4U));
+        const float2 nearest = float2(strip.place) + held.period.length * metal::rint(safe_div(at.point.xy - float2(strip.place), held.period.length));
+        const Surface_location own = lay_axes(strip.direction, 1.0F) * at.shifted(float3(-nearest, 0.0F));
+        const Pattern_period tile = strip.width > 0.0F ? Pattern_period{} : held.period;
+        const Lapped_sheet wound = laps.wound(at, held.period, branch(seed, 4U));
         const Dual<2> edge = strip.edge(own, scrim, branch(seed, 1U));
         const Dual<2> left = max(thickness - held.surroundings.worn, 0.0F);
         const Dual<2> unworn = shape_coverage(held.surroundings.worn - thickness);
-        const Dual<2> cover = strip.width > 0.0F ? shape_coverage(edge) * unworn : unworn;
-        const Dual<2> woven = scrim(own, strip.width > 0.0F ? Pattern_period{} : held.period).height;
+        const Dual<2> cover = shape_coverage(edge) * unworn;
+        const Dual<2> woven = scrim(own, tile).height;
         const float mass = left.value * wound.layers.value + woven.value;
+
+        // --- [CONTACT]
 
         constexpr float parting = 2.0e-5F;
         constexpr float surest = 4.0F;
+        const bool spans = loose == 0U && drawing * held.surroundings.finest > 0.0F;
+        const Dual<2> bridge = spans ? max(-local_relief(held, drawing).without_unresolved_variance(), 0.0F) : Dual<2>();
+        const float tight = spans ? metal::saturate(held.shape(drawing).convexity.x * drawing) : 0.0F;
+        const float parted = surest * (metal::saturate(bridge.value / parting) - tight);
         const Impression tents = grains.active() ? grains.landed(at) : Impression{};
         const float speck = metal::saturate(2.0F * safe_div(tents.rise.value, -grains.depth * grains.size) - 1.0F);
-        const Dual<2> bridge = loose > 0U ? Dual<2>() : bridged(held, drawing);
-        const float tight = drawing > 0.0F ? metal::saturate(held.shape(drawing).convexity.x * drawing) : 0.0F;
-        const float lean = normal_quantile(metal::clamp(air, FLT_EPSILON, 1.0F - FLT_EPSILON)) + surest * (metal::saturate(bridge.value / parting) - tight);
-        const float resolved = frequency_clamp(at.footprint() / pocket);
-        const Dual<2> trapped = air > 0.0F ? rough(at, pocket, hurst, branch(seed, 2U)) + lean : Dual<2>(lean);
-        const Dual<2> pockets = air > 0.0F ? mix(Dual<2>(normal_survival(-lean)), shape_coverage(-trapped), resolved) : Dual<2>(float(lean > 0.0F));
+        const material_patches apart = with<&material_patches::seed>(air, branch(seed, 2U) + air.seed);
+        const Dual<2> pockets = apart(at, parted);
         const Dual<2> lifted = pockets + (1.0F - pockets) * tents.pressed;
-        const Dual<2> pillow = lift * air > 0.0F ? -expm1(max(trapped, 0.0F) * -2.0F) * (lift * resolved) : Dual<2>();
+        const Dual<2> pillow = lift > 0.0F ? max(with<&material_patches::border>(apart, air.size)(at, parted) * 2.0F - 1.0F, 0.0F) * lift : Dual<2>();
+        const float between = laps.width > 0.0F ? with<&material_patches::share, &material_patches::seed>(apart, 1.0F - laps.cling, branch(seed, 3U))(at).value : 0.0F;
+        const float gaps = (wound.layers.value - 1.0F) * between;
 
-        const float gaps = (wound.layers.value - 1.0F) * (1.0F - laps.cling);
-        const auto dusted = [&](const metal_surface_properties faced) { return speck > 0.0F ? phase_mixed(faced, dielectric_surface(float3(dirt), 1.0F), speck) : faced; };
+        // --- [BODY]
+
+        const auto dusted = [&](const metal_surface_properties faced, const float share) { return phase_mixed(faced, dielectric_surface(float3(dirt), 1.0F), share); };
         const auto freed = [&] {
-            return dusted(with<&metal_surface_properties::ior>(sheeted(body.filling(dielectric_surface(float3(1.0F), roughness), mass)), stacked_index(body.index(), 1.0F + gaps + float(behind))));
+            const auto film = sheeted(body.filling(dielectric_surface(float3(1.0F), roughness), mass));
+            return dusted(with<&metal_surface_properties::ior>(film, stacked_index(body.index(), 1.0F + gaps + float(behind))), speck);
         };
-        const float gloss = metal::mix(roughness, 1.0F, matting * held.pores.value);
         const auto stuck = [&] {
-            const auto ground = dusted(held.surface);
-            const auto parted = [&](const float faces) { return faces > 0.0F ? with<&metal_surface_properties::ior>(ground, body.index() * stacked_index(body.index(), faces)) : ground; };
-            return submerged(phase_mixed(parted(2.0F * gaps), parted(2.0F * gaps + 2.0F), lifted.value), body, gloss, mass);
+            const auto ground = dusted(held.surface, speck);
+            const auto faced = [&](const float faces) { return faces > 0.0F ? with<&metal_surface_properties::ior>(ground, body.index() * stacked_index(body.index(), faces)) : ground; };
+            return submerged(phase_mixed(faced(2.0F * gaps), faced(2.0F * gaps + 2.0F), lifted.value), body, metal::mix(roughness, 1.0F, matting * held.pores.value), mass);
         };
         const auto clear = loose > 0U ? freed() : stuck();
         const auto silvered = [&] { return phase_mixed(clear, submerged(metallic_beneath(dielectric_surface(), float3(metal), roughness, 0.0F), body, roughness, mass), metallizing); };
-        const auto sheet = metallizing > 0.0F ? silvered() : clear;
 
-        const Dual<2> rise = pulls.relief(straight_guide(own, 0.0F).closing(strip.width > 0.0F ? Pattern_period{} : held.period, rotation(strip.direction))) + woven * print_through
-                             + left * wound.layers + wound.ridge + pillow + bridge + tents.rise;
+        // --- [FACE]
+
+        const Dual<2> rise =
+            pulls.relief(straight_guide(own, 0.0F).closing(tile, rotation(strip.direction))) + woven * print_through + left * wound.layers + wound.ridge + pillow + bridge + tents.rise;
         const Dual<2> bed = loose > 0U ? rise : held.height * (1.0F - flattening);
         const Dual<2> face = loose > 0U ? rise : max(held.coat * ((1.0F - flattening) * following), bed) + rise;
-        const Surface_state flat = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(sheet, bed, face, max(held.edge, edge)) >> folding;
-
-        const Dual<2> border = strip.width > 0.0F ? min(abs(edge), wound.edge) : wound.edge;
-        const auto dusty = [&](const metal_surface_properties faced) {
-            const float caught = soiling * metal::exp(-border.value / soiled) * metal::saturate(1.0F + undulation(at, float3(soiled), branch(seed, 5U)).value);
-            return phase_mixed(faced, dielectric_surface(float3(dirt), 1.0F), metal::saturate(caught));
-        };
+        const Surface_state flat =
+            held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(metallizing > 0.0F ? silvered() : clear, bed, face, max(held.edge, edge)) >> folding;
         const auto covered = phase_mixed(held.surface, flat.surface, cover.value);
         const auto seen = with<&metal_surface_properties::opacity>(loose > 0U ? flat.surface : covered, loose > 0U ? held.surface.opacity * cover.value : covered.opacity);
+        const auto caught = [&] { return soiling * metal::exp(-min(abs(edge), wound.edge).value / soiled) * metal::saturate(1.0F + undulation(at, float3(soiled), branch(seed, 5U)).value); };
         return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::wear, &Surface_state::constituent>(
-            soiling * soiled > 0.0F ? dusty(seen) : seen,
+            soiling * soiled > 0.0F ? dusted(seen, caught()) : seen,
             mix(held.height, flat.height, cover),
             mix(held.coat, flat.coat, cover),
             flat.edge,

@@ -30,9 +30,10 @@
 #include "metal/operation.hpp"
 
 extern "C" {
-#include "graphics/viewport/bodies.h"
 #include "graphics/viewport/lines.h"
-#include "graphics/viewport/sections.h"
+#include "graphics/viewport/model.h"
+#include "graphics/viewport/plans.h"
+#include "graphics/viewport/view.h"
 }
 
 namespace imaging {

@@ -46,6 +46,7 @@ function(target_metal_sources target)
                     "-xc++-cpp-output;@${emulation}/language.rsp;${architecture};$<$<CONFIG:Debug>:-O2>;-fno-sanitize=integer,implicit-conversion,float-divide-by-zero,float-cast-overflow,null,vptr;$<$<BOOL:${TOOLCHAIN_SANITIZERS}>:-fsanitize=integer-divide-by-zero>"
         )
         target_sources(${target} PRIVATE "${lowered}")
+        set_property(TARGET ${target} APPEND PROPERTY LOWERED_SHADERS "${lowered}")
     endforeach()
     target_link_libraries(${target} PRIVATE rasm-emulation::rasm-emulation)
 endfunction()

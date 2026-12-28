@@ -1,7 +1,6 @@
 """What a judge answers: a substance named, a preference, ratings with located defects, a diagnosis beside the reference, and everything one judge returned."""
 
 from collections.abc import Mapping
-from functools import cached_property
 from typing import Annotated
 
 import msgspec
@@ -9,6 +8,7 @@ import msgspec
 from rasm.mahak.comparisons.pairs import Position
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, scaled, Severity
 from rasm.mahak.views.frames import Frame
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -79,11 +79,11 @@ class Difference(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
     attribute: Attribute
     defect: Defect
-    candidate: str
-    reference: str
-    cause: str
-    alternative: str
-    test: str
+    candidate: str = ""
+    reference: str = ""
+    cause: str = ""
+    alternative: str = ""
+    test: str = ""
 
 
 class Diagnosis(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -109,38 +109,41 @@ class Usage(msgspec.Struct, frozen=True, omit_defaults=True):
         return Usage(self.questions + other.questions, self.pictures + other.pictures, self.read + other.read, self.written + other.written)
 
 
-class Judgment(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+class Judgment(msgspec.Struct, frozen=True, kw_only=True):
     """Everything one judge returned, each picture named by its file in the comparison and each defect placed in the pixels of that file.
 
-    `ratings` are those of the candidate and `reference` those of the thing beside it. `repeated` pairs the ratings of
-    one question with those of the same question asked again. `fallen` lists the judge's own blind marks that it did not
-    find again beside the reference. `waiting` names questions without an answer yet, and `replaced` says why the judge
-    does not count.
+    `asked` is the model the judge was named with and `model` the one that says it answered, or every one of them.
+    `ratings` are those of the candidate and `reference` those of the thing beside it. `moves` hold how far each
+    rating moved when its question came again. `lacking` counts the blind questions without an answer, `refusals` say
+    why where somebody was asked, and `folder` is where a judge who answers by hand finds what is open. `diagnosis` is
+    None until the judge has looked at its marks beside the reference.
     """
 
     judge: str
+    asked: str
     model: str
     recognitions: Mapping[str, Recognition] = {}
     preferences: Mapping[str, Preference] = {}
     ratings: tuple[Rating, ...] = ()
     reference: tuple[Rating, ...] = ()
-    repeated: tuple[tuple[Rating, Rating], ...] = ()
-    diagnosis: Diagnosis = Diagnosis()
-    fallen: tuple[str, ...] = ()
+    moves: tuple[float, ...] = ()
+    diagnosis: Diagnosis | None = None
     usage: Usage = Usage()
-    waiting: tuple[str, ...] = ()
-    replaced: str = ""
-    open: tuple[str, ...] = ()
+    lacking: int = 0
+    refusals: tuple[str, ...] = ()
+    folder: str = ""
 
-    @cached_property
-    def grades(self) -> Mapping[Attribute, float]:
-        """The weakest blind score of each attribute of the candidate."""
-        return weakest(self.ratings)
+    @property
+    def voices(self) -> frozenset[str]:
+        """The models it can be known by. Two judges who share one are one voice."""
+        return frozenset(name.casefold() for name in (self.asked, self.model))
 
-    @cached_property
-    def opponent(self) -> Mapping[Attribute, float]:
-        """The weakest blind score of each attribute of the reference."""
-        return weakest(self.reference)
+    @property
+    def marks(self) -> tuple[Difference, ...]:
+        """Every defect it marked on the candidate before the sides were named, the most severe on the weakest rating first and one at each place."""
+        severities = tuple(Severity)
+        ranked = sorted(((rating, defect) for rating in self.ratings for defect in rating.defects), key=lambda row: (severities.index(row[1].severity), row[0].score or 0.0))
+        return tuple(group[0] for group in grouped(((defect.picture, defect.x, defect.y), Difference(rating.attribute, defect, candidate=defect.loss)) for rating, defect in ranked).values())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

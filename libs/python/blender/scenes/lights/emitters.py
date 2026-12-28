@@ -9,7 +9,7 @@ from typing import Final, Literal
 import bpy
 
 from rasm.nodes.trees.traversal import SocketOccurrence, upstream
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

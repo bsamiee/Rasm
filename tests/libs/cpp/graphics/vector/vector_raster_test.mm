@@ -847,6 +847,22 @@ TEST_CASE("A drawing with a point that is no number is refused by the place of t
     CHECK(refusal.row == 4U);
 }
 
+TEST_CASE("A plan asked for a result it cannot make is refused, beside one it makes", "[vector]") {
+    Drawing drawing{.viewport = {8, 8}};
+    drawing.draw(drawing.outline(rectangle(0, 0, 8, 8)), drawing.solid(1, 1, 1, 1));
+    const auto block = test::metal::block_of(drawing.stated());
+    REQUIRE(block);
+    const auto view = drawing.view();
+    const vector_viewing viewing{.drawing = block->data(), .views = &view, .view_count = 1U};
+    const auto asked = [&](std::uint64_t wanted) {
+        const scheduling_request request{.width = 8U, .height = 8U, .held = 1ULL << vector_picture_role_drawing, .wanted = wanted};
+        return vector_picture_plan(&viewing, &request, nullptr, 0U, nullptr);
+    };
+    constexpr auto color = 1ULL << vector_picture_role_color;
+    CHECK(asked(color) > 0U);
+    CHECK(asked(color | 1ULL << vector_picture_role_inks) == 0U);
+}
+
 TEST_CASE("Groups nested deeper than a drawing holds are refused", "[vector]") {
     Drawing drawing{.viewport = {8, 8}};
     constexpr std::uint32_t depth = 200;

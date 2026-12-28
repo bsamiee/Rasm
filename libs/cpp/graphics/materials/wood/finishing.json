@@ -7,11 +7,7 @@
         },
         "sanded": {
             "tools": [
-                {
-                    "grit": { "grooves": { "length": 0.012, "length_spread": 1.0, "width": 6e-5, "width_spread": 0.8, "depth": -2.5e-6, "depth_spread": 0.8, "orientation_spread": 0.06, "density": 0.5, "taper": 0.8, "displaced": 0.3, "seed": 21 }, "mesh": 180.0, "abundance": 1.0, "grades": 2, "bite": [0.8, 0.034] },
-                    "share": 1.0,
-                    "removal": 2e-5
-                }
+                { "grit": { "grooves": { "length": 0.012, "length_spread": 1.0, "width_spread": 0.8, "depth_spread": 0.8, "orientation_spread": 0.06, "density": 0.5, "taper": 0.8, "displaced": 0.3, "seed": 21 }, "mesh": 180.0, "abundance": 1.0, "grades": 2, "bite": [0.8, 0.034] }, "share": 1.0, "removal": 2e-5 }
             ],
             "seed": 32
         },
@@ -19,7 +15,7 @@
             "tools": [
                 {
                     "grit": {
-                        "grooves": { "length": 0.006, "length_spread": 1.0, "width": 6e-5, "width_spread": 0.8, "depth": -2.5e-6, "depth_spread": 0.8, "orientation_spread": 3.1416, "density": 0.35, "taper": 0.8, "displaced": 0.3, "seed": 23, "curvature": 400.0, "curvature_spread": 100.0 },
+                        "grooves": { "length": 0.006, "length_spread": 1.0, "width_spread": 0.8, "depth_spread": 0.8, "orientation_spread": 3.1416, "density": 0.35, "taper": 0.8, "displaced": 0.3, "seed": 23, "curvature": 400.0, "curvature_spread": 100.0 },
                         "mesh": 180.0,
                         "abundance": 1.0,
                         "grades": 2,
@@ -111,24 +107,11 @@
     "material_abrasive": {
         "wire_on_wood": { "tool": { "grit": { "unevenness": 0.25, "pad": 0.02 }, "share": 1.0, "removal": 0.0006, "reference": 0.16, "selectivity": 2.0 }, "roughness": 0.75 },
         "sanding_block": {
-            "tool": {
-                "grit": {
-                    "grooves": { "length": 0.05, "length_spread": 1.0, "width_spread": 1.0, "depth_spread": 1.0, "density": 0.6, "orientation_spread": 0.1, "taper": 0.5, "displaced": 0.15, "effaced": 0.8 },
-                    "mesh": 150.0,
-                    "bite": [0.44721, 0.05],
-                    "hardness": 0.95,
-                    "unevenness": 0.15,
-                    "pad": 0.07,
-                    "lap": 1.0,
-                    "grades": 1
-                },
-                "share": 1.0,
-                "removal": 8e-5,
-                "reference": 0.16,
-                "selectivity": 1.7,
-                "bridging": 0.03
-            },
-            "roughness": 0.55
+            "base": "hand_stone",
+            "tool": { "grit": { "grooves": { "length": 0.05, "density": 0.6, "curvature": 0.0, "curvature_spread": 0.0, "orientation_spread": 0.1 }, "mesh": 150.0, "bite": [0.44721, 0.05], "unevenness": 0.15, "pad": 0.07 }, "removal": 8e-5, "reference": 0.16, "bridging": 0.03 },
+            "tearing": 0.0,
+            "roughness": 0.55,
+            "whitening": 0.0
         },
         "orbital_sander": { "base": "sanding_block", "tool": { "grit": { "grooves": { "length": 0.006, "curvature": 400.0, "curvature_spread": 100.0, "orientation_spread": 3.1416 }, "pad": 0.125 }, "bridging": 0.02 } }
     },

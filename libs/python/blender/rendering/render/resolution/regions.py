@@ -1,17 +1,21 @@
-"""Render dimensions, pixel aspect, and camera and data windows."""
+"""Size of a scene's frame, the part of it that renders, and the pixel grids both stand on."""
 
+from collections.abc import Iterable, Mapping
 from fractions import Fraction
+from functools import partial
+from itertools import chain, combinations
 import math
 from typing import ClassVar, Final, Self
 
 import bpy
+from bpy_extras.object_utils import world_to_camera_view
 from expression import Error, NOTHING, Ok, Option, Some
-import gpu
+from mathutils import Vector
 import msgspec
 import numpy
 import OpenImageIO
 
-from rasm.addons.drawing.textures import ensure_gpu
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
@@ -23,7 +27,6 @@ from rasm.records.structs import Case
 # --- [VALUES] ---------------------------------------------------------------------------
 
 RESOLUTION: Final = Descriptor.of(bpy.types.RenderSettings, "resolution_x", bpy.types.IntProperty).prop
-INTERACTIVE_GPU_LIMIT: Final = 8192
 EDGES: Final = (("left", "border_min_x"), ("bottom", "border_min_y"), ("right", "border_max_x"), ("top", "border_max_y"))
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -35,14 +38,16 @@ class Whole(Case, frozen=True, kw_only=True):
     overscan: NonNegative = 0.0
 
 
-class RenderRegion(Case, frozen=True, kw_only=True, tag="Border"):
-    """Render border rectangle, rendered alone."""
+class RenderRegion(Case, frozen=True, kw_only=True):
+    """Render border, which renders one part of the frame, cropped to it where `crop` is set."""
 
     region: Rectangle = Rectangle()
     crop: bool = False
 
-
-type Extents = Whole | RenderRegion
+    @property
+    def members(self) -> Mapping[str, Value]:
+        """Render settings of the border."""
+        return {**{member: getattr(self.region, field) for field, member in EDGES}, "use_crop_to_border": self.crop, "use_border": True}
 
 
 class Framing(msgspec.Struct, frozen=True, kw_only=True):
@@ -55,7 +60,7 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
     pixel_aspect_x: float
     pixel_aspect_y: float
     density: float
-    extent: Extents = Whole()
+    extent: Whole | RenderRegion = Whole()
 
     @classmethod
     def of(cls, render: bpy.types.RenderSettings, overscan: float = 0.0) -> Self:
@@ -107,6 +112,11 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
         canvas, window = self.bounds
         return (window.width, window.height) if isinstance(self.extent, RenderRegion) else canvas
 
+    @property
+    def picture_size(self) -> tuple[int, int]:
+        """Pixels of the picture a render writes, the full frame around a border that does not crop it."""
+        return self.size if isinstance(self.extent, RenderRegion) and not self.extent.crop else self.pixels()
+
     def rasters(self, camera: Self) -> tuple[Raster, Raster]:
         """Builds data and original camera rasters from positive native dimensions and pixel windows."""
         (width, height), (camera_width, camera_height) = self.size, camera.size
@@ -136,15 +146,15 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
         width, height = self.size
         return msgspec.structs.replace(self, resolution_x=math.ceil(width * ratio), resolution_y=math.ceil(height * ratio), resolution_percentage=100)
 
-    def rendered(self) -> Outcome[tuple[Self, tuple[int, int]]]:
-        """Validates pixels, folding overscan into resolution within the host's resolution bounds."""
+    def rendered(self) -> Outcome[Self]:
+        """Returns the framing Blender renders, overscan folded into the resolution, refusing one outside its limits."""
         match self.pixels():
             case pixels if min(pixels) < 1:
                 return Error(Fault.of(Reason.OUTSIDE, type(self), pixels, member="at least 1 pixel per side"))
-            case pixels if not any(self.padding):
-                return Ok((self, pixels))
+            case _ if not any(self.padding):
+                return Ok(self)
             case pixels if RESOLUTION.hard_min <= min(pixels) <= max(pixels) <= RESOLUTION.hard_max:
-                return Ok((msgspec.structs.replace(self, resolution_x=pixels[0], resolution_y=pixels[1], resolution_percentage=100, extent=Whole()), pixels))
+                return Ok(msgspec.structs.replace(self, resolution_x=pixels[0], resolution_y=pixels[1], resolution_percentage=100, extent=Whole()))
             case pixels:
                 return Error(Fault.of(Reason.OUTSIDE, type(self), pixels, member=f"{RESOLUTION.hard_min} to {RESOLUTION.hard_max} pixels per side with overscan"))
 
@@ -162,12 +172,7 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
 
     def snapshot(self, ppm_base: float) -> Snapshot:
         """Returns native framing settings keeping user's density unit."""
-        extent: dict[str, Value]
-        match self.extent:
-            case RenderRegion(region=region, crop=crop):
-                extent = {**{member: getattr(region, field) for field, member in EDGES}, "use_crop_to_border": crop, "use_border": True}
-            case Whole():
-                extent = {"use_border": False}
+        extent = self.extent.members if isinstance(self.extent, RenderRegion) else {"use_border": False}
         native: dict[str, Value] = {member: getattr(self, member) for member in self.native}
         return Snapshot.of(bpy.types.RenderSettings, {**native, "ppm_factor": self.density * ppm_base, **extent})
 
@@ -175,27 +180,42 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def gpu_texture_limit() -> int:
-    """Reads the device limit after acquiring the background context when necessary."""
-    return ensure_gpu().map(lambda _: gpu.capabilities.max_texture_size_get()).to_option().filter(lambda limit: limit > 0).default_value(INTERACTIVE_GPU_LIMIT)
+def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]) -> Outcome[Rectangle]:
+    """Returns the part of the frame objects cover as the scene camera sees them, for `RenderCall.region` or a render border.
 
+    Args:
+        scene: Scene whose camera looks at them.
+        objects: Objects by the bounds of each, what lies before or behind the camera's clip planes left out.
 
-def capacity(scene: bpy.types.Scene, size: tuple[int, int], *, interactive: bool = False) -> Outcome[None]:
-    """Checks texture allocation or the full GPU canvas for a native interactive invocation."""
-    match scene.render.compositor_device, interactive:
-        case "GPU", True:
-            bound = min(gpu_texture_limit(), INTERACTIVE_GPU_LIMIT)
-        case "GPU", False:
-            bound = gpu_texture_limit()
-        case _:
-            bound = 32768
-    return (
-        Ok(size)
-        .filter_with(lambda held: max(held) <= bound, lambda held: Fault.of(Reason.OUTSIDE, "Compositor canvas", " x ".join(map(str, held)), member=f"at most {bound} pixels per side"))
-        .map(lambda _: None)
-    )
+    Returns:
+        The rectangle in shares of the frame, or the fault of a scene without a camera or of objects outside its frame.
+    """
+    camera = scene.camera
+    if camera is None or not isinstance(optics := camera.data, bpy.types.Camera):
+        return Error(Fault.of(BlenderReason.REQUIRED, scene, member="camera"))
+    view = camera.matrix_world.normalized().inverted_safe()
+    near, far = optics.clip_start, optics.clip_end
+
+    def clipped_bounds(item: bpy.types.Object) -> Iterable[Vector]:
+        world = item.matrix_world
+        corners = tuple(world @ Vector(corner) for corner in item.bound_box)
+        samples = tuple((-(view @ corner).z, corner) for corner in corners)
+        return (
+            *(point for depth, point in samples if near <= depth <= far),
+            *(
+                a.lerp(b, (plane - low) / (high - low))
+                for first, second in combinations(samples, 2)
+                for (low, a), (high, b) in (sorted((first, second), key=lambda row: row[0]),)
+                for plane in (near, far)
+                if low < plane < high
+            ),
+        )
+
+    points = tuple(world_to_camera_view(scene, camera, point).to_tuple() for point in chain.from_iterable(map(clipped_bounds, objects)))
+    region = Some(Rectangle.bounding(numpy.clip(numpy.asarray(points), 0.0, 1.0))) if points else NOTHING
+    return region.filter(lambda rect: rect.left < rect.right and rect.bottom < rect.top).to_result_with(partial(Fault.of, BlenderReason.REQUIRED, scene, member="selection in the camera frame"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RESOLUTION", "Extents", "Framing", "RenderRegion", "Whole", "capacity", "gpu_texture_limit"]
+__all__ = ["Framing", "RenderRegion", "Whole", "projected_region"]

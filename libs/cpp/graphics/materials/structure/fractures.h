@@ -178,6 +178,7 @@ struct Fracture_ground {
     Dual<2> edge MEANING("Meters to the edge of the piece in view, negative inside it") = -INFINITY;
     Dual<2> gap MEANING("Meters across the joint, and from inside a unit to the one beside it") = 0.0F;
     Surface_unit unit MEANING("Unit laid here and the one beside it, which a crack can go round"){};
+    Dual<2> sparser MEANING("Doublings of the length at which a crack opens here, as a film cracks farther apart where it lies thick") = 0.0F;
 
     Fracture_ground(const Surface_location at)
         : stock(at) {}
@@ -201,7 +202,7 @@ struct Fracture_level {
         constexpr float flattest = 0x1p-6F;
         const float upright = metal::dot(pole, at.normal());
         const float across = metal::max(metal::sqrt(metal::max(1.0F - upright * upright, 0.0F)), flattest);
-        return {(*this)(at).mapped(distance / across, 1.0F / across), metal::atan2(-upright, across)};
+        return {(*this)(at).mapped(distance / across, 1.0F / across), metal::precise::atan2(-upright, across)};
     }
 
     auto stopping(const float open) const -> Fracture_level {
@@ -591,7 +592,7 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
         return patches(self_affine<2U>(place, float3(1.0F), brownian, branch(set.seed, bands)).height, set.gathered, set.fraying);
     };
     const bool grouped = set.gathered > 0.0F && set.gathered < 1.0F && metal::min(set.band.x, set.band.y) > 0.0F;
-    const auto selected = [&] { return max(set.shortest * set.finest * exp(M_LN2_F * set.coarsening * saturate(0.5F + 0.5F * frame.gathering)), FLT_EPSILON); };
+    const auto selected = [&] { return max(set.shortest * set.finest * exp(M_LN2_F * (set.coarsening * saturate(0.5F + 0.5F * frame.gathering) + ground.sparser)), FLT_EPSILON); };
     return with<&Fracture_frame::least, &Fracture_frame::gathered>(frame, set.shortest * set.finest > 0.0F ? selected() : Dual<2>(), grouped ? banded() : Dual<2>(1.0F));
 }
 
@@ -1068,7 +1069,7 @@ template <typename State, typename Step>
         return Surface_piece{
             .key = piece.identity,
             .depth = cracks.wall(),
-            .middle = metal::packed_float2((placed(piece.center) - frame.stock.point) * reciprocal),
+            .middle = metal::packed_float2((center - frame.stock.point) * reciprocal),
             .spread = piece.joined ? metal::packed_float3(float3(0.0F)) : metal::packed_float3(float3(spread[0].x, spread[1].y, spread[0].y)),
             .wall = piece.wall.standing(frame.stock)
         };
@@ -1175,11 +1176,12 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     };
     const Dual<2> beyond = max(bare.value > 0.0F && filling.fade > 0.0F && found.edge.value < filling.fade ? fading() : 0.0F, shown);
     const auto laminated = [&] {
-        const auto along = found.stock.coordinates() * thinning;
-        const auto at = Dual_vector<3, 2>{{{found.edge, along[0], along[1]}}} * (1.0F / filling.band);
-        const Dual<2> pixel = blur / filling.band;
-        const Wander bands = wander<5U>(at.value(), grouping, brownian, 1.0F, pixel.value, branch(set.network.seed ^ found.name, laminae));
-        return Dual_vector<3, 2>::made([&](const int lane) { return composed<3>(bands.relief(lane + 1), at) + pixel.mapped(0.0F, bands.blur_rate[lane + 1]); });
+        constexpr float contrast = 0.56F;
+        const float drawn_out = thinning / filling.band;
+        const auto along = found.stock.coordinates() * drawn_out;
+        const auto side = [&](const int axis) { return float3(0.0F, found.stock.sides[axis].xy * drawn_out); };
+        const auto at = Surface_location::of(Dual_vector<3, 2>{{{found.edge * (1.0F / filling.band), along[0], along[1]}}}, metal::float2x3(side(0), side(1)));
+        return Dual_vector<3, 2>::made([&](const int lane) { return rough<5U>(at, grouping, brownian, branch(branch(set.network.seed ^ found.name, laminae), uint(lane))) * contrast; });
     };
     const bool banded = filling.band > 0.0F && (filling.banding > 0.0F || filling.feathering > 0.0F || filling.core_share > 0.0F);
     const auto layered = banded && (near || beyond.value > least_share) ? laminated() : Dual_vector<3, 2>{};

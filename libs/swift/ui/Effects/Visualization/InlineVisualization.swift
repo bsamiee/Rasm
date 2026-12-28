@@ -10,8 +10,14 @@ public import SwiftUI
 
 internal enum InlineFunction: String, EffectFunction {
     case gauge = "radial_gauge"
+    case scaled = "effect_scaled"
 
-    var usage: Shader.UsageType { .colorEffect }
+    var usage: Shader.UsageType {
+        switch self {
+        case .gauge: .colorEffect
+        case .scaled: .layerEffect
+        }
+    }
 }
 
 public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
@@ -216,30 +222,5 @@ public struct RadialGaugeEffect: DrawnEffect {
             track_opacity: opacity, glow_radius: glowRadius, glow_opacity: glowOpacity, glow_falloff: glowFalloff, tick_length: reach, tick_width: resolvedTickWidth, ticks: ticks,
             colors: UInt32(clamping: ramp.count))
         return EffectDraw(InlineFunction.gauge, geometry, colors: ([track, tickColor] + ramp).map(frame.context.resolveRGBA))
-    }
-}
-
-public struct ImageComparisonEffect: InlineSurfaceEffect {
-    public let candidate: Image
-    public let mode: RasterVisualization.Comparison
-    public let alignment: CGAffineTransform
-    public let ramp: [Color]
-
-    public init(candidate: Image, mode: RasterVisualization.Comparison, ramp: [Color], normalizedAlignment: CGAffineTransform = .identity) {
-        self.candidate = candidate
-        self.mode = mode
-        alignment = normalizedAlignment
-        self.ramp = ramp.isEmpty ? [.clear] : ramp
-    }
-
-    public func inlinePass(in frame: EffectFrame) -> InlinePass {
-        let map = metal_packed_float3x2(rows: (SIMD2(Float(alignment.a), Float(alignment.b)), SIMD2(Float(alignment.c), Float(alignment.d)), SIMD2(Float(alignment.tx), Float(alignment.ty))))
-        var record = mode.record(alignment: map, colors: UInt32(ramp.count))
-        record.reach = min(record.reach, UInt32(max(1, (Double(frame.reads()).squareRoot() - 1) / 2)), UInt32(shader_comparison_most_reach))
-        let reach = CGFloat(record.reach) * frame.context.pixelLength
-        let shader = Shader(
-            function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "image_compare_layer"),
-            arguments: [.boundingRect, .data(Data(elements: [record])), .colorArray(EffectDraw.destinationColorProbes + ramp), .image(candidate)])
-        return .layer(shader, maxSampleOffset: CGSize(width: reach, height: reach))
     }
 }

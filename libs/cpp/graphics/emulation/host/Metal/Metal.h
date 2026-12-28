@@ -54,6 +54,8 @@ struct MTL4UpdateSparseTextureMappingOperation {};
 
 enum MTLPixelFormat : NSUInteger {
     MTLPixelFormatInvalid = 0,
+    MTLPixelFormatR16Unorm = 20,
+    MTLPixelFormatR16Float = 25,
     MTLPixelFormatR32Uint = 53,
     MTLPixelFormatR32Float = 55,
     MTLPixelFormatRG16Float = 65,

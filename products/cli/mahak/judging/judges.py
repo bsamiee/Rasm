@@ -2,20 +2,20 @@
 
 from base64 import b64encode
 from collections.abc import Iterator, Mapping
-from enum import StrEnum
 from functools import partial
 import os
-from pathlib import Path
+import re
 from typing import Final, Self
 
-from expression import Error, Ok
+from expression import Error, Ok, Result
 from expression.extra.result import catch
 import httpx2
 import msgspec
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter
 
 from rasm.mahak.judging.responses import Usage
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Faults, Outcome, Reason
+from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -31,6 +31,13 @@ class Reply(msgspec.Struct, frozen=True):
     model: str
     answer: msgspec.Raw
     usage: Usage = Usage()
+
+
+class Refusal(msgspec.Struct, frozen=True):
+    """Why a service gave no answer, and whether it would refuse every other question of this run as well."""
+
+    faults: Faults
+    lasting: bool = False
 
 
 class _Part(msgspec.Struct, frozen=True):
@@ -79,22 +86,16 @@ class _Body(msgspec.Struct, frozen=True):
         )
 
 
-class Client(StrEnum):
-    """A service whose model judges, with the model asked unless one is named, the variables holding its credentials and where it answers."""
-
-    CLAUDE = "claude", "claude-opus-5-6", ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"), "ANTHROPIC_BASE_URL", "https://api.anthropic.com", "/v1/messages"
-    GPT = "gpt", "gpt-6.3-astra", ("OPENAI_API_KEY",), "OPENAI_BASE_URL", "https://api.openai.com/v1", "/responses"
-    GEMINI = "gemini", "gemini-4-carbon", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), "GOOGLE_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com", "/v1beta/interactions"
+class Client(FieldEnum):
+    """A service whose model judges, with the model asked unless one is named, the variables holding its credentials, and the variable of its base address with its own base and path."""
 
     model: str
     credentials: tuple[str, ...]
     address: tuple[str, str, str]
 
-    def __new__(cls, name: str, model: str, credentials: tuple[str, ...], variable: str, base: str, path: str) -> Self:
-        """Builds a service that holds its default model, its credentials and its address."""
-        member = str.__new__(cls, name)
-        member._value_, member.model, member.credentials, member.address = name, model, credentials, (variable, base, path)
-        return member
+    CLAUDE = "claude", "claude-opus-5-6", ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"), ("ANTHROPIC_BASE_URL", "https://api.anthropic.com", "/v1/messages")
+    GPT = "gpt", "gpt-6.3-astra", ("OPENAI_API_KEY",), ("OPENAI_BASE_URL", "https://api.openai.com/v1", "/responses")
+    GEMINI = "gemini", "gemini-4-carbon", ("GEMINI_API_KEY", "GOOGLE_API_KEY"), ("GOOGLE_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com", "/v1beta/interactions")
 
     @property
     def key(self) -> tuple[str, str] | None:
@@ -167,11 +168,15 @@ class Client(StrEnum):
                     "input": [*shown, {"type": "text", "text": question}],
                 }
 
-    async def answered(self, model: str, question: str, pictures: Mapping[str, bytes], schema: Mapping[str, object], /) -> Outcome[Reply]:
-        """Puts one question to a model in a request of its own, so it carries nothing over from another."""
+    async def answered(self, model: str, question: str, pictures: Mapping[str, bytes], schema: Mapping[str, object], /) -> Result[Reply, Refusal]:
+        """Puts one question to a model in a request of its own, so it carries nothing over from another.
+
+        Returns:
+            The reply, or a refusal, which lasts where credentials, billing or the model are at fault or the service stayed busy through every try.
+        """
         headers = {"content-type": "application/json", **self.headers(*(self.key or (self.credentials[0], "")))}
         body = msgspec.json.encode(self.request(model, question, pictures, schema))
-        tries = AsyncRetrying(stop=stop_after_attempt(5), wait=wait_exponential_jitter(initial=4.0, max=90.0), retry=retry_if_exception(_busy), reraise=True)
+        tries = AsyncRetrying(stop=stop_after_attempt(5), wait=wait_exponential_jitter(multiplier=4.0, max=90.0), retry=retry_if_exception(_busy), reraise=True)
 
         async def sent() -> bytes:
             async with httpx2.AsyncClient(timeout=httpx2.Timeout(PATIENCE, connect=30.0)) as service:
@@ -181,15 +186,16 @@ class Client(StrEnum):
         try:
             raw = await tries(sent)
         except httpx2.HTTPStatusError as error:
-            return Error(Fault.of(Reason.FAILED, self, f"{error.response.status_code} {error.response.text[-600:]}"))
+            status = error.response.status_code
+            return Error(Refusal(Fault.of(Reason.FAILED, self, f"{status} {error.response.text[-600:]}"), lasting=status in {401, 402, 403, 404} or _busy(error)))
         except httpx2.RequestError as error:
-            return Error(Fault.of(Reason.FAILED, self, repr(error)))
+            return Error(Refusal(Fault.of(Reason.FAILED, self, repr(error)), lasting=_busy(error)))
         held = catch(msgspec.json.Decoder(_Body).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.INVALID, self))
-        return held.bind(lambda reply: reply.reply(self, len(pictures)))
+        return held.bind(lambda reply: reply.reply(self, len(pictures))).map_error(Refusal)
 
 
 class Judge(msgspec.Struct, frozen=True):
-    """One voice of a panel: a model this product asks itself, or any other name, which gets its questions in a folder."""
+    """One voice of a panel: a model this product asks itself, called by the name of that model, or anyone else by a name of their own, who gets the questions in a folder."""
 
     name: str
     model: str
@@ -200,18 +206,19 @@ class Judge(msgspec.Struct, frozen=True):
         """Reads `NAME` or `NAME:MODEL`, refusing a service without its credentials and a name no folder can carry.
 
         Returns:
-            The judge, a service asked for a model of the caller's choice under the name of that model, so two models of one service can sit side by side.
+            The judge. Whoever answers in a folder and names no model is a person, whose own name stands for one.
         """
-        name, _, model = text.strip().partition(":")
-        match next((client for client in Client if client == name), None):
-            case None if name and Path(name).name == name:
-                return Ok(cls(name, model or name))
-            case None:
-                return Error(Fault.of(Reason.INVALID, text, "a judge's name also names its folder"))
-            case client if client.key is None:
+        name, _, model = (part.strip() for part in text.partition(":"))
+        client = next((client for client in Client if client == name), None)
+        asked = model or (name if client is None else client.model)
+        called = name if client is None else asked
+        match client:
+            case Client(key=None):
                 return Error(Fault.of(Reason.ABSENT, "environment", member=f"{' or '.join(client.credentials)} for {name}"))
-            case client:
-                return Ok(cls(model or name, model or client.model, client))
+            case _ if re.fullmatch(r"\w[\w.:+@ -]*", called) is None:
+                return Error(Fault.of(Reason.INVALID, text, "a judge's name also names its folder"))
+            case _:
+                return Ok(cls(called, asked, client))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

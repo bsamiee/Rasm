@@ -7,6 +7,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/pictures.h"
+#include "rows.h"
 #include "world.h"
 #endif
 
@@ -30,7 +31,7 @@ typedef struct simulation_wave_step {
     float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time the frame covers");
 } simulation_wave_step;
 
-static_assert(sizeof(simulation_wave_step) == 64U && alignof(simulation_wave_step) == 4U && __builtin_offsetof(simulation_wave_step, speed) == 48U);
+static_assert(sizeof(simulation_wave_step) == 76U && alignof(simulation_wave_step) == 4U && __builtin_offsetof(simulation_wave_step, speed) == 60U);
 
 #ifndef __METAL_VERSION__
 
@@ -49,8 +50,9 @@ typedef struct simulation_wave_scene {
     float damping PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "Rate at which motion dies") USUAL(0.0F, 5.0F);
     float absorption PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of the layer before an open side that takes in waves");
     uint32_t passing MEANING("1 where a texture named here is written again after the frame it served. Its frames are then solved once, and a time that needs them again is refused");
-    const simulation_body* _Nullable bodies MEANING("What stands in the waves and reflects them. The field of a stored shape holds the address of its texture object");
+    const simulation_body* _Nullable bodies MEANING("What stands in the waves and reflects them");
     size_t body_count PARAMETER(parameter_unit_one, 0, simulation_most_bodies, "Bodies given");
+    simulation_fields follows MEANING("Fields that shapes and numbers of the bodies follow");
     METAL_OBJECT(MTLTexture) _Nullable forcing MEANING("Volume texture of the acceleration of the height, in m/s2");
     METAL_OBJECT(MTLTexture) _Nullable speeds MEANING("Volume texture of the share of the speed at each place, from 0 to 1");
     METAL_OBJECT(MTLTexture) _Nullable raised MEANING("Volume texture of the heights the surface takes, at rest, as this scene begins. Null to go on from where it is");
@@ -74,8 +76,8 @@ extern "C" {
 
 // --- [PASS_ORDER]
 
-[[gnu::nothrow]] MEANING("Divides a frame into steps its fastest wave cannot outrun, and refuses one that needs more than 4,096") size_t
-    simulation_waves_plan(const simulation_wave_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Divides a frame into steps its fastest wave cannot outrun, and refuses one that needs more than 4,096") size_t simulation_waves_plan(
+    const simulation_wave_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 // --- [SOLVER]
 
@@ -87,10 +89,10 @@ extern "C" {
     void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Holds from the next frame the world solves. Earlier ones keep the scenes they ran with, and heights another edit at the same frame raised stay") scheduling_status
-    simulation_waves_edit(simulation_waves* waves, const simulation_wave_scene* scene, void* _Nullable* _Nullable error);
+simulation_waves_edit(simulation_waves* waves, const simulation_wave_scene* scene, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Fills a volume with a quantity of a frame, at the slot the volume already names. The frame keeps its texture") scheduling_status
-    simulation_waves_field_read(const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_picture* volume, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Fills a volume with a quantity of a frame, at the slot the volume already names. The frame keeps its texture") scheduling_status simulation_waves_field_read(
+    const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_picture* volume, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void simulation_waves_destroy(simulation_waves* _Nullable waves);
 

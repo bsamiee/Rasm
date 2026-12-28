@@ -150,7 +150,7 @@ private let stylePasses: [NamedPass<StyleFrame>] = [
     NamedPass(name: "planeGrid", answer: drawing(on: 1e-4...1)) { view, target throws(RenderingError) in
         let rows = viewport_mark.grid(
             every: 10, minor: SIMD4(0.4, 0.4, 0.45, 0.4), heavy: SIMD4(0.6, 0.6, 0.7, 0.7), horizontal: SIMD4(0.9, 0.2, 0.2, 1), vertical: SIMD4(0.2, 0.85, 0.3, 1), width: 1, heavyWidth: 1.4)
-        return [try viewport_marks.grid.with { $0.reach = 30 }.pass(rows, on: view.plane, behind: view.surface.worldPosition, camera: view.camera, into: target)]
+        return [try viewport_marks.grid.with { $0.reach = 30 }.pass(rows, over: view.surface, on: view.plane, camera: view.camera, into: target)]
     },
     NamedPass(name: "isolineBands", tags: ["labels": "off"], answer: drawing(on: 0.01...1)) { view, target throws(RenderingError) in
         [try view.contours.pass(view.scalar, into: target)]

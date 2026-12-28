@@ -6,15 +6,16 @@ from enum import auto, StrEnum
 from functools import cache, reduce
 import math
 from pathlib import Path
-from typing import Annotated, Final
+from typing import Annotated, Final, override
 
+from cyclopts.types import PositiveFloat
 from expression import Ok
 import msgspec
 import OpenImageIO
 
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.views.frames import Card, Conditions, Frame, Scale
+from rasm.mahak.views.frames import Card, Conditions, Frame, requested, Scale, Side
 from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.formats import Format
 from rasm.rasters.files.images import display_size, opened
@@ -202,7 +203,52 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
     motion: Mapping[str, float] = {}
 
 
+class ListedShot(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+    """One picture a producer is to take: the entry its manifest takes, the columns and rows to take it at and the seconds a clip lasts."""
+
+    capture: Capture
+    pixels: tuple[int, int]
+    seconds: float | None = None
+
+    @override
+    def __str__(self) -> str:
+        capture, (columns, rows) = self.capture, self.pixels
+        amounts = ((capture.width, "m across"), (capture.elevation, "degrees above the surface"), (capture.thickness, "m thick"), (self.seconds, "s"), (capture.rate, "frames a second"))
+        return f"{capture.file}: {', '.join((f'{columns} by {rows} px', *(f'{amount:g} {unit}' for amount, unit in amounts if amount is not None)))}"
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def shots(medium: Medium, /, *, thickness: PositiveFloat | None = None) -> tuple[ListedShot, ...]:
+    """Print every picture a complete grade of a medium needs, each as the entry a capture manifest takes.
+
+    Args:
+        medium: What the pictures are graded as.
+        thickness: Meters light from behind crosses in the substance, which adds its views in that light.
+
+    Returns:
+        One entry for each still and each clip, its file named for what it shows.
+    """
+
+    def listed(frame: Frame, /) -> ListedShot:
+        capture = Capture(
+            file=f"{msgspec.structs.replace(frame, index=None, time=None).match}.{'png' if frame.rate is None else 'mov'}",
+            view=frame.view,
+            light=frame.light,
+            rig=frame.lighting,
+            channel=frame.channel,
+            setting=frame.setting,
+            place=frame.place,
+            rate=frame.rate,
+            form=frame.form,
+            width=frame.width,
+            elevation=frame.elevation,
+            thickness=frame.thickness,
+        )
+        return ListedShot(capture=capture, pixels=(frame.columns, frame.rows), seconds=(frame.view.shot.seconds if frame.view is not None else 0.0) or None)
+
+    return tuple(listed(frame) for frame in requested(Side.CANDIDATE, medium.views, thickness=thickness) if frame.index in {None, 0})
 
 
 @cache

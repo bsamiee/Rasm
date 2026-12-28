@@ -12,7 +12,7 @@ from mathutils import Matrix, Vector
 import msgspec
 
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.evaluation.transforms import matrix_rows
+from rasm.datablocks.evaluation.arrays import matrix_rows
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import combined, Fault, Outcome, Reason
 

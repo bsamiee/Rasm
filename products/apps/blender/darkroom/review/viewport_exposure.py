@@ -33,7 +33,7 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.luts.sampling import Sampling
 from rasm.compositing.panels.viewers import READ
-from rasm.datablocks.evaluation.transforms import matrix_rows
+from rasm.datablocks.evaluation.arrays import matrix_rows
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Equals

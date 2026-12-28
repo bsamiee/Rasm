@@ -647,35 +647,11 @@
             ]
         },
         "sgraffito": {
-            "source": "mvm-ag.ch, Sgraffito: a mortar colored through, 5 mm at most, under one in the natural color, scratched while both are soft. The upper coat is at the low end of the 2 to 4 mm an intonachino takes. Colors are estimates. The medallion of a star, eight petals and two rings is drawn here, one to a square meter. A design hands the figure a drawing of its own",
+            "source": "mvm-ag.ch, Sgraffito: a mortar colored through, 5 mm at most, under one in the natural color, scratched while both are soft. The upper coat is at the low end of the 2 to 4 mm an intonachino takes. Colors are estimates. The chain of that name cuts a drawing through the upper coat",
             "coats": [
                 { "name": "undercoat", "base": "floated" },
                 { "name": "float", "base": "lime_finish", "mix": { "matrix": { "body": { "color": [0.085, 0.07, 0.062] }, "seed": 181 } }, "thickness": 0.005 },
-                {
-                    "name": "finish",
-                    "base": "lime_finish",
-                    "mix": { "matrix": { "seed": 182 } },
-                    "thickness": 0.002,
-                    "figure": {
-                        "field": {
-                            "stage": "field_shape",
-                            "figures": [
-                                { "base": "ring", "shape": { "first": [0.37, 0.37, 2.0, 0.05] } },
-                                { "base": "ring", "shape": { "first": [0.42, 0.42, 2.0, 0.02] } },
-                                { "base": "star", "shape": { "first": [0.17, 0.17, 8.0, 0.235] } },
-                                { "base": "petal", "shape": { "first": [0.2033, 0.0842, 0.2679, 0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
-                                { "base": "petal", "shape": { "first": [0.0842, 0.2033, 0.111, 0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
-                                { "base": "petal", "shape": { "first": [-0.0842, 0.2033, -0.111, 0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
-                                { "base": "petal", "shape": { "first": [-0.2033, 0.0842, -0.2679, 0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
-                                { "base": "petal", "shape": { "first": [-0.2033, -0.0842, -0.2679, -0.111], "second": [0.008, 0.026, 0.0, 0.0] } },
-                                { "base": "petal", "shape": { "first": [-0.0842, -0.2033, -0.111, -0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
-                                { "base": "petal", "shape": { "first": [0.0842, -0.2033, 0.111, -0.2679], "second": [0.008, 0.026, 0.0, 0.0] } },
-                                { "base": "petal", "shape": { "first": [0.2033, -0.0842, 0.2679, -0.111], "second": [0.008, 0.026, 0.0, 0.0] } }
-                            ],
-                            "place": { "origin": [0.5, 0.5, 0.0] }
-                        }
-                    }
-                }
+                { "name": "finish", "base": "lime_finish", "mix": { "matrix": { "seed": 182 } }, "thickness": 0.002 }
             ]
         },
         "scaffold_days": { "base": "three_coat_lime", "source": "A finish floated in days of one scaffold lift of 2 m by 6 m, each day lapping the last. Sizes and tone are estimates", "coats": [{ "name": "undercoat" }, { "name": "float" }, { "name": "finish", "tool": { "day": [6.0, 2.0] }, "variety": 0.05 }] },

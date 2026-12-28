@@ -16,7 +16,7 @@ from rasm.datablocks.rna.structs import struct_at
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.traversal import successors
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -43,4 +43,4 @@ def render_rasters(scene: bpy.types.Scene, namespace: str, /) -> Outcome[tuple[R
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["render_rasters", "state_rasters", "stated_rasters"]
+__all__ = ["render_rasters", "stated_rasters"]

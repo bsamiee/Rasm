@@ -5,12 +5,12 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 #include "hairs.h"
-#include "motif.h"
 #include "yarn.h"
 #include "yarn_order.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/rows.h"
@@ -69,7 +69,7 @@ typedef struct ROLE(substance, 0.02F) material_weave {
     material_yarn_dye_rows dyes MEANING("Dyes the orders name");
     material_draft ground MEANING("Interlacing of the cloth");
     material_draft pattern MEANING("Interlacing inside the figure");
-    material_weave_figure figure;
+    material_guide figure PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of the figure, below 0 inside. None where it follows no field");
     material_selvage selvage;
     material_hairs hairs;
     float rise PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Height a long float gains over its cloth, in yarn diameters per yarn it passes") USUAL(0.0F, 0.4F);
@@ -89,7 +89,7 @@ typedef struct ROLE(substance, 0.02F) material_weave {
         return yarn > 0U && yarn <= creel.count ? wound : usual;
     }
 
-    auto spacings() const -> metal::array<Pattern_steps, 4>;
+    auto spacings() const -> metal::array<Pattern_steps, 3>;
 #endif
     STAGE
 } material_weave;
@@ -180,18 +180,12 @@ static inline auto float_arch(const float cell, const Dual<2> share, const Cross
 
 // --- [FABRIC]
 
-inline auto material_weave::spacings() const -> metal::array<Pattern_steps, 4> {
+inline auto material_weave::spacings() const -> metal::array<Pattern_steps, 3> {
     const auto length = [&](const uint side, const material_yarn_order& order) {
         const Order_extent extent = order_extent(order, [&](const material_yarn_run run) { return run.pitch > 0.0F ? run.pitch : yarns_of(side, run.yarn)->pitch; });
         return float(yarn_repeat(ground.repeat()[side], uint(extent.yarns))) * extent.length / extent.yarns;
     };
-    const float2 steps = metal::select(float2(0.0F), figure.extent, figure.drawn());
-    return {
-        {Pattern_steps{float2(length(0U, ends), 0.0F), float2(0.0F, length(1U, picks)), 0.0F},
-            Pattern_steps{float2(steps.x, 0.0F), float2(0.0F, steps.y), 0.0F},
-            dye_steps(warp.yarn.dyeing, warp.pitch, true),
-            dye_steps(weft.yarn.dyeing, weft.pitch)}
-    };
+    return {{Pattern_steps{float2(length(0U, ends), 0.0F), float2(0.0F, length(1U, picks)), 0.0F}, dye_steps(warp.yarn.dyeing, warp.pitch, true), dye_steps(weft.yarn.dyeing, weft.pitch)}};
 }
 
 template <bool Embedded>
@@ -200,7 +194,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     constexpr uint window = 2U * middle + 1U;
     constexpr uint neighbors = 3U;
     const bool back = reverse != 0U;
-    const bool drawn = figure.drawn();
+    const bool drawn = figure.field != 0U;
     const bool edged = selvage.width > 0.0F;
 
     // --- [LOOM_WIDTH]
@@ -221,7 +215,11 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const float every_end = 2.0F * rim.yarns + inner_ends;
     const float2 pitch(edged ? inner / inner_ends : grid.pitch.x, grid.pitch.y);
     const float2 stretch = pitch / usual;
-    const material_weave_figure motif = drawn ? with<&material_weave_figure::extent>(figure, Lattice_repeat::fitted(period, figure.extent).pitch) : figure;
+    const auto drawing_at = [&](const float2 at, const float width) { return held.stock.shifted(float3(at - held.stock.point.xy, 0.0F)).widened(width / held.stock.footprint()); };
+    const auto drawn_share = [&](const float2 at, const float width) {
+        const Surface_location there = drawing_at(at, width);
+        return plane_field(there, shape_coverage(figure(there)));
+    };
 
     const auto wound = [&](const uint side, const float sought, const auto by) -> Wound_yarn {
         constexpr bool counted = decltype(by)::value;
@@ -267,7 +265,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const float sum = group.x + group.y;
             return sum - 2.0F * metal::floor(0.5F * sum) < 0.5F;
         };
-        const bool up = edge >= 0.0F && selvage.rib > 0U ? ribbed() : drawn && motif.share(at).value > 0.5F ? pattern(numbers) : ground(numbers);
+        const bool up = edge >= 0.0F && selvage.rib > 0U ? ribbed() : drawn && figure(drawing_at(at, 0.0F)).value < 0.0F ? pattern(numbers) : ground(numbers);
         return up != back;
     };
     const auto kinds = [&](const auto step) {
@@ -331,7 +329,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const Dual<2> free = ends.runs.count > 1U ? smoothstep(0.0F, 0.75F * reach, border) : Dual<2>(1.0F);
             const auto at = placed(float2(0.0F), pixel).moved(point);
             const auto wave = gradient_noise(branch(seed, 3U)).repeating(held.period.length, reach)(at);
-            return free * wave * (reach * metal::sqrt(2.0F * yarns->slack) / (M_PI_F * noise_deviation));
+            return free * wave * (reach * metal::sqrt(0.5F * yarns->slack) / (M_PI_F * noise_deviation));
         };
         return yarns->slack * yarns->pucker > 0.0F ? gathered() : Dual<2>();
     };
@@ -353,7 +351,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const auto point = strained(straight);
         const auto beside = [&](const uint side) {
             const float number = wound(side, point[int(side)].value, by_place).number;
-            return collected([&](const uint index) { return feed(side, number + float(index) - float(middle)); }, metal::make_integer_sequence<uint, window>{});
+            return collected<window>([&](const uint index) { return feed(side, number + float(index) - float(middle)); });
         };
         const metal::array<metal::array<Loom_yarn, window>, 2> loom{{beside(0U), beside(1U)}};
         const uint raised_ends = fold(Steps<window * window>(), 0U, [&](const uint index, const uint bits) {
@@ -394,7 +392,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const metal::array<Weave_span, 2> spans{{interval(0U), interval(1U)}};
         const Dual<2> gathers = puckered ? puckers(point) : Dual<2>();
         const auto local = metal::transpose(metal::float2x2(point[0].slope, point[1].slope)) * footprint;
-        const Dual<2> inside = drawn ? composed<2>(motif.inside(point.value(), metal::max(metal::length(local[0]), metal::length(local[1]))), point) : Dual<2>();
+        const Dual<2> inside = drawn ? composed<2>(drawn_share(point.value(), metal::max(metal::length(local[0]), metal::length(local[1]))), point) : Dual<2>();
 
         const auto laid = [&](const uint index) -> Yarn_section {
             const uint side = index / neighbors;
@@ -513,7 +511,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const bool outside = edged && side == 1U && (point[0].value < -0.5F * pitch.x || point[0].value > selvage.width + 0.5F * pitch.x);
             return strand.diameter <= 0.0F ? Yarn_section{} : outside ? returned() : partner != 0.0F ? twined() : straight_on();
         };
-        const auto sections = collected(laid, metal::make_integer_sequence<uint, 2U * neighbors>{});
+        const auto sections = collected<2U * neighbors>(laid);
         return composite_yarn_sections(
             sections,
             [&](const uint index) {
@@ -558,7 +556,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const Wound_yarn own = wound(uint(axis), strayed[axis], by_place);
             return (point[axis] - own.center) / own.pitch + (own.number + 0.5F);
         });
-        const Dual<2> in_figure = drawn ? composed<2>(motif.inside(strayed, width), point) : Dual<2>();
+        const Dual<2> in_figure = drawn ? composed<2>(drawn_share(strayed, width), point) : Dual<2>();
         const auto count = Dual_vector<2, 2>::made([&](const int axis) { return max(span[axis] / pitch[axis], 1.0F); });
         const auto resolved = [&](const uint2 repeat) {
             const float extent = metal::min(0.5F * float(metal::max(repeat.x, repeat.y)), float(widest - 1U));

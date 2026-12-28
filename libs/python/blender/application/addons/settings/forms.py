@@ -17,7 +17,7 @@ from rasm.datablocks.ids.references import embedding_id, IdReference
 from rasm.datablocks.rna.enums import EnumRow
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.faults import Outcome
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

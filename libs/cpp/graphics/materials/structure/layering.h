@@ -350,7 +350,7 @@ struct Split_face {
 
 // --- [DEFORMATION]
 
-inline auto material_fold::restored(const Strata_point held, const uint field) const -> Strata_point {
+[[gnu::always_inline]] inline auto material_fold::restored(const Strata_point held, const uint field) const -> Strata_point {
     constexpr float lacunarity = 2.0F;
     const Steps<material_fold_octaves> steps(octaves);
     const Strata_point flat = with<&Strata_point::along, &Strata_point::origin>(held, held.along - held.depth * shear, held.origin - float3(held.origin.y * shear, 0.0F, 0.0F));
@@ -374,7 +374,7 @@ inline auto material_fold::restored(const Strata_point held, const uint field) c
     return steps.count > 0U && amplitude > 0.0F && calm < 1.0F ? unfolded() : flat;
 }
 
-static inline auto unfolded(const material_fold_rows folds, const Strata_point block, const uint seed) -> Strata_point {
+[[gnu::always_inline]] static inline auto unfolded(const material_fold_rows folds, const Strata_point block, const uint seed) -> Strata_point {
     return fold(Steps<field_rows_limit>(folds.count), block, [&](const uint generation, const Strata_point held) {
         const material_fold wave = folds.first[generation];
         return wave.restored(held, branch(seed, generation));
@@ -397,7 +397,7 @@ inline auto material_shear::travel(const Dual<3> depth, const uint field) const 
     return spacing > 0.0F && strain * width > 0.0F ? sheared() : Dual<3>(0.0F);
 }
 
-inline auto material_flow::restored(const Surface_location at) const -> Flowed {
+[[gnu::always_inline]] inline auto material_flow::restored(const Surface_location at) const -> Flowed {
     const auto axes = attitude();
     const Strata_point flat = unfolded(folds, Strata_point::framed(attitude, at), seed);
     const Dual<3> travel = shear.travel(flat.depth, seed);
@@ -405,7 +405,7 @@ inline auto material_flow::restored(const Surface_location at) const -> Flowed {
     return {metal::float3x3(axes[1], axes[0], axes[2]) * still.location(), length(gradient(travel)).pulled_back(flat.pixel)};
 }
 
-inline auto material_layering::restored(const Strata_point block) const -> Strata_point {
+[[gnu::always_inline]] inline auto material_layering::restored(const Strata_point block) const -> Strata_point {
     const Strata_point flat = unfolded(folds, block, seed);
     const auto ringed = [&] {
         const Dual<3> along = flat.along + flat.origin.x;
@@ -418,7 +418,7 @@ inline auto material_layering::restored(const Strata_point block) const -> Strat
     return curvature > 0.0F ? ringed() : flat;
 }
 
-inline auto material_layering::restored(const Surface_location at) const -> Strata_point { return restored(Strata_point::framed(attitude, at)); }
+[[gnu::always_inline]] inline auto material_layering::restored(const Surface_location at) const -> Strata_point { return restored(Strata_point::framed(attitude, at)); }
 
 inline auto material_accretion::grown(const Strata_point floor, const uint field) const -> Strata_point {
     const float2 pitch(nuclei);
@@ -611,7 +611,7 @@ inline auto material_layering::graded_layer(const Strata_point at, const materia
     return laminated ? fine() : bed(at, bedded ? graded : Layer_grading{});
 }
 
-inline auto material_flow::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_flow::operator()(const Surface_state held) const -> Surface_state {
     const Flowed before = restored(held.stock);
     return held.with<&Surface_state::stock, &Surface_state::strain>(before.stock, Differential(held.strain.field() + before.strain));
 }
@@ -658,7 +658,7 @@ inline auto material_seam::laid(const Stratigraphy_sample layers, const uint fie
 }
 
 template <typename Reader, int N>
-static inline auto stepped(const Reader at, const Dual<N> place, const float riser) -> Dual<N> {
+[[gnu::always_inline]] static inline auto stepped(const Reader at, const Dual<N> place, const float riser) -> Dual<N> {
     const float run = 1.0F - riser;
     return at.averaged(wave_form(run, 0.0F, riser), place) * -run;
 }

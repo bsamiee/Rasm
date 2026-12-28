@@ -5,7 +5,6 @@
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/detachment.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/rows.h"
@@ -68,8 +67,8 @@ typedef struct material_sawn_joints {
 } material_sawn_joints;
 
 typedef struct ROLE(substance, 1.5F) material_concrete {
-    material_matrix matrix MEANING(
-        "Hardened paste at half its weight of water with four fifths of the cement set, its skin what the form closed over the sand, its relief that of the face a tear leaves");
+    material_matrix matrix
+        MEANING("Hardened paste at half its weight of water with four fifths of the cement set, its skin what the form closed over the sand, its relief that of the face a tear leaves");
     material_cement cement;
     material_batch_rows batches MEANING("Mixes the lifts or sheets were cast from, one gray where none is stated");
     material_aggregate aggregate MEANING("Stone and sand in the mix, its film the paste the form keeps over the stones");
@@ -82,8 +81,8 @@ typedef struct ROLE(substance, 1.5F) material_concrete {
     material_lifts lifts;
     material_formwork form;
     material_ties ties;
-    material_detachment skin MEANING("Skin that came away with the form. Its share is what a bare lining tears off after a day");
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth the skin broke to, thinning to its border") USUAL(0.001F, 0.006F);
+    material_patches skin MEANING("Skin that came away with the form, its share what a bare lining tears off after a day and its border the width over which the break thins out");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth the skin broke to") USUAL(0.001F, 0.006F);
     material_fractures cracks MEANING("Cracks through the body as it dried and settled");
     material_sawn_joints joints MEANING("Joints sawn in a slab");
     uint32_t seed SEED("Draw of the batches and the films");
@@ -162,12 +161,12 @@ inline auto material_cement::set(const material_matrix matrix, const float ratio
 
     // --- [LOSSES]
 
-    const Layer_loss torn = depth > 0.0F ? skin.torn(lined.board, lined.weakness, lined.draw) : Layer_loss{};
-    const Dual<2> fallen = torn.share.value > 0.0F ? torn.share * (1.0F - exp(min(torn.inside, 0.0F) / depth)) * depth : Dual<2>();
+    const Dual<2> torn = depth > 0.0F ? with<&material_patches::seed>(skin, branch(skin.seed, lined.draw))(lined.board, lined.weakness) : Dual<2>();
+    const Dual<2> fallen = torn * depth;
     const Dual<2> soft = exposure.recess > 0.0F ? washing(held.site) * exposure.recess : Dual<2>();
     const Dual<2> wash = soft + lined.washed;
-    const Dual<2> gone = 1.0F - (1.0F - torn.share) * (1.0F - saturate(wash / finest_relief));
-    const Dual<2> broken = 1.0F - (1.0F - torn.share) * (1.0F - lined.state.unit.broken.field());
+    const Dual<2> gone = 1.0F - (1.0F - torn) * (1.0F - saturate(wash / finest_relief));
+    const Dual<2> broken = 1.0F - (1.0F - torn) * (1.0F - lined.state.unit.broken.field());
     const Dual<2> cut = fallen + lined.state.unit.break_depth.field();
     const Dual<2> whole = 1.0F - saturate((worn + cut + wash) / metal::max(matrix.skin.thickness, finest_relief));
 

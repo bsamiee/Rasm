@@ -1,154 +1,276 @@
-"""Private multi-part 32-bit float EXR receipts from one queue producer, shared across delivery processes."""
+"""Passes of a scene kept on disk, whole frames or tiles, which a render reads back in place of rendering them again."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Iterable
 from contextlib import ExitStack
-from functools import lru_cache, partial
-from hashlib import file_digest
+from functools import partial
+from itertools import chain
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import perf_counter
+from typing import Final
 
 import bpy
-from expression import Error, Ok, option
-from expression.collections import seq
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.addons.addon import Addon
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
-from rasm.rasters.analysis.temporal import TemporalFrame
-from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.hashes import content_hash
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.structs import struct_at
+from rasm.datablocks.rna.writes import write
+from rasm.rasters.files.buffers import Depth
+from rasm.rasters.files.formats import Storage
+from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
+from rasm.rasters.frames import Rectangle
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.files import make_folder, remove_file
+from rasm.records.hashes import content_hash, file_hash
 from rasm.render.cameras.views import render_views
 from rasm.render.capture.passes import capture_passes
-from rasm.render.execution.engines import Engine, Tile
-from rasm.render.queues.temporal import Temporal
+from rasm.render.execution.render import rendered_as, rendered_scenes
+from rasm.render.execution.replay import COLOR_PASS, EnginePass, LayerPasses, MOTION_PASS, ScenePasses, stored_layers, StoredTile, Tile
 from rasm.render.resolution.regions import Framing
 from rasm.render.view_layers.selection import used
-from rasm.render_jobs.queues.inventory import Job
+from rasm.render_jobs.queues.inventory import tile_regions
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+DENOISER_REACH: Final = 202
+GUIDES: Final = ("Denoising Normal", "Denoising Albedo")
+NOISY_PASS: Final = EnginePass(name="Noisy Image", chanid="RGBA")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class RawStore(msgspec.Struct, frozen=True, kw_only=True):
-    """Location, scope, and validation of a producer's private lossless 32-bit multi-part EXR receipts."""
+class _Region(msgspec.Struct, frozen=True, kw_only=True):
+    """Pixels of a tile, and those rendered for it, both from the bottom left of the frame, `area` the corner the render starts at."""
 
-    job: Job
-    addon: Addon
+    area: tuple[int, int]
+    tile: tuple[int, int, int, int]
+    rendered: tuple[int, int, int, int]
 
-    def _decoded(self, file: Multilayer, scene: bpy.types.Scene, frame: int) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-        """Decodes 32-bit float lossless multi-part EXR parts and verifies view, layer, and vector/depth coverage."""
-        _, window = Framing.of(scene.render).bounds
-        views = {view.name for view in render_views(scene.render)} or {""}
-        passes = {Engine.combined, Engine.vector} if scene.name == self.job.scene else {Engine.combined}
-        shape = window.height, window.width
-        header = file.parts.get(0)
+    def stored(self, file: Multilayer, /) -> StoredTile:
+        """Places a file of the rendered pixels where its tile goes."""
+        (x, y, width, height), (left, bottom, _, tall) = self.tile, self.rendered
+        window = OpenImageIO.ROI(x - left, x - left + width, tall - (y - bottom) - height, tall - (y - bottom))
+        return StoredTile(file=file, x=x - self.area[0], y=y - self.area[1], window=None if self.tile == self.rendered else window)
 
-        def validated(tiles: Mapping[str, tuple[Tile, ...]]) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-            valid = tiles.keys() == {layer.name for layer in used(scene)} and all(
-                {tile.view for tile in layer} == views and all(passes <= {held for held, _ in tile.planes} and all(plane.shape[:2] == shape for _, plane in tile.planes) for tile in layer)
-                for layer in tiles.values()
-            )
-            return Ok(tiles) if valid else Error(Fault.of(Reason.INVALID, file.path, member="raw frame extent, layers, views and native passes"))
 
-        match header:
-            case header if header is not None and header.get_string_attribute("Scene") == scene.name and catch(int, exception=ValueError)(header.get_string_attribute("Frame")) == Ok(frame):
+class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
+    """Passes of a scene kept in a folder, where `read` renders just the tiles that are missing or damaged.
+
+    Tiles of one frame may come from different machines that share the folder. Cycles denoises a frame once all its tiles are there, so they leave no edges.
+
+    Attributes:
+        folder: Folder of one state of a scene and those its compositor reads. A changed scene needs another one.
+        tile: Side of the square tiles in pixels, `None` for whole frames.
+        overlap: Pixels rendered past each edge of a tile and dropped again, for what looks across it, such as EEVEE's screen-space effects.
+        vectors: Names of the scenes whose motion vectors are kept.
+    """
+
+    folder: Path
+    tile: int | None = None
+    overlap: int = 0
+    vectors: tuple[str, ...] = ()
+
+    def read(self, scene: bpy.types.Scene, frame: int, /) -> Outcome[ScenePasses]:
+        """Returns the passes of a frame as a `RenderCall` takes them, at the size the scene is set to."""
+        regions = self._regions(scene)
+        return accumulated(self._stored(scene, frame, index, region) for index, region in enumerate(regions)).bind(
+            lambda tiles: _denoised(scene, frame, tiles) if self.tile is not None else Ok(stored_layers(_layer_names(scene), tiles))
+        )
+
+    def store(self, scene: bpy.types.Scene, frame: int, tile: int, /) -> Outcome[None]:
+        """Renders one tile of a frame where it is missing, of the scene and every scene its compositor reads."""
+
+        def kept(source: bpy.types.Scene) -> Outcome[StoredTile]:
+            with ExitStack() as scope:
+                sized = rendered_as(scope, source, scene)
+                regions = self._regions(source)
+                return sized.bind(
+                    lambda _: self._stored(source, frame, tile, regions[tile]) if tile < len(regions) else Error(Fault.of(Reason.OUTSIDE, source, tile, member=f"a tile below {len(regions)}"))
+                )
+
+        return accumulated(map(kept, rendered_scenes(scene))).map(lambda _: None)
+
+    def remove(self, frame: int, /) -> Outcome[None]:
+        """Removes what is stored of a frame of every scene, once nothing reads it any more."""
+        return accumulated(remove_file(path) for path in self.folder.glob(f"*/{frame}_*.exr")).map(lambda _: None)
+
+    # --- [TILES]
+
+    def _regions(self, scene: bpy.types.Scene, /) -> tuple[_Region, ...]:
+        framing = Framing.of(scene.render)
+        (_, tall), window = framing.bounds
+        left, bottom, width, height = window.xbegin, tall - window.yend, window.width, window.height
+        reach = max(self.overlap, DENOISER_REACH if any(_denoises(scene, layer) and _cycles(layer, "use_pass_shadow_catcher") for layer in used(scene)) else 0)
+
+        def grown(x: int, y: int, across: int, up: int) -> tuple[int, int, int, int]:
+            west, south = max(x - reach, 0), max(y - reach, 0)
+            return left + west, bottom + south, min(x + across + reach, width) - west, min(y + up + reach, height) - south
+
+        tiles = ((0, 0, width, height),) if self.tile is None else tile_regions((width, height), self.tile)
+        return tuple(_Region(area=(left, bottom), tile=(left + x, bottom + y, across, up), rendered=grown(x, y, across, up)) for x, y, across, up in tiles)
+
+    def _stored(self, scene: bpy.types.Scene, frame: int, index: int, region: _Region, /) -> Outcome[StoredTile]:
+        sample = SceneFrame(frame, scene.frame_subframe if frame == scene.frame_current else 0.0)
+        folder, stem = self.folder / content_hash(str, scene.name).hex(), f"{frame + sample.subframe if sample.subframe else frame}_{index}"
+        names, (width, height) = _layer_names(scene), region.rendered[2:]
+
+        def whole(path: Path) -> Outcome[Multilayer]:
+            def held(file: Multilayer) -> bool:
+                header = file.parts[0]
                 return (
-                    Tile.replayed(file, scene).bind(validated)
-                    if all(spec.get_string_attribute("compression") in {"zip", "zips"} and all(kind == OpenImageIO.TypeFloat for kind in spec.get_channelformats()) for spec in file.parts.values())
-                    else Error(Fault.of(Reason.INVALID, file.path, member="lossless 32-bit full-float multi-part EXR"))
+                    (header.get_string_attribute("Scene"), header.width, header.height) == (scene.name, width, height)
+                    and catch(int, exception=ValueError)(header.get_string_attribute("Frame")) == Ok(frame)
+                    and stored_layers(names, (StoredTile(file=file),)).keys() == set(names)
                 )
-            case _:
-                return Error(Fault.of(Reason.INVALID, file.path, member="native scene and frame metadata"))
 
-    def available(self, scene: bpy.types.Scene, frame: int) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-        """Returns a valid receipt, rendering the identical source scope at 32-bit multi-part EXR if it needs repair."""
-        folder = self.job.raw_path / content_hash(str, scene.name).hex()
-        sample = SceneFrame(frame)
-        existing = tuple(sorted(folder.glob(f"{frame}-*.exr")))
-        digest = catch(_file_digest, exception=OSError)
+            return Multilayer.read(path).filter_with(held, lambda _: Fault.of(Reason.INVALID, path, member="scene, frame, size and layers of the tile"))
 
-        def decoded(path: Path) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-            return Multilayer.read(path).bind(lambda file: self._decoded(file, scene, sample.frame))
+        def intact(path: Path) -> bool:
+            return file_hash(path).map(lambda found: found.hex() == path.stem.rpartition("-")[2]).default_value(value=False)
 
-        def published(path: Path) -> None:
-            target = folder / f"{frame}-{_file_digest(path)}.exr"
-            path.replace(target)
-            seq.iter(lambda path: path.unlink(missing_ok=True))(path for path in existing if path != target)
-
-        def captured() -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-            started = perf_counter()
-
-            def reported(tiles: Mapping[str, tuple[Tile, ...]]) -> Mapping[str, tuple[Tile, ...]]:
-                self.addon.log.logger.info("Temporal source captured", scene=scene.name, frame=frame, engine=scene.render.engine, seconds=perf_counter() - started)
-                return tiles
-
-            try:
-                folder.mkdir(parents=True, exist_ok=True)
-                with TemporaryDirectory(dir=folder) as directory:
-                    path = Path(directory, "capture.exr")
-                    return (
-                        capture_passes(self.addon, scene, sample.frame, path, PyOpenColorIO.GetCurrentConfig(), vectors=scene.name == self.job.scene)
-                        .bind(lambda _: decoded(path))
-                        .bind(lambda tiles: catch(published, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, folder)).map(lambda _: tiles))
-                        .map(reported)
+        def rendered() -> Outcome[Multilayer]:
+            def made_in(directory: Path) -> Outcome[Multilayer]:
+                with ExitStack() as scope:
+                    noisy = _keep_noisy(scope, scene) if self.tile is not None else Ok(None)
+                    bounds = None if self.tile is None and not scene.render.use_border else _border(region.rendered, Framing.of(scene.render).size)
+                    captured = partial(
+                        capture_passes,
+                        scene,
+                        sample,
+                        directory / "tile.exr",
+                        PyOpenColorIO.GetCurrentConfig(),
+                        passes=frozenset({"use_pass_vector"}) if scene.name in self.vectors else frozenset(),
+                        region=bounds,
                     )
-            except OSError as error:
-                return Error(Fault.of(Reason.UNWRITABLE, folder, error))
+                    return (
+                        noisy
+                        .bind(lambda _: captured())
+                        .bind(lambda made: whole(made).bind(lambda _: file_hash(made)).bind(lambda digest: _replaced(made, folder / f"{stem}-{digest.hex()}.exr")))
+                        .bind(Multilayer.read)
+                    )
 
-        with ExitStack() as restored:
-            if SceneFrame.of(scene) != sample:
-                SceneFrame.preserve(restored, scene)
-                sample.apply(scene)
-            receipt = next((answer for path in existing if digest(path) == Ok(path.stem.rpartition("-")[2]) and (answer := decoded(path)).is_ok()), None)
-            return option.of_optional(receipt).default_with(captured)
+            return _staged(folder, made_in)
 
-    def following(self, blend: Temporal) -> Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]]:
-        """Replays reconstructed Combined, retaining the center and its immediate neighbors for consecutive deliveries."""
-        receipts = lru_cache(maxsize=3)(self.available)
-
-        def reconstructed(
-            scene: bpy.types.Scene, current: Mapping[str, tuple[Tile, ...]], previous: Mapping[str, tuple[Tile, ...]] | None, following: Mapping[str, tuple[Tile, ...]] | None
-        ) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-            def exposure(tile: Tile) -> TemporalFrame:
-                planes = dict(tile.planes)
-                return TemporalFrame(color=planes[Engine.combined], motion=planes[Engine.vector])
-
-            before, after = ({(layer, tile.view): exposure(tile) for layer, tiles in (held or {}).items() for tile in tiles} for held in (previous, following))
-
-            def updated(layer: str, tile: Tile) -> Outcome[Tile]:
-                view = layer, tile.view
-                return blend(self.addon, scene, exposure(tile), before.get(view), after.get(view)).map(
-                    lambda beauty: msgspec.structs.replace(tile, planes=tuple((held, beauty if held == Engine.combined else plane) for held, plane in tile.planes))
-                )
-
-            return accumulated(accumulated(updated(layer, tile) for tile in tiles).map(lambda found: (layer, found)) for layer, tiles in current.items()).map(dict[str, tuple[Tile, ...]])
-
-        def read(scene: bpy.types.Scene, frame: int) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-            if scene.name != self.job.scene:
-                return self.available(scene, frame)
-            previous, following = self.job.frames.neighbors(frame, self.job.camera)
-
-            def ensured(number: int | None) -> Outcome[Mapping[str, tuple[Tile, ...]] | None]:
-                return receipts(scene, number) if number is not None else Ok(None)
-
-            return receipts(scene, frame).bind(lambda center: combined(ensured(previous), ensured(following)).bind(partial(reconstructed, scene, center)))
-
-        return read
+        found = next((answer.value for path in sorted(folder.glob(f"{stem}-*.exr")) if intact(path) and isinstance(answer := whole(path), Ok)), None)
+        return (rendered() if found is None else Ok(found)).map(region.stored)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _file_digest(path: Path) -> str:
-    """Reads the exact encoded receipt bytes, including its complete pass inventory."""
-    with path.open("rb") as source:
-        return file_digest(source, "sha256").hexdigest()
+def _layer_names(scene: bpy.types.Scene, /) -> tuple[str, ...]:
+    return tuple(layer.name for layer in used(scene))
+
+
+def _border(pixels: tuple[int, int, int, int], size: tuple[int, int], /) -> Rectangle:
+    """Returns the render border of a pixel rectangle. Blender multiplies it by the size in single precision and drops the fraction, so each edge lies in the middle of its pixel."""
+    (x, y, width, height), (across, up) = pixels, size
+    return Rectangle(left=(x + 0.5) / across, bottom=(y + 0.5) / up, right=min((x + width + 0.5) / across, 1.0), top=min((y + height + 0.5) / up, 1.0))
+
+
+def _area(tiles: tuple[StoredTile, ...], /) -> tuple[int, int]:
+    shapes = tuple((tile, tile.window or tile.file.parts[0].roi) for tile in tiles)
+    return max(tile.x + shape.width for tile, shape in shapes), max(tile.y + shape.height for tile, shape in shapes)
+
+
+def _cycles(owner: bpy.types.Scene | bpy.types.ViewLayer, name: str, /) -> bool:
+    return struct_at(owner, "cycles").map(lambda settings: getattr(settings, name, False) is True).default_value(value=False)
+
+
+def _denoises(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /) -> bool:
+    return scene.render.engine == "CYCLES" and _cycles(scene, "use_denoising") and _cycles(layer, "use_denoising")
+
+
+def _joins(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /) -> bool:
+    return _denoises(scene, layer) and not _cycles(layer, "use_pass_shadow_catcher")
+
+
+def _keep_noisy(scope: ExitStack, scene: bpy.types.Scene, /) -> Outcome[None]:
+    noisy = {"cycles.use_denoising": False, "cycles.denoising_store_passes": True}
+    return accumulated(write(layer, noisy, scope=scope) for layer in used(scene) if _joins(scene, layer)).map(lambda _: None)
+
+
+def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...], /) -> Outcome[ScenePasses]:
+    """Joins the tiles of each layer that Cycles would denoise and denoises them as one picture, which stays in the folder until a tile changes."""
+    layers, key = stored_layers(_layer_names(scene), tiles), content_hash(StoredPasses, *(tile.file.path.name for tile in tiles)).hex()
+    size, folder, views = _area(tiles), tiles[0].file.path.parent, tuple(view.name for view in render_views(scene.render)) or ("",)
+
+    def finished(layer: bpy.types.ViewLayer) -> Outcome[tuple[str, LayerPasses]]:
+        held = layers[layer.name]
+        if not _joins(scene, layer):
+            return Ok((layer.name, held))
+
+        def cleaned(view: str) -> Outcome[StoredTile]:
+            target = folder / f"{frame}_denoised_{content_hash(str, layer.name, view).hex()}-{key}.exr"
+            joined = Ok(target) if target.is_file() else _staged(folder, lambda directory: _denoise(scene, layer, held, view, size, directory).bind(lambda path: _replaced(path, target)))
+            return joined.bind(Multilayer.read).map(lambda file: StoredTile(file=file, view=view))
+
+        def replaced(files: tuple[StoredTile, ...]) -> tuple[str, LayerPasses]:
+            stores = _cycles(layer, "denoising_store_passes")
+            kept = tuple(item for item in held.passes if item != COLOR_PASS and (stores or not item.name.startswith("Denoising ")))
+            pictures = tuple(stored_layers((layer.name,), (file,))[layer.name] for file in files)
+
+            def decoded(names: Collection[str]) -> Iterable[Outcome[Tile]]:
+                noisy = (tile.map(_as_noisy) for tile in (held.tiles({COLOR_PASS.name}) if NOISY_PASS.name in names else ()))
+                return chain(chain.from_iterable(picture.tiles({COLOR_PASS.name} & set(names)) for picture in pictures), noisy, held.tiles(set(names) - {COLOR_PASS.name}))
+
+            return layer.name, LayerPasses(passes=(COLOR_PASS, *((NOISY_PASS,) if stores else ()), *kept), metadata=held.metadata, tiles=decoded)
+
+        return accumulated(map(cleaned, views)).map(replaced)
+
+    return accumulated(map(finished, used(scene))).map(dict[str, LayerPasses])
+
+
+def _as_noisy(tile: Tile, /) -> Tile:
+    return msgspec.structs.replace(tile, planes=tuple((NOISY_PASS, plane) for _, plane in tile.planes))
+
+
+def _staged[T](folder: Path, made: Callable[[Path], Outcome[T]], /) -> Outcome[T]:
+    try:
+        with TemporaryDirectory(dir=make_folder(folder).default_value(folder), prefix=".") as directory:
+            return made(Path(directory))
+    except OSError as error:
+        return Error(Fault.of(Reason.UNWRITABLE, folder, error))
+
+
+def _replaced(path: Path, target: Path, /) -> Outcome[Path]:
+    stem = target.stem.rpartition("-")[0]
+
+    def moved() -> Path:
+        path.replace(target)
+        for old in target.parent.glob(f"{stem}-*.exr") if stem else ():
+            if old != target:
+                old.unlink(missing_ok=True)
+        return target
+
+    return catch(moved, exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, target))
+
+
+def _denoise(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, held: LayerPasses, view: str, size: tuple[int, int], folder: Path, /) -> Outcome[Path]:
+    """Writes one layer's noisy picture with its guides whole and has Cycles denoise the file."""
+    channels = {COLOR_PASS.name: COLOR_PASS.chanid, GUIDES[0]: "XYZ", GUIDES[1]: "RGB", MOTION_PASS.name: MOTION_PASS.chanid}
+    noisy, done = folder / "noisy.exr", folder / "denoised.exr"
+
+    def plane(item: Pass) -> Outcome[NDArray[numpy.float32]]:
+        name = item.layer.removeprefix(f"{layer.name}.")
+        return Ok(numpy.zeros((*size[::-1], len(item.channels)), numpy.float32)) if name == MOTION_PASS.name else held.whole({name}, size).map(lambda views: views[view].planes[0][1])
+
+    passes = tuple(Pass(layer=f"{layer.name}.{name}", channels=tuple(chanid), role=PassRole.DATA) for name, chanid in channels.items())
+    written = Multilayer.written(noisy, (passes,), Storage(depth=Depth.FLOAT), size, {name: value for name, value in held.metadata if name.startswith("cycles.")}, plane)
+
+    def cleaned(path: Path) -> Outcome[Path]:
+        override = bpy.context.temp_override(scene=scene, view_layer=layer)
+        return call_operator(bpy.ops.cycles.denoise_animation, {"input_filepath": str(path), "output_filepath": str(done)}, override=override).map(lambda _: done)
+
+    return written.bind(cleaned)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RawStore"]
+__all__ = ["StoredPasses"]

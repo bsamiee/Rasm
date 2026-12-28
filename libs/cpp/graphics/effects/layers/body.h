@@ -19,7 +19,6 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"
-#include "graphics/shading/light/surroundings.h"
 #include "graphics/shading/surfaces/lit_surface.h"
 #include "graphics/shading/surfaces/lobes.h"
 #endif
@@ -60,8 +59,8 @@ typedef struct effect_layer_body {
     effect_layer_face front;
     effect_layer_face back MEANING("Figures of the back, raised away from the viewer");
     packed_float2 glints MEANING("Facets on a square point that can flash alone, and the perceptual roughness of each");
-    effect_layer_content content MEANING(
-        "What the picture of the layer is: light from beneath, the color of the body, or light it gives off. Where a coloring picture is clear, the material keeps its own color");
+    effect_layer_content content
+        MEANING("What the picture of the layer is: light from beneath, the color of the body, or light it gives off. Where a coloring picture is clear, the material keeps its own color");
     uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
     uint32_t styles PARAMETER(parameter_unit_one, 0U, effect_layer_most_styles, "effect_layer_style rows after the regions, drawn in order from the bottom up");
     uint32_t lines MEANING("effect_layer_line rows after the styles, before the lamps. The knots of the styles follow the lamps");

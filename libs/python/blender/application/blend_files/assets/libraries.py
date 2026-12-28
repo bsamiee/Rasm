@@ -1,6 +1,6 @@
 """Asset libraries of the project, the preferences and Blender itself, and importing what they hold."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from datetime import timedelta
 from pathlib import Path
 from time import monotonic
@@ -124,20 +124,16 @@ def import_asset[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: ty
     """
     name, full_path, local, path = asset.name, asset.full_path, asset.local_id, Path(asset.full_library_path)
 
-    def loading(library: AssetLibrary) -> Generator[None, None, Outcome[T]]:
+    def importing(load: Callable[[], Outcome[T]], *, awaited: bool) -> Generator[None, None, Outcome[T]]:
         deadline = monotonic() + timeout.total_seconds()
-        while not path.is_file():
+        while awaited and not path.is_file():
             if monotonic() >= deadline:
                 return Error(Fault.of(Reason.UNMET, path, timeout, member="completed asset download"))
             yield
-        return import_block(path, kind, name, library)
-
-    def resolving(held: IdReference[T]) -> Generator[None, None, Outcome[T]]:
-        yield
-        return held.resolve()
+        return load()
 
     def requested(library: AssetLibrary) -> Outcome[FileJob[T]]:
-        job = FileJob(target=path, steps=loading(library))
+        job = FileJob(target=path, steps=importing(lambda: import_block(path, kind, name, library), awaited=True))
         if not asset.is_online or path.is_file():
             return Ok(job)
         if bpy.app.background:
@@ -145,7 +141,7 @@ def import_asset[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: ty
         return call_operator(bpy.ops.asset.assets_download, {}, override=bpy.context.temp_override(selected_assets=[asset])).map(lambda _: job)
 
     if isinstance(local, kind):
-        return Ok(FileJob(target=path, steps=resolving(IdReference.of(local))))
+        return Ok(FileJob(target=path, steps=importing(IdReference.of(local).resolve, awaited=False)))
     if local is not None or not asset.full_library_path:
         return Error(Fault.of(Reason.ABSENT, full_path, member=name))
     return _import_settings(asset).bind(requested)

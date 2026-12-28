@@ -69,7 +69,15 @@
             "variety": 0.8,
             "source": "studies/evidence/masonry/ground.md [07]: perennial ryegrass"
         },
-        "seedling": { "leaf": "seed_leaf", "heap": { "share": 0.4, "least": 0.6, "depth": 0.006, "draping": 0.3, "blades": 5, "disorder": 3.1416, "clustering": { "reach": [0.4, 0.4, 0.0], "contrast": 1.6 }, "seed": 7 }, "curl": 0.3, "lift": 0.6, "porosity": 0.2, "variety": 0.4, "source": "Assumed: weeds sprouting in patches, by eye" },
+        "seedling": {
+            "leaf": "seed_leaf",
+            "heap": { "share": 0.4, "least": 0.6, "depth": 0.006, "draping": 0.3, "blades": 5, "disorder": 3.1416, "clustering": { "reach": [0.4, 0.4, 0.0], "contrast": 1.6 }, "seed": 7 },
+            "curl": 0.3,
+            "lift": 0.6,
+            "porosity": 0.2,
+            "variety": 0.4,
+            "source": "Assumed: weeds sprouting in patches, by eye"
+        },
         "poplar": {
             "base": "birch",
             "leaf": "poplar",
@@ -277,7 +285,16 @@
             "moisture": 0.2,
             "source": "studies/evidence/masonry/ground.md [07]: beech rots at 0.43 a year, so 8% of a leaf is left after six"
         },
-        "leaf_prints": { "base": "wet_leaves", "leaves": { "maple": { "heap": { "share": 0.5 } }, "birch": { "heap": { "share": 0.25 } }, "oak": { "heap": { "share": 0.12 } } }, "blown": 0.95, "moisture": 0.0, "staining": 0.35, "leaching": 0.002, "synonyms": ["leaf stains on paving"], "source": "Assumed: a pavement swept after wet leaves lay on it" },
+        "leaf_prints": {
+            "base": "wet_leaves",
+            "leaves": { "maple": { "heap": { "share": 0.5 } }, "birch": { "heap": { "share": 0.25 } }, "oak": { "heap": { "share": 0.12 } } },
+            "blown": 0.95,
+            "moisture": 0.0,
+            "staining": 0.35,
+            "leaching": 0.002,
+            "synonyms": ["leaf stains on paving"],
+            "source": "Assumed: a pavement swept after wet leaves lay on it"
+        },
         "needles": { "debris": [{ "name": "needle", "base": "scots_pine_needle" }], "age": 2.0, "moisture": 0.1, "synonyms": ["pine needles", "pine straw"], "source": "studies/evidence/masonry/ground.md [07]: short-needle litter 18 mm deep" },
         "white_pine_needles": {
             "base": "needles",

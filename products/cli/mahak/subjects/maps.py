@@ -12,7 +12,7 @@ from rasm.mahak.subjects.captures import Provenance, Route, Ruler
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive
 from rasm.records.files import RecordFile
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 from rasm.records.names import words
 from rasm.textures.materials.channels import MapKind
 from rasm.textures.materials.texture_sets import TextureSet

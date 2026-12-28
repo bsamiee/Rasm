@@ -137,12 +137,12 @@ struct Planner {
         return Plan(&record, &request, nullptr, 0U, &refusal) > 0U ? std::expected<void, scheduling::Failure>{} : scheduling::refused(refusal);
     }
 
-    static auto operation(const Record& record, std::span<scheduling::Bound> resources, std::uint64_t wanted = 0U) -> scheduling::Operation {
+    static auto operation(const Record& record, std::span<scheduling::Bound> resources, std::uint64_t wanted = 0U, scheduling::Stream* _Nullable stream = nullptr) -> scheduling::Operation {
         const auto held = std::ranges::fold_left(std::views::enumerate(resources), std::uint64_t{}, [](std::uint64_t bits, const auto& row) static {
             const auto& [role, bound] = row;
             return bits | (bound.resource != nil ? std::uint64_t{1} << static_cast<unsigned>(role) : 0U);
         });
-        return {.planner = answer, .record = &record, .request = {.held = held, .wanted = wanted}, .resources = resources};
+        return {.planner = answer, .record = &record, .request = {.held = held, .wanted = wanted}, .resources = resources, .stream = stream};
     }
 };
 
@@ -155,7 +155,7 @@ struct Step {
     std::uint64_t order;
     bool begins;
 
-    auto run(scheduling::Operation operation, Fresh& fresh) -> std::expected<void, scheduling::Failure>;
+    auto run(scheduling::Operation operation) -> std::expected<std::shared_ptr<const Lease>, scheduling::Failure>;
 
     template <typename Solver>
     auto state(const Track<Solver>& followed [[clang::lifetimebound]]) const -> std::optional<const typename Solver::State&> {
@@ -425,6 +425,10 @@ struct simulation_frame {
     std::shared_ptr<const graphics::simulation::Frame> held;
 };
 
+struct simulation_world {
+    std::shared_ptr<graphics::simulation::World> held;
+};
+
 namespace graphics::simulation {
 
 template <typename Solver>
@@ -441,18 +445,33 @@ struct Handle {
 
     auto edit(typename Solver::Scene scene) const -> void { world->edit(track, std::move(scene)); }
 
+    template <typename Stated>
+    auto edit(const Stated& stated) const -> std::expected<void, scheduling::Failure> {
+        return track->solver().scene(stated, world->clock()->frame).transform([this](typename Solver::Scene next) { world->edit(track, std::move(next)); });
+    }
+
     auto state(const simulation_frame& frame) const -> std::expected<std::reference_wrapper<const typename Solver::State>, scheduling::Failure> {
         const auto& [clock, _, states] = *frame.held;
         const auto found = clock == world->clock() ? states.find(track->order()) : states.end();
         return found != states.end() ? std::expected<std::reference_wrapper<const typename Solver::State>, scheduling::Failure>{*static_cast<const typename Solver::State*>(found->second.get())}
                                      : scheduling::failure(scheduling::Cause::missing, "the frame lies before the solver began, or belongs to another world");
     }
+
+    template <typename Quantity, typename Field>
+    auto read(const simulation_frame& frame, Quantity quantity, Field& field) const -> std::expected<void, scheduling::Failure> {
+        return state(frame)
+            .and_then([&](const typename Solver::State& held) { return track->solver().field(held, quantity, frame.held->time(), field.picture.slot); })
+            .transform([&](const Field& made) { field = made; });
+    }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Held, typename Solver, typename Stated>
+auto created(const simulation_world& world, Solver solver, const Stated& stated, Held* _Nullable* _Nonnull made) -> std::expected<void, scheduling::Failure> {
+    return solver.scene(stated, world.held->clock()->frame).transform([&](typename Solver::Scene first) { *made = new Held{.held = {world.held, std::move(solver), std::move(first)}}; });
 }
 
-struct simulation_world {
-    std::shared_ptr<graphics::simulation::World> held;
-};
+}
 
 #pragma clang assume_nonnull end

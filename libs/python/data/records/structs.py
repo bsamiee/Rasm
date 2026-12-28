@@ -1,14 +1,16 @@
-"""Record bases for union cases and for records holding arrays."""
+"""Record bases for union cases and for records holding arrays, and text enums whose members hold fields."""
 
 from collections.abc import Mapping
+from enum import StrEnum
 from functools import cache
 import sys
 from types import MappingProxyType
-from typing import get_args, get_origin, TypeAliasType
+from typing import get_args, get_origin, Self, TypeAliasType
 
 from expression import Some
 from expression.collections import seq
 import msgspec
+from typing_extensions import Format, get_annotations
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -26,6 +28,22 @@ class Case(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=True
     """Union case record tagged by its class name."""
 
 
+class FieldEnum(StrEnum):
+    """Text enum whose members hold a value for each field the class annotates, in the order of the annotations.
+
+    `SMALL = "small", 0.3` beside `limit: float` gives `SMALL.limit`. The text alone is the value a codec reads and
+    writes. A row with a value too many or too few raises while the class is built.
+    """
+
+    def __new__(cls, value: str, *fields: object) -> Self:
+        """Keys the member by its text alone and gives it its fields."""
+        member = str.__new__(cls, value)
+        member._value_ = value
+        for name, field in zip(get_annotations(cls, format=Format.FORWARDREF), fields, strict=True):
+            setattr(member, name, field)
+        return member
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -37,4 +55,4 @@ def case_types(union: TypeAliasType, /) -> Mapping[str, type[Case]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ArrayRecord", "Case", "case_types"]
+__all__ = ["ArrayRecord", "Case", "FieldEnum", "case_types"]

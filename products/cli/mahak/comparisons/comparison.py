@@ -15,15 +15,16 @@ from rasm.mahak.comparisons.pictures import Codes, displayed, luminance
 from rasm.mahak.rubric.attributes import CONTESTS, TRIALS
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor, Evidence, Provenance
+from rasm.mahak.views.coverage import Coverage
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.matching import crops, details, matched, Matching, watched
+from rasm.mahak.views.matching import crops, details, matched, Matching, tracks, watched
 from rasm.mahak.views.shots import CROP, View, WHOLE
 from rasm.rasters.files.images import write_codes
 from rasm.records.faults import completed, Fault, Outcome, Reason
-from rasm.records.files import atomic_write
-from rasm.records.hashes import content_hash, file_hash
-from rasm.records.mappings import grouped
+from rasm.records.files import RecordFile
+from rasm.records.hashes import content_hash
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -31,27 +32,38 @@ from rasm.records.mappings import grouped
 class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """What a study shows a judge, with the source of each picture.
 
-    `matching` holds what stands together with crops of it, `singles` the pictures of a candidate without a reference
-    and `controls` parts of a real one shown beside each other. `rasters` names the file of each source by its
-    content, and `cache` the folder private evidence is written to. Neither is part of its identity.
+    `digest` names it by all it was planned from, the same on every machine: its pictures, what is stated of them and
+    its settings. `subject`, `word`, `study`, the folder of that study as `home` and the file of each source in
+    `rasters` stay out of it. `families` are the names that count as recognizing either side and `thickness` the meters
+    light from behind crosses in both. `matching` holds what stands together with crops of it, `singles` the pictures
+    of a candidate without a reference and `controls` parts of a real one shown beside each other. `measures` say how
+    far the textures of both sides stand apart, `readings` which way, and `statistics` what those of the candidate hold.
     """
 
     subject: str
+    word: str = ""
     medium: Medium
     study: str
-    matching: Matching
+    home: str = ""
+    digest: str = ""
+    seed: int = 0
+    families: frozenset[str] = frozenset()
+    thickness: float | None = None
+    matching: Matching = Matching()
     singles: tuple[Frame, ...] = ()
     controls: tuple[Frame, ...] = ()
-    origins: Mapping[Side, Provenance]
-    sources: Mapping[Side, str]
+    origins: Mapping[Side, Provenance] = {}
+    sources: Mapping[Side, str] = {}
     anchor: Anchor | None = None
     pairs: tuple[Pair, ...] = ()
     faults: tuple[str, ...] = ()
     motion: Mapping[str, float] = {}
+    measures: Mapping[str, float] = {}
+    readings: Mapping[str, str] = {}
+    statistics: Mapping[str, float] = {}
     missing: str = ""
     omitted: tuple[str, ...] = ()
     rasters: Mapping[str, str] = {}
-    cache: str = ""
 
     # --- [IDENTITY]
 
@@ -65,15 +77,15 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Production route of each source recorded in the comparison."""
         return " / ".join(f"{side} {origin.route}" for side, origin in self.origins.items())
 
-    @cached_property
-    def digest(self) -> str:
-        """Content identity of the evidence, shared by its studies."""
-        return content_hash(Comparison, msgspec.structs.replace(self, study="", pairs=(), rasters={}, cache="")).hex()
-
     @property
     def folder(self) -> Path:
-        """Private evidence of one study."""
-        return Path(self.cache) / "comparisons" / self.digest / content_hash(Comparison, self.study).hex()
+        """Where its study keeps the account of it and what a grade cites."""
+        return Path(self.home) / "comparisons" / self.digest[:8]
+
+    @cached_property
+    def coverage(self) -> Coverage:
+        """What its matched pictures settle and lack."""
+        return Coverage.of(self.medium, self.matching, thickness=self.thickness)
 
     @property
     def real_reference(self) -> bool:
@@ -121,19 +133,52 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Path(self.rasters[frame.source])
 
     def draw(self, purpose: str, /) -> numpy.random.Generator:
-        """A random stream of its own for one purpose of this study."""
-        return numpy.random.default_rng(int.from_bytes(content_hash(Comparison, self.digest, self.study, purpose)))
+        """A random stream of its own for one purpose of this study, whatever is added to the reference or stated later."""
+        return numpy.random.default_rng(int.from_bytes(content_hash(Comparison, self.study, self.seed, self.sources.get(Side.CANDIDATE, ""), purpose)))
 
-    # --- [STUDIES]
+    # --- [ASSEMBLY]
+
+    def assembled(self, sides: Mapping[Side, Evidence], /) -> "Outcome[Comparison]":
+        """Stands the pictures of both sides beside each other at the scale and crop they share, cuts both at the same places and shuffles the trials.
+
+        It opens no picture, so planned frames are assembled as drawn ones are. The first assembly gives the comparison
+        its digest, which it keeps when its planned pictures are replaced by drawn ones.
+
+        Returns:
+            Comparison, or `INVALID` where two pictures of one side answer to one name.
+        """
+        frames = tuple(
+            msgspec.structs.replace(frame, side=side, content=frame.content or frame.source, specimen=frame.specimen or held.identity) for side, held in sides.items() for frame, _ in held.frames
+        )
+        doubled = len(frames) - len({frame.file for frame in frames})
+        if doubled:
+            return Error(Fault.of(Reason.INVALID, self.subject, f"{doubled} pictures share the view, light, place, setting and moment of another"))
+        beside = matched(frames)
+        singles = () if Side.REFERENCE in sides else tuple((frame,) for track in tracks(frames) for frame in watched(track))
+        held = msgspec.structs.replace(
+            self,
+            matching=msgspec.structs.replace(beside, pairs=tuple(_detailed(beside.pairs, self.seed))),
+            singles=tuple(frame for (frame,) in _detailed(singles, self.seed)),
+            origins={side: evidence.provenance for side, evidence in sides.items()},
+            sources={side: evidence.identity for side, evidence in sides.items()},
+            faults=tuple(dict.fromkeys(fault for evidence in sides.values() for fault in evidence.faults)),
+            motion={name: max(evidence.motion.get(name, 0.0) for evidence in sides.values()) for name in dict.fromkeys(name for evidence in sides.values() for name in evidence.motion)},
+            omitted=tuple(item for evidence in sides.values() for item in evidence.omitted),
+            rasters={frame.source: str(path) for evidence in sides.values() for frame, path in evidence.frames},
+        )
+        stated = msgspec.structs.replace(held, subject="", word="", study="", home="", digest="", rasters={})
+        return Ok(msgspec.structs.replace(held, digest=self.digest or named(stated)).tried())
 
     def tried(self) -> Self:
         """Shuffles its trials: as many as a claim takes beside the real thing or a made one, and for an anchor one for each sample."""
         real, alone = self.real_reference, self.anchor is None
-        shown = tuple(other for _, other in self.matched) if real and alone else ()
-        return msgspec.structs.replace(self, pairs=trials(self.matched, (*shown, *self.controls), self.draw("trials"), most=TRIALS if real else CONTESTS, repeats=alone))
+        controls = tuple(_halves(self)) if real and alone else ()
+        opposite = tuple(other for _, other in self.matched) if real and alone else ()
+        pairs = trials(self.matched, (*opposite, *controls), self.draw("trials"), most=TRIALS if real else CONTESTS, repeats=alone)
+        return msgspec.structs.replace(self, controls=controls, pairs=pairs)
 
     def exposed(self) -> "Outcome[Comparison]":
-        """Shows each made picture as bright as the photograph beside it where neither side settles the exposure of both, as a camera would have, and shuffles its trials.
+        """Shows each made picture as bright as the photograph beside it where neither side settles the exposure of both, as a camera would have.
 
         How bright the thing itself is stays open then. Media that bring a light of their own keep it.
 
@@ -148,69 +193,30 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def shown(gains: tuple[tuple[object, float], ...], /) -> "Comparison":
             held = dict(gains)
             pairs = tuple((msgspec.structs.replace(own, gain=held.get(msgspec.structs.replace(own, crop=0).track, 1.0)), other) for own, other in self.matched)
-            return msgspec.structs.replace(self, matching=msgspec.structs.replace(self.matching, pairs=pairs)).tried()
+            return msgspec.structs.replace(self, matching=msgspec.structs.replace(self.matching, pairs=pairs))
 
         return completed(gained(track, pairs[0]) for track, pairs in wholes.items()).map(shown)
 
+    # --- [ACCOUNT]
+
+    @staticmethod
+    def account(folder: Path, /) -> "RecordFile[Comparison]":
+        """The file a study keeps a comparison in, which names no folder of its machine but those of the sources."""
+        return RecordFile(path=folder / "comparison.json", decoder=msgspec.json.Decoder(Comparison), encoder=lambda held: msgspec.json.encode(msgspec.structs.replace(held, home="")))
+
     def written(self) -> "Outcome[Comparison]":
-        """Keeps its account in `comparison.json` of its folder."""
-        return atomic_write(self.folder / "comparison.json", msgspec.json.encode(self)).map(lambda _: self)
+        """Keeps its account, and answers with it as every later run reads it."""
+        held = self.account(self.folder)
+        return held.write(self).bind(lambda _: held.read()).map(lambda own: msgspec.structs.replace(own, home=self.home))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def assembled(subject: str, medium: Medium, study: str, seed: int, sides: Mapping[Side, Evidence], /, *, cache: Path, anchor: Anchor | None = None, missing: str = "") -> Outcome[Comparison]:
-    """Stands the pictures of both sides beside each other at the scale and crop they share, cuts both at the same places and shuffles the trials.
-
-    It opens no picture, so planned frames that name a source are assembled as drawn ones are.
-
-    Args:
-        subject: Name of the candidate.
-        medium: What it is graded as.
-        study: Study the trials belong to.
-        seed: Seed of the places crops are cut at.
-        sides: What each side acquired.
-        cache: Folder private evidence is written to.
-        anchor: Loss a candidate made from a real original shows.
-        missing: What the subject is known to lack.
-
-    Returns:
-        Comparison, or `INVALID` where two pictures of one side answer to one name.
-    """
-
-    def filled(side: Side, evidence: Evidence, frame: Frame, path: Path, /) -> Outcome[tuple[Frame, str]]:
-        drawn = {} if frame.source else {"bounds": None}
-        source = Ok(frame.source) if frame.source else file_hash(path).map(bytes.hex)
-        return source.map(lambda held: (msgspec.structs.replace(frame, side=side, source=held, content=frame.content or held, specimen=frame.specimen or evidence.identity, **drawn), str(path)))
-
-    def gathered(rows: tuple[tuple[Frame, str], ...], /) -> Outcome[Comparison]:
-        frames = tuple(frame for frame, _ in rows)
-        doubled = len(frames) - len({frame.file for frame in frames})
-        if doubled:
-            return Error(Fault.of(Reason.INVALID, subject, f"{doubled} pictures share the view, light, place, setting and moment of another"))
-        beside = matched(frames)
-        tracks = () if Side.REFERENCE in sides else grouped((frame.track, frame) for frame in frames).values()
-        singles = tuple((frame,) for track in tracks for frame in watched(track))
-        comparison = Comparison(
-            subject=subject,
-            medium=medium,
-            study=study,
-            matching=msgspec.structs.replace(beside, pairs=tuple(_detailed(beside.pairs, seed))),
-            singles=tuple(frame for (frame,) in _detailed(singles, seed)),
-            origins={side: evidence.provenance for side, evidence in sides.items()},
-            sources={side: evidence.identity for side, evidence in sides.items()},
-            anchor=anchor,
-            faults=tuple(dict.fromkeys(fault for evidence in sides.values() for fault in evidence.faults)),
-            motion={name: max(evidence.motion.get(name, 0.0) for evidence in sides.values()) for name in dict.fromkeys(name for evidence in sides.values() for name in evidence.motion)},
-            missing=missing,
-            omitted=tuple(item for evidence in sides.values() for item in evidence.omitted),
-            rasters={frame.source: path for frame, path in rows},
-            cache=str(cache),
-        )
-        return Ok(msgspec.structs.replace(comparison, controls=tuple(_halves(comparison, seed)) if comparison.real_reference and anchor is None else ()).tried())
-
-    return completed(filled(side, evidence, frame, path) for side, evidence in sides.items() for frame, path in evidence.frames).bind(gathered)
+def named(*values: object) -> str:
+    """Names values by their content, numbers to nine digits, as the last ones differ between the math libraries of two systems."""
+    plain = msgspec.json.Decoder(float_hook=lambda text: f"{float(text):.9g}").decode(msgspec.json.encode(values, order="deterministic"))
+    return content_hash(Comparison, plain).hex()
 
 
 def _detailed[P: tuple[Frame, ...]](views: tuple[P, ...], seed: int, /) -> Iterator[P]:
@@ -224,11 +230,11 @@ def _detailed[P: tuple[Frame, ...]](views: tuple[P, ...], seed: int, /) -> Itera
         yield from (type(view)(frame.cut((x, y, size, size), (side, side), crop=nth) for frame in view) for nth, (x, y, size) in enumerate(squares, 1) for side in (min(size, CROP),))
 
 
-def _halves(comparison: Comparison, seed: int, /) -> Iterator[Frame]:
+def _halves(comparison: Comparison, /) -> Iterator[Frame]:
     """Cuts parts of a photograph too small for crops, as a judge is also shown two real pictures of one scale."""
     cropped = {msgspec.structs.replace(other, crop=0).track for _, other in comparison.matched if other.crop}
     small = tuple(other for _, other in comparison.matched if not other.crop and not other.moving and other.channel is None and other.track not in cropped)
-    return (frame.cut((x, y, size, size), (size, size), crop=nth) for frame in small[:2] for nth, (x, y, size) in enumerate(crops(frame.columns, frame.rows, 3, seed), 1))
+    return (frame.cut((x, y, size, size), (size, size), crop=nth) for frame in small[:2] for nth, (x, y, size) in enumerate(crops(frame.columns, frame.rows, 3, comparison.seed), 1))
 
 
 def marked(comparison: Comparison, frame: Frame, at: tuple[int, int], across: int, target: Path, /) -> Outcome[Path]:
