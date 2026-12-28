@@ -188,7 +188,7 @@ struct Culm_node {
     const float3 variety = float3(fibers.variety, fibers.soaking, fibers.hue) * triangular_quantile(unit_draws(int4(as_type<int>(held.element), 0, 0, 0), seed).xyz);
     const Dual<2> ridges = node.ridge + node.rim * nodes.lip + node.bud * (0.25F * nodes.bud) - node.channel * (nodes.groove * radius);
     const float raised = safe_div(ridges.value - pore.depth.value, strands.diameter);
-    const float shade = metal::exp(variety.x + fibers.contrast * bundle.value) / surface_tone(held, fibers.cloud, raised, fibers.clouding, safe_div(cloud, fibers.clouding));
+    const float shade = metal::exp(variety.x + fibers.contrast * bundle.value - cloud) / surface_tone(held, fibers.cloud, raised, fibers.clouding);
     const auto grown = [&](const packed_float3 color) { return toned(float3(color), shade, variety.z); };
     const float3 vascular = toned(float3(strand), shade * metal::exp(variety.y), variety.z);
     const float3 tissue = metal::mix(metal::mix(grown(ground), grown(lining), lined.value), grown(nodes.color), metal::max(crossing.value * (1.0F - lined.value), sealed.value));
