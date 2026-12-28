@@ -275,7 +275,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
         Fin<Seq<(Camera Camera, DepthRange Depth)>> Views(PixelExtent extent)
             => cameras.Traverse(camera => camera switch {
                 SceneFraming framing => native.Framed(framing, extent),
-                Camera placed => Fault.Unless(placed.Focus.IsNone, MetalReason.Unsupported, nameof(Camera.Focus)).Map(_ => (Camera: placed, Depth: DepthRange.Around(placed, bounds))),
+                Camera placed => placed.Focus.Traverse(static focus => focus.Focusing).As().Map(_ => (Camera: placed, Depth: DepthRange.Around(placed, bounds))),
             }).As().Map(static views => views.Strict());
     }
 
@@ -291,7 +291,9 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
         SceneSampling sampling = request.Sampling;
         (uint goal, bool moves) = (sampling.Samples, sampling.Method is SceneMethod.Denoised);
         (MaterialScene Scene, SceneSampling Sampling, NativeHandle Texture) drawing = (request.Scene, sampling.Gathering, aim.Picture.Radiance.Handle);
-        Seq<material_shot> shots = aim.Views.Map(view => sampling.Shot(view.Camera.Metric() with { depth = view.Depth.Parameters(view.Camera.Lens) }, request.Scene.Light.White)).Strict();
+        Seq<material_shot> shots = aim.Views.Map(view => sampling.Shot(view.Camera.Metric() with { depth = view.Depth.Parameters(view.Camera.Lens) }, request.Scene.Light.White) with {
+            focus = view.Camera.Focus.Map(static focus => focus.Parameters()).IfNone(default(Lens_focus)),
+        }).Strict();
         return from start in IO.lift(() => {
             bool follows = !aim.Picture.Restarts && _drawn == Some(drawing);
             _drawn = None;

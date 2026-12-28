@@ -136,7 +136,7 @@ internal sealed class ModelScene {
             Target = pass.Camera.Target - (Vector3d)_origin,
         }).Imaging)
            from extent in IO.lift(PixelExtent.Validated(pass.Area.Width, pass.Area.Height))
-           from drawn in _scenes.Follow(this, scene with { Cameras = [camera with { Focus = None }] }, extent, sampling: _sampling, steps: 1)
+           from drawn in _scenes.Follow(this, scene with { Cameras = [camera] }, extent, sampling: _sampling, steps: 1)
            from frame in use(IO.lift(drawn.ToFin(Errors.Cancelled)))
            from copied in frame.CopyTo(pixels)
            select frame.Samples;
