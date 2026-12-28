@@ -32,6 +32,7 @@ from rasm.records.faults import accumulated, combined, completed, converted_valu
 from rasm.records.fields import Name, Positive
 from rasm.records.files import nearest_folder
 from rasm.records.hashes import content_hash, file_hash
+from rasm.records.iterables import grouped
 from rasm.records.names import counted, numbered
 from rasm.records.structs import layered
 
@@ -41,7 +42,7 @@ type ImageCodes = NDArray[numpy.uint8]
 
 
 class Capture(Conditions, frozen=True, kw_only=True, forbid_unknown_fields=True):
-    """Manifest or CLI entry describing one file, glob pattern, clip, or numbered frame."""
+    """A missing place numbers repeated exposures in capture order."""
 
     file: Name = "*"
     place: int | None = None
@@ -51,7 +52,7 @@ class Capture(Conditions, frozen=True, kw_only=True, forbid_unknown_fields=True)
 
 
 class Entry(SubjectSpec, frozen=True, kw_only=True):
-    """Row in a comparison list or capture manifest."""
+    """Relative paths start at the manifest directory."""
 
     candidate: str = ""
     provenance: Provenance = Provenance()
@@ -105,7 +106,7 @@ def shots(medium: Medium, /, *, thickness: PositiveFloat | None = None) -> tuple
         silent = {*frame.unknown, "index", "time", "slope", "slowdown"}
         held = {name: value for name in Capture.__struct_fields__ if name not in silent and (value := getattr(frame, name, None)) is not None}
         file = f"{copy.replace(frame, rate=0.0).match_label}.{'mov' if frame.is_clip else 'png'}"
-        return _ListedShot(capture=msgspec.convert({**held, "file": file, "rig": frame.rig if frame.light else None}, Capture), pixels=(frame.columns, frame.rows), seconds=frame.shot.seconds or None)
+        return _ListedShot(capture=msgspec.convert({**held, "file": file, "rig": frame.rig if frame.light else None}, Capture), pixels=frame.size, seconds=frame.shot.seconds or None)
 
     return tuple(format_shot(frame) for frame in standard_frames(Side.CANDIDATE, medium.views, thickness=thickness) if frame.index == 0)
 
@@ -148,39 +149,41 @@ def parse_specifiers(text: str, /) -> Outcome[Capture]:
 
 def media_files(files: Iterable[Path], /) -> tuple[Path, ...]:
     """Naturally sorted image and clip files, deduplicating camera RAW/JPEG companion pairs."""
-    shown = (file for file in files if file.suffix.lower() in STILL_SUFFIXES | RAW_HEIF_SUFFIXES | Clip.suffixes and not file.name.startswith("."))
+    formats = STILL_SUFFIXES | RAW_HEIF_SUFFIXES | Clip.suffixes
+    shown = (file for file in files if file.suffix.lower() in formats and not file.name.startswith("."))
     return tuple(sorted(without_companion_files(shown), key=lambda file: (counted(file.stem), file.name)))
 
 
 def recognize_media(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
     """Recognizes a single media file or a directory of media files as one captured subject."""
-    return (load_captures(lookup, place, (Capture() if place.path.is_dir() else Capture(file=place.path.name),)),) if media_files(place.files) else ()
+    if not media_files(place.files):
+        return ()
+    capture = Capture() if place.path.is_dir() else Capture(file=place.path.name)
+    return (load_captures(lookup, place, (capture,)),)
 
 
 def load_captures(lookup: Lookup, place: Place, rows: tuple[Capture, ...], /) -> Outcome[Subject]:
     """Reads capture entries relative to `place`, omitting unreadable glob matches while other files succeed."""
     folder, name = nearest_folder(place.path), f"{place.path.parent.name}/{place.path.name}"
 
-    def load_all(said: Capture, /) -> Outcome[Subject]:
+    def read(said: Capture, /) -> Outcome[Subject]:
         usual = Capture(provenance=lookup.provenance), said, Capture(width=lookup.width, provenance=Provenance(specimen=name, input=name))
         explicit = frozenset(folder / row.file for row in rows)
-        found = tuple(
-            (_load_capture(own, folder, lookup.cache), (folder / row.file).exists() or not has_magic(row.file))
-            for row in rows
-            for own in _expand_capture(lookup, folder, layered(row, *usual), explicit)
-        )
+        entries = ((row, not has_magic(row.file) or (folder / row.file).exists()) for row in rows)
+        found = tuple((_load_capture(own, folder, lookup.cache), named) for row, named in entries for own in _expand_capture(lookup, folder, layered(row, *usual), explicit))
         omitted = tuple(fault.message for outcome, named in found if isinstance(outcome, Error) and not named for fault in outcome.error)
         kept = tuple(outcome for outcome, named in found if named or isinstance(outcome, Ok))
-        return accumulated(kept or (outcome for outcome, _ in found)).map(partial(build_subject, omitted))
+        return accumulated(kept or (outcome for outcome, _ in found)).map(partial(subject, omitted))
 
-    def build_subject(omitted: tuple[str, ...], loaded: tuple[tuple[Capture, tuple[Frame, ...], object], ...], /) -> Subject:
+    def subject(omitted: tuple[str, ...], loaded: tuple[tuple[Capture, tuple[Frame, ...], object], ...], /) -> Subject:
         taken, aside = split_exposure_brackets(loaded, lambda row: row[0].bias, lambda row: (row[0].names, row[0].place, row[0].specimen, row[0].width))
-        shown = tuple((capture.names, capture.index, capture.time) for capture, *_ in taken)
+        repeated = grouped(((capture.names, capture.index, capture.time), at) for at, (capture, *_) in enumerate(taken))
+        places = {at: nth for positions in repeated.values() for nth, at in enumerate(positions)}
         origin = Provenance.common(*(capture.provenance for capture, *_ in taken))
         exposures = {"exposures": f"middle exposure of each bracket, with {', '.join(Path(capture.file).name for capture, *_ in aside)} set aside"} if aside else {}
 
         def assign_piece(at: int, capture: Capture, held: tuple[Frame, ...], /) -> tuple[tuple[Frame, Path], ...]:
-            file, nth = Path(capture.file), shown[:at].count(shown[at]) if capture.place is None else capture.place
+            file, nth = Path(capture.file), places[at] if capture.place is None else capture.place
             return tuple((copy.replace(frame, specimen=capture.specimen.replace("*", file.stem) or origin.specimen, place=nth), file) for frame in held)
 
         pieces = tuple(assign_piece(at, capture, held) for at, (capture, held, _) in enumerate(taken))
@@ -195,13 +198,13 @@ def load_captures(lookup: Lookup, place: Place, rows: tuple[Capture, ...], /) ->
         thickness = next((capture.thickness for capture, *_ in taken if capture.thickness is not None), None)
         return Subject(name=name, word=place.word, source=source, medium=lookup.medium, folder=folder, thickness=thickness)
 
-    return parse_specifiers(place.said).bind(load_all)
+    return parse_specifiers(place.said).bind(read)
 
 
 def _expand_capture(lookup: Lookup, folder: Path, row: Capture, explicit: frozenset[Path], /) -> tuple[Capture, ...]:
     named = folder / row.file
     matches = (named,) if named.exists() or Path(row.file).is_absolute() else media_files(folder.glob(row.file)) or (named,)
-    found = tuple(file for file in matches if file not in explicit - {named})
+    found = tuple(file for file in matches if file == named or file not in explicit)
     views, rate = () if lookup.medium is None else lookup.medium.views, row.rate or lookup.rate
     match numbered("" if Clip.plays(file) else file.stem for file in found):
         case (first, *_, last) as numbers if rate is not None or (views and all(view.shot.rate for view in views) and last - first == len(numbers) - 1):
@@ -215,12 +218,15 @@ def _expand_capture(lookup: Lookup, folder: Path, row: Capture, explicit: frozen
 
 def _load_capture(capture: Capture, folder: Path, cache_dir: Path, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
     def inspect(file: Path, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
-        header = _read_clip(file) if Clip.plays(file) else Photograph.read(file)
-        return header.bind(lambda held: build_frames(held, _merge_header(copy.replace(capture, file=str(file)), held)))
+        header: Outcome[Photograph | Clip] = _read_clip(file) if Clip.plays(file) else Photograph.read(file)
+        return header.bind(partial(frames_from, file))
 
-    def build_frames(header: Photograph | Clip, known: Capture, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
+    def frames_from(file: Path, header: Photograph | Clip, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
+        known = _merge_header(copy.replace(capture, file=str(file)), header)
+
         def finish(resolved: Capture, digest: bytes, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
-            frame = copy.replace(Frame.from_conditions(Side.REFERENCE, resolved, header.size), source=digest.hex(), content=digest.hex())
+            source = digest.hex()
+            frame = copy.replace(Frame.from_conditions(Side.REFERENCE, resolved, header.size), source=source, content=source)
             unit = capture.white if capture.white == (1.0, 1.0, 1.0) else None
             plain = msgspec.to_builtins(copy.replace(capture, file="*", light=frame.light, white=unit, specimen="", provenance=Provenance()), order="deterministic")
             said = plain, frame.white, tuple(sky.file for sky in (frame.rig.sky,) if isinstance(sky, PhotographedSky))
@@ -277,10 +283,10 @@ def _merge_header(held: Capture, file: Photograph | Clip, /) -> Capture:
 
 def visit_frames[T](frames: Iterable[tuple[Frame, Path]], use: Callable[[int, ImageCodes], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
     """Streams display-coded crops for `frames` one source at a time into `use`."""
-    parts = (Crop(path=source, picture=frame.index, region=frame.source_bounds, size=(frame.columns, frame.rows), gain=frame.gain, gray=frame.gray) for frame, source in frames)
+    parts = (Crop(path=source, picture=frame.index, region=frame.source_bounds, size=frame.size, gain=frame.gain, gray=frame.gray) for frame, source in frames)
     return read_crops(parts, use, clip=_read_clip)
 
 
 def read_frame(frame: Frame, source: Path, /) -> Outcome[ImageCodes]:
-    """Reads the display-coded crop of a single `frame` from `source`."""
+    """A clip uses the frame number in the original file."""
     return visit_frames(((frame, source),), lambda _, codes: Ok(codes)).map(lambda held: held[0])

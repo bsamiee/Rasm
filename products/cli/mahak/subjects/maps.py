@@ -5,7 +5,7 @@ from functools import partial
 import math
 from typing import Final
 
-from expression import Ok
+from expression import Error, Ok
 import msgspec
 
 from rasm.mahak.rendering.drawings import Drawing, MapSetDrawing
@@ -41,13 +41,15 @@ class _MapSource(msgspec.Struct, frozen=True):
 
 def recognize_maps(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
     """Recognizes a texture map directory unless explicitly overridden as a photograph or render."""
-    files = tuple(file for file in media_files(place.files) if place.path.is_dir() and file.suffix.lower() in STILL_SUFFIXES and {"preview", "sphere"}.isdisjoint(words(file.stem.casefold())))
+    if not place.path.is_dir():
+        return ()
+    files = tuple(file for file in media_files(place.files) if file.suffix.lower() in STILL_SUFFIXES and {"preview", "sphere"}.isdisjoint(words(file.stem.casefold())))
 
     def load_set(known: Capture, /) -> Outcome[Subject]:
         stated = RecordFile(path=place.path / SOURCE_MANIFEST, decoder=msgspec.json.Decoder(_MapSource)).found().map(lambda found: found.default_value(_MapSource()))
-        return combined(stated, TextureSet.read(files)).bind(partial(build_subject, layered(known, Conditions(width=lookup.width))))
+        return combined(stated, TextureSet.read(files)).bind(partial(subject, layered(known, Conditions(width=lookup.width))))
 
-    def build_subject(known: Capture, supplied: _MapSource, textures: TextureSet, /) -> Outcome[Subject]:
+    def subject(known: Capture, supplied: _MapSource, textures: TextureSet, /) -> Outcome[Subject]:
         name, (columns, rows) = f"{place.path.parent.name}/{place.path.name}", textures.extents[next(iter(textures.files))]
         lone = None if supplied.width_m is None else (supplied.width_m, supplied.width_m * rows / columns)
         own, asked = supplied.size_m or lone or textures.size, known.width_for(columns)
@@ -75,8 +77,14 @@ def recognize_maps(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], .
 
         return combined(sized.relief(), accumulated(map(file_hash, sized.files))).map(finish)
 
-    known, named = parse_specifiers(place.said), texture_files(files) if files else Ok({})
-    maps = tuple(filter(None, named.default_value({}).values()))
-    tells = named.is_error() or any(file.holds("slope") or file.holds("height") for file in maps) or (len(maps) > 1 and any(file.holds("base_color") for file in maps))
-    is_direct = known.map(lambda held: layered(lookup.provenance, held.provenance).route in {Route.PHOTOGRAPH, Route.RENDER}).default_value(value=True)
-    return () if is_direct or not tells else (named.bind(lambda _: known.bind(load_set)),)
+    known = parse_specifiers(place.said)
+    if not files or isinstance(known, Error) or layered(lookup.provenance, known.ok.provenance).route in {Route.PHOTOGRAPH, Route.RENDER}:
+        return ()
+    match texture_files(files):
+        case Error() as refused:
+            return (refused,)
+        case Ok(found):
+            maps = tuple(filter(None, found.values()))
+            relief = any(file.holds("slope") or file.holds("height") for file in maps)
+            color = len(maps) > 1 and any(file.holds("base_color") for file in maps)
+            return (load_set(known.ok),) if relief or color else ()
