@@ -13,14 +13,14 @@ from msgspec.structs import replace
 import numpy
 
 from rasm.datablocks.rna.structs import rna_definition
-from rasm.materials.interchange.models import index_of_refraction, MODELS
+from rasm.materials.interchange.models import index_of_refraction, MODELS, turned, WHITE
 from rasm.materials.interchange.trees import float_values, LiveTree, recorded
 from rasm.materials.interchange.values import converted, Frame, InexpressibleError, packed, PortValue, ReadNode
 from rasm.materials.surfaces.closures import bsdf, closure_openpbr, openpbr_term, principled_openpbr, usual_value
 from rasm.materials.surfaces.inputs import arithmetic, product, unit_factor, value_or
-from rasm.materials.surfaces.normals import displacement, geometry_normal, uv_frame
+from rasm.materials.surfaces.normals import displacement, uv_frame
 from rasm.nodes.expressions.simplification import simplified
-from rasm.nodes.expressions.values import broadcast, Expr, Input, SCALAR_SOCKETS, socket_type_of, vector_math, vector_rotate
+from rasm.nodes.expressions.values import broadcast, Expr, Input, SCALAR_SOCKETS, socket_type_of, vector_math
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import length_units
 from rasm.textures.materialx.networks import Network, Operand, Stated
@@ -32,19 +32,6 @@ type Light = tuple[Input, Input]
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_WHITE: Final = (1.0, 1.0, 1.0, 1.0)
-_DARK: Final[Mapping[str, Input]] = MappingProxyType({"base_weight": 0.0, "specular_weight": 0.0})
-"""A surface that returns no light."""
-_PASSING: Final[Mapping[str, Input]] = MappingProxyType({
-    "transmission_weight": 1.0,
-    "transmission_color": _WHITE,
-    "geometry_thin_walled": 1.0,
-    "geometry_opacity": 1.0,
-    "specular_weight": 0.0,
-    "specular_ior": 1.0,
-    "specular_roughness": 0.0,
-})
-"""A surface light passes straight through, which can still give light off."""
 _LOBES: Final[Mapping[str, str]] = MappingProxyType({
     "transmission_": "transmission_weight",
     "subsurface_": "subsurface_weight",
@@ -56,7 +43,9 @@ _LOBES: Final[Mapping[str, str]] = MappingProxyType({
 })
 """Input that turns off those of a lobe, by the start of their names."""
 _NONE: Final = (0.0, 0.0, 0.0)
-_CLEAR: Final = Expr.of(bpy.types.ShaderNodeBsdfTransparent, inputs={"Color": _WHITE}, socket_type=bpy.types.NodeSocketShader)
+_RADIAL: Final = Expr.of(bpy.types.ShaderNodeTangent, socket_type=bpy.types.NodeSocketVector, members={"direction_type": "RADIAL", "axis": "Z", "uv_map": ""})
+"""Direction around an object's own Z, along which Blender stretches a highlight that states none."""
+_CLEAR: Final = Expr.of(bpy.types.ShaderNodeBsdfTransparent, inputs={"Color": WHITE}, socket_type=bpy.types.NodeSocketShader)
 _MIRROR: Final = 0.25
 """Reflectance of the highest index OpenPBR takes, 3, above which a layer hides what is below it."""
 
@@ -105,7 +94,7 @@ def shader_writer(document: Document, live: LiveTree, frame: Frame, value: Calla
                     lobe, turns = ("coat", 0.0) if "coat" in name else ("specular", terms.get("tangent_turns", 0.0))
                     if read.get(f"{lobe}_roughness_anisotropy") in {None, 0.0}:
                         return None
-                    return optional(expr, _turned(tangent, turns, read.get(name.replace("tangent", "normal"))), "the direction its highlight stretches along")
+                    return optional(expr, turned(value_or(tangent, _RADIAL), product(turns, tau), read.get(name.replace("tangent", "normal"))), "the direction its highlight stretches along")
                 case _, None:
                     return None
                 case "geometry_normal" | "geometry_coat_normal", normal:
@@ -240,7 +229,7 @@ def _scaled(color: Input, gain: Input, /) -> Input:
 
 
 def _is_clear(term: Input, /) -> bool:
-    return isinstance(term, Expr) and term.kind is bpy.types.ShaderNodeBsdfTransparent and dict(term.inputs).get("Color") == _WHITE
+    return isinstance(term, Expr) and term.kind is bpy.types.ShaderNodeBsdfTransparent and dict(term.inputs).get("Color") == WHITE
 
 
 def _light(term: Input, /) -> Light | None:
@@ -278,7 +267,7 @@ def _surface_terms(leaf: Input, cover: Input = 1.0, lights: tuple[Light, ...] = 
     Returns:
         Terms, and what of the closure they hold only nearly with its cause.
     """
-    glow, terms, unlike = _light(leaf), dict(_DARK), ()
+    glow, terms, unlike = _light(leaf), dict[str, Input]({"base_weight": 0.0, "specular_weight": 0.0}), ()
     if glow is None and isinstance(leaf, Expr):
         native = {str(name): term for name, term in leaf.inputs}
         terms, unlike = closure_openpbr(leaf.kind, native, members=leaf.members)
@@ -288,7 +277,8 @@ def _surface_terms(leaf: Input, cover: Input = 1.0, lights: tuple[Light, ...] = 
     veiled = lights and any(terms.get(name, 0.0) != 0.0 for name in ("coat_weight", "fuzz_weight"))
     glossy = gain != 1.0 and terms.get("specular_weight", 1.0) != 0.0 and terms.get("base_metalness", 0.0) != 1.0
     if lights and terms.get("geometry_opacity") == 0.0:
-        terms |= _PASSING
+        passing = {"transmission_weight": 1.0, "transmission_color": WHITE, "geometry_thin_walled": 1.0, "geometry_opacity": 1.0}
+        terms |= {**passing, "specular_weight": 0.0, "specular_ior": 1.0, "specular_roughness": 0.0}
     if lit:
         color, strength = lit[0] if len(lit) == 1 else (reduce(lambda held, more: simplified(vector_math("ADD", held, more)), starmap(_scaled, lit)), 1.0)
         terms |= {"emission_color": color, "emission_luminance": strength}
@@ -300,13 +290,6 @@ def _surface_terms(leaf: Input, cover: Input = 1.0, lights: tuple[Light, ...] = 
         *((("how bright it is beside the shader added to it", "OpenPBR holds no more than a whole highlight"),) if glossy else ()),
     )
     return terms | {"geometry_opacity": product(terms.get("geometry_opacity", 1.0), cover)}, losses
-
-
-def _turned(tangent: Input, turns: Input, normal: Input, /) -> Input:
-    """Reads the direction a highlight stretches along, around the object's own Z where nothing states one."""
-    radial = Expr.of(bpy.types.ShaderNodeTangent, socket_type=bpy.types.NodeSocketVector, members={"direction_type": "RADIAL", "axis": "Z", "uv_map": ""})
-    along = radial if tangent is None else tangent
-    return along if turns == 0.0 else vector_rotate(along, product(turns, tau), geometry_normal() if normal is None else normal)
 
 
 def _volume_rates(kind: type[bpy.types.Node], native: Mapping[str, Input], /) -> tuple[Input, Input, Input] | None:
@@ -378,7 +361,7 @@ def read_closure(node: ReadNode, /) -> Input:
             node.told("the direction it sends light in", "Blender's emission leaves a surface evenly")
             return _emission(terms["color"])
         case "generalized_schlick_edf":
-            if terms["color90"] != _WHITE or terms["color0"] != _WHITE:
+            if terms["color90"] != WHITE or terms["color0"] != WHITE:
                 node.told("the light it gives off toward its edge", "Blender's emission leaves a surface evenly")
             return _dimmed(terms["base"], terms["color0"])
         case "absorption_vdf" | "anisotropic_vdf":
@@ -517,12 +500,10 @@ def _dimmed(shader: Input, gain: Input, /) -> Input:
         case (None, _) | (_, 1.0) | (_, (1.0, 1.0, 1.0, _)):
             return shader
         case Expr(kind=bpy.types.ShaderNodeEmission, inputs=((_, color), (_, strength))), _:
-            many = isinstance(gain, tuple) or (isinstance(gain, Expr) and gain.socket_type is not bpy.types.NodeSocketFloat)
-            return _emission(simplified(vector_math("MULTIPLY", color, gain)), strength) if many else _emission(color, product(strength, gain))
-        case _, int() | float() | Expr(socket_type=bpy.types.NodeSocketFloat):
-            return _shares(gain, None, shader)
+            colored = socket_type_of(gain) not in SCALAR_SOCKETS
+            return _emission(simplified(vector_math("MULTIPLY", color, gain)), strength) if colored else _emission(color, product(strength, gain))
         case _:
-            return _changed(shader, partial(_tinted, gain))
+            return _shares(gain, None, shader) if socket_type_of(gain) in SCALAR_SOCKETS else _changed(shader, partial(_tinted, gain))
 
 
 def _tinted(tint: Input, terms: dict[str, Input], /) -> dict[str, Input]:
@@ -542,7 +523,7 @@ def _layered(node: ReadNode, top: Input, base: Input, /) -> Input:
         if (green := float_values(facing)[1]) > _MIRROR:
             return top
         node.told("how much its upper layer reflects toward the edge", "OpenPBR takes an index of refraction")
-        held |= {"base_weight": 0.0, "specular_color": _WHITE, "specular_ior": index_of_refraction(green)}
+        held |= {"base_weight": 0.0, "specular_color": WHITE, "specular_ior": index_of_refraction(green)}
     if held.get("base_weight") != 0.0:
         node.told("the light its upper layer keeps from the lower one", "Blender adds shaders at full strength")
         return _sum(top, base)

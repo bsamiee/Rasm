@@ -24,7 +24,7 @@ type Terms = dict[str, Input]
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_WHITE: Final = (1.0, 1.0, 1.0, 1.0)
+WHITE: Final = (1.0, 1.0, 1.0, 1.0)
 _BLACK: Final = (0.0, 0.0, 0.0, 1.0)
 _COAT: Final[Mapping[str, Input]] = MappingProxyType({"coat_ior": 1.5, "coat_darkening": 0.0})
 """The one coat of models that state its weight and roughness alone."""
@@ -59,7 +59,7 @@ def _standard(node: ReadNode, /) -> Terms:
     color, tint, share = (node.inputs[name].numbers for name in ("base_color", "specular_color", "base"))
     if metal == 1.0 and color is not None and tint is not None:
         edge = _gulbrandsen(color[:3] * (1.0 if share is None else share), tint[:3])
-    elif metal != 0.0 and edge != _WHITE:
+    elif metal != 0.0 and edge != WHITE:
         node.told("the edge color of its metal", "One color tints the highlight of the metal and of what is beside it")
     return {
         **node.named(base_weight="base", base_color="base_color", base_diffuse_roughness="diffuse_roughness", base_metalness="metalness", specular_ior="specular_IOR"),
@@ -81,8 +81,8 @@ def _standard(node: ReadNode, /) -> Terms:
         "coat_darkening": 0.0,
         **_filmed(node, "thin_film_thickness", "thin_film_IOR"),
         "geometry_opacity": red if red == green == blue else product(arithmetic("ADD", arithmetic("ADD", red, green), blue), 1.0 / 3.0),
-        "geometry_tangent": _turned(terms["tangent"], product(terms["specular_rotation"], -tau), terms["normal"]),
-        "geometry_coat_tangent": _turned(terms["tangent"], product(terms["coat_rotation"], -tau), terms["coat_normal"]),
+        "geometry_tangent": turned(terms["tangent"], product(terms["specular_rotation"], -tau), terms["normal"]),
+        "geometry_coat_tangent": turned(terms["tangent"], product(terms["coat_rotation"], -tau), terms["coat_normal"]),
     }
 
 
@@ -94,7 +94,7 @@ def _gltf(node: ReadNode, /) -> Terms:
         node.told("its occlusion", _SHADED)
     if terms["sheen_color"] != _BLACK:
         node.told("its sheen", _FIBERS)
-    if reach is not None and terms["transmission"] != 0.0 and terms["base_color"] != _WHITE:
+    if reach is not None and terms["transmission"] != 0.0 and terms["base_color"] != WHITE:
         node.told("the tint of its surface", "OpenPBR colors a solid body by its depth alone")
     square, share = (product(terms[name], terms[name]) for name in ("roughness", "anisotropy_strength"))
     along = arithmetic("ADD", square, product(arithmetic("SUBTRACT", 1.0, square), share))
@@ -106,20 +106,20 @@ def _gltf(node: ReadNode, /) -> Terms:
         **node.named(thin_film_weight="iridescence", thin_film_ior="iridescence_ior", geometry_normal="normal", geometry_coat_normal="clearcoat_normal"),
         **_COAT,
         "specular_weight": 1.0 if metal else terms["specular"],
-        "specular_color": _WHITE if metal else terms["specular_color"],
+        "specular_color": WHITE if metal else terms["specular_color"],
         "specular_roughness": terms["roughness"] if share == 0.0 else width,
         "specular_roughness_anisotropy": 0.0 if share == 0.0 else arithmetic("SUBTRACT", 1.0, arithmetic("DIVIDE", square, along)),
         **({} if reach is None else {"transmission_depth": node.scene.distance(reach, node.scene.meters_per_unit, "meter")}),
         **_dispersed(terms.get("dispersion", 0.0), 20.0),
         "fuzz_weight": fuzz,
-        "fuzz_color": terms["sheen_color"] if sheen is None else (*(sheen[:3] / fuzz).tolist(), 1.0) if fuzz > 0.0 else _WHITE,
+        "fuzz_color": terms["sheen_color"] if sheen is None else (*(sheen[:3] / fuzz).tolist(), 1.0) if fuzz > 0.0 else WHITE,
         "fuzz_roughness": arithmetic("POWER", terms["sheen_roughness"], 0.4),
         "thin_film_thickness": node.scene.distance(node.inputs["iridescence_thickness"], length_units()["micron"], "nanometer"),
         "emission_luminance": 0.0 if dark else terms["emissive_strength"],
-        "emission_color": _WHITE if dark else terms["emissive"],
+        "emission_color": WHITE if dark else terms["emissive"],
         "geometry_opacity": {0: 1.0, 1: _cut(terms["alpha"], terms["alpha_cutoff"])}.get(terms["alpha_mode"], terms["alpha"]),
         "geometry_thin_walled": not solid and terms["transmission"] != 0.0,
-        "geometry_tangent": _turned(terms["tangent"], terms["anisotropy_rotation"], terms["normal"]),
+        "geometry_tangent": turned(terms["tangent"], terms["anisotropy_rotation"], terms["normal"]),
     }
 
 
@@ -192,8 +192,8 @@ def _schlick(node: ReadNode, /) -> Terms:
     """Reads a metal by its color facing you and near its edge, or a clear body of that reflectance."""
     if node.terms["scatter_mode"] != "R":
         node.told("its reflectance", "Blender's glass takes an index of refraction")
-        return _clear(node, _WHITE, index_of_refraction(node.inputs["color0"].channel(0)))
-    if node.terms["color90"] != _WHITE or node.terms["exponent"] != 5.0:
+        return _clear(node, WHITE, index_of_refraction(node.inputs["color0"].channel(0)))
+    if node.terms["color90"] != WHITE or node.terms["exponent"] != 5.0:
         node.told("how it brightens toward the edge", "Blender takes the color facing you and near the edge, and white at the edge itself")
     return {"base_metalness": 1.0, **node.named(base_color="color0", specular_color="color82"), **_highlight(node)}
 
@@ -222,8 +222,8 @@ def _highlight(node: ReadNode, /) -> Terms:
 # --- [SHADING]
 
 
-def _turned(tangent: Input, turn: Input, normal: Input, /) -> Input:
-    """Turns a tangent counterclockwise about the normal."""
+def turned(tangent: Input, turn: Input, normal: Input, /) -> Input:
+    """Turns a tangent counterclockwise about the normal, that of the drawn UV map where none is stated."""
     if turn == 0.0:
         return tangent
     return vector_rotate(value_or(tangent, uv_frame("")[1]), turn, value_or(normal, geometry_normal()))
@@ -285,7 +285,7 @@ def index_of_refraction(reflectance: Input, /) -> Input:
 
 def _toward(node: ReadNode, share: str, /) -> Input:
     """Mixes white toward the color of a body."""
-    return simplified(mix(node.terms[share], _WHITE, node.terms["baseColor"], socket_type=bpy.types.NodeSocketColor))
+    return simplified(mix(node.terms[share], WHITE, node.terms["baseColor"], socket_type=bpy.types.NodeSocketColor))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

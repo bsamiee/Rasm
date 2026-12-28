@@ -154,6 +154,13 @@ class InexpressibleError(MaterialXError):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+
+def texture_box(mesh: bpy.types.Mesh, /) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Corner and size of the box that generated coordinates span on a mesh."""
+    size, center = (numpy.asarray(lanes, dtype=numpy.float64) for lanes in (mesh.texspace_size, mesh.texspace_location))
+    return float_values(center - size), float_values(2.0 * size)
+
+
 # --- [WRITING]
 
 

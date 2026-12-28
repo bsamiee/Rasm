@@ -28,7 +28,7 @@ from rasm.materials.baking.cycles import Bake, bake_maps
 from rasm.materials.baking.positions import uv_densities
 from rasm.materials.interchange.closures import read_closure, shader_writer
 from rasm.materials.interchange.trees import float_values, live_tree, LiveTree
-from rasm.materials.interchange.values import Frame, InexpressibleError, Receiver, Scene, value_reader, value_writer
+from rasm.materials.interchange.values import Frame, InexpressibleError, Receiver, Scene, texture_box, value_reader, value_writer
 from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.closures import mix_shader
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
@@ -214,10 +214,8 @@ def _worn(context: bpy.types.Context, wearer: bpy.types.Object | None, /) -> Rec
     if not isinstance(held, bpy.types.Mesh):
         return Receiver(world_scale=scale)
     charts = {layer.name: "" if layer.active_render is True else layer.name for layer in held.uv_layers}
-    source = wearer.data if isinstance(wearer.data, bpy.types.Mesh) else held
-    size, center = (numpy.asarray(lanes, dtype=numpy.float64) for lanes in (source.texspace_size, source.texspace_location))
     densities = {charts[name]: density / scale for name, density in uv_densities(held).items()}
-    return Receiver(world_scale=scale, charts=charts, densities=densities, bounds=(float_values(center - size), float_values(2.0 * size)))
+    return Receiver(world_scale=scale, charts=charts, densities=densities, bounds=texture_box(wearer.data if isinstance(wearer.data, bpy.types.Mesh) else held))
 
 
 # --- [IMAGES]
