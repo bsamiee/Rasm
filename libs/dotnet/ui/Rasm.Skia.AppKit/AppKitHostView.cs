@@ -76,8 +76,8 @@ internal sealed class AppKitHostView : NSView {
 
     private void Moved() => _host.Iter(static host => ignore(host.Moved()));
 
-    private void Appeared() => _host.Iter(static host => {
-        _ = host.Appeared();
+    private void Appeared() => _host.Iter(host => {
+        _ = host.Appeared(this);
         _ = host.Moved();
     });
 
