@@ -356,13 +356,13 @@ public closed record Figure : IInterpolated<Figure> {
                                   select new DataPoint(0, value),
                 None: () => base.Closest(frame, local, along, reach, admitted));
 
-        private void Trace(SKPathBuilder path, PlotFrame frame, Pen pen, Option<Samples> fill) {
+        private Unit Trace(SKPathBuilder path, PlotFrame frame, Pen pen, Option<Samples> fill) {
             float columns = float.Max(1f, frame.Pixels(PhysicalAxis.Horizontal, pen.Device));
             Option<Samples> paired = fill.Filter(static floor => floor.Items.Length is not 1);
             (Seq<Vector2[]> tops, Seq<Vector2[]> bottoms, Interpolation shape) = Samples.Function.Filter(_ => paired.IsNone).Match(
                 Some: function => (Read(function), Seq<Vector2[]>(), Interpolation.Linear),
                 None: () => Decimated());
-            fill.Match(
+            return fill.Match(
                 Some: floor => tops.Zip(paired.IsSome ? bottoms : Levelled(Axis.Bounded(frame.Plane.Fraction(PhysicalAxis.Vertical, floor.Items[0])))).Iter(pair => {
                     Follow(pair.First, shape, reversed: false);
                     Follow(pair.Second, paired.IsSome ? shape : Interpolation.Linear, reversed: true);
