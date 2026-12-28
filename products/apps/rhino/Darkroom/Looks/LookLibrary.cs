@@ -50,7 +50,7 @@ internal sealed record LookLibrary {
     private Option<Look.Stack> FindStack(Guid id, HashSet<Guid> visited)
         => !visited.Contains(id) ? _byId.Find(id).Bind(look => look is Look.Stack stack ? Some(stack) : None)
             .Map(stack => stack.Basis.Bind(basis => FindStack(basis.Look, visited.Add(id))
-                .Bind(source => new GradeChange(basis.Effects, stack.Effects).Over(source.Effects).ToOption()))
+                .Bind(source => basis.Effects.Differences(stack.Effects).Over(source.Effects).ToOption()))
                 .Map(effects => stack with { Effects = effects }).IfNone(stack)) : None;
 
     internal Seq<Look.Stack> Variations(Look.Stack look)

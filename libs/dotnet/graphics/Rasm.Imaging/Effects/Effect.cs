@@ -202,9 +202,13 @@ public sealed record EffectKind<T>(string Key, EffectStage Stage, EffectFamily F
 public abstract record Effect(Guid Id) : IDomains<Effect> {
     private sealed record StateSettings : EffectReader<Seq<Property<Effect>>> {
         public override Seq<Property<Effect>> Read<T>(Effect<T> effect)
-            => Property.Derived<T>().Map(static property => property.Under<Effect>(
+            => Property.Derived(effect.State).Map(static property => property.Under<Effect>(
                 static held => held is Effect<T> typed ? Some(typed.State) : None,
                 static (held, state) => held is Effect<T> typed ? typed with { State = state } : Fault.Of(ImagingReason.Mismatch, held.Id))).Strict();
+    }
+
+    private sealed record WholeState : EffectReader<Property<Effect>> {
+        public override Property<Effect> Read<T>(Effect<T> effect) => Setting(Property.Of<T, T>([]));
     }
 
     public static Seq<DomainRule<Effect>> Domains { get; } = [
@@ -249,6 +253,8 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
 
     [System.Text.Json.Serialization.JsonIgnore]
     public Seq<Property<Effect>> Settings => s_settings + Read(new StateSettings());
+
+    internal Seq<Property<Effect>> Compared(Effect other) => Kind == other.Kind ? s_settings.Add(Read(new WholeState())) : s_settings;
 
     public abstract EffectKind Kind { get; }
 

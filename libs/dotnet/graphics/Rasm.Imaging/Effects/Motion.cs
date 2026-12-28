@@ -70,24 +70,15 @@ public closed record MotionCurve {
 }
 
 public sealed record Motion(Key Setting, MotionCurve Curve) {
-    private sealed class Properties<T> : IShapeReader<Seq<Property<T>>> where T : notnull {
-        internal static readonly Func<Type, Seq<Property<T>>> s_of = memoUnsafe(static (Type type) => StateShape.Of(type).Read(new Properties<T>()));
-
-        public Seq<Property<T>> Read<TCase>() where TCase : notnull
-            => Property.Derived<TCase>().Map(static setting => setting.Under<T>(
-                static outer => outer is TCase held ? Some(held) : None,
-                static (_, value) => value is T held ? held : Fault.Of(ImagingReason.Mismatch, typeof(T)))).Strict();
-    }
-
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public static Seq<(Key Setting, string Name)> Settings<T>(T state) where T : notnull
-        => Properties<T>.s_of(state.GetType()).Filter(property => property.Changed(state, identity).Exists(static changed => changed.IsSucc))
+        => Property.Derived(state).Filter(property => property.Changed(state, identity).Exists(static changed => changed.IsSucc))
             .Map(static property => (property.Key, property.Name));
 
     internal Fin<T> Moved<T>(T state, EffectContext context) where T : notnull => Moved(state, Clock.At(context).Held);
 
     internal Fin<T> Moved<T>(T state, NodaTime.Duration time) where T : notnull
-        => Properties<T>.s_of(state.GetType()).Find(property => property.Key == Setting).ToFin(Fault.Of(ImagingReason.Missing, Setting.Identifier))
+        => Property.Derived(state).Find(property => property.Key == Setting).ToFin(Fault.Of(ImagingReason.Missing, Setting.Identifier))
             .Bind(property => property.Changed(state, value => Curve.At(value, time)).ToFin(Fault.Of(ImagingReason.Unsupported, Setting.Identifier))).Flatten();
 }

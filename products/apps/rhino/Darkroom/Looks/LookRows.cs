@@ -5,6 +5,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
+using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Skia.Panels;
 
 namespace Darkroom.Looks;
@@ -24,17 +25,17 @@ internal static class LookRows {
                 : new Group<EffectChain>();
     }
 
-    internal static Seq<Group<Workspace>> Of(Workspace workspace, Look.Stack active, CultureInfo culture) {
+    internal static Seq<Group<Workspace>> Of(Workspace workspace, Look.Stack active, QuantityFormat format) {
+        CultureInfo culture = format.Culture;
         LookControls controls = workspace.Looks.Controls(active);
         (Seq<Group<EffectChain>> closed, Group<EffectChain> last) = controls.Arranged.Fold(
             (Closed: Seq<Group<EffectChain>>(), Open: new Group<EffectChain>(Row.Of(controls.Settings[0])) { Name = active.DisplayName(culture) }),
             (held, control) => control is LookControl.Section
                 ? (held.Closed.Add(held.Open), new Group<EffectChain>() { Name = control.Name })
                 : (held.Closed, held.Open with { Rows = held.Open.Rows + Drawn(controls, control, culture).ToSeq() }));
-        Seq<Row<Workspace>> departures = controls.Edits(workspace.Stack).ToOption().Map(change => change.Steps.Map<Row<Workspace>>(step =>
-            Row.Change<Workspace>(string.Equals(step.Name, step.Effect.Kind.Name, StringComparison.Ordinal) ? step.Name
-                : Wording.Write(culture, "Picture.EffectSetting", ("effect", step.Effect.Kind.Name), ("setting", step.Name)),
-                state => step.Without(state.Stack).Map(grade => state with { Stack = grade })))).IfNone([]);
+        QuantityFormat format = RhinoQuantities.Of(workspace.Document);
+        Seq<Row<Workspace>> departures = controls.Edits(workspace.Stack).ToOption().Map(change => change.Rows.Map<Row<Workspace>>(row =>
+            Row.Change<Workspace>(row.Said(format), state => row.Without(state.Stack).Map(grade => state with { Stack = grade })))).IfNone([]);
         Seq<Command<Workspace>> arrange = active.Place.Writable
             ? [Row.Run<Workspace>(Wording.Write(culture, "Look.Arrange"), state => Arrange(state, controls, culture))]
             : [];

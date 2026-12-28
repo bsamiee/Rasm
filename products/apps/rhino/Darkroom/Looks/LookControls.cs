@@ -32,7 +32,7 @@ internal closed record LookControl(string Name) {
 }
 
 internal sealed record LookControls(Look.Stack Look, Seq<Look.Stack> Variations) {
-    private GradeChange Strength => new(EffectChain.Empty, Look.Effects);
+    private Differences<EffectChain> Strength { get; } = EffectChain.Empty.Differences(Look.Effects);
 
     internal Seq<Property<EffectChain, float>> Settings => Control(new Key.Named(nameof(Strength)), "Strength", Strength).Cons(Variations.Map(Mixed)).Strict();
 
@@ -44,32 +44,32 @@ internal sealed record LookControls(Look.Stack Look, Seq<Look.Stack> Variations)
         }
     }
 
-    internal Fin<GradeChange> Edits(EffectChain grade)
+    internal Fin<Differences<EffectChain>> Edits(EffectChain grade)
         => from strength in Strength.Over(EffectChain.Empty, Strength.Share(grade))
-           from projected in Variations.FoldM(strength, (held, variation) => To(variation).Over(held, To(variation).Share(grade))).As()
-           select new GradeChange(projected, grade);
+           from projected in Variations.Map(To).FoldM(strength, (held, change) => change.Over(held, change.Share(grade))).As()
+           select projected.Differences(grade);
 
     internal Property<EffectChain, float> Mixed(Look.Stack variation) => Control(new Key.Named(variation.Id.ToString("D")), variation.Name, To(variation));
 
     internal Property<EffectChain, Option<Guid>> Chosen(LookControl.Choice choice) {
         Seq<Look.Stack> offered = Variations.Filter(variation => choice.Looks.Exists(look => look == variation.Id)).Strict();
         return new(new Key.Named(choice.Name).Under(new Key.Named(nameof(LookControl.Choice))), choice.Name,
-            grade => Some(offered.Find(variation => To(variation).Share(grade) >= 0.5f).Map(static variation => variation.Id))) {
+            grade => Some(offered.Find(variation => To(variation).Share(grade) >= 0.5d).Map(static variation => variation.Id))) {
             Write = Some<Func<EffectChain, Option<Guid>, Fin<EffectChain>>>((grade, chosen) =>
-                from cleared in offered.Filter(variation => chosen != Some(variation.Id)).FoldM(grade, (held, variation) => Set(held, To(variation), 0f)).As()
-                from picked in offered.Find(variation => chosen == Some(variation.Id)).Match(Some: variation => Set(cleared, To(variation), 1f), None: () => cleared)
+                from cleared in offered.Filter(variation => chosen != Some(variation.Id)).FoldM(grade, (held, variation) => Set(held, To(variation), 0d)).As()
+                from picked in offered.Find(variation => chosen == Some(variation.Id)).Match(Some: variation => Set(cleared, To(variation), 1d), None: () => cleared)
                 select picked),
             Domain = _ => new Domain<Option<Guid>>.Offered([None, .. offered.Map(static variation => Some(variation.Id))]),
         };
     }
 
-    private GradeChange To(Look.Stack variation) => new(Look.Effects, variation.Effects);
+    private Differences<EffectChain> To(Look.Stack variation) => Look.Effects.Differences(variation.Effects);
 
-    private static Property<EffectChain, float> Control(Key key, string name, GradeChange change)
-        => new(key, name, grade => Some(change.Share(grade))) {
+    private static Property<EffectChain, float> Control(Key key, string name, Differences<EffectChain> change)
+        => new(key, name, grade => Some((float)change.Share(grade))) {
             Write = Some<Func<EffectChain, float, Fin<EffectChain>>>((grade, share) => Set(grade, change, share)),
             Domain = static _ => new Domain<float>.Measured(Scale.Percent),
         };
 
-    private static Fin<EffectChain> Set(EffectChain grade, GradeChange change, float share) => change.Over(grade, share - change.Share(grade));
+    private static Fin<EffectChain> Set(EffectChain grade, Differences<EffectChain> change, double share) => change.Moved(grade, change.Share(grade), share);
 }

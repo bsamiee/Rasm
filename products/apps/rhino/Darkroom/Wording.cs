@@ -13,6 +13,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Measurements;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -29,17 +30,7 @@ internal static class Wording {
     private sealed record SettingWords(Effect Prior, QuantityFormat Format) : EffectReader<Option<string>> {
         public override Option<string> Read<T>(Effect<T> effect)
             => Prior is Effect<T> old
-                ? Property.Derived<T>()
-                    .Choose(property => property.Open(new ChangedSetting<T>(property, old.State, effect.State, Format)))
-                    .Head
-                : None;
-    }
-
-    private sealed record ChangedSetting<T>(Property<T> Property, T Prior, T Next, QuantityFormat Format)
-        : IShapeReader<Option<string>> where T : class, IEffect<T> {
-        public Option<string> Read<TValue>() where TValue : notnull
-            => Property is Property<T, TValue> { Write.IsSome: true } setting && setting.Read(Prior) != setting.Read(Next)
-                ? Some(setting.Said(Next, Format))
+                ? Property.Derived(effect.State).Find(setting => !setting.Differences(old.State, effect.State).IsEmpty).Map(setting => setting.Said(effect.State, Format))
                 : None;
     }
 
@@ -121,7 +112,7 @@ internal static class Wording {
             ? new DifferenceGain.Scaled(170f / byte.MaxValue, 4f, 60f, Quantile: 0.96f)
             : new DifferenceGain.Fixed(4f);
 
-    public static string FilmCaption(Effect effect, Option<MeasuredValue.Reach> reach, bool hovered, CultureInfo culture)
+    public static string FilmCaption(Effect effect, Option<DifferenceReach> reach, bool hovered, CultureInfo culture)
         => (effect.On, reach, FilmGain(hovered)) switch {
             (false, _, _) => Write(culture, "Picture.FilmOff"),
             (_, _, _) when effect.Mix is 0f => Write(culture, "Picture.FilmMild"),
