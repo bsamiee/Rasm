@@ -351,43 +351,32 @@ struct Painted_order {
 }
 
 [[kernel]] void vector_query_hits(const device vector_found* const found [[buffer(0)]], device vector_hit* const hits [[buffer(1)]], constant vector_query_part& part [[buffer(2)]]) {
-    struct Taken {
-        Painted_order last;
-        bool ended;
-    };
-
     const uint index = grid_index().x;
     const uint most = part.query.hit_count;
-    const uint count = part.window_count * most;
-    const device vector_found* const rows = found + size_t(index) * count;
+    const device vector_found* const rows = found + size_t(index) * part.window_count * most;
     device vector_hit* const own = hits + size_t(index) * most;
-    const Steps<vector_item_limit> steps(count);
-    fold(Steps<vector_item_limit>(most), Taken{{uint4(~0U), ~0U}, false}, [&](const uint rank, const Taken before) {
-        const uint topmost = fold(steps, uint(vector_none), [&](const uint at, const uint held) {
-            const Painted_order order = Painted_order::of(rows[at]);
-            const auto higher = [&] { return held == vector_none || Painted_order::of(rows[held]).below(order); };
-            return rows[at].item != vector_none && order.below(before.last) && higher() ? at : held;
-        });
-        const auto joined = [&] {
-            const Painted_order order = Painted_order::of(rows[topmost]);
-            const vector_found nearest = fold(steps, vector_found(rows[topmost]), [&](const uint at, const vector_found held) {
-                const vector_found other = rows[at];
+    const vector_hit empty{0U, vector_none, vector_none, {0, 0}, part.query.reach, packed_float2(0.0F)};
+    const vector_found none{empty, vector_none, vector_none, 0U};
+    fold(Steps<vector_item_limit>(most), none, [&](const uint rank, const vector_found previous) {
+        const auto next = [&](const uint window, const vector_found best) {
+            const device vector_found* const list = rows + size_t(window) * most;
+            const auto used = [&](const uint at) { return list[at].item != vector_none && !Painted_order::of(list[at]).below(Painted_order::of(previous)); };
+            const uint at = rank == 0U ? 0U : part.window_count == 1U ? rank : list[0].item == vector_none ? most : partition_point(0U, rank, used);
+            const auto joined = [&] {
+                const vector_found other = list[at];
+                const Painted_order order = Painted_order::of(other);
+                const Painted_order held = Painted_order::of(best);
                 const auto both = [&] {
-                    vector_found closer = metal::abs(other.hit.distance) < metal::abs(held.hit.distance) ? other : held;
-                    closer.inside = other.inside | held.inside;
-                    return closer;
+                    const vector_found closer = metal::abs(other.hit.distance) < metal::abs(best.hit.distance) ? other : best;
+                    return with<&vector_found::inside>(closer, other.inside | best.inside);
                 };
-                return other.item != vector_none && Painted_order::of(other).same(order) ? both() : held;
-            });
-            const float apart = metal::abs(nearest.hit.distance);
-            own[rank] = nearest.hit;
-            own[rank].distance = nearest.inside != 0U ? -apart : apart;
-            return Taken{order, false};
+                return best.item == vector_none || held.below(order) ? other : held.same(order) ? both() : best;
+            };
+            return at < most && list[at].item != vector_none ? joined() : best;
         };
-        const auto emptied = [&] {
-            own[rank] = {0U, vector_none, vector_none, {0, 0}, part.query.reach, packed_float2(0.0F)};
-            return Taken{before.last, true};
-        };
-        return before.ended || topmost == vector_none ? emptied() : joined();
+        const vector_found nearest = rank > 0U && previous.item == vector_none ? none : fold(Steps<vector_item_limit>(part.window_count), none, next);
+        const float apart = metal::abs(nearest.hit.distance);
+        own[rank] = with<&vector_hit::distance>(nearest.hit, nearest.inside != 0U ? -apart : apart);
+        return nearest;
     });
 }
