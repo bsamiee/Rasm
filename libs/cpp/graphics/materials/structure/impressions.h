@@ -58,7 +58,7 @@ typedef struct SUBJECT(form) material_silhouette {
 
     auto measured(const float size) const -> struct Outline_measure;
 
-    auto around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float size, const float pitch) const -> struct Outline_run;
+    auto around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float size, const float pitch) const -> struct Outline_station;
 #endif
 } material_silhouette;
 
@@ -164,7 +164,7 @@ struct Outline_sample {
     }
 };
 
-struct Outline_run {
+struct Outline_station {
     Dual<2> along MEANING("Meters around the outline, from where it faces right");
     float pitch MEANING("Distance between members of a row that closes around it");
 };
@@ -299,7 +299,7 @@ inline auto material_silhouette::measured(const float size) const -> Outline_mea
     return with<&Outline_measure::breadth>(whole, metal::sqrt(whole.area));
 }
 
-inline auto material_silhouette::around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float size, const float pitch) const -> Outline_run {
+inline auto material_silhouette::around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float size, const float pitch) const -> Outline_station {
     constexpr uint steps = 24U;
     const auto farthest = [&](const float2 heading) {
         return fold(Steps<field_rows_limit>(parts.count), 0.0F, [&](const uint index, const float held) {
@@ -350,7 +350,7 @@ inline auto material_indenter::pressed(const Impression& before, const Dual_vect
     const auto landed = [&] {
         const Dual<2> domed = outline.crown * squared(saturate(1.0F + found.edge / max(found.radius, finest_relief)));
         const auto lugged = [&] {
-            const Outline_run run = outline.around(place, found.edge, length, rim.pitch);
+            const Outline_station run = outline.around(place, found.edge, length, rim.pitch);
             return with<&material_tread::pitch>(rim, run.pitch)(run.along, rim_width + found.edge);
         };
         const bool bordered = rim_width * rim.pitch > 0.0F && outline.parts.count > 0U && found.edge.value > -rim_width;
