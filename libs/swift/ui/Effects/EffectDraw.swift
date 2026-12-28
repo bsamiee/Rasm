@@ -23,7 +23,9 @@ extension DrawnEffect {
 
     public func draws(in frame: EffectFrame) -> [EffectDraw] { [draw(in: frame)] }
 
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draws(in: frame).flatMap(\.refusals).uniqued(on: \.place) }
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { refusals(of: draws(in: frame)) }
+
+    internal func refusals(of draws: [EffectDraw]) -> [RenderingError.Refusal] { draws.flatMap(\.refusals).uniqued(on: \.place) }
 
     internal func inlinePasses(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let count = draws(in: EffectFrame(size: CGSize(width: 1, height: 1), context: context, budget: budget)).count
@@ -35,8 +37,11 @@ extension DrawnEffect {
     public func inlinePass(in frame: EffectFrame) -> InlinePass { draw(in: frame).inline(in: frame) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try encode(draws(in: frame), textures, in: frame, into: &graph)
+    }
+
+    internal func encode(_ stated: [EffectDraw], _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let stated = draws(in: frame)
         let draws = stated.isEmpty ? [.unchanged] : stated
         let limit = try draws.count > 1 ? textures.settledLimit(in: frame, into: &graph) : textures.limit
         let targets = try draws.dropLast().map { _ throws(RenderingError) in try graph.effectTexture(like: textures.destination, label: "Effects.Step") } + [textures.destination]
@@ -114,10 +119,10 @@ extension EffectDraw {
 
     internal func layout(of record: String) -> RecordLayout? { holds(record) ? authored.layout : nil }
 
-    internal func driven(by control: FieldControl, of record: String) -> Self {
+    internal func driven(by member: AuthoredRecord.Member, of record: String) -> Self {
         var copy = self
         switch (holds(record), function == Self.unchanged.function) {
-        case (true, _): copy.authored = authored.driven(by: control)
+        case (true, _): copy.authored = authored.adding(member)
         case (false, true): ()
         case (false, false): copy.refusal = .refused(.init(.unknown, at: record, stating: "This effect draws \(authored.name) in place of the record named"))
         }

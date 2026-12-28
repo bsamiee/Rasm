@@ -1,4 +1,6 @@
+internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 public import OrderedCollections
 public import ShadingLayout
 
@@ -21,10 +23,10 @@ public protocol ListedParameter: Sendable {
     var isSeed: Bool { get }
 }
 
-public struct RecordParameter: Equatable, ListedParameter {
+@MemberwiseInit(.package) public struct RecordParameter: Equatable, ListedParameter {
     public enum Kind: String, Decodable, Sendable { case number, color, choice, part, picture, guide, response, rows, entry, surface, word, field }
 
-    public struct Case: Decodable, Equatable, Sendable {
+    @MemberwiseInit(.package) public struct Case: Decodable, Equatable, Sendable {
         public let name: String
         public let title: String
         public let meaning: String?
@@ -47,33 +49,40 @@ public struct RecordParameter: Equatable, ListedParameter {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [LISTINGS]
+
 extension RecordParameter: Decodable {
-    private enum Key: String, CodingKey {
-        case path, title, meaning, subject, kind, unit, code, scalar, seed, least, most, cases
-        case usualLeast = "usual_least"
-        case usualMost = "usual_most"
-    }
+    private enum Key: CodingKey { case path, title, meaning, subject, kind, unit, code, scalar, seed, least, most, usualLeast, usualMost, cases }
 
     public init(from decoder: any Decoder) throws(any Error) {
         let row = try decoder.container(keyedBy: Key.self)
-        let scalar = try row.decodeIfPresent(String.self, forKey: .scalar)
-        (code, isWhole, isSeed) = try (row.decodeIfPresent(String.self, forKey: .code) ?? "1", scalar?.contains("int") == true, row.contains(.seed))
-        func number(_ key: Key) throws(any Error) -> Double? { try row.decodeIfPresent(Double.self, forKey: key) }
-        (name, title, kind) = try (row.decode(String.self, forKey: .path), row.decode(String.self, forKey: .title), row.decode(Kind.self, forKey: .kind))
-        (meaning, subject) = try (row.decodeIfPresent(String.self, forKey: .meaning) ?? "", row.decodeIfPresent(String.self, forKey: .subject))
-        unit = try parameter_unit(rawValue: row.decodeIfPresent(UInt32.self, forKey: .unit) ?? parameter_unit_one.rawValue)
-        limits = try (number(.least) ?? -.infinity)...(number(.most) ?? .infinity)
-        usual = try (number(.usualLeast) ?? limits.lowerBound)...(number(.usualMost) ?? limits.upperBound)
-        cases = try row.decodeIfPresent([Case].self, forKey: .cases) ?? []
+        func number(_ key: Key, else other: Double) throws(any Error) -> Double { try row.decode(forKey: key, default: other) }
+        let limits = try number(.least, else: -.infinity)...number(.most, else: .infinity)
+        let unit: UInt32 = try row.decode(forKey: .unit, default: parameter_unit_one.rawValue)
+        let scalar: String = try row.decode(forKey: .scalar, default: "")
+        try self.init(
+            name: row.decode(forKey: .path), title: row.decode(forKey: .title), meaning: row.decode(forKey: .meaning, default: ""), subject: row.decodeIfPresent(String.self, forKey: .subject),
+            kind: row.decode(forKey: .kind), unit: parameter_unit(rawValue: unit), code: row.decode(forKey: .code, default: "1"), isWhole: scalar.contains("int"), isSeed: row.contains(.seed), limits: limits,
+            usual: number(.usualLeast, else: limits.lowerBound)...number(.usualMost, else: limits.upperBound), cases: row.decode(forKey: .cases, default: []))
     }
 
     internal static func listed(by record: any ListedRecord.Type) -> [String: Self] {
-        switch Result(catching: { () throws(any Error) in try JSONDecoder().decode([Self].self, from: Data(record.listing.utf8)) }) {
-        case .success(let parameters): Dictionary(uniqueKeysWithValues: parameters.map { parameter in (parameter.name, parameter) })
-        case .failure(let error): preconditionFailure("The listing of \(record) cannot be read: \(error)")
+        Dictionary(uniqueKeysWithValues: [Self](listing: record.listing, of: record).map { parameter in (parameter.name, parameter) })
+    }
+}
+
+extension Array where Element: Decodable {
+    internal init(listing text: String, of type: Any.Type) {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        switch Result(catching: { () throws(any Error) in try decoder.decode(Self.self, from: Data(text.utf8)) }) {
+        case .success(let rows): self = rows
+        case .failure(let error): preconditionFailure("The listing of \(type) cannot be read: \(error)")
         }
     }
 }
+
+// --- [UNITS]
 
 extension ListedParameter {
     public var displayUnit: Dimension? {
@@ -97,6 +106,8 @@ extension ListedParameter {
 
     public func number<Unit: Dimension>(_ measurement: Measurement<Unit>) -> Double? { (unit.dimension as? Unit).map { dimension in measurement.converted(to: dimension).value } }
 
+    // --- [LIMITS]
+
     public func refusal(of number: Double) -> RenderingError.Refusal? { refusal(of: number, at: name) }
 
     internal func refusal(of number: Double, at place: String) -> RenderingError.Refusal? {
@@ -109,29 +120,28 @@ extension ListedParameter {
 }
 
 extension ListedRecord where Self: BitwiseCopyable {
+    public static var layout: RecordLayout { RecordLayout(of: Self.self) }
+
     public static var parameters: OrderedDictionary<String, RecordParameter> {
-        OrderedDictionary(RecordLayout(of: Self.self).fields.compactMap { field in field.parameter.map { parameter in (field.name, parameter) } }) { first, _ in first }
+        OrderedDictionary(layout.fields.compactMap { field in field.parameter.map { parameter in (field.name, parameter) } }) { first, _ in first }
     }
 
     public static func parameter(_ member: KeyPath<Self, some FieldNumber>) -> RecordParameter? {
         let place = MemoryLayout<Self>.place(of: member)
-        return RecordLayout(of: Self.self).fields.first { field in field.offset == place }?.parameter
+        return layout.lanes(in: place..<(place + 1)).first?.parameter
     }
 
     public static func refusals(of number: some BinaryFloatingPoint, at member: KeyPath<Self, some FieldNumber>) -> [RenderingError.Refusal] {
-        [parameter(member)].compactMap(\.self).compactMap { parameter in parameter.refusal(of: Double(number), at: "\(String(describing: Self.self)).\(parameter.name)") }
+        [parameter(member).flatMap { parameter in parameter.refusal(of: Double(number), at: "\(String(describing: Self.self)).\(parameter.name)") }].compactMap(\.self)
     }
 
-    public static var layout: RecordLayout { RecordLayout(of: Self.self) }
-
-    public func refusals(in _: Void) -> [RenderingError.Refusal] {
+    private var answered: (held: Self, refusals: [RenderingError.Refusal]) {
         var record = self
-        return Self.layout.hold(&record)
+        let refusals = RecordLayout(of: Self.self).hold(&record)
+        return (record, refusals)
     }
 
-    public var held: Self {
-        var record = self
-        _ = RecordLayout(of: Self.self).hold(&record)
-        return record
-    }
+    public var held: Self { answered.held }
+
+    public func refusals(in _: Void) -> [RenderingError.Refusal] { answered.refusals }
 }

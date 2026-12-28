@@ -166,7 +166,7 @@ extension AuthoredRecord {
     }
 
     private func timed<Record: BitwiseCopyable>(by clock: Field, at place: KeyPath<Record, UInt32>) -> Self {
-        name == String(describing: Record.self) && !members.contains { member in member.offset == MemoryLayout<Record>.place(of: place) } ? holding(clock, at: place) : self
+        name == String(describing: Record.self) && !members.contains { member in member.offset == MemoryLayout<Record>.place(of: place) } ? adding(FieldMember.field(clock, at: place)) : self
     }
 
     package func lowered(behind heading: Self, under conditions: FieldConditions = .init(), types: FieldTypes = .shared) throws(FieldRefusal) -> LoweredRecord {
@@ -178,8 +178,8 @@ extension AuthoredRecord {
     }
 
     private func lowered(from start: Int, under conditions: FieldConditions, types: FieldTypes) throws(FieldRefusal) -> LoweredRecord {
-        let results = OrderedSet(fields)
-        let order = conditions.order(of: controls.map(\.following.field) + results)
+        let (results, controls) = (OrderedSet(fields), self.controls)
+        let order = conditions.order(of: reads)
         let records = order.map(conditions.record(of:))
         let writer = RecordWriter(numbers: Self.numbered(order), pictures: OrderedSet(records.flatMap(\.pictures) + pictures))
         let nodes = try unsafe order.map { field throws(FieldRefusal) in unsafe writer.node(conditions.record(of: field), type: try types.type(of: field, under: conditions)) }
@@ -216,6 +216,15 @@ extension AuthoredRecord {
             isMoving: lowered.moving != 0 || bound.contains(where: \.isMoving), readsContent: lowered.content != 0 || pictures.contains { picture in picture.source == .content })
     }
 
+    private var fields: [Field] {
+        members.compactMap { member in
+            switch member.content {
+            case .field(let field): field
+            case .following, .picture, .rows: nil
+            }
+        }
+    }
+
     fileprivate static func numbered(_ fields: OrderedSet<Field>) -> [Field: UInt32] { Dictionary(uniqueKeysWithValues: zip(fields, UInt32(1)...)) }
 
     @unsafe private func lists(in record: UnsafeMutableRawPointer) -> [field_list] {
@@ -223,9 +232,9 @@ extension AuthoredRecord {
             switch member.content {
             case .rows(let rows, let count) where count > 0:
                 unsafe field_list(
-                    rows: record.load(fromByteOffset: member.offset, as: UnsafeMutableRawPointer.self), place: UInt32(member.offset + 1), count: UInt32(count), size: UInt32(rows.count / count),
-                    reserved: 0)
-            case .field, .picture, .rows: nil
+                    rows: record.load(fromByteOffset: member.offset, as: UnsafeMutableRawPointer.self), place: UInt32(member.offset + 1), count: UInt32(count),
+                    size: UInt32(rows.bytes.count / count), reserved: 0)
+            case .field, .following, .picture, .rows: nil
             }
         }
     }
@@ -233,7 +242,7 @@ extension AuthoredRecord {
     @unsafe private func packed(_ record: UnsafeMutableRawPointer, from start: Int, pictures: OrderedSet<FieldPicture>) -> Data {
         unsafe members.reduce(into: Data(bytes: record, count: bytes.count)) { data, member in
             switch member.content {
-            case .field: ()
+            case .field, .following: ()
             case .picture(let picture):
                 unsafe data.store(
                     field_picture_slot(texture: nil, path: nil, content: picture.holds, form: picture.form, slot: UInt32(pictures.firstIndex(of: picture).map { index in index + 1 } ?? 0)),
@@ -242,7 +251,7 @@ extension AuthoredRecord {
                 let first = unsafe record.load(fromByteOffset: member.offset, as: UnsafeRawPointer?.self)
                 data.append(Data(count: RecordArena.aligned(data.count) - data.count))
                 unsafe data.store(field_knot_rows(first: nil, count: UInt32(count), offset: UInt32(data.count - (member.offset < start ? 0 : start))), at: member.offset)
-                unsafe first.map { first in unsafe data.append(Data(bytes: first, count: rows.count)) }
+                unsafe first.map { first in unsafe data.append(Data(bytes: first, count: rows.bytes.count)) }
             }
         }
     }
@@ -259,30 +268,35 @@ private struct RecordWriter {
         let bytes = unsafe arena.copy(record.bytes)
         record.members.forEach { member in
             switch member.content {
+            case .following: ()
             case .field(let field): unsafe bytes.storeBytes(of: numbers[field] ?? 0, toByteOffset: member.offset, as: UInt32.self)
             case .picture(let picture): unsafe bytes.storeBytes(of: slot(of: picture), toByteOffset: member.offset, as: field_picture_slot.self)
             case .rows(let rows, let count):
-                let first = unsafe count == 0 ? nil : UnsafePointer(arena.copy(rows).assumingMemoryBound(to: field_knot.self))
+                let first = unsafe count == 0 ? nil : UnsafePointer(arena.copy(rows.bytes).assumingMemoryBound(to: field_knot.self))
                 unsafe bytes.storeBytes(of: field_knot_rows(first: first, count: UInt32(count), offset: 0), toByteOffset: member.offset, as: field_knot_rows.self)
             }
         }
         return unsafe bytes
     }
 
-    @unsafe func controls(_ controls: [FieldControl]) -> [field_control] {
-        unsafe controls.map { control in
-            let (following, response) = (control.following, control.following.response)
-            let knots = response.knots.map { knot in field_knot(at: knot.at, value: knot.value) }
-            let rows = unsafe field_knot_rows(first: arena.list(knots).map { first in unsafe UnsafePointer(first) }, count: UInt32(knots.count), offset: 0)
-            return unsafe field_control(
-                response: field_response(knots: rows, blend: response.blend, measure: response.measure), field: numbers[following.field] ?? 0, lane: following.lane, reach: following.reach,
-                offset: UInt32(control.offset), lanes: UInt32(control.lanes), scalar: control.scalar, rows: control.row.map { row in UInt32(row.list + 1) } ?? 0,
-                row: control.row.map { row in UInt32(row.index) } ?? 0)
+    @unsafe func controls(_ members: [AuthoredRecord.Member]) -> [field_control] {
+        unsafe members.compactMap { member -> field_control? in
+            switch member.content {
+            case .field, .picture, .rows: return nil
+            case .following(let following, let lanes, let scalar):
+                let response = following.response
+                let knots = response.knots.map { knot in field_knot(at: knot.at, value: knot.value) }
+                let rows = unsafe field_knot_rows(first: arena.list(knots).map { first in unsafe UnsafePointer(first) }, count: UInt32(knots.count), offset: 0)
+                return unsafe field_control(
+                    response: field_response(knots: rows, blend: response.blend, measure: response.measure), field: numbers[following.field] ?? 0, lane: following.lane, reach: following.reach,
+                    offset: UInt32(member.offset), lanes: UInt32(lanes), scalar: scalar, rows: member.row.map { row in UInt32(row.list + 1) } ?? 0, row: member.row.map { row in UInt32(row.index) } ?? 0)
+            }
         }
     }
 
     @unsafe func node(_ record: AuthoredRecord, type: UInt32) -> field_node {
-        unsafe field_node(type: type, control_count: UInt32(record.controls.count), record: written(record, numbers: numbers), controls: arena.list(controls(record.controls)))
+        let controls = record.controls
+        return unsafe field_node(type: type, control_count: UInt32(controls.count), record: written(record, numbers: numbers), controls: arena.list(self.controls(controls)))
     }
 
     @unsafe private func slot(of picture: FieldPicture) -> field_picture_slot {
@@ -291,8 +305,4 @@ private struct RecordWriter {
     }
 
     @unsafe func picture(in slot: field_picture_slot) -> FieldPicture? { unsafe slot.texture.map { token in pictures[Int(bitPattern: token) - 1] } }
-}
-
-extension Data {
-    fileprivate mutating func store(_ value: some BitwiseCopyable, at offset: Int) { Swift.withUnsafeBytes(of: value) { bytes in unsafe replaceSubrange(offset..<(offset + bytes.count), with: bytes) } }
 }

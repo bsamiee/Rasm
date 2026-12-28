@@ -18,72 +18,79 @@ public struct RecordLayout: Equatable, Sendable {
         fileprivate var isNumber: Bool { self == .real || self == .integer }
     }
 
-    struct Number: Equatable, Sendable {
-        let place: Range<Int>
-        let isReal: Bool
+    struct Field: Equatable, Sendable {
+        let name: String
+        let offset: Int
+        let length: Int
+        let scalar: Scalar
+        let isSigned: Bool
         let limits: ClosedRange<Double>
-        private let part: Range<Int>
+        let parameter: RecordParameter?
+        let row: [RecordLayout]
 
-        private var length: Int { place.count }
-        private var isSigned: Bool { limits.lowerBound.isFinite && limits.lowerBound < 0 }
+        init(name: String, offset: Int, length: Int, scalar: Scalar, isSigned: Bool = false, parameter: RecordParameter? = nil, row: [RecordLayout] = []) {
+            (self.name, self.offset, self.length, self.scalar) = (name, offset, length, scalar)
+            (self.isSigned, self.parameter, self.row) = (isSigned, parameter, row)
+            let stated = parameter.flatMap { parameter in parameter.kind == .color ? nil : parameter.limits } ?? -.infinity ... .infinity
+            limits =
+                switch (scalar, length) {
+                case (.real, 2): Double(Float16(stated.lowerBound))...Double(Float16(stated.upperBound))
+                case (.real, 4): Double(Float(stated.lowerBound))...Double(Float(stated.upperBound))
+                case (_, _): stated
+                }
+        }
 
-        var scalar: parameter_scalar {
-            switch (isReal, length) {
-            case (true, 2): parameter_scalar_float16
-            case (true, _): parameter_scalar_float32
-            case (false, 1): parameter_scalar_uint8
-            case (false, 2): parameter_scalar_uint16
-            case (false, _): isSigned ? parameter_scalar_int32 : parameter_scalar_uint32
+        var place: Range<Int> { offset..<(offset + length) }
+        var isNumber: Bool { scalar == .real || scalar == .integer && length <= 4 }
+
+        var number: parameter_scalar {
+            switch (scalar, length) {
+            case (.real, 2): parameter_scalar_float16
+            case (.real, _): parameter_scalar_float32
+            case (_, 1): parameter_scalar_uint8
+            case (_, 2): parameter_scalar_uint16
+            case (_, _): isSigned ? parameter_scalar_int32 : parameter_scalar_uint32
             }
         }
 
-        fileprivate init?(_ field: Field, within part: Range<Int>? = nil) {
-            let stated = field.parameter.flatMap { parameter in parameter.kind == .color ? nil : parameter.limits } ?? -.infinity ... .infinity
-            switch (field.scalar, field.length) {
-            case (.real, 2): limits = Double(Float16(stated.lowerBound))...Double(Float16(stated.upperBound))
-            case (.real, 4): limits = Double(Float(stated.lowerBound))...Double(Float(stated.upperBound))
-            case (.real, _), (.integer, ...4): limits = stated
-            case (.integer, _), (.opaque, _), (.sampler, _), (.allocation, _), (.unreflected, _): return nil
-            }
-            (place, isReal, self.part) = (field.place, field.scalar == .real, part ?? field.place)
-        }
-
-        func shown(_ value: Double) -> Double {
-            switch (isReal, length) {
-            case (true, 2): Double(Float16(value).description) ?? value
-            case (true, 4): Double(Float(value).description) ?? value
-            case (true, _), (false, _): value
-            }
-        }
+        fileprivate func holds(_ other: Self, at place: Int) -> Bool { !scalar.isNumber || !other.scalar.isNumber || (offset, length, scalar) == (place, other.length, other.scalar) }
 
         func holds(_ value: Double) -> Bool {
             let half = Double(sign: .plus, exponent: 8 * length - 1, significand: 1)
-            return isReal || value.rounded() == value && (isSigned ? -half..<half : 0..<(2 * half)).contains(value)
+            return scalar == .real || value.rounded() == value && (isSigned ? -half..<half : 0..<(2 * half)).contains(value)
+        }
+
+        func shown(_ value: Double) -> Double {
+            switch (scalar, length) {
+            case (.real, 2): Double(Float16(value).description) ?? value
+            case (.real, 4): Double(Float(value).description) ?? value
+            case (_, _): value
+            }
         }
 
         @unsafe func value(in record: UnsafeRawBufferPointer) -> Double {
             let bits = unsafe record[place].reversed().reduce(UInt64.zero) { bits, byte in bits << 8 | UInt64(byte) }
             let unused = 64 - 8 * length
-            return switch (isReal, length) {
-            case (true, 2): Double(Float16(bitPattern: UInt16(bits)))
-            case (true, 4): Double(Float(bitPattern: UInt32(bits)))
-            case (true, _): Double(bitPattern: bits)
-            case (false, _): isSigned ? Double(Int64(bitPattern: bits << unused) >> unused) : Double(bits)
+            return switch (scalar, length) {
+            case (.real, 2): Double(Float16(bitPattern: UInt16(bits)))
+            case (.real, 4): Double(Float(bitPattern: UInt32(bits)))
+            case (.real, _): Double(bitPattern: bits)
+            case (_, _): isSigned ? Double(Int64(bitPattern: bits << unused) >> unused) : Double(bits)
             }
         }
 
         @unsafe func store(_ value: Double, in record: UnsafeMutableRawBufferPointer) {
             let bits =
-                switch (isReal, length) {
-                case (true, 2): UInt64(Float16(value).bitPattern)
-                case (true, 4): UInt64(Float(value).bitPattern)
-                case (true, _): value.bitPattern
-                case (false, _): UInt64(bitPattern: Int64(value))
+                switch (scalar, length) {
+                case (.real, 2): UInt64(Float16(value).bitPattern)
+                case (.real, 4): UInt64(Float(value).bitPattern)
+                case (.real, _): value.bitPattern
+                case (_, _): UInt64(bitPattern: Int64(value))
                 }
             withUnsafeBytes(of: bits.littleEndian) { bytes in unsafe record[place].copyBytes(from: bytes.prefix(length)) }
         }
 
-        @unsafe fileprivate func hold(in record: UnsafeMutableRawBufferPointer) -> Double? {
+        @unsafe fileprivate func hold(in record: UnsafeMutableRawBufferPointer, within part: Range<Int>) -> Double? {
             let value = unsafe value(in: UnsafeRawBufferPointer(record))
             let nearest = min(max(value, limits.lowerBound), limits.upperBound)
             let isUnused = unsafe value == 0 && nearest != 0 && record[part].allSatisfy { byte in byte == 0 }
@@ -93,32 +100,22 @@ public struct RecordLayout: Equatable, Sendable {
         }
     }
 
-    struct Field: Equatable, Sendable {
-        let name: String
-        let offset: Int
-        let length: Int
-        let scalar: Scalar
-        var parameter: RecordParameter? = nil
-        var row: [RecordLayout] = []
-
-        var place: Range<Int> { offset..<(offset + length) }
-        var number: Number? { Number(self) }
-
-        fileprivate func holds(_ other: Self, at place: Int) -> Bool { !scalar.isNumber || !other.scalar.isNumber || (offset, length, scalar) == (place, other.length, other.scalar) }
-    }
-
     indirect enum Content {
-        case scalars(Scalar, width: Int, count: Int = 1, stating: RecordParameter? = nil)
+        case scalars(Scalar, width: Int, count: Int = 1, isSigned: Bool = false, stating: RecordParameter? = nil)
         case rows(RecordLayout, width: Int)
         case members([(name: String, offset: Int, content: Self)])
         case array(Self, count: Int, stride: Int)
 
-        fileprivate func fields(named name: String = "", at offset: Int = 0) -> [Field] {
+        fileprivate func fields(named name: String = "", at offset: Int = 0) -> [(field: Field, part: Range<Int>?)] {
             switch self {
-            case .scalars(let scalar, let width, let count, let parameter): (0..<count).map { Field(name: name, offset: offset + $0 * width, length: width, scalar: scalar, parameter: parameter) }
-            case .rows(let row, let width): [Field(name: name, offset: offset, length: width, scalar: .opaque, row: [row])]
-            case .members(let members): members.flatMap { $0.content.fields(named: name.isEmpty ? $0.name : "\(name).\($0.name)", at: offset + $0.offset) }
-            case .array(let element, let count, let stride): (0..<count).flatMap { element.fields(named: "\(name)[\($0)]", at: offset + $0 * stride) }
+            case .scalars(let scalar, let width, let count, let isSigned, let parameter):
+                return (0..<count).map { lane in (field: Field(name: name, offset: offset + lane * width, length: width, scalar: scalar, isSigned: isSigned, parameter: parameter), part: nil) }
+            case .rows(let row, let width): return [(field: Field(name: name, offset: offset, length: width, scalar: .opaque, row: [row]), part: nil)]
+            case .members(let members):
+                let inner = members.flatMap { member -> [(field: Field, part: Range<Int>?)] in member.content.fields(named: name.isEmpty ? member.name : "\(name).\(member.name)", at: offset + member.offset) }
+                let whole = offset..<inner.reduce(offset) { end, entry in max(end, entry.field.place.upperBound) }
+                return inner.map { entry in (field: entry.field, part: entry.part ?? whole) }
+            case .array(let element, let count, let stride): return (0..<count).flatMap { index in element.fields(named: "\(name)[\(index)]", at: offset + index * stride) }
             }
         }
     }
@@ -128,7 +125,7 @@ public struct RecordLayout: Equatable, Sendable {
     let stride: Int
     let isRecord: Bool
     let fields: [Field]
-    private let numbers: [Number?]
+    private let parts: [Range<Int>]
 
     init(_ content: Content, stride: Int) {
         switch content {
@@ -136,27 +133,15 @@ public struct RecordLayout: Equatable, Sendable {
         case .members(let members):
             switch members.first?.content {
             case .array? where members.count == 1: self.init(members[0].content, stride: stride)
-            default: self.init(stride: stride, isRecord: true, fields: content.fields())
+            default: self.init(stride: stride, isRecord: true, content.fields())
             }
-        case .scalars, .rows: self.init(stride: stride, isRecord: false, fields: content.fields())
+        case .scalars, .rows: self.init(stride: stride, isRecord: false, content.fields())
         }
     }
 
-    private init(stride: Int, isRecord: Bool, fields: [Field]) {
-        self.stride = stride
-        self.isRecord = isRecord
-        self.fields = fields
-        numbers = zip(fields, Self.parts(of: fields)).map { field, part in Number(field, within: part) }
-    }
-
-    private static func parts(of fields: [Field]) -> [Range<Int>] {
-        func owner(of name: some StringProtocol) -> String { name.lastIndex(of: ".").map { end in String(name[..<end]) } ?? "" }
-        let extents = fields.reduce(into: [String: Range<Int>]()) { extents, field in
-            sequence(first: owner(of: field.name)) { part in part.isEmpty ? nil : owner(of: part) }.forEach { part in
-                extents[part] = extents[part].map { held in min(held.lowerBound, field.offset)..<max(held.upperBound, field.place.upperBound) } ?? field.place
-            }
-        }
-        return fields.map { field in extents[owner(of: field.name)] ?? field.place }
+    private init(stride: Int, isRecord: Bool, _ entries: [(field: Field, part: Range<Int>?)]) {
+        (self.stride, self.isRecord) = (stride, isRecord)
+        (fields, parts) = (entries.map { entry in entry.field }, entries.map { entry in entry.part ?? entry.field.place })
     }
 
     public init<Element: BitwiseCopyable>(of type: Element.Type) {
@@ -173,22 +158,34 @@ public struct RecordLayout: Equatable, Sendable {
         }
     }
 
-    func limits(at offset: Int) -> ClosedRange<Double> { zip(fields, numbers).first { field, _ in field.offset == offset }?.1?.limits ?? -.infinity ... .infinity }
-
-    package func hold<Record: BitwiseCopyable>(_ record: inout Record, row: Int? = nil) -> [RenderingError.Refusal] {
-        withUnsafeMutableBytes(of: &record) { bytes in unsafe hold(in: bytes, at: "\(String(describing: Record.self))\(row.map { row in "[\(row)]" } ?? "")") }
+    func lanes(in place: Range<Int>) -> ArraySlice<Field> {
+        fields[fields.partitioningIndex { field in field.offset >= place.lowerBound }..<fields.partitioningIndex { field in field.offset >= place.upperBound }]
     }
 
-    @unsafe func hold(in record: UnsafeMutableRawBufferPointer, at place: @autoclosure () -> String) -> [RenderingError.Refusal] {
-        zip(fields.indices, numbers).compactMap { index, number in
-            unsafe number?.hold(in: record).map { value in
-                let (field, record) = (fields[index], place())
-                return field.parameter?.refusal(of: value, at: "\(record).\(field.name)") ?? .init(.invalid, at: "\(record).\(field.name)", stating: "\(field.name) of \(record) is not a number")
-            }
+    // --- [LIMITS]
+
+    package func hold<Record: BitwiseCopyable>(_ record: inout Record) -> [RenderingError.Refusal] {
+        withUnsafeMutableBytes(of: &record) { bytes in unsafe hold(in: bytes, at: String(describing: Record.self)) }
+    }
+
+    package func hold<Record: BitwiseCopyable>(_ records: inout [Record]) -> [RenderingError.Refusal] {
+        records.withUnsafeMutableBytes { rows in unsafe hold(rows: rows, named: String(describing: Record.self)) }
+    }
+
+    @unsafe func hold(rows: UnsafeMutableRawBufferPointer, named name: String) -> [RenderingError.Refusal] {
+        (0..<(isRecord ? rows.count / stride : 0)).flatMap { row in
+            unsafe hold(in: UnsafeMutableRawBufferPointer(rebasing: rows[(row * stride)..<((row + 1) * stride)]), at: "\(name)[\(row)]")
         }
     }
 
-    package func hold<Record: BitwiseCopyable>(_ records: inout [Record]) -> [RenderingError.Refusal] { isRecord ? records.indices.flatMap { row in hold(&records[row], row: row) } : [] }
+    @unsafe func hold(in record: UnsafeMutableRawBufferPointer, at place: @autoclosure () -> String) -> [RenderingError.Refusal] {
+        zip(fields, parts).compactMap { field, part in
+            unsafe (field.isNumber ? field.hold(in: record, within: part) : nil).map { value in
+                let name = "\(place()).\(field.name)"
+                return field.parameter?.refusal(of: value, at: name) ?? .init(.invalid, at: name, stating: "\(name) is not a number")
+            }
+        }
+    }
 
     // --- [COMPARISON]
 
@@ -254,8 +251,10 @@ private struct Prototype {
 
 extension RecordLayout.Content {
     fileprivate init(_ prototype: Prototype, stating parameter: RecordParameter? = nil) {
+        func isSigned(_ type: Any.Type) -> Bool { (type as? any FixedWidthInteger.Type)?.isSigned == true }
         func lanes<Vector: SIMD>(_: Vector) -> Self {
-            .scalars(Vector.Scalar.self is any BinaryFloatingPoint.Type ? .real : .integer, width: MemoryLayout<Vector.Scalar>.size, count: Vector.scalarCount, stating: parameter)
+            let isReal = Vector.Scalar.self is any BinaryFloatingPoint.Type
+            return .scalars(isReal ? .real : .integer, width: MemoryLayout<Vector.Scalar>.size, count: Vector.scalarCount, isSigned: isSigned(Vector.Scalar.self), stating: parameter)
         }
         func rows<Rows: FieldRows>(_: Rows) -> RecordLayout { RecordLayout(of: Rows.Row.self) }
         let size = prototype.measure.size
@@ -266,7 +265,7 @@ extension RecordLayout.Content {
         case _ where isPicture: self = .scalars(.opaque, width: size, stating: parameter)
         case (let vector as any SIMD, _): self = lanes(vector)
         case (is any BinaryFloatingPoint, _): self = .scalars(.real, width: size, stating: parameter)
-        case (is any BinaryInteger, _), (is Bool, _): self = .scalars(.integer, width: size, stating: parameter)
+        case (is any BinaryInteger, _), (is Bool, _): self = .scalars(.integer, width: size, isSigned: isSigned(type(of: prototype.zero)), stating: parameter)
         case (_, (.enum?, true)) where [1, 2, 4, 8].contains(size): self = .scalars(.integer, width: size, stating: parameter)
         case (_, (.struct?, _)), (_, (.tuple?, _)): self = Self.placed(prototype.fields, in: prototype, stating: parameter) ?? .scalars(.opaque, width: size)
         default: self = .scalars(.opaque, width: size)

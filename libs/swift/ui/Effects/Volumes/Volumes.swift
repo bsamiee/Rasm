@@ -24,7 +24,7 @@ public import ShadingLayout
             stated.members.compactMap { member in
                 switch member.content {
                 case .picture(let picture): (member.offset, picture)
-                case .field, .rows: nil
+                case .field, .following, .rows: nil
                 }
             }
         }

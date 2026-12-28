@@ -12,7 +12,7 @@ package func identical<Value: BitwiseCopyable>(_ left: Value, _ right: Value) ->
 extension NativeRecord { public static var listing: String { "[]" } }
 
 extension NativeRecord where Self: BitwiseCopyable {
-    private var bytes: [UInt8] { withUnsafeBytes(of: self) { bytes in unsafe Array(bytes) } }
+    private var bytes: Data { withUnsafeBytes(of: self) { bytes in unsafe Data(bytes) } }
 
     public static func == (left: Self, right: Self) -> Bool {
         let (one, other) = (left.bytes, right.bytes)
@@ -21,7 +21,7 @@ extension NativeRecord where Self: BitwiseCopyable {
 
     public var version: UInt64 {
         var hasher = Hasher()
-        hasher.combine(bytes)
+        withUnsafeBytes(of: self) { bytes in unsafe hasher.combine(bytes: bytes) }
         return UInt64(bitPattern: Int64(hasher.finalize()))
     }
 
@@ -30,9 +30,12 @@ extension NativeRecord where Self: BitwiseCopyable {
     public init(from decoder: any Decoder) throws(any Error) {
         self.init()
         let name = String(describing: Self.self)
-        let read = try Self.layout.read(JSONValue(from: decoder), over: Data(bytes), as: name, by: DesignParts.of(decoder.userInfo)).alone(as: name)
-        withUnsafeMutableBytes(of: &self) { record in unsafe record.copyBytes(from: read) }
+        let read = try Self.layout.read(JSONValue(from: decoder), as: name, by: DesignParts.of(decoder.userInfo))
+        try RenderingError.require(read.members.isEmpty, .unfit, at: name, stating: "\(name) stands alone here, so none of its numbers can follow a field")
+        withUnsafeMutableBytes(of: &self) { record in unsafe record.copyBytes(from: read.bytes.prefix(record.count)) }
     }
 
-    public func encode(to encoder: any Encoder) throws(any Error) { try Self.layout.stated(in: Data(bytes), beside: Data(Self().bytes)).encode(to: encoder) }
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        try Self.layout.stated(bytes, of: String(describing: Self.self), by: DesignParts.of(encoder.userInfo)).encode(to: encoder)
+    }
 }

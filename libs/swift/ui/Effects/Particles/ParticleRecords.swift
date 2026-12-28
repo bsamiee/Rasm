@@ -59,8 +59,8 @@ internal enum ParticleOrigin {
                 return drawn.map { color in context.light(color, in: space) * strength }
             }
             let paint = Self.fade(Self.families(of: inks.map(Self.ramp)), from: Float(fadeStart))
-            let lit = record.driven(by: FieldControl(\simulation_particle_look.light, following: Following(paint, lane: .each)))
-            return covers ? lit.driven(by: FieldControl(\simulation_particle_look.opacity, following: Following(paint, lane: .w))) : lit.setting(\simulation_particle_look.opacity, to: 0)
+            let lit = record.adding(FieldMember.varying(\simulation_particle_look.light, following: Following(paint, lane: .each)))
+            return covers ? lit.adding(FieldMember.varying(\simulation_particle_look.opacity, following: Following(paint, lane: .w))) : lit.setting(\simulation_particle_look.opacity, to: 0)
         } ?? record
     }
 

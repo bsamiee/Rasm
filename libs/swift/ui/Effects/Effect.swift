@@ -238,21 +238,16 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
 
 extension EffectChain: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
-        let parts = DesignParts.of(decoder.userInfo)
-        parts.know(.effects)
-        let stated = try JSONValue(from: decoder)
-        self = .buildArray((stated.list ?? [stated]).map { entry in Self.read(entry, by: parts) })
-    }
-
-    private static func read(_ stated: JSONValue, by parts: DesignParts) -> Self {
-        let effect = stated.effect(by: parts)
-        let shown = effect as? any SurfaceEffect ?? UnreadEffect(stated, for: .refused(.init(.unfit, at: stated["effect"]?.text, stating: "This effect draws into a texture alone, and this chain lies on a view")))
-        return stated["name"].map { name in Self(shown, id: name.text) } ?? .buildExpression(shown)
+        let (stated, parts) = (try JSONValue(from: decoder), DesignParts.effects(decoder.userInfo))
+        self = .buildArray(
+            (stated.list ?? [stated]).map { entry in
+                let effect: any SurfaceEffect = entry.effect(by: parts, else: "draws into a texture alone, and this chain lies on a view") { unread in unread }
+                return entry["name"].map { name in Self(effect, id: name.text) } ?? .buildExpression(effect)
+            })
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let parts = DesignParts.of(encoder.userInfo)
-        parts.know(.effects)
+        let parts = DesignParts.effects(encoder.userInfo)
         try JSONValue.array(entries.map { entry throws(RenderingError) in try entry.effect.statement(named: entry.key.scope.first?.base as? String, by: parts) }).encode(to: encoder)
     }
 }
@@ -348,18 +343,12 @@ public struct ImageEffectChain: ComputeEffect {
 
 extension ImageEffectChain: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
-        let parts = DesignParts.of(decoder.userInfo)
-        parts.know(.effects)
-        let stated = try JSONValue(from: decoder)
-        self.init(
-            (stated.list ?? [stated]).map { entry in
-                entry.effect(by: parts) as? any ComputeEffect ?? UnreadEffect(entry, for: .refused(.init(.unfit, at: entry["effect"]?.text, stating: "This effect draws on a view alone, and this chain draws into a texture")))
-            })
+        let (stated, parts) = (try JSONValue(from: decoder), DesignParts.effects(decoder.userInfo))
+        self.init((stated.list ?? [stated]).map { entry in entry.effect(by: parts, else: "draws on a view alone, and this chain draws into a texture") { unread in unread } })
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let parts = DesignParts.of(encoder.userInfo)
-        parts.know(.effects)
+        let parts = DesignParts.effects(encoder.userInfo)
         try JSONValue.array(effects.map { effect throws(RenderingError) in try effect.statement(by: parts) }).encode(to: encoder)
     }
 }
