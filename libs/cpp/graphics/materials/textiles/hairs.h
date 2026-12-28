@@ -101,7 +101,7 @@ inline auto material_hair_color::operator()(const float place, const float stret
 // --- [HAIRS]
 
 template <uint Visits>
-inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opacity) const -> Cloth_layer {
+[[gnu::always_inline]] inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opacity) const -> Cloth_layer {
     const float kept = 1.0F - shorn;
     const float3 ground = held.surface.base.rgb;
     const auto loose = [&]() -> Cloth_layer {
@@ -157,7 +157,9 @@ inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opac
     return strands.active() && strands.pitch * steep > 0.0F && beyond.value < longest + at.footprint() && beyond.value > -longest ? standing() : held;
 }
 
-inline auto material_hairs::operator()(const Surface_state held) const -> Surface_state { return strands.pitch > 0.0F ? fringed(held) : brushed(held, held.surface.opacity).state; }
+[[gnu::always_inline]] inline auto material_hairs::operator()(const Surface_state held) const -> Surface_state {
+    return strands.pitch > 0.0F ? fringed(held) : brushed(held, held.surface.opacity).state;
+}
 
 // --- [PILLS]
 
