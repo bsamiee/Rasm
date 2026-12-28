@@ -49,7 +49,7 @@
         <Project Path="products/apps/rhino/Darkroom/Darkroom.csproj" />
         <Project Path="products/apps/rhino/MaterialStudio/MaterialStudio.csproj" />
     </Folder>
-    <Folder Name="/products/developer/nx/dotnet/msbuild/">
+    <Folder Name="/products/developer/nx/dotnet/">
         <Project Path="products/developer/nx/dotnet/msbuild/MsbuildAnalyzer.csproj" />
     </Folder>
     <Folder Name="/products/developer/rhino/">
@@ -120,7 +120,7 @@
         <Project Path="tests/libs/dotnet/ui/Rasm.Eto/Rasm.Eto.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia/Rasm.Skia.Tests.csproj" />
     </Folder>
-    <Folder Name="/tests/products/ai/derang/fixtures/dotnet/">
+    <Folder Name="/tests/products/ai/derang/fixtures/">
         <Project Path="tests/products/ai/derang/fixtures/dotnet/Derang.Fixture.csproj" />
     </Folder>
     <Folder Name="/tests/products/apps/rhino/">
@@ -130,7 +130,7 @@
     <Folder Name="/tests/products/developer/rhino/">
         <Project Path="tests/products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.Tests.csproj" />
     </Folder>
-    <Folder Name="/tests/products/developer/roslyn/taraz/">
+    <Folder Name="/tests/products/developer/roslyn/">
         <Project Path="tests/products/developer/roslyn/taraz/Taraz.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/support/dotnet/">

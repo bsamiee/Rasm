@@ -21,10 +21,15 @@
         <_FetchedStore>$([MSBuild]::NormalizeDirectory($([System.Environment]::GetFolderPath(SpecialFolder.LocalApplicationData)), 'dotnet', 'fetched'))</_FetchedStore>
     </PropertyGroup>
 
+    <PropertyGroup Label="Metal Library" Condition="'$(EmbedMetalLibrary)' == 'true'">
+        <MetalConfigFile Condition="'$(MetalConfigFile)' == ''">$(RepositoryRoot).config/metal.cfg</MetalConfigFile>
+    </PropertyGroup>
+
     <PropertyGroup Label="Apple Deployment">
-        <NeedsMacOSDeploymentTarget Condition="'$(EmbedMetalLibrary)' == 'true' or '$(RhinoHost)' == 'true' or '$(RhinoRuntimeAssetsOnly)' == 'true'">true</NeedsMacOSDeploymentTarget>
-        <_ReadsMacOSDeploymentTarget Condition="'$(NeedsMacOSDeploymentTarget)' == 'true' and '$(TargetFramework)' != '' and ('$(TargetPlatformIdentifier)' == '' or '$(TargetPlatformIdentifier)' == 'macOS')">true</_ReadsMacOSDeploymentTarget>
-        <MacOSDeploymentTarget Condition="'$(_ReadsMacOSDeploymentTarget)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
+        <_XcodeConfigFile>$(RepositoryRoot).config/xcode/xcode.xcconfig</_XcodeConfigFile>
+        <_StatesPlatforms Condition="'$(SupportedPlatforms)' != '' or '$(EmbedMetalLibrary)' == 'true' or '$(RhinoHost)' == 'true'">true</_StatesPlatforms>
+        <_ReadsMacOSDeploymentTarget Condition="'$(TargetFramework)' != '' and ('$(TargetPlatformIdentifier)' == 'macOS' or ('$(TargetPlatformIdentifier)' == '' and '$(_StatesPlatforms)' == 'true'))">true</_ReadsMacOSDeploymentTarget>
+        <MacOSDeploymentTarget Condition="'$(_ReadsMacOSDeploymentTarget)' == 'true'">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(_XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
         <SupportedOSPlatformVersion Condition="'$(_ReadsMacOSDeploymentTarget)' == 'true' and ('$(EmbedMetalLibrary)' == 'true' or '$(TargetPlatformIdentifier)' == 'macOS')">$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
     </PropertyGroup>
 
@@ -73,9 +78,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Friend Assemblies" Condition="!$(AssemblyName.EndsWith('.Tests')) and !$(AssemblyName.EndsWith('.Benchmarks'))">
-        <InternalsVisibleTo Include="$(AssemblyName).Tests" />
-        <InternalsVisibleTo Include="$(AssemblyName).Pure.Tests" Condition="Exists('$(MSBuildThisFileDirectory)tests/$([MSBuild]::MakeRelative($(MSBuildThisFileDirectory), $(MSBuildProjectDirectory))).Pure')" />
-        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
+        <InternalsVisibleTo Include="$(AssemblyName).Tests;$(AssemblyName).Pure.Tests;$(AssemblyName).Benchmarks" />
     </ItemGroup>
 
     <ItemGroup Label="Packaging" Condition="'$(IsPackable)' == 'true'">
@@ -85,8 +88,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Build Inputs">
-        <UpToDateCheckInput Include="$(XcodeConfigFile)" Condition="'$(_ReadsMacOSDeploymentTarget)' == 'true'" />
-        <UpToDateCheckInput Include="$(SixLaborsLicenseFile)" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'SixLabors.ImageSharp'))" />
+        <UpToDateCheckInput Include="$(_XcodeConfigFile)" Condition="'$(_ReadsMacOSDeploymentTarget)' == 'true'" />
     </ItemGroup>
 
     <ItemGroup Label="Fetched Files">
@@ -95,14 +97,28 @@
         <EmbeddedResource Include="@(FetchedResource->'$(_FetchedStore)%(Sha256)')" />
     </ItemGroup>
 
+    <ItemGroup Label="Compiler Types" Condition="'$(TargetFramework)' != '' and !$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', '$(ToolTargetFramework)'))">
+        <PackageReference Include="Meziantou.Polyfill" ExcludeAssets="build;buildTransitive" PrivateAssets="all" /> <!-- Types closed hierarchies and unions compile against, generated in each project, whose build files allow unsafe blocks in every reader -->
+        <CompilerVisibleProperty Include="MeziantouPolyfill_IncludedPolyfills;MeziantouPolyfill_ExcludedPolyfills" />
+    </ItemGroup>
+
     <ItemGroup Label="Rhino Host" Condition="'$(RhinoHost)' == 'true'">
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" /> <!-- Rasm.RhinoCommon compiles against WindowsBase 10, which collides with the WindowsBase 4 facade of net10.0 in Rhino projects downstream (MSB3277) -->
+        <PackageReference Include="RhinoCommon" />
         <PackageReference Include="System.Drawing.Common" />
-        <SupportedPlatform Remove="@(SupportedPlatform->WithoutMetadataValue('Identity', 'macOS')->WithoutMetadataValue('Identity', 'Windows')->WithoutMetadataValue('Identity', 'Linux'))" />
         <Using Include="Rhino.Geometry" />
     </ItemGroup>
 
-    <ItemGroup Label="Platform Attributes" Condition="'$(_ReadsMacOSDeploymentTarget)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(EmbedMetalLibrary)' != 'true' and '$(RhinoRuntimeAssetsOnly)' != 'true'">
+    <ItemGroup Label="Plug-In Shells" Condition="'$(_IsRhinoShellOutput)' == 'true' or '$(RhinoInProcess)' == 'true'">
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" /> <!-- Rasm.RhinoCommon packs the generator for package consumers, and project references carry no analyzer assets -->
+    </ItemGroup>
+
+    <ItemGroup Label="Platforms" Condition="'$(SupportedPlatforms)' != ''">
+        <SupportedPlatform Remove="@(SupportedPlatform)" />
+        <SupportedPlatform Include="$(SupportedPlatforms)" />
+    </ItemGroup>
+
+    <ItemGroup Label="Platform Attributes" Condition="'$(_ReadsMacOSDeploymentTarget)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(EmbedMetalLibrary)' != 'true'">
         <SupportedPlatform Update="@(SupportedPlatform)">
             <_Parameter1>$([System.String]::Copy('%(Identity)').ToLowerInvariant())</_Parameter1>
         </SupportedPlatform>
@@ -126,8 +142,6 @@
         <PackageReference Update="Grasshopper2;RhinoCommon;System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="analyzers;build;buildTransitive;contentfiles" Condition="'$(RhinoHost)' == 'true' or '$(IsPackable)' == 'true'" />
         <PackageReference Update="HyperJet" ExcludeAssets="build;buildTransitive" />
         <PackageReference Update="linq2db;Nerdbank.MessagePack" PrivateAssets="analyzers" /> <!-- Analyzers of the library that names their types, kept from its consumers -->
-        <PackageReference Update="Meziantou.Polyfill" ExcludeAssets="build;buildTransitive" PrivateAssets="all" /> <!-- Compiler types each project generates for its own target, whose build files allow unsafe blocks in every reader -->
-        <CompilerVisibleProperty Include="MeziantouPolyfill_IncludedPolyfills;MeziantouPolyfill_ExcludedPolyfills" />
         <PackageReference Update="Microsoft.macOS.Ref.net10.0_26.0;Microsoft.WindowsDesktop.App.Ref" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" /> <!-- Reference packs restore as DotnetPlatform packages only with every asset excluded (NU1213), and their readers name assemblies under the package folder -->
     </ItemGroup>
 

@@ -8,6 +8,11 @@
         <RhinoPlugInIconColor Condition="'$(RhinoPlugInIconColor)' == ''">#868e96</RhinoPlugInIconColor>
     </PropertyGroup>
 
+    <PropertyGroup Label="Runtime Identifiers">
+        <RhinoMacOSRuntimeIdentifiers Condition="'$(RhinoMacOSRuntimeIdentifiers)' == ''">osx-arm64</RhinoMacOSRuntimeIdentifiers>
+        <RhinoWindowsRuntimeIdentifiers Condition="'$(RhinoWindowsRuntimeIdentifiers)' == ''">win-arm64;win-x64</RhinoWindowsRuntimeIdentifiers>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Rhino Icons">

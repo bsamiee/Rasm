@@ -5,11 +5,11 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Color-managed image processing in scene-linear light</Description>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <BlenderColorManagement>https://raw.githubusercontent.com/blender/blender/6bff2767edae535dba25246e8176b774af499870/release/datafiles/colormanagement</BlenderColorManagement>
         <TonyMcMapface>https://raw.githubusercontent.com/h3r2tic/tony-mc-mapface/0f249d366c9e960aa9828818786a6d5900fd85d9</TonyMcMapface>
         <CieDatasets>https://files.cie.co.at/Publications-datasets</CieDatasets>
         <MaterialX>https://raw.githubusercontent.com/AcademySoftwareFoundation/MaterialX/v1.39.6/libraries</MaterialX>
+        <SixLaborsLicenseFile>$(RepositoryRoot).config/licenses/sixlabors.lic</SixLaborsLicenseFile>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -18,14 +18,15 @@
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="BitMiracle.LibTiff.NET" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="K4os.Compression.LZ4" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Json" />
         <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="Sep" />
+        <PackageReference Include="SharpGLTF.Core" />
         <PackageReference Include="SixLabors.ImageSharp" />
         <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="System.Numerics.Tensors" />
@@ -46,26 +47,24 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h;$(NativeIncludeRoot)graphics/shading/random/draws.h" MethodClassName="ShadingTypes" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Presets="false" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/relief/*.h" MethodClassName="ReliefTypes" Layout="true" Namespace="$(RootNamespace).Materials" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" Presets="false" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/materials/**/*.h" Exclude="$(NativeIncludeRoot)graphics/materials/lighting.h;$(NativeIncludeRoot)graphics/materials/materials.h;$(NativeIncludeRoot)graphics/materials/preview.h"
-            MethodClassName="MaterialTypes" Namespace="$(RootNamespace).Materials" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" Presets="false" FoldedConstants="material_texel_rows" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/color/blue_noise.h;$(NativeIncludeRoot)graphics/imaging/procedural/shapes.h" MethodClassName="ProceduralTypes" Layout="true" Namespace="$(RootNamespace).Procedural" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/media/displays.h;$(NativeIncludeRoot)graphics/imaging/media/emulsions.h;$(NativeIncludeRoot)graphics/imaging/media/panels.h;$(NativeIncludeRoot)graphics/imaging/media/tubes.h;$(NativeIncludeRoot)graphics/imaging/media/video_signals.h;$(NativeIncludeRoot)graphics/imaging/print/*.h"
-            MethodClassName="MediaTypes" Layout="true" Namespace="$(RootNamespace).Media" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" FoldedConstants="print_lamp_table_height" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/effects/environment/clouds.h;$(NativeIncludeRoot)graphics/effects/environment/sky.h;$(NativeIncludeRoot)graphics/effects/environment/volumes.h" MethodClassName="AtmosphereTypes" Layout="true" Namespace="$(RootNamespace).Effects.Atmosphere" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="$(NativeSources)shading/*.h;$(NativeSources)shading/random/draws.h" MethodClassName="ShadingTypes" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" Presets="false" />
+        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ReliefTypes'))" Layout="true" Namespace="$(RootNamespace).Materials" Using="$(RootNamespace).Shading" Presets="false" />
+        <BindingHeader Include="$(NativeSources)materials/**/*.h" Exclude="@(MaterialInterface)" MethodClassName="MaterialTypes" Namespace="$(RootNamespace).Materials" Using="$(RootNamespace).Shading" Presets="false" />
+        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ProceduralTypes'))" Layout="true" Namespace="$(RootNamespace).Procedural" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'MediaTypes'))" Layout="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="$(NativeSources)effects/environment/clouds.h;$(NativeSources)effects/environment/sky.h;$(NativeSources)effects/environment/volumes.h" MethodClassName="AtmosphereTypes" Layout="true" Namespace="$(RootNamespace).Effects.Atmosphere" Using="$(RootNamespace).Shading" />
     </ItemGroup>
 
     <ItemGroup Label="Material Listing">
-        <_MaterialShader Include="$(NativeIncludeRoot)graphics/materials/**/*.metal" />
-        <_MaterialHeader Include="$(NativeIncludeRoot)graphics/materials/**/*.h" />
-        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeIncludeRoot)graphics/pacing/pace.h;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/imaging/relief/*.h;$(NativeIncludeRoot)graphics/materials/listing.*;Materials/presets.jq;$(NativeIncludeRoot)graphics/materials/*.jq;$(NativeIncludeRoot)graphics/materials/**/*.json" />
+        <_MaterialShader Include="$(NativeSources)materials/**/*.metal" />
+        <_MaterialHeader Include="$(NativeSources)materials/**/*.h" />
+        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeSources)pacing/pace.h;$(NativeSources)shading/**/*.h;$(NativeSources)imaging/relief/*.h;$(NativeSources)materials/listing.*;Materials/presets.jq;$(NativeSources)materials/*.jq;$(NativeSources)materials/**/*.json" />
         <EmbeddedResource Include="$(IntermediateOutputPath)materials.json" LogicalName="materials.json" WithCulture="false" />
-        <EmbeddedResource Include="$(NativeIncludeRoot)graphics/effects/environment/clouds.json" LogicalName="clouds.json" WithCulture="false" />
+        <EmbeddedResource Include="$(NativeSources)effects/environment/clouds.json" LogicalName="clouds.json" WithCulture="false" />
         <EmbeddedResource Include="$(RepositoryRoot)libs/python/blender/imaging/textures/materials/profiles.json" LogicalName="profiles.json" WithCulture="false" />
         <Compile Include="$(IntermediateOutputPath)MaterialPresets.g.cs" />
         <FileWrites Include="$(IntermediateOutputPath)materials.json;$(IntermediateOutputPath)materials.digest;$(IntermediateOutputPath)MaterialPresets.g.cs" />
-        <UpToDateCheckInput Include="@(_MaterialListingInput)" />
+        <UpToDateCheckInput Include="@(_MaterialListingInput);$(SixLaborsLicenseFile)" />
         <NxRuntimeInput Include="clang -dumpversion;jq --version" />
     </ItemGroup>
 
@@ -96,11 +95,11 @@
 
     <Target Name="ListMaterials" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(_MaterialListingInput);$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)materials.json;$(IntermediateOutputPath)MaterialPresets.g.cs">
         <ItemGroup>
-            <_MaterialPublished Include="$(NativeIncludeRoot)graphics/materials/materials.h;$(NativeIncludeRoot)graphics/materials/preview.h" />
+            <_MaterialPublished Include="$(NativeSources)materials/materials.h;$(NativeSources)materials/preview.h" />
             <_MaterialPublished Include="@(_MaterialShader)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(FullPath)')), '(?m)^MATERIAL_(FIELD_STAGE|STAGE|JOIN)\b'))" />
         </ItemGroup>
         <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_MaterialPublished->'%(FullPath)')&quot; &quot;-Dinterface_root:PATH=$(RepositoryRoot)&quot; &quot;-Dinterface_include:PATH=$(NativeIncludeRoot)&quot; -Dinterface_output:STRING=materials.digest -Dinterface_content:STRING=@digest@ -P &quot;$(RepositoryRoot).config/cmake/digest.cmake&quot;" WorkingDirectory="$(IntermediateOutputPath)" />
-        <Exec EnvironmentVariables="LISTING_DIGEST=$(IntermediateOutputPath)materials.digest" Command="bash &quot;$(NativeIncludeRoot)graphics/materials/listing.sh&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &quot;$(NativeIncludeRoot)&quot; @(_MaterialPublished->'&quot;%(FullPath)&quot;', ' ')" />
+        <Exec EnvironmentVariables="LISTING_DIGEST=$(IntermediateOutputPath)materials.digest" Command="bash &quot;$(NativeSources)materials/listing.sh&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &quot;$(NativeIncludeRoot)&quot; @(_MaterialPublished->'&quot;%(FullPath)&quot;', ' ')" />
         <Exec Command="jq --raw-output --from-file &quot;$(MSBuildProjectDirectory)/Materials/presets.jq&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &gt; &quot;$(IntermediateOutputPath)MaterialPresets.g.cs&quot;" />
         <Move SourceFiles="$(IntermediateOutputPath)materials.partial.json" DestinationFiles="$(IntermediateOutputPath)materials.json" />
     </Target>

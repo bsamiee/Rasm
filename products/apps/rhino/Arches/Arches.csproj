@@ -15,9 +15,7 @@
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="RhinoCommon" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
@@ -33,9 +31,5 @@
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Platforms">
-        <SupportedPlatform Remove="Linux;Windows" />
     </ItemGroup>
 </Project>

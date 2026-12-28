@@ -5,23 +5,15 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Procedural materials formed on Metal from composable stages, baked to textures or sampled at points</Description>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
-        <_NativeLibrary>rasm-material-shaders</_NativeLibrary>
+        <InterfaceLibrary>rasm-material-shaders</InterfaceLibrary>
+        <SupportedPlatforms>macOS</SupportedPlatforms>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Platform">
-        <SupportedPlatform Remove="@(SupportedPlatform)" />
-        <SupportedPlatform Include="macOS" />
-        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(MacOSDeploymentTarget)</_Parameter1></AssemblyAttribute>
-    </ItemGroup>
-
     <ItemGroup Label="Packages">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="System.IO.Hashing" />
@@ -37,11 +29,8 @@
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Native Library">
-        <NativeLibrary Include="$(_NativeLibrary)" />
-        <InterfaceHeader Include="$(NativeIncludeRoot)graphics/materials/**/*.h" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/materials/materials.h;$(NativeIncludeRoot)graphics/materials/lighting.h;$(NativeIncludeRoot)graphics/materials/preview.h" Access="Public" Presets="false" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)"
-            Using="Rasm.Imaging.Materials;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
-        <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(_NativeLibrary)/$(_NativeLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
+    <ItemGroup Label="Bindings">
+        <InterfaceHeader Include="$(NativeSources)materials/**/*.h" />
+        <BindingHeader Include="@(MaterialInterface)" LibraryPath="$(InterfaceLibrary)" Presets="false" Using="Rasm.Imaging.Materials;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
     </ItemGroup>
 </Project>

@@ -8,22 +8,20 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Native Interface">
-        <RhinoInterface>$(NativeIncludeRoot)rhino/</RhinoInterface>
-        <RhinoInterfaceLibrary>rasm-rhino</RhinoInterfaceLibrary>
+        <InterfaceLibrary>rasm-rhino</InterfaceLibrary>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Native Interface">
-        <BindingHeader LibraryPath="$(RhinoInterfaceLibrary)" IncludeDirectory="$(NativeIncludeRoot)"
-            DigestEntry="rhino_interface_verify" LibraryScope="Process" />
+        <BindingHeader LibraryPath="$(InterfaceLibrary)" LibraryScope="Process" DigestEntry="rhino_interface_verify" />
         <BindingRemap DeclarationPrefix="rhino_" />
     </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Native Interface">
-        <InterfaceHeader Include="$(RhinoInterface)**/*.h" />
+        <InterfaceHeader Include="$(NativeSources)**/*.h" />
         <BindingRemap Include="Vector2d;Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder;BoundingBox;ComponentIndex" />
         <BindingRemap Include="Guid" Declaration="rhino_uuid" />
         <BindingRemap Include="Point3d" Declaration="rhino_point" />

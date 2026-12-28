@@ -162,8 +162,7 @@
 
     <Target Name="SelectPlugInRuntimeAssets" AfterTargets="ResolvePackageAssets;RenameSqliteNative" Condition="'$(_IsRhinoShellOutput)' == 'true'">
         <PropertyGroup>
-            <_PlugInHostRid>$([MSBuild]::ValueOrDefault('$(_NativeRuntimeIdentifier)', '$(NETCoreSdkPortableRuntimeIdentifier)'))</_PlugInHostRid>
-            <_PlugInHostRid Condition="'$(_PlugInHostRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_PlugInHostRid>
+            <_PlugInHostRid>$(NETCoreSdkPortableRuntimeIdentifier)</_PlugInHostRid>
             <_PlugInSupportsMacOS Condition="@(SupportedPlatform->AnyHaveMetadataValue('Identity', 'macOS'))">true</_PlugInSupportsMacOS>
             <_PlugInSupportsWindows Condition="@(SupportedPlatform->AnyHaveMetadataValue('Identity', 'Windows'))">true</_PlugInSupportsWindows>
         </PropertyGroup>
@@ -176,22 +175,18 @@
             <_PlugInDeriveRids Condition="'@(_PlugInTargetRid)' == ''">true</_PlugInDeriveRids>
         </PropertyGroup>
         <ItemGroup Condition="'$(_PlugInDeriveRids)' == 'true' and '$(_PlugInSupportsMacOS)' == 'true'">
-            <_PlugInMacOSRid Include="$(_PlugInHostRid)" Condition="'$(_PlugInHostRid)' != '' and $(_PlugInHostRid.StartsWith('osx-'))" />
+            <_PlugInMacOSRid Include="$(_PlugInHostRid)" Condition="$(_PlugInHostRid.StartsWith('osx-'))" />
             <_PlugInMacOSRid Include="%(NativeAsset.RuntimeIdentifier)" Condition="'@(NativeAsset)' != '' and '%(NativeAsset.RuntimeIdentifier)' != '' and $([System.String]::Copy('%(NativeAsset.RuntimeIdentifier)').StartsWith('osx-'))" />
-            <_PlugInMacOSRid Include="$(MacOSRuntimeIdentifier)" Condition="'$(MacOSRuntimeIdentifier)' != ''" />
-            <_PlugInMacOSRid Include="$(RhinoMacOSRuntimeIdentifiers)" Condition="'$(RhinoMacOSRuntimeIdentifiers)' != ''" />
-            <_PlugInMacOSRid Include="osx-arm64" Condition="'@(_PlugInMacOSRid)' == ''" />
+            <_PlugInMacOSRid Include="$(RhinoMacOSRuntimeIdentifiers)" />
             <_PlugInTargetRid Include="@(_PlugInMacOSRid)" />
         </ItemGroup>
         <ItemGroup Condition="'$(_PlugInDeriveRids)' == 'true' and '$(_PlugInSupportsWindows)' == 'true'">
-            <_PlugInWindowsRid Include="$(RhinoWindowsRuntimeIdentifiers)" Condition="'$(RhinoWindowsRuntimeIdentifiers)' != ''" />
-            <_PlugInWindowsRid Include="$(WindowsRuntimeIdentifiers)" Condition="'@(_PlugInWindowsRid)' == '' and '$(WindowsRuntimeIdentifiers)' != ''" />
+            <_PlugInWindowsRid Include="$(RhinoWindowsRuntimeIdentifiers)" />
             <_PlugInWindowsRid Include="%(NativeAsset.RuntimeIdentifier)" Condition="'@(NativeAsset)' != '' and '%(NativeAsset.RuntimeIdentifier)' != '' and $([System.String]::Copy('%(NativeAsset.RuntimeIdentifier)').StartsWith('win-'))" />
-            <_PlugInWindowsRid Include="$(_PlugInHostRid)" Condition="'$(_PlugInHostRid)' != '' and $(_PlugInHostRid.StartsWith('win-'))" />
-            <_PlugInWindowsRid Include="win-x64;win-arm64" Condition="'$(RhinoWindowsRuntimeIdentifiers)' == '' and '$(WindowsRuntimeIdentifiers)' == ''" />
+            <_PlugInWindowsRid Include="$(_PlugInHostRid)" Condition="$(_PlugInHostRid.StartsWith('win-'))" />
             <_PlugInTargetRid Include="@(_PlugInWindowsRid)" />
         </ItemGroup>
-        <ItemGroup Condition="'@(_PlugInTargetRid)' == '' and '$(_PlugInHostRid)' != ''">
+        <ItemGroup Condition="'@(_PlugInTargetRid)' == ''">
             <_PlugInTargetRid Include="$(_PlugInHostRid)" />
         </ItemGroup>
         <ItemGroup>

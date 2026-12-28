@@ -5,7 +5,6 @@
     <PropertyGroup Label="Workspace Paths">
         <RepositoryRoot>$(MSBuildThisFileDirectory)</RepositoryRoot>
         <ArtifactsPath>$([MSBuild]::NormalizePath('$(RepositoryRoot)', '.artifacts', 'dotnet'))</ArtifactsPath>
-        <SixLaborsLicenseFile>$(RepositoryRoot).config/licenses/sixlabors.lic</SixLaborsLicenseFile>
     </PropertyGroup>
 
     <PropertyGroup Label="Target Frameworks and Runtimes">
@@ -26,8 +25,6 @@
         <NativeIncludeRoot>$(RepositoryRoot)libs/cpp/</NativeIncludeRoot>
         <NativeOutputRoot>$(RepositoryRoot).artifacts/cmake/</NativeOutputRoot>
         <NativeTreeRoot>$(RepositoryRoot).cache/.build/cmake/</NativeTreeRoot>
-        <MetalConfigFile>$(RepositoryRoot).config/metal.cfg</MetalConfigFile>
-        <XcodeConfigFile>$(RepositoryRoot).config/xcode/xcode.xcconfig</XcodeConfigFile>
     </PropertyGroup>
 
     <PropertyGroup Label="Build Output">
