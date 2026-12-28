@@ -17,7 +17,7 @@
         "sleeks": { "length": 0.012, "length_spread": 1.5, "width": 8e-6, "width_spread": 1.0, "depth": -8e-8, "depth_spread": 1.5, "curvature_spread": 40.0, "orientation_spread": 3.1416, "density": 0.005, "density_spread": 1.0, "taper": 0.8, "displaced": 0.5, "seed": 1 },
         "polish_lines": { "length": 0.03, "length_spread": 1.5, "width": 3e-5, "width_spread": 1.0, "depth": -2.5e-7, "depth_spread": 1.2, "orientation_spread": 0.03, "density": 0.4, "density_spread": 0.5, "taper": 0.7, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
         "scuffs_light": { "length": 0.018, "length_spread": 2.0, "width": 9e-5, "width_spread": 1.5, "depth": -2e-6, "depth_spread": 1.5, "curvature_spread": 20.0, "orientation_spread": 3.1416, "density": 0.05, "density_spread": 2.0, "taper": 0.6, "displaced": 0.5, "effaced": 0.6, "seed": 1 },
-        "rubbed": { "length": 0.05, "length_spread": 1.0, "width_spread": 1.5, "depth_spread": 0.9, "curvature_spread": 1.0, "orientation_spread": 0.05, "density": 0.16, "density_spread": 0.5, "taper": 0.6, "displaced": 0.5, "effaced": 0.6, "seed": 1 },
+        "rubbed": { "length": 0.05, "length_spread": 1.0, "width_spread": 1.0, "depth_spread": 0.9, "curvature_spread": 1.0, "orientation_spread": 0.05, "density": 0.16, "density_spread": 0.5, "taper": 0.6, "displaced": 0.5, "effaced": 0.6, "seed": 1 },
         "swirl": { "base": "rubbed", "length": 0.007, "width_spread": 0.8, "curvature_spread": 15.0, "orientation_spread": 0.12, "density": 0.4 },
         "scores": { "length": 0.05, "length_spread": 1.5, "width": 0.00025, "width_spread": 1.5, "depth": -6e-5, "depth_spread": 1.0, "curvature_spread": 12.0, "orientation_spread": 3.1416, "density": 0.012, "density_spread": 2.0, "taper": 0.6, "displaced": 0.3, "effaced": 0.8, "seed": 104 },
         "scuffs": { "length": 0.08, "length_spread": 1.5, "width": 0.0002, "width_spread": 1.0, "depth": -4e-5, "depth_spread": 1.0, "curvature_spread": 4.0, "orientation_spread": 3.1416, "density": 0.0015, "density_spread": 2.0, "taper": 0.7, "displaced": 0.3, "effaced": 0.8, "seed": 105 }
@@ -87,9 +87,9 @@
         "gas_pores": { "base": "fresh_cut", "dents": [{ "name": "pores", "base": "gas_pores" }], "roughness": 0.4, "haze": 0.2, "haze_spread": 0.35, "seed": 191 },
         "hot_dipped": { "base": "fresh_cut", "waves": [{ "amplitude": 1e-5, "wavelength": 0.025, "stretch": 1.0 }], "roughness": 0.2, "etch": 1.0, "seed": 41 },
         "fish_roe": {
-            "source": "V&A O39085, sword guard, Japan about 1750: joined pebbles 0.6 to 0.7 mm wide, no flat land between and no two alike. Height assumed",
+            "source": "Nanako 0.7 to 0.8 mm across under a stereomicroscope, fitting 58 (bajibunka.or.jp/uma/pdf/20250110_01.pdf, page 30). Relief estimated",
             "base": "fresh_cut",
-            "dents": [{ "name": "pebbles", "share": 4.0, "size": 0.0007, "least": 0.85, "abundance": 1.0, "depth": -0.28, "spread": 0.25, "easing": 0.6, "ridge": 2e-6 }],
+            "dents": [{ "name": "pebbles", "share": 4.0, "size": 0.0008, "least": 0.875, "abundance": 1.0, "depth": -0.28, "spread": 0.25, "easing": 0.6, "ridge": 2e-6 }],
             "roughness": 0.2,
             "etch": 0.1,
             "seed": 42
@@ -171,7 +171,7 @@
             "seed": 170
         },
         "hand_rub": {
-            "source": "Strokes of 5 to 15 lines on one arc, each turned from the last, as in a photograph of rubbed sheet. Grit, reach and turn are assumed",
+            "source": "Strokes of a hand pad, each on one arc and turned from the last. Grit, reach, turn and spread are assumed",
             "base": "fresh_cut",
             "tool": { "grit": { "grooves": "rubbed", "mesh": 220.0, "bite": [0.31623, 0.025], "abundance": 2.5, "grades": 2 }, "lay": { "sweep": 0.25, "spot": 0.045, "pitch": 0.035, "wander": 0.5, "turn": 0.45 }, "bridging": 0.01 },
             "seed": 360
