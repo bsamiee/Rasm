@@ -208,7 +208,8 @@ public sealed partial record Mosaic : IEffect<Mosaic> {
             Picture.Image { Source: PixelSource.Frame { Data: { Content: PixelContent.Values { Whole: true }, Extent: var extent, UInt32Samples: var samples } } }
                 => samples.Map(held => (regions, Enumerable.Range(0, held.Height).Max(row => TensorPrimitives.Max(held.Span.GetRowSpan(row))), extent, Option<Picture>.None))
                     .ToFin(Fault.Of(ImagingReason.Missing, nameof(PixelFrame.UInt32Samples))),
-            _ => Fault.Of(ImagingReason.Unsupported, regions.Content),
+            Picture.Frame or Picture.InputPass or Picture.Guide or Picture.Image or Picture.Generated or Picture.Pattern or Picture.Composited or Picture.Kernel
+                => Fault.Of(ImagingReason.Unsupported, regions.Content),
         };
 }
 
