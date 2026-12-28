@@ -3,43 +3,14 @@ internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
-public import ReconstructionLayout
 public import Rendering
 internal import ShadingLayout
-public import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func readingDepth(_ depth: any MTLTexture) -> FunctionConstants {
     let isDepth = depth.pixelFormat.isDepth
     return [Int(reprojection_constant_depth_buffer): .uint32(isDepth ? 1 : 0), Int(reprojection_constant_depth_picture): .uint32(isDepth ? 0 : 1)]
-}
-
-extension Frame_motion: ImageKernel {
-    public static let function = "frame_motion"
-
-    public func passes(from depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([depth], target)
-        let bindings = Pass.bindings([target, depth] + repeatElement(nil, count: 8), buffers: [.value(self)]).filter { slot, _ in slot != .texture(2) }
-        return [Pass(Self.function, bindings: bindings, library: .imaging)]
-    }
-
-    public func passes(from depth: any MTLTexture, identifiers: any MTLTexture, objects: [Object_motion], into target: any MTLTexture, reactive: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([depth, identifiers, reactive], target)
-        try RenderingError.require(identifiers.pixelFormat == .r32Uint, .pixelFormat(identifiers.pixelFormat))
-        let count = UInt32(clamping: objects.count)
-        let held = objects.isEmpty ? [Object_motion()] : objects.sorted { $0.first < $1.first }
-        let bindings = Pass.bindings([target, depth, identifiers, reactive] + repeatElement(nil, count: 6), buffers: [.value(Self(current: current, previous: previous, objects: count)), .array(held)])
-        return [Pass(Self.function, bindings: bindings, library: .imaging, constants: [Int(frame_motion_constant_objects): .bool(true)])]
-    }
-}
-
-extension Object_motion {
-    public init(_ numbers: Range<UInt32>, previousFromCurrent transform: simd_float4x4, reactivity: Float = 0) {
-        let columns = transform.columns
-        self.init(
-            previous_from_current: metal_packed_float4x4(rows: (columns.0, columns.1, columns.2, columns.3)), first: numbers.lowerBound, count: UInt32(numbers.count), reactivity: reactivity)
-    }
 }
 
 extension Camera_blur: ImageKernel {

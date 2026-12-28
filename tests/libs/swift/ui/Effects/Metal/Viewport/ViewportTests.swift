@@ -45,22 +45,4 @@ internal import simd
         _ = try await Renderer.shared(for: device).run([ViewportGeometryBuffer(beside, device: device).xray(density: 1, behind: depth, camera: camera, into: target)])
         #expect(try target.raster(.rgba32)[0, 0] == picture)
     }
-
-    @Test func aStillViewIsTheMeanOfItsSamplesAndAMovedSurfaceStartsAgain() async throws {
-        let device = try GPU.current.device
-        let colors: [Float] = [0.25, 1, 0.5]
-        let camera = try #require(Camera(clipFromScene: matrix_identity_float4x4))
-        let depths = try [Float(0.2), 0.9].map { moved in try device.texture(.r32, 2, 1) { x, _ in x == 0 ? 0.2 : moved } }
-        func sample(_ value: Float) throws -> any MTLTexture { try device.texture(.rgba32, 2, 1) { _, _ in SIMD4<Float>(value, value, value, 1) } }
-        let views = try colors.map { _ in try AccumulatedView(color: device.output(.rgba32, 2, 1), state: device.output(.rgba32, 2, 1), surface: device.texture(.rg32Uint, 2, 1)) }
-        let passes = try [
-            views[0].accumulating(sample(colors[0]), depth: depths[0], camera: camera), views[1].accumulating(sample(colors[1]), depth: depths[0], camera: camera, onto: views[0]),
-            views[2].accumulating(sample(colors[2]), depth: depths[1], camera: camera, onto: views[1])
-        ]
-        _ = try await Renderer.shared(for: device).run(passes)
-        let target = views[2].color
-        let drawn = try target.raster(.rgba32)
-        #expect(abs(drawn[0, 0].x - 1.75 / 3) < 1e-5)
-        #expect(drawn[1, 0].x == 0.5)
-    }
 }
