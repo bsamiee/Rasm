@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Reflection.Metadata;
 using System.Runtime.Versioning;
 using AppKit;
 using Foundation;
@@ -8,12 +9,16 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
 using Rhino.Runtime;
+
+[assembly: MetadataUpdateHandler(typeof(RhinoProcess))]
 
 namespace Rasm.RhinoCommon.PlugIns;
 
@@ -38,9 +43,8 @@ file sealed class ProcessEnd(Action<Unit> ended) : IDisposable {
 
 public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersion, bool IsHeadless, bool IsBatchMode, bool IsUnattended) {
     private const string PackageDirectoriesVariable = "RHINO_PACKAGE_DIRS";
-    private static readonly Seq<string> s_complianceFiles = ["RhinoPluginExclude.txt", "RhinoPluginInclude.txt"];
-    private static readonly FileExtension s_plugInExtension = FileExtension.Create(".rhp");
     private static readonly Atom<bool> s_initialized = Atom(value: false);
+    private static readonly AtomHashMap<string, IO<Unit>> s_reloads = AtomHashMap<string, IO<Unit>>();
 
     public static IO<Option<RhinoProcess>> Current
         => IO.lift(static () => HostUtils.RunningInRhino
@@ -62,6 +66,24 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
             .Scoped()
             .OnMainThread;
 
+    // --- [HOT_RELOAD]
+
+    [Description("Runs each time .NET replaces code in the running Rhino, as `dotnet watch` and editors do, until the session ends. A later update of the same name takes its place")]
+    public static IO<Unit> OnHotReload(string name, IO<Unit> update)
+        => (IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(name), RhinoReason.Invalid, nameof(OnHotReload)))
+            >> Scopes.Released(() => s_reloads.SwapKey(name, current => current.Filter(held => !ReferenceEquals(held, update))))
+            >> IO.lift(() => s_reloads.AddOrUpdate(name, update))).Scoped();
+
+    public static IO<Seq<(string Name, Fin<Unit> Outcome)>> HotReload
+        => IO.lift(static () => (Name: nameof(Icons), Update: Icons.ClearCache).Cons(toSeq(s_reloads.ToHashMap().AsIterable()
+                .Select(static row => (Name: row.Key, Update: row.Value)).OrderBy(static row => row.Name, StringComparer.Ordinal))))
+            .Bind(static updates => updates.MapM(static row => row.Update.Try().runFin.As().Map(outcome => (row.Name, Outcome: outcome))))
+            .OnMainThread;
+
+    internal static void UpdateApplication(Type[]? types)
+        => ignore(Session.Run(HotReload).Map(static rows => rows.Iter(static row => row.Outcome.IfFail(static error => Session.Failed(error)))
+            .Return(Session.Current.Iter(static owner => SessionLogger.Told(owner, "Code replaced while Rhino runs")))));
+
     // --- [PROCESSES]
 
     public static IO<int> Open(RhinoStart start)
@@ -74,9 +96,7 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
 
     [Description("Quits Rhino, which asks about unsaved changes, and opens it again with the changed packages once this process has let go of its files. The files open now open again unless others are stated")]
     public static IO<Unit> Restart(RhinoStart start)
-        => (from evicted in start.PackageDirectories.MapM(static folder => folder.Files([s_plugInExtension], SearchOption.AllDirectories))
-                .Bind(static found => toSeq(found.Flatten().Distinct()).IterM(EvictGrasshopperComplianceCache))
-            from open in IO.lift(() => start.Models.IsEmpty
+        => (from open in IO.lift(() => start.Models.IsEmpty
                 ? Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: false)).Choose(static doc => FilePath.From(doc.Path ?? "").ToOption()).Strict()
                 : start.Models)
             from launch in Relaunch(start with { Models = open })
@@ -95,20 +115,6 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
                   .. prepared.Variables.SelectMany(static IEnumerable<string> (pair) => ["--env", $"{pair.Key}={pair.Value}"]),
                   .. start.Models.Map(static model => model.To()), "--args", .. prepared.Arguments,
               ]);
-
-    private static IO<Unit> EvictGrasshopperComplianceCache(FilePath rhpPath)
-        => IO.lift(() => {
-            string profile = OperatingSystem.IsMacOS()
-                ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support")
-                : Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string target = rhpPath.To();
-            return s_complianceFiles.Map(name => Path.Join(profile, "Grasshopper2", "Settings", name)).Filter(File.Exists)
-                .IterM(path => IO.lift(() => File.ReadAllLines(path)).Bind(lines => {
-                    string[] kept = [.. lines.Where(line => !line.StartsWith($"{target} (", StringComparison.OrdinalIgnoreCase))];
-                    return when(kept.Length != lines.Length, IO.lift(() => File.WriteAllLines(path, kept))).As();
-                }))
-                >> when(File.Exists(target), IO.lift(() => File.SetLastWriteTimeUtc(target, File.GetLastWriteTimeUtc(target).AddSeconds(1)))).As();
-        }).Flatten();
 
     private static Fin<Seq<string>> Arguments(RhinoStart start, char prefix)
         => start.Script.Traverse(static script => script.Text).As().Map(script =>
