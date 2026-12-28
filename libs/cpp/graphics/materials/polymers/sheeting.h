@@ -136,22 +136,25 @@ inline auto material_strip::met(const Surface_location& own, const material_inte
 // --- [LAPS]
 
 [[gnu::always_inline]] inline auto material_lapping::wound(const Surface_location at, const Pattern_period period, const uint seed) const -> Lapped_sheet {
-    constexpr uint most = 12U;
-    const auto turned = [&]() __attribute__((always_inline)) {
-        const Repeating_guide turns = straight_guide(at, lean, float2(0.0F, advance), period);
-        const Dual<2> climb = turns.path.across;
-        const float first = metal::floor((climb.value - width - stray) / turns.step.y);
-        const Lapped_sheet found = fold(
-            Steps<most>(metal::ceil((width + 2.0F * stray) / turns.step.y) + 1.0F), Lapped_sheet{0.0F}, [&](const uint index, const Lapped_sheet held) __attribute__((always_inline)) -> Lapped_sheet {
-                const float number = first + float(index);
-                const float2 draw = stray * (2.0F * unit_draws(as_type<uint>(turns.row(number)), seed).xy - 1.0F);
-                const Dual<2> above = climb - (number * turns.step.y + draw.x);
-                const Dual<2> inside = min(above, width + draw.y - draw.x - above);
-                return {held.layers + shape_coverage(-inside), held.ridge + mound(inside, Dual<2>(3.0F * bead), Dual<2>(at.footprint())) * bead, min(held.edge, abs(inside))};
-            });
-        return with<&Lapped_sheet::layers>(found, max(found.layers, 1.0F));
-    };
-    return metal::min(width, advance) > 0.0F ? turned() : Lapped_sheet{};
+    return by_reference([&]() __attribute__((always_inline)) -> Lapped_sheet {
+        constexpr uint most = 12U;
+        const auto turned = [&]() __attribute__((always_inline)) {
+            const Repeating_guide turns = straight_guide(at, lean, float2(0.0F, advance), period);
+            const Dual<2> climb = turns.path.across;
+            const float first = metal::floor((climb.value - width - stray) / turns.step.y);
+            const Lapped_sheet found = fold(Steps<most>(metal::ceil((width + 2.0F * stray) / turns.step.y) + 1.0F),
+                Lapped_sheet{0.0F},
+                [&](const uint index, const Lapped_sheet held) __attribute__((always_inline)) -> Lapped_sheet {
+                    const float number = first + float(index);
+                    const float2 draw = stray * (2.0F * unit_draws(as_type<uint>(turns.row(number)), seed).xy - 1.0F);
+                    const Dual<2> above = climb - (number * turns.step.y + draw.x);
+                    const Dual<2> inside = min(above, width + draw.y - draw.x - above);
+                    return {held.layers + shape_coverage(-inside), held.ridge + mound(inside, Dual<2>(3.0F * bead), Dual<2>(at.footprint())) * bead, min(held.edge, abs(inside))};
+                });
+            return with<&Lapped_sheet::layers>(found, max(found.layers, 1.0F));
+        };
+        return metal::min(width, advance) > 0.0F ? turned() : Lapped_sheet{};
+    });
 }
 
 // --- [SHEETING]

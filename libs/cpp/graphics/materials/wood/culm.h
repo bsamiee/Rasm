@@ -88,34 +88,36 @@ struct Culm_node {
 
 [[gnu::always_inline]] inline auto material_culm_nodes::around(const Dual<2> along, const Dual<2> angle, const float radius, const Lattice_repeat beat, const float pixel, const uint stalk) const
     -> Culm_node {
-    const float pitch = beat.pitch.x;
-    const float first = metal::rint(along.value / pitch) - 1.0F;
-    const float side = unit_draws(uint2(stalk)).y;
-    return fold(Steps<3U>(), Culm_node{}, [&](const uint index, const Culm_node held) __attribute__((always_inline)) -> Culm_node {
-        const float number = first + float(index);
-        const int place = int(beat.wrapped(float2(number, 0.0F)).x);
-        const float4 draw = unit_draws(int4(place, 1, 0, 0), stalk);
-        const Dual<2> above = along - (number + stray * (2.0F * draw.x - 1.0F)) * pitch;
-        const auto dusted = [&]() __attribute__((always_inline)) { return shape_coverage(above) * exp(min(above, 0.0F) / dust_reach) * dusting; };
-        const Dual<2> beyond = above * (1.0F / width) - 0.5F;
-        const Dual<2> crossing = exp(-squared(beyond));
-        const bool branched = draw.y < buds && bud > 0.0F;
-        const Dual<2> swell = mound(above - width, 0.5F * width, pixel);
-        const Culm_node ringed = with<&Culm_node::swell, &Culm_node::ridge, &Culm_node::rim, &Culm_node::dust, &Culm_node::crossing, &Culm_node::veering>(held,
-            max(held.swell, swell),
-            max(held.ridge, swell * (branched ? branched_rise : rise)),
-            max(held.rim, mound(above, 0.15F * width, pixel)),
-            dusting * dust_reach > 0.0F ? max(held.dust, dusted()) : held.dust,
-            max(held.crossing, crossing),
-            crossing.value > held.crossing.value ? -2.0F / width * beyond.value * crossing.value : held.veering);
-        const auto budded = [&]() __attribute__((always_inline)) {
-            const Dual<2> turned = angle - (side + 0.5F * float(place & 1));
-            const Dual<2> beside = (turned - metal::rint(turned.value)) * (math_tau * radius);
-            const Dual<2> spear = exp(-squared((above - width - bud) / bud) - squared(beside * (2.0F / bud)));
-            const Dual<2> run = shape_coverage(-above, width) * saturate(1.0F - above / pitch) * exp(-squared(beside / (0.4F * radius)));
-            return with<&Culm_node::bud, &Culm_node::channel>(ringed, max(held.bud, spear), max(held.channel, run));
-        };
-        return branched ? budded() : ringed;
+    return by_reference([&]() __attribute__((always_inline)) -> Culm_node {
+        const float pitch = beat.pitch.x;
+        const float first = metal::rint(along.value / pitch) - 1.0F;
+        const float side = unit_draws(uint2(stalk)).y;
+        return fold(Steps<3U>(), Culm_node{}, [&](const uint index, const Culm_node held) __attribute__((always_inline)) -> Culm_node {
+            const float number = first + float(index);
+            const int place = int(beat.wrapped(float2(number, 0.0F)).x);
+            const float4 draw = unit_draws(int4(place, 1, 0, 0), stalk);
+            const Dual<2> above = along - (number + stray * (2.0F * draw.x - 1.0F)) * pitch;
+            const auto dusted = [&]() __attribute__((always_inline)) { return shape_coverage(above) * exp(min(above, 0.0F) / dust_reach) * dusting; };
+            const Dual<2> beyond = above * (1.0F / width) - 0.5F;
+            const Dual<2> crossing = exp(-squared(beyond));
+            const bool branched = draw.y < buds && bud > 0.0F;
+            const Dual<2> swell = mound(above - width, 0.5F * width, pixel);
+            const Culm_node ringed = with<&Culm_node::swell, &Culm_node::ridge, &Culm_node::rim, &Culm_node::dust, &Culm_node::crossing, &Culm_node::veering>(held,
+                max(held.swell, swell),
+                max(held.ridge, swell * (branched ? branched_rise : rise)),
+                max(held.rim, mound(above, 0.15F * width, pixel)),
+                dusting * dust_reach > 0.0F ? max(held.dust, dusted()) : held.dust,
+                max(held.crossing, crossing),
+                crossing.value > held.crossing.value ? -2.0F / width * beyond.value * crossing.value : held.veering);
+            const auto budded = [&]() __attribute__((always_inline)) {
+                const Dual<2> turned = angle - (side + 0.5F * float(place & 1));
+                const Dual<2> beside = (turned - metal::rint(turned.value)) * (math_tau * radius);
+                const Dual<2> spear = exp(-squared((above - width - bud) / bud) - squared(beside * (2.0F / bud)));
+                const Dual<2> run = shape_coverage(-above, width) * saturate(1.0F - above / pitch) * exp(-squared(beside / (0.4F * radius)));
+                return with<&Culm_node::bud, &Culm_node::channel>(ringed, max(held.bud, spear), max(held.channel, run));
+            };
+            return branched ? budded() : ringed;
+        });
     });
 }
 

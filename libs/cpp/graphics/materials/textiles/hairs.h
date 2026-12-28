@@ -125,66 +125,72 @@ inline auto material_hair_color::operator()(const float place, const float stret
 
 template <uint Visits, typename Rooted>
 [[gnu::always_inline]] inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opacity, const Rooted rooted, const float chance) const -> Cloth_layer {
-    const float kept = 1.0F - shorn;
-    const float3 ground = held.surface.base.rgb;
-    const auto loose = [&]() __attribute__((always_inline)) -> Cloth_layer {
-        const material_strands cut = with<&material_strands::length, &material_strands::density>(strands, strands.length * kept, strands.density * chance);
-        const metal::float2x2 inverse = metal::transpose(inverted(metal::float2x2(held.stock.dx.xy, held.stock.dy.xy)));
-        const Dual<2> leaned = held.fold.leaned(lift * (1.0F - lie));
-        const Dual<2> away = held.fold.away.field();
-        const float2 outward = metal::copysign(1.0F, away.value) * safe_normalize(inverse * away.slope);
-        const Surface_location at = leaned.value != 0.0F ? held.stock.moved(float3(-outward, 0.0F), leaned) : held.stock;
-        const Dual<2> bare = leaned.value > 0.0F ? shape_coverage(leaned - abs(away)) : Dual<2>();
-        const Strand_sample strewn = cut.sampled<Visits>(straight_guide(at, 0.0F, held.period), Rooted_fiber<Rooted>{fiber, rooted, at.point.xy, inverse});
-        const Strand_sample sample =
-            bare.value > 0.0F ? with<&Strand_sample::clear, &Strand_sample::edge>(strewn, metal::mix(strewn.clear, 1.0F, bare.value), strewn.edge * (1.0F - bare.value)) : strewn;
-        const float seen = sample.order > 0.0F ? frequency_clamp(held.stock.footprint() / cut.width) : 0.0F;
-        const float3 tint = metal::mix(ground, color((0.5F + 0.5F * sample.run.value) * kept, (1.0F - seen) * kept, sample.element, seen), paling);
-        const Dual<2> rise = lift * (1.0F - lie) * sample.loft;
-        const auto laid = laid_fibers(held, with<&Strand_sample::height>(sample, sample.height + rise), fiber, tint, sample.direction(held.stock), 1.0F - fiber_horizon(rise.value, cut.length));
-        return {laid, mix(opacity, 1.0F, sample.area())};
-    };
-    const Cloth_layer layer = kept > 0.0F && strands.active() ? loose() : Cloth_layer{held, opacity};
-    const Surface_state covered = layer.state;
-    const auto fine = [&] {
-        const float inherited = (1.0F - fuzz) * covered.surface.fuzz.a;
-        const float share = fuzz / (inherited + fuzz);
-        const float3 dyed = metal::mix(covered.surface.fuzz.rgb, metal::mix(ground, color(0.5F * kept, kept, 0U, 0.0F), paling), share);
-        const float roughness = metal::mix(covered.surface.fuzz_roughness, lie, share);
-        return covered.with<&Surface_state::surface>(with<&shading_surface_properties::fuzz, &shading_surface_properties::fuzz_roughness>(covered.surface, float4(dyed, inherited + fuzz), roughness));
-    };
-    return {fuzz > 0.0F ? fine() : covered, layer.opacity};
+    return by_reference([&]() __attribute__((always_inline)) -> Cloth_layer {
+        const float kept = 1.0F - shorn;
+        const float3 ground = held.surface.base.rgb;
+        const auto loose = [&]() __attribute__((always_inline)) -> Cloth_layer {
+            const material_strands cut = with<&material_strands::length, &material_strands::density>(strands, strands.length * kept, strands.density * chance);
+            const metal::float2x2 inverse = metal::transpose(inverted(metal::float2x2(held.stock.dx.xy, held.stock.dy.xy)));
+            const Dual<2> leaned = held.fold.leaned(lift * (1.0F - lie));
+            const Dual<2> away = held.fold.away.field();
+            const float2 outward = metal::copysign(1.0F, away.value) * safe_normalize(inverse * away.slope);
+            const Surface_location at = leaned.value != 0.0F ? held.stock.moved(float3(-outward, 0.0F), leaned) : held.stock;
+            const Dual<2> bare = leaned.value > 0.0F ? shape_coverage(leaned - abs(away)) : Dual<2>();
+            const Strand_sample strewn = cut.sampled<Visits>(straight_guide(at, 0.0F, held.period), Rooted_fiber<Rooted>{fiber, rooted, at.point.xy, inverse});
+            const Strand_sample sample =
+                bare.value > 0.0F ? with<&Strand_sample::clear, &Strand_sample::edge>(strewn, metal::mix(strewn.clear, 1.0F, bare.value), strewn.edge * (1.0F - bare.value)) : strewn;
+            const float seen = sample.order > 0.0F ? frequency_clamp(held.stock.footprint() / cut.width) : 0.0F;
+            const float3 tint = metal::mix(ground, color((0.5F + 0.5F * sample.run.value) * kept, (1.0F - seen) * kept, sample.element, seen), paling);
+            const Dual<2> rise = lift * (1.0F - lie) * sample.loft;
+            const auto laid = laid_fibers(held, with<&Strand_sample::height>(sample, sample.height + rise), fiber, tint, sample.direction(held.stock), 1.0F - fiber_horizon(rise.value, cut.length));
+            return {laid, mix(opacity, 1.0F, sample.area())};
+        };
+        const Cloth_layer layer = kept > 0.0F && strands.active() ? loose() : Cloth_layer{held, opacity};
+        const Surface_state covered = layer.state;
+        const auto fine = [&] {
+            const float inherited = (1.0F - fuzz) * covered.surface.fuzz.a;
+            const float share = fuzz / (inherited + fuzz);
+            const float3 dyed = metal::mix(covered.surface.fuzz.rgb, metal::mix(ground, color(0.5F * kept, kept, 0U, 0.0F), paling), share);
+            const float roughness = metal::mix(covered.surface.fuzz_roughness, lie, share);
+            return covered.with<&Surface_state::surface>(
+                with<&shading_surface_properties::fuzz, &shading_surface_properties::fuzz_roughness>(covered.surface, float4(dyed, inherited + fuzz), roughness));
+        };
+        return {fuzz > 0.0F ? fine() : covered, layer.opacity};
+    });
 }
 
 [[gnu::always_inline]] inline auto material_hairs::fringed(const Surface_state held) const -> Surface_state {
-    constexpr float seated = 0.1F;
-    const Surface_location at = held.stock;
-    const material_strands cut = with<&material_strands::length, &material_strands::length_spread>(strands, strands.length * (1.0F - shorn), 0.0F);
-    const float2 rate = held.edge.pulled_back(inverted(metal::float2x2(at.dx.xy, at.dy.xy))).slope;
-    const float2 out = safe_normalize(rate);
-    const float2 aside(-out.y, out.x);
-    const float steep = metal::length(rate);
-    const Dual<2> beyond = held.edge * safe_div(1.0F, steep);
-    const float longest = cut.length * metal::exp2(strands.length_spread);
-    const float turned = metal::sin(metal::min(metal::abs(strands.orientation) + strands.orientation_spread, M_PI_2_F));
-    const float reach = metal::max(1.25F * longest * turned, strands.pitch);
-    const auto standing = [&]() __attribute__((always_inline)) {
-        const Boolean_model law{.share = M_PI_F * reach / strands.pitch, .size = 2.0F * reach};
-        const float far = 1.0F - metal::min(strands.density * strands.width / strands.pitch, 1.0F) * metal::saturate(1.0F - beyond.value / longest) * shape_coverage(-beyond).value;
-        const auto grown = [&](const Strand_sample before, const Boolean_element<2> site) __attribute__((always_inline)) {
-            const float2 apart = site.local.value() * site.radius;
-            const float length = cut.length * metal::exp2(strands.length_spread * triangular_quantile(site.draw.y));
-            const Strand_guide path{beyond - (0.5F - seated) * length, Dual<2>(metal::dot(apart, aside), at.differential(float3(aside, 0.0F))), false};
-            const bool rooted = site.draw.x < strands.density && 2.0F * metal::abs(metal::dot(apart, out)) < site.radius;
-            return rooted ? before + with<&material_strands::length>(cut, length).placed(path, site.words.x, 1.0F, fiber) : before;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        constexpr float seated = 0.1F;
+        const Surface_location at = held.stock;
+        const material_strands cut = with<&material_strands::length, &material_strands::length_spread>(strands, strands.length * (1.0F - shorn), 0.0F);
+        const float2 rate = held.edge.pulled_back(inverted(metal::float2x2(at.dx.xy, at.dy.xy))).slope;
+        const float2 out = safe_normalize(rate);
+        const float2 aside(-out.y, out.x);
+        const float steep = metal::length(rate);
+        const Dual<2> beyond = held.edge * safe_div(1.0F, steep);
+        const float longest = cut.length * metal::exp2(strands.length_spread);
+        const float turned = metal::sin(metal::min(metal::abs(strands.orientation) + strands.orientation_spread, M_PI_2_F));
+        const float reach = metal::max(1.25F * longest * turned, strands.pitch);
+        const auto standing = [&]() __attribute__((always_inline)) {
+            const Boolean_model law{.share = M_PI_F * reach / strands.pitch, .size = 2.0F * reach};
+            const float far = 1.0F - metal::min(strands.density * strands.width / strands.pitch, 1.0F) * metal::saturate(1.0F - beyond.value / longest) * shape_coverage(-beyond).value;
+            const auto grown = [&](const Strand_sample before, const Boolean_element<2> site) __attribute__((always_inline)) {
+                const float2 apart = site.local.value() * site.radius;
+                const float length = cut.length * metal::exp2(strands.length_spread * triangular_quantile(site.draw.y));
+                const Strand_guide path{beyond - (0.5F - seated) * length, Dual<2>(metal::dot(apart, aside), at.differential(float3(aside, 0.0F))), false};
+                const bool rooted = site.draw.x < strands.density && 2.0F * metal::abs(metal::dot(apart, out)) < site.radius;
+                return rooted ? before + with<&material_strands::length>(cut, length).placed(path, site.words.x, 1.0F, fiber) : before;
+            };
+            const auto seen = [&](const Strand_sample, const Strand_sample drawn, const Boolean_level level) __attribute__((always_inline)) {
+                return with<&Strand_sample::clear, &Strand_sample::edge>(drawn, metal::mix(far, drawn.clear, level.seen), drawn.edge * level.seen);
+            };
+            const Strand_sample sample = boolean_fold<2>(law, at.shifted(float3(-out * beyond.value, 0.0F)), branch(strands.seed, 1U), Strand_sample{}, grown, seen);
+            const float3 tint = metal::mix(held.surface.base.rgb, color(metal::saturate(beyond.value / longest), 0.0F, sample.element, 1.0F), paling);
+            return sample.coverage() > 0.0F ? laid_fibers(held, sample, fiber, tint, out * raster_plane(at), 1.0F) : held;
         };
-        const auto seen = [&](const Strand_sample, const Strand_sample drawn, const Boolean_level level)
-                              __attribute__((always_inline)) { return with<&Strand_sample::clear, &Strand_sample::edge>(drawn, metal::mix(far, drawn.clear, level.seen), drawn.edge * level.seen); };
-        const Strand_sample sample = boolean_fold<2>(law, at.shifted(float3(-out * beyond.value, 0.0F)), branch(strands.seed, 1U), Strand_sample{}, grown, seen);
-        const float3 tint = metal::mix(held.surface.base.rgb, color(metal::saturate(beyond.value / longest), 0.0F, sample.element, 1.0F), paling);
-        return sample.coverage() > 0.0F ? laid_fibers(held, sample, fiber, tint, out * raster_plane(at), 1.0F) : held;
-    };
-    return strands.active() && strands.pitch * steep > 0.0F && beyond.value < longest + at.footprint() && beyond.value > -longest ? standing() : held;
+        return strands.active() && strands.pitch * steep > 0.0F && beyond.value < longest + at.footprint() && beyond.value > -longest ? standing() : held;
+    });
 }
 
 [[gnu::always_inline]] inline auto material_hairs::operator()(const Surface_state held) const -> Surface_state {

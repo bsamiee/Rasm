@@ -510,140 +510,148 @@ inline auto material_tool_marks::steps() const -> shading_pattern_steps {
 }
 
 [[gnu::always_inline]] inline auto material_tool_marks::drawn(const Surface_location at, const float beside) const -> Drawn_stroke {
-    const auto taken = [&](const Dual<2> load) { return cut.feed > 0.0F ? cut.opened(load * depth()) : Dual<2>(0.5F * grit.pad); };
-    const Path_tree tree = lay.path.tree();
-    const Drawn_stroke seen = lay.path.drawn(tree, at, beside + taken(1.0F).value);
-    const bool bare = lay.path.enclosed == 0U && lay.path.width * tree.widest() <= 0.0F && seen.seen.place.found();
-    const Dual<2> own = bare ? taken(1.0F - lay.easing * (1.0F - seen.pressure)) : seen.breadth;
-    return bare ? with<&Drawn_stroke::edge, &Drawn_stroke::breadth>(seen, seen.edge - own, own) : seen;
+    return by_reference([&]() __attribute__((always_inline)) -> Drawn_stroke {
+        const auto taken = [&](const Dual<2> load) { return cut.feed > 0.0F ? cut.opened(load * depth()) : Dual<2>(0.5F * grit.pad); };
+        const Path_tree tree = lay.path.tree();
+        const Drawn_stroke seen = lay.path.drawn(tree, at, beside + taken(1.0F).value);
+        const bool bare = lay.path.enclosed == 0U && lay.path.width * tree.widest() <= 0.0F && seen.seen.place.found();
+        const Dual<2> own = bare ? taken(1.0F - lay.easing * (1.0F - seen.pressure)) : seen.breadth;
+        return bare ? with<&Drawn_stroke::edge, &Drawn_stroke::breadth>(seen, seen.edge - own, own) : seen;
+    });
 }
 
 MEANING("Way of a tool inside what is drawn. A line under a pixel wide is cut a pixel wide and as much shallower, its volume kept and the slope that hides stated. The cut runs out where the body "
         "turns away from the side it was drawn on") [[gnu::always_inline]] inline auto
 material_tool_marks::along(const Drawn_stroke way, const Surface_location at, const uint field) const -> Tool_path {
-    const uint key = branch(field, way.line.contour);
-    const float deepest = depth();
-    const float pixel = at.footprint();
-    const bool lined = metal::isfinite(way.breadth.value);
-    const float across = 2.0F * (lined ? way.breadth.value : metal::max(-way.edge.value, 0.0F));
-    const Dual<2> load = 1.0F - lay.easing * (1.0F - way.pressure);
-    const auto edged = [&]() __attribute__((always_inline)) -> Tool_path {
-        const float thin = lined ? metal::saturate(safe_div(way.breadth.value, pixel, 1.0F)) : 1.0F;
-        const float steepness = thin * way.upright;
-        const Dual<2> full = load * deepest;
-        const Dual<2> sink = lined ? min(full, cut.edge(way.breadth)) : full;
-        const Dual<2> opened = cut.opened(sink);
-        const Dual<2> past = lined ? way.edge + way.breadth - max(way.breadth, pixel) : way.edge;
-        const float steep = lined ? way.upright * safe_div(sink.value, way.breadth.value) : 0.0F;
-        const Strand_guide guide{way.along, past * (past.value < 0.0F ? thin : 1.0F) + opened + 0.5F * cut.feed, false};
-        return {
-            .guide = guide,
-            .level = deepest - sink * steepness + hidden(way.edge, steep * steep * thin * (1.0F - thin * thin * thin)),
-            .key = key,
-            .last = 0.0F,
-            .breadth = metal::max(across, 2.0F * opened.value),
-            .steepness = steepness,
-            .weight = steepness
+    return by_reference([&]() __attribute__((always_inline)) -> Tool_path {
+        const uint key = branch(field, way.line.contour);
+        const float deepest = depth();
+        const float pixel = at.footprint();
+        const bool lined = metal::isfinite(way.breadth.value);
+        const float across = 2.0F * (lined ? way.breadth.value : metal::max(-way.edge.value, 0.0F));
+        const Dual<2> load = 1.0F - lay.easing * (1.0F - way.pressure);
+        const auto edged = [&]() __attribute__((always_inline)) -> Tool_path {
+            const float thin = lined ? metal::saturate(safe_div(way.breadth.value, pixel, 1.0F)) : 1.0F;
+            const float steepness = thin * way.upright;
+            const Dual<2> full = load * deepest;
+            const Dual<2> sink = lined ? min(full, cut.edge(way.breadth)) : full;
+            const Dual<2> opened = cut.opened(sink);
+            const Dual<2> past = lined ? way.edge + way.breadth - max(way.breadth, pixel) : way.edge;
+            const float steep = lined ? way.upright * safe_div(sink.value, way.breadth.value) : 0.0F;
+            const Strand_guide guide{way.along, past * (past.value < 0.0F ? thin : 1.0F) + opened + 0.5F * cut.feed, false};
+            return {
+                .guide = guide,
+                .level = deepest - sink * steepness + hidden(way.edge, steep * steep * thin * (1.0F - thin * thin * thin)),
+                .key = key,
+                .last = 0.0F,
+                .breadth = metal::max(across, 2.0F * opened.value),
+                .steepness = steepness,
+                .weight = steepness
+            };
         };
-    };
-    const auto rubbed = [&]() __attribute__((always_inline)) -> Tool_path {
-        const float ease = grit.lap * (lined ? way.breadth.value : grit.pad);
-        const Dual<2> rest = load * shape_coverage(way.edge + 0.5F * ease, ease) * way.upright;
-        const Strand_guide guide{way.along, way.edge, false};
-        return {.guide = guide, .level = deepest * (1.0F - rest), .key = key, .last = 0.0F, .breadth = across, .weight = rest};
-    };
-    return cut.feed > 0.0F ? edged() : rubbed();
+        const auto rubbed = [&]() __attribute__((always_inline)) -> Tool_path {
+            const float ease = grit.lap * (lined ? way.breadth.value : grit.pad);
+            const Dual<2> rest = load * shape_coverage(way.edge + 0.5F * ease, ease) * way.upright;
+            const Strand_guide guide{way.along, way.edge, false};
+            return {.guide = guide, .level = deepest * (1.0F - rest), .key = key, .last = 0.0F, .breadth = across, .weight = rest};
+        };
+        return cut.feed > 0.0F ? edged() : rubbed();
+    });
 }
 
 [[gnu::always_inline]] inline auto material_tool_marks::path(const Surface_state held, const Surface_location ground, const uint field) const -> Tool_path {
-    const bool following = lay.path.waypoints.count > 0U;
-    const Surface_location at = following ? held.site : ground;
-    const Pattern_period period = held.period.on(at);
-    const float seen = lay.pitch > 0.0F ? frequency_clamp(at.footprint() / lay.pitch) : 1.0F;
-    const auto leaning = [&](const Surface_location& own, const uint key) -> Dual<2> {
-        const float4 draw = unit_draws(key, field, 0U, 1U);
-        const auto leant = [&] { return plane_axis(own, bearing(math_tau * draw.x)) * (lay.tilt * metal::sqrt(draw.y) * seen) + at.hidden(0.5F * lay.tilt * lay.tilt, seen); };
-        return lay.tilt > 0.0F ? leant() : Dual<2>();
-    };
-    const auto beside = [](const Surface_location& from, const float2 middle) { return from.shifted(-float3(middle, 0.0F)); };
-    const auto spotted = [&]() __attribute__((always_inline)) -> Tool_path {
-        struct Spot {
-            float2 cell;
-            float weight = 0.0F;
+    return by_reference([&]() __attribute__((always_inline)) -> Tool_path {
+        const bool following = lay.path.waypoints.count > 0U;
+        const Surface_location at = following ? held.site : ground;
+        const Pattern_period period = held.period.on(at);
+        const float seen = lay.pitch > 0.0F ? frequency_clamp(at.footprint() / lay.pitch) : 1.0F;
+        const auto leaning = [&](const Surface_location& own, const uint key) -> Dual<2> {
+            const float4 draw = unit_draws(key, field, 0U, 1U);
+            const auto leant = [&] { return plane_axis(own, bearing(math_tau * draw.x)) * (lay.tilt * metal::sqrt(draw.y) * seen) + at.hidden(0.5F * lay.tilt * lay.tilt, seen); };
+            return lay.tilt > 0.0F ? leant() : Dual<2>();
         };
-
-        constexpr float easing = 0.6F;
-        constexpr uint overlap = 3U;
-        constexpr uint widest = 2U * (overlap + 1U) + 1U;
-        const Lattice_repeat repeat = Lattice_repeat::fitted(period, float2(lay.pitch));
-        const float least = metal::min(repeat.pitch.x, repeat.pitch.y);
-        const float2 origin = metal::floor((at.point.xy - lay.center) / repeat.pitch);
-        const float radius = metal::min(lay.spot, float(overlap) * least);
-        const uint side = 2U * Steps<overlap + 1U>(metal::ceil(radius / least + lay.wander)).count + 1U;
-        const auto key = [&](const float2 cell) { return pcg(uint3(as_type<uint2>(int2(repeat.wrapped(cell))), field)); };
-        const auto middle = [&](const float2 cell) { return lay.center + repeat.pitch * (cell + 0.5F + (lay.wander > 0.0F ? lay.wander * (2.0F * unit_draws(key(cell)).yz - 1.0F) : float2(0.0F))); };
-        const Spot top = fold(
-            Steps<widest * widest>(side * side),
-            Spot{origin},
-            [&](const uint index, const Spot best) -> Spot {
-                const float2 cell = origin + float(side / 2U) - float2(index % side, index / side);
-                const float apart = metal::distance(at.point.xy, middle(cell)) / radius;
-                const float bearing_down = apart < 1.0F ? (lay.turn > 0.0F ? (1.0F - metal::smoothstep(easing, 1.0F, apart)) * unit_draws(key(cell).x, field, 0U, 3U).x : 1.0F) : 0.0F;
-                return bearing_down > best.weight ? Spot{cell, bearing_down} : best;
-            },
-            [&](const Spot best) { return lay.turn > 0.0F || best.weight <= 0.0F; });
-        const float2 cell = top.cell;
-        const float2 center = middle(cell);
-        const uint own = key(cell).x;
-        const Strand_guide turning = round_guide(at, center);
-        const Dual<2> level = leaning(beside(at, center), own);
-        const auto stroked = [&]() __attribute__((always_inline)) -> Tool_path {
-            constexpr float mean_weight = 0.9F;
-            const float2 draw = 2.0F * unit_draws(own, field, 0U, 2U).xy - 1.0F;
-            const Strand_guide straight = straight_guide(beside(at, center), lay.direction + lay.turn * draw.x);
-            const Strand_guide stroke = straight.steered(squared(straight.along) * (-0.5F * safe_div(draw.y, lay.sweep)));
-            const Dual<2> weight = mix(Dual<2>(mean_weight), 1.0F - smoothstep(easing, 1.0F, turning.across / radius), Dual<2>(seen));
-            return {.guide = stroke, .level = level, .key = own, .weight = weight, .turned = lay.turn * draw.x, .fan = lay.turn, .seen = seen};
-        };
-        return lay.turn > 0.0F ? stroked() : Tool_path{.guide = turning, .level = level, .key = own, .fan = M_PI_2_F, .seen = seen};
-    };
-    const auto turned = [&]() __attribute__((always_inline)) -> Tool_path { return {.guide = round_guide(at, lay.center), .key = field}; };
-    const auto led = [&]() __attribute__((always_inline)) -> Tool_path {
-        const shading_pattern_steps stated = steps();
-        const Repeating_lattice frame = repeating(stated, period);
-        const int2 count(frame.columns(), frame.rows());
-        const metal::float2x2 axes = metal::transpose(frame.stated);
-        const metal::float2x2 ahead = stated.angle == lay.direction ? axes : metal::float2x2(-axes[1], axes[0]);
-        const Strand_guide feed = straight_guide(at, ahead, period);
-        const bool stroked = lay.sweep <= 0.0F && stated.up.x == 0.0F && stated.up.y > 0.0F;
-        const int2 cuts = stroked ? count.yy : int(metal::max(cut.teeth, 1U)) * (stated.up.x < 0.0F ? count : count.xx);
-        const auto laned = [&]() __attribute__((always_inline)) -> Tool_path {
-            const float lane = lay.pitch > 0.0F ? metal::floor(feed.across.value / lay.pitch) : 0.0F;
-            const uint key = branch(field, as_type<uint>(wrapped_index(int(lane), cut.feed > 0.0F ? count.y : count.x)));
-            const Surface_location local = beside(feed.location(), float2(lay.sweep * unit_draws(key).x, lay.pitch * (lane + 0.5F)));
-            const float half_width = metal::min(0.5F * lay.pitch / lay.sweep, 1.0F);
-            return {
-                .guide = arc_guide(local, -M_PI_2_F, lay.sweep),
-                .trailing = arc_guide(local, M_PI_2_F, lay.sweep),
-                .level = leaning(local, key),
-                .key = key,
-                .cuts = cuts,
-                .turned = metal::asin(metal::clamp(local.point.y / lay.sweep, -half_width, half_width)),
-                .fan = metal::asin(half_width),
-                .seen = seen
+        const auto beside = [](const Surface_location& from, const float2 middle) { return from.shifted(-float3(middle, 0.0F)); };
+        const auto spotted = [&]() __attribute__((always_inline)) -> Tool_path {
+            struct Spot {
+                float2 cell;
+                float weight = 0.0F;
             };
+
+            constexpr float easing = 0.6F;
+            constexpr uint overlap = 3U;
+            constexpr uint widest = 2U * (overlap + 1U) + 1U;
+            const Lattice_repeat repeat = Lattice_repeat::fitted(period, float2(lay.pitch));
+            const float least = metal::min(repeat.pitch.x, repeat.pitch.y);
+            const float2 origin = metal::floor((at.point.xy - lay.center) / repeat.pitch);
+            const float radius = metal::min(lay.spot, float(overlap) * least);
+            const uint side = 2U * Steps<overlap + 1U>(metal::ceil(radius / least + lay.wander)).count + 1U;
+            const auto key = [&](const float2 cell) { return pcg(uint3(as_type<uint2>(int2(repeat.wrapped(cell))), field)); };
+            const auto middle = [&](const float2 cell) {
+                return lay.center + repeat.pitch * (cell + 0.5F + (lay.wander > 0.0F ? lay.wander * (2.0F * unit_draws(key(cell)).yz - 1.0F) : float2(0.0F)));
+            };
+            const Spot top = fold(
+                Steps<widest * widest>(side * side),
+                Spot{origin},
+                [&](const uint index, const Spot best) -> Spot {
+                    const float2 cell = origin + float(side / 2U) - float2(index % side, index / side);
+                    const float apart = metal::distance(at.point.xy, middle(cell)) / radius;
+                    const float bearing_down = apart < 1.0F ? (lay.turn > 0.0F ? (1.0F - metal::smoothstep(easing, 1.0F, apart)) * unit_draws(key(cell).x, field, 0U, 3U).x : 1.0F) : 0.0F;
+                    return bearing_down > best.weight ? Spot{cell, bearing_down} : best;
+                },
+                [&](const Spot best) { return lay.turn > 0.0F || best.weight <= 0.0F; });
+            const float2 cell = top.cell;
+            const float2 center = middle(cell);
+            const uint own = key(cell).x;
+            const Strand_guide turning = round_guide(at, center);
+            const Dual<2> level = leaning(beside(at, center), own);
+            const auto stroked = [&]() __attribute__((always_inline)) -> Tool_path {
+                constexpr float mean_weight = 0.9F;
+                const float2 draw = 2.0F * unit_draws(own, field, 0U, 2U).xy - 1.0F;
+                const Strand_guide straight = straight_guide(beside(at, center), lay.direction + lay.turn * draw.x);
+                const Strand_guide stroke = straight.steered(squared(straight.along) * (-0.5F * safe_div(draw.y, lay.sweep)));
+                const Dual<2> weight = mix(Dual<2>(mean_weight), 1.0F - smoothstep(easing, 1.0F, turning.across / radius), Dual<2>(seen));
+                return {.guide = stroke, .level = level, .key = own, .weight = weight, .turned = lay.turn * draw.x, .fan = lay.turn, .seen = seen};
+            };
+            return lay.turn > 0.0F ? stroked() : Tool_path{.guide = turning, .level = level, .key = own, .fan = M_PI_2_F, .seen = seen};
         };
-        return lay.sweep > 0.0F ? laned() : Tool_path{.guide = feed, .key = field, .cuts = cuts};
-    };
-    const auto taken = [&]() __attribute__((always_inline)) -> Tool_path {
-        const Tool_path way = following ? along(drawn(at, 2.0F * cut.burr_width + at.footprint()), at, field) : lay.spot > 0.0F ? (lay.pitch > 0.0F ? spotted() : turned()) : led();
-        const Dual<2> stray = lay.waver(at, lay.direction, branch(way.key, 2U));
-        const Tool_path strayed = with<&Tool_path::guide, &Tool_path::trailing>(way, way.guide.steered(stray), way.trailing.steered(stray));
-        return with<&Tool_path::weight>(strayed, strayed.weight * grit.landed(strayed));
-    };
-    const bool tilted = lay.tilt > 0.0F && (lay.spot > 0.0F ? lay.pitch > 0.0F : lay.sweep > 0.0F);
-    const bool marked = cut.feed > 0.0F || grit.active() || grit.pad * grit.unevenness > 0.0F;
-    return following || tilted || marked ? taken() : Tool_path{.key = field};
+        const auto turned = [&]() __attribute__((always_inline)) -> Tool_path { return {.guide = round_guide(at, lay.center), .key = field}; };
+        const auto led = [&]() __attribute__((always_inline)) -> Tool_path {
+            const shading_pattern_steps stated = steps();
+            const Repeating_lattice frame = repeating(stated, period);
+            const int2 count(frame.columns(), frame.rows());
+            const metal::float2x2 axes = metal::transpose(frame.stated);
+            const metal::float2x2 ahead = stated.angle == lay.direction ? axes : metal::float2x2(-axes[1], axes[0]);
+            const Strand_guide feed = straight_guide(at, ahead, period);
+            const bool stroked = lay.sweep <= 0.0F && stated.up.x == 0.0F && stated.up.y > 0.0F;
+            const int2 cuts = stroked ? count.yy : int(metal::max(cut.teeth, 1U)) * (stated.up.x < 0.0F ? count : count.xx);
+            const auto laned = [&]() __attribute__((always_inline)) -> Tool_path {
+                const float lane = lay.pitch > 0.0F ? metal::floor(feed.across.value / lay.pitch) : 0.0F;
+                const uint key = branch(field, as_type<uint>(wrapped_index(int(lane), cut.feed > 0.0F ? count.y : count.x)));
+                const Surface_location local = beside(feed.location(), float2(lay.sweep * unit_draws(key).x, lay.pitch * (lane + 0.5F)));
+                const float half_width = metal::min(0.5F * lay.pitch / lay.sweep, 1.0F);
+                return {
+                    .guide = arc_guide(local, -M_PI_2_F, lay.sweep),
+                    .trailing = arc_guide(local, M_PI_2_F, lay.sweep),
+                    .level = leaning(local, key),
+                    .key = key,
+                    .cuts = cuts,
+                    .turned = metal::asin(metal::clamp(local.point.y / lay.sweep, -half_width, half_width)),
+                    .fan = metal::asin(half_width),
+                    .seen = seen
+                };
+            };
+            return lay.sweep > 0.0F ? laned() : Tool_path{.guide = feed, .key = field, .cuts = cuts};
+        };
+        const auto taken = [&]() __attribute__((always_inline)) -> Tool_path {
+            const Tool_path way = following ? along(drawn(at, 2.0F * cut.burr_width + at.footprint()), at, field) : lay.spot > 0.0F ? (lay.pitch > 0.0F ? spotted() : turned()) : led();
+            const Dual<2> stray = lay.waver(at, lay.direction, branch(way.key, 2U));
+            const Tool_path strayed = with<&Tool_path::guide, &Tool_path::trailing>(way, way.guide.steered(stray), way.trailing.steered(stray));
+            return with<&Tool_path::weight>(strayed, strayed.weight * grit.landed(strayed));
+        };
+        const bool tilted = lay.tilt > 0.0F && (lay.spot > 0.0F ? lay.pitch > 0.0F : lay.sweep > 0.0F);
+        const bool marked = cut.feed > 0.0F || grit.active() || grit.pad * grit.unevenness > 0.0F;
+        return following || tilted || marked ? taken() : Tool_path{.key = field};
+    });
 }
 
 // --- [EDGES]
@@ -851,73 +859,79 @@ inline auto material_tool_marks::scratched(const Tool_path& path, const float fi
 // --- [PASSES]
 
 [[gnu::always_inline]] inline auto material_tool_marks::reached(const Tool_contact met, const Tool_path path, const Dual<2> load, const Surface_location at) const -> Reach {
-    constexpr float lightest = 1.0e-4F;
-    constexpr float sharpest = 2.0F;
-    const bool cutting = cut.feed > 0.0F;
-    const bool leveling = reference <= 0.0F;
-    const bool choosing = selectivity > 0.0F || grit.hardness > 0.0F;
-    const Dual<2> own = choosing ? yielded(met.hardness) : Dual<2>(1.0F);
-    const Dual<2> whole = choosing ? yielded(met.body) : Dual<2>(1.0F);
-    const Dual<2> bearing_down = load * grit.pressed(path) * metal::exp(metal::clamp(0.25F * bridging * met.crest, -sharpest, sharpest));
-    const bool clad = choosing && !leveling && metal::isfinite(met.rind.value);
-    const Dual<2> beneath = clad ? yielded(met.core) : own;
-    const Dual<2> pace = mix(own / whole, 1.0F, met.bordered(bridging));
-    const auto passed = [&](const Dual<2> taken, const Dual<2> slowed) { return clad && taken.value > met.rind.value ? met.rind + (taken - met.rind) * slowed : taken; };
-    const Dual<2> given = (leveling ? load : bearing_down * whole / yielded(reference)) * depth();
-    const Dual<2> lowered = passed(given, beneath / whole);
-    const Dual<2> sunk = passed(given * pace, beneath / (whole * pace));
-    const bool through = clad && sunk.value > met.rind.value;
-    const Dual<2> proud = leveling ? Dual<2>() : max((met.relief.height - met.relief.crest).without_unresolved_variance(), 0.0F);
-    const Worked_relief resting = with<&Worked_relief::height>(met.relief, met.relief.height - proud);
-    const Dual<2> lowest = sunk - path.level;
-    const material_cut::Marks edge = cutting ? cut.marks(path, (resting.standing(bridging) + lowest) * safe_div(1.0F, path.steepness)) : material_cut::Marks{};
-    return {
-        .plane = resting.planed(bridging, cutting ? lowest - path.gathered(edge.height, at) * path.steepness : lowest),
-        .burr = edge.burr * path.steepness,
-        .proud = proud,
-        .planed = path.ruled() ? Dual<2>() : max(lowered - ridge(), 0.0F),
-        .dished = metal::abs(lowered.value - sunk.value),
-        .sinking = sqrt(max(bearing_down * (through ? beneath : own), lightest))
-    };
+    return by_reference([&]() __attribute__((always_inline)) -> Reach {
+        constexpr float lightest = 1.0e-4F;
+        constexpr float sharpest = 2.0F;
+        const bool cutting = cut.feed > 0.0F;
+        const bool leveling = reference <= 0.0F;
+        const bool choosing = selectivity > 0.0F || grit.hardness > 0.0F;
+        const Dual<2> own = choosing ? yielded(met.hardness) : Dual<2>(1.0F);
+        const Dual<2> whole = choosing ? yielded(met.body) : Dual<2>(1.0F);
+        const Dual<2> bearing_down = load * grit.pressed(path) * metal::exp(metal::clamp(0.25F * bridging * met.crest, -sharpest, sharpest));
+        const bool clad = choosing && !leveling && metal::isfinite(met.rind.value);
+        const Dual<2> beneath = clad ? yielded(met.core) : own;
+        const Dual<2> pace = mix(own / whole, 1.0F, met.bordered(bridging));
+        const auto passed = [&](const Dual<2> taken, const Dual<2> slowed) { return clad && taken.value > met.rind.value ? met.rind + (taken - met.rind) * slowed : taken; };
+        const Dual<2> given = (leveling ? load : bearing_down * whole / yielded(reference)) * depth();
+        const Dual<2> lowered = passed(given, beneath / whole);
+        const Dual<2> sunk = passed(given * pace, beneath / (whole * pace));
+        const bool through = clad && sunk.value > met.rind.value;
+        const Dual<2> proud = leveling ? Dual<2>() : max((met.relief.height - met.relief.crest).without_unresolved_variance(), 0.0F);
+        const Worked_relief resting = with<&Worked_relief::height>(met.relief, met.relief.height - proud);
+        const Dual<2> lowest = sunk - path.level;
+        const material_cut::Marks edge = cutting ? cut.marks(path, (resting.standing(bridging) + lowest) * safe_div(1.0F, path.steepness)) : material_cut::Marks{};
+        return {
+            .plane = resting.planed(bridging, cutting ? lowest - path.gathered(edge.height, at) * path.steepness : lowest),
+            .burr = edge.burr * path.steepness,
+            .proud = proud,
+            .planed = path.ruled() ? Dual<2>() : max(lowered - ridge(), 0.0F),
+            .dished = metal::abs(lowered.value - sunk.value),
+            .sinking = sqrt(max(bearing_down * (through ? beneath : own), lightest))
+        };
+    });
 }
 
 [[gnu::always_inline]] inline auto material_tool_marks::left(const Tool_contact met, const Tool_path path, const Reach reach, const Dual<2> face, const float groove, const float width) const
     -> Worked_relief {
-    constexpr float finest = 1.0e-7F;
-    constexpr float widest = 1.0e3F;
-    const float deep = path.ruled() ? depth() - path.level.value : metal::max(ridge(), groove);
-    const float wide = path.ruled() ? path.breadth : ridge() >= groove ? cut.feed : width;
-    const bool dishing = reach.dished > metal::max(deep, finest);
-    const Dual<2> covered(share, float2(0.0F), metal::float2x2(0.0F), share * (1.0F - share));
-    return met.relief.marked(mix(met.relief.height, face, covered), reach.planed * share, 0.0F, (dishing ? reach.dished : deep) * share, dishing ? metal::min(met.breadth, widest) : wide);
+    return by_reference([&]() __attribute__((always_inline)) -> Worked_relief {
+        constexpr float finest = 1.0e-7F;
+        constexpr float widest = 1.0e3F;
+        const float deep = path.ruled() ? depth() - path.level.value : metal::max(ridge(), groove);
+        const float wide = path.ruled() ? path.breadth : ridge() >= groove ? cut.feed : width;
+        const bool dishing = reach.dished > metal::max(deep, finest);
+        const Dual<2> covered(share, float2(0.0F), metal::float2x2(0.0F), share * (1.0F - share));
+        return met.relief.marked(mix(met.relief.height, face, covered), reach.planed * share, 0.0F, (dishing ? reach.dished : deep) * share, dishing ? metal::min(met.breadth, widest) : wide);
+    });
 }
 
 [[gnu::always_inline]] inline auto material_tool_marks::over(const Tool_contact met, const Tool_path path, const Surface_location at, const float film) const -> Worked_face {
-    constexpr float finest = 1.0e-7F;
-    constexpr float atom = 1.0e-10F;
-    const bool cutting = cut.feed > 0.0F;
-    const bool grinding = grit.active();
-    const Reach reach = reached(met, path, 1.0F, at);
-    const material_strands scoring = grit.scored();
-    const float groove = grinding ? metal::abs(scoring.depth) * reach.sinking.value : 0.0F;
-    const Dual<2> touched = loaded(reach.plane.above, metal::max(groove, finest));
-    const Dual<2> load = touched * path.weight;
-    const Scratches grooves = grinding ? scratched(path, film, load, reach.sinking) : Scratches{};
-    const float grooved = 1.0F - grooves.untouched.value;
-    const float weight = path.weight.value;
-    const float swept = cutting || (removal <= 0.0F && !grinding) ? weight : metal::saturate(removal * weight / metal::max(groove, finest));
-    const float bared = positive_share(reach.plane.above - metal::max(film, atom)).value * swept;
-    const float crossing = scoring.effaced * metal::min(safe_div(groove, met.relief.depth), 1.0F);
-    const Dual<2> crest = met.relief.crest - reach.planed;
-    const Dual<2> standing = reach.face() - crest;
-    const Dual<2> kept = standing * (1.0F - crossing * (1.0F - grooves.untouched)) + hidden(standing, crossing * crossing * grooved * grooves.untouched.value);
-    return {
-        .relief = left(met, path, reach, crest + kept + path.gathered(grooves.relief, at) + reach.burr, groove, scoring.width),
-        .pressed = load * share,
-        .area = touched.value * share * metal::max(swept, weight * grooved),
-        .grooved = grooved,
-        .intact = 1.0F - share * (1.0F - (1.0F - bared) * grooves.intact)
-    };
+    return by_reference([&]() __attribute__((always_inline)) -> Worked_face {
+        constexpr float finest = 1.0e-7F;
+        constexpr float atom = 1.0e-10F;
+        const bool cutting = cut.feed > 0.0F;
+        const bool grinding = grit.active();
+        const Reach reach = reached(met, path, 1.0F, at);
+        const material_strands scoring = grit.scored();
+        const float groove = grinding ? metal::abs(scoring.depth) * reach.sinking.value : 0.0F;
+        const Dual<2> touched = loaded(reach.plane.above, metal::max(groove, finest));
+        const Dual<2> load = touched * path.weight;
+        const Scratches grooves = grinding ? scratched(path, film, load, reach.sinking) : Scratches{};
+        const float grooved = 1.0F - grooves.untouched.value;
+        const float weight = path.weight.value;
+        const float swept = cutting || (removal <= 0.0F && !grinding) ? weight : metal::saturate(removal * weight / metal::max(groove, finest));
+        const float bared = positive_share(reach.plane.above - metal::max(film, atom)).value * swept;
+        const float crossing = scoring.effaced * metal::min(safe_div(groove, met.relief.depth), 1.0F);
+        const Dual<2> crest = met.relief.crest - reach.planed;
+        const Dual<2> standing = reach.face() - crest;
+        const Dual<2> kept = standing * (1.0F - crossing * (1.0F - grooves.untouched)) + hidden(standing, crossing * crossing * grooved * grooves.untouched.value);
+        return {
+            .relief = left(met, path, reach, crest + kept + path.gathered(grooves.relief, at) + reach.burr, groove, scoring.width),
+            .pressed = load * share,
+            .area = touched.value * share * metal::max(swept, weight * grooved),
+            .grooved = grooved,
+            .intact = 1.0F - share * (1.0F - (1.0F - bared) * grooves.intact)
+        };
+    });
 }
 
 MEANING("Face a list of tools leaves, each cutting through the marks before it, all of them led round by the same turn") [[gnu::always_inline]] static inline auto worked_by(
@@ -933,137 +947,141 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 
 [[gnu::always_inline]] inline auto Abraded::finished(const shading_surface_properties surface, const material_tool_marks::Scratches cut, const Surface_location at) const
     -> shading_surface_properties {
-    constexpr float mirrorless = 0.99F;
-    const auto worked = [&]() __attribute__((always_inline)) {
-        const Dual<2> tilted = metric_relief(at, cut.relief);
-        const float unseen = tilted.slope_variance();
-        const float crossed = (1.0F - cut.untouched.value) * safe_div(unseen, unseen + metal::length_squared(tilted.slope));
-        const float matte = metal::saturate(scattered / renewed);
-        const float mirror = 1.0F - matte;
-        const float broad = 1.0F - mirror * (1.0F - crossed);
-        const float core = metal::min(surface.roughness, roughness);
-        const float skin_variance = roughness_variance(roughness);
-        const float lobe = variance_roughness(safe_div(matte * skin_variance + mirror * crossed * roughness_variance(core), broad, skin_variance));
-        const float pale = crushed / renewed;
-        const float bare = 1.0F - surface.coat.a;
-        const bool flashing = surface.haze.a * surface.haze_within > 0.0F;
-        const bool dull = flashing || broad > mirrorless;
-        const auto scratched = [&](const float4 color) { return float4(metal::mix(color.rgb, reflectance_scaled(color.rgb, float3(1.0F), float3(1.0F + pale)), bare), color.a); };
-        const auto skin = with<&shading_surface_properties::base,
-            &shading_surface_properties::subsurface,
-            &shading_surface_properties::subsurface_radius,
-            &shading_surface_properties::roughness,
-            &shading_surface_properties::anisotropy,
-            &shading_surface_properties::haze,
-            &shading_surface_properties::haze_roughness,
-            &shading_surface_properties::haze_anisotropy,
-            &shading_surface_properties::coat_roughness,
-            &shading_surface_properties::coat_anisotropy>(surface,
-            scratched(surface.base),
-            scratched(surface.subsurface),
-            surface.subsurface_radius / float4(float3(1.0F + pale * bare), 1.0F),
-            metal::mix(surface.roughness, dull ? lobe : core, bare),
-            surface.anisotropy * (1.0F - bare),
-            metal::mix(surface.haze, float4(float3(1.0F), dull ? 0.0F : broad), flashing ? 0.0F : bare),
-            metal::mix(surface.haze_roughness, lobe, flashing ? 0.0F : bare),
-            surface.haze_anisotropy * (flashing ? 1.0F : 1.0F - bare),
-            mixed_roughness(metal::min(surface.coat_roughness, roughness), roughness, matte),
-            float2(0.0F));
-        const auto grooved = [&] {
-            const auto body = widened(skin, tilted.slope_covariance * (1.0F / broad));
-            const auto coat = widened(skin, tilted.slope_covariance);
-            const auto met = dull ? body : skin;
-            return with<&shading_surface_properties::roughness, &shading_surface_properties::anisotropy, &shading_surface_properties::coat_roughness, &shading_surface_properties::coat_anisotropy>(
-                body, met.roughness, met.anisotropy, coat.coat_roughness, coat.coat_anisotropy);
+    return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
+        constexpr float mirrorless = 0.99F;
+        const auto worked = [&]() __attribute__((always_inline)) {
+            const Dual<2> tilted = metric_relief(at, cut.relief);
+            const float unseen = tilted.slope_variance();
+            const float crossed = (1.0F - cut.untouched.value) * safe_div(unseen, unseen + metal::length_squared(tilted.slope));
+            const float matte = metal::saturate(scattered / renewed);
+            const float mirror = 1.0F - matte;
+            const float broad = 1.0F - mirror * (1.0F - crossed);
+            const float core = metal::min(surface.roughness, roughness);
+            const float skin_variance = roughness_variance(roughness);
+            const float lobe = variance_roughness(safe_div(matte * skin_variance + mirror * crossed * roughness_variance(core), broad, skin_variance));
+            const float pale = crushed / renewed;
+            const float bare = 1.0F - surface.coat.a;
+            const bool flashing = surface.haze.a * surface.haze_within > 0.0F;
+            const bool dull = flashing || broad > mirrorless;
+            const auto scratched = [&](const float4 color) { return float4(metal::mix(color.rgb, reflectance_scaled(color.rgb, float3(1.0F), float3(1.0F + pale)), bare), color.a); };
+            const auto skin = with<&shading_surface_properties::base,
+                &shading_surface_properties::subsurface,
+                &shading_surface_properties::subsurface_radius,
+                &shading_surface_properties::roughness,
+                &shading_surface_properties::anisotropy,
+                &shading_surface_properties::haze,
+                &shading_surface_properties::haze_roughness,
+                &shading_surface_properties::haze_anisotropy,
+                &shading_surface_properties::coat_roughness,
+                &shading_surface_properties::coat_anisotropy>(surface,
+                scratched(surface.base),
+                scratched(surface.subsurface),
+                surface.subsurface_radius / float4(float3(1.0F + pale * bare), 1.0F),
+                metal::mix(surface.roughness, dull ? lobe : core, bare),
+                surface.anisotropy * (1.0F - bare),
+                metal::mix(surface.haze, float4(float3(1.0F), dull ? 0.0F : broad), flashing ? 0.0F : bare),
+                metal::mix(surface.haze_roughness, lobe, flashing ? 0.0F : bare),
+                surface.haze_anisotropy * (flashing ? 1.0F : 1.0F - bare),
+                mixed_roughness(metal::min(surface.coat_roughness, roughness), roughness, matte),
+                float2(0.0F));
+            const auto grooved = [&] {
+                const auto body = widened(skin, tilted.slope_covariance * (1.0F / broad));
+                const auto coat = widened(skin, tilted.slope_covariance);
+                const auto met = dull ? body : skin;
+                return with<&shading_surface_properties::roughness, &shading_surface_properties::anisotropy, &shading_surface_properties::coat_roughness, &shading_surface_properties::coat_anisotropy>(
+                    body, met.roughness, met.anisotropy, coat.coat_roughness, coat.coat_anisotropy);
+            };
+            return phase_mixed(surface, unseen * broad > 0.0F ? grooved() : skin, metal::min(renewed, 1.0F));
         };
-        return phase_mixed(surface, unseen * broad > 0.0F ? grooved() : skin, metal::min(renewed, 1.0F));
-    };
-    return renewed > 0.0F ? worked() : surface;
+        return renewed > 0.0F ? worked() : surface;
+    });
 }
 
 // --- [ABRASION]
 
 [[gnu::always_inline]] inline auto material_abrasion::worked(const Surface_state held, const Tool_contact met) const -> Abraded {
-    struct Splintered {
-        float radius;
+    return by_reference([&]() __attribute__((always_inline)) -> Abraded {
+        struct Splintered {
+            float radius;
 
-        auto feature() const -> float { return 1.0F; }
+            auto feature() const -> float { return 1.0F; }
 
-        auto integral(const float x) const -> float4 {
-            const float level = metal::saturate(x);
-            const float depth = metal::min(level, radius);
-            const float cut = depth / radius;
-            const float past = level - depth;
-            const float loss = depth * cut * (1.0F - cut / 3.0F) + past;
-            const float mean = depth * depth * cut * ((4.0F - cut) / 12.0F) + past * (loss - 0.5F * past);
-            const float power = depth * depth * depth * cut * ((5.0F - cut) / 60.0F) + past * (mean - 0.5F * past * (loss - past / 3.0F));
-            const float full = metal::max(x - 1.0F, 0.0F);
-            return float4(mean + full * loss, 2.0F * (power + full * mean), loss, x < 1.0F ? cut * (2.0F - cut) : 0.0F);
-        }
+            auto integral(const float x) const -> float4 {
+                const float level = metal::saturate(x);
+                const float depth = metal::min(level, radius);
+                const float cut = depth / radius;
+                const float past = level - depth;
+                const float loss = depth * cut * (1.0F - cut / 3.0F) + past;
+                const float mean = depth * depth * cut * ((4.0F - cut) / 12.0F) + past * (loss - 0.5F * past);
+                const float power = depth * depth * depth * cut * ((5.0F - cut) / 60.0F) + past * (mean - 0.5F * past * (loss - past / 3.0F));
+                const float full = metal::max(x - 1.0F, 0.0F);
+                return float4(mean + full * loss, 2.0F * (power + full * mean), loss, x < 1.0F ? cut * (2.0F - cut) : 0.0F);
+            }
 
-        auto steepness(const float x) const -> float { return integral(x).z; }
+            auto steepness(const float x) const -> float { return integral(x).z; }
 
-        auto bend(const float x) const -> float { return x > 0.0F && x < 1.0F ? 2.0F * metal::saturate(1.0F - x / radius) / radius : 0.0F; }
-    };
-
-    constexpr float dissolved = 1.0e-5F;
-    constexpr float finer_relief = 7.15e-5F;
-    constexpr float phase = 1.6156e7F;
-    constexpr float run = 6.0F;
-    const Dual<2> whole = load * (years > 0.0F ? metal::min(years, held.age) : 1.0F);
-    const Abraded cut = fold(Steps<field_rows_limit>(passes.count), Abraded{.relief = met.relief}, [&](const uint index, const Abraded& before) __attribute__((always_inline)) {
-        const material_abrasive pass = passes.first[index];
-        const material_tool_marks tool = pass.tool;
-        const auto passed = [&]() __attribute__((always_inline)) -> Abraded {
-            const Tool_contact contact = met.after(before.relief, before.loss);
-            const Tool_path path = tool.path(held, held.site, branch(seed, index));
-            const material_tool_marks::Reach reach = tool.reached(contact, path, whole, held.site);
-            const Dual<2> gone = (before.relief.height - reach.face()).without_unresolved_variance();
-            const float depth = safe_div(gone.value, reach.plane.reached);
-            const float scoring = -tool.grit.scored().depth;
-            const bool gritty = tool.grit.mesh > 0.0F || scoring > 0.0F;
-            const float scratched = gritty ? scoring * reach.sinking.value : dissolved;
-            const float kept = metal::saturate(1.0F - safe_div(depth, before.scratch, INFINITY));
-            const float made = tool.share * reach.plane.reached * (1.0F - kept * kept) * -expm1(-safe_div(depth, scratched, INFINITY));
-            const float spread = phase * finer_relief * metal::sqrt(scratched);
-            const float scattering = gritty ? -expm1(-spread * spread) : 1.0F;
-            const float matte = metal::mix(before.scattered, scattering, made);
-
-            const float remaining = metal::max(before.scratch - gone.value * tool.share, 0.0F);
-            const bool deepest = scratched * made >= remaining;
-            const float2 torn(metal::max(before.splinter.x - gone.value * tool.share, 0.0F), before.splinter.y);
-            const float2 tearing(0.5F * tool.grit.grain(), pass.tearing);
-            return {
-                .relief = tool.left(contact, path, reach, reach.face() + reach.burr),
-                .loss = before.loss + gone * tool.share,
-                .struck = metal::mix(before.struck, 1.0F, tool.share * reach.plane.reached),
-                .renewed = metal::mix(before.renewed, 1.0F, made),
-                .scattered = matte,
-                .crushed = metal::mix(before.crushed, safe_div(gritty ? scratched : tool.ridge(), pass.whitening), made),
-                .roughness = mixed_roughness(before.roughness, pass.roughness, safe_div(scattering * made, matte)),
-                .scratch = deepest ? scratched * made : remaining,
-                .scratcher = deepest ? index : before.scratcher,
-                .splinter = tearing.y > 0.0F && tearing.x >= torn.x ? tearing : torn
-            };
+            auto bend(const float x) const -> float { return x > 0.0F && x < 1.0F ? 2.0F * metal::saturate(1.0F - x / radius) / radius : 0.0F; }
         };
-        return tool.share * tool.depth() * whole.value > 0.0F ? passed() : before;
+
+        constexpr float dissolved = 1.0e-5F;
+        constexpr float finer_relief = 7.15e-5F;
+        constexpr float phase = 1.6156e7F;
+        constexpr float run = 6.0F;
+        const Dual<2> whole = load * (years > 0.0F ? metal::min(years, held.age) : 1.0F);
+        const Abraded cut = fold(Steps<field_rows_limit>(passes.count), Abraded{.relief = met.relief}, [&](const uint index, const Abraded& before) __attribute__((always_inline)) {
+            const material_abrasive pass = passes.first[index];
+            const material_tool_marks tool = pass.tool;
+            const auto passed = [&]() __attribute__((always_inline)) -> Abraded {
+                const Tool_contact contact = met.after(before.relief, before.loss);
+                const Tool_path path = tool.path(held, held.site, branch(seed, index));
+                const material_tool_marks::Reach reach = tool.reached(contact, path, whole, held.site);
+                const Dual<2> gone = (before.relief.height - reach.face()).without_unresolved_variance();
+                const float depth = safe_div(gone.value, reach.plane.reached);
+                const float scoring = -tool.grit.scored().depth;
+                const bool gritty = tool.grit.mesh > 0.0F || scoring > 0.0F;
+                const float scratched = gritty ? scoring * reach.sinking.value : dissolved;
+                const float kept = metal::saturate(1.0F - safe_div(depth, before.scratch, INFINITY));
+                const float made = tool.share * reach.plane.reached * (1.0F - kept * kept) * -expm1(-safe_div(depth, scratched, INFINITY));
+                const float spread = phase * finer_relief * metal::sqrt(scratched);
+                const float scattering = gritty ? -expm1(-spread * spread) : 1.0F;
+                const float matte = metal::mix(before.scattered, scattering, made);
+
+                const float remaining = metal::max(before.scratch - gone.value * tool.share, 0.0F);
+                const bool deepest = scratched * made >= remaining;
+                const float2 torn(metal::max(before.splinter.x - gone.value * tool.share, 0.0F), before.splinter.y);
+                const float2 tearing(0.5F * tool.grit.grain(), pass.tearing);
+                return {
+                    .relief = tool.left(contact, path, reach, reach.face() + reach.burr),
+                    .loss = before.loss + gone * tool.share,
+                    .struck = metal::mix(before.struck, 1.0F, tool.share * reach.plane.reached),
+                    .renewed = metal::mix(before.renewed, 1.0F, made),
+                    .scattered = matte,
+                    .crushed = metal::mix(before.crushed, safe_div(gritty ? scratched : tool.ridge(), pass.whitening), made),
+                    .roughness = mixed_roughness(before.roughness, pass.roughness, safe_div(scattering * made, matte)),
+                    .scratch = deepest ? scratched * made : remaining,
+                    .scratcher = deepest ? index : before.scratcher,
+                    .splinter = tearing.y > 0.0F && tearing.x >= torn.x ? tearing : torn
+                };
+            };
+            return tool.share * tool.depth() * whole.value > 0.0F ? passed() : before;
+        });
+        const float width = cut.splinter.x;
+        const float share = cut.splinter.y;
+        const auto torn = [&]() __attribute__((always_inline)) {
+            const bool strewn = share < 1.0F;
+            const Dual<2> field = strewn ? undulation(held.stock, run * width, branch(seed, passes.count)) + normal_quantile(share) : Dual<2>(1.0F);
+            const Dual<2> opening = strewn ? ramp_form().averaged(field) : field;
+            const Dual<2> depth = opening.value <= 0.0F ? Dual<2>()
+                                  : met.distinct        ? crowned(1.0F)(met.edge / (opening * width)) * opening
+                                                        : Profile<Splintered>{{0.5F * met.breadth / width}}.averaged(field);
+            return with<&Abraded::relief, &Abraded::loss, &Abraded::renewed, &Abraded::scattered>(cut,
+                with<&Worked_relief::height>(cut.relief, cut.relief.height - depth * width),
+                cut.loss + depth * width,
+                metal::mix(cut.renewed, 1.0F, depth.value),
+                metal::mix(cut.scattered, 1.0F, depth.value));
+        };
+        return width * share > 0.0F && met.edge.value > -FLT_MAX ? torn() : cut;
     });
-    const float width = cut.splinter.x;
-    const float share = cut.splinter.y;
-    const auto torn = [&]() __attribute__((always_inline)) {
-        const bool strewn = share < 1.0F;
-        const Dual<2> field = strewn ? undulation(held.stock, run * width, branch(seed, passes.count)) + normal_quantile(share) : Dual<2>(1.0F);
-        const Dual<2> opening = strewn ? ramp_form().averaged(field) : field;
-        const Dual<2> depth = opening.value <= 0.0F ? Dual<2>()
-                              : met.distinct        ? crowned(1.0F)(met.edge / (opening * width)) * opening
-                                                    : Profile<Splintered>{{0.5F * met.breadth / width}}.averaged(field);
-        return with<&Abraded::relief, &Abraded::loss, &Abraded::renewed, &Abraded::scattered>(cut,
-            with<&Worked_relief::height>(cut.relief, cut.relief.height - depth * width),
-            cut.loss + depth * width,
-            metal::mix(cut.renewed, 1.0F, depth.value),
-            metal::mix(cut.scattered, 1.0F, depth.value));
-    };
-    return width * share > 0.0F && met.edge.value > -FLT_MAX ? torn() : cut;
 }
 
 [[gnu::always_inline]] inline auto material_abrasion::met(const Surface_state held) const -> Tool_contact {
@@ -1134,31 +1152,33 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 // --- [SCRATCHES]
 
 [[gnu::always_inline]] inline auto material_scratches::cut(const Surface_state held) const -> Strand_sample {
-    constexpr float sinking = 0.85F;
-    constexpr float widths = 40.0F;
-    constexpr float straying = 0.5F;
+    return by_reference([&]() __attribute__((always_inline)) -> Strand_sample {
+        constexpr float sinking = 0.85F;
+        constexpr float widths = 40.0F;
+        constexpr float straying = 0.5F;
 
-    struct Bearing_down {
-        float run MEANING("Meters over which a hand bears harder and lets go");
+        struct Bearing_down {
+            float run MEANING("Meters over which a hand bears harder and lets go");
 
-        MEANING("Stray of the pressure from its mean at that place of a stroke, and how much of its variance shows there") auto operator()(
-            const Dual<2>, const Dual<2>& along, const Dual<2>, const uint key) const -> Strand_texture {
-            const float seen = frequency_clamp(metal::length(along.slope) / run);
-            return {.tone = straying * seen * Strand_sway::drawn(key, along.value / run).value.x, .drift = seen * seen};
-        }
-    };
+            MEANING("Stray of the pressure from its mean at that place of a stroke, and how much of its variance shows there") auto operator()(
+                const Dual<2>, const Dual<2>& along, const Dual<2>, const uint key) const -> Strand_texture {
+                const float seen = frequency_clamp(metal::length(along.slope) / run);
+                return {.tone = straying * seen * Strand_sway::drawn(key, along.value / run).value.x, .drift = seen * seen};
+            }
+        };
 
-    const material_tool_marks tool{.grit = {.grooves = strokes, .grades = 1U}, .lay = lay, .share = 1.0F};
-    const Tool_path path = tool.path(held, held.site, strokes.seed);
-    const Strand_sample marks = strokes.sampled<4U * material_strand_visits>(path.guide, Bearing_down{widths * strokes.width});
-    const float shares = safe_div(1.0F, marks.coverage());
-    const float pressed = metal::max(1.0F + shares * marks.texture.tone, 0.0F);
-    const float uneven = straying * straying * (1.0F - shares * marks.texture.drift);
-    const Dual<2> hidden(0.0F, 0.0F, metal::float2x2(0.0F), uneven * marks.height.variance, uneven * marks.height.slope_covariance);
-    return with<&Strand_sample::height, &Strand_sample::clear, &Strand_sample::edge>(marks,
-        path.gathered(marks.height * pressed + hidden, held.site) * path.weight * yielding(held.hardness.without_unresolved_variance(), reference, sinking),
-        metal::saturate(1.0F - marks.coverage() * pressed),
-        marks.edge * pressed);
+        const material_tool_marks tool{.grit = {.grooves = strokes, .grades = 1U}, .lay = lay, .share = 1.0F};
+        const Tool_path path = tool.path(held, held.site, strokes.seed);
+        const Strand_sample marks = strokes.sampled<4U * material_strand_visits>(path.guide, Bearing_down{widths * strokes.width});
+        const float shares = safe_div(1.0F, marks.coverage());
+        const float pressed = metal::max(1.0F + shares * marks.texture.tone, 0.0F);
+        const float uneven = straying * straying * (1.0F - shares * marks.texture.drift);
+        const Dual<2> hidden(0.0F, 0.0F, metal::float2x2(0.0F), uneven * marks.height.variance, uneven * marks.height.slope_covariance);
+        return with<&Strand_sample::height, &Strand_sample::clear, &Strand_sample::edge>(marks,
+            path.gathered(marks.height * pressed + hidden, held.site) * path.weight * yielding(held.hardness.without_unresolved_variance(), reference, sinking),
+            metal::saturate(1.0F - marks.coverage() * pressed),
+            marks.edge * pressed);
+    });
 }
 
 [[gnu::always_inline]] inline auto material_scratches::lost(const Surface_state held) const -> Surface_loss {

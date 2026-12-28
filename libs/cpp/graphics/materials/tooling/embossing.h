@@ -158,48 +158,50 @@ inline auto material_shapes::located(const Surface_state& held) const -> Surface
 }
 
 [[gnu::always_inline]] inline auto material_shapes::nearest(const Surface_state held) const -> Nearest_shape {
-    const Surface_location at = located(held);
-    const Fixing_rows laid = united(held) ? rows.rows(held) : rows.on(at, held.period, held.object, alternated());
-    const float2 step = laid.pitch;
-    const float members = float(Steps<material_most_bars>(metal::max(bars, 1U)).count);
+    return by_reference([&]() __attribute__((always_inline)) -> Nearest_shape {
+        const Surface_location at = located(held);
+        const Fixing_rows laid = united(held) ? rows.rows(held) : rows.on(at, held.period, held.object, alternated());
+        const float2 step = laid.pitch;
+        const float members = float(Steps<material_most_bars>(metal::max(bars, 1U)).count);
 
-    const float half_width = 0.5F * extent[1];
-    const float drawn = metal::max(0.5F * extent[0] - half_width, 0.0F);
-    const float radius = sides < 3U ? half_width : metal::min(corner, half_width);
-    const float core = half_width - radius;
-    const float sector = math_tau / float(metal::max(sides, 3U));
-    const float half_side = core * metal::tan(0.5F * sector);
-    const auto contour = [&](const Dual<2> x, const Dual<2> y) -> Dual<2> {
-        const Dual<2> reached = x * (1.0F / (half_width + drawn));
-        const Dual<2> along = max(abs(x) - drawn, 0.0F);
-        const Dual<2> up = y + reached * reached * metal::copysign(taper * half_width, y.value);
-        const float2 normal = bearing(sector * metal::rint(metal::precise::atan2(along.value, -up.value) / sector));
-        const Dual<2> beyond = along * normal.y - up * normal.x - core;
-        const Dual<2> beside = abs(along * normal.x + up * normal.y) - half_side;
-        return (beside.value > 0.0F ? length(beyond, beside) : beyond) - radius;
-    };
-    const float around = 2.0F * math_tau / sector * half_side;
-    const float area = 0.5F * core * around + radius * (around + M_PI_F * radius) + 4.0F * half_width * drawn - 4.0F * taper * half_width * (half_width + drawn) / 3.0F;
+        const float half_width = 0.5F * extent[1];
+        const float drawn = metal::max(0.5F * extent[0] - half_width, 0.0F);
+        const float radius = sides < 3U ? half_width : metal::min(corner, half_width);
+        const float core = half_width - radius;
+        const float sector = math_tau / float(metal::max(sides, 3U));
+        const float half_side = core * metal::tan(0.5F * sector);
+        const auto contour = [&](const Dual<2> x, const Dual<2> y) -> Dual<2> {
+            const Dual<2> reached = x * (1.0F / (half_width + drawn));
+            const Dual<2> along = max(abs(x) - drawn, 0.0F);
+            const Dual<2> up = y + reached * reached * metal::copysign(taper * half_width, y.value);
+            const float2 normal = bearing(sector * metal::rint(metal::precise::atan2(along.value, -up.value) / sector));
+            const Dual<2> beyond = along * normal.y - up * normal.x - core;
+            const Dual<2> beside = abs(along * normal.x + up * normal.y) - half_side;
+            return (beside.value > 0.0F ? length(beyond, beside) : beyond) - radius;
+        };
+        const float around = 2.0F * math_tau / sector * half_side;
+        const float area = 0.5F * core * around + radius * (around + M_PI_F * radius) + 4.0F * half_width * drawn - 4.0F * taper * half_width * (half_width + drawn) / 3.0F;
 
-    const Nearest_shape figure = outline.field != 0U ? Nearest_shape{.outside = outline.edge(at), .key = branch(rows.seed, 2U)} : Nearest_shape{};
-    const auto lined = [&] {
-        const float visible = frequency_clamp(2.0F * at.footprint() / metal::min(step.x, step.y));
-        const float2 measure = float2(metal::max(area, 0.0F), around + math_tau * radius + 4.0F * drawn) * safe_div(members, step.x * step.y);
-        const Nearest_shape clear = with<&Nearest_shape::visible, &Nearest_shape::measure>(figure, outline.field != 0U ? 1.0F : visible, measure);
-        return laid.near(clear, [&](const Nearest_shape before, const Fixing shape) __attribute__((always_inline)) {
-            const float2 heading = bearing(turn + metal::dot(float2(alternate), shape.number) + (spin > 0.0F ? spin * math_tau * unit_draws(shape.key.x, 2U).x : 0.0F));
-            const Dual<2> beside = shape.across * heading.x - shape.along * heading.y;
-            const float bar = metal::clamp(metal::rint(safe_div(beside.value, gap) + 0.5F * (members - 1.0F)), 0.0F, members - 1.0F);
-            const Dual<2> along = shape.along * heading.x + shape.across * heading.y;
-            const Dual<2> across = beside - (bar - 0.5F * (members - 1.0F)) * gap;
-            const Dual<2> outside = contour(along, across);
-            return shape.own && outside.value < before.outside.value
-                       ? Nearest_shape{.outside = outside, .key = branch(shape.key.x, uint(bar)), .along = along, .across = across, .visible = visible, .measure = measure}
-                       : before;
-        });
-    };
-    const Nearest_shape whole = repeated(held) ? lined() : figure;
-    return with<&Nearest_shape::outside, &Nearest_shape::place>(whole, whole.outside + ragged_edge(at, raggedness, branch(rows.seed, 3U)), laid.place);
+        const Nearest_shape figure = outline.field != 0U ? Nearest_shape{.outside = outline.edge(at), .key = branch(rows.seed, 2U)} : Nearest_shape{};
+        const auto lined = [&] {
+            const float visible = frequency_clamp(2.0F * at.footprint() / metal::min(step.x, step.y));
+            const float2 measure = float2(metal::max(area, 0.0F), around + math_tau * radius + 4.0F * drawn) * safe_div(members, step.x * step.y);
+            const Nearest_shape clear = with<&Nearest_shape::visible, &Nearest_shape::measure>(figure, outline.field != 0U ? 1.0F : visible, measure);
+            return laid.near(clear, [&](const Nearest_shape before, const Fixing shape) __attribute__((always_inline)) {
+                const float2 heading = bearing(turn + metal::dot(float2(alternate), shape.number) + (spin > 0.0F ? spin * math_tau * unit_draws(shape.key.x, 2U).x : 0.0F));
+                const Dual<2> beside = shape.across * heading.x - shape.along * heading.y;
+                const float bar = metal::clamp(metal::rint(safe_div(beside.value, gap) + 0.5F * (members - 1.0F)), 0.0F, members - 1.0F);
+                const Dual<2> along = shape.along * heading.x + shape.across * heading.y;
+                const Dual<2> across = beside - (bar - 0.5F * (members - 1.0F)) * gap;
+                const Dual<2> outside = contour(along, across);
+                return shape.own && outside.value < before.outside.value
+                           ? Nearest_shape{.outside = outside, .key = branch(shape.key.x, uint(bar)), .along = along, .across = across, .visible = visible, .measure = measure}
+                           : before;
+            });
+        };
+        const Nearest_shape whole = repeated(held) ? lined() : figure;
+        return with<&Nearest_shape::outside, &Nearest_shape::place>(whole, whole.outside + ragged_edge(at, raggedness, branch(rows.seed, 3U)), laid.place);
+    });
 }
 
 inline auto material_shapes::operator()(const Surface_state& held) const -> Dual<2> { return stated(held) ? nearest(held).covered() : Dual<2>(1.0F); }

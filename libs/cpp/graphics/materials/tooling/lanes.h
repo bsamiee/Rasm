@@ -76,26 +76,30 @@ struct Track_lane {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_lanes::placed(const Surface_location at, const float step, const Pattern_period period) const -> Lane_place {
-    const float2 ahead = bearing(direction);
-    const Repeating_lattice lattice = repeating(metal::float2x2(ahead * step, float2(-ahead.y, ahead.x) * spacing), period);
-    const metal::float2x2 rates = metal::transpose(lattice.inverse);
-    const float stray = metal::min(metal::sqrt(reach > 0.0F ? 6.0F : 12.0F) * wander, spacing);
-    const float sway = metal::sqrt(metal::max(wander * wander - stray * stray / 12.0F, 0.0F));
-    const Dual<2> beside = plane_axis(at, rates[1] * spacing);
-    const Dual<2> across = sway * reach > 0.0F ? beside + undulation(at, float3(reach), branch(seed, 2U)) * sway : beside;
-    return {across, plane_axis(at, rates[0] * step), length(gradient(across.without_unresolved_variance())), lattice, lattice.rows(), spacing, step, stray};
+    return by_reference([&]() __attribute__((always_inline)) -> Lane_place {
+        const float2 ahead = bearing(direction);
+        const Repeating_lattice lattice = repeating(metal::float2x2(ahead * step, float2(-ahead.y, ahead.x) * spacing), period);
+        const metal::float2x2 rates = metal::transpose(lattice.inverse);
+        const float stray = metal::min(metal::sqrt(reach > 0.0F ? 6.0F : 12.0F) * wander, spacing);
+        const float sway = metal::sqrt(metal::max(wander * wander - stray * stray / 12.0F, 0.0F));
+        const Dual<2> beside = plane_axis(at, rates[1] * spacing);
+        const Dual<2> across = sway * reach > 0.0F ? beside + undulation(at, float3(reach), branch(seed, 2U)) * sway : beside;
+        return {across, plane_axis(at, rates[0] * step), length(gradient(across.without_unresolved_variance())), lattice, lattice.rows(), spacing, step, stray};
+    });
 }
 
 template <typename State, typename Step>
 [[gnu::always_inline]] inline auto material_lanes::followed(const Lane_place& place, const float margin, const State start, const Step step) const -> State {
-    const float span = margin + 0.5F * (place.stray + gauge + place.pixel.value);
-    const float first = metal::ceil((place.across.value - span) / spacing);
-    const float count = metal::floor((place.across.value + span) / spacing) - first + 1.0F;
-    return fold(Steps<material_track_lanes>(count), start, [&](const uint order, const State& held) {
-        const float index = first + float(order);
-        const uint4 words = hashed(int4(wrapped_index(int(index), place.rows), 0, 0, 0), seed);
-        const float4 draw = unit_draws(words);
-        return draw.z < share ? step(held, Track_lane{place.across - index * spacing - place.stray * (draw.x - 0.5F), place.along, draw, int(index), words.w}) : held;
+    return by_reference([&]() __attribute__((always_inline)) -> State {
+        const float span = margin + 0.5F * (place.stray + gauge + place.pixel.value);
+        const float first = metal::ceil((place.across.value - span) / spacing);
+        const float count = metal::floor((place.across.value + span) / spacing) - first + 1.0F;
+        return fold(Steps<material_track_lanes>(count), start, [&](const uint order, const State& held) {
+            const float index = first + float(order);
+            const uint4 words = hashed(int4(wrapped_index(int(index), place.rows), 0, 0, 0), seed);
+            const float4 draw = unit_draws(words);
+            return draw.z < share ? step(held, Track_lane{place.across - index * spacing - place.stray * (draw.x - 0.5F), place.along, draw, int(index), words.w}) : held;
+        });
     });
 }
 

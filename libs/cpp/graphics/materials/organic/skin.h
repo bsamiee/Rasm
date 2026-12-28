@@ -229,108 +229,112 @@ inline auto material_anatomy::widened(const float counted) const -> float {
 }
 
 [[gnu::always_inline]] inline auto material_anatomy::mapped(const Surface_location at, const uint seed) const -> Skin_place {
-    constexpr uint octaves = 3U;
+    return by_reference([&]() __attribute__((always_inline)) -> Skin_place {
+        constexpr uint octaves = 3U;
 
-    struct Lie {
-        Dual<2> along;
-        Dual<2> across;
-        Dual<2> gathered;
-    };
+        struct Lie {
+            Dual<2> along;
+            Dual<2> across;
+            Dual<2> gathered;
+        };
 
-    struct Span {
-        Dual<2> width;
-        Dual<2> counted;
-        Dual<2> share = 0.0F;
-    };
+        struct Span {
+            Dual<2> width;
+            Dual<2> counted;
+            Dual<2> share = 0.0F;
+        };
 
-    const auto strayed = [&](const uint lane) __attribute__((always_inline)) {
-        return drift * region > 0.0F ? rough<octaves>(at, patch_wavelength * region, softness, branch(seed, lane)).without_unresolved_variance() * drift : Dual<2>();
-    };
-    const float2 rearward = bearing(heading);
-    const float2 drawn_out(1.0F / (1.0F + stretch), metal::sqrt(1.0F + stretch));
-    const metal::float2x2 frame = metal::float2x2(float2(drawn_out.x, 0.0F), float2(0.0F, drawn_out.y)) * metal::transpose(rotation(rearward));
-    const bool level = flank == 0.0F && girth * underside == 0.0F && bow == 0.0F && reach * gathering == 0.0F;
-    const metal::float2x2 sides = level ? frame * at.tile() : metal::float2x2(0.0F);
-    const Dual<2> x = strayed(0U);
-    const Dual<2> y = strayed(1U);
-    const auto lane = [&](const float2 axis) { return plane_axis(at, axis) + x * axis.x + y * axis.y; };
-    const Dual<2> behind = lane(rearward);
-    const Dual<2> beside = lane(float2(-rearward.y, rearward.x)) - spine;
-    const float side = metal::copysign(1.0F, beside.value);
-    const float2 joints(limbs);
-    const Dual<2> below = side * beside - (breadth + transition);
-    const Lie lie = fold(Steps<2U>(reach > 0.0F ? 2U : 0U), Lie{behind, beside, 0.0F}, [&](const uint limb, const Lie held) __attribute__((always_inline)) {
-        const Dual<2> past = behind - joints[int(limb)];
-        const Dual<2> near = exp((squared(past) + squared(below)) * (-0.5F / (reach * reach)));
-        return Lie{held.along + past * near * gathering, held.across + below * near * (side * gathering), max(held.gathered, near)};
+        const auto strayed = [&](const uint lane) __attribute__((always_inline)) {
+            return drift * region > 0.0F ? rough<octaves>(at, patch_wavelength * region, softness, branch(seed, lane)).without_unresolved_variance() * drift : Dual<2>();
+        };
+        const float2 rearward = bearing(heading);
+        const float2 drawn_out(1.0F / (1.0F + stretch), metal::sqrt(1.0F + stretch));
+        const metal::float2x2 frame = metal::float2x2(float2(drawn_out.x, 0.0F), float2(0.0F, drawn_out.y)) * metal::transpose(rotation(rearward));
+        const bool level = flank == 0.0F && girth * underside == 0.0F && bow == 0.0F && reach * gathering == 0.0F;
+        const metal::float2x2 sides = level ? frame * at.tile() : metal::float2x2(0.0F);
+        const Dual<2> x = strayed(0U);
+        const Dual<2> y = strayed(1U);
+        const auto lane = [&](const float2 axis) { return plane_axis(at, axis) + x * axis.x + y * axis.y; };
+        const Dual<2> behind = lane(rearward);
+        const Dual<2> beside = lane(float2(-rearward.y, rearward.x)) - spine;
+        const float side = metal::copysign(1.0F, beside.value);
+        const float2 joints(limbs);
+        const Dual<2> below = side * beside - (breadth + transition);
+        const Lie lie = fold(Steps<2U>(reach > 0.0F ? 2U : 0U), Lie{behind, beside, 0.0F}, [&](const uint limb, const Lie held) __attribute__((always_inline)) {
+            const Dual<2> past = behind - joints[int(limb)];
+            const Dual<2> near = exp((squared(past) + squared(below)) * (-0.5F / (reach * reach)));
+            return Lie{held.along + past * near * gathering, held.across + below * near * (side * gathering), max(held.gathered, near)};
+        });
+        const Dual<2> aside = lie.across * drawn_out.y;
+        const Dual<2> turned = aside * bow;
+        const Dual<2> secant = sqrt(1.0F + squared(turned));
+        const Dual<2> lengthwise = lie.along * drawn_out.x + aside * (turned / (1.0F + secant));
+        const Dual<2> away = side * aside;
+        const auto crossed = [&](const Span held, const float start, const float own, const float next) __attribute__((always_inline)) {
+            const Dual<2> beyond = max(0.0F, away - start);
+            const Dual<2> band = min(beyond, transition);
+            const Dual<2> share = safe_div(band, transition, float(beyond.value > 0.0F));
+            const Dual<2> width = beyond.value > 0.0F ? sqrt(own * own + (next * next - own * own) * share) : held.width;
+            return Span{width, held.counted + 2.0F * band / (own + width) + (beyond - band) / next - beyond / own, share};
+        };
+        const Span flanked = crossed(Span{1.0F, away}, breadth, 1.0F, 1.0F + flank);
+        const Span whole = girth > 0.0F ? crossed(flanked, lowered(), 1.0F + flank, 1.0F + underside) : flanked;
+        const Surface_location laid = skin_location(lengthwise, aside, with<&Surface_location::sides>(at, metal::array<metal::packed_float3, 2>{{float3(sides[0], 0.0F), float3(sides[1], 0.0F)}}));
+        return {
+            *this,
+            laid,
+            lengthwise,
+            aside,
+            side * whole.counted,
+            whole.width,
+            breadth + transition > 0.0F ? max(smoothstep(0.0F, 1.0F, flanked.share), lie.gathered) : lie.gathered,
+            neck > 0.0F ? 1.0F - smoothstep(nape, nape + neck, lengthwise) : Dual<2>(),
+            laid.pixel()
+        };
     });
-    const Dual<2> aside = lie.across * drawn_out.y;
-    const Dual<2> turned = aside * bow;
-    const Dual<2> secant = sqrt(1.0F + squared(turned));
-    const Dual<2> lengthwise = lie.along * drawn_out.x + aside * (turned / (1.0F + secant));
-    const Dual<2> away = side * aside;
-    const auto crossed = [&](const Span held, const float start, const float own, const float next) __attribute__((always_inline)) {
-        const Dual<2> beyond = max(0.0F, away - start);
-        const Dual<2> band = min(beyond, transition);
-        const Dual<2> share = safe_div(band, transition, float(beyond.value > 0.0F));
-        const Dual<2> width = beyond.value > 0.0F ? sqrt(own * own + (next * next - own * own) * share) : held.width;
-        return Span{width, held.counted + 2.0F * band / (own + width) + (beyond - band) / next - beyond / own, share};
-    };
-    const Span flanked = crossed(Span{1.0F, away}, breadth, 1.0F, 1.0F + flank);
-    const Span whole = girth > 0.0F ? crossed(flanked, lowered(), 1.0F + flank, 1.0F + underside) : flanked;
-    const Surface_location laid = skin_location(lengthwise, aside, with<&Surface_location::sides>(at, metal::array<metal::packed_float3, 2>{{float3(sides[0], 0.0F), float3(sides[1], 0.0F)}}));
-    return {
-        *this,
-        laid,
-        lengthwise,
-        aside,
-        side * whole.counted,
-        whole.width,
-        breadth + transition > 0.0F ? max(smoothstep(0.0F, 1.0F, flanked.share), lie.gathered) : lie.gathered,
-        neck > 0.0F ? 1.0F - smoothstep(nape, nape + neck, lengthwise) : Dual<2>(),
-        laid.pixel()
-    };
 }
 
 // --- [ROWS]
 
 [[gnu::always_inline]] inline auto material_rows::around(const Skin_place& skin, const uint seed, const float scale, const float turn) const -> metal::array<Row_member, row_neighbors> {
-    const float2 spaced = scale * float2(pitch);
-    const auto axes = rotation(turn);
-    const Strand_guide lie{skin.along, skin.counted, false, 1.0F, metal::transpose(axes) * skin.at.tile()};
-    const auto whole = tile_axes(lie.tile);
-    const Repeating_lattice repeat = lie.fitted(metal::float2x2(float2(0.0F, spaced.y), spaced * float2(1.0F, stagger)));
-    const float2 point = whole * (repeat.stated * (inverted(whole) * (float2(skin.along.value, skin.counted.value) * axes)));
-    const float2 block = metal::floor(point / spaced);
-    const float2 local = metal::fma(-block, spaced, point);
-    const float2 place = local / spaced;
-    const auto width_at = [&](const float column) { return skin.body.widened((block.y + column) * spaced.y); };
-    const auto drawn = collected<3U>([&](const uint index) {
-        const float line = block.x + float(index) - 1.0F;
-        const float2 own = unit_draws(int2(wrapped_index(int(line), repeat.rows()), 0), seed).xy;
-        return float2(stagger * line + shuffle * own.x, own.y);
-    });
-    const float home = metal::fract(drawn[1].x);
-    return collected<row_neighbors>([&](const uint index) {
-        const float aside = float(index % 3U) - 1.0F;
-        const float near = parts(width_at(metal::floor(place.y - home) + aside + 0.5F + home), drawn[1].y);
-        const float step = metal::floor(place.x * near) + float(index / 3U) - 1.0F;
-        const float past = float(step >= near) - float(step < 0.0F);
-        const float line = block.x + past;
-        const float2 row = drawn[uint(past + 1.0F)];
-        const float before = metal::floor(row.x);
-        const float shift = row.x - before;
-        const float column = metal::floor(place.y - shift) + aside;
-        const float middle = column + 0.5F + shift;
-        const float count = past == 0.0F ? near : parts(width_at(middle), row.y);
-        const float part = past < 0.0F ? count - 1.0F : past > 0.0F ? 0.0F : step;
-        const int2 site = repeat.wrapped(int2(int(block.y + column - before), int(line)));
-        const uint4 words = hashed(int4(site, int(part), 0), seed);
-        const float2 stray = irregularity * (unit_draws(words).xy - 0.5F);
-        const float alternate = (metal::fract(stagger * (line * (count - 1.0F) + part)) - 0.5F * stagger) * float(count > 1.0F);
-        const float2 center(past + (part + 0.5F + stray.x) / count, middle + alternate + stray.y);
-        const float width = width_at(center.y);
-        return Row_member{axes * metal::fma(-center, spaced, local), 0.5F * float2(spaced.x / count, width * spaced.y), width, site, words};
+    return by_reference([&]() __attribute__((always_inline)) -> metal::array<Row_member, row_neighbors> {
+        const float2 spaced = scale * float2(pitch);
+        const auto axes = rotation(turn);
+        const Strand_guide lie{skin.along, skin.counted, false, 1.0F, metal::transpose(axes) * skin.at.tile()};
+        const auto whole = tile_axes(lie.tile);
+        const Repeating_lattice repeat = lie.fitted(metal::float2x2(float2(0.0F, spaced.y), spaced * float2(1.0F, stagger)));
+        const float2 point = whole * (repeat.stated * (inverted(whole) * (float2(skin.along.value, skin.counted.value) * axes)));
+        const float2 block = metal::floor(point / spaced);
+        const float2 local = metal::fma(-block, spaced, point);
+        const float2 place = local / spaced;
+        const auto width_at = [&](const float column) { return skin.body.widened((block.y + column) * spaced.y); };
+        const auto drawn = collected<3U>([&](const uint index) {
+            const float line = block.x + float(index) - 1.0F;
+            const float2 own = unit_draws(int2(wrapped_index(int(line), repeat.rows()), 0), seed).xy;
+            return float2(stagger * line + shuffle * own.x, own.y);
+        });
+        const float home = metal::fract(drawn[1].x);
+        return collected<row_neighbors>([&](const uint index) {
+            const float aside = float(index % 3U) - 1.0F;
+            const float near = parts(width_at(metal::floor(place.y - home) + aside + 0.5F + home), drawn[1].y);
+            const float step = metal::floor(place.x * near) + float(index / 3U) - 1.0F;
+            const float past = float(step >= near) - float(step < 0.0F);
+            const float line = block.x + past;
+            const float2 row = drawn[uint(past + 1.0F)];
+            const float before = metal::floor(row.x);
+            const float shift = row.x - before;
+            const float column = metal::floor(place.y - shift) + aside;
+            const float middle = column + 0.5F + shift;
+            const float count = past == 0.0F ? near : parts(width_at(middle), row.y);
+            const float part = past < 0.0F ? count - 1.0F : past > 0.0F ? 0.0F : step;
+            const int2 site = repeat.wrapped(int2(int(block.y + column - before), int(line)));
+            const uint4 words = hashed(int4(site, int(part), 0), seed);
+            const float2 stray = irregularity * (unit_draws(words).xy - 0.5F);
+            const float alternate = (metal::fract(stagger * (line * (count - 1.0F) + part)) - 0.5F * stagger) * float(count > 1.0F);
+            const float2 center(past + (part + 0.5F + stray.x) / count, middle + alternate + stray.y);
+            const float width = width_at(center.y);
+            return Row_member{axes * metal::fma(-center, spaced, local), 0.5F * float2(spaced.x / count, width * spaced.y), width, site, words};
+        });
     });
 }
 
@@ -365,38 +369,40 @@ static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, 
 }
 
 [[gnu::always_inline]] static inline auto sample_creases(const material_creases& set, const Skin_place& skin) -> Crease_relief {
-    constexpr float halvings = 12.0F;
-    constexpr float sharpest = 0.5F;
-    constexpr float opened_up = 0.2F;
-    constexpr float vanishing = 1.0e-9F;
-    const material_fracture_network& lines = set.lines;
-    const material_fractures cracks{.network = lines};
-    const Dual<2> pixel = max(skin.at.pixel(), FLT_MIN);
-    const float tail = 0.5F * metal::powr(halvings, 1.0F / metal::max(set.fullness, sharpest)) * lines.aperture * metal::exp(lines.aperture_spread);
-    const Fracture_frame frame = Fracture_frame::of(cracks, skin.at, tail, 0.5F * lines.finest);
-    const auto creased = [&](const Fracture_frame::Approach near, const float radius, const Crease_relief& held) __attribute__((always_inline)) {
-        const Fractured line = opened(cracks, frame, near, radius, Fractured{.stock = skin.at});
-        const auto pressed = [&]() __attribute__((always_inline)) {
-            const Dual<2> away = max(line.edge + line.opening, 0.0F);
-            const Dual<2> breadth = length(line.opening, 0.5F * pixel);
-            const Dual<2> depth = line.presence * line.opening * crease_profile(away, line.opening, set.fullness, pixel);
-            const Dual<2> bared = line.presence * (line.opening / breadth) * crease_profile(away, breadth, set.fullness, 0.0F);
-            const float deepest = metal::max(held.depth.value, depth.value);
-            const Dual<2> joined = sqrt(sqrt(squared(squared(held.depth / deepest)) + squared(squared(depth / deepest)))) * deepest;
-            return Crease_relief{joined, smooth_maximum(held.edge, -away, radius), max(held.openness, bared)};
+    return by_reference([&]() __attribute__((always_inline)) -> Crease_relief {
+        constexpr float halvings = 12.0F;
+        constexpr float sharpest = 0.5F;
+        constexpr float opened_up = 0.2F;
+        constexpr float vanishing = 1.0e-9F;
+        const material_fracture_network& lines = set.lines;
+        const material_fractures cracks{.network = lines};
+        const Dual<2> pixel = max(skin.at.pixel(), FLT_MIN);
+        const float tail = 0.5F * metal::powr(halvings, 1.0F / metal::max(set.fullness, sharpest)) * lines.aperture * metal::exp(lines.aperture_spread);
+        const Fracture_frame frame = Fracture_frame::of(cracks, skin.at, tail, 0.5F * lines.finest);
+        const auto creased = [&](const Fracture_frame::Approach near, const float radius, const Crease_relief& held) __attribute__((always_inline)) {
+            const Fractured line = opened(cracks, frame, near, radius, Fractured{.stock = skin.at});
+            const auto pressed = [&]() __attribute__((always_inline)) {
+                const Dual<2> away = max(line.edge + line.opening, 0.0F);
+                const Dual<2> breadth = length(line.opening, 0.5F * pixel);
+                const Dual<2> depth = line.presence * line.opening * crease_profile(away, line.opening, set.fullness, pixel);
+                const Dual<2> bared = line.presence * (line.opening / breadth) * crease_profile(away, breadth, set.fullness, 0.0F);
+                const float deepest = metal::max(held.depth.value, depth.value);
+                const Dual<2> joined = sqrt(sqrt(squared(squared(held.depth / deepest)) + squared(squared(depth / deepest)))) * deepest;
+                return Crease_relief{joined, smooth_maximum(held.edge, -away, radius), max(held.openness, bared)};
+            };
+            return metal::isfinite(line.edge.value) && line.presence.value * line.opening.value > vanishing ? pressed() : held;
         };
-        return metal::isfinite(line.edge.value) && line.presence.value * line.opening.value > vanishing ? pressed() : held;
-    };
-    const Crease_relief found = frame.fractures(lines, Crease_relief{}, creased).state;
-    const auto unseen = [&](const float width, const float apart) { return width > 0.0F ? metal::min(width / apart, 1.0F) * (1.0F - frequency_clamp(pixel.value / width)) : 0.0F; };
-    const float youngest = lines.divides() ? lines.aperture * metal::powr(lines.youngest(), lines.scaling) : 0.0F;
-    const float crowd = fold(Steps<material_fracture_sheets>(lines.sheets), unseen(youngest, 0.5F * lines.finest), [&](const uint generation, const float held) {
-        return held + unseen(lines.aperture * metal::powr(lines.scale(generation), lines.scaling), lines.spacing * lines.scale(generation));
+        const Crease_relief found = frame.fractures(lines, Crease_relief{}, creased).state;
+        const auto unseen = [&](const float width, const float apart) { return width > 0.0F ? metal::min(width / apart, 1.0F) * (1.0F - frequency_clamp(pixel.value / width)) : 0.0F; };
+        const float youngest = lines.divides() ? lines.aperture * metal::powr(lines.youngest(), lines.scaling) : 0.0F;
+        const float crowd = fold(Steps<material_fracture_sheets>(lines.sheets), unseen(youngest, 0.5F * lines.finest), [&](const uint generation, const float held) {
+            return held + unseen(lines.aperture * metal::powr(lines.scale(generation), lines.scaling), lines.spacing * lines.scale(generation));
+        });
+        const Dual<2> deepened = set.regions(skin);
+        const Dual<2> steep = deepened * set.steepness;
+        const float lost = 0.5F * crowd * frame.gathered.value * lines.share * steep.value * steep.value * crease_moments(set.fullness).y / (1.0F + lines.taper);
+        return {found.depth * steep + skin.at.hidden(lost), found.edge, found.openness * min(abs(steep) / opened_up, 1.0F)};
     });
-    const Dual<2> deepened = set.regions(skin);
-    const Dual<2> steep = deepened * set.steepness;
-    const float lost = 0.5F * crowd * frame.gathered.value * lines.share * steep.value * steep.value * crease_moments(set.fullness).y / (1.0F + lines.taper);
-    return {found.depth * steep + skin.at.hidden(lost), found.edge, found.openness * min(abs(steep) / opened_up, 1.0F)};
 }
 
 // --- [CORIUM]
@@ -404,21 +410,23 @@ static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, 
 template <size_t Parts>
 MEANING("Shows it wherever wear went through the layer over it, or a grinder that took those meters off equal parts of the face") [[gnu::always_inline]] inline auto material_corium::beneath(
     const Surface_state grown, const uint seed, const metal::array<Dual<2>, Parts> ground) const -> Surface_state {
-    const auto bared = [&] {
-        const Dual<2> layer = (1.0F + rough(grown.stock, reach, brownian, seed) * spread) * depth;
-        const auto through = [&](const Dual<2> left) { return grown.surroundings.pierced(left, metal::sqrt(12.0F * left.variance)); };
-        const Dual<2> crowned = unrolled<0, int(Parts)>(Dual<2>(), [&](const int part, const Dual<2> held) { return held + through(layer - ground[uint(part)]) * (1.0F / float(Parts)); });
-        const Dual<2> gone = max(through(layer), crowned);
-        const Strand_sample bundles = fibers.sampled<4U * material_strand_visits>(straight_guide(grown.stock, 0.0F, grown.period));
-        const float fibrous = float(fibers.active());
-        const auto matter =
-            with<&shading_surface_properties::diffuse_roughness, &shading_surface_properties::fuzz>(body.surface(grown.surface), body.roughness, float4(metal::sqrt(float3(body.color)), fuzz));
-        return grown.replaced(matter, gone, grown.constituent, fibrous)
-            .raised(bundles.height * gone)
-            .with<&Surface_state::wear, &Surface_state::local_visibility>(
-                grown.wear * (1.0F - gone.value), grown.local_visibility * metal::mix(1.0F, 0.5F + 0.5F * bundles.coverage(), gone.value * fibrous));
-    };
-    return depth > 0.0F && (grown.surroundings.worn.value > 0.0F || ground[0].value > -INFINITY) ? bared() : grown;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const auto bared = [&] {
+            const Dual<2> layer = (1.0F + rough(grown.stock, reach, brownian, seed) * spread) * depth;
+            const auto through = [&](const Dual<2> left) { return grown.surroundings.pierced(left, metal::sqrt(12.0F * left.variance)); };
+            const Dual<2> crowned = unrolled<0, int(Parts)>(Dual<2>(), [&](const int part, const Dual<2> held) { return held + through(layer - ground[uint(part)]) * (1.0F / float(Parts)); });
+            const Dual<2> gone = max(through(layer), crowned);
+            const Strand_sample bundles = fibers.sampled<4U * material_strand_visits>(straight_guide(grown.stock, 0.0F, grown.period));
+            const float fibrous = float(fibers.active());
+            const auto matter =
+                with<&shading_surface_properties::diffuse_roughness, &shading_surface_properties::fuzz>(body.surface(grown.surface), body.roughness, float4(metal::sqrt(float3(body.color)), fuzz));
+            return grown.replaced(matter, gone, grown.constituent, fibrous)
+                .raised(bundles.height * gone)
+                .with<&Surface_state::wear, &Surface_state::local_visibility>(
+                    grown.wear * (1.0F - gone.value), grown.local_visibility * metal::mix(1.0F, 0.5F + 0.5F * bundles.coverage(), gone.value * fibrous));
+        };
+        return depth > 0.0F && (grown.surroundings.worn.value > 0.0F || ground[0].value > -INFINITY) ? bared() : grown;
+    });
 }
 
 // --- [MARKINGS]

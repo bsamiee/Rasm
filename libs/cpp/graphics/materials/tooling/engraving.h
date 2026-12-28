@@ -78,47 +78,49 @@ inline auto material_engraving::running_out(const Drawn_stroke& way, const Surfa
 // --- [ENGRAVING]
 
 [[gnu::always_inline]] inline auto material_engraving::cut(const Surface_state held) const -> Engraved {
-    constexpr float2 yielding(0.15F, 0.3F);
-    const Steps<field_rows_limit> passes(tools.count);
-    const Surface_location at = held.site;
-    const bool figured = figure.stated(held);
-    const bool drawn = !figured && lay.path.waypoints.count > 0U;
-    const float body = held.body_hardness > 0.0F ? held.body_hardness : held.hardness.value;
-    const float brittle = (1.0F - held.surface.conductor.a) * metal::smoothstep(yielding.x, yielding.y, body);
-    const bool chipping = brittle > 0.0F && chips.active();
-    const auto led = [&](const uint index) __attribute__((always_inline)) -> material_tool_marks {
-        const material_tool_marks stated = tools.first[index];
-        return with<&material_tool_marks::lay, &material_tool_marks::cut>(stated, lay, with<&material_cut::burr>(stated.cut, stated.cut.burr * (1.0F - brittle)));
-    };
-    const float lip = fold(passes, 0.0F, [&](const uint index, const float widest) { return metal::max(widest, 2.0F * tools.first[index].cut.burr_width); });
-    const float beside = metal::max(chipping ? chips.reach() + breakout : 0.0F, lip) + at.footprint();
-    const auto cutting = [&]() __attribute__((always_inline)) -> Engraved {
-        const float front = drawn ? 0.0F : metal::saturate(figure.located(held).normal().z);
-        const Drawn_stroke way = drawn ? led(0U).drawn(at, beside) : front > 0.0F ? Drawn_stroke{.edge = figure.nearest(held).outside, .upright = front} : Drawn_stroke{};
-        const auto engraved = [&]() __attribute__((always_inline)) -> Engraved {
-            const Abraded made = fold(passes, Abraded{.relief = Worked_relief::found(held), .roughness = roughness}, [&](const uint index, const Abraded& before) __attribute__((always_inline)) {
-                const material_tool_marks tool = led(index);
-                const auto passed = [&]() __attribute__((always_inline)) {
-                    const Worked_face worked = tool.over(Tool_contact(before.relief).whole(held), tool.along(way, at, branch(seed, index)), at);
-                    return with<&Abraded::relief, &Abraded::renewed>(before, worked.relief, metal::max(before.renewed, worked.area));
-                };
-                return tool.share > 0.0F ? passed() : before;
-            });
-            const Dual<2> met = -held.recess.without_unresolved_variance();
-            const Dual<2> taken = met - made.relief.height;
-            const Dual<2> gone = chipping && drawn && breakout > 0.0F ? running_out(way, at, 2.0F * breakout) * breakout : Dual<2>();
-            const Chipped broken = chipping ? chips.lost(gone - way.edge, shape_coverage(-way.edge), at, seed) : Chipped{};
-            const Dual<2> depth = chipping ? max(taken, broken.loss * (brittle * way.upright)) : taken;
-            const float renewed = metal::max(made.renewed, broken.share.value * brittle);
-            return {
-                with<&Abraded::relief, &Abraded::loss, &Abraded::renewed, &Abraded::scattered, &Abraded::crushed>(
-                    made, with<&Worked_relief::height>(made.relief, met - depth), depth, renewed, renewed * brittle, renewed * brittle * bruising),
-                way.edge
-            };
+    return by_reference([&]() __attribute__((always_inline)) -> Engraved {
+        constexpr float2 yielding(0.15F, 0.3F);
+        const Steps<field_rows_limit> passes(tools.count);
+        const Surface_location at = held.site;
+        const bool figured = figure.stated(held);
+        const bool drawn = !figured && lay.path.waypoints.count > 0U;
+        const float body = held.body_hardness > 0.0F ? held.body_hardness : held.hardness.value;
+        const float brittle = (1.0F - held.surface.conductor.a) * metal::smoothstep(yielding.x, yielding.y, body);
+        const bool chipping = brittle > 0.0F && chips.active();
+        const auto led = [&](const uint index) __attribute__((always_inline)) -> material_tool_marks {
+            const material_tool_marks stated = tools.first[index];
+            return with<&material_tool_marks::lay, &material_tool_marks::cut>(stated, lay, with<&material_cut::burr>(stated.cut, stated.cut.burr * (1.0F - brittle)));
         };
-        return way.edge.value < beside ? engraved() : Engraved{};
-    };
-    return tools.count > 0U && (drawn || figured) ? cutting() : Engraved{};
+        const float lip = fold(passes, 0.0F, [&](const uint index, const float widest) { return metal::max(widest, 2.0F * tools.first[index].cut.burr_width); });
+        const float beside = metal::max(chipping ? chips.reach() + breakout : 0.0F, lip) + at.footprint();
+        const auto cutting = [&]() __attribute__((always_inline)) -> Engraved {
+            const float front = drawn ? 0.0F : metal::saturate(figure.located(held).normal().z);
+            const Drawn_stroke way = drawn ? led(0U).drawn(at, beside) : front > 0.0F ? Drawn_stroke{.edge = figure.nearest(held).outside, .upright = front} : Drawn_stroke{};
+            const auto engraved = [&]() __attribute__((always_inline)) -> Engraved {
+                const Abraded made = fold(passes, Abraded{.relief = Worked_relief::found(held), .roughness = roughness}, [&](const uint index, const Abraded& before) __attribute__((always_inline)) {
+                    const material_tool_marks tool = led(index);
+                    const auto passed = [&]() __attribute__((always_inline)) {
+                        const Worked_face worked = tool.over(Tool_contact(before.relief).whole(held), tool.along(way, at, branch(seed, index)), at);
+                        return with<&Abraded::relief, &Abraded::renewed>(before, worked.relief, metal::max(before.renewed, worked.area));
+                    };
+                    return tool.share > 0.0F ? passed() : before;
+                });
+                const Dual<2> met = -held.recess.without_unresolved_variance();
+                const Dual<2> taken = met - made.relief.height;
+                const Dual<2> gone = chipping && drawn && breakout > 0.0F ? running_out(way, at, 2.0F * breakout) * breakout : Dual<2>();
+                const Chipped broken = chipping ? chips.lost(gone - way.edge, shape_coverage(-way.edge), at, seed) : Chipped{};
+                const Dual<2> depth = chipping ? max(taken, broken.loss * (brittle * way.upright)) : taken;
+                const float renewed = metal::max(made.renewed, broken.share.value * brittle);
+                return {
+                    with<&Abraded::relief, &Abraded::loss, &Abraded::renewed, &Abraded::scattered, &Abraded::crushed>(
+                        made, with<&Worked_relief::height>(made.relief, met - depth), depth, renewed, renewed * brittle, renewed * brittle * bruising),
+                    way.edge
+                };
+            };
+            return way.edge.value < beside ? engraved() : Engraved{};
+        };
+        return tools.count > 0U && (drawn || figured) ? cutting() : Engraved{};
+    });
 }
 
 [[gnu::always_inline]] inline auto material_engraving::lost(const Surface_state held) const -> Surface_loss {

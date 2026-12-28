@@ -103,11 +103,14 @@ struct Fallen {
 
     [[gnu::always_inline]] auto laid(const Surface_state beneath, const Surface_state top, const Heaped piece, const material_heap heap, const Heaped_section lying, const float body) const
         -> Surface_state {
-        const Dual<2> outline = shape_coverage(lying.edge);
-        const Dual<2> area = spread > 0.0F ? Dual<2>(spread) : with<&Dual<2>::value>(outline, metal::min(outline.value, top.surface.opacity)) * seen;
-        const Surface_state solid = top.with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked, &Surface_state::moisture, &Surface_state::age, &Surface_state::constituent>(
-            with<&shading_surface_properties::opacity>(top.surface, 1.0F), 1.0F, shading::Soaked_face{}, Dual<2>(moisture), years(heap, piece), 1U + piece.kind);
-        return piece.over(beneath, solid, heap, lying, area, moisture, body);
+        return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+            const Dual<2> outline = shape_coverage(lying.edge);
+            const Dual<2> area = spread > 0.0F ? Dual<2>(spread) : with<&Dual<2>::value>(outline, metal::min(outline.value, top.surface.opacity)) * seen;
+            const Surface_state solid =
+                top.with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked, &Surface_state::moisture, &Surface_state::age, &Surface_state::constituent>(
+                    with<&shading_surface_properties::opacity>(top.surface, 1.0F), 1.0F, shading::Soaked_face{}, Dual<2>(moisture), years(heap, piece), 1U + piece.kind);
+            return piece.over(beneath, solid, heap, lying, area, moisture, body);
+        });
     }
 };
 
@@ -131,50 +134,52 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
 }
 
 [[gnu::always_inline]] inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Fallen_shape {
-    struct Rolled {
-        Dual<2> across MEANING("Meters over the blade itself");
-        Dual<2> rise;
-        float drawn = 0.0F;
-        bool over = false;
-    };
+    return by_reference([&]() __attribute__((always_inline)) -> Fallen_shape {
+        struct Rolled {
+            Dual<2> across MEANING("Meters over the blade itself");
+            Dual<2> rise;
+            float drawn = 0.0F;
+            bool over = false;
+        };
 
-    constexpr float steepest = 1.5F;
-    const float4 draw = piece.drawn(1U);
-    const float inverse = 1.0F / piece.size;
-    const float swung = 2.0F * piece.drawn(2U).y - 1.0F;
-    const auto form = with<&material_leaf_form::bow, &material_leaf_form::cup, &material_leaf_form::ripple, &material_leaf_form::stalk_bend>(
-        leaf.form, leaf.form.bow * (2.0F * draw.z - 1.0F), leaf.form.cup * dryness, leaf.form.ripple * dryness, leaf.form.stalk_bend * swung);
-    const bool fallen = draw.x < turned;
-    const float turn = curl * dryness * metal::mix(0.5F, 1.0F, draw.y);
-    const float radius = safe_div(0.5F * reach(0.0F).width, turn);
-    const Dual<2> run = along * inverse - behind();
-    const Dual<2> aside = across * inverse;
-    const auto rolled = [&] {
-        const float quarter = metal::min(turn, M_PI_2_F);
-        const float stretch = quarter / metal::sin(quarter);
-        const float side = metal::copysign(1.0F, aside.value);
-        const Dual<2> out = abs(aside);
-        const float2 facing = bearing(metal::min(out.value * stretch / radius, steepest));
-        const float slope = facing.y / facing.x;
-        const float bend = 1.0F / (radius * facing.x * facing.x * facing.x);
-        const Dual<2> lapped = (M_PI_F * radius - out * stretch) * side;
-        const bool over = !fallen && turn > M_PI_2_F && form.laid(run, lapped).margin.value < 0.0F;
-        const float way = over ? -1.0F : 1.0F;
-        const Dual<2> cupped = out.mapped(radius * (1.0F - way * facing.x), way * slope, way * bend);
-        return Rolled{over ? lapped : aside * stretch, fallen ? radius * (1.0F - metal::cos(quarter)) - cupped : cupped, side * metal::max(radius * facing.y - out.value, 0.0F), over};
-    };
-    const Rolled lying = radius > 0.0F ? rolled() : Rolled{aside, Dual<2>()};
-    const Leaf_place blade = form.laid(run, lying.across);
-    const Dual<2> bladed = radius > 0.0F ? max(blade.margin, abs(aside) - radius) : blade.margin;
-    const Dual<2> climbed = heap.blades > 1U ? blade.run * (2.0F - blade.run) : squared(blade.run);
-    const bool whole = blade.outward.value < 1.0F - form.notch && leaf.whole();
-    const Heaped_section section{
-        .edge = min(bladed, blade.stalk(leaf.veins.midrib)) * piece.size,
-        .rise = (lying.rise + climbed * (lift * dryness * draw.w * form.length)) * piece.size,
-        .whole = whole,
-        .drawn = float2(-piece.heading.y, piece.heading.x) * (lying.drawn * piece.size)
-    };
-    return {section, form, {{{run, lying.across}}}, fallen || lying.over};
+        constexpr float steepest = 1.5F;
+        const float4 draw = piece.drawn(1U);
+        const float inverse = 1.0F / piece.size;
+        const float swung = 2.0F * piece.drawn(2U).y - 1.0F;
+        const auto form = with<&material_leaf_form::bow, &material_leaf_form::cup, &material_leaf_form::ripple, &material_leaf_form::stalk_bend>(
+            leaf.form, leaf.form.bow * (2.0F * draw.z - 1.0F), leaf.form.cup * dryness, leaf.form.ripple * dryness, leaf.form.stalk_bend * swung);
+        const bool fallen = draw.x < turned;
+        const float turn = curl * dryness * metal::mix(0.5F, 1.0F, draw.y);
+        const float radius = safe_div(0.5F * reach(0.0F).width, turn);
+        const Dual<2> run = along * inverse - behind();
+        const Dual<2> aside = across * inverse;
+        const auto rolled = [&] {
+            const float quarter = metal::min(turn, M_PI_2_F);
+            const float stretch = quarter / metal::sin(quarter);
+            const float side = metal::copysign(1.0F, aside.value);
+            const Dual<2> out = abs(aside);
+            const float2 facing = bearing(metal::min(out.value * stretch / radius, steepest));
+            const float slope = facing.y / facing.x;
+            const float bend = 1.0F / (radius * facing.x * facing.x * facing.x);
+            const Dual<2> lapped = (M_PI_F * radius - out * stretch) * side;
+            const bool over = !fallen && turn > M_PI_2_F && form.laid(run, lapped).margin.value < 0.0F;
+            const float way = over ? -1.0F : 1.0F;
+            const Dual<2> cupped = out.mapped(radius * (1.0F - way * facing.x), way * slope, way * bend);
+            return Rolled{over ? lapped : aside * stretch, fallen ? radius * (1.0F - metal::cos(quarter)) - cupped : cupped, side * metal::max(radius * facing.y - out.value, 0.0F), over};
+        };
+        const Rolled lying = radius > 0.0F ? rolled() : Rolled{aside, Dual<2>()};
+        const Leaf_place blade = form.laid(run, lying.across);
+        const Dual<2> bladed = radius > 0.0F ? max(blade.margin, abs(aside) - radius) : blade.margin;
+        const Dual<2> climbed = heap.blades > 1U ? blade.run * (2.0F - blade.run) : squared(blade.run);
+        const bool whole = blade.outward.value < 1.0F - form.notch && leaf.whole();
+        const Heaped_section section{
+            .edge = min(bladed, blade.stalk(leaf.veins.midrib)) * piece.size,
+            .rise = (lying.rise + climbed * (lift * dryness * draw.w * form.length)) * piece.size,
+            .whole = whole,
+            .drawn = float2(-piece.heading.y, piece.heading.x) * (lying.drawn * piece.size)
+        };
+        return {section, form, {{{run, lying.across}}}, fallen || lying.over};
+    });
 }
 
 inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Heaped_section {
@@ -182,41 +187,45 @@ inline auto material_fallen_leaf::section(const Heaped& piece, const Dual<2> alo
 }
 
 [[gnu::always_inline]] inline auto material_fallen_leaf::over(const Surface_state beneath, const Heaped piece, const Fallen fallen) const -> Surface_state {
-    constexpr float damp = 0.005F;
-    const Surface_location at = beneath.stock;
-    const float dryness = fallen.dryness();
-    const Fallen_shape rest = rested(piece, piece.along(at), piece.across(at), dryness);
-    const float low = damp / (damp + metal::max(rest.lying.rise.value, 0.0F));
-    const float hurried = guided(pace, at.point.xy, at.footprint(), 1.0F);
-    const float exposed = hurried * fallen.years(heap, piece) * lognormal(variety, normal_quantile(piece.drawn(2U).x)) * (1.0F + low);
-    const auto veins = with<&material_venation::seed>(leaf.veins, branch(leaf.veins.seed, piece.name));
-    const auto own = with<&material_leaf::form, &material_leaf::veins, &material_leaf::beneath>(leaf, rest.form, veins, uint(rest.under));
-    const Surface_state top =
-        own.grown(beneath.with<&Surface_state::height, &Surface_state::coat, &Surface_state::age, &Surface_state::part, &Surface_state::pores>(Dual<2>(), Dual<2>(), exposed, 0U, porosity),
-            rest.own,
-            piece.size);
-    const float steepness = (lift * lift + curl * curl) * dryness * dryness / 3.0F;
-    const Heaped_section lying = with<&Heaped_section::edge, &Heaped_section::rise>(rest.lying, max(top.edge, rest.lying.edge), fallen.spread > 0.0F ? at.hidden(steepness) : rest.lying.rise);
-    return fallen.laid(beneath, top, piece, heap, lying, leaf.thickness);
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        constexpr float damp = 0.005F;
+        const Surface_location at = beneath.stock;
+        const float dryness = fallen.dryness();
+        const Fallen_shape rest = rested(piece, piece.along(at), piece.across(at), dryness);
+        const float low = damp / (damp + metal::max(rest.lying.rise.value, 0.0F));
+        const float hurried = guided(pace, at.point.xy, at.footprint(), 1.0F);
+        const float exposed = hurried * fallen.years(heap, piece) * lognormal(variety, normal_quantile(piece.drawn(2U).x)) * (1.0F + low);
+        const auto veins = with<&material_venation::seed>(leaf.veins, branch(leaf.veins.seed, piece.name));
+        const auto own = with<&material_leaf::form, &material_leaf::veins, &material_leaf::beneath>(leaf, rest.form, veins, uint(rest.under));
+        const Surface_state top =
+            own.grown(beneath.with<&Surface_state::height, &Surface_state::coat, &Surface_state::age, &Surface_state::part, &Surface_state::pores>(Dual<2>(), Dual<2>(), exposed, 0U, porosity),
+                rest.own,
+                piece.size);
+        const float steepness = (lift * lift + curl * curl) * dryness * dryness / 3.0F;
+        const Heaped_section lying = with<&Heaped_section::edge, &Heaped_section::rise>(rest.lying, max(top.edge, rest.lying.edge), fallen.spread > 0.0F ? at.hidden(steepness) : rest.lying.rise);
+        return fallen.laid(beneath, top, piece, heap, lying, leaf.thickness);
+    });
 }
 
 // --- [DEBRIS]
 
 [[gnu::always_inline]] inline auto material_debris::over(const Surface_state beneath, const Heaped own, const Fallen fallen) const -> Surface_state {
-    constexpr float apart = 10.0F;
-    constexpr float thinnest = 0.0002F;
-    const Surface_location at = beneath.stock;
-    const Dual<2> along = own.along(at);
-    const Dual<2> across = own.across(at);
-    const Heaped_section shape = piece.section(own, along, across);
-    const Surface_location figured = Surface_location::of({{{along * (1.0F / grain), across, Dual<2>()}}}).shifted(apart * own.drawn(4U).xyz);
-    const float3 face = color.knots.count > 0U ? color(fallen.years(heap, own)).rgb : float3(matrix.body.solved().color);
-    const float tone = lognormal(variety, normal_quantile(own.drawn(2U).y));
-    const Surface_state bare = beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear>(figured, Dual<2>(), Dual<2>(), 0.0F);
-    const float2 slopes(piece.tilt, 2.0F * safe_div(piece.thickness, piece.width * piece.length));
-    const Heaped_section lying =
-        with<&Heaped_section::edge, &Heaped_section::rise>(shape, shape.edge + piece.broken(own, figured), fallen.spread > 0.0F ? at.hidden(metal::length_squared(slopes) / 3.0F) : shape.rise);
-    return fallen.laid(beneath, matrix.colored(metal::saturate(face * tone))(bare), own, heap, lying, metal::max(0.25F * piece.thickness * own.size, thinnest));
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        constexpr float apart = 10.0F;
+        constexpr float thinnest = 0.0002F;
+        const Surface_location at = beneath.stock;
+        const Dual<2> along = own.along(at);
+        const Dual<2> across = own.across(at);
+        const Heaped_section shape = piece.section(own, along, across);
+        const Surface_location figured = Surface_location::of({{{along * (1.0F / grain), across, Dual<2>()}}}).shifted(apart * own.drawn(4U).xyz);
+        const float3 face = color.knots.count > 0U ? color(fallen.years(heap, own)).rgb : float3(matrix.body.solved().color);
+        const float tone = lognormal(variety, normal_quantile(own.drawn(2U).y));
+        const Surface_state bare = beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear>(figured, Dual<2>(), Dual<2>(), 0.0F);
+        const float2 slopes(piece.tilt, 2.0F * safe_div(piece.thickness, piece.width * piece.length));
+        const Heaped_section lying =
+            with<&Heaped_section::edge, &Heaped_section::rise>(shape, shape.edge + piece.broken(own, figured), fallen.spread > 0.0F ? at.hidden(metal::length_squared(slopes) / 3.0F) : shape.rise);
+        return fallen.laid(beneath, matrix.colored(metal::saturate(face * tone))(bare), own, heap, lying, metal::max(0.25F * piece.thickness * own.size, thinnest));
+    });
 }
 
 // --- [LITTER]

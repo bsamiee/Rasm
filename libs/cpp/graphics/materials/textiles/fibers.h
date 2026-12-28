@@ -107,24 +107,26 @@ struct Cloth_sample {
 
     MEANING("Every amount it adds up over an area, of one sample or of several alike") template <typename Step, typename... Others>
     [[gnu::always_inline]] static auto stepped(const Step step, const Cloth_sample own, const Others... others) -> Cloth_sample {
-        return {
-            .color = step(own.color, others.color...),
-            .normal = step(own.normal, others.normal...),
-            .power = step(own.power, others.power...),
-            .cover = step(own.cover, others.cover...),
-            .height = step(own.height, others.height...),
-            .relief = step(own.relief, others.relief...),
-            .passing = step(own.passing, others.passing...),
-            .edge = step(own.edge, others.edge...),
-            .grade = step(own.grade, others.grade...),
-            .hung = step(own.hung, others.hung...),
-            .ior = step(own.ior, others.ior...),
-            .flash = step(own.flash, others.flash...),
-            .open = step(own.open, others.open...),
-            .lead = step(own.lead, others.lead...),
-            .solid = step(own.solid, others.solid...),
-            .element = own.element
-        };
+        return by_reference([&]() __attribute__((always_inline)) -> Cloth_sample {
+            return {
+                .color = step(own.color, others.color...),
+                .normal = step(own.normal, others.normal...),
+                .power = step(own.power, others.power...),
+                .cover = step(own.cover, others.cover...),
+                .height = step(own.height, others.height...),
+                .relief = step(own.relief, others.relief...),
+                .passing = step(own.passing, others.passing...),
+                .edge = step(own.edge, others.edge...),
+                .grade = step(own.grade, others.grade...),
+                .hung = step(own.hung, others.hung...),
+                .ior = step(own.ior, others.ior...),
+                .flash = step(own.flash, others.flash...),
+                .open = step(own.open, others.open...),
+                .lead = step(own.lead, others.lead...),
+                .solid = step(own.solid, others.solid...),
+                .element = own.element
+            };
+        });
     }
 
     friend auto operator+(const Cloth_sample& a, const Cloth_sample b) -> Cloth_sample {
@@ -200,48 +202,50 @@ struct Cloth_sample {
     [[gnu::always_inline]] auto lit(const shading_surface_properties beneath) const -> shading_surface_properties { return lit(beneath, lean()); }
 
     [[gnu::always_inline]] auto lit(const shading_surface_properties beneath, const float2 shared) const -> shading_surface_properties {
-        const Cloth_sample mean = resolved();
-        const float2 own = lean();
-        const float upright = safe_div(1.0F, mean.normal.z);
-        const float3 turned = mean.power * upright * upright + float3(shared * (shared - 2.0F * own), shared.x * shared.y - shared.x * own.y - shared.y * own.x);
-        const float3 hidden(metal::max(turned.xy, 0.0F), turned.z);
-        const float rounding = float(CHAR_BIT) * FLT_EPSILON * (metal::length_squared(shared) + 1.0F);
-        const float total = hidden.x + hidden.y;
-        const auto fibered = [&]() __attribute__((always_inline)) {
-            const float share = safe_div(1.0F, 1.0F - mean.solid);
-            const float2 spread = safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total));
-            const float2 combed = total > rounding ? spread / metal::max(metal::length(spread), 1.0F) : float2(0.0F);
-            const float width = metal::sqrt(metal::sqrt(metal::saturate(total)));
-            const float3 body = metal::saturate(mean.color * share);
-            return with<&shading_surface_properties::base,
-                &shading_surface_properties::diffuse_roughness,
-                &shading_surface_properties::roughness,
-                &shading_surface_properties::anisotropy,
-                &shading_surface_properties::ior,
-                &shading_surface_properties::opacity,
-                &shading_surface_properties::thin_wall,
-                &shading_surface_properties::subsurface,
-                &shading_surface_properties::haze,
-                &shading_surface_properties::haze_roughness,
-                &shading_surface_properties::haze_anisotropy,
-                &shading_surface_properties::haze_within>(dielectric_surface(),
-                float4(body, 1.0F),
-                1.0F,
-                width,
-                combed,
-                cover > 0.0F ? mean.ior * share : shading_surface_properties_dielectric.ior,
-                metal::saturate(cover),
-                float(mean.passing > 0.0F),
-                float4(body, mean.passing * share),
-                float4(float3(1.0F), mean.flash * share),
-                metal::min(M_SQRT2_F * width, 1.0F),
-                combed,
-                float(mean.flash > 0.0F));
-        };
-        const auto drawn = [&] {
-            return with<&shading_surface_properties::opacity>(widened(beneath, metal::float2x2(hidden.x, hidden.z, hidden.z, hidden.y)), beneath.opacity * metal::saturate(cover));
-        };
-        return mean.solid <= 0.0F ? fibered() : mean.solid >= 1.0F ? drawn() : phase_mixed(fibered(), drawn(), mean.solid);
+        return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
+            const Cloth_sample mean = resolved();
+            const float2 own = lean();
+            const float upright = safe_div(1.0F, mean.normal.z);
+            const float3 turned = mean.power * upright * upright + float3(shared * (shared - 2.0F * own), shared.x * shared.y - shared.x * own.y - shared.y * own.x);
+            const float3 hidden(metal::max(turned.xy, 0.0F), turned.z);
+            const float rounding = float(CHAR_BIT) * FLT_EPSILON * (metal::length_squared(shared) + 1.0F);
+            const float total = hidden.x + hidden.y;
+            const auto fibered = [&]() __attribute__((always_inline)) {
+                const float share = safe_div(1.0F, 1.0F - mean.solid);
+                const float2 spread = safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total));
+                const float2 combed = total > rounding ? spread / metal::max(metal::length(spread), 1.0F) : float2(0.0F);
+                const float width = metal::sqrt(metal::sqrt(metal::saturate(total)));
+                const float3 body = metal::saturate(mean.color * share);
+                return with<&shading_surface_properties::base,
+                    &shading_surface_properties::diffuse_roughness,
+                    &shading_surface_properties::roughness,
+                    &shading_surface_properties::anisotropy,
+                    &shading_surface_properties::ior,
+                    &shading_surface_properties::opacity,
+                    &shading_surface_properties::thin_wall,
+                    &shading_surface_properties::subsurface,
+                    &shading_surface_properties::haze,
+                    &shading_surface_properties::haze_roughness,
+                    &shading_surface_properties::haze_anisotropy,
+                    &shading_surface_properties::haze_within>(dielectric_surface(),
+                    float4(body, 1.0F),
+                    1.0F,
+                    width,
+                    combed,
+                    cover > 0.0F ? mean.ior * share : shading_surface_properties_dielectric.ior,
+                    metal::saturate(cover),
+                    float(mean.passing > 0.0F),
+                    float4(body, mean.passing * share),
+                    float4(float3(1.0F), mean.flash * share),
+                    metal::min(M_SQRT2_F * width, 1.0F),
+                    combed,
+                    float(mean.flash > 0.0F));
+            };
+            const auto drawn = [&] {
+                return with<&shading_surface_properties::opacity>(widened(beneath, metal::float2x2(hidden.x, hidden.z, hidden.z, hidden.y)), beneath.opacity * metal::saturate(cover));
+            };
+            return mean.solid <= 0.0F ? fibered() : mean.solid >= 1.0F ? drawn() : phase_mixed(fibered(), drawn(), mean.solid);
+        });
     }
 
     auto raised(const float level, const float beneath, const float2 slope) const -> Dual<2> { return {level, slope, metal::float2x2(0.0F), metal::max(relief + beneath - level * level, 0.0F)}; }
@@ -249,13 +253,15 @@ struct Cloth_sample {
     MEANING("Lays the cloth down with its back at a depth below the plane its heights are taken from. Its caliper is one number everywhere, so a hole, a fold and a moth find the same sheet")
     [[gnu::always_inline]] auto
     over(const Surface_state held, const float depth, const float caliper, const shading_surface_properties surface) const -> Surface_state {
-        const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
-        const float open_share = 1.0F - layer.cover;
-        const Dual<2> rise = layer.raised(layer.height - depth * open_share, depth * depth * open_share, held.stock.differential(float3(layer.grade + depth * layer.edge, 0.0F)));
-        const float visible = held.local_visibility * metal::saturate(safe_div(open, cover, 1.0F));
-        const auto sheet = with<&shading_surface_properties::thickness>(surface, metal::max(surface.thickness, caliper));
-        return held.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::bed, &Surface_state::displacement>(
-            sheet, element, visible, held.height, held.displacement + layer.hung * raster_plane(held.stock));
+        return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+            const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
+            const float open_share = 1.0F - layer.cover;
+            const Dual<2> rise = layer.raised(layer.height - depth * open_share, depth * depth * open_share, held.stock.differential(float3(layer.grade + depth * layer.edge, 0.0F)));
+            const float visible = held.local_visibility * metal::saturate(safe_div(open, cover, 1.0F));
+            const auto sheet = with<&shading_surface_properties::thickness>(surface, metal::max(surface.thickness, caliper));
+            return held.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::bed, &Surface_state::displacement>(
+                sheet, element, visible, held.height, held.displacement + layer.hung * raster_plane(held.stock));
+        });
     }
 
     [[gnu::always_inline]] auto over(const Surface_state held, const float depth) const -> Surface_state { return over(held, depth, depth, warped(raster_plane(held.stock)).lit(held.surface)); }
@@ -269,20 +275,22 @@ struct Crossed_sample {
 
     MEANING("The flash of one system as the color of its shine, as a surface holds two highlights in all and crossed systems take one each") [[gnu::always_inline]] static auto shining(
         const shading_surface_properties surface) -> shading_surface_properties {
-        const float3 flash = surface.base.rgb * (surface.base.a * surface.haze.a);
-        const float3 shine = surface.specular.rgb * (surface.specular.a * shading_surface_index_reflect(surface.ior)) + flash;
-        const float most = metal::max3(shine.x, shine.y, shine.z);
-        const float amplitude = metal::sqrt(metal::min(most, 0.9F));
-        return with<&shading_surface_properties::base,
-            &shading_surface_properties::specular,
-            &shading_surface_properties::ior,
-            &shading_surface_properties::roughness,
-            &shading_surface_properties::haze>(surface,
-            float4(surface.base.rgb * (1.0F - surface.haze.a), surface.base.a),
-            float4(safe_div(shine, float3(most)), 1.0F),
-            (1.0F + amplitude) / (1.0F - amplitude),
-            mixed_roughness(surface.roughness, surface.haze_roughness, safe_div(metal::max3(flash.x, flash.y, flash.z), most)),
-            shading_surface_properties_dielectric.haze);
+        return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
+            const float3 flash = surface.base.rgb * (surface.base.a * surface.haze.a);
+            const float3 shine = surface.specular.rgb * (surface.specular.a * shading_surface_index_reflect(surface.ior)) + flash;
+            const float most = metal::max3(shine.x, shine.y, shine.z);
+            const float amplitude = metal::sqrt(metal::min(most, 0.9F));
+            return with<&shading_surface_properties::base,
+                &shading_surface_properties::specular,
+                &shading_surface_properties::ior,
+                &shading_surface_properties::roughness,
+                &shading_surface_properties::haze>(surface,
+                float4(surface.base.rgb * (1.0F - surface.haze.a), surface.base.a),
+                float4(safe_div(shine, float3(most)), 1.0F),
+                (1.0F + amplitude) / (1.0F - amplitude),
+                mixed_roughness(surface.roughness, surface.haze_roughness, safe_div(metal::max3(flash.x, flash.y, flash.z), most)),
+                shading_surface_properties_dielectric.haze);
+        });
     }
 
     [[gnu::always_inline]] friend auto operator+(const Crossed_sample a, const Crossed_sample b) -> Crossed_sample { return {a.first + b.first, a.second + b.second}; }
@@ -293,19 +301,21 @@ struct Crossed_sample {
 
     MEANING("As one system lies down. A caliper of 0 is a cloth bound in resin, which has no openings") [[gnu::always_inline]] auto over(
         const Surface_state held, const float depth, const float caliper) const -> Surface_state {
-        const Cloth_sample whole = first + second;
-        const metal::float2x2 plane = raster_plane(held.stock);
-        const Cloth_sample seen = whole.warped(plane);
-        const auto optics = seen.lit(held.surface);
-        const auto crossed = [&]() __attribute__((always_inline)) {
-            const bool flashing = caliper > 0.0F && metal::min(first.flash, second.flash) > 0.0F;
-            const auto one = [&](const Cloth_sample system) __attribute__((always_inline)) {
-                const auto own = with<&shading_surface_properties::opacity>(system.warped(plane).lit(held.surface, seen.lean()), 1.0F);
-                return flashing ? shining(own) : own;
+        return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+            const Cloth_sample whole = first + second;
+            const metal::float2x2 plane = raster_plane(held.stock);
+            const Cloth_sample seen = whole.warped(plane);
+            const auto optics = seen.lit(held.surface);
+            const auto crossed = [&]() __attribute__((always_inline)) {
+                const bool flashing = caliper > 0.0F && metal::min(first.flash, second.flash) > 0.0F;
+                const auto one = [&](const Cloth_sample system) __attribute__((always_inline)) {
+                    const auto own = with<&shading_surface_properties::opacity>(system.warped(plane).lit(held.surface, seen.lean()), 1.0F);
+                    return flashing ? shining(own) : own;
+                };
+                return with<&shading_surface_properties::opacity>(phase_mixed(one(first), one(second), second.cover / whole.cover), optics.opacity);
             };
-            return with<&shading_surface_properties::opacity>(phase_mixed(one(first), one(second), second.cover / whole.cover), optics.opacity);
-        };
-        return (caliper > 0.0F ? whole : whole.resolved()).over(held, depth, caliper, metal::min(first.cover, second.cover) > 0.0F ? crossed() : optics);
+            return (caliper > 0.0F ? whole : whole.resolved()).over(held, depth, caliper, metal::min(first.cover, second.cover) > 0.0F ? crossed() : optics);
+        });
     }
 };
 
@@ -377,46 +387,48 @@ static inline auto sample_fiber_bundles(const material_fiber fiber, const Fiber_
 
 [[gnu::always_inline]] static inline auto sample_fiber_course(
     const material_fiber fiber, const Fiber_path fibers, const Dual<2> breadth, const Dual<2> tuft, const Dual<2> squeezed, const metal::float2x2 footprint, const float end_face) -> Fiber_course {
-    constexpr uint most = 4U;
-    constexpr float growth = 4.0F;
-    const Dual<2> span = max(squeezed / tuft, strand_width(fibers.along, footprint) / (fiber.run * fiber.diameter));
-    const Dual<2> seen = frequency_clamp(span / 1.5F);
-    const Dual<2> gathered = fiber.clumping > 0.0F ? -expm1(metal::log(1.0F - fiber.clumping) * tuft) : Dual<2>();
-    const Dual<2> distinct = gathered * seen;
-    const Fiber_course courses = distinct.value > 0.0F ? sample_fiber_bundles(fiber, fibers, tuft, footprint, end_face) : Fiber_course{};
-    const Dual<2> octaves = min(log(max(breadth / fiber.diameter, 1.0F)) / metal::log(growth), float(most));
-    const float power_share = 1.0F / metal::max(octaves.value, 1.0F);
-    const Fiber_bundle broad = fold(Steps<most>(metal::ceil(octaves.value)), Fiber_bundle{}, [&](const uint octave, const Fiber_bundle held) {
-        const float wide = metal::powr(growth, float(octave + 1U));
-        const auto drawn = [&]() -> Fiber_bundle {
-            const float lean = fiber.disorder * (1.0F - 2.0F * float(octave & 1U));
-            const float size = wide * fiber.diameter;
-            const Fiber_cells cells = fibers.cells(size, fiber.run * size, lean);
-            const auto at = placed(float2(0.0F), footprint).moved({{{cells.across, cells.along}}}).tiled(cells.count);
-            const Dual<2> noise = gradient_noise(fibers.key + octave)(at);
-            const Dual<2> weight = saturate(octaves - float(octave)) * frequency_clamp(squeezed / (2.0F * wide));
-            return {
-                held.rise + weight * noise * (fiber.relief / noise_reach * size),
-                held.tone + metal::sqrt(power_share) * weight.value * noise.value,
-                held.rank + weight.value * weight.value * power_share * (1.0F - noise.variance)
+    return by_reference([&]() __attribute__((always_inline)) -> Fiber_course {
+        constexpr uint most = 4U;
+        constexpr float growth = 4.0F;
+        const Dual<2> span = max(squeezed / tuft, strand_width(fibers.along, footprint) / (fiber.run * fiber.diameter));
+        const Dual<2> seen = frequency_clamp(span / 1.5F);
+        const Dual<2> gathered = fiber.clumping > 0.0F ? -expm1(metal::log(1.0F - fiber.clumping) * tuft) : Dual<2>();
+        const Dual<2> distinct = gathered * seen;
+        const Fiber_course courses = distinct.value > 0.0F ? sample_fiber_bundles(fiber, fibers, tuft, footprint, end_face) : Fiber_course{};
+        const Dual<2> octaves = min(log(max(breadth / fiber.diameter, 1.0F)) / metal::log(growth), float(most));
+        const float power_share = 1.0F / metal::max(octaves.value, 1.0F);
+        const Fiber_bundle broad = fold(Steps<most>(metal::ceil(octaves.value)), Fiber_bundle{}, [&](const uint octave, const Fiber_bundle held) {
+            const float wide = metal::powr(growth, float(octave + 1U));
+            const auto drawn = [&]() -> Fiber_bundle {
+                const float lean = fiber.disorder * (1.0F - 2.0F * float(octave & 1U));
+                const float size = wide * fiber.diameter;
+                const Fiber_cells cells = fibers.cells(size, fiber.run * size, lean);
+                const auto at = placed(float2(0.0F), footprint).moved({{{cells.across, cells.along}}}).tiled(cells.count);
+                const Dual<2> noise = gradient_noise(fibers.key + octave)(at);
+                const Dual<2> weight = saturate(octaves - float(octave)) * frequency_clamp(squeezed / (2.0F * wide));
+                return {
+                    held.rise + weight * noise * (fiber.relief / noise_reach * size),
+                    held.tone + metal::sqrt(power_share) * weight.value * noise.value,
+                    held.rank + weight.value * weight.value * power_share * (1.0F - noise.variance)
+                };
             };
+            return squeezed.value < 2.0F * wide ? drawn() : held;
+        });
+        const float diffuse = 1.0F - distinct.value;
+        const float slope = fiber.relief * gathered.value;
+        const float power = Strand_section{}.whole().y * (2.0F * M_LN2_F) * slope * slope;
+        const float rate = Strand_sway::steepness / fiber.run;
+        const float sway = metal::min(fiber.disorder, 0.5F * rate * tuft.value);
+        const float swell = 0.25F * rate * fiber.clumping * metal::sqrt(tuft.value);
+        const Dual<2> lost = hidden(fibers.across, power, seen.value) + hidden(fibers.along, power * (sway * sway + swell * swell / 3.0F), seen.value);
+        return {
+            mix(broad.rise, courses.rise, distinct) + lost,
+            metal::mix(broad.tone, courses.tone, distinct.value),
+            metal::mix(broad.tone, courses.dye, distinct.value),
+            distinct.value * courses.drift,
+            diffuse * diffuse * broad.rank + distinct.value * distinct.value * courses.variance
         };
-        return squeezed.value < 2.0F * wide ? drawn() : held;
     });
-    const float diffuse = 1.0F - distinct.value;
-    const float slope = fiber.relief * gathered.value;
-    const float power = Strand_section{}.whole().y * (2.0F * M_LN2_F) * slope * slope;
-    const float rate = Strand_sway::steepness / fiber.run;
-    const float sway = metal::min(fiber.disorder, 0.5F * rate * tuft.value);
-    const float swell = 0.25F * rate * fiber.clumping * metal::sqrt(tuft.value);
-    const Dual<2> lost = hidden(fibers.across, power, seen.value) + hidden(fibers.along, power * (sway * sway + swell * swell / 3.0F), seen.value);
-    return {
-        mix(broad.rise, courses.rise, distinct) + lost,
-        metal::mix(broad.tone, courses.tone, distinct.value),
-        metal::mix(broad.tone, courses.dye, distinct.value),
-        distinct.value * courses.drift,
-        diffuse * diffuse * broad.rank + distinct.value * distinct.value * courses.variance
-    };
 }
 
 inline auto material_fiber::operator()(const Dual<2>& across, const Dual<2> along, const Dual<2> breadth, const uint element) const -> Strand_texture {
@@ -442,12 +454,14 @@ inline auto material_fiber::operator()(const Dual<2>& across, const Dual<2> alon
 static inline auto plane_field(const Surface_location& at, const Dual<2> field) -> Dual<2> { return {field.value, raster_plane(at) * metric_relief(at, field).slope}; }
 
 [[gnu::always_inline]] inline auto Cloth_sample::bedded(const Surface_state ground) const -> Surface_state {
-    const float share = metal::saturate(cover);
-    const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
-    const auto surface = phase_mixed(ground.surface, with<&shading_surface_properties::opacity>(warped(raster_plane(ground.stock)).lit(ground.surface), 1.0F), share);
-    const Dual<2> rise = layer.raised(layer.height, 0.0F, ground.stock.differential(float3(layer.grade, 0.0F)));
-    return ground.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::displacement>(
-        surface, share > 0.5F ? element : ground.element, ground.local_visibility * metal::saturate(1.0F - share + layer.open), ground.displacement + layer.hung * raster_plane(ground.stock));
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const float share = metal::saturate(cover);
+        const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
+        const auto surface = phase_mixed(ground.surface, with<&shading_surface_properties::opacity>(warped(raster_plane(ground.stock)).lit(ground.surface), 1.0F), share);
+        const Dual<2> rise = layer.raised(layer.height, 0.0F, ground.stock.differential(float3(layer.grade, 0.0F)));
+        return ground.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::displacement>(
+            surface, share > 0.5F ? element : ground.element, ground.local_visibility * metal::saturate(1.0F - share + layer.open), ground.displacement + layer.hung * raster_plane(ground.stock));
+    });
 }
 
 // --- [SHELTER]
@@ -459,24 +473,26 @@ static inline auto fiber_horizon(const float gap, const float aperture) -> float
 template <uint Finest, typename Near, typename Far>
 [[gnu::always_inline]] static inline auto sample_filtered_cloth(
     const Surface_location at, const float feature, const Near near, const Far far, const Dual<2> unresolved = 0.0F, const float aperture = 0.0F) -> decltype(far(0.0F)) {
-    constexpr float resolved = 0.4F;
-    const float width = at.footprint();
-    const float2 lengths(metal::length(at.dx), metal::length(at.dy));
-    const float2 wanted = lengths / metal::max(resolved * feature, FLT_MIN);
-    const float2 samples = metal::max(wanted, safe_div(2.0F * lengths, float2(aperture)));
-    const uint2 sides = uint2(metal::clamp(metal::ceil(samples), 1.0F, float(Finest)));
-    const uint count = sides.x * sides.y;
-    const float filtered = feature > 0.0F ? metal::smoothstep(0.7F, 1.0F, metal::max(wanted.x, wanted.y) / float(Finest)) : 1.0F;
-    const Dual<2> distance = mix(filtered, 1.0F, unresolved);
-    const auto close = [&] {
-        const metal::float2x2 footprint(at.dx.xy / float(sides.x), at.dy.xy / float(sides.y));
-        return fold(Steps<Finest * Finest>(count), decltype(far(0.0F)){}, [&](const uint tap, const decltype(far(0.0F)) sum) {
-            const float2 shift = (float2(tap % sides.x, tap / sides.x) + 0.5F) / float2(sides) - 0.5F;
-            return sum + near(at.point.xy + at.dx.xy * shift.x + at.dy.xy * shift.y, footprint);
-        }) * ((1.0F - distance) / float(count));
-    };
-    const auto seen = distance.value < 1.0F ? close() : decltype(far(0.0F)){};
-    return distance.value > 0.0F ? seen + far(width) * distance : seen;
+    return by_reference([&]() __attribute__((always_inline)) -> decltype(far(0.0F)) {
+        constexpr float resolved = 0.4F;
+        const float width = at.footprint();
+        const float2 lengths(metal::length(at.dx), metal::length(at.dy));
+        const float2 wanted = lengths / metal::max(resolved * feature, FLT_MIN);
+        const float2 samples = metal::max(wanted, safe_div(2.0F * lengths, float2(aperture)));
+        const uint2 sides = uint2(metal::clamp(metal::ceil(samples), 1.0F, float(Finest)));
+        const uint count = sides.x * sides.y;
+        const float filtered = feature > 0.0F ? metal::smoothstep(0.7F, 1.0F, metal::max(wanted.x, wanted.y) / float(Finest)) : 1.0F;
+        const Dual<2> distance = mix(filtered, 1.0F, unresolved);
+        const auto close = [&] {
+            const metal::float2x2 footprint(at.dx.xy / float(sides.x), at.dy.xy / float(sides.y));
+            return fold(Steps<Finest * Finest>(count), decltype(far(0.0F)){}, [&](const uint tap, const decltype(far(0.0F)) sum) {
+                const float2 shift = (float2(tap % sides.x, tap / sides.x) + 0.5F) / float2(sides) - 0.5F;
+                return sum + near(at.point.xy + at.dx.xy * shift.x + at.dy.xy * shift.y, footprint);
+            }) * ((1.0F - distance) / float(count));
+        };
+        const auto seen = distance.value < 1.0F ? close() : decltype(far(0.0F)){};
+        return distance.value > 0.0F ? seen + far(width) * distance : seen;
+    });
 }
 
 MEANING("Mean over a pixel of a cloth whose drawing repeats, from places spread over the pixel and over that repeat alike. Tap takes the step to one in meters from the middle of the pixel, point is "
@@ -501,17 +517,19 @@ MEANING("Mean over a pixel of a cloth whose drawing repeats, from places spread 
 
 [[gnu::always_inline]] static inline auto laid_fibers(
     const Surface_state held, const Strand_sample sample, const material_fiber fiber, const float3 color, const float2 tangent, const float open, const float2 inclination = 0.0F) -> Surface_state {
-    const float cover = sample.coverage();
-    const Strand_texture detail = sample.texture;
-    const Dual<2> rise = sample.height + detail.rise.field();
-    const float2 grade = metric_relief(held.stock, rise).slope + inclination;
-    const float2 way = tangent + safe_div(detail.drift, cover) * float2(-tangent.y, tangent.x);
-    const float3 heading = safe_normalize(float3(way, metal::dot(way, grade)));
-    const float3 facing = metal::normalize(float3(-grade, 1.0F));
-    const float tone = safe_div(detail.tone, cover);
-    const Cloth_sample laid = Cloth_sample::lying(fiber, color * metal::exp(tone), heading, facing, 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
-    const auto surface = phase_mixed(held.surface, laid.lit(held.surface), cover);
-    return held.raised(rise + hidden(detail.spread)).with<&Surface_state::surface, &Surface_state::local_visibility>(surface, held.local_visibility * metal::mix(1.0F, open, cover));
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const float cover = sample.coverage();
+        const Strand_texture detail = sample.texture;
+        const Dual<2> rise = sample.height + detail.rise.field();
+        const float2 grade = metric_relief(held.stock, rise).slope + inclination;
+        const float2 way = tangent + safe_div(detail.drift, cover) * float2(-tangent.y, tangent.x);
+        const float3 heading = safe_normalize(float3(way, metal::dot(way, grade)));
+        const float3 facing = metal::normalize(float3(-grade, 1.0F));
+        const float tone = safe_div(detail.tone, cover);
+        const Cloth_sample laid = Cloth_sample::lying(fiber, color * metal::exp(tone), heading, facing, 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
+        const auto surface = phase_mixed(held.surface, laid.lit(held.surface), cover);
+        return held.raised(rise + hidden(detail.spread)).with<&Surface_state::surface, &Surface_state::local_visibility>(surface, held.local_visibility * metal::mix(1.0F, open, cover));
+    });
 }
 
 #endif

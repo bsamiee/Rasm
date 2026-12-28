@@ -360,11 +360,15 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
 }
 
 [[gnu::always_inline]] inline auto material_cover::arrived(const Surface_state held, const material_growing_years years) const -> Arrival {
-    constexpr float faded = 8.0F;
-    const auto& around = held.surroundings;
-    const Dual<2> vigor = years.vigor(needs, soaked_share(held, fronts.preference.reach), around.visibility.field() * held.local_visibility, rain_left(held));
-    const Front front = fronts(held, metal::min(years.age, held.age) - late, 0.0F, vigor);
-    return {front, vigor, front.covered.value > 0.0F || (bleed > 0.0F && front.depth.value > -faded * bleed), fronts.preference.soil != 0.0F && metal::max(around.loose.value, held.deposit) > 0.0F};
+    return by_reference([&]() __attribute__((always_inline)) -> Arrival {
+        constexpr float faded = 8.0F;
+        const auto& around = held.surroundings;
+        const Dual<2> vigor = years.vigor(needs, soaked_share(held, fronts.preference.reach), around.visibility.field() * held.local_visibility, rain_left(held));
+        const Front front = fronts(held, metal::min(years.age, held.age) - late, 0.0F, vigor);
+        return {
+            front, vigor, front.covered.value > 0.0F || (bleed > 0.0F && front.depth.value > -faded * bleed), fronts.preference.soil != 0.0F && metal::max(around.loose.value, held.deposit) > 0.0F
+        };
+    });
 }
 
 [[gnu::always_inline]] inline auto material_cover::eaten(const Arrival arrival, const Dual<2> share) const -> Surface_loss {
@@ -385,60 +389,66 @@ inline auto material_cover::living(const Surface_state& held, const Dual<2> sinc
 }
 
 [[gnu::always_inline]] inline auto material_cover::laid(const Surface_state held, const Arrival arrival, const uint name, const Territory territory) const -> Surface_state {
-    const Front front = with<&Front::seam>(arrival.front, min(arrival.front.seam, territory.seam));
-    const material_lobes::Margin body = lobes(front, branch(fronts.seed, 7U));
-    const Dual<2> covered = body.covered * territory.share;
-    const Dual<2> since = max(front.age, 0.0F);
-    const Dual<2> progress = building > 0.0F ? saturating_growth(since * arrival.vigor, building) * (1.0F / building) : Dual<2>(1.0F);
-    const Dual<2> edge = width > 0.0F ? saturate(1.0F - max(front.depth, 0.0F) * (1.0F / width)) : Dual<2>();
-    const Dual<2> left = living(held, since);
-    const auto ringed = [&]() __attribute__((always_inline)) {
-        const Dual<2> rings = since.without_unresolved_variance() * (1.0F / season);
-        return 1.0F - (1.0F - cospi(rings * 2.0F) * frequency_clamp(metal::length(rings.slope))) * (0.5F * banding);
-    };
-    const Dual<2> zoned = season * banding > 0.0F ? ringed() : Dual<2>(1.0F);
-    const float years = regrowth > 0.0F ? metal::min(since.value, fallen_by()) : since.value;
-    const Deposit even{progress * left * zoned * body.section * (1.0F + edge * edge * rim) * thickness, years, {}, 0.0F};
-    const Grown_crust skin = thickness > 0.0F ? crust(fronts, held, since, even, 1.0F) : Grown_crust{even, 0.0F};
-    const material_deposit toned = (hem > 0.0F ? matter.hemmed(margin, shape_coverage(body.inside - hem).value) : matter).parted(skin.seen);
-    const Deposit seen = skin.layer.worn(held.surroundings.worn);
-    const Surface_state etched = etching > 0.0F && arrival.fed ? held.raised(min(since, fallen_by()) * covered * -etching) : held;
-    const Surface_state beside = stained(etched, matter, front.beyond(bleed) * (1.0F - covered) * territory.share * stain);
-    const float opened = covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by() : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
-    const Surface_state grown =
-        seen.laid(beside, toned, covered, name).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * covered), metal::min(held.age, opened));
-    const auto shed = [&]() __attribute__((always_inline)) {
-        const Dual<2> fallen = max((1.0F - left) * covered * remains - held.surroundings.worn, 0.0F);
-        return grown.strewn(fallen, matter.face(matter.dried), -expm1(fallen * -matter.scattering), matter.porosity);
-    };
-    return remains > 0.0F ? shed() : grown;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const Front front = with<&Front::seam>(arrival.front, min(arrival.front.seam, territory.seam));
+        const material_lobes::Margin body = lobes(front, branch(fronts.seed, 7U));
+        const Dual<2> covered = body.covered * territory.share;
+        const Dual<2> since = max(front.age, 0.0F);
+        const Dual<2> progress = building > 0.0F ? saturating_growth(since * arrival.vigor, building) * (1.0F / building) : Dual<2>(1.0F);
+        const Dual<2> edge = width > 0.0F ? saturate(1.0F - max(front.depth, 0.0F) * (1.0F / width)) : Dual<2>();
+        const Dual<2> left = living(held, since);
+        const auto ringed = [&]() __attribute__((always_inline)) {
+            const Dual<2> rings = since.without_unresolved_variance() * (1.0F / season);
+            return 1.0F - (1.0F - cospi(rings * 2.0F) * frequency_clamp(metal::length(rings.slope))) * (0.5F * banding);
+        };
+        const Dual<2> zoned = season * banding > 0.0F ? ringed() : Dual<2>(1.0F);
+        const float years = regrowth > 0.0F ? metal::min(since.value, fallen_by()) : since.value;
+        const Deposit even{progress * left * zoned * body.section * (1.0F + edge * edge * rim) * thickness, years, {}, 0.0F};
+        const Grown_crust skin = thickness > 0.0F ? crust(fronts, held, since, even, 1.0F) : Grown_crust{even, 0.0F};
+        const material_deposit toned = (hem > 0.0F ? matter.hemmed(margin, shape_coverage(body.inside - hem).value) : matter).parted(skin.seen);
+        const Deposit seen = skin.layer.worn(held.surroundings.worn);
+        const Surface_state etched = etching > 0.0F && arrival.fed ? held.raised(min(since, fallen_by()) * covered * -etching) : held;
+        const Surface_state beside = stained(etched, matter, front.beyond(bleed) * (1.0F - covered) * territory.share * stain);
+        const float opened = covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by() : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
+        const Surface_state grown =
+            seen.laid(beside, toned, covered, name).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * covered), metal::min(held.age, opened));
+        const auto shed = [&]() __attribute__((always_inline)) {
+            const Dual<2> fallen = max((1.0F - left) * covered * remains - held.surroundings.worn, 0.0F);
+            return grown.strewn(fallen, matter.face(matter.dried), -expm1(fallen * -matter.scattering), matter.porosity);
+        };
+        return remains > 0.0F ? shed() : grown;
+    });
 }
 
 // --- [COMMUNITY]
 
 [[gnu::always_inline]] inline auto material_community::claimed(const Surface_state held) const -> metal::array<Claim, material_community_layers> {
-    constexpr uint layers = material_community_layers;
-    return fold(Steps<field_rows_limit>(covers.count), metal::array<Claim, layers>{}, [&](const uint index, const metal::array<Claim, layers> before) __attribute__((always_inline)) {
-        const material_cover cover = covers.first[index];
-        const material_cover::Arrival arrival = cover.arrived(held, years);
-        const Dual<2> since = max(arrival.front.age, 0.0F);
-        const Claim next{since + cover.overgrowth, arrival.front.covered * cover.living(held, since), metal::length(metric_relief(held.site, since.without_unresolved_variance()).slope), index};
-        const uint place = fold(Steps<layers>(), 0U, [&](const uint rank, const uint ahead) { return ahead + uint(before[rank].years.value >= next.years.value); });
-        return arrival.seen ? collected<layers>([&](const uint rank) { return rank < place ? before[rank] : rank == place ? next : before[rank - 1U]; }) : before;
+    return by_reference([&]() __attribute__((always_inline)) -> metal::array<Claim, material_community_layers> {
+        constexpr uint layers = material_community_layers;
+        return fold(Steps<field_rows_limit>(covers.count), metal::array<Claim, layers>{}, [&](const uint index, const metal::array<Claim, layers> before) __attribute__((always_inline)) {
+            const material_cover cover = covers.first[index];
+            const material_cover::Arrival arrival = cover.arrived(held, years);
+            const Dual<2> since = max(arrival.front.age, 0.0F);
+            const Claim next{since + cover.overgrowth, arrival.front.covered * cover.living(held, since), metal::length(metric_relief(held.site, since.without_unresolved_variance()).slope), index};
+            const uint place = fold(Steps<layers>(), 0U, [&](const uint rank, const uint ahead) { return ahead + uint(before[rank].years.value >= next.years.value); });
+            return arrival.seen ? collected<layers>([&](const uint rank) { return rank < place ? before[rank] : rank == place ? next : before[rank - 1U]; }) : before;
+        });
     });
 }
 
 [[gnu::always_inline]] inline auto material_community::parted(const metal::array<Claim, material_community_layers> claims) -> metal::array<material_cover::Territory, material_community_layers> {
-    constexpr uint layers = material_community_layers;
-    return collected<layers>([&](const uint index) {
-        const Claim own = claims[index];
-        return fold(Steps<layers>(), material_cover::Territory{}, [&](const uint other, const material_cover::Territory left) {
-            const Claim rival = claims[other];
-            const auto shared = [&]() -> material_cover::Territory {
-                const Dual<2> sooner = own.years - rival.years;
-                return {left.share * (1.0F - rival.living * positive_share(-sooner)), min(left.seam, sooner * safe_div(1.0F, own.slowness + rival.slowness, 1.0F / FLT_EPSILON))};
-            };
-            return other != index && rival.living.value > 0.0F ? shared() : left;
+    return by_reference([&]() __attribute__((always_inline)) -> metal::array<material_cover::Territory, material_community_layers> {
+        constexpr uint layers = material_community_layers;
+        return collected<layers>([&](const uint index) {
+            const Claim own = claims[index];
+            return fold(Steps<layers>(), material_cover::Territory{}, [&](const uint other, const material_cover::Territory left) {
+                const Claim rival = claims[other];
+                const auto shared = [&]() -> material_cover::Territory {
+                    const Dual<2> sooner = own.years - rival.years;
+                    return {left.share * (1.0F - rival.living * positive_share(-sooner)), min(left.seam, sooner * safe_div(1.0F, own.slowness + rival.slowness, 1.0F / FLT_EPSILON))};
+                };
+                return other != index && rival.living.value > 0.0F ? shared() : left;
+            });
         });
     });
 }
@@ -480,65 +490,67 @@ inline auto material_cover::living(const Surface_state& held, const Dual<2> sinc
 // --- [PATHS]
 
 [[gnu::always_inline]] inline auto material_vine_paths::nearest(const Surface_state held) const -> metal::array<Stem, 2> {
-    struct Climb {
-        float years;
-        float slowness;
-        bool alive;
-    };
-
-    const Dual<2> climbed = height_over(held, foot);
-    const float planted = metal::min(years.age, held.age);
-    const float climbing = speed * years.vigor(needs).value;
-    const auto grown = [&] {
-        const Ground_frame frame = Ground_frame::of(held);
-        const Repeating_lattice strips = repeating(metal::float2x2(float2(spacing, 0.0F), float2(0.0F)), held.period, metal::precise::atan2(frame.pull[0].y, frame.pull[0].x));
-        const bool round = column.girth > 0.0F;
-        const int count = round ? metal::max(int(metal::rint(column.girth / spacing)), 1) : strips.columns();
-        const float pitch = round ? column.girth / float(count) : spacing;
-        const auto flat = [&] { return material_round_body::Around{held.site.along(frame.axes * float3(strips.stated[0].x, strips.stated[1].x, 0.0F)), 1.0F}; };
-        const material_round_body::Around there = round ? column.around(held) : flat();
-        const float scale = there.scale;
-        const float turned = metal::dot(held.shape(reach).slope, held.surroundings.along_gravity(float2(1.0F, 0.0F)));
-        const Dual<2> place = there.place + (pull * turned / scale - start);
-        const float times = safe_div(climbed.value, forking);
-        const int fork = int(metal::min(uint(times), metal::min(forks, uint(material_vine_forks))));
-        const float along = metal::saturate(times - float(fork));
-        const float bump = along * (1.0F - along);
-        const auto words = [&](const int strip, const int after) {
-            const int first = strip >> after;
-            return pcg(uint4(as_type<uint>(strip - (first - wrapped_index(first, count)) * (1 << after)), uint(after), seed, 0U));
+    return by_reference([&]() __attribute__((always_inline)) -> metal::array<Stem, 2> {
+        struct Climb {
+            float years;
+            float slowness;
+            bool alive;
         };
-        const auto middle = [&](const int strip, const int after) { return (float(strip) + 0.5F + wander * (unit_draws(words(strip, after)).x - 0.5F)) * metal::ldexp(pitch, -after); };
-        const int parent = int(metal::floor(metal::ldexp(place.value / pitch, metal::max(fork - 1, 0)))) - 1;
-        return fold(Steps<6U>(fork > 0 ? 6U : 3U), metal::array<Stem, 2>{}, [&](const uint index, const metal::array<Stem, 2> best) {
-            const int strip = fork > 0 ? 2 * (parent + int(index >> 1U)) + int(index & 1U) : parent + int(index);
-            const float own = middle(strip, fork);
-            const float from = fork > 0 ? middle(strip >> 1, fork - 1) : own;
-            const float lean = (own - from) * 30.0F * bump * bump * safe_div(1.0F, forking) * scale;
-            const bool stands = plants == 0U || uint(wrapped_index(strip >> fork, count)) < plants;
-            const Climb climb = fold(Steps<material_vine_forks + 1U>(uint(fork) + 1U), Climb{planted, 0.0F, stands}, [&](const uint step, const Climb before) {
-                const int after = int(step);
-                const int passed = strip >> (fork - after);
-                const float4 draws = unit_draws(words(passed, after));
-                const float slowness = metal::exp2(-speed_spread * (2.0F * draws.y - 1.0F)) / climbing;
-                const float reached = after < fork ? float(step + 1U) * forking : climbed.value;
-                const float length = reached - float(step) * forking;
-                const float fresh = reached - stump;
-                const float left = before.years - length * slowness;
-                const bool second = after > 0 && bool(passed & 1) != (unit_draws(words(passed >> 1, metal::max(after, 1) - 1)).z < 0.5F);
-                return Climb{cut > 0.0F && fresh > 0.0F && fresh <= length ? metal::min(left, cut - fresh * slowness) : left, slowness, before.alive && (!second || draws.w < branching)};
-            });
-            const float width = tip + thickening * climb.years;
-            const Dual<2> across = (place * scale - climbed.mapped(metal::mix(from, own, smootherstep(along)) * scale, lean)) * metal::rsqrt(1.0F + lean * lean);
-            const float outside = metal::abs(across.value) - 0.5F * width;
-            const auto ranked = [&]() -> metal::array<Stem, 2> {
-                const Stem stem{climbed, across, climbed.mapped(climb.years, -climb.slowness), width, lean, outside, words(strip >> fork, 0).x};
-                return outside < best[0].outside ? metal::array<Stem, 2>{{stem, best[0]}} : metal::array<Stem, 2>{{best[0], stem}};
+
+        const Dual<2> climbed = height_over(held, foot);
+        const float planted = metal::min(years.age, held.age);
+        const float climbing = speed * years.vigor(needs).value;
+        const auto grown = [&] {
+            const Ground_frame frame = Ground_frame::of(held);
+            const Repeating_lattice strips = repeating(metal::float2x2(float2(spacing, 0.0F), float2(0.0F)), held.period, metal::precise::atan2(frame.pull[0].y, frame.pull[0].x));
+            const bool round = column.girth > 0.0F;
+            const int count = round ? metal::max(int(metal::rint(column.girth / spacing)), 1) : strips.columns();
+            const float pitch = round ? column.girth / float(count) : spacing;
+            const auto flat = [&] { return material_round_body::Around{held.site.along(frame.axes * float3(strips.stated[0].x, strips.stated[1].x, 0.0F)), 1.0F}; };
+            const material_round_body::Around there = round ? column.around(held) : flat();
+            const float scale = there.scale;
+            const float turned = metal::dot(held.shape(reach).slope, held.surroundings.along_gravity(float2(1.0F, 0.0F)));
+            const Dual<2> place = there.place + (pull * turned / scale - start);
+            const float times = safe_div(climbed.value, forking);
+            const int fork = int(metal::min(uint(times), metal::min(forks, uint(material_vine_forks))));
+            const float along = metal::saturate(times - float(fork));
+            const float bump = along * (1.0F - along);
+            const auto words = [&](const int strip, const int after) {
+                const int first = strip >> after;
+                return pcg(uint4(as_type<uint>(strip - (first - wrapped_index(first, count)) * (1 << after)), uint(after), seed, 0U));
             };
-            return climb.alive && climb.years > 0.0F && outside < best[1].outside ? ranked() : best;
-        });
-    };
-    return metal::min3(planted, climbing, spacing) > 0.0F && climbed.value > 0.0F ? grown() : metal::array<Stem, 2>{};
+            const auto middle = [&](const int strip, const int after) { return (float(strip) + 0.5F + wander * (unit_draws(words(strip, after)).x - 0.5F)) * metal::ldexp(pitch, -after); };
+            const int parent = int(metal::floor(metal::ldexp(place.value / pitch, metal::max(fork - 1, 0)))) - 1;
+            return fold(Steps<6U>(fork > 0 ? 6U : 3U), metal::array<Stem, 2>{}, [&](const uint index, const metal::array<Stem, 2> best) {
+                const int strip = fork > 0 ? 2 * (parent + int(index >> 1U)) + int(index & 1U) : parent + int(index);
+                const float own = middle(strip, fork);
+                const float from = fork > 0 ? middle(strip >> 1, fork - 1) : own;
+                const float lean = (own - from) * 30.0F * bump * bump * safe_div(1.0F, forking) * scale;
+                const bool stands = plants == 0U || uint(wrapped_index(strip >> fork, count)) < plants;
+                const Climb climb = fold(Steps<material_vine_forks + 1U>(uint(fork) + 1U), Climb{planted, 0.0F, stands}, [&](const uint step, const Climb before) {
+                    const int after = int(step);
+                    const int passed = strip >> (fork - after);
+                    const float4 draws = unit_draws(words(passed, after));
+                    const float slowness = metal::exp2(-speed_spread * (2.0F * draws.y - 1.0F)) / climbing;
+                    const float reached = after < fork ? float(step + 1U) * forking : climbed.value;
+                    const float length = reached - float(step) * forking;
+                    const float fresh = reached - stump;
+                    const float left = before.years - length * slowness;
+                    const bool second = after > 0 && bool(passed & 1) != (unit_draws(words(passed >> 1, metal::max(after, 1) - 1)).z < 0.5F);
+                    return Climb{cut > 0.0F && fresh > 0.0F && fresh <= length ? metal::min(left, cut - fresh * slowness) : left, slowness, before.alive && (!second || draws.w < branching)};
+                });
+                const float width = tip + thickening * climb.years;
+                const Dual<2> across = (place * scale - climbed.mapped(metal::mix(from, own, smootherstep(along)) * scale, lean)) * metal::rsqrt(1.0F + lean * lean);
+                const float outside = metal::abs(across.value) - 0.5F * width;
+                const auto ranked = [&]() -> metal::array<Stem, 2> {
+                    const Stem stem{climbed, across, climbed.mapped(climb.years, -climb.slowness), width, lean, outside, words(strip >> fork, 0).x};
+                    return outside < best[0].outside ? metal::array<Stem, 2>{{stem, best[0]}} : metal::array<Stem, 2>{{best[0], stem}};
+                };
+                return climb.alive && climb.years > 0.0F && outside < best[1].outside ? ranked() : best;
+            });
+        };
+        return metal::min3(planted, climbing, spacing) > 0.0F && climbed.value > 0.0F ? grown() : metal::array<Stem, 2>{};
+    });
 }
 
 template <typename Read>

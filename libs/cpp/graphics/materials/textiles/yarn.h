@@ -338,19 +338,21 @@ static inline auto sequence_length(const uint steps, const Measure measure) -> f
 
 template <typename State, typename Measure, typename Step>
 [[gnu::always_inline]] static inline auto sequence_fold(const uint steps, const float2 ends, const State start, const Measure measure, const Step step) -> State {
-    struct Passed {
-        State state;
-        float before;
-    };
+    return by_reference([&]() __attribute__((always_inline)) -> State {
+        struct Passed {
+            State state;
+            float before;
+        };
 
-    const float period = sequence_length(steps, measure);
-    const float2 turns = metal::floor(ends / period);
-    const float2 inside = ends - period * turns;
-    return fold(Steps<2U * field_rows_limit>(steps), Passed{start, 0.0F}, [&](const uint index, const Passed held) {
-        const float breadth = measure(index);
-        const float2 part = metal::clamp(inside - held.before, 0.0F, breadth);
-        return Passed{step(held.state, index, (breadth * (turns.y - turns.x) + part.y - part.x) / (ends.y - ends.x)), held.before + breadth};
-    }).state;
+        const float period = sequence_length(steps, measure);
+        const float2 turns = metal::floor(ends / period);
+        const float2 inside = ends - period * turns;
+        return fold(Steps<2U * field_rows_limit>(steps), Passed{start, 0.0F}, [&](const uint index, const Passed held) {
+            const float breadth = measure(index);
+            const float2 part = metal::clamp(inside - held.before, 0.0F, breadth);
+            return Passed{step(held.state, index, (breadth * (turns.y - turns.x) + part.y - part.x) / (ends.y - ends.x)), held.before + breadth};
+        }).state;
+    });
 }
 
 // --- [ORDERS]
@@ -501,162 +503,166 @@ static inline auto whole_turns(const float twist, const float round) -> float { 
 
 MEANING("Section of a yarn at the place its path is measured from, or its mean over a strip this wide across it") [[gnu::always_inline]] static inline auto yarn_section(
     const material_yarn yarn, const Yarn_path path, const metal::float2x2 footprint, const float strip = 0.0F) -> Yarn_section {
-    const Dual<2> distance = path.along / path.fineness;
-    const float round = path.round / path.fineness;
-    const Strand_sway changes = yarn.swayed(path.key, distance.value, round);
-    const Yarn_slub slub = yarn_slub(yarn, path.key, distance, round);
-    const Dual<2> thickness = yarn.girth(changes, distance) * (1.0F + slub.swell);
-    const Dual<2> pressed = sqrt(path.flatness);
-    const Dual<2> kept = yarn.left(path.crest, 2.0F * path.radius * pressed);
-    const Dual<2> radius = path.radius * thickness / pressed * kept;
-    const Dual<2> across = path.across - yarn.displacement(changes, path.pitch, distance);
-    const Dual<2> reached = length(path.forward, across);
-    const Dual<2> pixel = path.projected_width.value > 0.0F ? path.projected_width : strand_width(reached.value > 0.0F ? reached : across, footprint);
-    const Dual<2> fringe = max(mix(1.0F, yarn.looseness, kept) * radius, max(pixel, 0.5F * yarn.fiber.diameter));
+    return by_reference([&]() __attribute__((always_inline)) -> Yarn_section {
+        const Dual<2> distance = path.along / path.fineness;
+        const float round = path.round / path.fineness;
+        const Strand_sway changes = yarn.swayed(path.key, distance.value, round);
+        const Yarn_slub slub = yarn_slub(yarn, path.key, distance, round);
+        const Dual<2> thickness = yarn.girth(changes, distance) * (1.0F + slub.swell);
+        const Dual<2> pressed = sqrt(path.flatness);
+        const Dual<2> kept = yarn.left(path.crest, 2.0F * path.radius * pressed);
+        const Dual<2> radius = path.radius * thickness / pressed * kept;
+        const Dual<2> across = path.across - yarn.displacement(changes, path.pitch, distance);
+        const Dual<2> reached = length(path.forward, across);
+        const Dual<2> pixel = path.projected_width.value > 0.0F ? path.projected_width : strand_width(reached.value > 0.0F ? reached : across, footprint);
+        const Dual<2> fringe = max(mix(1.0F, yarn.looseness, kept) * radius, max(pixel, 0.5F * yarn.fiber.diameter));
 
-    const auto spun = [&]() __attribute__((always_inline)) -> Yarn_section {
-        const float end_face = path.end_face();
-        const Dual<2> squash = path.flatness * (1.0F - end_face) / sqrt(thickness);
-        const Dual<2> rim = fiber_edge_radius(fringe / radius);
-        const Dual<2> scale = reached.value > radius.value * rim.value ? rim / reached : 1.0F / radius;
-        const Dual<2> u = path.forward * scale;
-        const Dual<2> v = across * scale;
-        const Dual<2> facing = sqrt(1.0F - squared(v));
-        const Dual<2> spanned = squared(u) + squared(v);
-        const bool flat = yarn.fullness > 2.0F;
-        const Dual<2> dome = sqrt(1.0F - (flat ? powr(spanned, 0.5F * yarn.fullness) : spanned));
-        const auto angle_of = [](const Dual<2> sine) {
-            const float value = metal::clamp(sine.value, -1.0F, 1.0F);
-            const float rate = metal::abs(value) < 1.0F ? metal::rsqrt(1.0F - value * value) : 0.0F;
-            return sine.mapped(metal::asin(value), rate, value * rate * rate * rate);
-        };
-        struct Ply {
-            Dual<2> arc;
-            Dual<2> outline;
-            Dual<2> coherence;
-            float radius;
-            uint index;
-        };
-        const float laid = whole_turns(yarn.ply_twist, round);
-        const Dual<2> angle = angle_of(v) - math_tau * laid * distance;
-        const Dual<2> offset = across / radius;
-        const auto twisted = [&]() __attribute__((always_inline)) -> Ply {
-            const float plies = float(metal::min(yarn.plies, uint(material_yarn_plies)));
-            const float sector = math_tau / plies;
-            const float width = ply_radius(yarn);
-            const Dual<2> rotated = angle + math_tau * unit_draws(path.key, 2U).x;
-            const float strand = metal::round(rotated.value / sector);
-            const Dual<2> turn = rotated - sector * strand;
-            const float2 lobe = (1.0F - width) * bearing(turn.value);
-            const Dual<2> outward = turn.mapped(lobe.x, -lobe.y, -lobe.x);
-            const Dual<2> aside = turn.mapped(lobe.y, lobe.x, -lobe.y);
-            const Dual<2> shoulder = min(0.5F * fringe / radius, width);
-            const Dual<2> chord = sqrt(max(width * width - squared(aside), squared(shoulder)));
-            const Dual<2> opening = 1.0F + outward / chord;
-            const Dual<2> outline = mix(outward + chord, 1.0F, yarn.looseness);
-            const Dual<2> arc = angle_of(aside / width) + turn + opening * (offset - v) / facing;
-            const Dual<2> span = max(strand_width(rotated, footprint), fringe / radius);
-            const Dual<2> coherence = smoothstep(0.0F, 1.0F, (sector - 2.0F * abs(turn)) / span);
-            return {arc, outline, coherence, width, as_type<uint>(int(strand - plies * metal::floor(strand / plies)))};
-        };
-        const Ply ply = yarn.plies > 1U ? twisted() : Ply{angle + (offset - v) / facing, 1.0F, 1.0F, 1.0F, 0U};
-        const float girth = 0.5F * yarn.diameter * metal::rsqrt(path.fineness) * ply.radius / pressed.value;
-        const float leaning = math_tau * yarn.twist * girth / path.fineness;
-        const float lay = metal::rsqrt(1.0F + leaning * leaning);
-        const Dual<2> elevation = flat ? radius * dome : (radius - u * path.forward - v * across) / dome;
-        const Dual<2> azimuth = mix(ply.arc, offset, end_face);
-        const uint key = pcg(uint3(path.key, ply.index, 3U)).x;
-        const float turned = yarn.twist + (yarn.plies > 1U ? 0.0F : laid);
-        const Fiber_path fibers{girth * lay * (azimuth - math_tau * yarn.twist * distance), path.along / lay, key, ply.coherence, float2(-math_tau * girth * lay * turned * round, path.round / lay)};
+        const auto spun = [&]() __attribute__((always_inline)) -> Yarn_section {
+            const float end_face = path.end_face();
+            const Dual<2> squash = path.flatness * (1.0F - end_face) / sqrt(thickness);
+            const Dual<2> rim = fiber_edge_radius(fringe / radius);
+            const Dual<2> scale = reached.value > radius.value * rim.value ? rim / reached : 1.0F / radius;
+            const Dual<2> u = path.forward * scale;
+            const Dual<2> v = across * scale;
+            const Dual<2> facing = sqrt(1.0F - squared(v));
+            const Dual<2> spanned = squared(u) + squared(v);
+            const bool flat = yarn.fullness > 2.0F;
+            const Dual<2> dome = sqrt(1.0F - (flat ? powr(spanned, 0.5F * yarn.fullness) : spanned));
+            const auto angle_of = [](const Dual<2> sine) {
+                const float value = metal::clamp(sine.value, -1.0F, 1.0F);
+                const float rate = metal::abs(value) < 1.0F ? metal::rsqrt(1.0F - value * value) : 0.0F;
+                return sine.mapped(metal::asin(value), rate, value * rate * rate * rate);
+            };
+            struct Ply {
+                Dual<2> arc;
+                Dual<2> outline;
+                Dual<2> coherence;
+                float radius;
+                uint index;
+            };
+            const float laid = whole_turns(yarn.ply_twist, round);
+            const Dual<2> angle = angle_of(v) - math_tau * laid * distance;
+            const Dual<2> offset = across / radius;
+            const auto twisted = [&]() __attribute__((always_inline)) -> Ply {
+                const float plies = float(metal::min(yarn.plies, uint(material_yarn_plies)));
+                const float sector = math_tau / plies;
+                const float width = ply_radius(yarn);
+                const Dual<2> rotated = angle + math_tau * unit_draws(path.key, 2U).x;
+                const float strand = metal::round(rotated.value / sector);
+                const Dual<2> turn = rotated - sector * strand;
+                const float2 lobe = (1.0F - width) * bearing(turn.value);
+                const Dual<2> outward = turn.mapped(lobe.x, -lobe.y, -lobe.x);
+                const Dual<2> aside = turn.mapped(lobe.y, lobe.x, -lobe.y);
+                const Dual<2> shoulder = min(0.5F * fringe / radius, width);
+                const Dual<2> chord = sqrt(max(width * width - squared(aside), squared(shoulder)));
+                const Dual<2> opening = 1.0F + outward / chord;
+                const Dual<2> outline = mix(outward + chord, 1.0F, yarn.looseness);
+                const Dual<2> arc = angle_of(aside / width) + turn + opening * (offset - v) / facing;
+                const Dual<2> span = max(strand_width(rotated, footprint), fringe / radius);
+                const Dual<2> coherence = smoothstep(0.0F, 1.0F, (sector - 2.0F * abs(turn)) / span);
+                return {arc, outline, coherence, width, as_type<uint>(int(strand - plies * metal::floor(strand / plies)))};
+            };
+            const Ply ply = yarn.plies > 1U ? twisted() : Ply{angle + (offset - v) / facing, 1.0F, 1.0F, 1.0F, 0U};
+            const float girth = 0.5F * yarn.diameter * metal::rsqrt(path.fineness) * ply.radius / pressed.value;
+            const float leaning = math_tau * yarn.twist * girth / path.fineness;
+            const float lay = metal::rsqrt(1.0F + leaning * leaning);
+            const Dual<2> elevation = flat ? radius * dome : (radius - u * path.forward - v * across) / dome;
+            const Dual<2> azimuth = mix(ply.arc, offset, end_face);
+            const uint key = pcg(uint3(path.key, ply.index, 3U)).x;
+            const float turned = yarn.twist + (yarn.plies > 1U ? 0.0F : laid);
+            const Fiber_path fibers{
+                girth * lay * (azimuth - math_tau * yarn.twist * distance), path.along / lay, key, ply.coherence, float2(-math_tau * girth * lay * turned * round, path.round / lay)
+            };
 
-        const float run = path.projected_run(yarn.fiber);
-        const float2 tuft = yarn.fiber.diameter * float2(yarn.fiber.tuft, run);
-        const Dual<2> gap = (radius * ply.outline - reached) / fringe;
-        const Dual<2> parted = yarn.looseness * tuft.x > 0.0F ? yarn.fiber.clumping * frequency_clamp(pixel / tuft.x) * ply.coherence * smoothstep(-1.0F, -0.5F, gap) : Dual<2>();
-        const auto strayed = [&]() __attribute__((always_inline)) {
-            const Fiber_cells cells = fibers.cells(tuft.x, tuft.y);
-            const auto at = placed(float2(0.0F), footprint).moved({{{cells.across, cells.along}}}).tiled(cells.count);
-            return (parted * metal::rsqrt(20.0F)) * gradient_noise(key)(at).without_unresolved_variance();
+            const float run = path.projected_run(yarn.fiber);
+            const float2 tuft = yarn.fiber.diameter * float2(yarn.fiber.tuft, run);
+            const Dual<2> gap = (radius * ply.outline - reached) / fringe;
+            const Dual<2> parted = yarn.looseness * tuft.x > 0.0F ? yarn.fiber.clumping * frequency_clamp(pixel / tuft.x) * ply.coherence * smoothstep(-1.0F, -0.5F, gap) : Dual<2>();
+            const auto strayed = [&]() __attribute__((always_inline)) {
+                const Fiber_cells cells = fibers.cells(tuft.x, tuft.y);
+                const auto at = placed(float2(0.0F), footprint).moved({{{cells.across, cells.along}}}).tiled(cells.count);
+                return (parted * metal::rsqrt(20.0F)) * gradient_noise(key)(at).without_unresolved_variance();
+            };
+            const Dual<2> stray = parted.value > 0.0F ? strayed() : Dual<2>();
+            const Dual<2> coverage = smoothstep(-0.5F, 0.5F, (gap + stray) / sqrt(1.0F - squared(parted)));
+            const Dual<2> standing = path.lift + squash * elevation * ply.outline;
+            const Dual<2> worn = max(min(yarn.abrasion * path.crest * (1.0F - squared(v)), 0.5F * path.radius), standing - path.limit);
+            const Lattice_repeat streaks = Lattice_repeat::fitted(float2(round, 0.0F), float2(yarn.streak_length));
+            const auto turned_under = [&]() -> Yarn_flank {
+                constexpr float rim_share = 0.12F;
+                constexpr float lowest = 0.6F;
+                const float bent = metal::max(yarn.fullness, 2.0F);
+                const float shown = metal::length(float2(u.value, v.value));
+                const float brink = metal::sqrt(1.0F - metal::powr(1.0F - rim_share, bent));
+                const float past = metal::saturate((shown - 1.0F + rim_share) / rim_share);
+                const float level = metal::mix(brink, -lowest, past);
+                const float resolved = frequency_clamp(pixel.value / (2.0F * rim_share * radius.value)) * (1.0F - end_face) * ply.coherence.value;
+                const float away = metal::powr(1.0F - level * level, 1.0F / bent) - shown;
+                const float2 outward = (u.value * path.heading + v.value * float2(-path.heading.y, path.heading.x)) / metal::max(shown, FLT_EPSILON);
+                return past > 0.0F ? Yarn_flank{resolved * (squash * radius * (dome - level)).value, (resolved * radius.value * away) * outward} : Yarn_flank{};
+            };
+            const Skin_scale skin = yarn.skin.at(distance, path.key, round, metal::length(distance.slope * footprint));
+            return {
+                .height = standing + skin.rise,
+                .cover = coverage.value,
+                .edge = coverage.slope,
+                .fibers = fibers,
+                .heading = path.heading,
+                .lay = path.lay,
+                .cut = path.cut,
+                .facing = facing.value,
+                .crest = path.crest.value,
+                .worn = worn.value,
+                .wear = worn.slope,
+                .slub = metal::saturate(slub.share),
+                .slub_color = safe_div(slub.color, float3(slub.share)),
+                .streak = yarn.streaks > 0.0F ? Strand_sway::drawn(branch(path.key, 5U + ply.index), distance.value / streaks.pitch.x, int(streaks.count.x)).value.x : 0.0F,
+                .shade = changes.value.z,
+                .bared = skin.bared,
+                .along = path.along.value,
+                .radius = path.radius,
+                .fiber = yarn.fiber.diameter,
+                .projected_run = run,
+                .end_face = end_face,
+                .ply = ply.index,
+                .key = path.key,
+                .flank = turned_under()
+            };
         };
-        const Dual<2> stray = parted.value > 0.0F ? strayed() : Dual<2>();
-        const Dual<2> coverage = smoothstep(-0.5F, 0.5F, (gap + stray) / sqrt(1.0F - squared(parted)));
-        const Dual<2> standing = path.lift + squash * elevation * ply.outline;
-        const Dual<2> worn = max(min(yarn.abrasion * path.crest * (1.0F - squared(v)), 0.5F * path.radius), standing - path.limit);
-        const Lattice_repeat streaks = Lattice_repeat::fitted(float2(round, 0.0F), float2(yarn.streak_length));
-        const auto turned_under = [&]() -> Yarn_flank {
-            constexpr float rim_share = 0.12F;
-            constexpr float lowest = 0.6F;
-            const float bent = metal::max(yarn.fullness, 2.0F);
-            const float shown = metal::length(float2(u.value, v.value));
-            const float brink = metal::sqrt(1.0F - metal::powr(1.0F - rim_share, bent));
-            const float past = metal::saturate((shown - 1.0F + rim_share) / rim_share);
-            const float level = metal::mix(brink, -lowest, past);
-            const float resolved = frequency_clamp(pixel.value / (2.0F * rim_share * radius.value)) * (1.0F - end_face) * ply.coherence.value;
-            const float away = metal::powr(1.0F - level * level, 1.0F / bent) - shown;
-            const float2 outward = (u.value * path.heading + v.value * float2(-path.heading.y, path.heading.x)) / metal::max(shown, FLT_EPSILON);
-            return past > 0.0F ? Yarn_flank{resolved * (squash * radius * (dome - level)).value, (resolved * radius.value * away) * outward} : Yarn_flank{};
+        const auto averaged = [&]() __attribute__((always_inline)) -> Yarn_section {
+            const float half_thickness = path.flatness.value * radius.value * metal::rsqrt(thickness.value);
+            const float2 sides = metal::clamp(across.value + radius.value * float2(-1.0F, 1.0F), -0.5F * strip, 0.5F * strip);
+            const float breadth = sides.y - sides.x;
+            const Dual<2> standing(path.lift.value + 0.25F * M_PI_F * half_thickness,
+                float2(0.0F),
+                metal::float2x2(0.0F),
+                path.lift.variance + (2.0F / 3.0F - M_PI_F * M_PI_F / 16.0F) * half_thickness * half_thickness,
+                path.lift.slope_covariance + Dual<2>::outer(path.lift.slope, path.lift.slope));
+            return with<&Yarn_section::height,
+                &Yarn_section::cover,
+                &Yarn_section::heading,
+                &Yarn_section::facing,
+                &Yarn_section::crest,
+                &Yarn_section::worn,
+                &Yarn_section::shade,
+                &Yarn_section::radius,
+                &Yarn_section::fiber,
+                &Yarn_section::key,
+                &Yarn_section::exposed>(Yarn_section{},
+                standing,
+                breadth / strip,
+                path.heading,
+                0.25F * M_PI_F,
+                path.crest.value,
+                (2.0F / 3.0F) * metal::min(yarn.abrasion * path.crest.value, half_thickness),
+                changes.value.z,
+                radius.value,
+                half_thickness,
+                path.key,
+                0.5F * breadth / radius.value);
         };
-        const Skin_scale skin = yarn.skin.at(distance, path.key, round, metal::length(distance.slope * footprint));
-        return {
-            .height = standing + skin.rise,
-            .cover = coverage.value,
-            .edge = coverage.slope,
-            .fibers = fibers,
-            .heading = path.heading,
-            .lay = path.lay,
-            .cut = path.cut,
-            .facing = facing.value,
-            .crest = path.crest.value,
-            .worn = worn.value,
-            .wear = worn.slope,
-            .slub = metal::saturate(slub.share),
-            .slub_color = safe_div(slub.color, float3(slub.share)),
-            .streak = yarn.streaks > 0.0F ? Strand_sway::drawn(branch(path.key, 5U + ply.index), distance.value / streaks.pitch.x, int(streaks.count.x)).value.x : 0.0F,
-            .shade = changes.value.z,
-            .bared = skin.bared,
-            .along = path.along.value,
-            .radius = path.radius,
-            .fiber = yarn.fiber.diameter,
-            .projected_run = run,
-            .end_face = end_face,
-            .ply = ply.index,
-            .key = path.key,
-            .flank = turned_under()
-        };
-    };
-    const auto averaged = [&]() __attribute__((always_inline)) -> Yarn_section {
-        const float half_thickness = path.flatness.value * radius.value * metal::rsqrt(thickness.value);
-        const float2 sides = metal::clamp(across.value + radius.value * float2(-1.0F, 1.0F), -0.5F * strip, 0.5F * strip);
-        const float breadth = sides.y - sides.x;
-        const Dual<2> standing(path.lift.value + 0.25F * M_PI_F * half_thickness,
-            float2(0.0F),
-            metal::float2x2(0.0F),
-            path.lift.variance + (2.0F / 3.0F - M_PI_F * M_PI_F / 16.0F) * half_thickness * half_thickness,
-            path.lift.slope_covariance + Dual<2>::outer(path.lift.slope, path.lift.slope));
-        return with<&Yarn_section::height,
-            &Yarn_section::cover,
-            &Yarn_section::heading,
-            &Yarn_section::facing,
-            &Yarn_section::crest,
-            &Yarn_section::worn,
-            &Yarn_section::shade,
-            &Yarn_section::radius,
-            &Yarn_section::fiber,
-            &Yarn_section::key,
-            &Yarn_section::exposed>(Yarn_section{},
-            standing,
-            breadth / strip,
-            path.heading,
-            0.25F * M_PI_F,
-            path.crest.value,
-            (2.0F / 3.0F) * metal::min(yarn.abrasion * path.crest.value, half_thickness),
-            changes.value.z,
-            radius.value,
-            half_thickness,
-            path.key,
-            0.5F * breadth / radius.value);
-    };
-    return radius.value <= 0.0F ? Yarn_section{} : strip > 0.0F ? averaged() : reached.value < radius.value + fringe.value ? spun() : Yarn_section{};
+        return radius.value <= 0.0F ? Yarn_section{} : strip > 0.0F ? averaged() : reached.value < radius.value + fringe.value ? spun() : Yarn_section{};
+    });
 }
 
 // --- [BREAKS]
@@ -671,15 +677,17 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
 
 [[gnu::always_inline]] inline auto Strand_state::section(const material_yarn yarn, const Yarn_path path, const float thickness, const metal::float2x2 footprint, const float strip) const
     -> Yarn_section {
-    constexpr float thinnest = 0.1F;
-    const Dual<2> seen = shown * smoothstep(0.0F, metal::max(thinnest * thickness, FLT_EPSILON), limit - path.lift + 0.5F * thickness);
-    const auto worn = [&] {
-        const auto loosened = with<&material_yarn::looseness>(yarn, yarn.fiber.diameter > 0.0F ? metal::mix(yarn.looseness, 1.0F, loose.value) : yarn.looseness);
-        const auto placed = with<&Yarn_path::radius, &Yarn_path::across, &Yarn_path::lift, &Yarn_path::limit>(
-            path, path.radius * (1.0F + splay * loose), path.across - metal::sign(yarn.twist) * swung, path.lift + sprung, limit);
-        return yarn_section(loosened, placed, footprint, strip).covered(strip > 0.0F ? Dual<2>(seen.value) : seen);
-    };
-    return seen.value > 0.0F ? worn() : Yarn_section{};
+    return by_reference([&]() __attribute__((always_inline)) -> Yarn_section {
+        constexpr float thinnest = 0.1F;
+        const Dual<2> seen = shown * smoothstep(0.0F, metal::max(thinnest * thickness, FLT_EPSILON), limit - path.lift + 0.5F * thickness);
+        const auto worn = [&] {
+            const auto loosened = with<&material_yarn::looseness>(yarn, yarn.fiber.diameter > 0.0F ? metal::mix(yarn.looseness, 1.0F, loose.value) : yarn.looseness);
+            const auto placed = with<&Yarn_path::radius, &Yarn_path::across, &Yarn_path::lift, &Yarn_path::limit>(
+                path, path.radius * (1.0F + splay * loose), path.across - metal::sign(yarn.twist) * swung, path.lift + sprung, limit);
+            return yarn_section(loosened, placed, footprint, strip).covered(strip > 0.0F ? Dual<2>(seen.value) : seen);
+        };
+        return seen.value > 0.0F ? worn() : Yarn_section{};
+    });
 }
 
 // --- [CRESTS]
@@ -687,96 +695,98 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
 template <uint Count, typename Curve>
 [[gnu::always_inline]] static inline auto sample_yarn_crest(
     const Curve curve, const Dual<2> x, const Dual<2> y, const float start, const float span, const float length, const float flatness, const metal::float2x2 footprint, const uint key) -> Yarn_path {
-    const float step = span / float(Count);
-    const float stop = start + span;
-    const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
-    const auto point = [&](const float t) {
-        const Yarn_crest at = curve(Dual<2>(t));
-        return float4(at.x.value - x.value, at.y.value - y.value, at.lift.value, at.radius.value);
-    };
+    return by_reference([&]() __attribute__((always_inline)) -> Yarn_path {
+        const float step = span / float(Count);
+        const float stop = start + span;
+        const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
+        const auto point = [&](const float t) {
+            const Yarn_crest at = curve(Dual<2>(t));
+            return float4(at.x.value - x.value, at.y.value - y.value, at.lift.value, at.radius.value);
+        };
 
-    struct Closest {
-        float4 previous;
-        float level;
-        float parameter;
-    };
+        struct Closest {
+            float4 previous;
+            float level;
+            float parameter;
+        };
 
-    const auto segment = [&](const uint index, const Closest best) -> Closest {
-        const float first = start + step * float(index);
-        const float4 next = point(first + step);
-        const float4 edge = next - best.previous;
-        const float run = metal::length_squared(edge.xy);
-        const float along = metal::saturate(safe_div(-metal::dot(best.previous.xy, edge.xy), run, float(edge.z > 0.0F)));
-        const float4 middle = best.previous + along * edge;
-        const float square = middle.w * middle.w / flatness - metal::length_squared(middle.xy);
-        const float slant = metal::length(float2(flatness * metal::sqrt(run), edge.z));
-        const float incline = safe_div(edge.z, slant);
-        const float reach = metal::sqrt(metal::max(square, 0.0F));
-        const float crest = metal::saturate(along + incline * safe_div(reach, metal::sqrt(run)));
-        const float4 top = best.previous + crest * edge;
-        const float radius = top.w * metal::rsqrt(flatness);
-        const float gap = radius * radius - metal::length_squared(top.xy);
-        const float width = radius * metal::min(radius, pixel);
-        const float extent = metal::length(float2(gap, width));
-        const float dome = gap < 0.0F ? safe_div(width, metal::sqrt(2.0F * (extent - gap))) : metal::sqrt(0.5F * (extent + gap));
-        const float level = top.z + flatness * (2.0F * dome + safe_div(gap, dome, -INFINITY)) / 3.0F;
-        return level > best.level ? Closest{next, level, first + step * crest} : Closest{next, best.level, best.parameter};
-    };
-    const float coarse = fold(Steps<Count>(), Closest{point(start), -INFINITY, start}, segment).parameter;
-    const auto balance = [&](const Yarn_crest& at, const Dual<2> u, const Dual<2> v) {
-        const Dual<2> dx = u - at.x;
-        const Dual<2> dy = v - at.y;
-        const Dual<2> radius = at.radius * metal::rsqrt(flatness);
-        const Dual<2> square = squared(radius) - squared(dx) - squared(dy);
-        const Dual<2> width = radius * min(radius, pixel);
-        const Dual<2> extent = sqrt(squared(square) + squared(width));
-        const Dual<2> dome = square.value < 0.0F ? width / sqrt(2.0F * (extent - square)) : sqrt(0.5F * (extent + square));
-        return at.climb * dome + at.radius * at.widening + flatness * (dx * at.dx + dy * at.dy);
-    };
+        const auto segment = [&](const uint index, const Closest best) -> Closest {
+            const float first = start + step * float(index);
+            const float4 next = point(first + step);
+            const float4 edge = next - best.previous;
+            const float run = metal::length_squared(edge.xy);
+            const float along = metal::saturate(safe_div(-metal::dot(best.previous.xy, edge.xy), run, float(edge.z > 0.0F)));
+            const float4 middle = best.previous + along * edge;
+            const float square = middle.w * middle.w / flatness - metal::length_squared(middle.xy);
+            const float slant = metal::length(float2(flatness * metal::sqrt(run), edge.z));
+            const float incline = safe_div(edge.z, slant);
+            const float reach = metal::sqrt(metal::max(square, 0.0F));
+            const float crest = metal::saturate(along + incline * safe_div(reach, metal::sqrt(run)));
+            const float4 top = best.previous + crest * edge;
+            const float radius = top.w * metal::rsqrt(flatness);
+            const float gap = radius * radius - metal::length_squared(top.xy);
+            const float width = radius * metal::min(radius, pixel);
+            const float extent = metal::length(float2(gap, width));
+            const float dome = gap < 0.0F ? safe_div(width, metal::sqrt(2.0F * (extent - gap))) : metal::sqrt(0.5F * (extent + gap));
+            const float level = top.z + flatness * (2.0F * dome + safe_div(gap, dome, -INFINITY)) / 3.0F;
+            return level > best.level ? Closest{next, level, first + step * crest} : Closest{next, best.level, best.parameter};
+        };
+        const float coarse = fold(Steps<Count>(), Closest{point(start), -INFINITY, start}, segment).parameter;
+        const auto balance = [&](const Yarn_crest& at, const Dual<2> u, const Dual<2> v) {
+            const Dual<2> dx = u - at.x;
+            const Dual<2> dy = v - at.y;
+            const Dual<2> radius = at.radius * metal::rsqrt(flatness);
+            const Dual<2> square = squared(radius) - squared(dx) - squared(dy);
+            const Dual<2> width = radius * min(radius, pixel);
+            const Dual<2> extent = sqrt(squared(square) + squared(width));
+            const Dual<2> dome = square.value < 0.0F ? width / sqrt(2.0F * (extent - square)) : sqrt(0.5F * (extent + square));
+            return at.climb * dome + at.radius * at.widening + flatness * (dx * at.dx + dy * at.dy);
+        };
 
-    struct Bracket {
-        float lower;
-        float t;
-        float upper;
-    };
+        struct Bracket {
+            float lower;
+            float t;
+            float upper;
+        };
 
-    const auto refined = [&](const uint, const Bracket search) -> Bracket {
-        const Yarn_crest at = curve(Dual<2>::variable(search.t, 0));
-        const Dual<2> slope = balance(at, x.value, y.value);
-        const float lower = slope.value > 0.0F ? search.t : search.lower;
-        const float upper = slope.value < 0.0F ? search.t : search.upper;
-        const float next = search.t - safe_div(slope.value, slope.slope.x);
-        const float t = slope.slope.x < 0.0F && next >= lower && next <= upper ? next : 0.5F * (lower + upper);
-        return t == search.t ? Bracket{t, t, t} : Bracket{lower, t, upper};
-    };
-    const Bracket initial{metal::max(start, coarse - step), coarse, metal::min(stop, coarse + step)};
-    const float peak = fold(Steps<6U>(), initial, refined, [](const Bracket search) { return search.lower < search.upper; }).t;
-    const Yarn_crest frame = curve(Dual<2>::variable(peak, 0));
-    const float stiffness = -balance(frame, x.value, y.value).slope.x;
-    const auto position = [&] {
-        const auto shift = [&](const Dual<2> phase) { return balance(frame.projected(phase), x, y) / stiffness; };
-        const Dual<2> tangent(peak, shift(peak).slope);
-        return Dual<2>(peak, tangent.slope, shift(tangent).curvature);
-    };
-    const Dual<2> t = peak > start && peak < stop && stiffness > 0.0F ? position() : Dual<2>(peak);
-    const Yarn_crest center = frame.projected(t);
-    const Dual<2> speed = sqrt(squared(center.dx) + squared(center.dy));
-    const Dual<2> cosine = speed.value > 0.0F ? center.dx / speed : Dual<2>(1.0F);
-    const Dual<2> sine = speed.value > 0.0F ? center.dy / speed : Dual<2>();
-    const Dual<2> dx = x - center.x;
-    const Dual<2> dy = y - center.y;
-    const auto normal = gradient(y) * cosine - gradient(x) * sine;
-    return {
-        .along = length * t,
-        .forward = dx * cosine + dy * sine,
-        .across = dy * cosine - dx * sine,
-        .heading = float2(cosine.value, sine.value),
-        .lift = center.lift,
-        .flatness = flatness,
-        .radius = center.radius,
-        .key = key,
-        .projected_width = sqrt(squared(dot(normal, footprint[0])) + squared(dot(normal, footprint[1])))
-    };
+        const auto refined = [&](const uint, const Bracket search) -> Bracket {
+            const Yarn_crest at = curve(Dual<2>::variable(search.t, 0));
+            const Dual<2> slope = balance(at, x.value, y.value);
+            const float lower = slope.value > 0.0F ? search.t : search.lower;
+            const float upper = slope.value < 0.0F ? search.t : search.upper;
+            const float next = search.t - safe_div(slope.value, slope.slope.x);
+            const float t = slope.slope.x < 0.0F && next >= lower && next <= upper ? next : 0.5F * (lower + upper);
+            return t == search.t ? Bracket{t, t, t} : Bracket{lower, t, upper};
+        };
+        const Bracket initial{metal::max(start, coarse - step), coarse, metal::min(stop, coarse + step)};
+        const float peak = fold(Steps<6U>(), initial, refined, [](const Bracket search) { return search.lower < search.upper; }).t;
+        const Yarn_crest frame = curve(Dual<2>::variable(peak, 0));
+        const float stiffness = -balance(frame, x.value, y.value).slope.x;
+        const auto position = [&] {
+            const auto shift = [&](const Dual<2> phase) { return balance(frame.projected(phase), x, y) / stiffness; };
+            const Dual<2> tangent(peak, shift(peak).slope);
+            return Dual<2>(peak, tangent.slope, shift(tangent).curvature);
+        };
+        const Dual<2> t = peak > start && peak < stop && stiffness > 0.0F ? position() : Dual<2>(peak);
+        const Yarn_crest center = frame.projected(t);
+        const Dual<2> speed = sqrt(squared(center.dx) + squared(center.dy));
+        const Dual<2> cosine = speed.value > 0.0F ? center.dx / speed : Dual<2>(1.0F);
+        const Dual<2> sine = speed.value > 0.0F ? center.dy / speed : Dual<2>();
+        const Dual<2> dx = x - center.x;
+        const Dual<2> dy = y - center.y;
+        const auto normal = gradient(y) * cosine - gradient(x) * sine;
+        return {
+            .along = length * t,
+            .forward = dx * cosine + dy * sine,
+            .across = dy * cosine - dx * sine,
+            .heading = float2(cosine.value, sine.value),
+            .lift = center.lift,
+            .flatness = flatness,
+            .radius = center.radius,
+            .key = key,
+            .projected_width = sqrt(squared(dot(normal, footprint[0])) + squared(dot(normal, footprint[1])))
+        };
+    });
 }
 
 // --- [APPEARANCE]
@@ -972,28 +982,30 @@ material_dyeing::operator()(
 MEANING("What shows of sections that cross in rows, each row so many strands side by side") template <uint Row = 1U, size_t Count, typename Shade>
 [[gnu::always_inline]] static inline auto composite_yarn_sections(const metal::array<Yarn_section, Count> sections, const Shade shade, const metal::float2x2 footprint, const Dual<2> mask = 1.0F)
     -> decltype(shade(0U)) {
-    struct Stack {
-        decltype(shade(0U)) sample;
-        Dual<2> weight;
-    };
+    return by_reference([&]() __attribute__((always_inline)) -> decltype(shade(0U)) {
+        struct Stack {
+            decltype(shade(0U)) sample;
+            Dual<2> weight;
+        };
 
-    const auto area = [&](const uint index) { return sections[index].area() * mask; };
-    const auto left_by = [&](const auto over) __attribute__((always_inline)) {
-        return fold(Steps<uint(Count) / Row>(), Dual<2>(1.0F), [&](const uint row, const Dual<2> held) {
-            const Dual<2> hidden = fold(Steps<Row>(), Dual<2>(), [&](const uint place, const Dual<2> sum) {
-                const uint other = row * Row + place;
-                return sections[other].cover > 0.0F ? sum + area(other) * over(other) : sum;
+        const auto area = [&](const uint index) { return sections[index].area() * mask; };
+        const auto left_by = [&](const auto over) __attribute__((always_inline)) {
+            return fold(Steps<uint(Count) / Row>(), Dual<2>(1.0F), [&](const uint row, const Dual<2> held) {
+                const Dual<2> hidden = fold(Steps<Row>(), Dual<2>(), [&](const uint place, const Dual<2> sum) {
+                    const uint other = row * Row + place;
+                    return sections[other].cover > 0.0F ? sum + area(other) * over(other) : sum;
+                });
+                return held * (1.0F - min(hidden, 1.0F));
             });
-            return held * (1.0F - min(hidden, 1.0F));
+        };
+        const Stack visible = fold(Steps<uint(Count)>(), Stack{}, [&](const uint index, const Stack sum) __attribute__((always_inline)) {
+            const auto above = [&](const uint other) { return other != index ? sections[other].above(sections[index], footprint) : Dual<2>(); };
+            const Dual<2> light = sections[index].cover > 0.0F ? area(index) * left_by(above) : Dual<2>();
+            return light.value > 0.0F ? Stack{sum.sample + shade(index) * light, sum.weight + light} : sum;
         });
-    };
-    const Stack visible = fold(Steps<uint(Count)>(), Stack{}, [&](const uint index, const Stack sum) __attribute__((always_inline)) {
-        const auto above = [&](const uint other) { return other != index ? sections[other].above(sections[index], footprint) : Dual<2>(); };
-        const Dual<2> light = sections[index].cover > 0.0F ? area(index) * left_by(above) : Dual<2>();
-        return light.value > 0.0F ? Stack{sum.sample + shade(index) * light, sum.weight + light} : sum;
+        const Dual<2> cover = 1.0F - left_by([](const uint) { return Dual<2>(1.0F); });
+        return visible.weight.value > 0.0F ? visible.sample * (cover / visible.weight) : decltype(shade(0U)){};
     });
-    const Dual<2> cover = 1.0F - left_by([](const uint) { return Dual<2>(1.0F); });
-    return visible.weight.value > 0.0F ? visible.sample * (cover / visible.weight) : decltype(shade(0U)){};
 }
 
 #endif

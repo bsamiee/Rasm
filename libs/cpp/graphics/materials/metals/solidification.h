@@ -145,19 +145,21 @@ static inline auto low_flank(const Crystallite& crystal, const material_crystal_
 }
 
 [[gnu::always_inline]] static inline auto grooved(const Crystallite crystal, const float size, const float depth, const float width, const Surface_location at) -> Crystal_face {
-    const auto wall = crowned(1.0F);
-    const float scale = 2.0F / width;
-    const auto single = [&]() __attribute__((always_inline)) -> Crystal_face {
-        const Dual<2> edge = along(crystal.edge, at);
-        return {.groove = wall(edge * scale) * -depth, .grooved = outline_coverage(edge, width).value};
-    };
-    const auto many = [&]() __attribute__((always_inline)) -> Crystal_face {
-        const float share = metal::min(2.0F * M_2_SQRTPI_F * width / size, 1.0F);
-        const Response<float> mean = repeated(wall, 2.0F / share, -1.0F).whole();
-        const float power = scale * scale * depth * depth * mean.slope_variance;
-        return {.groove = with<&Dual<2>::variance>(at.hidden(power) - depth * mean.level, depth * depth * mean.variance), .grooved = share};
-    };
-    return depth * width > 0.0F ? (crystal.reach > 0.0F ? single() : many()) : Crystal_face{};
+    return by_reference([&]() __attribute__((always_inline)) -> Crystal_face {
+        const auto wall = crowned(1.0F);
+        const float scale = 2.0F / width;
+        const auto single = [&]() __attribute__((always_inline)) -> Crystal_face {
+            const Dual<2> edge = along(crystal.edge, at);
+            return {.groove = wall(edge * scale) * -depth, .grooved = outline_coverage(edge, width).value};
+        };
+        const auto many = [&]() __attribute__((always_inline)) -> Crystal_face {
+            const float share = metal::min(2.0F * M_2_SQRTPI_F * width / size, 1.0F);
+            const Response<float> mean = repeated(wall, 2.0F / share, -1.0F).whole();
+            const float power = scale * scale * depth * depth * mean.slope_variance;
+            return {.groove = with<&Dual<2>::variance>(at.hidden(power) - depth * mean.level, depth * depth * mean.variance), .grooved = share};
+        };
+        return depth * width > 0.0F ? (crystal.reach > 0.0F ? single() : many()) : Crystal_face{};
+    });
 }
 
 [[gnu::always_inline]] inline auto material_grain_structure::operator()(const Surface_state held) const -> Surface_state {

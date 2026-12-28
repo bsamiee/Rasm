@@ -381,23 +381,25 @@ inline auto material_zone::homed(const float2 near, const float2 period, const f
 }
 
 [[gnu::always_inline]] inline auto material_zone::cut(const Surface_location wall, const float2 pitch) const -> Zone_cut {
-    const Surface_location local = framed(wall);
-    const Dual<2> above = plane_axis(local, float2(0.0F, 1.0F));
-    const Dual<2> across = plane_axis(local, float2(1.0F, 0.0F));
-    const float depth = aim * span;
-    const auto aimed = [&] {
-        const Dual<2> foot = across * depth / max(above + depth, 0.5F * depth);
-        const float2 way = rotation(turn) * float2(1.0F, 0.0F);
-        const Dual_vector<3, 2> springing{{{foot * way.x + place[0], foot * way.y + place[1], Dual<2>()}}};
-        return with<&Curve_place::along>(placed(wall), placed(Surface_location::of(springing, wall.outward)).along);
-    };
-    const Curve_place at = aim > 0.0F ? aimed() : placed(wall);
-    const Zone_rings laid{*this, pitch, at.length};
-    const Dual<2> under = closed != 0U || above.value >= 0.0F ? at.outward : abs(across) - 0.5F * span;
-    const float2 lean = safe_normalize(float2(depth, 0.5F * span));
-    const Dual<2> past = closed != 0U ? Dual<2>(-INFINITY) : aim > 0.0F ? abs(across) * lean.x - (above + depth) * lean.y : max(-at.along, at.along - at.length);
-    const Dual<2> band = max(max(at.outward - laid.built(rings.count, at.along), -at.outward), past);
-    return {at, laid, band, jamb <= 0.0F || sides() == 0U ? Dual<2>(INFINITY) : closed != 0U ? under : max(under, -above - jamb)};
+    return by_reference([&]() __attribute__((always_inline)) -> Zone_cut {
+        const Surface_location local = framed(wall);
+        const Dual<2> above = plane_axis(local, float2(0.0F, 1.0F));
+        const Dual<2> across = plane_axis(local, float2(1.0F, 0.0F));
+        const float depth = aim * span;
+        const auto aimed = [&] {
+            const Dual<2> foot = across * depth / max(above + depth, 0.5F * depth);
+            const float2 way = rotation(turn) * float2(1.0F, 0.0F);
+            const Dual_vector<3, 2> springing{{{foot * way.x + place[0], foot * way.y + place[1], Dual<2>()}}};
+            return with<&Curve_place::along>(placed(wall), placed(Surface_location::of(springing, wall.outward)).along);
+        };
+        const Curve_place at = aim > 0.0F ? aimed() : placed(wall);
+        const Zone_rings laid{*this, pitch, at.length};
+        const Dual<2> under = closed != 0U || above.value >= 0.0F ? at.outward : abs(across) - 0.5F * span;
+        const float2 lean = safe_normalize(float2(depth, 0.5F * span));
+        const Dual<2> past = closed != 0U ? Dual<2>(-INFINITY) : aim > 0.0F ? abs(across) * lean.x - (above + depth) * lean.y : max(-at.along, at.along - at.length);
+        const Dual<2> band = max(max(at.outward - laid.built(rings.count, at.along), -at.outward), past);
+        return {at, laid, band, jamb <= 0.0F || sides() == 0U ? Dual<2>(INFINITY) : closed != 0U ? under : max(under, -above - jamb)};
+    });
 }
 
 #endif

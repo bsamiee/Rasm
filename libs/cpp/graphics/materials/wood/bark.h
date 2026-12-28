@@ -223,16 +223,18 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
 }
 
 [[gnu::always_inline]] inline auto material_girth::healed(const Dual<2> inside, const float breadth, const float since, const float cut, const float lip) const -> Healing {
-    constexpr float squarest = 0.02F;
-    const float pace = closing * ring + sealing;
-    const float closed = pace * since;
-    const float gaping = metal::min(since, safe_div(breadth, pace, since));
-    const float reach = metal::max(metal::min(closed, breadth), FLT_EPSILON);
-    const Dual<2> across = inside * (1.0F / reach);
-    const float sunk = (cut + ring * gaping) * metal::exp(-ring * (since - gaping) / breadth);
-    const Dual<2> fall = 1.0F - sqrt(max(1.0F - squared(saturate(across)), squarest));
-    const Dual<2> cover = shape_coverage(-inside);
-    return {cover, cover, closed < breadth ? shape_coverage(closed - inside) : Dual<2>(), exp(-squared(across - 0.5F)) * (lip * reach) - fall * sunk};
+    return by_reference([&]() __attribute__((always_inline)) -> Healing {
+        constexpr float squarest = 0.02F;
+        const float pace = closing * ring + sealing;
+        const float closed = pace * since;
+        const float gaping = metal::min(since, safe_div(breadth, pace, since));
+        const float reach = metal::max(metal::min(closed, breadth), FLT_EPSILON);
+        const Dual<2> across = inside * (1.0F / reach);
+        const float sunk = (cut + ring * gaping) * metal::exp(-ring * (since - gaping) / breadth);
+        const Dual<2> fall = 1.0F - sqrt(max(1.0F - squared(saturate(across)), squarest));
+        const Dual<2> cover = shape_coverage(-inside);
+        return {cover, cover, closed < breadth ? shape_coverage(closed - inside) : Dual<2>(), exp(-squared(across - 0.5F)) * (lip * reach) - fall * sunk};
+    });
 }
 
 [[gnu::always_inline]] static inline auto lengthened(const material_spots shoot, const float thick) -> material_spots {
@@ -247,44 +249,46 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
 
 [[gnu::always_inline]] inline auto material_bark_wound::healed(
     const Healed_bark held, const Dual_vector<3, 2>& at, const Pattern_period tile, const material_girth girth, const float thick, const uint field) const -> Healed_bark {
-    constexpr float jitter = 0.6F;
-    constexpr float narrow = 0.35F;
-    const float2 oval(size[0], size[1]);
-    const bool scattered = spacing > 0.0F;
-    const Lattice_repeat grid = Lattice_repeat::fitted(tile, float2(spacing));
-    const float2 first = scattered ? metal::floor(float2(at[0].value, at[1].value) / grid.pitch) - 1.0F : float2(0.0F);
-    const float apart = scattered ? metal::min(grid.pitch.x, grid.pitch.y) : 3.0F * metal::max(oval.x, oval.y);
-    return fold(Steps<9U>(metal::all(oval > 0.0F) ? scattered ? 9U : 1U : 0U), held, [&](const uint index, const Healed_bark before) __attribute__((always_inline)) {
-        const float2 cell = first + float2(index % 3U, index / 3U);
-        const uint4 words = hashed(int4(int2(grid.wrapped(cell)), 0, 0), field);
-        const float4 draw = unit_draws(words);
-        const float2 middle = scattered ? (cell + 0.5F + jitter * (draw.xy - 0.5F)) * grid.pitch : float2(place[1], -place[0]);
-        const float since = metal::min(scattered ? years * unit_draws(pcg(words)).x : years, safe_div(thick, girth.ring, years));
-        const Dual<2> below = at[0] - middle.x;
-        const Dual<2> beside = at[1] - middle.y;
-        const Dual<2> across = beside * (1.0F / girth.widened(thick, since));
-        const Dual<2> away = length(below, across);
-        const auto opened = [&]() __attribute__((always_inline)) -> Healed_bark {
-            const float2 grown = oval * (scattered ? metal::exp2(spread * triangular_quantile(draw.z)) : 1.0F);
-            const float breadth = 0.5F * metal::min(grown.x, grown.y);
-            const auto local = rotation(-turn) * Dual_vector<2, 2>{{{-across, -below}}};
-            const auto carved = [&]() __attribute__((always_inline)) {
-                const Outline_sample line = drawing(local, grown.x);
-                return girth.healed(-line.edge, metal::max(line.radius.value, FLT_EPSILON), since, depth, lip);
+    return by_reference([&]() __attribute__((always_inline)) -> Healed_bark {
+        constexpr float jitter = 0.6F;
+        constexpr float narrow = 0.35F;
+        const float2 oval(size[0], size[1]);
+        const bool scattered = spacing > 0.0F;
+        const Lattice_repeat grid = Lattice_repeat::fitted(tile, float2(spacing));
+        const float2 first = scattered ? metal::floor(float2(at[0].value, at[1].value) / grid.pitch) - 1.0F : float2(0.0F);
+        const float apart = scattered ? metal::min(grid.pitch.x, grid.pitch.y) : 3.0F * metal::max(oval.x, oval.y);
+        return fold(Steps<9U>(metal::all(oval > 0.0F) ? scattered ? 9U : 1U : 0U), held, [&](const uint index, const Healed_bark before) __attribute__((always_inline)) {
+            const float2 cell = first + float2(index % 3U, index / 3U);
+            const uint4 words = hashed(int4(int2(grid.wrapped(cell)), 0, 0), field);
+            const float4 draw = unit_draws(words);
+            const float2 middle = scattered ? (cell + 0.5F + jitter * (draw.xy - 0.5F)) * grid.pitch : float2(place[1], -place[0]);
+            const float since = metal::min(scattered ? years * unit_draws(pcg(words)).x : years, safe_div(thick, girth.ring, years));
+            const Dual<2> below = at[0] - middle.x;
+            const Dual<2> beside = at[1] - middle.y;
+            const Dual<2> across = beside * (1.0F / girth.widened(thick, since));
+            const Dual<2> away = length(below, across);
+            const auto opened = [&]() __attribute__((always_inline)) -> Healed_bark {
+                const float2 grown = oval * (scattered ? metal::exp2(spread * triangular_quantile(draw.z)) : 1.0F);
+                const float breadth = 0.5F * metal::min(grown.x, grown.y);
+                const auto local = rotation(-turn) * Dual_vector<2, 2>{{{-across, -below}}};
+                const auto carved = [&]() __attribute__((always_inline)) {
+                    const Outline_sample line = drawing(local, grown.x);
+                    return girth.healed(-line.edge, metal::max(line.radius.value, FLT_EPSILON), since, depth, lip);
+                };
+                const auto rounded = [&]() __attribute__((always_inline)) {
+                    return girth.healed((1.0F - length(local[0] * (2.0F / grown.y), local[1] * (2.0F / grown.x))) * breadth, breadth, since, depth, lip);
+                };
+                const Healing found = drawing.stated() ? carved() : rounded();
+                const Dual<2> window = smootherstep(saturate(2.0F - away * (2.0F / apart)));
+                const Dual<2> parted = window * (flow * breadth * breadth) / (squared(away) + breadth * breadth);
+                const float2 slant = bearing(droop);
+                const auto hanging = [&] { return outline_coverage(abs(across) * slant.x - below * slant.y, saturate(1.0F - below * (0.5F / (brow * breadth))) * (2.0F * narrow * breadth)) * window; };
+                const Dual<2> folds = brow > 0.0F && below.value > 0.0F ? hanging() : Dual<2>();
+                const Dual<2> cork = max(max(found.cork * crust, found.open * (1.0F - bared)), folds);
+                return {{{{before.point[0], before.point[1] - beside * parted, before.point[2]}}}, before.healing.joined({found.cover, cork, found.open * bared, found.rise * window})};
             };
-            const auto rounded = [&]() __attribute__((always_inline)) {
-                return girth.healed((1.0F - length(local[0] * (2.0F / grown.y), local[1] * (2.0F / grown.x))) * breadth, breadth, since, depth, lip);
-            };
-            const Healing found = drawing.stated() ? carved() : rounded();
-            const Dual<2> window = smootherstep(saturate(2.0F - away * (2.0F / apart)));
-            const Dual<2> parted = window * (flow * breadth * breadth) / (squared(away) + breadth * breadth);
-            const float2 slant = bearing(droop);
-            const auto hanging = [&] { return outline_coverage(abs(across) * slant.x - below * slant.y, saturate(1.0F - below * (0.5F / (brow * breadth))) * (2.0F * narrow * breadth)) * window; };
-            const Dual<2> folds = brow > 0.0F && below.value > 0.0F ? hanging() : Dual<2>();
-            const Dual<2> cork = max(max(found.cork * crust, found.open * (1.0F - bared)), folds);
-            return {{{{before.point[0], before.point[1] - beside * parted, before.point[2]}}}, before.healing.joined({found.cover, cork, found.open * bared, found.rise * window})};
-        };
-        return away.value < apart && (!scattered || draw.w < share) ? opened() : before;
+            return away.value < apart && (!scattered || draw.w < share) ? opened() : before;
+        });
     });
 }
 
@@ -326,20 +330,22 @@ inline auto material_bark_plates::fallen(const Surface_location& place, const fl
         float seen = 1.0F;
 
         [[gnu::always_inline]] auto met(const float left, const Dual<2> area, const Dual<2> edge) const -> Fall {
-            const bool covering = area.value > 0.0F;
-            const bool later = covering && left < years;
-            const bool alike = covering && left == years;
-            const bool lower = covering && !alike && (later ? cover.value : area.value) > 0.5F;
-            const bool nearer = !covering && edge.value < border.value;
-            return {
-                later ? left : years,
-                lower ? metal::min(beneath, metal::max(left, years)) : beneath,
-                select(select(cover, max(cover, area), alike), area, later),
-                select(select(inside, max(inside, -edge), alike), -edge, later),
-                select(border, edge, nearer),
-                nearer ? left : bordered,
-                seen
-            };
+            return by_reference([&]() __attribute__((always_inline)) -> Fall {
+                const bool covering = area.value > 0.0F;
+                const bool later = covering && left < years;
+                const bool alike = covering && left == years;
+                const bool lower = covering && !alike && (later ? cover.value : area.value) > 0.5F;
+                const bool nearer = !covering && edge.value < border.value;
+                return {
+                    later ? left : years,
+                    lower ? metal::min(beneath, metal::max(left, years)) : beneath,
+                    select(select(cover, max(cover, area), alike), area, later),
+                    select(select(inside, max(inside, -edge), alike), -edge, later),
+                    select(border, edge, nearer),
+                    nearer ? left : bordered,
+                    seen
+                };
+            });
         }
     };
 
@@ -397,165 +403,168 @@ inline auto material_bark_rings::around(const Strata_point& stem, const uint fie
 // --- [SURFACE_SAMPLING]
 
 [[gnu::always_inline]] inline auto material_bark::grown(const Surface_state held, const material_girth trunk, const float2 down) const -> Surface_state {
-    enum Stream : uint { folds = 1U, scales, scarred, ringed, uneven_change, lost };
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        enum Stream : uint { folds = 1U, scales, scarred, ringed, uneven_change, lost };
 
-    struct Change {
-        uint under = 0U;
-        uint over = 0U;
-        Dual<2> share MEANING("Share of the texel the later of two barks has taken") = 1.0F;
-    };
-
-    struct Faced {
-        Surface_state state;
-        Dual<2> depth;
-        Dual<2> broken;
-        float seen;
-        float years;
-    };
-
-    const Surface_location stem = metal::float3x3(float3(down.x, -down.y, 0.0F), float3(down.y, down.x, 0.0F), float3(0.0F, 0.0F, 1.0F)) * held.stock;
-
-    // --- [STEM]
-
-    const auto place = stem.coordinates();
-    const Dual<2> above = trunk.foot - place[0];
-    const Dual<2> thick = trunk.at(above);
-    const auto strayed = [&] { return undulation(stem, 2.0F * float3(furrows.length, furrows.spacing, furrows.spacing), branch(seed, uneven_change)); };
-    const Dual<2> stray = trunk.unevenness * furrows.spacing > 0.0F ? strayed() : Dual<2>();
-    const Dual<2> since = trunk.built(thick, stray);
-    const Healed_bark scar = fold(Steps<field_rows_limit>(wounds.count), Healed_bark{place, {}}, [&](const uint index, const Healed_bark found) __attribute__((always_inline)) {
-        const material_bark_wound wound = wounds.first[index];
-        return wound.healed(found, place, held.period.on(stem), trunk, thick.value, branch(branch(seed, scarred), index));
-    });
-    const Healing healing = scar.healing;
-
-    // --- [FURROWS]
-
-    const Surface_location grown = Surface_location::of(scar.point, stem.outward, stem.sides);
-    const Split_bark parting = since.value > 0.0F && furrows.active() ? trunk.split(furrows, thick, since) : Split_bark{};
-    const material_fractures cracks{
-        .network = with<&material_fracture_network::aperture, &material_fracture_network::share, &material_fracture_network::depth, &material_fracture_network::closing>(
-            furrows, parting.opening.value, furrows.share * parting.share, parting.depth.value, 1.0F),
-        .motion = motion,
-        .filling = {.open = 1.0F}
-    };
-    const auto cracked = [&] { return fractures(cracks, grown, parting.opening * (1.0F / parting.opening.value), reach > 0.0F ? -metal::log(least_share) * reach : 0.0F); };
-    const Fractured crack = parting.opening.value > 0.0F ? cracked() : Fractured{.edge = INFINITY, .stock = grown};
-    const uint plate = furrows.divides() && parting.share > 0.0F ? crack.piece : held.element;
-    const Surface_location seated = crack.stock;
-    const bool split = crack.edge.value < INFINITY;
-    const Dual<2> sound = 1.0F - healing.cover;
-    const Dual<2> open = split ? crack.within(crack.opening) * sound : Dual<2>();
-    const auto furrowed = [&] {
-        const float across = crack.edge.value < 0.0F ? 0.5F * parting.opening.value : reach;
-        return furrow(crack.edge * safe_div(1.0F, across, 1.0F / FLT_EPSILON), 1.0F) * sound * -parting.depth;
-    };
-    const Dual<2> sunk = split ? furrowed() : Dual<2>();
-    const Dual<2> worn = max(held.surroundings.worn, 0.0F);
-    const Dual<2> reached = sunk + worn;
-    const auto below = [&](const float share) { return worn.value * trunk.inner > 0.0F ? positive_share(reached - (since * trunk.laid + trunk.inner * share)) : Dual<2>(); };
-    const Dual<2> living = below(0.25F);
-    const float light = split ? slotted(cracks, crack, seated.footprint(), 1.0F).light : 1.0F;
-
-    // --- [LAYERS]
-
-    const auto point = seated.coordinates();
-    const metal::float2x3 pixel(float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F));
-    const auto spread = [&](const Dual<2> at) __attribute__((always_inline)) { return at.pulled_back(metal::transpose(pixel)); };
-    const Strata_point upright{spread(point[1]), spread(point[2]), spread(point[0]), 0.0F, pixel};
-    const Dual<2> ring = rings.around({upright.along, upright.strike, upright.depth, 0.0F, pixel}, branch(seed, ringed));
-    const Strand_sample string = strings.sampled(straight_guide(seated, 0.0F, held.period));
-    const Dual<2> swell = crack.lift(motion, 1.0F - open) + crack.settled + healing.rise + ring * rings.rise + string.height * (1.0F - open);
-    const auto arrived = [&](const float radius, const float changing, const uint index) -> Dual<2> {
-        constexpr float settled = 4.0F;
-        constexpr float beside = 2.0F;
-        const float width = 0.5F * (furrows.spacing > 0.0F ? furrows.spacing : thick.value);
-        const Dual<2> gone = trunk.since(thick, stray, radius) * safe_div(1.0F, changing, 1.0F / FLT_EPSILON) + (split ? crack.influence(0.5F * width) * beside : Dual<2>());
-        const material_patches shed{.share = 0.5F, .size = patch_distance * width, .hurst = 0.74F, .stretch = safe_div(furrows.length, furrows.spacing), .seed = branch(branch(seed, lost), index)};
-        return metal::abs(gone.value) < settled ? shed(grown, gone) * sound : gone.value > 0.0F ? sound : Dual<2>();
-    };
-    const Change change = fold(Steps<field_rows_limit>(metal::subsat(faces.count, 1U)), Change{}, [&](const uint before, const Change prior) -> Change {
-        const uint next = before + 1U;
-        const Dual<2> share = arrived(faces.first[next].radius, faces.first[next].changing, next);
-        return share.value >= 1.0F - least_share ? Change{next, next} : share.value > least_share ? Change{prior.over, next, share} : prior;
-    });
-
-    // --- [FACES]
-
-    const Surface_state bed = held.with<&Surface_state::stock>(seated);
-    const float pulled = string.coverage() * unit_draws(uint2(string.element)).x;
-    const float depth = metal::exp(variety * parting.share * triangular_quantile(unit_draws(int4(as_type<int>(plate), 0, 0, 0), seed).x));
-    const auto toned = [&](const shading_surface_properties surface, const float shade, const Band_spectrum further, const float roughness) __attribute__((always_inline)) {
-        const Band_spectrum own = Pigment::from(Band_spectrum::reflecting(surface.base.rgb, surface.metamerism)).absorption;
-        const Band_spectrum seen = Pigment{own.mapped(further, [&](const float4 had, const float4 more) { return shade * metal::max(had + more, 0.0F); }), 1.0F}.opaque();
-        return with<&shading_surface_properties::base, &shading_surface_properties::metamerism, &shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
-            surface, float4(seen.color(), 1.0F), seen.metamerism(), roughness, roughness);
-    };
-    const auto faced = [&](const uint step, const Faced before) __attribute__((always_inline)) -> Faced {
-        const uint index = step == 0U ? change.under : change.over;
-        const material_bark_face face = index < faces.count ? material_bark_face(faces.first[index]) : material_bark_face{};
-        const uint field = branch(branch(seed, scales), index);
-        const Strata_point restored_point = face.scales.shedding.restored(upright, branch(field, folds));
-        const Shed_bark scale = face.scales.shed(with<&Strata_point::depth>(restored_point, restored_point.depth - upright.depth + spread(reached)), plate, face.turning, field);
-        const Shed_bark dropped = face.plates.active() ? face.plates.fallen(seated, face.turning, branch(field, lost)) : Shed_bark{0.0F};
-        const float2 newest = face.plates.active() ? dropped.recent : scale.recent;
-        const Particle_bed formed = face.skin.formed(bed);
-        const float left = face.skin.skin.thickness > 0.0F ? formed.covered.value : 1.0F;
-        const float2 recent = metal::mix(float2(1.0F, 0.0F), newest, left * (1.0F - pulled)) * (1.0F - open.value);
-        const auto skin = formed.surface();
-        const Surface_state pored = lengthened(face.lenticels, thick.value).settled(skin, 1.0F - rings.gathering * (1.0F - ring));
-        const auto from_skin = [&](const material_tone tone) { return Pigment::from(float3(tone.color)).absorption - Pigment::from(float3(face.skin.body.solved().color)).absorption; };
-        const float turned = mixed_roughness(pored.surface.roughness, face.turned.roughness, safe_div(recent.y, 1.0F - recent.x));
-        const auto weathered = toned(pored.surface, depth * scale.shade, from_skin(face.fresh) * recent.x + from_skin(face.turned) * recent.y, mixed_roughness(turned, face.fresh.roughness, recent.x));
-        const Faced found{
-            pored.with<&Surface_state::surface, &Surface_state::constituent>(weathered, uint(material_bark_part_scale)),
-            scale.depth + dropped.depth,
-            1.0F - (1.0F - scale.broken) * (1.0F - dropped.broken),
-            scale.seen * dropped.seen,
-            dropped.years
+        struct Change {
+            uint under = 0U;
+            uint over = 0U;
+            Dual<2> share MEANING("Share of the texel the later of two barks has taken") = 1.0F;
         };
-        const auto joined = [&]() __attribute__((always_inline)) -> Faced {
-            return {
-                blended(before.state, found.state, change.share),
-                mix(before.depth, found.depth, change.share),
-                mix(before.broken, found.broken, change.share),
-                metal::mix(before.seen, found.seen, change.share.value),
-                change.share.value > 0.5F ? found.years : before.years
+
+        struct Faced {
+            Surface_state state;
+            Dual<2> depth;
+            Dual<2> broken;
+            float seen;
+            float years;
+        };
+
+        const Surface_location stem = metal::float3x3(float3(down.x, -down.y, 0.0F), float3(down.y, down.x, 0.0F), float3(0.0F, 0.0F, 1.0F)) * held.stock;
+
+        // --- [STEM]
+
+        const auto place = stem.coordinates();
+        const Dual<2> above = trunk.foot - place[0];
+        const Dual<2> thick = trunk.at(above);
+        const auto strayed = [&] { return undulation(stem, 2.0F * float3(furrows.length, furrows.spacing, furrows.spacing), branch(seed, uneven_change)); };
+        const Dual<2> stray = trunk.unevenness * furrows.spacing > 0.0F ? strayed() : Dual<2>();
+        const Dual<2> since = trunk.built(thick, stray);
+        const Healed_bark scar = fold(Steps<field_rows_limit>(wounds.count), Healed_bark{place, {}}, [&](const uint index, const Healed_bark found) __attribute__((always_inline)) {
+            const material_bark_wound wound = wounds.first[index];
+            return wound.healed(found, place, held.period.on(stem), trunk, thick.value, branch(branch(seed, scarred), index));
+        });
+        const Healing healing = scar.healing;
+
+        // --- [FURROWS]
+
+        const Surface_location grown = Surface_location::of(scar.point, stem.outward, stem.sides);
+        const Split_bark parting = since.value > 0.0F && furrows.active() ? trunk.split(furrows, thick, since) : Split_bark{};
+        const material_fractures cracks{
+            .network = with<&material_fracture_network::aperture, &material_fracture_network::share, &material_fracture_network::depth, &material_fracture_network::closing>(
+                furrows, parting.opening.value, furrows.share * parting.share, parting.depth.value, 1.0F),
+            .motion = motion,
+            .filling = {.open = 1.0F}
+        };
+        const auto cracked = [&] { return fractures(cracks, grown, parting.opening * (1.0F / parting.opening.value), reach > 0.0F ? -metal::log(least_share) * reach : 0.0F); };
+        const Fractured crack = parting.opening.value > 0.0F ? cracked() : Fractured{.edge = INFINITY, .stock = grown};
+        const uint plate = furrows.divides() && parting.share > 0.0F ? crack.piece : held.element;
+        const Surface_location seated = crack.stock;
+        const bool split = crack.edge.value < INFINITY;
+        const Dual<2> sound = 1.0F - healing.cover;
+        const Dual<2> open = split ? crack.within(crack.opening) * sound : Dual<2>();
+        const auto furrowed = [&] {
+            const float across = crack.edge.value < 0.0F ? 0.5F * parting.opening.value : reach;
+            return furrow(crack.edge * safe_div(1.0F, across, 1.0F / FLT_EPSILON), 1.0F) * sound * -parting.depth;
+        };
+        const Dual<2> sunk = split ? furrowed() : Dual<2>();
+        const Dual<2> worn = max(held.surroundings.worn, 0.0F);
+        const Dual<2> reached = sunk + worn;
+        const auto below = [&](const float share) { return worn.value * trunk.inner > 0.0F ? positive_share(reached - (since * trunk.laid + trunk.inner * share)) : Dual<2>(); };
+        const Dual<2> living = below(0.25F);
+        const float light = split ? slotted(cracks, crack, seated.footprint(), 1.0F).light : 1.0F;
+
+        // --- [LAYERS]
+
+        const auto point = seated.coordinates();
+        const metal::float2x3 pixel(float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F));
+        const auto spread = [&](const Dual<2> at) __attribute__((always_inline)) { return at.pulled_back(metal::transpose(pixel)); };
+        const Strata_point upright{spread(point[1]), spread(point[2]), spread(point[0]), 0.0F, pixel};
+        const Dual<2> ring = rings.around({upright.along, upright.strike, upright.depth, 0.0F, pixel}, branch(seed, ringed));
+        const Strand_sample string = strings.sampled(straight_guide(seated, 0.0F, held.period));
+        const Dual<2> swell = crack.lift(motion, 1.0F - open) + crack.settled + healing.rise + ring * rings.rise + string.height * (1.0F - open);
+        const auto arrived = [&](const float radius, const float changing, const uint index) -> Dual<2> {
+            constexpr float settled = 4.0F;
+            constexpr float beside = 2.0F;
+            const float width = 0.5F * (furrows.spacing > 0.0F ? furrows.spacing : thick.value);
+            const Dual<2> gone = trunk.since(thick, stray, radius) * safe_div(1.0F, changing, 1.0F / FLT_EPSILON) + (split ? crack.influence(0.5F * width) * beside : Dual<2>());
+            const material_patches shed{.share = 0.5F, .size = patch_distance * width, .hurst = 0.74F, .stretch = safe_div(furrows.length, furrows.spacing), .seed = branch(branch(seed, lost), index)};
+            return metal::abs(gone.value) < settled ? shed(grown, gone) * sound : gone.value > 0.0F ? sound : Dual<2>();
+        };
+        const Change change = fold(Steps<field_rows_limit>(metal::subsat(faces.count, 1U)), Change{}, [&](const uint before, const Change prior) -> Change {
+            const uint next = before + 1U;
+            const Dual<2> share = arrived(faces.first[next].radius, faces.first[next].changing, next);
+            return share.value >= 1.0F - least_share ? Change{next, next} : share.value > least_share ? Change{prior.over, next, share} : prior;
+        });
+
+        // --- [FACES]
+
+        const Surface_state bed = held.with<&Surface_state::stock>(seated);
+        const float pulled = string.coverage() * unit_draws(uint2(string.element)).x;
+        const float depth = metal::exp(variety * parting.share * triangular_quantile(unit_draws(int4(as_type<int>(plate), 0, 0, 0), seed).x));
+        const auto toned = [&](const shading_surface_properties surface, const float shade, const Band_spectrum further, const float roughness) __attribute__((always_inline)) {
+            const Band_spectrum own = Pigment::from(Band_spectrum::reflecting(surface.base.rgb, surface.metamerism)).absorption;
+            const Band_spectrum seen = Pigment{own.mapped(further, [&](const float4 had, const float4 more) { return shade * metal::max(had + more, 0.0F); }), 1.0F}.opaque();
+            return with<&shading_surface_properties::base, &shading_surface_properties::metamerism, &shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
+                surface, float4(seen.color(), 1.0F), seen.metamerism(), roughness, roughness);
+        };
+        const auto faced = [&](const uint step, const Faced before) __attribute__((always_inline)) -> Faced {
+            const uint index = step == 0U ? change.under : change.over;
+            const material_bark_face face = index < faces.count ? material_bark_face(faces.first[index]) : material_bark_face{};
+            const uint field = branch(branch(seed, scales), index);
+            const Strata_point restored_point = face.scales.shedding.restored(upright, branch(field, folds));
+            const Shed_bark scale = face.scales.shed(with<&Strata_point::depth>(restored_point, restored_point.depth - upright.depth + spread(reached)), plate, face.turning, field);
+            const Shed_bark dropped = face.plates.active() ? face.plates.fallen(seated, face.turning, branch(field, lost)) : Shed_bark{0.0F};
+            const float2 newest = face.plates.active() ? dropped.recent : scale.recent;
+            const Particle_bed formed = face.skin.formed(bed);
+            const float left = face.skin.skin.thickness > 0.0F ? formed.covered.value : 1.0F;
+            const float2 recent = metal::mix(float2(1.0F, 0.0F), newest, left * (1.0F - pulled)) * (1.0F - open.value);
+            const auto skin = formed.surface();
+            const Surface_state pored = lengthened(face.lenticels, thick.value).settled(skin, 1.0F - rings.gathering * (1.0F - ring));
+            const auto from_skin = [&](const material_tone tone) { return Pigment::from(float3(tone.color)).absorption - Pigment::from(float3(face.skin.body.solved().color)).absorption; };
+            const float turned = mixed_roughness(pored.surface.roughness, face.turned.roughness, safe_div(recent.y, 1.0F - recent.x));
+            const auto weathered =
+                toned(pored.surface, depth * scale.shade, from_skin(face.fresh) * recent.x + from_skin(face.turned) * recent.y, mixed_roughness(turned, face.fresh.roughness, recent.x));
+            const Faced found{
+                pored.with<&Surface_state::surface, &Surface_state::constituent>(weathered, uint(material_bark_part_scale)),
+                scale.depth + dropped.depth,
+                1.0F - (1.0F - scale.broken) * (1.0F - dropped.broken),
+                scale.seen * dropped.seen,
+                dropped.years
             };
+            const auto joined = [&]() __attribute__((always_inline)) -> Faced {
+                return {
+                    blended(before.state, found.state, change.share),
+                    mix(before.depth, found.depth, change.share),
+                    mix(before.broken, found.broken, change.share),
+                    metal::mix(before.seen, found.seen, change.share.value),
+                    change.share.value > 0.5F ? found.years : before.years
+                };
+            };
+            return step == 0U ? found : joined();
         };
-        return step == 0U ? found : joined();
-    };
-    const Faced dressed = fold(Steps<2U>(change.under == change.over ? 1U : 2U), Faced{bed, 0.0F, 0.0F, 1.0F, INFINITY}, faced);
+        const Faced dressed = fold(Steps<2U>(change.under == change.over ? 1U : 2U), Faced{bed, 0.0F, 0.0F, 1.0F, INFINITY}, faced);
 
-    // --- [BREAKS]
+        // --- [BREAKS]
 
-    const Dual<2> kept = 1.0F - living;
-    const Dual<2> bare = 1.0F - (1.0F - open) * (1.0F - dressed.broken) * (1.0F - healing.cork) * (1.0F - ring * rings.torn) * kept;
-    const auto torn = [&]() __attribute__((always_inline)) {
-        const Surface_state inside = held.with<&Surface_state::stock>(stem) >> cork;
-        const Strand_sample fiber = fibers.sampled(straight_guide(stem, 0.0F, held.period));
-        const float shade = metal::exp(variety * fiber.coverage() * triangular_quantile(unit_draws(uint2(fiber.element)).x));
-        const auto broken = toned(inside.surface, depth * shade, 0.0F, inside.surface.roughness);
-        return blended(dressed.state, inside.with<&Surface_state::surface, &Surface_state::constituent>(broken, uint(material_bark_part_break)).raised(fiber.height), bare);
-    };
-    const Surface_state exposed = (bare.value > 0.0F ? torn() : dressed.state).raised(-mix(dressed.depth, worn, living));
-    const Dual<2> wooded = max(healing.open, below(1.0F));
-    const auto wooden = [&]() __attribute__((always_inline)) {
-        constexpr float fibrous = 1.0F / 14.0F;
-        const Surface_state inside = held.with<&Surface_state::stock>(stem * float3(fibrous, 1.0F, 1.0F)) >> wood;
-        return blended(exposed, inside.with<&Surface_state::constituent>(uint(material_bark_part_wood)), wooded);
-    };
-    const Surface_state opened = wooded.value > 0.0F ? wooden() : exposed;
+        const Dual<2> kept = 1.0F - living;
+        const Dual<2> bare = 1.0F - (1.0F - open) * (1.0F - dressed.broken) * (1.0F - healing.cork) * (1.0F - ring * rings.torn) * kept;
+        const auto torn = [&]() __attribute__((always_inline)) {
+            const Surface_state inside = held.with<&Surface_state::stock>(stem) >> cork;
+            const Strand_sample fiber = fibers.sampled(straight_guide(stem, 0.0F, held.period));
+            const float shade = metal::exp(variety * fiber.coverage() * triangular_quantile(unit_draws(uint2(fiber.element)).x));
+            const auto broken = toned(inside.surface, depth * shade, 0.0F, inside.surface.roughness);
+            return blended(dressed.state, inside.with<&Surface_state::surface, &Surface_state::constituent>(broken, uint(material_bark_part_break)).raised(fiber.height), bare);
+        };
+        const Surface_state exposed = (bare.value > 0.0F ? torn() : dressed.state).raised(-mix(dressed.depth, worn, living));
+        const Dual<2> wooded = max(healing.open, below(1.0F));
+        const auto wooden = [&]() __attribute__((always_inline)) {
+            constexpr float fibrous = 1.0F / 14.0F;
+            const Surface_state inside = held.with<&Surface_state::stock>(stem * float3(fibrous, 1.0F, 1.0F)) >> wood;
+            return blended(exposed, inside.with<&Surface_state::constituent>(uint(material_bark_part_wood)), wooded);
+        };
+        const Surface_state opened = wooded.value > 0.0F ? wooden() : exposed;
 
-    // --- [SURFACE]
+        // --- [SURFACE]
 
-    return opened
-        .with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::age>(held.stock,
-            living.value > 0.5F ? held.edge : max(held.edge, -crack.edge),
-            plate,
-            held.local_visibility * metal::mix(1.0F, dressed.seen * light, kept.value),
-            metal::min(held.age, dressed.years))
-        .raised(swell * kept);
+        return opened
+            .with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::age>(held.stock,
+                living.value > 0.5F ? held.edge : max(held.edge, -crack.edge),
+                plate,
+                held.local_visibility * metal::mix(1.0F, dressed.seen * light, kept.value),
+                metal::min(held.age, dressed.years))
+            .raised(swell * kept);
+    });
 }
 
 [[gnu::always_inline]] inline auto material_bark::operator()(const Surface_state held) const -> Surface_state {

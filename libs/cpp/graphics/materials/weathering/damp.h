@@ -123,22 +123,24 @@ struct material_rising_damp::Risen {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_rising_damp::risen(const Surface_state held) const -> Risen {
-    constexpr float wettest_year = 5.2F;
-    constexpr float highest_place = 4.0F;
-    const Surface_location at = held.site;
-    const Dual<2> above = height_over(held, foot);
-    const float highest = material_capillary_height(wall, years, wettest_year, 1.0F) * (1.0F + highest_place * unevenness);
-    const bool wet = highest > 0.0F && above.value < highest + fringe && held.pores.value > 0.0F;
-    const float salted = salinity * wall.evaporation.x * wall.open.x / Risen::crystal_density;
-    const auto strayed = [&](const uint lane) __attribute__((always_inline)) { return rough(at, patch_wavelength * reach, brownian, branch(seed, 8U + lane)).without_unresolved_variance(); };
-    return {
-        .damp = *this,
-        .wet = wet,
-        .falling = 1.0F - safe_div(material_capillary_height(wall, years, 0.0F, -1.0F), material_capillary_height(wall, years, 0.0F, 1.0F), 1.0F),
-        .above = above,
-        .draws = wet && unevenness > 0.0F ? collected<3U>(strayed) : metal::array<Dual<2>, 3>{},
-        .supply = wet ? min(held.pores / wall.water_content, 1.0F) * (uneven(at, patch, patchiness, branch(seed, 3U)) * salted) : Dual<2>()
-    };
+    return by_reference([&]() __attribute__((always_inline)) -> Risen {
+        constexpr float wettest_year = 5.2F;
+        constexpr float highest_place = 4.0F;
+        const Surface_location at = held.site;
+        const Dual<2> above = height_over(held, foot);
+        const float highest = material_capillary_height(wall, years, wettest_year, 1.0F) * (1.0F + highest_place * unevenness);
+        const bool wet = highest > 0.0F && above.value < highest + fringe && held.pores.value > 0.0F;
+        const float salted = salinity * wall.evaporation.x * wall.open.x / Risen::crystal_density;
+        const auto strayed = [&](const uint lane) __attribute__((always_inline)) { return rough(at, patch_wavelength * reach, brownian, branch(seed, 8U + lane)).without_unresolved_variance(); };
+        return {
+            .damp = *this,
+            .wet = wet,
+            .falling = 1.0F - safe_div(material_capillary_height(wall, years, 0.0F, -1.0F), material_capillary_height(wall, years, 0.0F, 1.0F), 1.0F),
+            .above = above,
+            .draws = wet && unevenness > 0.0F ? collected<3U>(strayed) : metal::array<Dual<2>, 3>{},
+            .supply = wet ? min(held.pores / wall.water_content, 1.0F) * (uneven(at, patch, patchiness, branch(seed, 3U)) * salted) : Dual<2>()
+        };
+    });
 }
 
 [[gnu::always_inline]] inline auto material_rising_damp::lost(const Surface_state held) const -> Surface_loss {

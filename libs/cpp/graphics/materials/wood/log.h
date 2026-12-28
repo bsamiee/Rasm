@@ -568,65 +568,72 @@ struct Grown_branch {
     }
 
     [[gnu::always_inline]] auto joined(const material_branches set, const Stem_point stem, const Stem_point held, const float eccentricity, const Wood_cut cut) const -> Stem_point {
-        const float flattening = 1.0F / (1.0F + set.trail);
-        const float growth = size * (climb.x - set.lead);
-        const float level = stem.along.value - seat;
-        const float2 plan = float2(stem.across.value, stem.through.value) * rotation(heading);
-        const float2 stalk(level * climb.y + plan.x * climb.x, level * climb.x - plan.x * climb.y);
-        const float thick = metal::min(stalk.x, life) * growth;
-        const bool present =
-            stalk.x > 0.0F && metal::length(float2(plan.y, stalk.y * flattening)) + stalk.y * eccentricity < thick * (1.0F + influence * set.collar) && stalk.x < shed + influence * thick;
+        return by_reference([&]() __attribute__((always_inline)) -> Stem_point {
+            const float flattening = 1.0F / (1.0F + set.trail);
+            const float growth = size * (climb.x - set.lead);
+            const float level = stem.along.value - seat;
+            const float2 plan = float2(stem.across.value, stem.through.value) * rotation(heading);
+            const float2 stalk(level * climb.y + plan.x * climb.x, level * climb.x - plan.x * climb.y);
+            const float thick = metal::min(stalk.x, life) * growth;
+            const bool present =
+                stalk.x > 0.0F && metal::length(float2(plan.y, stalk.y * flattening)) + stalk.y * eccentricity < thick * (1.0F + influence * set.collar) && stalk.x < shed + influence * thick;
 
-        const auto met = [&]() __attribute__((always_inline)) -> Stem_point {
-            const Dual<3> up = stem.along - seat;
-            const Dual<3> out = stem.across * heading.x + stem.through * heading.y;
-            const Dual<3> side = stem.through * heading.x - stem.across * heading.y;
-            const Dual<3> run = up * climb.y + out * climb.x;
-            const Dual<3> rise = up * climb.x - out * climb.y;
-            const Dual<3> radius = max(length(side, rise) + rise * eccentricity, FLT_EPSILON);
-            const Dual<3> reach = min(run, life) * growth;
-            const Dual<3> flow = reach * set.collar;
-            const bool live = run.value < life;
-            const Dual<3> scar = max(run - shed, 0.0F) / reach;
-            const Dual<3> healed = exp(-squared(scar));
-            const Dual<3> apart = max(length(side, rise * flattening) + rise * eccentricity - reach, 0.0F);
-            const Dual<3> lift = flow.value > 0.0F ? flow * exp(-apart / flow) * healed * 0.5F : Dual<3>(0.0F);
-            const Dual<2> rim = composed<3>(length(radius, max(run - (shed - reach), 0.0F)) - reach, cut.point);
-            const bool within = run.value < shed && rim.value < 0.0F;
-            const Dual<2> knot = run.value < shed ? shape_coverage(rim) : Dual<2>();
-            const float bark = run.value < shed && !live ? shape_coverage(rim - set.bark).value - knot.value : 0.0F;
-            const float ripening = metal::min(radius.value / reach.value, 1.0F);
-            const Dual<3> collar = max(reach + flow, FLT_EPSILON);
-            const Dual<3> give = exp(-squared(apart / collar)) * healed;
-            const Dual<3> aside = side * give;
-            const Dual<3> around = rise * give;
-            const float soaked = metal::max(knot.value * set.stain * metal::mix(0.5F, 1.0F, ripening * ripening), bark);
-            const auto entered = [&]() __attribute__((always_inline)) {
-                return with<&Stem_point::growth, &Stem_point::along, &Stem_point::across, &Stem_point::through, &Stem_point::limb, &Stem_point::size, &Stem_point::swing>(
-                    held, live ? held.growth - lift + (radius - reach) / size : radius / size - cut.pith, run, side, rise, name, size, 0.0F);
+            const auto met = [&]() __attribute__((always_inline)) -> Stem_point {
+                const Dual<3> up = stem.along - seat;
+                const Dual<3> out = stem.across * heading.x + stem.through * heading.y;
+                const Dual<3> side = stem.through * heading.x - stem.across * heading.y;
+                const Dual<3> run = up * climb.y + out * climb.x;
+                const Dual<3> rise = up * climb.x - out * climb.y;
+                const Dual<3> radius = max(length(side, rise) + rise * eccentricity, FLT_EPSILON);
+                const Dual<3> reach = min(run, life) * growth;
+                const Dual<3> flow = reach * set.collar;
+                const bool live = run.value < life;
+                const Dual<3> scar = max(run - shed, 0.0F) / reach;
+                const Dual<3> healed = exp(-squared(scar));
+                const Dual<3> apart = max(length(side, rise * flattening) + rise * eccentricity - reach, 0.0F);
+                const Dual<3> lift = flow.value > 0.0F ? flow * exp(-apart / flow) * healed * 0.5F : Dual<3>(0.0F);
+                const Dual<2> rim = composed<3>(length(radius, max(run - (shed - reach), 0.0F)) - reach, cut.point);
+                const bool within = run.value < shed && rim.value < 0.0F;
+                const Dual<2> knot = run.value < shed ? shape_coverage(rim) : Dual<2>();
+                const float bark = run.value < shed && !live ? shape_coverage(rim - set.bark).value - knot.value : 0.0F;
+                const float ripening = metal::min(radius.value / reach.value, 1.0F);
+                const Dual<3> collar = max(reach + flow, FLT_EPSILON);
+                const Dual<3> give = exp(-squared(apart / collar)) * healed;
+                const Dual<3> aside = side * give;
+                const Dual<3> around = rise * give;
+                const float soaked = metal::max(knot.value * set.stain * metal::mix(0.5F, 1.0F, ripening * ripening), bark);
+                const auto entered = [&]() __attribute__((always_inline)) {
+                    return with<&Stem_point::growth, &Stem_point::along, &Stem_point::across, &Stem_point::through, &Stem_point::limb, &Stem_point::size, &Stem_point::swing>(
+                        held, live ? held.growth - lift + (radius - reach) / size : radius / size - cut.pith, run, side, rise, name, size, 0.0F);
+                };
+                return with<&Stem_point::knot, &Stem_point::bark, &Stem_point::resin>(within ? entered() : held.drawn(-lift, -around * climb.x, aside * heading.y, -aside * heading.x),
+                    max(held.knot, knot),
+                    metal::max(held.bark, bark),
+                    metal::max(held.resin, soaked));
             };
-            return with<&Stem_point::knot, &Stem_point::bark, &Stem_point::resin>(
-                within ? entered() : held.drawn(-lift, -around * climb.x, aside * heading.y, -aside * heading.x), max(held.knot, knot), metal::max(held.bark, bark), metal::max(held.resin, soaked));
-        };
-        return present && size > 0.0F ? met() : held;
+            return present && size > 0.0F ? met() : held;
+        });
     }
 };
 
 [[gnu::always_inline]] static inline auto branched(const material_branches set, const Stem_point stem, const float eccentricity, const Wood_cut cut, const uint field) -> Stem_point {
-    const float reached = metal::length(float2(stem.across.value, stem.through.value));
-    return fold(Steps<field_rows_limit>(set.limbs.count), stem, [&](const uint row, const thread Stem_point& below) __attribute__((always_inline)) {
-        const material_branch limb = set.limbs.first[row];
-        const bool scattered = limb.spacing > 0.0F;
-        const float2 climb = bearing(limb.rise);
-        const float outmost = limb.size * metal::exp2(limb.spread) * limb.life * 1.5F * (climb.x - set.lead) * (1.0F + Grown_branch::influence * set.collar);
-        const float middle = stem.along.value - reached * climb.y / climb.x;
-        const float margin = metal::max(outmost * (1.0F + set.trail) / climb.x, 0.0F) + 0.5F * limb.stagger * limb.spacing * (1.0F + limb.stagger);
-        const int first = scattered ? int(metal::ceil((metal::min(stem.along.value, middle) - margin) / limb.spacing - 0.5F)) : 0;
-        const int last = scattered ? int(metal::floor((metal::max(stem.along.value, middle) + margin) / limb.spacing - 0.5F)) : 0;
-        return fold(Steps<64U>(limb.size * limb.life > 0.0F ? uint(metal::max(last - first + 1, 0)) : 0U), below, [&](const uint next, const thread Stem_point& grown) __attribute__((always_inline)) {
-            return fold(Steps<material_whorl_branches>(scattered ? limb.count : 1U), grown, [&](const uint index, const thread Stem_point& held) __attribute__((always_inline)) {
-                return Grown_branch::of(limb, first + int(next), index, branch(field, row)).joined(set, stem, held, eccentricity, cut);
-            });
+    return by_reference([&]() __attribute__((always_inline)) -> Stem_point {
+        const float reached = metal::length(float2(stem.across.value, stem.through.value));
+        return fold(Steps<field_rows_limit>(set.limbs.count), stem, [&](const uint row, const thread Stem_point& below) __attribute__((always_inline)) {
+            const material_branch limb = set.limbs.first[row];
+            const bool scattered = limb.spacing > 0.0F;
+            const float2 climb = bearing(limb.rise);
+            const float outmost = limb.size * metal::exp2(limb.spread) * limb.life * 1.5F * (climb.x - set.lead) * (1.0F + Grown_branch::influence * set.collar);
+            const float middle = stem.along.value - reached * climb.y / climb.x;
+            const float margin = metal::max(outmost * (1.0F + set.trail) / climb.x, 0.0F) + 0.5F * limb.stagger * limb.spacing * (1.0F + limb.stagger);
+            const int first = scattered ? int(metal::ceil((metal::min(stem.along.value, middle) - margin) / limb.spacing - 0.5F)) : 0;
+            const int last = scattered ? int(metal::floor((metal::max(stem.along.value, middle) + margin) / limb.spacing - 0.5F)) : 0;
+            return fold(
+                Steps<64U>(limb.size * limb.life > 0.0F ? uint(metal::max(last - first + 1, 0)) : 0U), below, [&](const uint next, const thread Stem_point& grown) __attribute__((always_inline)) {
+                    return fold(Steps<material_whorl_branches>(scattered ? limb.count : 1U), grown, [&](const uint index, const thread Stem_point& held) __attribute__((always_inline)) {
+                        return Grown_branch::of(limb, first + int(next), index, branch(field, row)).joined(set, stem, held, eccentricity, cut);
+                    });
+                });
         });
     });
 }
@@ -690,70 +697,74 @@ inline auto material_vessels::mean(const Dual<2> occupied, const float slant) co
 
 template <typename Present>
 [[gnu::always_inline]] inline auto material_vessels::cut(const Grain_point at, const float2 facing, const float straight, const uint field, const Present present) const -> Lumen_sample {
-    const float slant = metal::length(facing);
-    const float2 down = slant > FLT_EPSILON ? facing / slant : float2(0.0F, 1.0F);
-    const float triangle = metal::sqrt(0.5F * metal::sqrt(3.0F));
-    const float2 spacing = pitch() * float2(1.0F / triangle, triangle);
-    const float2 place = at.section();
-    const float2 span = metal::abs(float2(at.across.slope.x, at.through.slope.x)) + metal::abs(float2(at.across.slope.y, at.through.slope.y));
-    const float travel = weave * pitch();
-    const float stride = M_PI_2_F * (metal::abs(at.along.slope.x) + metal::abs(at.along.slope.y));
-    const int row = int(metal::floor(place.y / spacing.y));
-    return fold(Steps<9U>(), Lumen_sample{}, [&](const uint index, const Lumen_sample held) {
-        const int line = row + int(index / 3U) - 1;
-        const float stagger = 0.5F * float(line & 1);
-        const int column = int(metal::floor(place.x / spacing.x - stagger)) + int(index % 3U) - 1;
-        const metal::float2x4 draw = paired_draws(hashed(int4(column, line, 0, 0), field));
-        const float2 grid(float(column) + stagger + 0.5F, float(line) + 0.5F);
-        const float2 offset = metal::fma(-grid, spacing, place) - disorder * (2.0F * draw[0].xy - 1.0F) * spacing;
-        const float frequency = safe_div(1.0F + 2.0F * draw[1].x, straight);
-        const float radius = 0.5F * diameter * metal::exp2(spread * triangular_quantile(draw[0].z));
-        const float2 reach = radius + 0.5F * span + travel * (1.0F + stride * frequency);
-        const auto met = [&]() -> Lumen_sample {
-            const Dual<2> wave = at.along * frequency + 2.0F * draw[1].y;
-            const Dual<2> x = at.across - place.x + offset.x - cospi(wave) * travel;
-            const Dual<2> y = at.through - place.y + offset.y - cospi(wave - 0.5F) * travel;
-            const float2 local(x.value, y.value);
-            const float beyond = safe_div(metal::dot(local, local - 2.0F * place), metal::length(place - local) + metal::length(place));
-            const auto between_plugs = [&] {
-                const Dual<2> length_along = at.along / run + draw[1].z;
-                const float number = metal::floor(length_along.value);
-                const float shut = metal::min(plugged * (0.5F + unit_draws(int4(column, line, int(number), 1), field).x), 0.9F);
-                const Dual<2> past = saturate((abs(length_along - (number + 0.5F)) - 0.5F * shut) * (4.0F / (1.0F - shut)));
-                return max(past * (2.0F - past), 0x1p-10F);
+    return by_reference([&]() __attribute__((always_inline)) -> Lumen_sample {
+        const float slant = metal::length(facing);
+        const float2 down = slant > FLT_EPSILON ? facing / slant : float2(0.0F, 1.0F);
+        const float triangle = metal::sqrt(0.5F * metal::sqrt(3.0F));
+        const float2 spacing = pitch() * float2(1.0F / triangle, triangle);
+        const float2 place = at.section();
+        const float2 span = metal::abs(float2(at.across.slope.x, at.through.slope.x)) + metal::abs(float2(at.across.slope.y, at.through.slope.y));
+        const float travel = weave * pitch();
+        const float stride = M_PI_2_F * (metal::abs(at.along.slope.x) + metal::abs(at.along.slope.y));
+        const int row = int(metal::floor(place.y / spacing.y));
+        return fold(Steps<9U>(), Lumen_sample{}, [&](const uint index, const Lumen_sample held) {
+            const int line = row + int(index / 3U) - 1;
+            const float stagger = 0.5F * float(line & 1);
+            const int column = int(metal::floor(place.x / spacing.x - stagger)) + int(index % 3U) - 1;
+            const metal::float2x4 draw = paired_draws(hashed(int4(column, line, 0, 0), field));
+            const float2 grid(float(column) + stagger + 0.5F, float(line) + 0.5F);
+            const float2 offset = metal::fma(-grid, spacing, place) - disorder * (2.0F * draw[0].xy - 1.0F) * spacing;
+            const float frequency = safe_div(1.0F + 2.0F * draw[1].x, straight);
+            const float radius = 0.5F * diameter * metal::exp2(spread * triangular_quantile(draw[0].z));
+            const float2 reach = radius + 0.5F * span + travel * (1.0F + stride * frequency);
+            const auto met = [&]() -> Lumen_sample {
+                const Dual<2> wave = at.along * frequency + 2.0F * draw[1].y;
+                const Dual<2> x = at.across - place.x + offset.x - cospi(wave) * travel;
+                const Dual<2> y = at.through - place.y + offset.y - cospi(wave - 0.5F) * travel;
+                const float2 local(x.value, y.value);
+                const float beyond = safe_div(metal::dot(local, local - 2.0F * place), metal::length(place - local) + metal::length(place));
+                const auto between_plugs = [&] {
+                    const Dual<2> length_along = at.along / run + draw[1].z;
+                    const float number = metal::floor(length_along.value);
+                    const float shut = metal::min(plugged * (0.5F + unit_draws(int4(column, line, int(number), 1), field).x), 0.9F);
+                    const Dual<2> past = saturate((abs(length_along - (number + 0.5F)) - 0.5F * shut) * (4.0F / (1.0F - shut)));
+                    return max(past * (2.0F - past), 0x1p-10F);
+                };
+                const Dual<2> wide = closed() > 0.0F ? between_plugs() * radius : Dual<2>(radius);
+                const auto opened = [&]() -> Lumen_sample {
+                    const Disc_moments disc = disc_moments(x / wide, y / wide);
+                    const Dual<2> covered = disc.covered().without_unresolved_variance();
+                    const Dual<2> across = disc.first(0U) * down[1] - disc.first(1U) * down[0];
+                    const Dual<2> through = disc.first(0U) * down[0] + disc.first(1U) * down[1];
+                    const Dual<2> chord = sqrt(max((covered - across) * (covered + across), 0.0F));
+                    const Dual<2> wall = wide * max(chord + through, 0.0F);
+                    const float lost = safe_div(1.0F - covered.value, covered.value);
+                    const float2 rate = wall.slope - safe_div(wall.value, covered.value) * covered.slope;
+                    const Dual<2> hollow = wall + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), lost * wall.value * wall.value, Dual<2>::outer(rate, rate * lost));
+                    const float side = metal::smoothstep(0.0F, 2.0F * radius, slant * cell());
+                    return {covered, mix(max(disc.bowl(), 0.0F) * cell(), hollow * (1.0F / metal::max(slant, 2.0F * radius / cell())), side)};
+                };
+                return draw[0].w < present(beyond) ? opened() : Lumen_sample{};
             };
-            const Dual<2> wide = closed() > 0.0F ? between_plugs() * radius : Dual<2>(radius);
-            const auto opened = [&]() -> Lumen_sample {
-                const Disc_moments disc = disc_moments(x / wide, y / wide);
-                const Dual<2> covered = disc.covered().without_unresolved_variance();
-                const Dual<2> across = disc.first(0U) * down[1] - disc.first(1U) * down[0];
-                const Dual<2> through = disc.first(0U) * down[0] + disc.first(1U) * down[1];
-                const Dual<2> chord = sqrt(max((covered - across) * (covered + across), 0.0F));
-                const Dual<2> wall = wide * max(chord + through, 0.0F);
-                const float lost = safe_div(1.0F - covered.value, covered.value);
-                const float2 rate = wall.slope - safe_div(wall.value, covered.value) * covered.slope;
-                const Dual<2> hollow = wall + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), lost * wall.value * wall.value, Dual<2>::outer(rate, rate * lost));
-                const float side = metal::smoothstep(0.0F, 2.0F * radius, slant * cell());
-                return {covered, mix(max(disc.bowl(), 0.0F) * cell(), hollow * (1.0F / metal::max(slant, 2.0F * radius / cell())), side)};
-            };
-            return draw[0].w < present(beyond) ? opened() : Lumen_sample{};
-        };
-        return radius > 0.0F && metal::all(metal::abs(offset) < reach) ? held + met() : held;
+            return radius > 0.0F && metal::all(metal::abs(offset) < reach) ? held + met() : held;
+        });
     });
 }
 
 template <typename Present>
 [[gnu::always_inline]] inline auto material_vessels::seen(const Grain_point at, const float2 facing, const float straight, const uint field, const Dual<2> occupied, const Present present) const
     -> Lumen_sample {
-    const Dual<2> resolved = frequency_clamp(at.pixel() / pitch());
-    const auto gathered = [&] {
-        const Surface_location place = at.location();
-        const float3 extent(run > 0.0F ? run : straight, float2(pitch()));
-        const Shot_noise number = shot_noise(place.point, metal::float2x3(place.dx, place.dy), metal::float2x2(0.0F), extent, safe_div(1.0F, occupied.value), branch(field, 2U));
-        return mean(occupied, metal::length(facing)) * (number.share * (1.0F - resolved));
-    };
-    const Lumen_sample even = resolved.value < 1.0F ? gathered() : Lumen_sample{};
-    return resolved.value > 0.0F ? cut(at, facing, straight, field, present) * resolved + even : even;
+    return by_reference([&]() __attribute__((always_inline)) -> Lumen_sample {
+        const Dual<2> resolved = frequency_clamp(at.pixel() / pitch());
+        const auto gathered = [&] {
+            const Surface_location place = at.location();
+            const float3 extent(run > 0.0F ? run : straight, float2(pitch()));
+            const Shot_noise number = shot_noise(place.point, metal::float2x3(place.dx, place.dy), metal::float2x2(0.0F), extent, safe_div(1.0F, occupied.value), branch(field, 2U));
+            return mean(occupied, metal::length(facing)) * (number.share * (1.0F - resolved));
+        };
+        const Lumen_sample even = resolved.value < 1.0F ? gathered() : Lumen_sample{};
+        return resolved.value > 0.0F ? cut(at, facing, straight, field, present) * resolved + even : even;
+    });
 }
 
 [[gnu::always_inline]] static inline auto sample_vessel_relief(
@@ -840,55 +851,57 @@ inline auto material_fibers::sample_mottle(const Surface_location& at, const uin
 }
 
 [[gnu::always_inline]] inline auto material_fibers::faced(const Surface_state held, const Surface_location at, const float3 axis, const Cut_wood wood) const -> Surface_state {
-    struct Cell_run {
-        float level;
-        float dive;
-        float2 lean;
-        float2 stretch;
-        Dual<2> ribs;
-    };
-
-    const float open = wood.cells.pore.share.value;
-    const float walls = slope * (1.0F - wood.cells.solid.value);
-    const auto run = [&](const float3 way, const float share) -> Cell_run {
-        const float3 laid = way * surface_axes(at);
-        const float level = 1.0F - laid.z * laid.z;
-        const float dive = -laid.z * metal::rsqrt(metal::max(level, FLT_EPSILON));
-        const float2 across = at.differential(metal::cross(at.normal(), way));
-        const float power = walls * walls * share;
-        return {
-            share * level,
-            dive,
-            laid.xy * dive,
-            float2(laid.y * laid.y - laid.x * laid.x, -2.0F * laid.x * laid.y),
-            at.hidden(power * laid.z * laid.z) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, power * Dual<2>::outer(across, across))
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        struct Cell_run {
+            float level;
+            float dive;
+            float2 lean;
+            float2 stretch;
+            Dual<2> ribs;
         };
-    };
-    const Cell_run axial = run(axis, 1.0F - wood.radiating);
-    const Cell_run radial = run(wood.radiating > 0.0F ? float3(wood.ray) : axis, wood.radiating);
-    const float level = axial.level + radial.level;
-    const float crossing = safe_div(radial.level, level);
-    const float parted = crossing * (1.0F - crossing);
-    const float2 apart = radial.lean - axial.lean;
-    const float along = roughness_variance(roughness);
-    const float broad = 0.5F + 0.5F * along + parted * metal::length_squared(apart);
-    const float2 stretched = 0.5F * (1.0F - along) * metal::mix(axial.stretch, radial.stretch, crossing) + parted * float2(apart.x * apart.x - apart.y * apart.y, 2.0F * apart.x * apart.y);
-    const auto face = with<&shading_surface_properties::base, &shading_surface_properties::ior, &shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
-        held.surface, float4(wood.tint, 1.0F), cellulose_index, roughness, diffuse_roughness);
-    const auto lustrous = with<&shading_surface_properties::haze,
-        &shading_surface_properties::haze_roughness,
-        &shading_surface_properties::haze_anisotropy,
-        &shading_surface_properties::haze_lean,
-        &shading_surface_properties::haze_within>(with_lumens(face, wood.floor, wood.mouth, open),
-        float4(float3(1.0F), metal::saturate(luster * wood.flash * (1.0F - open) * level)),
-        variance_roughness(metal::min(broad, 1.0F)),
-        stretched / broad,
-        metal::mix(axial.lean, radial.lean, crossing),
-        1.0F);
-    return wood.cells
-        .in(held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::constituent_cleavage>(
-            lustrous, wood.kind, Dual<2>(0.0F, at.differential(axis) * (axial.dive * (1.0F - wood.radiating)))))
-        .raised(wood.relief - wood.cells.pore.depth + mix(metal::any(wood.furrows.slope != 0.0F) ? wood.furrows * walls : axial.ribs + radial.ribs, Dual<2>(), wood.cells.pore.share));
+
+        const float open = wood.cells.pore.share.value;
+        const float walls = slope * (1.0F - wood.cells.solid.value);
+        const auto run = [&](const float3 way, const float share) -> Cell_run {
+            const float3 laid = way * surface_axes(at);
+            const float level = 1.0F - laid.z * laid.z;
+            const float dive = -laid.z * metal::rsqrt(metal::max(level, FLT_EPSILON));
+            const float2 across = at.differential(metal::cross(at.normal(), way));
+            const float power = walls * walls * share;
+            return {
+                share * level,
+                dive,
+                laid.xy * dive,
+                float2(laid.y * laid.y - laid.x * laid.x, -2.0F * laid.x * laid.y),
+                at.hidden(power * laid.z * laid.z) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, power * Dual<2>::outer(across, across))
+            };
+        };
+        const Cell_run axial = run(axis, 1.0F - wood.radiating);
+        const Cell_run radial = run(wood.radiating > 0.0F ? float3(wood.ray) : axis, wood.radiating);
+        const float level = axial.level + radial.level;
+        const float crossing = safe_div(radial.level, level);
+        const float parted = crossing * (1.0F - crossing);
+        const float2 apart = radial.lean - axial.lean;
+        const float along = roughness_variance(roughness);
+        const float broad = 0.5F + 0.5F * along + parted * metal::length_squared(apart);
+        const float2 stretched = 0.5F * (1.0F - along) * metal::mix(axial.stretch, radial.stretch, crossing) + parted * float2(apart.x * apart.x - apart.y * apart.y, 2.0F * apart.x * apart.y);
+        const auto face = with<&shading_surface_properties::base, &shading_surface_properties::ior, &shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
+            held.surface, float4(wood.tint, 1.0F), cellulose_index, roughness, diffuse_roughness);
+        const auto lustrous = with<&shading_surface_properties::haze,
+            &shading_surface_properties::haze_roughness,
+            &shading_surface_properties::haze_anisotropy,
+            &shading_surface_properties::haze_lean,
+            &shading_surface_properties::haze_within>(with_lumens(face, wood.floor, wood.mouth, open),
+            float4(float3(1.0F), metal::saturate(luster * wood.flash * (1.0F - open) * level)),
+            variance_roughness(metal::min(broad, 1.0F)),
+            stretched / broad,
+            metal::mix(axial.lean, radial.lean, crossing),
+            1.0F);
+        return wood.cells
+            .in(held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::constituent_cleavage>(
+                lustrous, wood.kind, Dual<2>(0.0F, at.differential(axis) * (axial.dive * (1.0F - wood.radiating)))))
+            .raised(wood.relief - wood.cells.pore.depth + mix(metal::any(wood.furrows.slope != 0.0F) ? wood.furrows * walls : axial.ribs + radial.ribs, Dual<2>(), wood.cells.pore.share));
+    });
 }
 
 // --- [GROWTH_RINGS]
@@ -987,40 +1000,42 @@ inline auto material_log_stain::reached(const Grain_point& at, const float radiu
 // --- [SURFACE_SAMPLING]
 
 [[gnu::always_inline]] inline auto material_log::dried(const Surface_state board, const Wood_cut cut) const -> Surface_state {
-    const Surface_location within = board.unit.within;
-    const metal::float2x2 steps(within.dx.xy, within.dy.xy);
-    const float3 half_extent(board.unit.half_extent);
-    const auto shrunk = [&]() __attribute__((always_inline)) {
-        const Surface_location at = cut.location();
-        const metal::float2x3 frame = metal::float2x3(at.dx, at.dy) * inverted(steps);
-        const float2 middle = (at.point - frame * within.point.xy).yz;
-        const float2 across = frame[1].yz;
-        const float2 outward = metal::cross(frame[0], frame[1]).yz;
-        const float distance = metal::length(middle);
-        const float nearness = safe_div(1.0F, distance);
-        const float2 lost = drying * float2(wood.radial_shrinkage, wood.tangential_shrinkage);
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const Surface_location within = board.unit.within;
+        const metal::float2x2 steps(within.dx.xy, within.dy.xy);
+        const float3 half_extent(board.unit.half_extent);
+        const auto shrunk = [&]() __attribute__((always_inline)) {
+            const Surface_location at = cut.location();
+            const metal::float2x3 frame = metal::float2x3(at.dx, at.dy) * inverted(steps);
+            const float2 middle = (at.point - frame * within.point.xy).yz;
+            const float2 across = frame[1].yz;
+            const float2 outward = metal::cross(frame[0], frame[1]).yz;
+            const float distance = metal::length(middle);
+            const float nearness = safe_div(1.0F, distance);
+            const float2 lost = drying * float2(wood.radial_shrinkage, wood.tangential_shrinkage);
 
-        const Dual<2> y = cut.point[1].without_unresolved_variance();
-        const Dual<2> z = cut.point[2].without_unresolved_variance() + cut.pith;
-        const Dual<2> beside = plane_axis(within, float2(0.0F, 1.0F));
-        const Dual<2> swing = safe_div(z * middle.x - y * middle.y, length(y, z)) * nearness;
-        const Dual<2> lever = z * outward.x - y * outward.y;
-        const float leaning = wedge(middle, across) * nearness * (middle.y * outward.x - middle.x * outward.y) * nearness;
-        const float winding = 2.0F * wood.spiral * lost.y / ((1.0F + lost.y) * metal::length(float2(distance, half_extent.y)));
-        const Dual<2> rise = (swing * lever - beside * leaning) * (lost.y - lost.x) + plane_axis(within, float2(1.0F, 0.0F)) * beside * winding;
+            const Dual<2> y = cut.point[1].without_unresolved_variance();
+            const Dual<2> z = cut.point[2].without_unresolved_variance() + cut.pith;
+            const Dual<2> beside = plane_axis(within, float2(0.0F, 1.0F));
+            const Dual<2> swing = safe_div(z * middle.x - y * middle.y, length(y, z)) * nearness;
+            const Dual<2> lever = z * outward.x - y * outward.y;
+            const float leaning = wedge(middle, across) * nearness * (middle.y * outward.x - middle.x * outward.y) * nearness;
+            const float winding = 2.0F * wood.spiral * lost.y / ((1.0F + lost.y) * metal::length(float2(distance, half_extent.y)));
+            const Dual<2> rise = (swing * lever - beside * leaning) * (lost.y - lost.x) + plane_axis(within, float2(1.0F, 0.0F)) * beside * winding;
 
-        const float spanned = half_extent.y * half_extent.y / 3.0F;
-        const float inward = metal::dot(across, middle);
-        const float strain = metal::mix(lost.y, lost.x, (inward * inward + spanned) / (distance * distance + spanned));
-        const float narrowed = metal::max(strain * half_extent.y, -0.5F * (metal::min(board.edge.value, 0.0F) + board.gap.value));
-        const float2 inside = half_extent.xy - metal::abs(within.point.xy);
-        const auto unit = with<&Surface_unit::half_extent>(board.unit, metal::packed_float3(half_extent - float3(0.0F, narrowed, 0.0F)));
-        return board
-            .with<&Surface_state::edge, &Surface_state::gap, &Surface_state::unit>(
-                inside.y < inside.x ? board.edge + narrowed : board.edge, board.gap + (board.edge.value < 0.0F ? narrowed : 2.0F * narrowed), unit)
-            .raised(rise);
-    };
-    return drying != 0.0F && metal::isfinite(half_extent.y) && metal::determinant(steps) != 0.0F ? by_reference(shrunk) : board;
+            const float spanned = half_extent.y * half_extent.y / 3.0F;
+            const float inward = metal::dot(across, middle);
+            const float strain = metal::mix(lost.y, lost.x, (inward * inward + spanned) / (distance * distance + spanned));
+            const float narrowed = metal::max(strain * half_extent.y, -0.5F * (metal::min(board.edge.value, 0.0F) + board.gap.value));
+            const float2 inside = half_extent.xy - metal::abs(within.point.xy);
+            const auto unit = with<&Surface_unit::half_extent>(board.unit, metal::packed_float3(half_extent - float3(0.0F, narrowed, 0.0F)));
+            return board
+                .with<&Surface_state::edge, &Surface_state::gap, &Surface_state::unit>(
+                    inside.y < inside.x ? board.edge + narrowed : board.edge, board.gap + (board.edge.value < 0.0F ? narrowed : 2.0F * narrowed), unit)
+                .raised(rise);
+        };
+        return drying != 0.0F && metal::isfinite(half_extent.y) && metal::determinant(steps) != 0.0F ? by_reference(shrunk) : board;
+    });
 }
 
 [[gnu::always_inline]] inline auto material_log::grown(const Surface_state held, const Wood_cut flat) const -> Surface_state {

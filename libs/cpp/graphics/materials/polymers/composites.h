@@ -161,33 +161,35 @@ struct Tow_lay {
 // --- [CHOPPED_FIBERS]
 
 [[gnu::always_inline]] inline auto material_chips::pressed(const Surface_state held) const -> Cloth_layer {
-    const Strand_sample sample = chips.sampled<material_strand_visits / 2U>(straight_guide(held.stock, 0.0F, held.period), fiber);
-    const float cover = sample.coverage();
-    const float resolved = sample.order > 0.0F ? frequency_clamp(metal::length(sample.offset.slope) / chips.width) : 0.0F;
-    const float2 draw = normal_quantile(unit_draws(sample.element, 1U).xyz).xy;
-    const auto towed = [&]() __attribute__((always_inline)) {
-        const Dual<2> phase = sample.offset / tow_pitch;
-        const Dual<2> seen = sample.order > 0.0F ? frequency_clamp(length(gradient(phase))) : 0.0F;
-        const float power = 0.5F * M_PI_F * M_PI_F * tow_rise * tow_rise * cover;
-        const Dual<2> spread = sample.order > 0.0F ? hidden(phase, power, seen.value) : held.stock.hidden(power / (tow_pitch * tow_pitch));
-        return (0.5F + 0.5F * seen * cospi(phase * 2.0F)) * (tow_rise * sample.area()) + spread;
-    };
-    const Dual<2> packets = tow_pitch * tow_rise * cover > 0.0F ? towed() : Dual<2>();
-    const Dual<2> tilted = sample.offset * (tilt * resolved * draw.x) * sample.area();
-    const Dual<2> rise = sample.height + sample.texture.rise.field() + packets + tilted;
-    const float2 lean = metric_relief(held.stock, rise).slope;
-    const float2 run = metric_relief(held.stock, sample.run).slope * sample.half_length;
-    const float2 way = run + safe_div(sample.texture.drift, cover) * float2(-run.y, run.x);
-    const float standing = sample.half_length > 0.0F ? metal::sqrt(metal::saturate(1.0F - metal::length_squared(run))) : 0.0F;
-    const float3 axis = safe_normalize(float3(way, metal::dot(way, lean) + standing));
-    const float3 dyed = float3(color) * lognormal(shade * resolved, draw.y) * metal::exp(safe_div(sample.texture.tone, cover));
-    const Cloth_sample laid = Cloth_sample::lying(fiber, dyed, axis, metal::normalize(float3(-lean, 1.0F)), 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
-    const auto surface = with<&shading_surface_properties::opacity>(laid.lit(held.surface), 1.0F);
-    return {
-        held.raised(rise + hidden(sample.texture.spread) + held.stock.hidden(tilt * tilt * cover, resolved))
-            .with<&Surface_state::surface, &Surface_state::element>(surface, cover > 0.5F ? sample.element : held.element),
-        sample.area()
-    };
+    return by_reference([&]() __attribute__((always_inline)) -> Cloth_layer {
+        const Strand_sample sample = chips.sampled<material_strand_visits / 2U>(straight_guide(held.stock, 0.0F, held.period), fiber);
+        const float cover = sample.coverage();
+        const float resolved = sample.order > 0.0F ? frequency_clamp(metal::length(sample.offset.slope) / chips.width) : 0.0F;
+        const float2 draw = normal_quantile(unit_draws(sample.element, 1U).xyz).xy;
+        const auto towed = [&]() __attribute__((always_inline)) {
+            const Dual<2> phase = sample.offset / tow_pitch;
+            const Dual<2> seen = sample.order > 0.0F ? frequency_clamp(length(gradient(phase))) : 0.0F;
+            const float power = 0.5F * M_PI_F * M_PI_F * tow_rise * tow_rise * cover;
+            const Dual<2> spread = sample.order > 0.0F ? hidden(phase, power, seen.value) : held.stock.hidden(power / (tow_pitch * tow_pitch));
+            return (0.5F + 0.5F * seen * cospi(phase * 2.0F)) * (tow_rise * sample.area()) + spread;
+        };
+        const Dual<2> packets = tow_pitch * tow_rise * cover > 0.0F ? towed() : Dual<2>();
+        const Dual<2> tilted = sample.offset * (tilt * resolved * draw.x) * sample.area();
+        const Dual<2> rise = sample.height + sample.texture.rise.field() + packets + tilted;
+        const float2 lean = metric_relief(held.stock, rise).slope;
+        const float2 run = metric_relief(held.stock, sample.run).slope * sample.half_length;
+        const float2 way = run + safe_div(sample.texture.drift, cover) * float2(-run.y, run.x);
+        const float standing = sample.half_length > 0.0F ? metal::sqrt(metal::saturate(1.0F - metal::length_squared(run))) : 0.0F;
+        const float3 axis = safe_normalize(float3(way, metal::dot(way, lean) + standing));
+        const float3 dyed = float3(color) * lognormal(shade * resolved, draw.y) * metal::exp(safe_div(sample.texture.tone, cover));
+        const Cloth_sample laid = Cloth_sample::lying(fiber, dyed, axis, metal::normalize(float3(-lean, 1.0F)), 0.0F, 0.5F * fiber.roundness * fiber.roundness, sample.element);
+        const auto surface = with<&shading_surface_properties::opacity>(laid.lit(held.surface), 1.0F);
+        return {
+            held.raised(rise + hidden(sample.texture.spread) + held.stock.hidden(tilt * tilt * cover, resolved))
+                .with<&Surface_state::surface, &Surface_state::element>(surface, cover > 0.5F ? sample.element : held.element),
+            sample.area()
+        };
+    });
 }
 
 // --- [HONEYCOMB]
@@ -207,43 +209,45 @@ inline auto material_honeycomb::dimpled(const Surface_location& at, const Patter
 }
 
 [[gnu::always_inline]] inline auto material_honeycomb::cut(const Surface_state held, const float depth, const material_constituent adhesive) const -> Surface_state {
-    constexpr float mean_sheets = 4.0F / 3.0F;
-    constexpr float mean_reach = 0.446F;
-    constexpr float steepness = 1.2F;
-    constexpr float shallowest = 0x1p-10F;
-    constexpr float glued = 0.75F;
-    const Surface_location at = held.stock;
-    const float2 row = bearing(M_PI_F / 3.0F);
-    const float3 outward = at.normal();
-    const auto place = in_plane(at);
-    const Pattern_cell found = cells(held.period.on(at)).cell(float2(0.0F), at.point.xy);
-    const auto offset = place - found.middle;
-    const float half_wall = 0.5F * wall * (metal::abs(found.wall.x) > glued ? 2.0F : 1.0F);
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        constexpr float mean_sheets = 4.0F / 3.0F;
+        constexpr float mean_reach = 0.446F;
+        constexpr float steepness = 1.2F;
+        constexpr float shallowest = 0x1p-10F;
+        constexpr float glued = 0.75F;
+        const Surface_location at = held.stock;
+        const float2 row = bearing(M_PI_F / 3.0F);
+        const float3 outward = at.normal();
+        const auto place = in_plane(at);
+        const Pattern_cell found = cells(held.period.on(at)).cell(float2(0.0F), at.point.xy);
+        const auto offset = place - found.middle;
+        const float half_wall = 0.5F * wall * (metal::abs(found.wall.x) > glued ? 2.0F : 1.0F);
 
-    const Dual<2> below(-at.point.z, float2(-at.dx.z, -at.dy.z));
-    const Dual<2> climbed = fillet > 0.0F ? fillet * squared(max(1.0F - min(below, depth - below) / fillet, 0.0F)) : Dual<2>();
-    const Dual<2> open = found.distance(place) - half_wall;
-    const Dual<2> foil = shape_coverage(open);
-    const Dual<2> solid = shape_coverage(open - climbed);
+        const Dual<2> below(-at.point.z, float2(-at.dx.z, -at.dy.z));
+        const Dual<2> climbed = fillet > 0.0F ? fillet * squared(max(1.0F - min(below, depth - below) / fillet, 0.0F)) : Dual<2>();
+        const Dual<2> open = found.distance(place) - half_wall;
+        const Dual<2> foil = shape_coverage(open);
+        const Dual<2> solid = shape_coverage(open - climbed);
 
-    const auto reached = [&](const float2 facing) __attribute__((always_inline)) {
-        const float rate = -metal::dot(outward.xy, facing);
-        const float side = metal::copysign(1.0F, rate);
-        return side * rate > shallowest ? (0.5F * cell - dot(offset, side * facing)) * (side / rate) : Dual<2>(INFINITY);
-    };
-    const Dual<2> across = min(reached(float2(1.0F, 0.0F)), min(reached(row), reached(float2(row.x, -row.y))));
-    const float bottom = outward.z > shallowest ? metal::max(depth - below.value, 0.0F) / outward.z : 2.0F * cell;
-    const Dual<2> behind = min(across, Dual<2>(bottom));
-    const float seen = frequency_clamp(at.footprint() / cell);
-    const float share = metal::min(2.0F * mean_sheets * wall / cell, 1.0F);
-    const Dual<2> hollow = (1.0F - solid) * behind * seen + mean_reach * cell * (1.0F - share) * (1.0F - seen);
-    const auto paper = with<&shading_surface_properties::conductor>(dielectric_surface(float3(color), roughness), float4(float3(color), metalness));
-    const float bead = safe_div(solid.value - foil.value, solid.value) * seen;
-    const auto walled = bead > 0.0F ? phase_mixed(paper, adhesive.surface(), bead) : paper;
-    return held
-        .with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility>(
-            walled, found.own.key(0U, held.element).x, held.local_visibility * (1.0F - fiber_horizon(hollow.value, cell)))
-        .raised(at.hidden(steepness * (1.0F - share), seen) - hollow);
+        const auto reached = [&](const float2 facing) __attribute__((always_inline)) {
+            const float rate = -metal::dot(outward.xy, facing);
+            const float side = metal::copysign(1.0F, rate);
+            return side * rate > shallowest ? (0.5F * cell - dot(offset, side * facing)) * (side / rate) : Dual<2>(INFINITY);
+        };
+        const Dual<2> across = min(reached(float2(1.0F, 0.0F)), min(reached(row), reached(float2(row.x, -row.y))));
+        const float bottom = outward.z > shallowest ? metal::max(depth - below.value, 0.0F) / outward.z : 2.0F * cell;
+        const Dual<2> behind = min(across, Dual<2>(bottom));
+        const float seen = frequency_clamp(at.footprint() / cell);
+        const float share = metal::min(2.0F * mean_sheets * wall / cell, 1.0F);
+        const Dual<2> hollow = (1.0F - solid) * behind * seen + mean_reach * cell * (1.0F - share) * (1.0F - seen);
+        const auto paper = with<&shading_surface_properties::conductor>(dielectric_surface(float3(color), roughness), float4(float3(color), metalness));
+        const float bead = safe_div(solid.value - foil.value, solid.value) * seen;
+        const auto walled = bead > 0.0F ? phase_mixed(paper, adhesive.surface(), bead) : paper;
+        return held
+            .with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility>(
+                walled, found.own.key(0U, held.element).x, held.local_visibility * (1.0F - fiber_horizon(hollow.value, cell)))
+            .raised(at.hidden(steepness * (1.0F - share), seen) - hollow);
+    });
 }
 
 // --- [PLATE]

@@ -107,47 +107,51 @@ MEANING("Distance from the middle of the line over half its width, far off where
 }
 
 [[gnu::always_inline]] inline auto material_joint::bedded(const Surface_state unit) const -> Surface_state {
-    const Dual<2> facing = dot(border_normal(unit.site, unit.edge), bearing(shed));
-    const Dual<2> across = unit.gap.value > 0.0F ? min(2.0F * max(unit.edge, 0.0F) / unit.gap, 1.0F) : Dual<2>();
-    const float profile = metal::max(fullness, 0.1F);
-    const Dual<2> hollowed = -hollow * crowned(profile, true)(1.0F - across);
-    const Dual<2> grade = length(gradient(unit.edge.without_unresolved_variance()));
-    const float hidden = metal::max(unit.edge.slope_variance(), 0.0F);
-    const Dual<2> seen = hidden > 0.0F ? grade / length(grade, Dual<2>(metal::sqrt(hidden))) : Dual<2>(1.0F);
-    const Dual<2> section = hollowed - 0.5F * splay * facing * (1.0F - across) + min(unit.edge, 0.0F) * feather;
-    const Dual<2> lined = line.width > 0.0F && line.rise != 0.0F ? crowned(metal::max(line.fullness, 0.1F))(line.across(unit)) * line.rise : Dual<2>();
-    const Dual<2> level = lined + unit.bed - recess - 0.5F * metal::abs(splay) + mix(Dual<2>(-hollow * profile / (1.0F + profile)), section, seen);
-    const auto parted = with<&Surface_unit::broken, &Surface_unit::break_depth>(unit.unit, Differential{}, Differential{});
-    return unit.with<&Surface_state::stock,
-        &Surface_state::height,
-        &Surface_state::coat,
-        &Surface_state::edge,
-        &Surface_state::wear,
-        &Surface_state::heat,
-        &Surface_state::element,
-        &Surface_state::part,
-        &Surface_state::unit>(site_in_view(unit), level, level, -unit.edge, 0.0F, 0.0F, 0U, 0U, parted);
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const Dual<2> facing = dot(border_normal(unit.site, unit.edge), bearing(shed));
+        const Dual<2> across = unit.gap.value > 0.0F ? min(2.0F * max(unit.edge, 0.0F) / unit.gap, 1.0F) : Dual<2>();
+        const float profile = metal::max(fullness, 0.1F);
+        const Dual<2> hollowed = -hollow * crowned(profile, true)(1.0F - across);
+        const Dual<2> grade = length(gradient(unit.edge.without_unresolved_variance()));
+        const float hidden = metal::max(unit.edge.slope_variance(), 0.0F);
+        const Dual<2> seen = hidden > 0.0F ? grade / length(grade, Dual<2>(metal::sqrt(hidden))) : Dual<2>(1.0F);
+        const Dual<2> section = hollowed - 0.5F * splay * facing * (1.0F - across) + min(unit.edge, 0.0F) * feather;
+        const Dual<2> lined = line.width > 0.0F && line.rise != 0.0F ? crowned(metal::max(line.fullness, 0.1F))(line.across(unit)) * line.rise : Dual<2>();
+        const Dual<2> level = lined + unit.bed - recess - 0.5F * metal::abs(splay) + mix(Dual<2>(-hollow * profile / (1.0F + profile)), section, seen);
+        const auto parted = with<&Surface_unit::broken, &Surface_unit::break_depth>(unit.unit, Differential{}, Differential{});
+        return unit.with<&Surface_state::stock,
+            &Surface_state::height,
+            &Surface_state::coat,
+            &Surface_state::edge,
+            &Surface_state::wear,
+            &Surface_state::heat,
+            &Surface_state::element,
+            &Surface_state::part,
+            &Surface_state::unit>(site_in_view(unit), level, level, -unit.edge, 0.0F, 0.0F, 0U, 0U, parted);
+    });
 }
 
 // --- [FILLING]
 
 MEANING("A joint filled by another surface over the share of the area it takes, less where wear went through a filling that lies so far back") [[gnu::always_inline]] static inline auto pointed(
     const Surface_state unit, const Surface_state filling, const float recess = INFINITY, const Dual<2> area = 1.0F) -> Surface_state {
-    const auto filled = [&] {
-        const Surface_state faces = faced(unit);
-        const Dual<2> below = faces.coat - filling.coat;
-        const Dual<2> over = shape_coverage(below, metal::sqrt(12.0F * below.variance));
-        return covered(faces, filling, max(unit_coverage(-unit.edge), over)).with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, 0.0F);
-    };
-    const Dual<2> worn = unit.surroundings.worn;
-    const float thickness = unit.gap_depth - metal::max(recess, 0.0F);
-    const Dual<2> share = thickness > 0.0F && worn.value > 0.0F ? area * (1.0F - smoothstep(0.9F * thickness, thickness, worn)) : area;
-    const Surface_state whole = metal::isfinite(unit.bed.value) ? filled() : unit;
-    const auto opened = [&] {
-        const Surface_state open = recessed(unit);
-        return covered(open, whole, share).with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, share.value > 0.5F ? 0.0F : open.gap_depth);
-    };
-    return share.value < 1.0F ? opened() : whole;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const auto filled = [&] {
+            const Surface_state faces = faced(unit);
+            const Dual<2> below = faces.coat - filling.coat;
+            const Dual<2> over = shape_coverage(below, metal::sqrt(12.0F * below.variance));
+            return covered(faces, filling, max(unit_coverage(-unit.edge), over)).with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, 0.0F);
+        };
+        const Dual<2> worn = unit.surroundings.worn;
+        const float thickness = unit.gap_depth - metal::max(recess, 0.0F);
+        const Dual<2> share = thickness > 0.0F && worn.value > 0.0F ? area * (1.0F - smoothstep(0.9F * thickness, thickness, worn)) : area;
+        const Surface_state whole = metal::isfinite(unit.bed.value) ? filled() : unit;
+        const auto opened = [&] {
+            const Surface_state open = recessed(unit);
+            return covered(open, whole, share).with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, share.value > 0.5F ? 0.0F : open.gap_depth);
+        };
+        return share.value < 1.0F ? opened() : whole;
+    });
 }
 
 [[gnu::always_inline]] inline auto material_joint_filler::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
@@ -163,29 +167,33 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
 }
 
 [[gnu::always_inline]] inline auto material_pointing::bonded(const Surface_state held, const Surface_state wall) const -> Surface_state {
-    const auto told = [&]() __attribute__((always_inline)) {
-        const float own = over_unit(adhesion, held.unit.center, held.unit.half_extent, held.unit.along);
-        const float other = held.unit.neighbor.element != 0U ? over_unit(adhesion, held.unit.neighbor_center, held.unit.neighbor_half_extent, held.unit.neighbor_along) : own;
-        const bool4 filled = uint4(held.unit.joints) == named || bool4(named == 0U);
-        const float4 strengths = metal::select(float4(held.unit.adhesion), float4(float2(own), float2(other)), filled);
-        const Surface_unit bound = with<&Surface_unit::adhesion>(wall.unit, metal::packed_float4(strengths));
-        return wall.with<&Surface_state::unit, &Surface_state::pieces>(bound, bound.parts() && !held.unit.parts() ? held.pieces.parted(held.unit.piece(held.edge)) : wall.pieces);
-    };
-    return adhesion.stated() && held.unit.own.element != 0U ? told() : wall;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const auto told = [&]() __attribute__((always_inline)) {
+            const float own = over_unit(adhesion, held.unit.center, held.unit.half_extent, held.unit.along);
+            const float other = held.unit.neighbor.element != 0U ? over_unit(adhesion, held.unit.neighbor_center, held.unit.neighbor_half_extent, held.unit.neighbor_along) : own;
+            const bool4 filled = uint4(held.unit.joints) == named || bool4(named == 0U);
+            const float4 strengths = metal::select(float4(held.unit.adhesion), float4(float2(own), float2(other)), filled);
+            const Surface_unit bound = with<&Surface_unit::adhesion>(wall.unit, metal::packed_float4(strengths));
+            return wall.with<&Surface_state::unit, &Surface_state::pieces>(bound, bound.parts() && !held.unit.parts() ? held.pieces.parted(held.unit.piece(held.edge)) : wall.pieces);
+        };
+        return adhesion.stated() && held.unit.own.element != 0U ? told() : wall;
+    });
 }
 
 [[gnu::always_inline]] inline auto material_pointing::laid(const Surface_state held) const -> Surface_state {
-    constexpr float beside = 0.1F;
-    const auto strayed = [&]() __attribute__((always_inline)) {
-        const Dual_vector<2, 2> facing = border_normal(held.site, held.edge);
-        const float along = run / patch_distance;
-        const float across = beside * along;
-        const Dual<2> level = rough<3U>(held.site, float3(along, across, across), brownian, branch(seed, 4U));
-        const Dual<2> upright = rough<3U>(held.site, float3(across, along, across), brownian, branch(seed, 5U));
-        return (level * abs(facing[1]) + upright * abs(facing[0])) * stray;
-    };
-    const Surface_state bed = joint.bedded(held);
-    return stray * run > 0.0F ? bed.raised(-strayed()) : bed;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        constexpr float beside = 0.1F;
+        const auto strayed = [&]() __attribute__((always_inline)) {
+            const Dual_vector<2, 2> facing = border_normal(held.site, held.edge);
+            const float along = run / patch_distance;
+            const float across = beside * along;
+            const Dual<2> level = rough<3U>(held.site, float3(along, across, across), brownian, branch(seed, 4U));
+            const Dual<2> upright = rough<3U>(held.site, float3(across, along, across), brownian, branch(seed, 5U));
+            return (level * abs(facing[1]) + upright * abs(facing[0])) * stray;
+        };
+        const Surface_state bed = joint.bedded(held);
+        return stray * run > 0.0F ? bed.raised(-strayed()) : bed;
+    });
 }
 
 inline auto material_pointing::shrunk(const Surface_state& held) const -> Dual<2> {

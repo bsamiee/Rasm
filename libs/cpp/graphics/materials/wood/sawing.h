@@ -97,90 +97,92 @@ struct Wood_cut {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_sawing::cut(const Surface_state held, const Dual<2> level, const Dual_vector<3, 2> motion) const -> Wood_cut {
-    const bool scattered = match == material_match_random;
-    const bool boxed = match == material_match_box;
-    const bool whole = match == material_match_continuous;
-    const bool round = radius > 0.0F;
+    return by_reference([&]() __attribute__((always_inline)) -> Wood_cut {
+        const bool scattered = match == material_match_random;
+        const bool boxed = match == material_match_box;
+        const bool whole = match == material_match_continuous;
+        const bool round = radius > 0.0F;
 
-    // --- [ROUND_PIECES]
+        // --- [ROUND_PIECES]
 
-    const Surface_location within = held.unit.within;
-    const float2 half_extent = float3(held.unit.half_extent).xy;
-    const bool pieced = present(half_extent);
-    const float growth = round && pieced ? radius / half_extent.y : 1.0F;
-    const float drawn = round ? safe_div(growth, metal::length(metric_relief(held.site, plane_axis(within, float2(1.0F, 0.0F))).slope), growth) : 1.0F;
-    const auto own = (within * float3(drawn, growth, growth)).coordinates() + motion;
-    const auto bowed = [&]() __attribute__((always_inline)) {
-        const float span = 2.0F * half_extent.x * drawn;
-        const float waves = pieced ? metal::max(metal::rint(span / bow_length), 1.0F) / span : 1.0F / bow_length;
-        return own[1] - (0.5F * bow * radius) * cospi(2.0F * (own[0] * waves + unit_draws(held.element, seed).x) - 0.5F);
-    };
+        const Surface_location within = held.unit.within;
+        const float2 half_extent = float3(held.unit.half_extent).xy;
+        const bool pieced = present(half_extent);
+        const float growth = round && pieced ? radius / half_extent.y : 1.0F;
+        const float drawn = round ? safe_div(growth, metal::length(metric_relief(held.site, plane_axis(within, float2(1.0F, 0.0F))).slope), growth) : 1.0F;
+        const auto own = (within * float3(drawn, growth, growth)).coordinates() + motion;
+        const auto bowed = [&]() __attribute__((always_inline)) {
+            const float span = 2.0F * half_extent.x * drawn;
+            const float waves = pieced ? metal::max(metal::rint(span / bow_length), 1.0F) / span : 1.0F / bow_length;
+            return own[1] - (0.5F * bow * radius) * cospi(2.0F * (own[0] * waves + unit_draws(held.element, seed).x) - 0.5F);
+        };
 
-    // --- [PLACE_IN_THE_ROW]
+        // --- [PLACE_IN_THE_ROW]
 
-    const float2 run = float3(held.unit.along).xy;
-    const float2 middle = float3(held.unit.center).xy;
-    const Dual_vector<2, 2> face{{{own[0], round ? bowed() : own[1]}}};
-    const auto laid = whole ? rotation(run) * face + middle : face + float2(scattered || boxed ? 0.0F : metal::dot(middle, run), 0.0F);
-    const Pattern_period tile = held.period.on(whole ? held.site : within);
-    const Lattice_repeat leaves = Lattice_repeat::fitted(tile, float2(leaf), row());
-    const float2 index = leafed() ? metal::floor(safe_div(laid.value(), leaves.pitch)) : whole ? float2(0.0F) : float2(int3(held.unit.address).xy);
-    const float2 cell = leafed() ? leaves.wrapped(index) : index;
-    const Matched_piece piece = Matched_piece::of(match, cell, flitch);
-    const float2 seat = leafed() ? (index - cell + piece.seat + 0.5F) * leaves.pitch : float2(0.0F);
+        const float2 run = float3(held.unit.along).xy;
+        const float2 middle = float3(held.unit.center).xy;
+        const Dual_vector<2, 2> face{{{own[0], round ? bowed() : own[1]}}};
+        const auto laid = whole ? rotation(run) * face + middle : face + float2(scattered || boxed ? 0.0F : metal::dot(middle, run), 0.0F);
+        const Pattern_period tile = held.period.on(whole ? held.site : within);
+        const Lattice_repeat leaves = Lattice_repeat::fitted(tile, float2(leaf), row());
+        const float2 index = leafed() ? metal::floor(safe_div(laid.value(), leaves.pitch)) : whole ? float2(0.0F) : float2(int3(held.unit.address).xy);
+        const float2 cell = leafed() ? leaves.wrapped(index) : index;
+        const Matched_piece piece = Matched_piece::of(match, cell, flitch);
+        const float2 seat = leafed() ? (index - cell + piece.seat + 0.5F) * leaves.pitch : float2(0.0F);
 
-    // --- [PLACE_IN_THE_LOG]
+        // --- [PLACE_IN_THE_LOG]
 
-    const int panel = as_type<int>(held.element);
-    const uint yard = branch(seed, held.object.object ^ shading_mixed_word(held.object.instance));
-    const uint lot = scattered && !leafed() ? held.element : hashed(int4(int2(piece.block), leafed() ? panel : 0, int(!scattered)), yard).x;
-    const uint log = shared != 0U ? branch(seed, 0U) : lot;
-    const float4 place =
-        float4(height, across, distance, turn) + float4(stem_scatter, face_scatter, pith_scatter, turn_scatter) * (unit_draws(int4(as_type<int>(lot), 0, 0, 0), seed) - float4(0.0F, 0.5F, 0.5F, 0.5F));
-    const float4 draw = unit_draws(int4(int2(cell), panel, 2), seed);
-    const float lying = draw.y < flipped ? -1.0F : 1.0F;
-    const float tip = draw.z < reversed ? -1.0F : 1.0F;
-    const float side = lying * piece.turned();
-    const auto local = rotation(-direction) * ((laid - seat) * (piece.facing * float2(tip, lying * tip)));
-    const auto arched = [&]() -> Dual<2> {
-        constexpr float lowest = 0.05F;
-        const float bore = metal::max(radius - wall, 0.0F);
-        const auto reached = [&](const float reach) { return sqrt(max(reach * reach - face[1] * face[1], lowest * lowest * reach * reach)); };
-        return lying > 0.0F ? reached(radius) : metal::abs(face[1].value) < bore ? -reached(bore) : Dual<2>();
-    };
-    const Dual<2> front = round ? arched() : Dual<2>();
+        const int panel = as_type<int>(held.element);
+        const uint yard = branch(seed, held.object.object ^ shading_mixed_word(held.object.instance));
+        const uint lot = scattered && !leafed() ? held.element : hashed(int4(int2(piece.block), leafed() ? panel : 0, int(!scattered)), yard).x;
+        const uint log = shared != 0U ? branch(seed, 0U) : lot;
+        const float4 place = float4(height, across, distance, turn)
+                             + float4(stem_scatter, face_scatter, pith_scatter, turn_scatter) * (unit_draws(int4(as_type<int>(lot), 0, 0, 0), seed) - float4(0.0F, 0.5F, 0.5F, 0.5F));
+        const float4 draw = unit_draws(int4(int2(cell), panel, 2), seed);
+        const float lying = draw.y < flipped ? -1.0F : 1.0F;
+        const float tip = draw.z < reversed ? -1.0F : 1.0F;
+        const float side = lying * piece.turned();
+        const auto local = rotation(-direction) * ((laid - seat) * (piece.facing * float2(tip, lying * tip)));
+        const auto arched = [&]() -> Dual<2> {
+            constexpr float lowest = 0.05F;
+            const float bore = metal::max(radius - wall, 0.0F);
+            const auto reached = [&](const float reach) { return sqrt(max(reach * reach - face[1] * face[1], lowest * lowest * reach * reach)); };
+            return lying > 0.0F ? reached(radius) : metal::abs(face[1].value) < bore ? -reached(bore) : Dual<2>();
+        };
+        const Dual<2> front = round ? arched() : Dual<2>();
 
-    // --- [PATH_OF_THE_KNIFE]
+        // --- [PATH_OF_THE_KNIFE]
 
-    const Lattice_repeat turns = Lattice_repeat::fitted(tile, girth());
-    const bool closed = metal::any(turns.count > 0.0F);
-    const float curve = closed ? math_tau / metal::max(turns.pitch.x, turns.pitch.y) : arc;
-    const float wider = safe_div(1.0F, curve) - safe_div(1.0F, arc);
-    const bool rolled = match == material_match_slip && peels();
-    const float clipped = leafed() ? leaves.pitch.y : pieced ? 2.0F * half_extent.y : 0.0F;
-    const Dual<2> along = local[1] + (place.y + (rolled ? piece.order * clipped : 0.0F));
-    const Dual<2> depth = (own[2] + front + level.without_unresolved_variance()) * side - (rolled ? 0.0F : piece.depth(feed, kerf, side)) - along * (closed ? 0.0F : feed * arc / math_tau);
-    const float turned = along.value * curve;
-    const float2 onward = bearing(-turned);
-    const float2 outward(-onward.y, onward.x);
-    const float2 track = along.value * safe_div(metal::sin(0.5F * turned), 0.5F * turned, 1.0F) * bearing(-0.5F * turned) + float2(0.0F, wider);
-    const auto path = Dual_vector<2, 2>::made([&](const int axis) {
-        const Dual<2> travel = along.mapped(track[axis], onward[axis], -curve * outward[axis]);
-        return travel + depth * along.mapped(outward[axis], curve * onward[axis], -curve * curve * outward[axis]);
+        const Lattice_repeat turns = Lattice_repeat::fitted(tile, girth());
+        const bool closed = metal::any(turns.count > 0.0F);
+        const float curve = closed ? math_tau / metal::max(turns.pitch.x, turns.pitch.y) : arc;
+        const float wider = safe_div(1.0F, curve) - safe_div(1.0F, arc);
+        const bool rolled = match == material_match_slip && peels();
+        const float clipped = leafed() ? leaves.pitch.y : pieced ? 2.0F * half_extent.y : 0.0F;
+        const Dual<2> along = local[1] + (place.y + (rolled ? piece.order * clipped : 0.0F));
+        const Dual<2> depth = (own[2] + front + level.without_unresolved_variance()) * side - (rolled ? 0.0F : piece.depth(feed, kerf, side)) - along * (closed ? 0.0F : feed * arc / math_tau);
+        const float turned = along.value * curve;
+        const float2 onward = bearing(-turned);
+        const float2 outward(-onward.y, onward.x);
+        const float2 track = along.value * safe_div(metal::sin(0.5F * turned), 0.5F * turned, 1.0F) * bearing(-0.5F * turned) + float2(0.0F, wider);
+        const auto path = Dual_vector<2, 2>::made([&](const int axis) {
+            const Dual<2> travel = along.mapped(track[axis], onward[axis], -curve * outward[axis]);
+            return travel + depth * along.mapped(outward[axis], curve * onward[axis], -curve * curve * outward[axis]);
+        });
+
+        const float2 stray = unit_draws(int4(as_type<int>(lot), 1, 0, 0), seed).xy - 0.5F;
+        const float2 lean = bearing(dip + dip_scatter * stray.y + M_PI_2_F * float(draw.x < crossing));
+        const float opened = angle + angle_scatter * stray.x;
+        const Dual_vector<2, 2> section{{{path[0], local[0] * lean.y + path[1] * lean.x}}};
+        const auto seated = rotation(place.w) * (rotation(opened) * section + float2(0.0F, place.z));
+        const Wood_cut flat{{{{local[0] * lean.x - path[1] * lean.y + place.x, seated[0], seated[1]}}}, log, within.outward};
+        const auto rounded = [&]() __attribute__((always_inline)) -> Wood_cut {
+            const float seen = frequency_clamp(held.site.footprint() * growth / (2.0F * radius));
+            const Dual<2> rise = (front / growth - radius) * seen + hidden(plane_axis(within, float2(0.0F, 1.0F)), 1.0F, seen);
+            return with<&Wood_cut::rise, &Wood_cut::beyond>(flat, rise, (abs(face[1]) - radius) / growth);
+        };
+        return round ? rounded() : flat;
     });
-
-    const float2 stray = unit_draws(int4(as_type<int>(lot), 1, 0, 0), seed).xy - 0.5F;
-    const float2 lean = bearing(dip + dip_scatter * stray.y + M_PI_2_F * float(draw.x < crossing));
-    const float opened = angle + angle_scatter * stray.x;
-    const Dual_vector<2, 2> section{{{path[0], local[0] * lean.y + path[1] * lean.x}}};
-    const auto seated = rotation(place.w) * (rotation(opened) * section + float2(0.0F, place.z));
-    const Wood_cut flat{{{{local[0] * lean.x - path[1] * lean.y + place.x, seated[0], seated[1]}}}, log, within.outward};
-    const auto rounded = [&]() __attribute__((always_inline)) -> Wood_cut {
-        const float seen = frequency_clamp(held.site.footprint() * growth / (2.0F * radius));
-        const Dual<2> rise = (front / growth - radius) * seen + hidden(plane_axis(within, float2(0.0F, 1.0F)), 1.0F, seen);
-        return with<&Wood_cut::rise, &Wood_cut::beyond>(flat, rise, (abs(face[1]) - radius) / growth);
-    };
-    return round ? rounded() : flat;
 }
 
 [[gnu::always_inline]] inline auto material_sawing::operator()(const Surface_state held) const -> Surface_state {

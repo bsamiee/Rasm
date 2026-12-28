@@ -71,34 +71,36 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
 // --- [FILM]
 
 [[gnu::always_inline]] inline auto material_tarnish::over(const Surface_state held, const float relief) const -> Surface_state {
-    const auto filmed = [&]() __attribute__((always_inline)) {
-        constexpr float micrometer = 1.0e-6F;
-        constexpr float thickest = 10.0F;
-        constexpr float green = 0.55F;
-        const float sheltered = rubbed > 0.0F ? metal::clamp(-relief / rubbed, -1.0F, 1.0F) : 0.0F;
-        const Dual<2> patched = uneven(held.stock, size, M_LN2_F * spread, seed);
-        const float mean = metal::min(thickness * growth.grown() * patched.value * metal::exp2(sheltered), thickest);
-        const float film = micrometer * mean;
-        const bool parted = size > 0.0F && matter.separation > 0.0F;
-        const auto strewn = [&](const uint lane) {
-            return parted ? rough(held.stock, patch_wavelength * size, brownian, branch(seed, lane)) : Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 1.0F);
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const auto filmed = [&]() __attribute__((always_inline)) {
+            constexpr float micrometer = 1.0e-6F;
+            constexpr float thickest = 10.0F;
+            constexpr float green = 0.55F;
+            const float sheltered = rubbed > 0.0F ? metal::clamp(-relief / rubbed, -1.0F, 1.0F) : 0.0F;
+            const Dual<2> patched = uneven(held.stock, size, M_LN2_F * spread, seed);
+            const float mean = metal::min(thickness * growth.grown() * patched.value * metal::exp2(sheltered), thickest);
+            const float film = micrometer * mean;
+            const bool parted = size > 0.0F && matter.separation > 0.0F;
+            const auto strewn = [&](const uint lane) {
+                return parted ? rough(held.stock, patch_wavelength * size, brownian, branch(seed, lane)) : Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 1.0F);
+            };
+            const Dual<2> first = strewn(1U);
+            const Dual<2> second = strewn(2U);
+            const float seen = 1.0F - first.variance;
+            const float2 local = safe_div(float2(first.value, second.value), float2(metal::sqrt(seen)));
+            const Deposit layer{film, age, {0.0F, local.x, local.y}, metal::max(-relief, 0.0F)};
+            const Band_spectrum reflected = matter.scattering > 0.0F ? held.metal_bands() : Band_spectrum(1.0F);
+            const shading_surface_properties oxidized = shade_deposit(held.surface, matter.parted(seen), layer, reflected);
+            const float phase = 2.0F * math_tau * matter.ior * mean / green;
+            const float alike = metal::exp(-0.5F * phase * phase * (grain * grain + safe_div(patched.variance, patched.value * patched.value)));
+            const auto whole = with<&shading_surface_properties::roughness, &shading_surface_properties::film_weight>(
+                oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F), oxidized.film_weight * (held.surface.film_weight > 0.0F ? 1.0F : alike));
+            const float gone = held.surroundings.bared(film);
+            const auto surface = gone > 0.0F ? phase_mixed(whole, held.surface, gone) : whole;
+            return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, metal::max(held.oxide, 1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
         };
-        const Dual<2> first = strewn(1U);
-        const Dual<2> second = strewn(2U);
-        const float seen = 1.0F - first.variance;
-        const float2 local = safe_div(float2(first.value, second.value), float2(metal::sqrt(seen)));
-        const Deposit layer{film, age, {0.0F, local.x, local.y}, metal::max(-relief, 0.0F)};
-        const Band_spectrum reflected = matter.scattering > 0.0F ? held.metal_bands() : Band_spectrum(1.0F);
-        const shading_surface_properties oxidized = shade_deposit(held.surface, matter.parted(seen), layer, reflected);
-        const float phase = 2.0F * math_tau * matter.ior * mean / green;
-        const float alike = metal::exp(-0.5F * phase * phase * (grain * grain + safe_div(patched.variance, patched.value * patched.value)));
-        const auto whole = with<&shading_surface_properties::roughness, &shading_surface_properties::film_weight>(
-            oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F), oxidized.film_weight * (held.surface.film_weight > 0.0F ? 1.0F : alike));
-        const float gone = held.surroundings.bared(film);
-        const auto surface = gone > 0.0F ? phase_mixed(whole, held.surface, gone) : whole;
-        return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, metal::max(held.oxide, 1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
-    };
-    return thickness > 0.0F ? filmed() : held;
+        return thickness > 0.0F ? filmed() : held;
+    });
 }
 
 [[gnu::always_inline]] inline auto material_tarnish::operator()(const Surface_state held) const -> Surface_state { return over(held, -held.recess.value); }

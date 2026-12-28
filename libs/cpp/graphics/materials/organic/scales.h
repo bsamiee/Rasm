@@ -94,109 +94,111 @@ struct Nearest_scale {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_scales::nearest(const Skin_place& site, const uint seed) const -> Nearest_scale {
-    constexpr float shortest = 1.0F / 3.0F;
-    constexpr float absent = 0x1p-10F;
+    return by_reference([&]() __attribute__((always_inline)) -> Nearest_scale {
+        constexpr float shortest = 1.0F / 3.0F;
+        constexpr float absent = 0x1p-10F;
 
-    struct Pile {
-        uint top;
-        Dual<2> clear = 1.0F;
-        Dual<2> rise = 0.0F;
-        float shown = 0.0F;
-    };
-
-    struct Seat {
-        float2 at MEANING("Middle of the bead from here, in meters");
-        float room;
-        float missed;
-    };
-
-    const metal::float2x3 steps = reciprocal_steps(site.at);
-    const float open = rounded(site.width.value);
-    const float rim = metal::exp2(0.5F * open * (1.0F - 2.0F * rows.nesting - corner * open));
-    const float2 lapped(1.0F / metal::max((1.0F - rows.nesting) * (1.0F - overlap), shortest), 1.0F);
-    const auto crowned = [&] {
-        const float2 behind(site.along.value - site.body.nape, site.counted.value);
-        const auto large = rows.around(site, branch(seed, 1U), metal::exp2(pearl));
-        return collected<row_neighbors>([&](const uint index) {
-            const Row_member own = large[index];
-            const float2 away = safe_div(behind - own.offset, float2(crown), float2(INFINITY));
-            return with<&Row_member::half_extent>(own, own.half_extent * lapped * (unit_draws(own.words).w < metal::exp(-metal::length_squared(away)) ? 1.0F : absent));
-        });
-    };
-    const auto pearls = pearl > 0.0F ? crowned() : metal::array<Row_member, row_neighbors>{};
-    const auto laid = rows.around(site, seed);
-    const auto members = collected<row_neighbors>([&](const uint index) {
-        const Row_member own = laid[index];
-        const float beneath = unrolled<0, int(row_neighbors)>(1.0F, [&](const int other, const float held) {
-            const Row_member over = pearls[uint(other)];
-            return metal::length(safe_div((over.offset - own.offset) * float2(1.0F, over.width), over.half_extent, float2(1.0F))) < 1.0F ? absent : held;
-        });
-        return with<&Row_member::half_extent>(own, own.half_extent * lapped * (metal::exp(spread * triangular_draw(unit_draws(own.words).z)) * beneath));
-    });
-    const auto radius = [&](const Row_member own, const Dual_vector<2, 2> place) __attribute__((always_inline)) {
-        const auto over = place * (1.0F / own.half_extent);
-        return composed<2>(Minkowski_norm{2.0F / open}.level(over.value(), 0.0F), over);
-    };
-    const auto radii = collected<row_neighbors>([&](const uint index) __attribute__((always_inline)) { return radius(members[index], members[index].apart(site)); });
-    const uint home = least_of(radii);
-    const auto seated = [&](const Nearest_scale beside) __attribute__((always_inline)) -> Nearest_scale {
-        constexpr float settled = 0x1p-4F;
-        const Ranking<4U> order = unrolled<0, int(row_neighbors)>(Ranking<4U>{}, [&](const int index, const Ranking<4U> held) { return held.met(radii[uint(index)].value, uint(index)); });
-        const auto own = collected<3U>([&](const uint rank) { return members[order.visit(rank)]; });
-        const auto way = [&](const uint rank) { return own[rank].apart(site).value(); };
-        const auto clear = [&](const uint rank, const float2 at) __attribute__((always_inline)) {
-            const auto place = Dual_vector<2, 2>::variables(way(rank) + at);
-            return length(place) * (1.0F - rim / radius(own[rank], place));
+        struct Pile {
+            uint top;
+            Dual<2> clear = 1.0F;
+            Dual<2> rise = 0.0F;
+            float shown = 0.0F;
         };
-        const Seat seat = fold(Steps<4U>(), Seat{(way(0U) + way(1U) + way(2U)) / -3.0F, 0.0F, INFINITY}, [&](const uint, const Seat held) {
-            const Dual<2> first = clear(0U, held.at);
-            const Dual<2> second = clear(1U, held.at) - first;
-            const Dual<2> third = clear(2U, held.at) - first;
-            const float2 step = inverted(metal::transpose(metal::float2x2(second.slope, third.slope))) * float2(second.value, third.value);
-            return Seat{held.at - step, first.value - metal::dot(first.slope, step), metal::length(step)};
+
+        struct Seat {
+            float2 at MEANING("Middle of the bead from here, in meters");
+            float room;
+            float missed;
+        };
+
+        const metal::float2x3 steps = reciprocal_steps(site.at);
+        const float open = rounded(site.width.value);
+        const float rim = metal::exp2(0.5F * open * (1.0F - 2.0F * rows.nesting - corner * open));
+        const float2 lapped(1.0F / metal::max((1.0F - rows.nesting) * (1.0F - overlap), shortest), 1.0F);
+        const auto crowned = [&] {
+            const float2 behind(site.along.value - site.body.nape, site.counted.value);
+            const auto large = rows.around(site, branch(seed, 1U), metal::exp2(pearl));
+            return collected<row_neighbors>([&](const uint index) {
+                const Row_member own = large[index];
+                const float2 away = safe_div(behind - own.offset, float2(crown), float2(INFINITY));
+                return with<&Row_member::half_extent>(own, own.half_extent * lapped * (unit_draws(own.words).w < metal::exp(-metal::length_squared(away)) ? 1.0F : absent));
+            });
+        };
+        const auto pearls = pearl > 0.0F ? crowned() : metal::array<Row_member, row_neighbors>{};
+        const auto laid = rows.around(site, seed);
+        const auto members = collected<row_neighbors>([&](const uint index) {
+            const Row_member own = laid[index];
+            const float beneath = unrolled<0, int(row_neighbors)>(1.0F, [&](const int other, const float held) {
+                const Row_member over = pearls[uint(other)];
+                return metal::length(safe_div((over.offset - own.offset) * float2(1.0F, over.width), over.half_extent, float2(1.0F))) < 1.0F ? absent : held;
+            });
+            return with<&Row_member::half_extent>(own, own.half_extent * lapped * (metal::exp(spread * triangular_draw(unit_draws(own.words).z)) * beneath));
         });
-        const float reach = between * seat.room;
-        const float width = site.width.value;
-        const Row_member bead{-seat.at / float2(1.0F, width), float2(reach), width, own[0].site, own[0].words + own[1].words + own[2].words};
-        const auto place = bead.apart(site);
-        const Dual<2> edge = min(reach - length(place[0], place[1]), meters_to(radii[order.visit(3U)] - radii[order.visit(2U)], steps));
-        return seat.missed < settled * reach && edge.value > beside.edge.value ? Nearest_scale{bead, edge} : beside;
-    };
-    const auto pearled = [&](const Nearest_scale beside) __attribute__((always_inline)) -> Nearest_scale {
-        constexpr float beyond = 2.0F;
-        const auto reached = collected<row_neighbors>([&](const uint index) __attribute__((always_inline)) { return radius(pearls[index], pearls[index].apart(site)); });
-        const uint top = least_of(reached);
-        const Dual<2> edge = meters_to(rim - reached[top], steps);
-        return reached[top].value > beyond ? beside : edge.value > 0.0F ? Nearest_scale{pearls[top], edge} : with<&Nearest_scale::edge>(beside, min(beside.edge, -edge));
-    };
-    const auto abutting = [&]() __attribute__((always_inline)) -> Nearest_scale {
-        const Dual<2> border = unrolled<0, int(row_neighbors)>(Row_borders::of(corner), [&](const int index, const Row_borders held) {
-            return uint(index) == home ? held : held.met(max(meters_to(radii[uint(index)] - radii[home], steps), FLT_EPSILON));
-        }).away();
-        const Nearest_scale whole{members[home], corner > 0.0F ? min(border, meters_to(rim - radii[home], steps)) : border};
-        return between > 0.0F && whole.edge.value < 0.0F ? seated(whole) : whole;
-    };
-    const auto shingled = [&]() __attribute__((always_inline)) -> Nearest_scale {
-        const auto outside = collected<row_neighbors>([&](const uint index) { return meters_to(radii[index] - 1.0F, steps); });
-        const Pile pile = unrolled<0, int(row_neighbors)>(Pile{home}, [&](const int index, const Pile held) {
-            const auto covered = [&] {
-                const Row_member own = members[uint(index)];
-                const Dual<2> area = shape_coverage(outside[uint(index)]);
-                const Dual<2> shown = held.clear * area;
-                const Dual<2> lifted = saturate(0.5F + own.apart(site)[0] * (0.5F / own.half_extent.x));
-                return Pile{shown.value > held.shown ? uint(index) : held.top, held.clear * (1.0F - area), held.rise + shown * lifted, metal::max(shown.value, held.shown)};
+        const auto radius = [&](const Row_member own, const Dual_vector<2, 2> place) __attribute__((always_inline)) {
+            const auto over = place * (1.0F / own.half_extent);
+            return composed<2>(Minkowski_norm{2.0F / open}.level(over.value(), 0.0F), over);
+        };
+        const auto radii = collected<row_neighbors>([&](const uint index) __attribute__((always_inline)) { return radius(members[index], members[index].apart(site)); });
+        const uint home = least_of(radii);
+        const auto seated = [&](const Nearest_scale beside) __attribute__((always_inline)) -> Nearest_scale {
+            constexpr float settled = 0x1p-4F;
+            const Ranking<4U> order = unrolled<0, int(row_neighbors)>(Ranking<4U>{}, [&](const int index, const Ranking<4U> held) { return held.met(radii[uint(index)].value, uint(index)); });
+            const auto own = collected<3U>([&](const uint rank) { return members[order.visit(rank)]; });
+            const auto way = [&](const uint rank) { return own[rank].apart(site).value(); };
+            const auto clear = [&](const uint rank, const float2 at) __attribute__((always_inline)) {
+                const auto place = Dual_vector<2, 2>::variables(way(rank) + at);
+                return length(place) * (1.0F - rim / radius(own[rank], place));
             };
-            return outside[uint(index)].value < 0.5F * site.pixel.value && held.clear.value > 0.0F ? covered() : held;
-        });
-        const Row_member top = members[pile.top];
-        const Dual<2> edge = unrolled<0, int(row_neighbors)>(-outside[pile.top], [&](const int index, const Dual<2> held) {
-            const Dual<2> front = outside[uint(index)];
-            return members[uint(index)].offset.x > top.offset.x && front.value > 0.0F && front.value < held.value ? front : held;
-        });
-        return {top, edge, pile.rise};
-    };
-    const Nearest_scale found = overlap > 0.0F ? shingled() : abutting();
-    return pearl > 0.0F ? pearled(found) : found;
+            const Seat seat = fold(Steps<4U>(), Seat{(way(0U) + way(1U) + way(2U)) / -3.0F, 0.0F, INFINITY}, [&](const uint, const Seat held) {
+                const Dual<2> first = clear(0U, held.at);
+                const Dual<2> second = clear(1U, held.at) - first;
+                const Dual<2> third = clear(2U, held.at) - first;
+                const float2 step = inverted(metal::transpose(metal::float2x2(second.slope, third.slope))) * float2(second.value, third.value);
+                return Seat{held.at - step, first.value - metal::dot(first.slope, step), metal::length(step)};
+            });
+            const float reach = between * seat.room;
+            const float width = site.width.value;
+            const Row_member bead{-seat.at / float2(1.0F, width), float2(reach), width, own[0].site, own[0].words + own[1].words + own[2].words};
+            const auto place = bead.apart(site);
+            const Dual<2> edge = min(reach - length(place[0], place[1]), meters_to(radii[order.visit(3U)] - radii[order.visit(2U)], steps));
+            return seat.missed < settled * reach && edge.value > beside.edge.value ? Nearest_scale{bead, edge} : beside;
+        };
+        const auto pearled = [&](const Nearest_scale beside) __attribute__((always_inline)) -> Nearest_scale {
+            constexpr float beyond = 2.0F;
+            const auto reached = collected<row_neighbors>([&](const uint index) __attribute__((always_inline)) { return radius(pearls[index], pearls[index].apart(site)); });
+            const uint top = least_of(reached);
+            const Dual<2> edge = meters_to(rim - reached[top], steps);
+            return reached[top].value > beyond ? beside : edge.value > 0.0F ? Nearest_scale{pearls[top], edge} : with<&Nearest_scale::edge>(beside, min(beside.edge, -edge));
+        };
+        const auto abutting = [&]() __attribute__((always_inline)) -> Nearest_scale {
+            const Dual<2> border = unrolled<0, int(row_neighbors)>(Row_borders::of(corner), [&](const int index, const Row_borders held) {
+                return uint(index) == home ? held : held.met(max(meters_to(radii[uint(index)] - radii[home], steps), FLT_EPSILON));
+            }).away();
+            const Nearest_scale whole{members[home], corner > 0.0F ? min(border, meters_to(rim - radii[home], steps)) : border};
+            return between > 0.0F && whole.edge.value < 0.0F ? seated(whole) : whole;
+        };
+        const auto shingled = [&]() __attribute__((always_inline)) -> Nearest_scale {
+            const auto outside = collected<row_neighbors>([&](const uint index) { return meters_to(radii[index] - 1.0F, steps); });
+            const Pile pile = unrolled<0, int(row_neighbors)>(Pile{home}, [&](const int index, const Pile held) {
+                const auto covered = [&] {
+                    const Row_member own = members[uint(index)];
+                    const Dual<2> area = shape_coverage(outside[uint(index)]);
+                    const Dual<2> shown = held.clear * area;
+                    const Dual<2> lifted = saturate(0.5F + own.apart(site)[0] * (0.5F / own.half_extent.x));
+                    return Pile{shown.value > held.shown ? uint(index) : held.top, held.clear * (1.0F - area), held.rise + shown * lifted, metal::max(shown.value, held.shown)};
+                };
+                return outside[uint(index)].value < 0.5F * site.pixel.value && held.clear.value > 0.0F ? covered() : held;
+            });
+            const Row_member top = members[pile.top];
+            const Dual<2> edge = unrolled<0, int(row_neighbors)>(-outside[pile.top], [&](const int index, const Dual<2> held) {
+                const Dual<2> front = outside[uint(index)];
+                return members[uint(index)].offset.x > top.offset.x && front.value > 0.0F && front.value < held.value ? front : held;
+            });
+            return {top, edge, pile.rise};
+        };
+        const Nearest_scale found = overlap > 0.0F ? shingled() : abutting();
+        return pearl > 0.0F ? pearled(found) : found;
+    });
 }
 
 [[gnu::always_inline]] inline auto material_scaled_skin::operator()(const Surface_state held) const -> Surface_state {

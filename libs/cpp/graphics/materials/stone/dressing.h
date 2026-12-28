@@ -112,45 +112,47 @@ inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> 
 // --- [DRESSING]
 
 [[gnu::always_inline]] inline auto material_dressing::worked(const Surface_state held) const -> Dressed_face {
-    constexpr float apart = 4.0F;
-    constexpr float volume = 0.9F;
+    return by_reference([&]() __attribute__((always_inline)) -> Dressed_face {
+        constexpr float apart = 4.0F;
+        constexpr float volume = 0.9F;
 
-    enum Stream : uint { pieces, panels, bands, breaks };
+        enum Stream : uint { pieces, panels, bands, breaks };
 
-    const Surface_location frame = worked_frame(held);
-    const float3 start = apart * float3(unit_draws(int2(as_type<int>(held.element), 0), branch(seed, pieces)).xy, 0.0F);
-    const Surface_location at = frame.shifted(float(held.element != 0U) * start);
+        const Surface_location frame = worked_frame(held);
+        const float3 start = apart * float3(unit_draws(int2(as_type<int>(held.element), 0), branch(seed, pieces)).xy, 0.0F);
+        const Surface_location at = frame.shifted(float(held.element != 0U) * start);
 
-    const Dual<2> area = place.share < 1.0F ? place(held.site) : Dual<2>(1.0F);
-    const Dual<2> panel = margin.active(held) ? shape_coverage(0.5F * margin.shoulder - margin.inside(held), margin.shoulder) : Dual<2>(1.0F);
-    const Dual<2> band = margin.chiselled() ? 1.0F - panel : Dual<2>();
-    const Dual<2> met = panel + band;
+        const Dual<2> area = place.share < 1.0F ? place(held.site) : Dual<2>(1.0F);
+        const Dual<2> panel = margin.active(held) ? shape_coverage(0.5F * margin.shoulder - margin.inside(held), margin.shoulder) : Dual<2>(1.0F);
+        const Dual<2> band = margin.chiselled() ? 1.0F - panel : Dual<2>();
+        const Dual<2> met = panel + band;
 
-    const auto dressed = [&]() __attribute__((always_inline)) -> Dressed_face {
-        const bool inside = panel.value > 0.5F;
-        const bool broken = breaking.active();
-        const bool struck = depth > 0.0F;
-        const bool parted = broken && !struck;
-        const bool faced = struck || broken || blades.count > 0U;
-        const Worked_relief scores =
-            worked_by(inside ? blades : margin.blades, held, Tool_contact().grained(held), at, branch(seed, inside ? panels : bands), inside ? 0.0F : arris_angle(at, held.edge));
-        const Dual<2> burst = broken ? breaking(at, branch(seed, breaks)) * panel : Dual<2>();
-        const Dual<2> standing = struck ? (held.coat - face_line(held) + depth) * met : Dual<2>();
-        const Dual<2> cut = standing + band * margin.depth - scores.height * abs(panel * 2.0F - 1.0F) - burst;
-        const Dual<2> swept = parted ? met : positive_share(cut + finest_relief) * (faced ? met : band);
+        const auto dressed = [&]() __attribute__((always_inline)) -> Dressed_face {
+            const bool inside = panel.value > 0.5F;
+            const bool broken = breaking.active();
+            const bool struck = depth > 0.0F;
+            const bool parted = broken && !struck;
+            const bool faced = struck || broken || blades.count > 0U;
+            const Worked_relief scores =
+                worked_by(inside ? blades : margin.blades, held, Tool_contact().grained(held), at, branch(seed, inside ? panels : bands), inside ? 0.0F : arris_angle(at, held.edge));
+            const Dual<2> burst = broken ? breaking(at, branch(seed, breaks)) * panel : Dual<2>();
+            const Dual<2> standing = struck ? (held.coat - face_line(held) + depth) * met : Dual<2>();
+            const Dual<2> cut = standing + band * margin.depth - scores.height * abs(panel * 2.0F - 1.0F) - burst;
+            const Dual<2> swept = parted ? met : positive_share(cut + finest_relief) * (faced ? met : band);
 
-        const Impression blow = landed(blows, at, lay);
-        const Dual<2> pressed = blow.pressed * panel;
-        const Dual<2> reached = swept + (1.0F - swept) * pressed;
-        const Dual<2> split = splitting > 0.0F && metal::isfinite(held.constituent_breadth) ? split_open(held, splitting) * reached : Dual<2>();
-        return {
-            ((parted ? cut : positive_part(cut)) - blow.rise * yielding(held.hardness, reference, volume) * panel + split) * area,
-            reached * area,
-            area,
-            metal::mix(margin.bruising, bruising, panel.value)
+            const Impression blow = landed(blows, at, lay);
+            const Dual<2> pressed = blow.pressed * panel;
+            const Dual<2> reached = swept + (1.0F - swept) * pressed;
+            const Dual<2> split = splitting > 0.0F && metal::isfinite(held.constituent_breadth) ? split_open(held, splitting) * reached : Dual<2>();
+            return {
+                ((parted ? cut : positive_part(cut)) - blow.rise * yielding(held.hardness, reference, volume) * panel + split) * area,
+                reached * area,
+                area,
+                metal::mix(margin.bruising, bruising, panel.value)
+            };
         };
-    };
-    return area.value > 0.0F ? dressed() : Dressed_face{};
+        return area.value > 0.0F ? dressed() : Dressed_face{};
+    });
 }
 
 [[gnu::always_inline]] inline auto material_dressing::lost(const Surface_state held) const -> Surface_loss {

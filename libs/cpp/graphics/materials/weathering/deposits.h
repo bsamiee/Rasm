@@ -179,32 +179,34 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
 
 [[gnu::always_inline]] static inline auto shade_deposit(const shading_surface_properties host, const material_deposit matter, const Deposit layer, const Band_spectrum reflected = 1.0F)
     -> shading_surface_properties {
-    constexpr float micrometers = 1.0e+6F;
-    const float depth = layer.depth.value;
-    const float solid = (1.0F - host.conductor.a) * (1.0F - host.transmission.a);
-    const auto covered = [&]() __attribute__((always_inline)) {
-        const material_tone tone = matter.tone(layer);
-        const Pigment film = Pigment::from(float3(tone.color), matter.scattering) * depth;
-        const Band_spectrum straight = (film * (host.transmission.a > 0.0F ? 1.0F : 2.0F)).direct();
-        const float3 through = metal::max(straight.color(reflected), 0.0F);
-        const float shown = metal::max3(through.x, through.y, through.z);
-        const float4 passed(safe_div(through, float3(shown)), 1.0F);
-        const float3 ground = host.base.rgb * (host.base.a * solid);
-        const Band_spectrum mirror = Band_spectrum::reflecting(host.conductor.rgb * (host.conductor.a * host.conductor_weight));
-        const Pigment crossed{film.absorption * 2.0F, film.scattering};
-        const Band_spectrum seen = film.over(Band_spectrum::reflecting(ground, host.metamerism)) + crossed.over(mirror) - crossed.over(0.0F) - mirror * straight;
-        const float3 color = metal::min(safe_div(seen.color(), float3(1.0F - (1.0F - solid) * shown)), 1.0F);
-        const auto hiding = with<&shading_surface_properties::metamerism, &shading_surface_properties::opacity, &shading_surface_properties::thickness, &shading_surface_properties::thin_wall>(
-            matter.face({color, tone.roughness}), seen.metamerism(), host.opacity, host.thickness, host.thin_wall);
-        const auto cover = shading::lying_on(host, hiding, shading::grain_light(float3(tone.color), shading::grains_behind(layer.hiding(matter))));
-        const auto filmed = host.film_weight > 0.0F ? host
-                                                    : with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(
-                                                          host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
-        const auto veiled = with<&shading_surface_properties::base, &shading_surface_properties::metamerism, &shading_surface_properties::conductor>(
-            shading::stained_through(filmed, passed.rgb), hiding.base, hiding.metamerism, host.conductor * passed);
-        return phase_mixed(veiled, cover, metal::saturate(1.0F - shown));
-    };
-    return depth > 0.0F ? covered() : host;
+    return by_reference([&]() __attribute__((always_inline)) -> shading_surface_properties {
+        constexpr float micrometers = 1.0e+6F;
+        const float depth = layer.depth.value;
+        const float solid = (1.0F - host.conductor.a) * (1.0F - host.transmission.a);
+        const auto covered = [&]() __attribute__((always_inline)) {
+            const material_tone tone = matter.tone(layer);
+            const Pigment film = Pigment::from(float3(tone.color), matter.scattering) * depth;
+            const Band_spectrum straight = (film * (host.transmission.a > 0.0F ? 1.0F : 2.0F)).direct();
+            const float3 through = metal::max(straight.color(reflected), 0.0F);
+            const float shown = metal::max3(through.x, through.y, through.z);
+            const float4 passed(safe_div(through, float3(shown)), 1.0F);
+            const float3 ground = host.base.rgb * (host.base.a * solid);
+            const Band_spectrum mirror = Band_spectrum::reflecting(host.conductor.rgb * (host.conductor.a * host.conductor_weight));
+            const Pigment crossed{film.absorption * 2.0F, film.scattering};
+            const Band_spectrum seen = film.over(Band_spectrum::reflecting(ground, host.metamerism)) + crossed.over(mirror) - crossed.over(0.0F) - mirror * straight;
+            const float3 color = metal::min(safe_div(seen.color(), float3(1.0F - (1.0F - solid) * shown)), 1.0F);
+            const auto hiding = with<&shading_surface_properties::metamerism, &shading_surface_properties::opacity, &shading_surface_properties::thickness, &shading_surface_properties::thin_wall>(
+                matter.face({color, tone.roughness}), seen.metamerism(), host.opacity, host.thickness, host.thin_wall);
+            const auto cover = shading::lying_on(host, hiding, shading::grain_light(float3(tone.color), shading::grains_behind(layer.hiding(matter))));
+            const auto filmed = host.film_weight > 0.0F ? host
+                                                        : with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(
+                                                              host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
+            const auto veiled = with<&shading_surface_properties::base, &shading_surface_properties::metamerism, &shading_surface_properties::conductor>(
+                shading::stained_through(filmed, passed.rgb), hiding.base, hiding.metamerism, host.conductor * passed);
+            return phase_mixed(veiled, cover, metal::saturate(1.0F - shown));
+        };
+        return depth > 0.0F ? covered() : host;
+    });
 }
 
 [[gnu::always_inline]] inline auto Deposit::laid(const Surface_state held, const material_deposit matter, const Dual<2> area, const uint kind) const -> Surface_state {

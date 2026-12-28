@@ -64,32 +64,35 @@ struct Etched_steel {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_forging::undone(const Surface_location at, const Pattern_period period, const bool beyond) const -> Billet_place {
-    constexpr float slices = 64.0F;
-    const float2 pitch(pieces);
-    const auto worked = [&]() __attribute__((always_inline)) -> Billet_place {
-        const Repeating_lattice lattice = repeating(steps(), period.on(at));
-        const auto face = lattice.stated * in_plane(at);
-        const Dual<2> depth = at.along(float3(0.0F, 0.0F, 1.0F));
-        const float2 nearest = metal::rint(safe_div(face.value(), pitch));
-        const auto margin = [&](const int axis) __attribute__((always_inline)) { return pitch[axis] > 0.0F ? 0.5F * pitch[axis] - abs(face[axis] - nearest[axis] * pitch[axis]) : Dual<2>(FLT_MAX); };
-        const int side = int(margin(1).value < margin(0).value);
-        const float2 across = metal::copysign(float2(float(side == 0), float(side == 1)), face.value() - nearest * pitch);
-        const float2 cell = beyond ? nearest + across : nearest;
-        const auto own = face - cell * pitch;
+    return by_reference([&]() __attribute__((always_inline)) -> Billet_place {
+        constexpr float slices = 64.0F;
+        const float2 pitch(pieces);
+        const auto worked = [&]() __attribute__((always_inline)) -> Billet_place {
+            const Repeating_lattice lattice = repeating(steps(), period.on(at));
+            const auto face = lattice.stated * in_plane(at);
+            const Dual<2> depth = at.along(float3(0.0F, 0.0F, 1.0F));
+            const float2 nearest = metal::rint(safe_div(face.value(), pitch));
+            const auto margin = [&](const int axis)
+                                    __attribute__((always_inline)) { return pitch[axis] > 0.0F ? 0.5F * pitch[axis] - abs(face[axis] - nearest[axis] * pitch[axis]) : Dual<2>(FLT_MAX); };
+            const int side = int(margin(1).value < margin(0).value);
+            const float2 across = metal::copysign(float2(float(side == 0), float(side == 1)), face.value() - nearest * pitch);
+            const float2 cell = beyond ? nearest + across : nearest;
+            const auto own = face - cell * pitch;
 
-        const bool tiled = pitch.x > 0.0F;
-        const int2 odd = int2(cell) & 1;
-        const int2 pair = (int2(cell) - odd) / 2;
-        const int2 home = 2 * (tiled ? lattice.wrapped(pair) : lattice.wrapped(pair.yx).yx) + odd;
-        const float2 facing = mirrored != 0U ? 1.0F - 2.0F * float2(odd) : float2(1.0F);
-        const Dual<2> bar = (tiled ? depth : face[0]) + slice * metal::floor(slices * unit_draws(home, seed).x);
-        const Dual<2> beside = tiled ? own[0] * facing.x : own[1] * facing.y;
-        const Dual<2> above = tiled ? own[1] * facing.y : depth + 0.5F * pitch.y * (1.0F - ground);
-        const int corner = odd.y != 0 ? 3 - odd.x : odd.x;
-        const auto turn = bearing(bar * (math_tau * twist) + M_PI_2_F * float((uint(corner) * turns) & 3U));
-        return {Surface_location::of(Dual_vector<3, 2>{{{bar, turn[0] * beside + turn[1] * above, turn[0] * above - turn[1] * beside}}}), margin(side)};
-    };
-    return metal::max3(pitch.x, pitch.y, twist) > 0.0F ? worked() : Billet_place{at};
+            const bool tiled = pitch.x > 0.0F;
+            const int2 odd = int2(cell) & 1;
+            const int2 pair = (int2(cell) - odd) / 2;
+            const int2 home = 2 * (tiled ? lattice.wrapped(pair) : lattice.wrapped(pair.yx).yx) + odd;
+            const float2 facing = mirrored != 0U ? 1.0F - 2.0F * float2(odd) : float2(1.0F);
+            const Dual<2> bar = (tiled ? depth : face[0]) + slice * metal::floor(slices * unit_draws(home, seed).x);
+            const Dual<2> beside = tiled ? own[0] * facing.x : own[1] * facing.y;
+            const Dual<2> above = tiled ? own[1] * facing.y : depth + 0.5F * pitch.y * (1.0F - ground);
+            const int corner = odd.y != 0 ? 3 - odd.x : odd.x;
+            const auto turn = bearing(bar * (math_tau * twist) + M_PI_2_F * float((uint(corner) * turns) & 3U));
+            return {Surface_location::of(Dual_vector<3, 2>{{{bar, turn[0] * beside + turn[1] * above, turn[0] * above - turn[1] * beside}}}), margin(side)};
+        };
+        return metal::max3(pitch.x, pitch.y, twist) > 0.0F ? worked() : Billet_place{at};
+    });
 }
 
 [[gnu::always_inline]] inline auto material_pattern_weld::operator()(const Surface_state held) const -> Surface_state {

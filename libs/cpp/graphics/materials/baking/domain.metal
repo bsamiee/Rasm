@@ -23,17 +23,19 @@ namespace {
 
 MEANING("What is given of a surface, over what it holds. Once it is formed, what is given of the finished one is stated again") [[gnu::always_inline]] inline auto stated_on(
     const Surface_state bare, const Supplies known, const bool formed) -> Surface_state {
-    return fold(Steps<material_supplies_most>(material_supply_count()), bare, [&](const uint index, const Surface_state held) __attribute__((always_inline)) {
-        const uint property = known.rows[index].property;
-        const auto given = [&]() __attribute__((always_inline)) {
-            const bool named = material_property_is_identity(property);
-            const uint name = named ? known.name(index) : 0U;
-            const Supplied own = named ? Supplied{{}, float(name != 0U)} : known.lanes(index);
-            const Field_sample value{own.lanes[0], own.lanes[1], own.lanes[2], own.lanes[3]};
-            return formed && property == uint(material_property_height) ? lowered(held, (held.coat.without_unresolved_variance() - own.lanes[0]) * own.share)
-                                                                        : adjusted(held, material_property(property), field_operation_over, value, name, own.share);
-        };
-        return material_property_is_measured(property) || (formed && known.rows[index].finished == 0U) ? held : given();
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        return fold(Steps<material_supplies_most>(material_supply_count()), bare, [&](const uint index, const Surface_state held) __attribute__((always_inline)) {
+            const uint property = known.rows[index].property;
+            const auto given = [&]() __attribute__((always_inline)) {
+                const bool named = material_property_is_identity(property);
+                const uint name = named ? known.name(index) : 0U;
+                const Supplied own = named ? Supplied{{}, float(name != 0U)} : known.lanes(index);
+                const Field_sample value{own.lanes[0], own.lanes[1], own.lanes[2], own.lanes[3]};
+                return formed && property == uint(material_property_height) ? lowered(held, (held.coat.without_unresolved_variance() - own.lanes[0]) * own.share)
+                                                                            : adjusted(held, material_property(property), field_operation_over, value, name, own.share);
+            };
+            return material_property_is_measured(property) || (formed && known.rows[index].finished == 0U) ? held : given();
+        });
     });
 }
 

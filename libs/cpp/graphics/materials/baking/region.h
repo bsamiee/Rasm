@@ -241,16 +241,18 @@ struct Supplies {
 
     MEANING("What a property is where the object alone has one value and the relief on it another") [[gnu::always_inline]] static auto joined(
         const uint property, const metal::array<Dual<2>, 4> relief, const metal::array<Dual<2>, 4> object) -> metal::array<Dual<2>, 4> {
-        const auto bent = [&]() __attribute__((always_inline)) {
-            const Dual<2> own = relief[0] - relief[1];
-            const Dual<2> other = object[0] - object[1];
-            const Dual<2> narrowing = safe_div(own * other, own + other + sqrt(squared(own) + squared(other)));
-            return metal::array<Dual<2>, 4>{{relief[0] + object[0] - narrowing, relief[1] + object[1] + narrowing, relief[2], relief[3]}};
-        };
-        return property == uint(material_property_sky)          ? collected<4>([&](const uint lane) { return relief[lane] + object[lane] - float(lane == 2U); })
-               : property == uint(material_property_visibility) ? collected<4>([&](const uint lane) { return relief[lane] * object[lane]; })
-               : property == uint(material_property_convexity)  ? bent()
-                                                                : object;
+        return by_reference([&]() __attribute__((always_inline)) -> metal::array<Dual<2>, 4> {
+            const auto bent = [&]() __attribute__((always_inline)) {
+                const Dual<2> own = relief[0] - relief[1];
+                const Dual<2> other = object[0] - object[1];
+                const Dual<2> narrowing = safe_div(own * other, own + other + sqrt(squared(own) + squared(other)));
+                return metal::array<Dual<2>, 4>{{relief[0] + object[0] - narrowing, relief[1] + object[1] + narrowing, relief[2], relief[3]}};
+            };
+            return property == uint(material_property_sky)          ? collected<4>([&](const uint lane) { return relief[lane] + object[lane] - float(lane == 2U); })
+                   : property == uint(material_property_visibility) ? collected<4>([&](const uint lane) { return relief[lane] * object[lane]; })
+                   : property == uint(material_property_convexity)  ? bent()
+                                                                    : object;
+        });
     }
 
     MEANING("A property within a radius, over what the relief alone has: between the supplies next below and above that size, the later over the earlier of one size, each where it covers")
@@ -314,24 +316,26 @@ MEANING("Means of a measured property over each piece of a surface, a square of 
     shading_texture_table table;
 
     MEANING("Nothing for a piece past the room of the table, which a texel then reads for itself") [[gnu::always_inline]] auto of(const uint key) const -> Supplied {
-        const uint side = table.get_height();
-        const auto texel = [&](const uint entry) { return uint2(entry % side, entry / side); };
-        const auto holder = [&](const uint entry) {
-            const float4 stored = table.read(texel(entry));
-            return uint(stored.x) | (uint(stored.y) << 16U);
-        };
-        const auto probed = [&] {
-            return fold(
-                Steps<material_piece_probes>(),
-                uint2(0U, ~key),
-                [&](const uint probe, const uint2) {
-                    const uint entry = piece_entry(key, probe, side * side);
-                    return uint2(entry, holder(entry));
-                },
-                [&](const uint2 held) { return held.y != key && held.y != 0U; });
-        };
-        const uint2 found = key != 0U ? probed() : uint2(0U);
-        return {held_lanes(table.read(texel(found.x) + uint2(side, 0U))), Dual<2>(float(found.y == key))};
+        return by_reference([&]() __attribute__((always_inline)) -> Supplied {
+            const uint side = table.get_height();
+            const auto texel = [&](const uint entry) { return uint2(entry % side, entry / side); };
+            const auto holder = [&](const uint entry) {
+                const float4 stored = table.read(texel(entry));
+                return uint(stored.x) | (uint(stored.y) << 16U);
+            };
+            const auto probed = [&] {
+                return fold(
+                    Steps<material_piece_probes>(),
+                    uint2(0U, ~key),
+                    [&](const uint probe, const uint2) {
+                        const uint entry = piece_entry(key, probe, side * side);
+                        return uint2(entry, holder(entry));
+                    },
+                    [&](const uint2 held) { return held.y != key && held.y != 0U; });
+            };
+            const uint2 found = key != 0U ? probed() : uint2(0U);
+            return {held_lanes(table.read(texel(found.x) + uint2(side, 0U))), Dual<2>(float(found.y == key))};
+        });
     }
 };
 

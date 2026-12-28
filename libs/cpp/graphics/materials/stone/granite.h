@@ -97,14 +97,16 @@ struct Crystal_section {
 
 [[gnu::always_inline]] static inline auto sample_parting(const material_crystal_planes planes, const Crystallite crystal, const float3 axis, const Dual<3> mottle, const Surface_location at)
     -> Parting {
-    const float opening = 0.5F * planes.width;
-    const float mean = metal::min(safe_div(opening, planes.pitch), 0.5F);
-    const auto split = [&] {
-        const Lamella leaf = crystal.lamella(axis, planes.pitch, planes.variation, mottle * planes.bend, at);
-        const float opened = (outline_coverage(leaf.contact, 2.0F * opening)).value * metal::saturate(0.5F + 2.0F * mottle.value);
-        return Parting{metal::mix(mean, opened, leaf.resolved), leaf.resolved * planes.turn * (float(leaf.index & 1) - 0.5F)};
-    };
-    return planes.pitch > 0.0F && crystal.reach > 0.0F ? split() : Parting{mean, 0.0F};
+    return by_reference([&]() __attribute__((always_inline)) -> Parting {
+        const float opening = 0.5F * planes.width;
+        const float mean = metal::min(safe_div(opening, planes.pitch), 0.5F);
+        const auto split = [&] {
+            const Lamella leaf = crystal.lamella(axis, planes.pitch, planes.variation, mottle * planes.bend, at);
+            const float opened = (outline_coverage(leaf.contact, 2.0F * opening)).value * metal::saturate(0.5F + 2.0F * mottle.value);
+            return Parting{metal::mix(mean, opened, leaf.resolved), leaf.resolved * planes.turn * (float(leaf.index & 1) - 0.5F)};
+        };
+        return planes.pitch > 0.0F && crystal.reach > 0.0F ? split() : Parting{mean, 0.0F};
+    });
 }
 
 // --- [CRYSTAL_SECTIONS]

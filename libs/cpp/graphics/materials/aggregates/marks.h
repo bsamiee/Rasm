@@ -234,140 +234,147 @@ inline auto material_clustering::alike(const float own, const Surface_location& 
 template <typename Rich>
 [[gnu::always_inline]] inline auto material_marks::landed(const Surface_location at, const float lay, const Rich rich, const float richest, const float through, const float beyond) const
     -> Impression {
-    constexpr float4 levels(0.00482078F, 0.10890626F, 0.44888730F, 0.86595709F);
-    constexpr float4 weights(0.02415220F, 0.21521408F, 0.43693107F, 0.32370264F);
-    constexpr float faintest = 1.0e-6F;
-    constexpr float window = 0.75F;
-    constexpr float narrowest = 0.05F;
-    constexpr float smallest = 0.05F;
-    constexpr uint visits = (uint(material_mark_halvings) + 1U) * boolean_layer_visits;
+    return by_reference([&]() __attribute__((always_inline)) -> Impression {
+        constexpr float4 levels(0.00482078F, 0.10890626F, 0.44888730F, 0.86595709F);
+        constexpr float4 weights(0.02415220F, 0.21521408F, 0.43693107F, 0.32370264F);
+        constexpr float faintest = 1.0e-6F;
+        constexpr float window = 0.75F;
+        constexpr float narrowest = 0.05F;
+        constexpr float smallest = 0.05F;
+        constexpr uint visits = (uint(material_mark_halvings) + 1U) * boolean_layer_visits;
 
-    enum Stream : uint { outline = 63U, crowd, lean };
+        enum Stream : uint { outline = 63U, crowd, lean };
 
-    const auto pressed = [&]() __attribute__((always_inline)) {
-        const uint crowds = branch(seed, crowd);
-        const uint leans = branch(seed, lean);
-        const float narrowing = metal::exp2(stretch);
-        const float shortened = turn > 0.0F ? 1.0F : narrowing;
-        const float slender = narrowing / shortened;
-        const metal::float3x3 frame = shortened > 1.0F ? lay_axes(lay + direction, shortened) : metal::float3x3(1.0F);
-        const Surface_location place = frame * at;
-        const float longest = size / shortened;
+        const auto pressed = [&]() __attribute__((always_inline)) {
+            const uint crowds = branch(seed, crowd);
+            const uint leans = branch(seed, lean);
+            const float narrowing = metal::exp2(stretch);
+            const float shortened = turn > 0.0F ? 1.0F : narrowing;
+            const float slender = narrowing / shortened;
+            const metal::float3x3 frame = shortened > 1.0F ? lay_axes(lay + direction, shortened) : metal::float3x3(1.0F);
+            const Surface_location place = frame * at;
+            const float longest = size / shortened;
 
-        const float stray = metal::min(2.0F * raggedness, 1.0F);
-        const auto ragged = [&] { return max(min(rough(place, longest, hurst, branch(seed, outline)) * raggedness, stray), smallest - 1.0F) + 1.0F; };
-        const Dual<2> closeness = raggedness > 0.0F ? (1.0F + raggedness * raggedness) / squared(ragged()) : Dual<2>(1.0F);
+            const float stray = metal::min(2.0F * raggedness, 1.0F);
+            const auto ragged = [&] { return max(min(rough(place, longest, hurst, branch(seed, outline)) * raggedness, stray), smallest - 1.0F) + 1.0F; };
+            const Dual<2> closeness = raggedness > 0.0F ? (1.0F + raggedness * raggedness) / squared(ragged()) : Dual<2>(1.0F);
 
-        const float ceiling = clustering.ceiling() * richest;
-        const Crowd around = clustering.crowd(at, crowds).enriched(rich(at));
-        const Boolean_model law{
-            .share = share * slender * ceiling,
-            .size = longest,
-            .least = least,
-            .falloff = abundance,
-            .levels = metal::min(halvings, uint(material_mark_halvings)) + 1U,
-            .stray = (1.0F + stray) * metal::sqrt(1.0F + grading) - 1.0F + safe_div(2.0F * beyond, longest * least * metal::exp2(-float(halvings))),
-            .staggered = evenness > 0.0F,
-            .scatter = 1.0F - evenness,
-            .overlaid = true,
-            .kept = around.content.value / ceiling
-        };
-        const auto [area, volume] = law.moments();
-        const float steep = metal::max(2.0F * metal::abs(depth) / slender, faintest);
-        const float varied = 1.0F - spread + spread * spread / 3.0F;
-        const float mean = volume / area * (1.0F - 0.5F * spread);
-        const float square = (4.0F * volume + least * least * least * least) / (5.0F * area) * varied;
-        const float2 depths = 0.5F * steep * (mean + metal::sqrt(metal::fdim(square, mean * mean)) * float2(-1.0F, 1.0F));
-        const float shallow = 2.0F * (2.0F * easing - 1.0F) * (easing + 1.0F) / (3.0F * (3.0F * easing - 1.0F));
-
-        const float flatness = 1.0F / (narrowing * narrowing);
-        const float order = (1.0F - flatness) * safe_div(metal::sin(2.0F * turn), 2.0F * turn, 1.0F);
-        const float2 heading = bearing(lay + direction);
-        const float power = 2.0F * depth * depth * easing;
-        const Dual<2> slanted = hidden(plane_axis(at, heading), power * (1.0F + flatness - order)) + hidden(plane_axis(at, float2(-heading.y, heading.x)), power * (1.0F + flatness + order));
-
-        const auto one = [&](const thread Impression& before, const Boolean_element<2> mark) __attribute__((always_inline)) -> Impression {
-            const float3 away = float3(mark.local.value() * -mark.radius, 0.0F) * float3(shortened * shortened, 1.0F, 1.0F);
-            const Surface_location middle = at.shifted(away * frame).widened(0.0F);
-            const auto lying = [&] {
-                const float drawn = clustering.alike(mark.draw.w, middle, leans);
-                const auto local = rotation(-(lay + direction) - turn * (2.0F * drawn - 1.0F)) * mark.local;
-                return squared(local[0]) + squared(local[1]) * (slender * slender);
+            const float ceiling = clustering.ceiling() * richest;
+            const Crowd around = clustering.crowd(at, crowds).enriched(rich(at));
+            const Boolean_model law{
+                .share = share * slender * ceiling,
+                .size = longest,
+                .least = least,
+                .falloff = abundance,
+                .levels = metal::min(halvings, uint(material_mark_halvings)) + 1U,
+                .stray = (1.0F + stray) * metal::sqrt(1.0F + grading) - 1.0F + safe_div(2.0F * beyond, longest * least * metal::exp2(-float(halvings))),
+                .staggered = evenness > 0.0F,
+                .scatter = 1.0F - evenness,
+                .overlaid = true,
+                .kept = around.content.value / ceiling
             };
-            const Dual<2> even = slender > 1.0F ? lying() : length_squared(mark.local);
-            const Dual<2> apart = raggedness > 0.0F ? even * closeness : even;
-            const float fine = (even.curvature[0][0] + even.curvature[1][1]) / 24.0F;
-            const float blunted = fine / (fine + narrowest);
-            const float kept = 1.0F / (1.0F + blunted * (easing + 2.0F) * fine);
-            const Dual<2> inside = 1.0F - apart * kept;
-            const float own = 1.0F - spread * mark.draw.y;
-            const float open = 1.0F - metal::powr(metal::saturate(through / metal::max(steep * mark.radius * own, FLT_MIN)), 1.0F / easing);
-            const auto sunk = [&] {
-                const float sharp = 1.0F - blunted;
-                const Place<2, 2, true> pixel{.pixel = metal::float2x2(metal::sqrt(sharp))};
-                const Dual<2> sunken = (1.0F - pixel.averaged(crowned(easing, true), inside - sharp * fine * kept)) * (steep * mark.radius * own * kept);
-                const Dual<2> covered = shape_coverage(-inside, 2.0F * grading) * kept;
-                const Dual<2> hollow = sunken + slanted * (own * metal::sqrt((1.0F - kept * kept) * covered.value / (2.0F * easing - 1.0F)));
-                return before.joined({.rise = hollow, .pressed = covered, .tone = covered.value * mark.draw.x}, ridge);
-            };
-            const auto accepted = [&] { return clustering.accepted(middle, 2.0F * mark.radius, crowds) * rich(middle).value / richest; };
-            const bool touched = inside.value > -(window * metal::length(inside.slope) + grading);
-            const bool lands = (touched || open > 0.0F) && mark.draw.z < accepted();
-            const Impression met = lands && touched ? sunk() : before;
-            return lands && open > 0.0F ? with<&Impression::wall>(met, min(before.wall, (sqrt(max(apart, faintest)) - metal::sqrt(open)) * (mark.radius / slender))) : met;
-        };
-        const auto settled = [&](const thread Impression& before, const thread Impression& drawn, const Boolean_level level) __attribute__((always_inline)) -> Impression {
-            const Dual<2> under = before.rise * nesting;
-            const Impression near = with<&Impression::rise, &Impression::wall>(
-                before.shown(drawn.pressed, drawn.tone), resolved_maximum(before.rise, under + drawn.rise, ridge, under.value), min(before.wall, drawn.wall));
-            const auto faded = [&]() __attribute__((always_inline)) -> Impression {
-                const float2 deep = depths * level.size;
-                const float count = level.laid(1.0F / slender) / ceiling;
-                const auto bare = [&](const auto below) {
-                    const decltype(below) inverse = 1.0F / easing;
-                    return 1.0F - 0.5F * (metal::powr(metal::min(below / deep.x, 1.0F), inverse) + metal::powr(metal::min(below / deep.y, 1.0F), inverse));
+            const auto [area, volume] = law.moments();
+            const float steep = metal::max(2.0F * metal::abs(depth) / slender, faintest);
+            const float varied = 1.0F - spread + spread * spread / 3.0F;
+            const float mean = volume / area * (1.0F - 0.5F * spread);
+            const float square = (4.0F * volume + least * least * least * least) / (5.0F * area) * varied;
+            const float2 depths = 0.5F * steep * (mean + metal::sqrt(metal::fdim(square, mean * mean)) * float2(-1.0F, 1.0F));
+            const float shallow = 2.0F * (2.0F * easing - 1.0F) * (easing + 1.0F) / (3.0F * (3.0F * easing - 1.0F));
+
+            const float flatness = 1.0F / (narrowing * narrowing);
+            const float order = (1.0F - flatness) * safe_div(metal::sin(2.0F * turn), 2.0F * turn, 1.0F);
+            const float2 heading = bearing(lay + direction);
+            const float power = 2.0F * depth * depth * easing;
+            const Dual<2> slanted = hidden(plane_axis(at, heading), power * (1.0F + flatness - order)) + hidden(plane_axis(at, float2(-heading.y, heading.x)), power * (1.0F + flatness + order));
+
+            const auto one = [&](const thread Impression& before, const Boolean_element<2> mark) __attribute__((always_inline)) -> Impression {
+                const float3 away = float3(mark.local.value() * -mark.radius, 0.0F) * float3(shortened * shortened, 1.0F, 1.0F);
+                const Surface_location middle = at.shifted(away * frame).widened(0.0F);
+                const auto lying = [&] {
+                    const float drawn = clustering.alike(mark.draw.w, middle, leans);
+                    const auto local = rotation(-(lay + direction) - turn * (2.0F * drawn - 1.0F)) * mark.local;
+                    return squared(local[0]) + squared(local[1]) * (slender * slender);
                 };
-                const auto deeper = [&](const float floor) {
-                    const float left = metal::fdim(deep.y, floor);
-                    const float4 below = deep.y - left + left * levels;
-                    const auto met = around.missed(count * bare(below), evenness);
-                    const metal::float4x4 terms(float4(1.0F), below, metal::powr(below / deep.y, float4(1.0F - 1.0F / easing)), float4(0.0F));
-                    return left * float4((weights * (1.0F - met.none) * terms).xy, (weights * met.rate * terms).xz);
+                const Dual<2> even = slender > 1.0F ? lying() : length_squared(mark.local);
+                const Dual<2> apart = raggedness > 0.0F ? even * closeness : even;
+                const float fine = (even.curvature[0][0] + even.curvature[1][1]) / 24.0F;
+                const float blunted = fine / (fine + narrowest);
+                const float kept = 1.0F / (1.0F + blunted * (easing + 2.0F) * fine);
+                const Dual<2> inside = 1.0F - apart * kept;
+                const float own = 1.0F - spread * mark.draw.y;
+                const float open = 1.0F - metal::powr(metal::saturate(through / metal::max(steep * mark.radius * own, FLT_MIN)), 1.0F / easing);
+                const auto sunk = [&] {
+                    const float sharp = 1.0F - blunted;
+                    const Place<2, 2, true> pixel{.pixel = metal::float2x2(metal::sqrt(sharp))};
+                    const Dual<2> sunken = (1.0F - pixel.averaged(crowned(easing, true), inside - sharp * fine * kept)) * (steep * mark.radius * own * kept);
+                    const Dual<2> covered = shape_coverage(-inside, 2.0F * grading) * kept;
+                    const Dual<2> hollow = sunken + slanted * (own * metal::sqrt((1.0F - kept * kept) * covered.value / (2.0F * easing - 1.0F)));
+                    return before.joined({.rise = hollow, .pressed = covered, .tone = covered.value * mark.draw.x}, ridge);
                 };
-                const float ground = before.pressed.value;
-                const float floor = safe_div((1.0F - nesting) * before.rise.value, ground);
-                const float4 further = metal::mix(deeper(0.0F), deeper(floor), ground);
-                const float2 covered = 1.0F - around.missed(count * bare(floor * float2(1.0F, shallow)), evenness).none;
-                const auto any = around.missed(count, evenness);
-                const auto followed = [&](const float value, const float rate) { return around.content.mapped(value, safe_div(rate, around.content.value)); };
-                const float sunken = ground * floor + further.x;
-                const float scatter = metal::max(before.rise.variance, ground * floor * floor + 2.0F * further.y - sunken * sunken);
-                const Dual<2> earlier(0.0F, float2(0.0F), metal::float2x2(0.0F), scatter, before.rise.slope_covariance * (1.0F - covered.y * (1.0F - nesting * nesting)));
-                const Dual<2> known = before.rise.without_unresolved_variance().mapped(before.rise.value, 1.0F - covered.x) + followed(further.x, further.z);
-                const Dual<2> lost = earlier + slanted * metal::sqrt(4.0F * varied * further.w / (deep.x + deep.y));
-                const Impression far = before.shown(followed(1.0F - any.none, any.rate), 0.5F * (1.0F - any.none));
-                const float unseen = 1.0F - level.seen;
-                return with<&Impression::rise, &Impression::pressed, &Impression::tone>(
-                    near, near.rise * level.seen + known * unseen + lost * metal::sqrt(level.hidden()), near.pressed * level.seen + far.pressed * unseen, metal::mix(far.tone, near.tone, level.seen));
+                const auto accepted = [&] { return clustering.accepted(middle, 2.0F * mark.radius, crowds) * rich(middle).value / richest; };
+                const bool touched = inside.value > -(window * metal::length(inside.slope) + grading);
+                const bool lands = (touched || open > 0.0F) && mark.draw.z < accepted();
+                const Impression met = lands && touched ? sunk() : before;
+                return lands && open > 0.0F ? with<&Impression::wall>(met, min(before.wall, (sqrt(max(apart, faintest)) - metal::sqrt(open)) * (mark.radius / slender))) : met;
             };
-            return level.seen < 1.0F ? faded() : near;
+            const auto settled = [&](const thread Impression& before, const thread Impression& drawn, const Boolean_level level) __attribute__((always_inline)) -> Impression {
+                const Dual<2> under = before.rise * nesting;
+                const Impression near = with<&Impression::rise, &Impression::wall>(
+                    before.shown(drawn.pressed, drawn.tone), resolved_maximum(before.rise, under + drawn.rise, ridge, under.value), min(before.wall, drawn.wall));
+                const auto faded = [&]() __attribute__((always_inline)) -> Impression {
+                    const float2 deep = depths * level.size;
+                    const float count = level.laid(1.0F / slender) / ceiling;
+                    const auto bare = [&](const auto below) {
+                        const decltype(below) inverse = 1.0F / easing;
+                        return 1.0F - 0.5F * (metal::powr(metal::min(below / deep.x, 1.0F), inverse) + metal::powr(metal::min(below / deep.y, 1.0F), inverse));
+                    };
+                    const auto deeper = [&](const float floor) {
+                        const float left = metal::fdim(deep.y, floor);
+                        const float4 below = deep.y - left + left * levels;
+                        const auto met = around.missed(count * bare(below), evenness);
+                        const metal::float4x4 terms(float4(1.0F), below, metal::powr(below / deep.y, float4(1.0F - 1.0F / easing)), float4(0.0F));
+                        return left * float4((weights * (1.0F - met.none) * terms).xy, (weights * met.rate * terms).xz);
+                    };
+                    const float ground = before.pressed.value;
+                    const float floor = safe_div((1.0F - nesting) * before.rise.value, ground);
+                    const float4 further = metal::mix(deeper(0.0F), deeper(floor), ground);
+                    const float2 covered = 1.0F - around.missed(count * bare(floor * float2(1.0F, shallow)), evenness).none;
+                    const auto any = around.missed(count, evenness);
+                    const auto followed = [&](const float value, const float rate) { return around.content.mapped(value, safe_div(rate, around.content.value)); };
+                    const float sunken = ground * floor + further.x;
+                    const float scatter = metal::max(before.rise.variance, ground * floor * floor + 2.0F * further.y - sunken * sunken);
+                    const Dual<2> earlier(0.0F, float2(0.0F), metal::float2x2(0.0F), scatter, before.rise.slope_covariance * (1.0F - covered.y * (1.0F - nesting * nesting)));
+                    const Dual<2> known = before.rise.without_unresolved_variance().mapped(before.rise.value, 1.0F - covered.x) + followed(further.x, further.z);
+                    const Dual<2> lost = earlier + slanted * metal::sqrt(4.0F * varied * further.w / (deep.x + deep.y));
+                    const Impression far = before.shown(followed(1.0F - any.none, any.rate), 0.5F * (1.0F - any.none));
+                    const float unseen = 1.0F - level.seen;
+                    return with<&Impression::rise, &Impression::pressed, &Impression::tone>(near,
+                        near.rise * level.seen + known * unseen + lost * metal::sqrt(level.hidden()),
+                        near.pressed * level.seen + far.pressed * unseen,
+                        metal::mix(far.tone, near.tone, level.seen));
+                };
+                return level.seen < 1.0F ? faded() : near;
+            };
+            const Impression all = boolean_fold<2, visits>(law, place, seed, Impression{}, one, settled);
+            return with<&Impression::rise>(all, depth > 0.0F ? -all.rise : all.rise);
         };
-        const Impression all = boolean_fold<2, visits>(law, place, seed, Impression{}, one, settled);
-        return with<&Impression::rise>(all, depth > 0.0F ? -all.rise : all.rise);
-    };
-    return active() ? pressed() : Impression{};
+        return active() ? pressed() : Impression{};
+    });
 }
 
 [[gnu::always_inline]] static inline auto pierced(const Surface_state held, const Impression marks) -> Surface_state {
-    const float thickness = held.surface.thickness;
-    const auto opened = [&]() __attribute__((always_inline)) {
-        const float share = safe_div(1.0F, marks.pressed.value);
-        const Dual<2> deep = marks.rise * -share;
-        const float scatter = (marks.rise.variance + marks.rise.value * marks.rise.value) * share - deep.value * deep.value + metal::length_squared(deep.slope) / 12.0F;
-        const float gone = marks.pressed.value * normal_survival((thickness - deep.value) * metal::rsqrt(metal::max(scatter, FLT_MIN)));
-        return held.with<&Surface_state::surface, &Surface_state::edge>(with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * (1.0F - gone)), max(held.edge, -marks.wall));
-    };
-    return thickness > 0.0F ? opened() : held;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const float thickness = held.surface.thickness;
+        const auto opened = [&]() __attribute__((always_inline)) {
+            const float share = safe_div(1.0F, marks.pressed.value);
+            const Dual<2> deep = marks.rise * -share;
+            const float scatter = (marks.rise.variance + marks.rise.value * marks.rise.value) * share - deep.value * deep.value + metal::length_squared(deep.slope) / 12.0F;
+            const float gone = marks.pressed.value * normal_survival((thickness - deep.value) * metal::rsqrt(metal::max(scatter, FLT_MIN)));
+            return held.with<&Surface_state::surface, &Surface_state::edge>(
+                with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * (1.0F - gone)), max(held.edge, -marks.wall));
+        };
+        return thickness > 0.0F ? opened() : held;
+    });
 }
 
 [[gnu::always_inline]] inline auto material_marks::operator()(const Surface_state held) const -> Surface_state {
@@ -406,21 +413,23 @@ MEANING("Opened to liquids over a share of the solid face, by pits as deep as th
 }
 
 [[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude, const Dual<2> laid) const -> Surface_state {
-    const Dual<2> left = penetration > 0.0F ? kept * (1.0F - held.surroundings.pierced(penetration)) : kept;
-    const Dual<2> retained = film > 0.0F ? left * smoothstep(0.5F * film, film, laid) : left;
-    const auto spotted = [&] {
-        const Impression found = marks.landed(held.stock);
-        const Dual<2> area = found.pressed * retained;
-        const Dual<2> rise = found.rise * retained * amplitude;
-        const float hidden = area.value * opacity;
-        const float3 tint = metal::mix(float3(dark), float3(color), safe_div(found.tone, found.pressed.value));
-        const auto spot = with<&shading_surface_properties::base, &shading_surface_properties::conductor, &shading_surface_properties::edge, &shading_surface_properties::roughness>(
-            held.surface, float4(tint, 1.0F), float4(tint, metalness), float3(1.0F), roughness);
-        return hollowed(held, area * opening, max(-rise, 0.0F) * opening)
-            .with<&Surface_state::surface, &Surface_state::recess>(hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface, held.recess - min(rise, 0.0F))
-            .raised(rise);
-    };
-    return marks.active() && retained.value > 0.0F ? spotted() : held;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        const Dual<2> left = penetration > 0.0F ? kept * (1.0F - held.surroundings.pierced(penetration)) : kept;
+        const Dual<2> retained = film > 0.0F ? left * smoothstep(0.5F * film, film, laid) : left;
+        const auto spotted = [&] {
+            const Impression found = marks.landed(held.stock);
+            const Dual<2> area = found.pressed * retained;
+            const Dual<2> rise = found.rise * retained * amplitude;
+            const float hidden = area.value * opacity;
+            const float3 tint = metal::mix(float3(dark), float3(color), safe_div(found.tone, found.pressed.value));
+            const auto spot = with<&shading_surface_properties::base, &shading_surface_properties::conductor, &shading_surface_properties::edge, &shading_surface_properties::roughness>(
+                held.surface, float4(tint, 1.0F), float4(tint, metalness), float3(1.0F), roughness);
+            return hollowed(held, area * opening, max(-rise, 0.0F) * opening)
+                .with<&Surface_state::surface, &Surface_state::recess>(hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface, held.recess - min(rise, 0.0F))
+                .raised(rise);
+        };
+        return marks.active() && retained.value > 0.0F ? spotted() : held;
+    });
 }
 
 [[gnu::always_inline]] inline auto material_spots::operator()(const Surface_state held) const -> Surface_state {

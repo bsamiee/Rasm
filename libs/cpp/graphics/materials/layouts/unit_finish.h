@@ -74,26 +74,28 @@ struct Lost_unit {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_lost_units::gone(const Surface_state& held) const -> Lost_unit {
-    constexpr float least = 0x1p-6F;
-    const Surface_unit& unit = held.unit;
-    const float3 half_extent(unit.half_extent);
-    const auto drawn = [&]() -> Lost_unit {
-        const float chance = metal::saturate(over_unit(share, unit.center, half_extent, unit.along));
-        const float4 draw = unit_draws(unit.own.element, seed);
-        const uint wall = (held.object.object | held.object.instance) != 0U ? shading_mixed_word(shading_mixed_word(held.object.object) + held.object.instance) : 0U;
-        const float rank = correlated_draw(draw.x, float3(unit.center).xy, float2(gathering), likeness, held.period.length, branch(seed ^ wall, 1U));
-        const float whole = metal::isfinite(half_extent.z) ? 2.0F * half_extent.z : half_extent.x;
-        const float broken = metal::clamp(depth + depth_spread * normal_quantile(draw.y), least, 1.0F);
-        const float deep = broken * whole;
-        const float seen = outline_seen(held);
-        const float known = metal::mix(chance, float(rank < chance), seen);
-        const Dual<2> relief = back.active() && known > 0.0F ? min(max(back(held.stock, branch(seed, unit.own.element)), -deep), whole - deep) : Dual<2>();
-        const Dual<2> area = unit_coverage(held.edge);
-        const float hidden = area.value * chance * (1.0F - chance) * (1.0F - seen * seen) * deep * deep;
-        return {area * (relief + deep) * known + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), hidden), area * known, broken >= 1.0F};
-    };
-    const bool goes = unit.own.element != 0U && present(half_extent.xy) && (kind == 0U || kind == unit.own.kind);
-    return goes ? drawn() : Lost_unit{};
+    return by_reference([&]() __attribute__((always_inline)) -> Lost_unit {
+        constexpr float least = 0x1p-6F;
+        const Surface_unit& unit = held.unit;
+        const float3 half_extent(unit.half_extent);
+        const auto drawn = [&]() -> Lost_unit {
+            const float chance = metal::saturate(over_unit(share, unit.center, half_extent, unit.along));
+            const float4 draw = unit_draws(unit.own.element, seed);
+            const uint wall = (held.object.object | held.object.instance) != 0U ? shading_mixed_word(shading_mixed_word(held.object.object) + held.object.instance) : 0U;
+            const float rank = correlated_draw(draw.x, float3(unit.center).xy, float2(gathering), likeness, held.period.length, branch(seed ^ wall, 1U));
+            const float whole = metal::isfinite(half_extent.z) ? 2.0F * half_extent.z : half_extent.x;
+            const float broken = metal::clamp(depth + depth_spread * normal_quantile(draw.y), least, 1.0F);
+            const float deep = broken * whole;
+            const float seen = outline_seen(held);
+            const float known = metal::mix(chance, float(rank < chance), seen);
+            const Dual<2> relief = back.active() && known > 0.0F ? min(max(back(held.stock, branch(seed, unit.own.element)), -deep), whole - deep) : Dual<2>();
+            const Dual<2> area = unit_coverage(held.edge);
+            const float hidden = area.value * chance * (1.0F - chance) * (1.0F - seen * seen) * deep * deep;
+            return {area * (relief + deep) * known + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), hidden), area * known, broken >= 1.0F};
+        };
+        const bool goes = unit.own.element != 0U && present(half_extent.xy) && (kind == 0U || kind == unit.own.kind);
+        return goes ? drawn() : Lost_unit{};
+    });
 }
 
 [[gnu::always_inline]] inline auto material_lost_units::lost(const Surface_state held) const -> Surface_loss {

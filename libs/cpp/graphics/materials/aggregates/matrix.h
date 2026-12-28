@@ -90,62 +90,64 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
 }
 
 [[gnu::always_inline]] inline auto material_matrix::formed(const Surface_state held, const Matrix_face face) const -> Particle_bed {
-    constexpr float steadiness = 3.0F;
-    constexpr uint speckles = 4U;
-    const Surface_location at = held.stock;
-    const auto set = [&]() __attribute__((always_inline)) -> Particle_bed {
-        const bool closed = skin.thickness > 0.0F;
-        const Dual<2> depth = face.lost + max(held.surroundings.worn, 0.0F) + held.unit.break_depth.field();
-        const Relief_bands<> bands = pitch > 0.0F && (closed || relief > 0.0F) ? self_affine(at, float3(pitch), hurst, branch(seed, 1U), finest_relief, face.diameter) : Relief_bands<>{};
-        const Dual<2> margin = closed ? (2.0F * (face.pressed - depth / skin.thickness) - 1.0F) * steadiness - bands.height : Dual<2>();
-        const Dual<2> covered = closed ? positive_share(margin, 1.0F) : Dual<2>();
+    return by_reference([&]() __attribute__((always_inline)) -> Particle_bed {
+        constexpr float steadiness = 3.0F;
+        constexpr uint speckles = 4U;
+        const Surface_location at = held.stock;
+        const auto set = [&]() __attribute__((always_inline)) -> Particle_bed {
+            const bool closed = skin.thickness > 0.0F;
+            const Dual<2> depth = face.lost + max(held.surroundings.worn, 0.0F) + held.unit.break_depth.field();
+            const Relief_bands<> bands = pitch > 0.0F && (closed || relief > 0.0F) ? self_affine(at, float3(pitch), hurst, branch(seed, 1U), finest_relief, face.diameter) : Relief_bands<>{};
+            const Dual<2> margin = closed ? (2.0F * (face.pressed - depth / skin.thickness) - 1.0F) * steadiness - bands.height : Dual<2>();
+            const Dual<2> covered = closed ? positive_share(margin, 1.0F) : Dual<2>();
 
-        const auto speckled = [&] { return uneven(rough<speckles>(at, float3(pitch), hurst, branch(seed, 6U)), speckle * face.openness.value).value; };
-        const float place_tone = mottle * patch > 0.0F ? uneven(rough(at, float3(patch), mottle_hurst, branch(seed, 2U)), mottle).value : 1.0F;
-        const auto even = body.surface();
-        const float3 host = tinted(even.base.rgb, float3(place_tone));
-        const float3 bare = speckle * pitch > 0.0F ? tinted(host, float3(speckled())) : host;
-        const bool turned = covered.value > 0.0F && metal::any(float3(skin.tint) > 0.0F);
-        const float3 shown = turned ? metal::mix(bare, tinted(bare, metal::max(float3(skin.tint), FLT_MIN)), covered.value) : bare;
-        const auto dry = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
-            recolored(even, shown), mixed_roughness(body.roughness, body.roughness * (1.0F - skin.burnish), covered.value), body.roughness);
+            const auto speckled = [&] { return uneven(rough<speckles>(at, float3(pitch), hurst, branch(seed, 6U)), speckle * face.openness.value).value; };
+            const float place_tone = mottle * patch > 0.0F ? uneven(rough(at, float3(patch), mottle_hurst, branch(seed, 2U)), mottle).value : 1.0F;
+            const auto even = body.surface();
+            const float3 host = tinted(even.base.rgb, float3(place_tone));
+            const float3 bare = speckle * pitch > 0.0F ? tinted(host, float3(speckled())) : host;
+            const bool turned = covered.value > 0.0F && metal::any(float3(skin.tint) > 0.0F);
+            const float3 shown = turned ? metal::mix(bare, tinted(bare, metal::max(float3(skin.tint), FLT_MIN)), covered.value) : bare;
+            const auto dry = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
+                recolored(even, shown), mixed_roughness(body.roughness, body.roughness * (1.0F - skin.burnish), covered.value), body.roughness);
 
-        const Dual<2> amplitude = face.standing * (relief * (1.0F - covered * skin.leveling));
-        const Surface_state laid = held.with<&Surface_state::surface,
-                                           &Surface_state::color_ior,
-                                           &Surface_state::soaked,
-                                           &Surface_state::pores,
-                                           &Surface_state::pore_depth,
-                                           &Surface_state::moisture,
-                                           &Surface_state::hardness,
-                                           &Surface_state::body_hardness,
-                                           &Surface_state::constituent_edge,
-                                           &Surface_state::constituent_breadth,
-                                           &Surface_state::constituent_cleavage,
-                                           &Surface_state::wear>(dry,
-                                           1.0F,
-                                           shading::Soaked_face{},
-                                           face.openness * porosity * (1.0F - covered * skin.burnish),
-                                           Dual<2>(),
-                                           max(held.moisture.field(), moisture),
-                                           body.resistance(held.hardness),
-                                           0.0F,
-                                           Dual<2>(-FLT_MAX),
-                                           INFINITY,
-                                           Dual<2>(),
-                                           metal::max(held.wear, closed ? metal::saturate(face.pressed.value - covered.value) : 0.0F))
-                                       .raised(bands.support * amplitude);
+            const Dual<2> amplitude = face.standing * (relief * (1.0F - covered * skin.leveling));
+            const Surface_state laid = held.with<&Surface_state::surface,
+                                               &Surface_state::color_ior,
+                                               &Surface_state::soaked,
+                                               &Surface_state::pores,
+                                               &Surface_state::pore_depth,
+                                               &Surface_state::moisture,
+                                               &Surface_state::hardness,
+                                               &Surface_state::body_hardness,
+                                               &Surface_state::constituent_edge,
+                                               &Surface_state::constituent_breadth,
+                                               &Surface_state::constituent_cleavage,
+                                               &Surface_state::wear>(dry,
+                                               1.0F,
+                                               shading::Soaked_face{},
+                                               face.openness * porosity * (1.0F - covered * skin.burnish),
+                                               Dual<2>(),
+                                               max(held.moisture.field(), moisture),
+                                               body.resistance(held.hardness),
+                                               0.0F,
+                                               Dual<2>(-FLT_MAX),
+                                               INFINITY,
+                                               Dual<2>(),
+                                               metal::max(held.wear, closed ? metal::saturate(face.pressed.value - covered.value) : 0.0F))
+                                           .raised(bands.support * amplitude);
 
-        const Dual<2> over = laid.coat - laid.height;
-        const Surface_state filled = spots.settled(laid.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), over), 1.0F, 1.0F, over);
-        return {
-            .state = hollowed(filled.with<&Surface_state::height, &Surface_state::coat>(laid.height, laid.coat), face.bubbles, max(-face.sunk, 0.0F)),
-            .grains = (bands.height - bands.support) * amplitude + filled.height + face.sunk,
-            .covered = covered,
-            .host = host
+            const Dual<2> over = laid.coat - laid.height;
+            const Surface_state filled = spots.settled(laid.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), over), 1.0F, 1.0F, over);
+            return {
+                .state = hollowed(filled.with<&Surface_state::height, &Surface_state::coat>(laid.height, laid.coat), face.bubbles, max(-face.sunk, 0.0F)),
+                .grains = (bands.height - bands.support) * amplitude + filled.height + face.sunk,
+                .covered = covered,
+                .host = host
+            };
         };
-    };
-    return body.stated() ? set() : Particle_bed{.state = held};
+        return body.stated() ? set() : Particle_bed{.state = held};
+    });
 }
 
 [[gnu::always_inline]] inline auto material_matrix::operator()(const Surface_state held) const -> Surface_state { return formed(held).surface(); }

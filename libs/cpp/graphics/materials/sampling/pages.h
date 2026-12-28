@@ -163,22 +163,24 @@ struct Prepared_pages {
 
     template <typename Texture>
     [[gnu::always_inline]] auto duals(const Texture map, const float2 at, const float level) const -> metal::array<Dual<2>, 4> {
-        const float2 point = wrapped(at);
-        const float wanted = held_level(level);
-        const uint below = uint(wanted);
-        const float share = wanted - float(below);
-        const auto read = [&](const uint from) __attribute__((always_inline)) {
-            const Page_place found = prepared(from, point);
-            const auto lanes = image_duals(map, imaging_relief_domain{packed_float2(1.0F), shading_texture_wrap_clamp, shading_texture_wrap_clamp}, found.at);
-            const metal::float2x2 density(float2(1.0F / found.texel.x, 0.0F), float2(0.0F, 1.0F / found.texel.y));
-            return collected<4>([&](const uint lane) __attribute__((always_inline)) { return lanes[lane].pulled_back(density); });
-        };
-        const auto fine = read(below);
-        const auto between = [&]() __attribute__((always_inline)) {
-            const auto coarse = read(below + 1U);
-            return collected<4>([&](const uint lane) { return mix(fine[lane], coarse[lane], share); });
-        };
-        return share > 0.0F ? between() : fine;
+        return by_reference([&]() __attribute__((always_inline)) -> metal::array<Dual<2>, 4> {
+            const float2 point = wrapped(at);
+            const float wanted = held_level(level);
+            const uint below = uint(wanted);
+            const float share = wanted - float(below);
+            const auto read = [&](const uint from) __attribute__((always_inline)) {
+                const Page_place found = prepared(from, point);
+                const auto lanes = image_duals(map, imaging_relief_domain{packed_float2(1.0F), shading_texture_wrap_clamp, shading_texture_wrap_clamp}, found.at);
+                const metal::float2x2 density(float2(1.0F / found.texel.x, 0.0F), float2(0.0F, 1.0F / found.texel.y));
+                return collected<4>([&](const uint lane) __attribute__((always_inline)) { return lanes[lane].pulled_back(density); });
+            };
+            const auto fine = read(below);
+            const auto between = [&]() __attribute__((always_inline)) {
+                const auto coarse = read(below + 1U);
+                return collected<4>([&](const uint lane) { return mix(fine[lane], coarse[lane], share); });
+            };
+            return share > 0.0F ? between() : fine;
+        });
     }
 
     template <typename Texture>

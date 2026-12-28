@@ -216,14 +216,16 @@ struct Outline_sample {
     Dual<2> radius MEANING("Meters from the edge to the middle of the part");
 
     [[gnu::always_inline]] auto joined(const Outline_sample& next, const float reach) const -> Outline_sample {
-        constexpr float settled = 16.0F;
-        const float rounding = 0.25F * reach;
-        const auto run_together = [&]() __attribute__((always_inline)) {
-            const Dual<2> share = 1.0F / (1.0F + exp((next.edge - edge) * (1.0F / rounding)));
-            return Outline_sample{-exponential_maximum(-edge, -next.edge, rounding), mix(load, next.load, share), mix(radius, next.radius, share)};
-        };
-        const auto nearer = [&] { return next.edge.value < edge.value ? next : *this; };
-        return metal::abs(edge.value - next.edge.value) < settled * rounding ? run_together() : nearer();
+        return by_reference([&]() __attribute__((always_inline)) -> Outline_sample {
+            constexpr float settled = 16.0F;
+            const float rounding = 0.25F * reach;
+            const auto run_together = [&]() __attribute__((always_inline)) {
+                const Dual<2> share = 1.0F / (1.0F + exp((next.edge - edge) * (1.0F / rounding)));
+                return Outline_sample{-exponential_maximum(-edge, -next.edge, rounding), mix(load, next.load, share), mix(radius, next.radius, share)};
+            };
+            const auto nearer = [&] { return next.edge.value < edge.value ? next : *this; };
+            return metal::abs(edge.value - next.edge.value) < settled * rounding ? run_together() : nearer();
+        });
     }
 };
 
@@ -458,119 +460,125 @@ inline auto material_indenter::measured() const -> Outline_measure {
 template <typename Level>
 [[gnu::always_inline]] inline auto material_indenter::pressed(
     const Impression& before, const Bearing_ground& ground, const Dual_vector<2, 2>& place, const float2 ahead, const float load, const uint name, const Level level) const -> Impression {
-    constexpr float told_apart = 0.15F;
-    const auto& print = ground.print;
-    const float crumb = ground.strength.crumb;
-    const float pixel = ground.at.footprint();
-    const auto section = ground.strength.under(pressure * load, print.breadth, ground.damp, before.pressed);
-    const float beyond = print.reach + section.reach() + material_bearing::strewn * crumb + pixel;
-    const auto landed = [&]() __attribute__((always_inline)) {
-        const float2 sides = page();
-        const bool drawn = !rolling() && outline.stated();
-        const auto boxed = [&]() __attribute__((always_inline)) {
-            const float2 bounds = rolling() ? float2(width, INFINITY) : sides;
-            return Outline_sample{max(abs(place[0]) - 0.5F * bounds.x, abs(place[1]) - 0.5F * bounds.y), 1.0F, 0.5F * metal::min(bounds.x, bounds.y)};
+    return by_reference([&]() __attribute__((always_inline)) -> Impression {
+        constexpr float told_apart = 0.15F;
+        const auto& print = ground.print;
+        const float crumb = ground.strength.crumb;
+        const float pixel = ground.at.footprint();
+        const auto section = ground.strength.under(pressure * load, print.breadth, ground.damp, before.pressed);
+        const float beyond = print.reach + section.reach() + material_bearing::strewn * crumb + pixel;
+        const auto landed = [&]() __attribute__((always_inline)) {
+            const float2 sides = page();
+            const bool drawn = !rolling() && outline.stated();
+            const auto boxed = [&]() __attribute__((always_inline)) {
+                const float2 bounds = rolling() ? float2(width, INFINITY) : sides;
+                return Outline_sample{max(abs(place[0]) - 0.5F * bounds.x, abs(place[1]) - 0.5F * bounds.y), 1.0F, 0.5F * metal::min(bounds.x, bounds.y)};
+            };
+            const Outline_sample found = drawn ? outline(place, length) : boxed();
+            const Dual<2> edge = crumb > 0.0F ? found.edge + rough(ground.at, print.breadth, brownian, name) * (0.5F * crumb) : found.edge;
+            const auto resting = [&] {
+                const float2 span = rolling() ? float2(width, 0.0F) : float2(print.area / length, length);
+                const float2 share = ahead * ahead;
+                const float sharpest = 1.0F / print.reach;
+                const float2 bend = metal::clamp(float2(metal::dot(share.yx, ground.convexity), rolling() ? 0.0F : metal::dot(share, ground.convexity)), -sharpest, sharpest);
+                return 0.5F * (bend.x * (squared(place[0]) - span.x * span.x / 12.0F) + bend.y * (squared(place[1]) - span.y * span.y / 12.0F)) + level();
+            };
+            const auto engraved = [&] {
+                const float turned = rolling() ? sides.y * metal::rint(safe_div(place[1].value, sides.y)) : 0.0F;
+                return max(face(material_silhouette::page({{{place[0], place[1] - turned}}}, safe_div(face.extent.y, sides.y, 1.0F))), 0.0F);
+            };
+            const auto lugged = [&] {
+                const auto run = outline.around(place, found.edge, float2(print.area / length, length), rim.pitch);
+                return with<&material_tread::pitch>(rim, run.pitch)(run.along, rim_width + found.edge);
+            };
+            const auto borne = [&] {
+                const Dual<2> domed = outline.crown * squared(saturate(1.0F + found.edge / max(found.radius, finest_relief)));
+                const bool bordered = drawn && rim_width * rim.pitch > 0.0F && found.edge.value > -rim_width;
+                const Dual<2> relief = (bordered ? lugged() : tread(place[1], place[0])) + (face.field != 0U ? engraved() : Dual<2>());
+                const Dual<2> kept = min(section.depth * (1.0F - found.load * (1.0F - domed)) + relief, section.depth);
+                const bool walled = rolling() || drawn;
+                return section.over(before, edge, kept, resting()).bounded(walled ? edge : Dual<2>(INFINITY), section.depth.value, walled && edge.value < 0.0F ? name | 1U : 0U);
+            };
+            const auto narrowed = [&](const Impression& made) __attribute__((always_inline)) {
+                constexpr uint side = 3U;
+                const float area = fold(Steps<side * side>(), 0.0F, [&](const uint tap, const float sum) {
+                    const float2 aside = (float2(tap % side, tap / side) - 1.0F) / float(side);
+                    const auto part = Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(place[axis].value + metal::dot(place[axis].slope, aside), place[axis].slope / float(side)); });
+                    return sum + shape_coverage(outline(part, length).edge).value / float(side * side);
+                });
+                const float share = metal::min(safe_div(area, shape_coverage(found.edge).value, 1.0F), 1.0F);
+                const Dual<2> held(share, float2(0.0F), metal::float2x2(0.0F), share * (1.0F - share));
+                return with<&Impression::rise, &Impression::pressed>(made, mix(before.rise, made.rise, held), mix(before.pressed, made.pressed, held));
+            };
+            const bool blurred = drawn && outline.parts.count > 0U && pixel > told_apart * length;
+            const auto shown = [&]() __attribute__((always_inline)) { return blurred ? narrowed(borne()) : borne(); };
+            return edge.value < section.reach() + metal::length(edge.slope) ? shown() : before;
         };
-        const Outline_sample found = drawn ? outline(place, length) : boxed();
-        const Dual<2> edge = crumb > 0.0F ? found.edge + rough(ground.at, print.breadth, brownian, name) * (0.5F * crumb) : found.edge;
-        const auto resting = [&] {
-            const float2 span = rolling() ? float2(width, 0.0F) : float2(print.area / length, length);
-            const float2 share = ahead * ahead;
-            const float sharpest = 1.0F / print.reach;
-            const float2 bend = metal::clamp(float2(metal::dot(share.yx, ground.convexity), rolling() ? 0.0F : metal::dot(share, ground.convexity)), -sharpest, sharpest);
-            return 0.5F * (bend.x * (squared(place[0]) - span.x * span.x / 12.0F) + bend.y * (squared(place[1]) - span.y * span.y / 12.0F)) + level();
-        };
-        const auto engraved = [&] {
-            const float turned = rolling() ? sides.y * metal::rint(safe_div(place[1].value, sides.y)) : 0.0F;
-            return max(face(material_silhouette::page({{{place[0], place[1] - turned}}}, safe_div(face.extent.y, sides.y, 1.0F))), 0.0F);
-        };
-        const auto lugged = [&] {
-            const auto run = outline.around(place, found.edge, float2(print.area / length, length), rim.pitch);
-            return with<&material_tread::pitch>(rim, run.pitch)(run.along, rim_width + found.edge);
-        };
-        const auto borne = [&] {
-            const Dual<2> domed = outline.crown * squared(saturate(1.0F + found.edge / max(found.radius, finest_relief)));
-            const bool bordered = drawn && rim_width * rim.pitch > 0.0F && found.edge.value > -rim_width;
-            const Dual<2> relief = (bordered ? lugged() : tread(place[1], place[0])) + (face.field != 0U ? engraved() : Dual<2>());
-            const Dual<2> kept = min(section.depth * (1.0F - found.load * (1.0F - domed)) + relief, section.depth);
-            const bool walled = rolling() || drawn;
-            return section.over(before, edge, kept, resting()).bounded(walled ? edge : Dual<2>(INFINITY), section.depth.value, walled && edge.value < 0.0F ? name | 1U : 0U);
-        };
-        const auto narrowed = [&](const Impression& made) __attribute__((always_inline)) {
-            constexpr uint side = 3U;
-            const float area = fold(Steps<side * side>(), 0.0F, [&](const uint tap, const float sum) {
-                const float2 aside = (float2(tap % side, tap / side) - 1.0F) / float(side);
-                const auto part = Dual_vector<2, 2>::made([&](const int axis) { return Dual<2>(place[axis].value + metal::dot(place[axis].slope, aside), place[axis].slope / float(side)); });
-                return sum + shape_coverage(outline(part, length).edge).value / float(side * side);
-            });
-            const float share = metal::min(safe_div(area, shape_coverage(found.edge).value, 1.0F), 1.0F);
-            const Dual<2> held(share, float2(0.0F), metal::float2x2(0.0F), share * (1.0F - share));
-            return with<&Impression::rise, &Impression::pressed>(made, mix(before.rise, made.rise, held), mix(before.pressed, made.pressed, held));
-        };
-        const bool blurred = drawn && outline.parts.count > 0U && pixel > told_apart * length;
-        const auto shown = [&]() __attribute__((always_inline)) { return blurred ? narrowed(borne()) : borne(); };
-        return edge.value < section.reach() + metal::length(edge.slope) ? shown() : before;
-    };
-    return section.depth.value > 0.0F && (rolling() ? metal::abs(place[0].value) : metal::length(place.value())) < beyond ? landed() : before;
+        return section.depth.value > 0.0F && (rolling() ? metal::abs(place[0].value) : metal::length(place.value())) < beyond ? landed() : before;
+    });
 }
 
 // --- [BEARING]
 
 [[gnu::always_inline]] inline auto material_bearing::lying(const thread Surface_state& held, const Dual<2>& damp) const -> material_bearing {
-    constexpr float softest = 1.0e4F;
-    constexpr float firm_earth = 0.15F;
-    constexpr float collapsing = 8.3F;
-    constexpr float bonded = 0.1F;
-    const float loose = held.surroundings.loose.value;
-    const float airy = loose > 0.0F ? metal::max(held.pores.value - loosest_packing, 0.0F) : 0.0F;
-    const auto met = [&]() __attribute__((always_inline)) -> material_bearing {
-        const float hardness = held.hardness.value;
-        const float cohesion = hardness / firm_earth;
-        const float bound = metal::saturate(cohesion + damp.value);
-        const float softened = 3.0F * metal::saturate(cohesion) * (1.0F - metal::smoothstep(0.2F, 0.3F, hardness));
-        const float stands = metal::max(bound, metal::saturate(airy / bonded));
-        return {
-            .pressure = softest * metal::exp(hardness_growth * hardness + softened * held.moisture.value - collapsing * airy),
-            .stiffening = metal::mix(1.1F, 0.5F, metal::saturate(cohesion)),
-            .softening = softened,
-            .packing = 2.5F * metal::saturate(airy / bonded),
-            .repose = 0.6F,
-            .standing = 0.5F * stands,
-            .binding = stands,
-            .heave = 0.35F * damp.value,
-            .crumb = 0.004F * stands * (1.0F - damp.value)
+    return by_reference([&]() __attribute__((always_inline)) -> material_bearing {
+        constexpr float softest = 1.0e4F;
+        constexpr float firm_earth = 0.15F;
+        constexpr float collapsing = 8.3F;
+        constexpr float bonded = 0.1F;
+        const float loose = held.surroundings.loose.value;
+        const float airy = loose > 0.0F ? metal::max(held.pores.value - loosest_packing, 0.0F) : 0.0F;
+        const auto met = [&]() __attribute__((always_inline)) -> material_bearing {
+            const float hardness = held.hardness.value;
+            const float cohesion = hardness / firm_earth;
+            const float bound = metal::saturate(cohesion + damp.value);
+            const float softened = 3.0F * metal::saturate(cohesion) * (1.0F - metal::smoothstep(0.2F, 0.3F, hardness));
+            const float stands = metal::max(bound, metal::saturate(airy / bonded));
+            return {
+                .pressure = softest * metal::exp(hardness_growth * hardness + softened * held.moisture.value - collapsing * airy),
+                .stiffening = metal::mix(1.1F, 0.5F, metal::saturate(cohesion)),
+                .softening = softened,
+                .packing = 2.5F * metal::saturate(airy / bonded),
+                .repose = 0.6F,
+                .standing = 0.5F * stands,
+                .binding = stands,
+                .heave = 0.35F * damp.value,
+                .crumb = 0.004F * stands * (1.0F - damp.value)
+            };
         };
-    };
-    const material_bearing stated = pressure > 0.0F ? *this : met();
-    const float gives = metal::max(loose * metal::mix(airy / (1.0F - loosest_packing), 1.0F, metal::saturate(damp.value)), finest_relief);
-    return stated.firm <= 0.0F && loose > 0.0F && metal::isfinite(held.bed.value) ? with<&material_bearing::firm>(stated, gives) : stated;
+        const material_bearing stated = pressure > 0.0F ? *this : met();
+        const float gives = metal::max(loose * metal::mix(airy / (1.0F - loosest_packing), 1.0F, metal::saturate(damp.value)), finest_relief);
+        return stated.firm <= 0.0F && loose > 0.0F && metal::isfinite(held.bed.value) ? with<&material_bearing::firm>(stated, gives) : stated;
+    });
 }
 
 [[gnu::always_inline]] inline auto material_bearing::Section::over(const Impression& before, const Dual<2>& edge, const Dual<2>& kept, const Dual<2>& rest) const -> Impression {
-    const Dual<2> inside = shape_coverage(edge);
-    const Dual<2> level = rest - depth;
-    const Dual<2> reached = positive_share(before.rise - level);
-    const Dual<2> brink = before.rise + rim * reached;
-    const auto sunk = [&] {
-        const Dual<2> floor = level + kept;
-        const Dual<2> bank = (brink + edge * wall).without_unresolved_variance();
-        const Dual<2> above = brink - mix(floor, bank, shape_coverage(floor - bank));
-        const Dual<2> left = brink - positive_part(above);
-        const float spared = 1.0F - positive_share(above).value;
-        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(left, brink.variance * spared, brink.slope_covariance * spared);
-    };
-    const auto pushed = [&]() __attribute__((always_inline)) { return before.rise + exp(max(edge, 0.0F) * (-spill) / rim) * rim * reached; };
-    const auto unseen = [&] {
-        constexpr float crossing = 70.0F / 9.0F;
-        const float span = metal::length(edge.slope);
-        const float drop = metal::max(rim.value + depth.value - kept.value, 0.0F) * reached.value;
-        const float taken = metal::min(safe_div(drop, wall.value * span), 1.0F);
-        const float power = safe_div(drop * metal::min(wall.value, safe_div(1.0F, wall.value)), span) * (1.0F - taken);
-        return hidden(edge, crossing * inside.value * (1.0F - inside.value) * power);
-    };
-    const Dual<2> beside = inside.value < 1.0F && rim.value * spill > 0.0F ? pushed() : before.rise;
-    const Dual<2> met = kept.value < depth.value ? inside * reached * shape_coverage(kept - depth) : Dual<2>();
-    return with<&Impression::rise, &Impression::pressed>(before, inside.value > 0.0F ? mix(beside, sunk(), inside) + unseen() : beside, before.pressed + met * (1.0F - before.pressed));
+    return by_reference([&]() __attribute__((always_inline)) -> Impression {
+        const Dual<2> inside = shape_coverage(edge);
+        const Dual<2> level = rest - depth;
+        const Dual<2> reached = positive_share(before.rise - level);
+        const Dual<2> brink = before.rise + rim * reached;
+        const auto sunk = [&] {
+            const Dual<2> floor = level + kept;
+            const Dual<2> bank = (brink + edge * wall).without_unresolved_variance();
+            const Dual<2> above = brink - mix(floor, bank, shape_coverage(floor - bank));
+            const Dual<2> left = brink - positive_part(above);
+            const float spared = 1.0F - positive_share(above).value;
+            return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(left, brink.variance * spared, brink.slope_covariance * spared);
+        };
+        const auto pushed = [&]() __attribute__((always_inline)) { return before.rise + exp(max(edge, 0.0F) * (-spill) / rim) * rim * reached; };
+        const auto unseen = [&] {
+            constexpr float crossing = 70.0F / 9.0F;
+            const float span = metal::length(edge.slope);
+            const float drop = metal::max(rim.value + depth.value - kept.value, 0.0F) * reached.value;
+            const float taken = metal::min(safe_div(drop, wall.value * span), 1.0F);
+            const float power = safe_div(drop * metal::min(wall.value, safe_div(1.0F, wall.value)), span) * (1.0F - taken);
+            return hidden(edge, crossing * inside.value * (1.0F - inside.value) * power);
+        };
+        const Dual<2> beside = inside.value < 1.0F && rim.value * spill > 0.0F ? pushed() : before.rise;
+        const Dual<2> met = kept.value < depth.value ? inside * reached * shape_coverage(kept - depth) : Dual<2>();
+        return with<&Impression::rise, &Impression::pressed>(before, inside.value > 0.0F ? mix(beside, sunk(), inside) + unseen() : beside, before.pressed + met * (1.0F - before.pressed));
+    });
 }
 
 inline auto material_bearing::Section::mean(const Outline_measure outline) const -> float2 {
@@ -581,22 +589,24 @@ inline auto material_bearing::Section::mean(const Outline_measure outline) const
 }
 
 [[gnu::always_inline]] inline auto material_bearing::under(const float load, const float breadth, const Dual<2>& damp, const Dual<2>& packed) const -> Section {
-    constexpr float reference = 0.01F;
-    constexpr float extreme = 16.0F;
-    constexpr float steepest = 20.0F;
-    const float friction = metal::tan(repose);
-    const auto sunk = [&] {
-        const Dual<2> excess = (damp * softening - packed * packing + metal::log(load / pressure)) / stiffening;
-        const Dual<2> free = reference * exp(max(min(excess, extreme), -extreme));
-        return (firm > 0.0F ? free / (1.0F + free / firm) : free) * (1.0F - recovery);
-    };
-    const Dual<2> depth = load * pressure * stiffening > 0.0F ? sunk() : Dual<2>();
-    const auto formed = [&]() __attribute__((always_inline)) {
-        const Dual<2> held = standing * saturate(1.0F - damp) * mix(4.0F * damp, 1.0F, binding);
-        const float share = 0.5F * heave * breadth * friction;
-        return Section{depth, min(friction + held / depth, steepest), share > 0.0F ? depth * sqrt(share / (share + depth)) : Dual<2>(), friction};
-    };
-    return depth.value > 0.0F ? formed() : Section{0.0F, 1.0F};
+    return by_reference([&]() __attribute__((always_inline)) -> Section {
+        constexpr float reference = 0.01F;
+        constexpr float extreme = 16.0F;
+        constexpr float steepest = 20.0F;
+        const float friction = metal::tan(repose);
+        const auto sunk = [&] {
+            const Dual<2> excess = (damp * softening - packed * packing + metal::log(load / pressure)) / stiffening;
+            const Dual<2> free = reference * exp(max(min(excess, extreme), -extreme));
+            return (firm > 0.0F ? free / (1.0F + free / firm) : free) * (1.0F - recovery);
+        };
+        const Dual<2> depth = load * pressure * stiffening > 0.0F ? sunk() : Dual<2>();
+        const auto formed = [&]() __attribute__((always_inline)) {
+            const Dual<2> held = standing * saturate(1.0F - damp) * mix(4.0F * damp, 1.0F, binding);
+            const float share = 0.5F * heave * breadth * friction;
+            return Section{depth, min(friction + held / depth, steepest), share > 0.0F ? depth * sqrt(share / (share + depth)) : Dual<2>(), friction};
+        };
+        return depth.value > 0.0F ? formed() : Section{0.0F, 1.0F};
+    });
 }
 
 // --- [PRESSING]
@@ -604,37 +614,39 @@ inline auto material_bearing::Section::mean(const Outline_measure outline) const
 template <typename Press>
 [[gnu::always_inline]] static inline auto impressed(const Surface_state held, const material_bearing strength, const material_shrinkage& breaking, const float wetness, const Press press)
     -> Surface_state {
-    constexpr float stiffer = 10.0F;
-    const auto& around = held.surroundings;
-    const Dual<2> damp = max(held.moisture.field(), wetness);
-    const material_bearing ground = strength.lying(held, damp);
-    const Dual<2> level = around.spanned > 0.0F ? around.level.field() : held.coat.without_unresolved_variance();
-    const Dual<2> relief = held.coat - level;
-    const float stone = metal::isfinite(held.constituent_breadth) ? 0.5F * held.constituent_breadth : 0.0F;
-    const Dual<2> grain = stone > 0.0F ? max(min(relief, stone), -stone) : Dual<2>();
-    const Dual<2> yielding = stone > 0.0F ? (relief - grain).without_unresolved_variance() : relief;
-    const Impression left = press(ground, damp, Impression{.rise = yielding});
-    const Dual<2> moved = (left.rise - yielding).without_unresolved_variance();
-    const auto pressed = [&] {
-        const Surface_state broken = breaking.broken(held, left.pressed);
-        const Dual<2> loose = around.loose;
-        const Dual<2> lying = loose.value > 0.0F ? max(loose + moved, 0.0F) : loose;
-        const bool collapsed = loose.value > 0.0F && broken.pores.value > material_bearing::loosest_packing;
-        const Dual<2> packed = collapsed ? min(max(1.0F - (1.0F - broken.pores) * loose / max(lying, finest_relief), material_bearing::loosest_packing), broken.pores)
-                                         : broken.pores * (1.0F + left.pressed * expm1(-ground.packing / stiffer));
-        const Dual<2> firmer = collapsed ? (broken.pores - packed) / (broken.pores - material_bearing::loosest_packing) : left.pressed;
-        const Dual<2> face = level + left.rise + grain + added(broken.coat, -held.coat, -1.0F);
-        return left.marked(broken)
-            .with<&Surface_state::height, &Surface_state::coat, &Surface_state::hardness, &Surface_state::pores, &Surface_state::wear, &Surface_state::recess, &Surface_state::surroundings>(
-                face - (broken.coat - broken.height).without_unresolved_variance(),
-                face,
-                saturate(broken.hardness + firmer * (ground.packing / material_bearing::hardness_growth)),
-                packed,
-                metal::max(broken.wear, left.pressed.value),
-                broken.recess - min(moved, 0.0F),
-                with<&Surface_surroundings::loose>(broken.surroundings, lying));
-    };
-    return held.ice.value >= 0.0F && (moved.value != 0.0F || left.pressed.value > 0.0F || metal::isfinite(left.wall.value)) ? pressed() : held;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        constexpr float stiffer = 10.0F;
+        const auto& around = held.surroundings;
+        const Dual<2> damp = max(held.moisture.field(), wetness);
+        const material_bearing ground = strength.lying(held, damp);
+        const Dual<2> level = around.spanned > 0.0F ? around.level.field() : held.coat.without_unresolved_variance();
+        const Dual<2> relief = held.coat - level;
+        const float stone = metal::isfinite(held.constituent_breadth) ? 0.5F * held.constituent_breadth : 0.0F;
+        const Dual<2> grain = stone > 0.0F ? max(min(relief, stone), -stone) : Dual<2>();
+        const Dual<2> yielding = stone > 0.0F ? (relief - grain).without_unresolved_variance() : relief;
+        const Impression left = press(ground, damp, Impression{.rise = yielding});
+        const Dual<2> moved = (left.rise - yielding).without_unresolved_variance();
+        const auto pressed = [&] {
+            const Surface_state broken = breaking.broken(held, left.pressed);
+            const Dual<2> loose = around.loose;
+            const Dual<2> lying = loose.value > 0.0F ? max(loose + moved, 0.0F) : loose;
+            const bool collapsed = loose.value > 0.0F && broken.pores.value > material_bearing::loosest_packing;
+            const Dual<2> packed = collapsed ? min(max(1.0F - (1.0F - broken.pores) * loose / max(lying, finest_relief), material_bearing::loosest_packing), broken.pores)
+                                             : broken.pores * (1.0F + left.pressed * expm1(-ground.packing / stiffer));
+            const Dual<2> firmer = collapsed ? (broken.pores - packed) / (broken.pores - material_bearing::loosest_packing) : left.pressed;
+            const Dual<2> face = level + left.rise + grain + added(broken.coat, -held.coat, -1.0F);
+            return left.marked(broken)
+                .with<&Surface_state::height, &Surface_state::coat, &Surface_state::hardness, &Surface_state::pores, &Surface_state::wear, &Surface_state::recess, &Surface_state::surroundings>(
+                    face - (broken.coat - broken.height).without_unresolved_variance(),
+                    face,
+                    saturate(broken.hardness + firmer * (ground.packing / material_bearing::hardness_growth)),
+                    packed,
+                    metal::max(broken.wear, left.pressed.value),
+                    broken.recess - min(moved, 0.0F),
+                    with<&Surface_surroundings::loose>(broken.surroundings, lying));
+        };
+        return held.ice.value >= 0.0F && (moved.value != 0.0F || left.pressed.value > 0.0F || metal::isfinite(left.wall.value)) ? pressed() : held;
+    });
 }
 
 // --- [TRACKS]

@@ -137,36 +137,40 @@ struct Fixing_rows {
     }
 
     [[gnu::always_inline]] auto nearest() const -> Fixing {
-        const auto level = [&]() __attribute__((always_inline)) {
-            const float2 local = safe_div(place.value() - origin, pitch);
-            const float row = limited(metal::rint(local.y), 1);
-            return at(float2(limited(metal::rint(local.x), 0), row));
-        };
-        const auto closest = [&] {
-            return near(Fixing{}, [](const Fixing before, const Fixing next) __attribute__((always_inline)) { return next.distance().value < before.distance().value ? next : before; });
-        };
-        return stagger > 0.0F || 8.0F * stray > metal::min(pitch.x, pitch.y) ? closest() : level();
+        return by_reference([&]() __attribute__((always_inline)) -> Fixing {
+            const auto level = [&]() __attribute__((always_inline)) {
+                const float2 local = safe_div(place.value() - origin, pitch);
+                const float row = limited(metal::rint(local.y), 1);
+                return at(float2(limited(metal::rint(local.x), 0), row));
+            };
+            const auto closest = [&] {
+                return near(Fixing{}, [](const Fixing before, const Fixing next) __attribute__((always_inline)) { return next.distance().value < before.distance().value ? next : before; });
+            };
+            return stagger > 0.0F || 8.0F * stray > metal::min(pitch.x, pitch.y) ? closest() : level();
+        });
     }
 
     template <typename State, typename Step>
     [[gnu::always_inline]] auto uphill(const float2 fall, const float length, const State initial, const Step step) const -> State {
-        const int axis = int(metal::abs(fall.y) > metal::abs(fall.x));
-        const float climb = -metal::sign(fall[axis]);
-        const float2 local = safe_div(place.value() - origin, pitch);
-        const float level = limited(metal::rint(local.y), 1);
-        const float from = axis == 0 ? local.x - shifted(level) : local.y;
-        const float count = most[axis] + 1.0F;
-        const bool divided = metal::isfinite(count);
-        const float below = climb < 0.0F ? metal::ceil(from) : metal::floor(from);
-        const float start = divided ? metal::clamp(below, climb < 0.0F ? 0.0F : -1.0F, climb < 0.0F ? count : count - 1.0F) : below;
-        const float stride = divided && course != 0.0F ? metal::abs(course) / count : pitch[axis];
-        return fold(Steps<material_fixings_uphill>(climb != 0.0F ? 2.0F + metal::ceil(length / stride) : 1.0F), initial, [&](const uint index, const State before) {
-            const float number = climb != 0.0F ? start + climb * float(index) : level;
-            const float courses = divided ? metal::floor(number / count) : 0.0F;
-            const float own = number - (divided ? courses * count : 0.0F);
-            const bool reached = courses == 0.0F || (axis == 1 && course != 0.0F);
-            const Fixing next = at(axis == 0 ? float2(own, level) : float2(limited(metal::rint(local.x - shifted(own)), 0), own), courses);
-            return reached && (next.own || courses != 0.0F) ? step(before, next) : before;
+        return by_reference([&]() __attribute__((always_inline)) -> State {
+            const int axis = int(metal::abs(fall.y) > metal::abs(fall.x));
+            const float climb = -metal::sign(fall[axis]);
+            const float2 local = safe_div(place.value() - origin, pitch);
+            const float level = limited(metal::rint(local.y), 1);
+            const float from = axis == 0 ? local.x - shifted(level) : local.y;
+            const float count = most[axis] + 1.0F;
+            const bool divided = metal::isfinite(count);
+            const float below = climb < 0.0F ? metal::ceil(from) : metal::floor(from);
+            const float start = divided ? metal::clamp(below, climb < 0.0F ? 0.0F : -1.0F, climb < 0.0F ? count : count - 1.0F) : below;
+            const float stride = divided && course != 0.0F ? metal::abs(course) / count : pitch[axis];
+            return fold(Steps<material_fixings_uphill>(climb != 0.0F ? 2.0F + metal::ceil(length / stride) : 1.0F), initial, [&](const uint index, const State before) {
+                const float number = climb != 0.0F ? start + climb * float(index) : level;
+                const float courses = divided ? metal::floor(number / count) : 0.0F;
+                const float own = number - (divided ? courses * count : 0.0F);
+                const bool reached = courses == 0.0F || (axis == 1 && course != 0.0F);
+                const Fixing next = at(axis == 0 ? float2(own, level) : float2(limited(metal::rint(local.x - shifted(own)), 0), own), courses);
+                return reached && (next.own || courses != 0.0F) ? step(before, next) : before;
+            });
         });
     }
 };
@@ -191,53 +195,55 @@ struct Fixing_rows {
 }
 
 [[gnu::always_inline]] inline auto material_fixings::rows(const Surface_state held) const -> Fixing_rows {
-    struct Supports {
-        float2 stretch = 1.0F;
-        float start;
-        int2 closing = 0;
-        float course;
-    };
+    return by_reference([&]() __attribute__((always_inline)) -> Fixing_rows {
+        struct Supports {
+            float2 stretch = 1.0F;
+            float start;
+            int2 closing = 0;
+            float course;
+        };
 
-    const float2 half_extent = float3(held.unit.half_extent).xy;
-    const auto behind = [&]() -> Supports {
-        const float2 step(held.unit.course);
-        const float2 along = float3(held.unit.along).xy;
-        const float rise = metal::length(step);
-        const float facing = safe_div(wedge(along, step), rise);
-        const bool level = metal::abs(facing) > M_SQRT1_2_F;
-        const float2 heading = level ? float2(step.y, -step.x) * (metal::sign(facing) / rise) : along;
-        const Repeating_lattice lines = repeating(metal::float2x2(float2(spacing.x, 0.0F), float2(0.0F)), held.period, metal::precise::atan2(heading.y, heading.x));
-        const float stretch = 1.0F / (lines.stated * heading).x;
-        return {
-            float2(stretch, 1.0F),
-            -stretch * (lines.stated * float3(held.unit.center).xy).x,
-            int2(lines.columns(), int(metal::rint(safe_div(metal::dot(metal::abs(step), held.period.length), rise * rise)))),
-            level ? metal::copysign(rise, facing) : 0.0F
+        const float2 half_extent = float3(held.unit.half_extent).xy;
+        const auto behind = [&]() -> Supports {
+            const float2 step(held.unit.course);
+            const float2 along = float3(held.unit.along).xy;
+            const float rise = metal::length(step);
+            const float facing = safe_div(wedge(along, step), rise);
+            const bool level = metal::abs(facing) > M_SQRT1_2_F;
+            const float2 heading = level ? float2(step.y, -step.x) * (metal::sign(facing) / rise) : along;
+            const Repeating_lattice lines = repeating(metal::float2x2(float2(spacing.x, 0.0F), float2(0.0F)), held.period, metal::precise::atan2(heading.y, heading.x));
+            const float stretch = 1.0F / (lines.stated * heading).x;
+            return {
+                float2(stretch, 1.0F),
+                -stretch * (lines.stated * float3(held.unit.center).xy).x,
+                int2(lines.columns(), int(metal::rint(safe_div(metal::dot(metal::abs(step), held.period.length), rise * rise)))),
+                level ? metal::copysign(rise, facing) : 0.0F
+            };
         };
-    };
-    const auto set_out = [&]() __attribute__((always_inline)) -> Fixing_rows {
-        const bool2 running(supported != 0U, false);
-        const Supports held_by = running.x ? behind() : Supports{};
-        const float2 inside = metal::max(half_extent - float2(margin), 0.0F);
-        const float2 pitch = held_by.stretch * float2(spacing.x, spacing.y > 0.0F ? spacing.y : 2.0F * (inside.y > 0.0F ? inside.y : half_extent.y));
-        const float2 last = metal::floor(2.0F * inside / pitch);
-        return {
-            .place = {{{plane_axis(held.unit.within, float2(1.0F, 0.0F)), plane_axis(held.unit.within, float2(0.0F, 1.0F))}}},
-            .origin = metal::select(-0.5F * last * pitch, float2(held_by.start), running),
-            .pitch = pitch,
-            .most = metal::select(last, float2(INFINITY), running),
-            .reach = metal::select(inside, half_extent, running),
-            .apart = metal::select(2.0F * half_extent / (last + 1.0F), pitch, running),
-            .stagger = running.x ? 0.0F : stagger,
-            .stray = stray,
-            .seed = running.x ? owned(held.object) : seed,
-            .ground = running.x ? Fixing_rows::Ground::lines : Fixing_rows::Ground::unit,
-            .owner = running.x ? held.unit.address.y : as_type<int>(held.unit.own.element),
-            .closing = held_by.closing,
-            .course = held_by.course
+        const auto set_out = [&]() __attribute__((always_inline)) -> Fixing_rows {
+            const bool2 running(supported != 0U, false);
+            const Supports held_by = running.x ? behind() : Supports{};
+            const float2 inside = metal::max(half_extent - float2(margin), 0.0F);
+            const float2 pitch = held_by.stretch * float2(spacing.x, spacing.y > 0.0F ? spacing.y : 2.0F * (inside.y > 0.0F ? inside.y : half_extent.y));
+            const float2 last = metal::floor(2.0F * inside / pitch);
+            return {
+                .place = {{{plane_axis(held.unit.within, float2(1.0F, 0.0F)), plane_axis(held.unit.within, float2(0.0F, 1.0F))}}},
+                .origin = metal::select(-0.5F * last * pitch, float2(held_by.start), running),
+                .pitch = pitch,
+                .most = metal::select(last, float2(INFINITY), running),
+                .reach = metal::select(inside, half_extent, running),
+                .apart = metal::select(2.0F * half_extent / (last + 1.0F), pitch, running),
+                .stagger = running.x ? 0.0F : stagger,
+                .stray = stray,
+                .seed = running.x ? owned(held.object) : seed,
+                .ground = running.x ? Fixing_rows::Ground::lines : Fixing_rows::Ground::unit,
+                .owner = running.x ? held.unit.address.y : as_type<int>(held.unit.own.element),
+                .closing = held_by.closing,
+                .course = held_by.course
+            };
         };
-    };
-    return present(half_extent) ? set_out() : on(held.site, held.period, held.object);
+        return present(half_extent) ? set_out() : on(held.site, held.period, held.object);
+    });
 }
 
 [[gnu::always_inline]] inline auto material_fixings::nearest(const Surface_state held) const -> Fixing { return stated(held) ? rows(held).nearest() : Fixing{}; }

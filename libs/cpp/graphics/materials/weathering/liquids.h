@@ -288,14 +288,15 @@ struct material_run::Course {
         const bool snowed = older.depth.value > 0.0F;
         const bool stands = depth.value > Snowpack::thinnest;
         const Dual<2> ice = older.joined(thickness, frozen);
-        return filled.with<&Surface_state::surroundings, &Surface_state::hardness, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden>(
+        return filled.with<&Surface_state::surroundings, &Surface_state::hardness, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden, &Surface_state::lying>(
             with<&Surface_surroundings::loose>(held.surroundings, stands ? Dual<2>() : held.surroundings.loose),
             stands ? body.resistance(held.hardness) : held.hardness,
             snowed ? held.bed : held.coat,
             stands                            ? Differential(ice)
             : snowed && held.ice.value > 0.0F ? held.ice
                                               : Differential(-ice),
-            snowed ? held.overburden : Differential());
+            snowed ? held.overburden : Differential(),
+            stands ? 1.0F : held.lying);
     };
     return frozen > 0.0F && thickness.value > Snowpack::thinnest ? iced() : filled;
 }
@@ -304,21 +305,23 @@ struct material_run::Course {
 
 MEANING("Drop that hangs by its top from a point that far right and down of here, clear against the air and lying over whatever stands behind it") [[gnu::always_inline]] static inline auto hung(
     const Surface_state held, const material_constituent liquid, const Surface_location at, const float2 from, const float2 down, const float width) -> Surface_state {
-    constexpr float neck = 1.3F;
-    const float radius = 0.5F * width;
-    const float2 local = metal::transpose(metal::float2x2(down, float2(-down.y, down.x))) * -from / radius;
-    const Dual<2> along(local.x - neck, at.differential(float3(down, 0.0F)) / radius);
-    const Dual<2> across(local.y, at.differential(float3(-down.y, down.x, 0.0F)) / radius);
-    const Dual<2> square = squared(across) + squared(along * (along.value < 0.0F ? 1.0F / neck : 1.0F));
-    const auto wetted = [&]() __attribute__((always_inline)) {
-        const Dual<2> area = shape_coverage(sqrt(square) - 1.0F);
-        const Dual<2> rise = sqrt(max(1.0F - square, 0.0F)) * radius;
-        const float open = 1.0F - held.surface.opacity;
-        const auto solid = with<&shading_surface_properties::opacity>(held.surface, 1.0F);
-        const auto drop = phase_mixed(liquid.over(solid, 2.0F * rise.value, 0.0F), liquid.filling(dielectric_surface(float3(1.0F), 0.0F), 2.0F * rise.value), open);
-        return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(phase_mixed(held.surface, drop, area.value), held.height + rise * open, held.coat + rise);
-    };
-    return square.value < 1.0F + metal::length(square.slope) ? wetted() : held;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        constexpr float neck = 1.3F;
+        const float radius = 0.5F * width;
+        const float2 local = metal::transpose(metal::float2x2(down, float2(-down.y, down.x))) * -from / radius;
+        const Dual<2> along(local.x - neck, at.differential(float3(down, 0.0F)) / radius);
+        const Dual<2> across(local.y, at.differential(float3(-down.y, down.x, 0.0F)) / radius);
+        const Dual<2> square = squared(across) + squared(along * (along.value < 0.0F ? 1.0F / neck : 1.0F));
+        const auto wetted = [&]() __attribute__((always_inline)) {
+            const Dual<2> area = shape_coverage(sqrt(square) - 1.0F);
+            const Dual<2> rise = sqrt(max(1.0F - square, 0.0F)) * radius;
+            const float open = 1.0F - held.surface.opacity;
+            const auto solid = with<&shading_surface_properties::opacity>(held.surface, 1.0F);
+            const auto drop = phase_mixed(liquid.over(solid, 2.0F * rise.value, 0.0F), liquid.filling(dielectric_surface(float3(1.0F), 0.0F), 2.0F * rise.value), open);
+            return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(phase_mixed(held.surface, drop, area.value), held.height + rise * open, held.coat + rise);
+        };
+        return square.value < 1.0F + metal::length(square.slope) ? wetted() : held;
+    });
 }
 
 [[gnu::always_inline]] inline auto material_condensation::operator()(const Surface_state held) const -> Surface_state {
@@ -641,52 +644,55 @@ inline auto material_run::operator()(const material_spring_rows springs, const m
 // --- [RESIDUE]
 
 [[gnu::always_inline]] inline auto material_leaks::over(const Surface_state held, const Surface_state fed, const material_fronts opened, const Dual<2> years) const -> Surface_state {
-    constexpr float closed = 0.05F;
-    constexpr float parting = 1.2F;
-    const float exposure = metal::max(years.value, age);
-    const auto left = [&]() __attribute__((always_inline)) {
-        const float3 facing = metal::any(float3(up) != 0.0F) ? safe_normalize(float3(up)) * float3(-1.0F, -1.0F, 1.0F) : fed.surroundings.facing;
-        const Surface_state source = fed.with<&Surface_state::surroundings>(with<&Surface_surroundings::facing>(fed.surroundings, facing));
-        const auto& around = source.surroundings;
-        const material_run::Course face = run.on(source);
-        const auto spilt = [&](const material_fronts& from, const material_spring_rows chosen, const Dual<2> elapsed) {
-            const auto poured = [&] {
-                const Dual<2> scattered = from.sites.spacing > 0.0F ? run(from.drawn(source), source, elapsed, retention) : Dual<2>();
-                return run(chosen, from, source, elapsed) + scattered + (from.line.distance.stated() ? run(from.line, source, elapsed) : Dual<2>());
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        constexpr float closed = 0.05F;
+        constexpr float parting = 1.2F;
+        const float exposure = metal::max(years.value, age);
+        const auto left = [&]() __attribute__((always_inline)) {
+            const float3 facing = metal::any(float3(up) != 0.0F) ? safe_normalize(float3(up)) * float3(-1.0F, -1.0F, 1.0F) : fed.surroundings.facing;
+            const Surface_state source = fed.with<&Surface_state::surroundings>(with<&Surface_surroundings::facing>(fed.surroundings, facing));
+            const auto& around = source.surroundings;
+            const material_run::Course face = run.on(source);
+            const auto spilt = [&](const material_fronts& from, const material_spring_rows chosen, const Dual<2> elapsed) {
+                const auto poured = [&] {
+                    const Dual<2> scattered = from.sites.spacing > 0.0F ? run(from.drawn(source), source, elapsed, retention) : Dual<2>();
+                    return run(chosen, from, source, elapsed) + scattered + (from.line.distance.stated() ? run(from.line, source, elapsed) : Dual<2>());
+                };
+                return metal::min3(run.length, run.width, elapsed.value) > 0.0F ? poured() : Dual<2>();
             };
-            return metal::min3(run.length, run.width, elapsed.value) > 0.0F ? poured() : Dual<2>();
-        };
-        const auto lower = [&]() __attribute__((always_inline)) {
-            const float here = metal::saturate(metal::dot(safe_normalize(metric_relief(held.site, held.edge).slope), face.way));
-            const auto of_the_sides = [&]() __attribute__((always_inline)) {
-                const float2 extent = float3(held.unit.half_extent).xy;
-                return metal::dot(metal::abs(raster_plane(held.unit.within) * face.way), extent.yx) / (2.0F * (extent.x + extent.y));
+            const auto lower = [&]() __attribute__((always_inline)) {
+                const float here = metal::saturate(metal::dot(safe_normalize(metric_relief(held.site, held.edge).slope), face.way));
+                const auto of_the_sides = [&]() __attribute__((always_inline)) {
+                    const float2 extent = float3(held.unit.half_extent).xy;
+                    return metal::dot(metal::abs(raster_plane(held.unit.within) * face.way), extent.yx) / (2.0F * (extent.x + extent.y));
+                };
+                const float seen = outline_seen(held);
+                return seen < 1.0F ? metal::mix(of_the_sides(), here, seen) : here;
             };
-            const float seen = outline_seen(held);
-            return seen < 1.0F ? metal::mix(of_the_sides(), here, seen) : here;
+            const Dual<2> hung = hanging > 0.0F ? bordering(held, -min(held.edge, 0.0F), hanging, held.gap.value) * lower() + 1.0F : Dual<2>(1.0F);
+            const auto lines = [&]() __attribute__((always_inline)) {
+                const Dual<2> drawn =
+                    rough(source.site, metal::mix(float3(run.drip), float3(face.run.length), metal::abs(face.down)), brownian, branch(sources.seed, 3U)).without_unresolved_variance();
+                return 1.0F + (exp(drawn * parting - 0.5F * parting * parting) - 1.0F) * (run.gathering * frequency_clamp(source.site.footprint() / run.drip));
+            };
+            const float transported = metal::max(around.washed - source.deposit, 0.0F);
+            const Dual<2> stream = length(around.runoff[0].field(), around.runoff[1].field()) * safe_div(1.0F, passing);
+            const float heaped = 1.0F + metal::max(-facing.z, 0.0F) * (safe_div(run.length, face.run.length, 1.0F) - 1.0F);
+            const Dual<2> shaped = (run.gathering * run.drip > 0.0F ? lines() : Dual<2>(1.0F)) * (passing > 0.0F ? stream * exp(1.0F - stream) : Dual<2>(1.0F)) * hung * heaped;
+            const bool sourced = passing <= 0.0F || springs.count > 0U || sources.sites.spacing > 0.0F || sources.line.distance.stated();
+            const Dual<2> prior = (sourced ? spilt(sources, springs, age) : run.filled(age)) * shaped;
+            const Dual<2> fresh = spilt(opened, {}, years) * (1.0F - held.oxide) * shaped;
+            const Dual<2> load = prior + fresh + transported;
+            const float elapsed = safe_div(age * prior.value + years.value * fresh.value + exposure * transported, load.value);
+            const Dual<2> depth = max(load * (1.0F - exp(held.opened() * (-1.0F / closed)) * slip) * thickness - held.surroundings.worn, 0.0F);
+            const Surface_state dried = Deposit{depth, elapsed, {}, depth.value}.laid(held, matter, 1.0F, held.constituent);
+            const Dual<2> running = min((prior + fresh).without_unresolved_variance(), 1.0F);
+            const auto wetted = [&](const uint axis) -> Differential { return held.surroundings.runoff[axis].field() + running * (film * face.way[int(axis)]); };
+            const auto wet = [&]() __attribute__((always_inline)) { return with<&Surface_surroundings::runoff>(held.surroundings, metal::array<Differential, 2>{{wetted(0U), wetted(1U)}}); };
+            return film > 0.0F ? dried.with<&Surface_state::surroundings, &Surface_state::moisture>(wet(), max(held.moisture.field(), running)) : dried;
         };
-        const Dual<2> hung = hanging > 0.0F ? bordering(held, -min(held.edge, 0.0F), hanging, held.gap.value) * lower() + 1.0F : Dual<2>(1.0F);
-        const auto lines = [&]() __attribute__((always_inline)) {
-            const Dual<2> drawn = rough(source.site, metal::mix(float3(run.drip), float3(face.run.length), metal::abs(face.down)), brownian, branch(sources.seed, 3U)).without_unresolved_variance();
-            return 1.0F + (exp(drawn * parting - 0.5F * parting * parting) - 1.0F) * (run.gathering * frequency_clamp(source.site.footprint() / run.drip));
-        };
-        const float transported = metal::max(around.washed - source.deposit, 0.0F);
-        const Dual<2> stream = length(around.runoff[0].field(), around.runoff[1].field()) * safe_div(1.0F, passing);
-        const float heaped = 1.0F + metal::max(-facing.z, 0.0F) * (safe_div(run.length, face.run.length, 1.0F) - 1.0F);
-        const Dual<2> shaped = (run.gathering * run.drip > 0.0F ? lines() : Dual<2>(1.0F)) * (passing > 0.0F ? stream * exp(1.0F - stream) : Dual<2>(1.0F)) * hung * heaped;
-        const bool sourced = passing <= 0.0F || springs.count > 0U || sources.sites.spacing > 0.0F || sources.line.distance.stated();
-        const Dual<2> prior = (sourced ? spilt(sources, springs, age) : run.filled(age)) * shaped;
-        const Dual<2> fresh = spilt(opened, {}, years) * (1.0F - held.oxide) * shaped;
-        const Dual<2> load = prior + fresh + transported;
-        const float elapsed = safe_div(age * prior.value + years.value * fresh.value + exposure * transported, load.value);
-        const Dual<2> depth = max(load * (1.0F - exp(held.opened() * (-1.0F / closed)) * slip) * thickness - held.surroundings.worn, 0.0F);
-        const Surface_state dried = Deposit{depth, elapsed, {}, depth.value}.laid(held, matter, 1.0F, held.constituent);
-        const Dual<2> running = min((prior + fresh).without_unresolved_variance(), 1.0F);
-        const auto wetted = [&](const uint axis) -> Differential { return held.surroundings.runoff[axis].field() + running * (film * face.way[int(axis)]); };
-        const auto wet = [&]() __attribute__((always_inline)) { return with<&Surface_surroundings::runoff>(held.surroundings, metal::array<Differential, 2>{{wetted(0U), wetted(1U)}}); };
-        return film > 0.0F ? dried.with<&Surface_state::surroundings, &Surface_state::moisture>(wet(), max(held.moisture.field(), running)) : dried;
-    };
-    return exposure > 0.0F && metal::max(thickness, film) > 0.0F ? left() : held;
+        return exposure > 0.0F && metal::max(thickness, film) > 0.0F ? left() : held;
+    });
 }
 
 [[gnu::always_inline]] inline auto material_leaks::operator()(const Surface_state held) const -> Surface_state { return over(held, held, {}, 0.0F); }
