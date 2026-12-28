@@ -7,13 +7,13 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ImagePrint: Sendable {
+@MemberwiseInit(.public) public struct ImagePrint: Ranged, RecordGroup, Sendable {
     @MemberwiseInit(.public) public struct Plate: Sendable {
         public var name: String
         public var record: Print_plate
     }
 
-    @MemberwiseInit(.public) public struct Sheet: Sendable {
+    @MemberwiseInit(.public) public struct Sheet: RecordGroup, Sendable {
         public var paper: Paper_sheet = unsafe Whole_sheet.flat.paper
         public var folds: [Sheet_crease] = []
         public var curls: [Paper_curl] = []
@@ -22,6 +22,17 @@ public import ShadingLayout
         public var fasteners: [Paper_fastener] = []
         public var waves: [Paper_waves] = []
         public var marks: [Paper_marks] = []
+
+        public mutating func hold(in holder: inout RecordHolder) {
+            holder.hold(&paper)
+            holder.hold(&folds)
+            holder.hold(&curls)
+            holder.hold(&rips)
+            holder.hold(&points)
+            holder.hold(&fasteners)
+            holder.hold(&waves)
+            holder.hold(&marks)
+        }
 
         @unsafe fileprivate func whole(in arena: RecordArena) -> Whole_sheet {
             unsafe Whole_sheet(
@@ -73,6 +84,16 @@ public import ShadingLayout
     public var slack: Float = 0.5
     public var interval: Float = 0
     public var motion: motion_field = .init()
+
+    public mutating func hold(in holder: inout RecordHolder) {
+        holder.hold(&process)
+        plates.indices.forEach { index in holder.hold(&plates[index].record) }
+        sheet.hold(in: &holder)
+        holder.hold(&lamp)
+        holder.hold(&light)
+        holder.hold(&head)
+        holder.hold(&setter)
+    }
 
     // --- [PLANS]
 

@@ -6,7 +6,37 @@ public protocol Ranged<Frame> {
     func refusals(in frame: Frame) -> [RenderingError.Refusal]
 }
 
+public protocol RecordGroup { mutating func hold(in holder: inout RecordHolder) }
+
+public struct RecordHolder: Sendable {
+    fileprivate var refusals: [RenderingError.Refusal] = []
+
+    public mutating func hold<Record: BitwiseCopyable>(_ record: inout Record) { refusals += RecordLayout(of: Record.self).hold(&record) }
+
+    public mutating func hold<Record: BitwiseCopyable>(_ record: inout Record?) {
+        record = record.map { stated in
+            var held = stated
+            hold(&held)
+            return held
+        }
+    }
+
+    public mutating func hold<Record: BitwiseCopyable>(_ rows: inout [Record]) { refusals += RecordLayout(of: Record.self).hold(&rows) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RecordGroup {
+    private var answered: (held: Self, refusals: [RenderingError.Refusal]) {
+        var (group, holder) = (self, RecordHolder())
+        group.hold(in: &holder)
+        return (group, holder.refusals)
+    }
+
+    public var held: Self { answered.held }
+
+    public func refusals(in _: Void) -> [RenderingError.Refusal] { answered.refusals }
+}
 
 extension Ranged where Frame == Void { public var refusals: [RenderingError.Refusal] { refusals(in: ()) } }
 
