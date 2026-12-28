@@ -88,12 +88,12 @@ typedef struct SUBJECT(light) shading_medium_smoke {
     packed_float3 albedo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it sent on. 0.2 for soot and near 1 for steam and the smoke of oil") USUAL(0.1F, 1.0F);
 } shading_medium_smoke;
 
-typedef struct __attribute__((swift_attr("BitwiseCopyable"))) SUBJECT(light) shading_medium_settings {
+typedef struct SUBJECT(light) shading_medium_settings {
     shading_medium_form code;
     shading_medium_phase phase MEANING("Directions the medium scatters into. Droplets derive theirs from the diameter");
     packed_float3 emission PARAMETER(parameter_unit_watt_per_cubic_meter_steradian, 0.0F, INFINITY, "Light the medium gives off along each meter");
 
-    union {
+    union __attribute__((swift_attr("BitwiseCopyable"))) {
         shading_medium coefficients;
         shading_medium_tint tint;
         shading_medium_free_path free_path;
