@@ -1,14 +1,15 @@
 {
     "material_frost": {
         "window": {
-            "source": "Side branches along the axes of hexagonal ice at 60 degrees. Estimated spacing of 32 branches per 96 mm between nuclei, each reaching up to half the remaining stem",
+            "synonyms": ["frost feathers", "ice in a film of water", "ice flowers"],
+            "source": "Ice in a film of water on the pane: W. Bentley, Studies of frost and ice crystals, Monthly Weather Review 35, 1907, No. 52 and 66A, feathers of 60 to 150 mm by 15 to 40, their barbs near 60 degrees and the gaps an even white. Distance between barbs, height and light are estimates",
             "growth": { "sites": { "spacing": 0.096, "delay": 1.5, "speed": 0.03, "speed_spread": 0.6, "raggedness": 0.1, "generations": 1 }, "grain": 0.05, "seed": 15 },
             "hours": 12.0,
             "stems": 7.0,
             "curl": 9.0,
             "pitch": 0.003,
             "angle": 1.0472,
-            "reach": 0.5,
+            "reach": 0.18,
             "ratio": 0.27,
             "breadth": 0.75,
             "variety": 0.65,
@@ -16,26 +17,45 @@
             "slimming": 0.7,
             "lowering": 0.6,
             "orders": 3,
-            "rime": 0.17,
+            "rime": 0.75,
             "height": 0.0004,
             "thinning": 0.45,
             "matter": { "base": "ice_crystals", "fresh": { "roughness": 0.55 }, "scattering": 28750.0 }
         },
-        "hoar": {
+        "fern": {
+            "synonyms": ["fern frost", "frost on dry glass"],
+            "source": "Frost from vapor on a dry pane: Bentley 1907, No. 3 to 5, straight stems with side branches 0.24 to 0.47 mm apart, the next order 0.09 to 0.15 mm, whole ferns of 7 to 12 mm. Height and light are estimates",
             "base": "window",
-            "growth": { "sites": { "spacing": 0.012, "delay": 2.0, "speed": 0.0012, "speed_spread": 1.0, "raggedness": 0.15, "generations": 2 }, "grain": 0.006, "seed": 16 },
+            "growth": { "sites": { "spacing": 0.01, "delay": 2.0, "speed": 0.0012, "speed_spread": 0.6, "raggedness": 0.1, "generations": 1 }, "grain": 0.005, "seed": 17 },
             "hours": 9.0,
             "stems": 6.0,
-            "curl": 0.0,
-            "pitch": 0.0009,
+            "curl": 4.0,
+            "pitch": 0.0004,
+            "reach": 0.5,
             "ratio": 0.35,
             "breadth": 0.6,
-            "orders": 2,
-            "rime": 0.09,
-            "height": 0.0006,
-            "thinning": 0.3,
-            "matter": "ice_crystals"
+            "rime": 0.1,
+            "height": 0.00012,
+            "thinning": 0.4,
+            "matter": { "scattering": 40000.0 }
         },
+        "frozen_fog": {
+            "synonyms": ["frozen breath", "granular frost"],
+            "source": "Fog that froze on the pane: Bentley 1907, round grains of 0.085 to 0.25 mm, close and not touching. How close they stand, height and light are estimates",
+            "base": "window",
+            "growth": { "sites": { "spacing": 0.00022, "delay": 0.0, "speed": 7.3e-5, "speed_spread": 0.78, "raggedness": 0.1, "generations": 1 }, "grain": 0.0002, "seed": 18 },
+            "hours": 1.0,
+            "stems": 12.0,
+            "curl": 0.0,
+            "pitch": 0.0004,
+            "breadth": 1.0,
+            "orders": 1,
+            "rime": 1.0,
+            "height": 6e-5,
+            "thinning": 0.0,
+            "matter": { "scattering": 60000.0 }
+        },
+        "hoar": { "base": "fern", "growth": { "sites": { "spacing": 0.012, "delay": 2.0, "speed": 0.0012, "speed_spread": 1.0, "raggedness": 0.15, "generations": 2 }, "grain": 0.006, "seed": 16 }, "curl": 0.0, "pitch": 0.0009, "orders": 2, "rime": 0.09, "height": 0.0006, "thinning": 0.3, "matter": "ice_crystals" },
         "masonry_hoar": { "base": "hoar", "growth": { "preference": "damp_masonry" } }
     },
     "material_frost_damage": {
