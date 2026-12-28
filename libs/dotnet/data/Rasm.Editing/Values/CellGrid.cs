@@ -64,6 +64,24 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
         return Arranged(columns, rows, at => this[transform.Source(at, Whole)]);
     }
 
+    [Description("Shows columns and rows in the order two lists name them, as a draft shows its tie-up through threading and treadling. An empty list shows every line once")]
+    public CellGrid<T> Through(Seq<int> columns, Seq<int> rows) {
+        (ImmutableArray<int> across, ImmutableArray<int> down) = (Lines(columns, Columns), Lines(rows, Rows));
+        return Arranged(across.Length, down.Length, at => this[new(across[at.Column], down[at.Row])]);
+    }
+
+    [Description("Takes back what was drawn on the squares those lists show. A square that shows in several places changes in all of them")]
+    public CellGrid<T> Returned(CellGrid<T> shown, Seq<int> columns, Seq<int> rows) {
+        (ImmutableArray<int> across, ImmutableArray<int> down) = (Lines(columns, Columns), Lines(rows, Rows));
+        T[] cells = [.. Cells];
+        _ = toSeq(shown.Cells.Select((kind, at) => (Kind: kind, At: new CellPlace(at % shown.Columns, at / shown.Columns)))
+                .Where(square => square.At.Column < across.Length && square.At.Row < down.Length)
+                .Select(square => (square.Kind, Index: Index(new(across[square.At.Column], down[square.At.Row]))))
+                .Where(square => !EqualityComparer<T>.Default.Equals(square.Kind, Cells[square.Index])))
+            .Iter(square => cells[square.Index] = square.Kind);
+        return new(Columns, ImmutableCollectionsMarshal.AsImmutableArray(cells));
+    }
+
     [Description("Moves every square and brings those that leave one side in at the other")]
     public CellGrid<T> Shifted(CellPlace by)
         => Arranged(Columns, Rows, at => this[new(Wrapped(at.Column - by.Column, Columns), Wrapped(at.Row - by.Row, Rows))]);
@@ -89,6 +107,9 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
 
     private Seq<CellPlace> Through(CellLine line, CellPlace at)
         => toSeq(Range(0, line.Along(Whole.Last) + 1)).Map(along => line.At(line.Of(at), along));
+
+    private static ImmutableArray<int> Lines(Seq<int> lines, int count)
+        => count is 0 ? [] : lines.IsEmpty ? [.. Enumerable.Range(0, count)] : [.. lines.Map(line => int.Clamp(line, 0, count - 1))];
 
     private int Index(CellPlace at) => at.Row * Columns + at.Column;
 
