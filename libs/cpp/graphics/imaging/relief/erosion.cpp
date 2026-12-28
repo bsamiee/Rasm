@@ -63,15 +63,13 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
     const auto maps =
         std::views::indices(std::uint32_t{imaging_erosion_role_positions}) | std::views::transform([&](std::uint32_t role) { return plan.supplied(role); }) | std::ranges::to<std::vector>();
     const auto positions = plan.supplied(imaging_erosion_role_positions);
-    const auto charts = plan.supplied(imaging_erosion_role_charts);
-    const auto rows = charts != Resource::none && asked.continuations > 0U
-                          ? plan.required(imaging_erosion_role_continuations, buffer(std::uint64_t{asked.continuations} * sizeof(imaging_continuation)))
-                          : Resource::none;
+    const auto charts = asked.continuations > 0U ? plan.required(imaging_erosion_role_charts, plan.picture(scheduling_format_any)) : plan.supplied(imaging_erosion_role_charts);
+    const auto rows = asked.continuations > 0U ? plan.required(imaging_erosion_role_continuations, buffer(std::uint64_t{asked.continuations} * sizeof(imaging_continuation))) : Resource::none;
     const auto pasts = charts != Resource::none ? plan.scratch(buffer(std::uint64_t{request.width} * request.height * sizeof(std::uint32_t), true)) : Resource::none;
-    const auto each_past = std::views::indices(rows != Resource::none ? 1U : 0U);
+    const auto each_past = std::views::indices(std::min(asked.continuations, 1U));
     std::ranges::for_each(each_past, [&](std::uint32_t) {
         plan.add({.function = "imaging_erosion_pasts", .grid = {asked.continuations, 1U, 1U}, .cut = scheduling_axis_flags_x},
-            {texture(0U, charts, scheduling_access_read), storage(4U, rows), storage(5U, pasts, scheduling_access_updated)});
+            {texture(0U, charts), storage(4U, rows), storage(5U, pasts, scheduling_access_updated)});
     });
 
     const auto pass = [&](const char* function, std::uint32_t level, std::uint32_t count, std::span<const Resource> written, std::span<const Resource> read, scheduling_argument arrived) {

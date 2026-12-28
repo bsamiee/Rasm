@@ -360,8 +360,7 @@ struct Level {
     const float bared = metal::exp((swept - carried.x) / armoring);
     const float cut = metal::clamp((missing - lifted) * run_share(bed.abrasion * yielding, travel) * bared, 0.0F, metal::max(digging - lifted, 0.0F));
     const float beaten = struck * bed.beating * arriving.x * yielding * bared;
-    const float smoothed = metal::min(beaten * bed.rounding / (2.0F * travel * travel), limit);
-    const float worn = cut + metal::max(beaten - smoothed * exchange.stands.w, 0.0F);
+    const float worn = cut + metal::max(beaten - metal::min(beaten * bed.rounding / (2.0F * travel * travel), limit) * exchange.stands.w, 0.0F);
     const float crumbled = yielding * 2.0F * limit * exchange.stands.x * metal::min(struck, 1.0F);
 
     // --- [LOAD]
