@@ -155,9 +155,9 @@ public sealed partial class LightingAspect {
     // --- [COPIES]
 
     private static Func<RenderSettings, RenderSettings, IO<Unit>> Copied<T>(Func<RenderSettings, T> part) where T : FreeFloatingBase, IDisposable
-        => (from, to) => (
-            from source in use(() => part(from))
-            from target in use(() => part(to))
+        => (before, after) => (
+            from source in use(() => part(before))
+            from target in use(() => part(after))
             from copied in IO.lift(() => target.CopyFrom(source))
             select unit).Bracket();
 

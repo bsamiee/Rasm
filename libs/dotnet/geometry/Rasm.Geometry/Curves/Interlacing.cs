@@ -68,11 +68,11 @@ public static class Interlacing {
             return double.Lerp(low, high, 0.5d);
         }
 
-        Fin<ParametricCurve> Piece(double from, double to)
-            => from < to
-                ? ParametricCurve.Trimmed.Validated(curve, ParameterSpan.Of(from, to)).Map<ParametricCurve>(static piece => piece)
-                : from before in ParametricCurve.Trimmed.Validated(curve, ParameterSpan.Of(from, end))
-                  from after in ParametricCurve.Trimmed.Validated(curve, ParameterSpan.Of(start, to))
+        Fin<ParametricCurve> Piece(double first, double last)
+            => first < last
+                ? ParametricCurve.Trimmed.Validated(curve, ParameterSpan.Of(first, last)).Map<ParametricCurve>(static piece => piece)
+                : from before in ParametricCurve.Trimmed.Validated(curve, ParameterSpan.Of(first, end))
+                  from after in ParametricCurve.Trimmed.Validated(curve, ParameterSpan.Of(start, last))
                   from joined in ParametricCurve.Joined.Validated([before, after], tolerance)
                   select (ParametricCurve)joined;
     }

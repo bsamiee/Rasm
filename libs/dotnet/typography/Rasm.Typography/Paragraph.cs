@@ -197,7 +197,7 @@ public sealed class Paragraph {
     // --- [BREAKS]
 
     private (int[] Ends, int[] Measures, int[] Limits, float[] Reaches) Breaks() {
-        int[] ends = [.. Passage.Fonts.LineBreaks(DisplayText, Passage.Culture).Skip(1)
+        int[] ends = [.. TextBoundaries.Lines(DisplayText, Passage.Culture).Skip(1)
             .Filter(end => DisplayBoundaries.BinarySearch(end) >= 0).AsEnumerable().Union(HardStops()).Append(DisplayText.Length).Distinct().Order()];
         int[] measures = [.. ends.Prepend(0).Zip(ends, (floor, end) => Measured(end, floor))];
         return (ends, measures,

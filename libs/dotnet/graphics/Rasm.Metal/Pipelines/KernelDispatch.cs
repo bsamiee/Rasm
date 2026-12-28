@@ -115,23 +115,23 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
     internal Fin<Seq<(metal_grid_origin Origin, MTLSize Grid, MTLSize Group, bool Grouped)>> Pieces(CommandStream stream, ComputeProgram program, WorkKey work, MTLRegion coverage) {
         MTLSize cells = new((coverage.Size.Width + Block.Width - 1) / Block.Width, (coverage.Size.Height + Block.Height - 1) / Block.Height, WritesLayers ? 1 : coverage.Size.Depth);
         bool stated = program.State.RequiredThreadsPerThreadgroup.Width > 0;
-        MTLSize group = Group(program.State, cells, Collective.IsSome);
-        MTLSize grid = stated && Collective.IsNone ? new((cells.Width + group.Width - 1) / group.Width, (cells.Height + group.Height - 1) / group.Height, (cells.Depth + group.Depth - 1) / group.Depth) : cells;
+        MTLSize threadgroup = Group(program.State, cells, Collective.IsSome);
+        MTLSize grid = stated && Collective.IsNone ? new((cells.Width + threadgroup.Width - 1) / threadgroup.Width, (cells.Height + threadgroup.Height - 1) / threadgroup.Height, (cells.Depth + threadgroup.Depth - 1) / threadgroup.Depth) : cells;
         bool grouped = stated || Collective.IsSome;
         MTLSize one = new(1, 1, 1);
-        MTLSize scale = grouped ? group : one;
-        double threads = (double)grid.Depth * (grouped ? Threads(group) : 1d);
+        MTLSize scale = grouped ? threadgroup : one;
+        double threads = (double)grid.Depth * (grouped ? Threads(threadgroup) : 1d);
         return coverage.Size is not { Width: > 0, Height: > 0, Depth: > 0 }
             ? Seq<(metal_grid_origin, MTLSize, MTLSize, bool)>()
             : from origin in Fault.Unless(coverage.Origin.Z is 0 && (program.ReadsOrigin || (coverage.Origin.X, coverage.Origin.Y) == (0, 0)), MetalReason.Unsupported, (Name, coverage.Origin))
               from regions in program.ReadsOrigin
-                  ? Fin.Succ(stream.Regions(work, (nuint)grid.Width, (nuint)grid.Height, grouped ? one : group, threads))
+                  ? Fin.Succ(stream.Regions(work, (nuint)grid.Width, (nuint)grid.Height, grouped ? one : threadgroup, threads))
                   : stream.Fits(work, (double)grid.Width * grid.Height * threads).Map(_ => Seq(MTLRegion.Create2D(0, 0, grid.Width, grid.Height)))
               select regions.Map(region => (
                   Origin: new metal_grid_origin {
                       x = (uint)(coverage.Origin.X + region.Origin.X * scale.Width), y = (uint)(coverage.Origin.Y + region.Origin.Y * scale.Height),
                   },
-                  Grid: new MTLSize(region.Size.Width, region.Size.Height, grid.Depth), Group: group, Grouped: grouped));
+                  Grid: new MTLSize(region.Size.Width, region.Size.Height, grid.Depth), Group: threadgroup, Grouped: grouped));
     }
 
     internal static MTLSize Group(IMTLComputePipelineState pipeline, MTLSize grid, bool grouped = false) {

@@ -22,6 +22,9 @@ public sealed class StudioTests(Fixtures fixtures) {
             return Assert.IsType<RhinoObject>(doc.Objects.FindId(doc.Objects.AddBrep(wall)), exactMatch: false);
         });
 
+    private static bool Selected(RhinoObject wall)
+        => wall.SelectSubObject(new ComponentIndex(ComponentIndexType.BrepFace, 0), select: true, syncHighlight: true) > 0;
+
     private static uint[] Undone(RhinoDoc doc) => [.. doc.GetUndoRecords().Select(static record => record.SerialNumber)];
 
     private static (string? Whole, int Faces, string? Layer) Worn(RhinoDoc doc, Guid id) {
@@ -129,7 +132,7 @@ public sealed class StudioTests(Fixtures fixtures) {
         await RhinoHost.RunAsync((
             from wall in Wall(doc, 0d)
             from selected in Calls.Accepted(() => face
-                ? wall.SelectSubObject(new ComponentIndex(ComponentIndexType.BrepFace, 0), select: true, syncHighlight: true) > 0
+                ? Selected(wall)
                 : doc.Objects.Select(wall.Id))
             let records = Undone(doc)
             from drafted in StudioState.Bring(doc, bench => bench.With(Drafted("Tile", 0.9f)) with {

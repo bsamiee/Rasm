@@ -343,12 +343,12 @@ public sealed class CustomObjectDefinition<T>(
               from made in Scopes.Acquired(ConstructParts(doc, next))
               select Some(Written(doc, owner, made, assembly.Map(static held => held.Members).IfNone(() => Seq(owner)), assembly.Map(static held => held.Group))));
 
-    private IO<Unit> Written(RhinoDoc doc, RhinoObject owner, Seq<RhinoObject> made, Seq<RhinoObject> previous, Option<Group> group)
+    private IO<Unit> Written(RhinoDoc doc, RhinoObject owner, Seq<RhinoObject> made, Seq<RhinoObject> previous, Option<Group> assembly)
         => from current in IO.lift(() => Fault.Unless(doc.Objects.FindId(owner.Id)?.RuntimeSerialNumber == owner.RuntimeSerialNumber, RhinoReason.Taken, owner.Id))
            let id = owner.Id
            from retired in previous.Skip(made.Count).IterM(part => Calls.Accepted(() => doc.Objects.Delete(part.Id, quiet: true)))
            from replaced in previous.Zip(made).IterM(pair => ReplaceWithGrips(doc, pair.First.Id, pair.Second, GripSet.Of(pair.First)))
-           from grouped in Grouped(doc, id, made.Skip(previous.Count), group)
+           from grouped in Grouped(doc, id, made.Skip(previous.Count), assembly)
            select grouped;
 
     private static IO<Unit> ReplaceWithGrips(RhinoDoc doc, Guid id, RhinoObject made, GripSet priorGrips)

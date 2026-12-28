@@ -62,7 +62,7 @@ internal static class VariationTool {
                patches: new VariationSource.Area(CoverageSource.Clouds.Default),
                frames: length.Map<VariationSource>(static end => new VariationSource.Time(end)).ToFin(Fault.Of(SkiaReason.Unfit, setting)),
                unlike: new VariationSource.Element())
-           from next in varied.By.Exists(by => Mode(by) == mode && (mode != VaryBy.Place || by is VariationSource.Area { Source: CoverageSource.Ramp }))
+           from next in varied.By.Exists(varying => Mode(varying) == mode && (mode != VaryBy.Place || varying is VariationSource.Area { Source: CoverageSource.Ramp }))
                ? effect : varied.Driven(source)
            select next;
 

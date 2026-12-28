@@ -64,11 +64,11 @@ public sealed record Response<T>(params Seq<Knot<T>> Knots) : IInterpolated<Resp
             ? Knots.Zip(to.Knots).Traverse(pair => Blended(pair.First, pair.Second)).As().Map(knots => this with { Knots = knots })
             : None;
 
-        Option<Knot<T>> Blended(Knot<T> from, Knot<T> next)
-            => from channels in Channels(from.Value)
-               let numbers = channels.Read(from.Value).Zip(channels.Read(next.Value), (low, high) => double.Lerp(low, high, progress)).Strict()
-               from value in channels.Written(from.Value, numbers).ToOption()
-               select new Knot<T>(double.Lerp(from.At, next.At, progress), value);
+        Option<Knot<T>> Blended(Knot<T> first, Knot<T> next)
+            => from channels in Channels(first.Value)
+               let numbers = channels.Read(first.Value).Zip(channels.Read(next.Value), (low, high) => double.Lerp(low, high, progress)).Strict()
+               from value in channels.Written(first.Value, numbers).ToOption()
+               select new Knot<T>(double.Lerp(first.At, next.At, progress), value);
     }
 
     public float Distance(Response<T> to)

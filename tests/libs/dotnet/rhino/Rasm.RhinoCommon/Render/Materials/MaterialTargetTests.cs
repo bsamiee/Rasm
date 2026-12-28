@@ -117,10 +117,10 @@ public sealed class MaterialTargetTests {
     private static IO<HashMap<(Seq<Guid> Path, ComponentIndex Face), Guid>> Worn(RhinoDoc doc)
         => from owners in ObjectTarget.All.InSpace(ActiveSpace.None).In(doc)
            from pieces in Instances.Placed(owners)
-           from worn in IO.lift(() => toHashMap(pieces.GroupBy(static piece => piece.Owner.Id).SelectMany(group => {
-           ObjectAttributes[] shown = [group.First().Owner.Attributes];
-               if (group.First().Owner is InstanceObject block) block.Explode(explodeNestedInstances: true, out _, out shown, out _);
-               return group.Zip(shown, static (piece, attributes) => Faces(piece.Object).Map(face => (
+           from worn in IO.lift(() => toHashMap(pieces.GroupBy(static piece => piece.Owner.Id).SelectMany(owned => {
+           ObjectAttributes[] shown = [owned.First().Owner.Attributes];
+               if (owned.First().Owner is InstanceObject block) block.Explode(explodeNestedInstances: true, out _, out shown, out _);
+               return owned.Zip(shown, static (piece, attributes) => Faces(piece.Object).Map(face => (
                    (piece.Path, face), piece.Object.GetRenderMaterial(face, Utilities.DefaultRenderPlugInId, attributes)?.Id ?? Guid.Empty))).SelectMany(static rows => rows);
            })))
            select worn;

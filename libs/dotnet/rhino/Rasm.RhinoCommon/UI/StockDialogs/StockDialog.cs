@@ -48,7 +48,7 @@ public static class StockDialog {
 
     public static IO<Unit> Menu(Seq<Seq<CommandItem<IO<Unit>>>> items, System.Drawing.Point at, Option<RhinoDoc> doc = default)
         => Asked(
-            from groups in items.Map(static group => group.Bind(static item => item.Runs).Filter(static run => run.Presentation.Platforms.IsCurrent))
+            from groups in items.Map(static section => section.Bind(static item => item.Runs).Filter(static run => run.Presentation.Platforms.IsCurrent))
                 .Filter(static runs => !runs.IsEmpty).MapM(runs => runs.MapM(run => run.Read(doc).Map(state => (
                     run.Presentation.Text,
                     Mode: (state.Marked.IfNone(noneValue: false) ? 2 : 0) + (state.Enabled ? 0 : 1),

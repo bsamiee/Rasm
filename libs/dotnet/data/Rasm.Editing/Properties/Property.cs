@@ -37,7 +37,7 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
 
     public abstract Property<TOuter> Under<TOuter>(Property<TOuter, TState> owner) where TOuter : notnull;
 
-    public abstract Seq<Difference<TState>> Differences(TState from, TState to);
+    public abstract Seq<Difference<TState>> Differences(TState start, TState end);
 }
 
 public sealed record Property<TState, T> : Property<TState> where TState : notnull where T : notnull {
@@ -198,20 +198,20 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
 
     public override TResult Open<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 
-    public override Seq<Difference<TState>> Differences(TState from, TState to)
-        => (from start in Write.Bind(_ => Read(from))
-            from end in Read(to)
-            where !EqDefault<T>.Equals(start, end)
+    public override Seq<Difference<TState>> Differences(TState start, TState end)
+        => (from first in Write.Bind(_ => Read(start))
+            from last in Read(end)
+            where !EqDefault<T>.Equals(first, last)
             let parts = (Shape switch {
                 StateShape.Maybe { Inner: var inner } => inner.Read(new Inside()),
-                StateShape.Record or StateShape.Cases when start.GetType() == end.GetType() => Property.Derived(start),
+                StateShape.Record or StateShape.Cases when first.GetType() == last.GetType() => Property.Derived(first),
                 StateShape.Record or StateShape.Cases or StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Mapping => [],
-            }).Bind(part => part.Under(this).Differences(from, to)).Strict()
-            let items = (Shape is StateShape.Sequence { Set: false, Element: var element } ? element.Read(new Items(start, end)) : [])
-                .Bind(item => item.Differences(start, end)).Strict()
+            }).Bind(part => part.Under(this).Differences(start, end)).Strict()
+            let items = (Shape is StateShape.Sequence { Set: false, Element: var element } ? element.Read(new Items(first, last)) : [])
+                .Bind(item => item.Differences(first, last)).Strict()
             select parts.IsEmpty
-                ? Seq<Difference<TState>>(new ValueDifference<TState, T>(this, from, to,
-                    new Travel<T>(start, end, Measure(to), items.ForAll(static item => item.Divides) ? items : [])))
+                ? Seq<Difference<TState>>(new ValueDifference<TState, T>(this, start, end,
+                    new Travel<T>(first, last, Measure(end), items.ForAll(static item => item.Divides) ? items : [])))
                 : parts).IfNone([]);
 }
 
