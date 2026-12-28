@@ -1,4 +1,3 @@
-using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
