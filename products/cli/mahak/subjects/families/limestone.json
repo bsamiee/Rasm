@@ -17,7 +17,8 @@
                                     { "opening": 0.26, "passing": 1 },
                                     { "opening": 0.09, "passing": 0.72 },
                                     { "opening": 0.03, "passing": 0.46 },
-                                    { "opening": 0.01, "passing": 0.2 }
+                                    { "opening": 0.01, "passing": 0.2 },
+                                    { "opening": 0.004, "passing": 0.0 }
                                 ]
                             },
                             "shape": "crushed",

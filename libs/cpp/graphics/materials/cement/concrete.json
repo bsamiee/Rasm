@@ -7,9 +7,9 @@
                     { "opening": 0.0047, "passing": 1.0 },
                     { "opening": 0.0032, "passing": 0.7 },
                     { "opening": 0.0022, "passing": 0.3 },
-                    { "opening": 0.0015, "passing": 0.08 }
-                ],
-                "finest": 0.001
+                    { "opening": 0.0015, "passing": 0.08 },
+                    { "opening": 0.001, "passing": 0.0 }
+                ]
             },
             "shape": "bubble",
             "volume": 0.0044,
@@ -25,9 +25,9 @@
                     { "opening": 0.0129, "passing": 1.0 },
                     { "opening": 0.008, "passing": 0.6 },
                     { "opening": 0.005, "passing": 0.25 },
-                    { "opening": 0.0025, "passing": 0.06 }
-                ],
-                "finest": 0.0012
+                    { "opening": 0.0025, "passing": 0.06 },
+                    { "opening": 0.0012, "passing": 0.0 }
+                ]
             },
             "volume": 0.005,
             "seed": 9
@@ -40,9 +40,9 @@
                     { "opening": 0.0112, "passing": 1.0 },
                     { "opening": 0.0065, "passing": 0.7 },
                     { "opening": 0.0042, "passing": 0.35 },
-                    { "opening": 0.002, "passing": 0.08 }
-                ],
-                "finest": 0.001
+                    { "opening": 0.002, "passing": 0.08 },
+                    { "opening": 0.001, "passing": 0.0 }
+                ]
             },
             "volume": 0.0055,
             "seed": 10
@@ -90,9 +90,9 @@
                         { "opening": 0.032, "passing": 1.0 },
                         { "opening": 0.022, "passing": 0.55 },
                         { "opening": 0.016, "passing": 0.12 },
-                        { "opening": 0.006, "passing": 0.04 }
-                    ],
-                    "finest": 0.002
+                        { "opening": 0.006, "passing": 0.04 },
+                        { "opening": 0.002, "passing": 0.0 }
+                    ]
                 },
                 "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 },
                 "volume": 0.56,
@@ -115,9 +115,9 @@
                         { "opening": 0.0095, "passing": 1.0 },
                         { "opening": 0.0067, "passing": 0.6 },
                         { "opening": 0.0048, "passing": 0.12 },
-                        { "opening": 0.002, "passing": 0.05 }
-                    ],
-                    "finest": 0.0012
+                        { "opening": 0.002, "passing": 0.05 },
+                        { "opening": 0.0012, "passing": 0.0 }
+                    ]
                 },
                 "shape": "river",
                 "volume": 0.58,

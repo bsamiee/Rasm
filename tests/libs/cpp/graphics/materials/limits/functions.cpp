@@ -54,7 +54,13 @@ auto pressed(const Marks& marks, const std::array<float, 2> at, const float texe
 }
 
 auto stony(const float cut, const std::array<float, 2> at, const float texel) -> float {
-    const material_packing sown{.grading = {.sieves = {{1.0F, 1.0F}}, .finest = 0.7F}, .shape = {.flatness = 1.0F, .elongation = 1.0F, .roundness = 1.0F}, .volume = 0.1F, .seed = 7U};
+    const std::array<material_sieve, 2> sieves{{{1.0F, 1.0F}, {0.7F, 0.0F}}};
+    const material_packing sown{
+        .grading = {.sieves = {.first = sieves.data(), .count = static_cast<std::uint32_t>(sieves.size())}},
+        .shape = {.flatness = 1.0F, .elongation = 1.0F, .roundness = 1.0F},
+        .volume = 0.1F,
+        .seed = 7U
+    };
     const Surface_location form{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)};
     const auto counted = [&](const thread Aggregate_sample& found) { return unformed(form).with<&Surface_state::wear>(found.share.value + found.fines.value * (1.0F - found.share.value)); };
     return sown(form, Particle_exposure{.settings = {.cut = cut}}, counted).wear;

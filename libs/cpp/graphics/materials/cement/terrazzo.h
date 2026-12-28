@@ -128,7 +128,7 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
     const auto slab = [&] {
         const material_aggregate rocks = mixes.first[fitting(false)].chips;
         const uint index = rocks.mineral(other.element);
-        const material_particle_kind rock = rocks.parts[index].kind;
+        const material_particle_kind rock = rocks.parts.first[index].kind;
         const auto cloven = [&] {
             const Particle_mineral stone = rocks.surface({.edge = other.edge, .share = 1.0F, .stock = other.stock, .element = other.element}, rock);
             const float2 half_extent = float3(other.unit.half_extent).xy;

@@ -18,9 +18,9 @@
                             { "opening": 0.014, "passing": 1.0 },
                             { "opening": 0.011, "passing": 0.65 },
                             { "opening": 0.0085, "passing": 0.3 },
-                            { "opening": 0.007, "passing": 0.1 }
-                        ],
-                        "finest": 0.006
+                            { "opening": 0.007, "passing": 0.1 },
+                            { "opening": 0.006, "passing": 0.0 }
+                        ]
                     },
                     "shape": "river",
                     "volume": 0.6,

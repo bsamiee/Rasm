@@ -7,9 +7,9 @@
                     { "opening": 0.0012, "passing": 1.0 },
                     { "opening": 0.0008, "passing": 0.6 },
                     { "opening": 0.0005, "passing": 0.3 },
-                    { "opening": 0.0003, "passing": 0.1 }
-                ],
-                "finest": 0.0002
+                    { "opening": 0.0003, "passing": 0.1 },
+                    { "opening": 0.0002, "passing": 0.0 }
+                ]
             },
             "shape": "bubble",
             "patch": 0.08,
@@ -116,8 +116,8 @@
             "chips": {
                 "packing": { "grading": "terrazzo_venetian", "shape": "marble_chip", "volume": 0.33, "film": 0.0002, "alignment": 0.35, "patch": 0.2, "segregation": 0.2, "seed": 3 },
                 "parts": [
-                    { "name": "basalt", "kind": "basalt", "share": 1.0, "fining": -2.0 },
-                    { "name": "breccia", "kind": "breccia", "share": 0.02, "fining": 2.0 }
+                    { "name": "basalt", "kind": "basalt", "share": 1.0, "fining": -1.44 },
+                    { "name": "breccia", "kind": "breccia", "share": 0.02, "fining": 1.44 }
                 ]
             }
         },

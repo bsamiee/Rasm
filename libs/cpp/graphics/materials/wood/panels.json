@@ -256,9 +256,9 @@
                                     { "opening": 0.024, "passing": 1.0 },
                                     { "opening": 0.014, "passing": 0.6 },
                                     { "opening": 0.008, "passing": 0.25 },
-                                    { "opening": 0.004, "passing": 0.08 }
-                                ],
-                                "finest": 0.002
+                                    { "opening": 0.004, "passing": 0.08 },
+                                    { "opening": 0.002, "passing": 0.0 }
+                                ]
                             },
                             "shape": "crushed",
                             "volume": 0.86,
@@ -282,9 +282,9 @@
                                 "sieves": [
                                     { "opening": 0.004, "passing": 1.0 },
                                     { "opening": 0.002, "passing": 0.5 },
-                                    { "opening": 0.001, "passing": 0.12 }
-                                ],
-                                "finest": 0.0006
+                                    { "opening": 0.001, "passing": 0.12 },
+                                    { "opening": 0.0006, "passing": 0.0 }
+                                ]
                             },
                             "seed": 34
                         }
@@ -305,9 +305,9 @@
                                     { "opening": 0.022, "passing": 1.0 },
                                     { "opening": 0.012, "passing": 0.55 },
                                     { "opening": 0.006, "passing": 0.2 },
-                                    { "opening": 0.003, "passing": 0.04 }
-                                ],
-                                "finest": 0.002
+                                    { "opening": 0.003, "passing": 0.04 },
+                                    { "opening": 0.002, "passing": 0.0 }
+                                ]
                             },
                             "volume": 0.8,
                             "seed": 35
