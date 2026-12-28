@@ -174,11 +174,13 @@ typedef struct Diffusion_pass {
     uint32_t distance MEANING("Rows from the line where a front opened to those this pass rounds");
     uint32_t run MEANING("0 for the run that measures the error each place carries, 1 for the one that prints");
     uint32_t rows MEANING("Rows the weights cover");
+    uint32_t sides MEANING("Rows it rounds beside each line, one where fronts open and meet and two between");
+    uint32_t length MEANING("Pixels of a row that pass errors on to each other");
 } Diffusion_pass;
 
 static_assert(sizeof(imaging_noise_mask) == 20U && alignof(imaging_noise_mask) == 4U && sizeof(imaging_noise_mask_pass) == 28U && alignof(imaging_noise_mask_pass) == 4U);
 static_assert(sizeof(imaging_error_diffusion) == 276U && alignof(imaging_error_diffusion) == 4U && sizeof(imaging_dither) == 600U && alignof(imaging_dither) == 8U);
-static_assert(sizeof(Diffusion_pass) == 12U && sizeof(Palette_limit) == 4U && sizeof(Threshold_code) == 4U);
+static_assert(sizeof(Diffusion_pass) == 20U && sizeof(Palette_limit) == 4U && sizeof(Threshold_code) == 4U);
 static_assert(sizeof(Dither_parameters) == 40U && alignof(Dither_parameters) == 8U);
 static_assert(sizeof(Quantized) == 296U && alignof(Quantized) == 8U && __builtin_offsetof(Quantized, dither) == 256U);
 

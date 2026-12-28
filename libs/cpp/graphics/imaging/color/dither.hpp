@@ -7,6 +7,7 @@
 #include <expected>
 #include <iterator>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 #include "dither.h"
@@ -61,15 +62,13 @@ inline auto diffuse(scheduling::Plan& plan, const imaging_dither& dither, const 
         reads(standing, front, 0U);
         arguments.push_back(plan.bound(arguments, laid, scheduling_access_updated));
         std::ranges::for_each(std::views::indices(front + 1U), [&](std::uint32_t distance) {
-            const bool on_line = distance % front == 0U;
-            const std::uint32_t length = on_line ? diffusion_front_line : diffusion_front_run;
-            const auto lines = content.extent[1] / (2U * front) + 3U;
+            const auto [sides, length] = distance % front == 0U ? std::pair{1U, std::uint32_t{diffusion_front_line}} : std::pair{2U, std::uint32_t{diffusion_front_run}};
             plan.add({.function = "imaging_diffused",
-                         .grid = {content.extent[0] / length + 2U, on_line ? lines : 2U * lines, 1U},
+                         .grid = {content.extent[0] / length + 2U, sides * (content.extent[1] / (2U * front) + 3U), 1U},
                          .cut = scheduling_axis_flags_all,
                          .weight = static_cast<float>(length * spread.columns * rows)},
                 arguments,
-                {.records = {scheduling::Record{dither}, scheduling::Record{Diffusion_pass{.distance = distance, .run = number, .rows = rows}}},
+                {.records = {scheduling::Record{dither}, scheduling::Record{Diffusion_pass{.distance = distance, .run = number, .rows = rows, .sides = sides, .length = length}}},
                     .constants = {scheduling::constant(imaging_dither_constant_plates, from.plane != 0U)}});
         });
     };

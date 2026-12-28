@@ -24,7 +24,6 @@ struct Rounding_step {
 
 struct Front_row {
     int row;
-    int distance;
     int way;
     int length;
     int phase;
@@ -33,13 +32,10 @@ struct Front_row {
 
     static auto of(const uint index, const Diffusion_pass pass, const int first_row) -> Front_row {
         constexpr int rows = diffusion_front_rows;
-        const int distance = int(pass.distance);
         const int shift = pass.run == 0U ? rows : 0;
-        const bool on_line = distance % rows == 0;
-        const int way = on_line ? 0 : 1 - 2 * int(index & 1U);
-        const int length = on_line ? diffusion_front_line : diffusion_front_run;
-        const int row = ((first_row + shift) & (-2 * rows)) - shift + 2 * rows * int(on_line ? index : index / 2U) + (on_line ? 1 : way) * distance;
-        return {row, distance, way, length, int(pcg(uint3(uint(row), pass.run, 0U)).x) & (length - 1)};
+        const int side = 1 - 2 * int(index % pass.sides);
+        const int row = ((first_row + shift) & (-2 * rows)) - shift + 2 * rows * int(index / pass.sides) + side * int(pass.distance);
+        return {row, pass.sides > 1U ? side : 0, int(pass.length), int(pcg(uint3(uint(row), pass.run, 0U)).x & (pass.length - 1U))};
     }
 
     auto first_place(const int first_column, const int width) const -> int { return ((heading(row) > 0 ? first_column : 1 - first_column - width) + phase) & -length; }
@@ -136,19 +132,16 @@ struct Void_candidates {
         return Rounding_step{first.code, first.nearer, float4(farther.rgb, 0.0F), float4(farther.w)};
     };
     const auto rounded = [&](const float4 light) {
-        const auto leveled = [&] {
-            const Rounding_step step = between_levels(light);
-            const float4 up = float4(step.share >= 0.5F);
-            return Rounding_step{step.code + up / held.max_code, step.nearer + up * step.way, float4(0.0F), float4(0.0F)};
-        };
-        return open ? leveled() : nearest(light);
+        const Rounding_step step = open ? between_levels(light) : nearest(light);
+        const float4 up = float4(step.share >= 0.5F);
+        return Rounding_step{step.code + up / held.max_code, step.nearer + up * step.way, float4(0.0F), float4(0.0F)};
     };
     const uint2 extent = texture_extent(errors);
     const float2 ratio = float2(texture_extent(input)) / float2(extent);
     const int2 origin(uint2(held.dither.origin.x, held.dither.origin.y));
     const uint2 thread = grid_position();
     const Front_row row = Front_row::of(thread.y, pass, origin.y);
-    const bool opens = row.distance == 0;
+    const bool opens = pass.distance == 0U;
     const int first_place = row.first_place(origin.x, int(extent.x)) + int(thread.x) * row.length;
     const uint own = spread.offset + 1U;
     const uint ahead = spread.columns - own;
@@ -157,7 +150,7 @@ struct Void_candidates {
         return fold(Steps<palette_limit_weights>(count), 0.0F, [&](const uint tap, const float sum) { return sum + spread.weights[from + tap]; });
     };
     const float whole = held.amount * weighed(own, ahead + later);
-    const float across = weighed(spread.columns, metal::min(later, spread.columns * uint(int(diffusion_front_rows) - row.distance)));
+    const float across = weighed(spread.columns, metal::min(later, spread.columns * (uint(diffusion_front_rows) - pass.distance)));
     const auto inside = [&](const int2 at) { return metal::all(at >= 0) && metal::all(at < int2(extent)); };
     const auto placed = [&](const uint place) { return int2(row.column(first_place + int(place)), row.row) - origin; };
     const auto stored = [](const float4 error) { return plates ? 0.25F * error + zero_code : error; };
@@ -169,7 +162,7 @@ struct Void_candidates {
                 const int step = int(tap / spread.columns) + 1;
                 const int source = at.y + back * step;
                 const int2 from(at.x - Front_row::heading(source + origin.y) * (int(tap % spread.columns) - int(spread.offset)), source);
-                const bool passes = inside(from) && (opens ? pass.run > 0U : step <= row.distance);
+                const bool passes = inside(from) && (opens ? pass.run > 0U : step <= int(pass.distance));
                 return passes ? sum + spread.weights[spread.columns + tap] * restored(errors.read(uint2(from))) : sum;
             };
             return fold(Steps<palette_limit_weights>(row.way == back ? 0U : later), other, taken);
