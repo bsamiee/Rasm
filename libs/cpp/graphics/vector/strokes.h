@@ -263,7 +263,7 @@ template <typename Emit>
         });
         line(reached, to);
     };
-    cap == vector_cap_round&& metal::any(across != 0.0F) ? round_outline(0.5F * (from + to), from, to, M_PI_F, projection, tolerance, emit) : bristled();
+    (cap == vector_cap_round && metal::any(across != 0.0F)) ? round_outline(0.5F * (from + to), from, to, M_PI_F, projection, tolerance, emit) : bristled();
 }
 
 template <typename Emit>
@@ -655,7 +655,7 @@ template <typename Emit>
         const Cubic_curve following = moved(place.next);
         join_outline(stroke, Corner{curve.end, curve.direction(1.0F), following.start, following.direction(0.0F)}, banding(1.0F), continuous, shown, tolerance, emit);
     };
-    place.next != vector_none&& run.through && (!continuous || joined.y) ? join() : void();
+    (place.next != vector_none && run.through && (!continuous || joined.y)) ? join() : void();
 }
 
 #endif
