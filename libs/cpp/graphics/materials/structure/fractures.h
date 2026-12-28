@@ -521,6 +521,7 @@ struct Filled {
     float light;
     float worn MEANING("Share of the area that shows a broken lip");
     Dual<2> taken MEANING("Meters the crack and its chips took off the face");
+    float struck MEANING("Share of the area either opened");
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -1269,7 +1270,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         metal::mix(float3(1.0F), float3(filling.alteration), metal::saturate(filling.alteration_strength * found.altered * uneven(found.gathering, filling.alteration_spread).value)),
         slot.light,
         chip.share.value,
-        slot.depth + chip.loss
+        slot.depth + chip.loss,
+        1.0F - (1.0F - chip.share.value) * (1.0F - metal::mix(found.presence.value * found.within(found.opening).value, 1.0F, found.unseen.value))
     };
 }
 
@@ -1309,7 +1311,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 
 [[gnu::always_inline]] inline auto material_fractures::lost(const Surface_state held) const -> Surface_loss {
     const Fractured crack = fractures<true>(*this, Fracture_ground::on(held, held.unit, held.surroundings.worn.value));
-    return {filled(*this, crack).taken, crack.stock};
+    const Filled vein = filled(*this, crack);
+    return {vein.taken, vein.struck, crack.stock};
 }
 
 [[gnu::always_inline]] inline auto material_fractures::finished(const Surface_state held, const Surface_state found, const Fractured& crack, const Dual<2> scale) const -> Surface_state {
@@ -1378,9 +1381,10 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     const auto opened = [&] {
         const material_fractures set = cracks(depth);
         const Fractured crack = split(set, Fracture_ground::on(held, {.own = held.unit.own}, held.surroundings.worn.value), share);
-        return Surface_loss{filled(set, crack, share).taken, crack.stock};
+        const Filled vein = filled(set, crack, share);
+        return Surface_loss{vein.taken, vein.struck, crack.stock};
     };
-    return share.value > 0.0F && active(depth) ? opened() : Surface_loss{Dual<2>(), held.site};
+    return share.value > 0.0F && active(depth) ? opened() : Surface_loss{Dual<2>(), 1.0F, held.site};
 }
 
 [[gnu::always_inline]] inline auto material_shrinkage::operator()(const Surface_state held, const Surface_state found) const -> Surface_state {

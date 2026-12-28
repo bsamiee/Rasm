@@ -143,7 +143,7 @@ struct Risen_damp {
     };
 }
 
-[[gnu::always_inline]] inline auto material_rising_damp::lost(const Surface_state held) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_rising_damp::lost(const Surface_state held) const -> Surface_loss {
     constexpr float softest = 0.05F;
     const Risen_damp found = risen(held);
     const auto burst = [&] {

@@ -160,7 +160,7 @@ constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell 
 
 // --- [THAW]
 
-inline auto material_thaw::lost(const Surface_state held) const -> Dual<2> {
+inline auto material_thaw::lost(const Surface_state held) const -> Surface_loss {
     constexpr float water_of_ice = 0.917F;
     const Snowpack snow = Snowpack::of(held, held.coat);
     const auto melted = [&] {

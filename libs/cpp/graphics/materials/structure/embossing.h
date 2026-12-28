@@ -262,7 +262,10 @@ struct Nearest_shape {
     return share > 0.0F ? stencil(held) * (pitch > 0.0F ? resisted() : Dual<2>(share)) : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_etching::lost(const Surface_state held) const -> Dual<2> { return depth > 0.0F ? bitten(held) * depth : Dual<2>(); }
+[[gnu::always_inline]] inline auto material_etching::lost(const Surface_state held) const -> Surface_loss {
+    const Dual<2> open = depth > 0.0F ? bitten(held) : Dual<2>();
+    return {open * depth, open.value};
+}
 
 [[gnu::always_inline]] inline auto material_etching::operator()(const Surface_state held, const Dual<2>) const -> Surface_state {
     const Dual<2> open = bitten(held);

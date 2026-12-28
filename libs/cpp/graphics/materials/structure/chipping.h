@@ -97,15 +97,17 @@ inline auto material_chipping::lost(const Dual<2> outline, const Dual<2> face, c
     return held.with<&Surface_state::unit, &Surface_state::wear>(unit, metal::max(held.wear, broken.value));
 }
 
-[[gnu::always_inline]] inline auto material_chipping::lost(const Surface_state held) const -> Dual<2> {
-    return lost(max(held.edge, -held.pieces.wall().distance.field()), shape_coverage(held.edge), held.stock, held.element ^ held.pieces.finest().key).loss;
+[[gnu::always_inline]] inline auto material_chipping::lost(const Surface_state held) const -> Surface_loss {
+    const Chipped found = lost(max(held.edge, -held.pieces.wall().distance.field()), shape_coverage(held.edge), held.stock, held.element ^ held.pieces.finest().key);
+    return {found.loss, found.share.value};
 }
 
 [[gnu::always_inline]] inline auto material_chipping::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     constexpr float lip = 0x1p-4F;
-    const Marked_wear gone = Marked_wear::of(taken);
-    const auto bared = [&](const Dual<2> depth) { return saturate(depth * safe_div(1.0F, lip * 0.5F * size * slope)); };
-    return Chipped{taken, mix(bared(gone.even()), bared(gone.even() + gone.deep()), gone.struck)}.marked(held);
+    const float stray = metal::min(metal::max(taken.value, 0.0F), metal::sqrt(taken.variance));
+    const float struck = safe_div(stray * stray, stray * stray + taken.variance);
+    const auto bared = [&](const float beyond) { return saturate((taken + beyond) * safe_div(1.0F, lip * 0.5F * size * slope)); };
+    return Chipped{taken, mix(bared(-stray), bared(safe_div(stray, struck) - stray), struck)}.marked(held);
 }
 
 #endif

@@ -310,7 +310,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     });
 }
 
-[[gnu::always_inline]] inline auto material_impact::lost(const Surface_state held) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_impact::lost(const Surface_state held) const -> Surface_loss {
     const Broken_glass all = struck(held, pane_of(held), 1U);
     return all.gone + all.open * opening;
 }

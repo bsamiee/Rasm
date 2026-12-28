@@ -156,7 +156,7 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
 
 // --- [DAMAGE]
 
-[[gnu::always_inline]] inline auto material_frost_damage::lost(const Surface_state held) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_frost_damage::lost(const Surface_state held) const -> Surface_loss {
     constexpr float most_scales = 4.0F;
     const float scaled = metal::min(M_LN2_F * frosts * metal::min(years, held.age) / endurance, most_scales);
     const bool pointed = held.unit.own.element != 0U && held.edge.value < 0.0F;
@@ -165,20 +165,31 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
     const float inward = metal::max(metal::min(-held.edge.value, held.boundary_distance), 0.0F);
     const float cornered = metal::exp(-safe_div(inward, arris, INFINITY));
     const float open = soaked * metal::saturate(1.0F - held.hardness.value) * metal::mix(face, 1.0F, cornered);
-    const auto burst = [&] {
-        const Dual<2> stray = raggedness > 0.0F ? raggedness * rough(held.stock, breadth, brownian, branch(seed, 1U)) : Dual<2>();
-        const auto broken = [&](const Dual<2> depth, const Boolean_element<2> scale) {
-            const Dual<2> inside = (1.0F + stray - length(scale.local)) * scale.radius;
-            return scale.draw.z < open ? depth + max(min(inside, 2.0F * thickness * scale.radius), 0.0F) : depth;
+    const auto burst = [&]() -> Surface_loss {
+        struct Scaled {
+            Dual<2> depth;
+            float struck;
         };
-        return boolean_fold<2>(Boolean_model{.share = scaled, .size = breadth, .least = least, .stray = raggedness},
+
+        const Dual<2> stray = raggedness > 0.0F ? raggedness * rough(held.stock, breadth, brownian, branch(seed, 1U)) : Dual<2>();
+        const auto broken = [&](const Scaled held, const Boolean_element<2> scale) {
+            const Dual<2> inside = (1.0F + stray - length(scale.local)) * scale.radius;
+            const auto lifted = [&]() -> Scaled { return {held.depth + max(min(inside, 2.0F * thickness * scale.radius), 0.0F), metal::max(held.struck, shape_coverage(-inside).value)}; };
+            return scale.draw.z < open ? lifted() : held;
+        };
+        const Scaled found = boolean_fold<2>(Boolean_model{.share = scaled, .size = breadth, .least = least, .stray = raggedness},
             held.stock,
             seed,
-            Dual<2>(),
+            Scaled{},
             broken,
-            [&](const Dual<2> before, const Dual<2> drawn, const Boolean_level sieve) {
-                return before + drawn * sieve.seen + 2.0F * thickness * sieve.radius * open * sieve.share * (1.0F - sieve.seen);
+            [&](const Scaled before, const Scaled drawn, const Boolean_level sieve) -> Scaled {
+                const float hidden = with<&Boolean_level::share>(sieve, open * sieve.share).covered().value;
+                return {
+                    before.depth + drawn.depth * sieve.seen + 2.0F * thickness * sieve.radius * open * sieve.share * (1.0F - sieve.seen),
+                    before.struck + (1.0F - before.struck) * (drawn.struck * sieve.seen + hidden)
+                };
             });
+        return {found.depth, found.struck};
     };
     return metal::min(scaled, open) > 0.0F ? burst() : Dual<2>();
 }

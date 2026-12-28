@@ -259,7 +259,7 @@ static inline auto stained(const Surface_state held, const material_deposit matt
 
 // --- [WIPING]
 
-[[gnu::always_inline]] inline auto material_wiping::lost(const Surface_state held) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_wiping::lost(const Surface_state held) const -> Surface_loss {
     const auto wiped = [&] {
         const Dual<2> beside = abs(path(held.site)).without_unresolved_variance();
         const float streaked = left * uneven(Surface_location::of(Dual_vector<3, 2>{{{beside, Dual<2>(), Dual<2>()}}}), streak, streaking, seed).value;

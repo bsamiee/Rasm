@@ -265,7 +265,7 @@ template <auto... Part, typename Stage>
     return fold(Steps<field_controls_limit>(controls.carried()), depth, [&](const uint entry, const Dual<2> sum) __attribute__((always_inline)) {
         const Dual<2> level = controls.level(entry);
         const float step = controls.step(level);
-        const auto moved = [&]() __attribute__((always_inline)) { return sum + level.mapped(0.0F, (depth_in(stated<Part...>(controls.at(entry, step)).lost(held)).value - depth.value) / step); };
+        const auto moved = [&]() __attribute__((always_inline)) { return sum + level.mapped(0.0F, (stated<Part...>(controls.at(entry, step)).lost(held).depth.value - depth.value) / step); };
         return controls.change(level) > 0.0F ? moved() : sum;
     });
 }
@@ -316,9 +316,9 @@ template <typename Stage, auto... Part>
     const uint index = Bake_pixel{region}.index;
     const Surface_state held = before[index];
     const auto controls = [&] { return Stage_controls<Stage>{record, following, index}; };
-    const auto loss = material_is_varied ? stated<Part...>(controls().at(~0U, 0.0F)).lost(held) : stated<Part...>(Stage(record)).lost(held);
-    losses[index] = Stored_loss::of(material_is_varied ? depth_following<Part...>(controls(), held, depth_in(loss)) : depth_in(loss));
-    keep_place(loss, places, index);
+    const Surface_loss loss = material_is_varied ? stated<Part...>(controls().at(~0U, 0.0F)).lost(held) : stated<Part...>(Stage(record)).lost(held);
+    losses[index] = Stored_loss::of(material_is_varied ? depth_following<Part...>(controls(), held, loss.depth) : loss.depth, loss.struck);
+    Stage::moves ? void(places[index] = loss.site) : void();
 }
 
 template <typename... Type>
@@ -364,7 +364,7 @@ template <typename Record>
 #if __has_include(<metal_kernels>)
 template <typename Stage>
 [[kernel]] void material_loss_kind(device Material_loss& kind [[buffer(0)]]) {
-    kind = displaces<Stage>() ? material_loss_broken : material_loss_worn;
+    kind = Stage::moves ? material_loss_broken : material_loss_worn;
 }
 
 #define MATERIAL_LOSS_KIND(stage) \

@@ -1058,10 +1058,10 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     return with<&Tool_contact::crest>(Tool_contact(relief), shape.y);
 }
 
-[[gnu::always_inline]] inline auto material_abrasion::lost(const Surface_state held) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_abrasion::lost(const Surface_state held) const -> Surface_loss {
     const Tool_contact face = met(held).whole(held);
     const Abraded own = worked(held, face);
-    return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(own.loss, metal::fdim(own.relief.height.variance, face.relief.height.variance), own.relief.height.slope_covariance);
+    return {with<&Dual<2>::variance, &Dual<2>::slope_covariance>(own.loss, metal::fdim(own.relief.height.variance, face.relief.height.variance), own.relief.height.slope_covariance), own.renewed};
 }
 
 [[gnu::always_inline]] inline auto material_abrasion::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
@@ -1104,7 +1104,10 @@ inline auto material_scratches::cut(const Surface_state held) const -> Strand_sa
     return with<&Strand_sample::height>(marks, path.gathered(marks.height, held.site) * path.weight * yielding(held.hardness.without_unresolved_variance(), reference, sinking));
 }
 
-inline auto material_scratches::lost(const Surface_state held) const -> Dual<2> { return max(-cut(held).height, 0.0F); }
+inline auto material_scratches::lost(const Surface_state held) const -> Surface_loss {
+    const Strand_sample marks = cut(held);
+    return {max(-marks.height, 0.0F), marks.coverage()};
+}
 
 inline auto material_scratches::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const Strand_sample marks = cut(held);
