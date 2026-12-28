@@ -175,4 +175,4 @@ extension metal_refractive_index {
     }
 }
 
-extension metal_surface_properties: NativeRecord {}
+extension metal_surface_properties: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {}

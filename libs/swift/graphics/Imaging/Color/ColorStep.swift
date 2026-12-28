@@ -396,25 +396,25 @@ extension ColorStep: Codable {
 
 // --- [RECORDS] -------------------------------------------------------------------------
 
-extension Affine_parameters: ColorStepRecord { public static let code = imaging_color_step_code.affine }
-extension Range_parameters: ColorStepRecord { public static let code = imaging_color_step_code.range }
+extension Affine_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.affine }
+extension Range_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.range }
 extension Imaging_exposure: ColorStepRecord { public static let code = imaging_color_step_code.exposure }
 extension Primary_parameters: ColorStepRecord { public static let code = imaging_color_step_code.primary }
-extension Cdl_parameters: ColorStepRecord { public static let code = imaging_color_step_code.cdl }
-extension Wheels_parameters: ColorStepRecord { public static let code = imaging_color_step_code.wheels }
+extension Cdl_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.cdl }
+extension Wheels_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.wheels }
 extension Tone_parameters: ColorStepRecord { public static let code = imaging_color_step_code.tone }
-extension Rgb_curve_parameters: ColorStepRecord { public static let code = imaging_color_step_code.rgb_curve }
-extension Hue_curve_parameters: ColorStepRecord { public static let code = imaging_color_step_code.hue_curve }
+extension Rgb_curve_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.rgb_curve }
+extension Hue_curve_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.hue_curve }
 extension Imaging_selective_grade: ColorStepRecord { public static let code = imaging_color_step_code.selective_grade }
 extension Imaging_color_moves: ColorStepRecord { public static let code = imaging_color_step_code.color_moves }
 extension Selective_color_parameters: ColorStepRecord { public static let code = imaging_color_step_code.selective_color }
 extension Ramp_parameters: ColorStepRecord { public static let code = imaging_color_step_code.ramp }
 extension Cube_parameters: ColorStepRecord { public static let code = imaging_color_step_code.cube }
-extension Channel_curve_parameters: ColorStepRecord { public static let code = imaging_color_step_code.channel_curve }
+extension Channel_curve_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.channel_curve }
 extension Night_sight: ColorStepRecord { public static let code = imaging_color_step_code.night_sight }
 extension Gamut_compression_parameters: ColorStepRecord { public static let code = imaging_color_step_code.gamut_compression }
 extension Imaging_gamut_fit: ColorStepRecord { public static let code = imaging_color_step_code.gamut_fit }
-extension Eetf_parameters: ColorStepRecord { public static let code = imaging_color_step_code.eetf }
+extension Eetf_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.eetf }
 extension Aces_parameters: ColorStepRecord { public static let code = imaging_color_step_code.aces }
 extension Imaging_transfer: ColorStepRecord { public static let code = imaging_color_step_code.transfer }
 extension Tone_curve_sigmoid_parameters: ColorStepRecord { public static let code = imaging_color_step_code.tone_curve_sigmoid }
@@ -426,7 +426,7 @@ extension Color_fill: ColorStepRecord { public static let code = imaging_color_s
 extension imaging_screen_key: ColorStepRecord { public static let code = imaging_color_step_code.screen_key }
 extension Threshold_matte: ColorStepRecord { public static let code = imaging_color_step_code.threshold_matte }
 extension Quantized: ColorStepRecord { public static let code = imaging_color_step_code.quantized }
-extension Channels_parameters: ColorStepRecord { public static let code = imaging_color_step_code.channels }
+extension Channels_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.channels }
 extension Film_parameters: ColorStepRecord { public static let code = imaging_color_step_code.film }
 extension Lens_vignette: ColorStepRecord { public static let code = imaging_color_step_code.lens_vignette }
 
