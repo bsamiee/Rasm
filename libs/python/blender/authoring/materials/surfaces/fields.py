@@ -166,7 +166,8 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             Surface terms with uniform properties as literals and lobes of zero weight left out.
         """
         beyond = extension or ("REPEAT" if maps.uv_map is None else "EXTEND")
-        planes = _restated(maps.extended(padding, periodic=(beyond == "REPEAT", beyond == "REPEAT")), white_luminance)
+        filled = maps.extended(padding, periodic=(beyond == "REPEAT", beyond == "REPEAT"))
+        planes = _restated(filled, white_luminance) | _measured(filled)
         match mesh_height:
             case numpy.ndarray() as coarse:
                 held, mesh = {**planes, "mesh_height": numpy.asarray(coarse, numpy.float32)}, None
@@ -254,7 +255,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         chart, _ = uv_frame(uv_map)
         coordinates = chart if repeat == (1.0, 1.0) else vector_math("MULTIPLY", chart, (*map(float, repeat), 1.0))
         level = {name: least.tolist() for name, (least, most) in limits.items() if (least == most).all()}
-        colors: dict[str, Input] = {name: (*lanes, 1.0) for name, lanes in level.items() if len(lanes) == 3}
+        colors: dict[str, Input] = {name: tuple(lanes) if name in {"conductor_ior", "conductor_extinction"} else (*lanes, 1.0) for name, lanes in level.items() if len(lanes) == 3}
         numbers: dict[str, Input[float]] = {name: lanes[0] for name, lanes in level.items() if len(lanes) == 1}
         for names, interpolation in _packs(limits, listing).items():
             tinted = limits[names[0]].shape[-1] == 3
@@ -440,6 +441,47 @@ def _level(share: Input, /) -> Input[float]:
 
 
 # --- [MAPS]
+
+
+class _Spectrum(msgspec.Struct, frozen=True):
+    """Evenly spaced measurements in micrometers, read at the wavelengths of Blender's three metal bands."""
+
+    shortest: float
+    interval: float
+    values: tuple[float, ...]
+
+    @property
+    def bands(self) -> Plane:
+        wavelengths = self.shortest + self.interval * numpy.arange(len(self.values))
+        return numpy.interp((0.65, 0.55, 0.45), wavelengths, self.values).astype(numpy.float32)[None, None, :]
+
+
+def _measured(maps: MaterialMaps, /) -> dict[str, Plane]:
+    """Uses a listed metal's index where its head-on reflection and edge tint remain intact.
+
+    A coat, a colored haze or a mix of metals needs the full OpenPBR closure. A film can lie directly
+    on the measured conductor, and shares its normal and both highlights.
+    """
+    metal, edge = maps["conductor"], maps["edge_tint"]
+    part = maps.listing.parts.get("metal_conductor")
+    if part is None or not (metal[..., 3] == 1.0).any():
+        return {}
+    plain = (maps["coat_color"][..., 3] == 0.0) & (maps["fuzz_color"][..., 3] == 0.0) & (maps["conductor_weight"][..., 0] == 1.0)
+    bare = plain & (metal[..., 3] == 1.0) & (numpy.ptp(maps["haze"][..., :3], axis=-1) == 0.0)
+    if not bare.any():
+        return {}
+
+    def span(plane: Plane, /) -> Plane:
+        held, exposed = numpy.broadcast_arrays(plane, bare[..., None])
+        return numpy.stack((held.min((0, 1), where=exposed, initial=numpy.inf), held.max((0, 1), where=exposed, initial=-numpy.inf)))
+
+    face, rim = span(metal[..., :3]), span(edge)
+    for preset in part.settings:
+        if numpy.allclose(face, numpy.asarray(preset.values["reflectance"], numpy.float32)) and numpy.allclose(rim, numpy.asarray(preset.values["edge"], numpy.float32)):
+            record = part.document(preset)
+            index, extinction = (msgspec.convert(record[name], _Spectrum) for name in ("index", "extinction"))
+            return {"conductor_ior": index.bands, "conductor_extinction": extinction.bands, "conductor_share": bare[..., None].astype(numpy.float32)}
+    return {}
 
 
 def _restated(maps: MaterialMaps, white_luminance: float, /) -> dict[str, Plane]:
