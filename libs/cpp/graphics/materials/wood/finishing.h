@@ -33,7 +33,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_tooling {
     float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Way that knife went, turned from the length of the board. Half a turn planes it from its other end");
     float clean_angle PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Dive it still cuts clean, wider behind a cap iron. At twice that splits are as deep as stated") USUAL(0.05F, 0.4F);
     float proud PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height the densest wood stands over the softest where damp or an edge raised it, until a tool levels it") USUAL(0.0F, 0.001F);
-    float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way to a matte face that loose fibers take it, all of the way in a split") USUAL(0.0F, 0.4F);
+    float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way to a matte face without its flash that loose fibers take it, all of the way in a split") USUAL(0.0F, 0.4F);
     uint32_t seed SEED("Draw of the marks");
     uint32_t reserved;
 #ifdef __METAL_VERSION__
@@ -151,8 +151,9 @@ struct Nail_marks {
     const Tooled_wood own = worked(held);
     const Surface_state cut = own.marks.left(held);
     const float loose = metal::max(fuzz, own.split.share.value);
-    const auto face =
-        with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy>(cut.surface, mixed_roughness(cut.surface.roughness, 1.0F, loose), cut.surface.anisotropy * (1.0F - loose));
+    const float whole = 1.0F - loose;
+    const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::haze>(
+        cut.surface, mixed_roughness(cut.surface.roughness, 1.0F, loose), cut.surface.anisotropy * whole, float4(cut.surface.haze.rgb, cut.surface.haze.a * whole));
     const Surface_state left = cut.with<&Surface_state::surface, &Surface_state::leveled>(face, held.leveled.field() - own.marks.crest);
     return own.split.share.value > 0.0F ? Wood_sample::celled(left, own.wood.solid, own.wood.pore.crossed(own.split)) : left;
 }
