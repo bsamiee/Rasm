@@ -156,14 +156,14 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
     }
 
     private static HashMap<KnobAt, double> Restored(IReader reader) {
-        (string[] Ports, string[] Links, string[] Branches) =
+        (string[] ports, string[] links, string[] branches) =
             (reader.StringArray(nameof(KnobAt.Port)), reader.StringArray(nameof(KnobAt.Link)), reader.StringArray(nameof(KnobAt.Branch)));
         (int[] Items, int[] Components, double[] Values) columns =
             (reader.Integer32Array(nameof(KnobAt.Item)), reader.Integer32Array(nameof(KnobAt.Component)), reader.Number64Array(nameof(Values)));
-        return (from sized in Fault.Unless(Seq(Ports.Length, Links.Length, Branches.Length, columns.Items.Length, columns.Components.Length)
+        return (from sized in Fault.Unless(Seq(ports.Length, links.Length, branches.Length, columns.Items.Length, columns.Components.Length)
                     .ForAll(length => length == columns.Values.Length), RhinoReason.Mismatched, nameof(WidgetPose))
                 from finite in Fault.Unless(System.Array.TrueForAll(columns.Values, double.IsFinite), RhinoReason.Invalid, nameof(Values))
-                let rows = toSeq(columns.Values).Map((value, at) => (Key: new KnobAt(Ports[at], Links[at], Branches[at],
+                let rows = toSeq(columns.Values).Map((value, at) => (Key: new KnobAt(ports[at], links[at], branches[at],
                     columns.Items[at], columns.Components[at]), value)).Strict()
                 from unique in Conversions.Unique(rows, static row => row.Key)
                 select toHashMap(unique)).ThrowIfFail();

@@ -15,7 +15,7 @@ namespace Rasm.Grasshopper.Documents;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Access, Option<Site> Site, ITree Persistent) {
-    internal static readonly Site FirstSite = new(Paths.Zero[0], 0);
+    internal static Site FirstSite { get; } = new(Paths.Zero[0], 0);
     private static readonly ParameterBinding s_setting = new(None, Access.Item, Some(FirstSite), Garden.ITreeEmpty());
 
     private Option<ITree> Solved { get; } = Parameter.Bind(static held => Optional(held.State?.Data?.Tree()));

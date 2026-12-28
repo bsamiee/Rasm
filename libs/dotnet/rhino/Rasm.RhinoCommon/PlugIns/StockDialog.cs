@@ -142,7 +142,7 @@ public static class StockDialog {
             select value);
 
     public static IO<T> Choice<T>(
-        string title, Seq<T> items, Option<RhinoDoc> owner = default, Option<T> initial = default, Option<string> message = default, bool menu = false) where T : notnull
+        string title, Seq<T> items, Option<T> initial = default, Option<string> message = default, bool menu = false) where T : notnull
         => Asked(Answered(() => {
             Seq<Picked<T>> rows = Named(items);
             return menu && toSeq(rows.DistinctBy(static row => row.Name, StringComparer.Ordinal)).Count == rows.Count
@@ -153,7 +153,7 @@ public static class StockDialog {
         }));
 
     public static IO<Seq<T>> Several<T>(
-        string title, Seq<T> items, Option<RhinoDoc> owner = default, Seq<T> initial = default, Option<string> message = default, bool checkBoxes = false) where T : notnull
+        string title, Seq<T> items, Seq<T> initial = default, Option<string> message = default, bool checkBoxes = false) where T : notnull
         => Asked(IO.lift(() => Named(items)).Bind(rows => {
             Seq<bool> held = rows.Map(row => initial.Exists(value => System.Collections.Generic.EqualityComparer<T>.Default.Equals(row.Value, value))).Strict();
             string[] names = [.. rows.Map(static row => row.Name)];
@@ -190,7 +190,7 @@ public static class StockDialog {
     public static IO<T> Value<T>(
         string title, Domain<T> domain, Func<RowScope, StateSource<T>, IO<Mounted>> mount, Option<RhinoDoc> owner = default, Option<T> initial = default, Option<string> message = default) where T : notnull
         => domain switch {
-            Domain<T>.Offered { Items: var items } => Choice(title, items, owner, initial, message),
+            Domain<T>.Offered { Items: var items } => Choice(title, items, initial, message),
             Domain<T>.Measured { Scale: var scale } => Number(title, scale, owner, initial, message),
             Domain<T>.File { Rules: var rules } when File(title, rules, owner, Cast<T, FilePath>(initial)) is IO<T> file => file,
             Domain<T>.File { Rules: var rules } when Files(title, rules, owner) is IO<T> files => files,
@@ -204,19 +204,19 @@ public static class StockDialog {
         IO<T> start = IO.lift(() => initial.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))));
         IO<T> form = start.Bind(held => Form(title, held, mount, owner));
         return StateShape.Of<T>() switch {
-            StateShape.Choice { Items: var items } => Choice(title, toSeq(items.Map(static item => item.Item).OfType<T>()), owner, initial, message),
+            StateShape.Choice { Items: var items } => Choice(title, toSeq(items.Map(static item => item.Item).OfType<T>()), initial, message),
             StateShape.Sequence { Element: StateShape.Choice { Items: var items } element, Set: true }
-                => element.Read(new Listing<T>(items.Map(static item => item.Item), form, (title, owner, initial, message))),
+                => element.Read(new Listing<T>(items.Map(static item => item.Item), form, (title, initial, message))),
             StateShape.Record { Members: var members } when members.ForAll(static member => member.Shape.Type == typeof(string))
                 => start.Bind(held => Fields(title, toSeq(Property.Derived<T>().OfType<Property<T, string>>()), held, owner, message)),
             StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => form,
         };
     }
 
-    private sealed record Listing<T>(Seq<object> Items, IO<T> Form, (string Title, Option<RhinoDoc> Owner, Option<T> Initial, Option<string> Message) Shown)
+    private sealed record Listing<T>(Seq<object> Items, IO<T> Form, (string Title, Option<T> Initial, Option<string> Message) Shown)
         : IShapeReader<IO<T>> where T : notnull {
         public IO<T> Read<TItem>() where TItem : notnull
-            => Several(Shown.Title, toSeq(Items.OfType<TItem>()), Shown.Owner, Cast<T, HashSet<TItem>>(Shown.Initial).Map(static held => toSeq(held)).IfNone([]), Shown.Message)
+            => Several(Shown.Title, toSeq(Items.OfType<TItem>()), Cast<T, HashSet<TItem>>(Shown.Initial).Map(static held => toSeq(held)).IfNone([]), Shown.Message)
                 .Map(static picked => toHashSet(picked)) is IO<T> typed ? typed : Form;
     }
 

@@ -111,7 +111,7 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
 
         Seq<(Coordinate From, Coordinate To)> Edges() {
             DelaunayTriangulationBuilder builder = new();
-            builder.SetSites(sites.ToArray());
+            builder.SetSites([.. sites]);
             NetTopologySuite.Geometries.Geometry edges = builder.GetEdges(GeometryFactory.Default);
             return toSeq(Enumerable.Range(0, edges.NumGeometries).Select(edges.GetGeometryN).OfType<LineString>()
                 .Select(static edge => (edge.StartPoint.Coordinate, edge.EndPoint.Coordinate)));

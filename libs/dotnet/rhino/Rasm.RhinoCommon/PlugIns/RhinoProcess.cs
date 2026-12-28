@@ -76,7 +76,7 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
             .Bind(static updates => updates.MapM(static row => row.Update.Try().runFin.As().Map(outcome => (row.Name, Outcome: outcome))))
             .OnMainThread;
 
-    internal static void UpdateApplication(Type[]? types)
+    internal static void UpdateApplication(Type[]? _)
         => ignore(Session.Run(HotReload).Map(static rows => rows.Iter(static row => ignore(row.Outcome.IfFail(static error => Session.Failed(error))))
             .Return(Session.Current.Iter(static owner => SessionLogger.Told(owner, "Code replaced while Rhino runs")))));
 

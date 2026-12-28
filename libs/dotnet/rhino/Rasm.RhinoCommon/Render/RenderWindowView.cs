@@ -17,8 +17,8 @@ namespace Rasm.RhinoCommon.Render;
 // --- [VALUES] --------------------------------------------------------------------------
 
 internal static class Provider {
-    internal static readonly ProviderId<RhinoSettings> RhinoSettings = new(ProviderIds.RhinoSettings);
-    internal static readonly ProviderId<IDisposable> PostEffects = new(ProviderIds.RdkRenderingPostEffects);
+    internal static ProviderId<RhinoSettings> RhinoSettings { get; } = new(ProviderIds.RhinoSettings);
+    internal static ProviderId<IDisposable> PostEffects { get; } = new(ProviderIds.RdkRenderingPostEffects);
 }
 
 // --- [TYPES] ---------------------------------------------------------------------------

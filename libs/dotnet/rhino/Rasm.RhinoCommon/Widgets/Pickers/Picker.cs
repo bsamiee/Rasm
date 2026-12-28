@@ -66,7 +66,7 @@ public static class Picker {
                     .Where(static row => !row.IsDeleted && !row.IsSystemComponent)
                     .OrderBy(static row => row.Name, Comparer<string>.Create(LocalText.Order))
                     .Select(static row => new Picked<T>(row, row.Name))).Strict())
-                from chosen in StockDialog.Choice(value.Name, rows, Some(doc), value.Value.Bind(picked => rows.Find(row => picked.Value switch {
+                from chosen in StockDialog.Choice(value.Name, rows, value.Value.Bind(picked => rows.Find(row => picked.Value switch {
                     Guid id => row.Value.Id == id,
                     int index => row.Value.Index == index,
                     string name => ComponentRef.Names<T>().Equals(row.Name, name),

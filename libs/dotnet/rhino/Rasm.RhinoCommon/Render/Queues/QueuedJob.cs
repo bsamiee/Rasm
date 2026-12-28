@@ -125,9 +125,9 @@ internal static class QueueForecast {
     }
 
     private static Option<double> Rate(Seq<QueuedJob> jobs) {
-        (double Seconds, double Weight) = jobs.Bind(static job => job.Rendered.Map(frame => (Seconds: frame.Spent.TotalSeconds, job.Weight))).Filter(static row => row.Seconds > 0d)
+        (double seconds, double weight) = jobs.Bind(static job => job.Rendered.Map(frame => (Seconds: frame.Spent.TotalSeconds, job.Weight))).Filter(static row => row.Seconds > 0d)
             .Fold((Seconds: 0d, Weight: 0d), static (sum, row) => (sum.Seconds + row.Seconds, sum.Weight + row.Weight));
-        return Weight > 0d ? Some(Seconds / Weight) : None;
+        return weight > 0d ? Some(seconds / weight) : None;
     }
 
     private static QueuedJob Timed(QueuedJob job, NodaTime.Duration each, Instant now) {
