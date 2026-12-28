@@ -38,9 +38,7 @@ enum Transfer: Sendable {
             try RenderingError.require(source.fits(region ?? source.wholeRegion, into: target, at: origin ?? MTLOrigin()), .region)
             return [PassResourceUsage(resource: source, access: read), PassResourceUsage(resource: target, access: written)]
         case .buffer(let source, let start, let target, let offset, let size):
-            let usages = [
-                try PassResourceUsage(buffer: source, offset: start, length: size, access: read), try PassResourceUsage(buffer: target, offset: offset, length: size, access: written)
-            ]
+            let usages = [try PassResourceUsage(buffer: source, offset: start, length: size, access: read), try PassResourceUsage(buffer: target, offset: offset, length: size, access: written)]
             try RenderingError.require(!StorageIdentity.overlaps(usages[0].storageRegions, usages[1].storageRegions), .disjointStorage)
             return size == 0 ? [] : usages
         case .tensor(let source, let target):
@@ -62,8 +60,7 @@ enum Transfer: Sendable {
             encoder.copy(
                 sourceTexture: source, sourceSlice: 0, sourceLevel: 0, sourceOrigin: region.origin, sourceSize: region.size, destinationTexture: target, destinationSlice: 0, destinationLevel: 0,
                 destinationOrigin: origin ?? MTLOrigin())
-        case .buffer(let source, let start, let target, let offset, let size):
-            encoder.copy(sourceBuffer: source, sourceOffset: start, destinationBuffer: target, destinationOffset: offset, size: size)
+        case .buffer(let source, let start, let target, let offset, let size): encoder.copy(sourceBuffer: source, sourceOffset: start, destinationBuffer: target, destinationOffset: offset, size: size)
         case .tensor(let source, let target):
             encoder.copy(
                 sourceTensor: source.tensor, sourceOrigin: source.origin, sourceDimensions: source.extent, sourcePlane: source.plane, destinationTensor: target.tensor,

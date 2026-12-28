@@ -62,15 +62,17 @@ extension imaging_motion_blur {
     ) { self.init(shutter: shutter, motion: motion, depth: depth, light: light, discontinuity: discontinuity, reach: reach, taps: taps, poses: 0, seed: seed) }
 
     public func plan(
-        of scene: any MTLTexture, turning poses: [metal_packed_float4x4] = [], reading measures: [imaging_motion_blur_role: (any MTLTexture)?] = [:],
-        from origin: metal_grid_origin = .init(), in whole: metal_grid_origin = .init(), into picture: any MTLTexture
+        of scene: any MTLTexture, turning poses: [metal_packed_float4x4] = [], reading measures: [imaging_motion_blur_role: (any MTLTexture)?] = [:], from origin: metal_grid_origin = .init(),
+        in whole: metal_grid_origin = .init(), into picture: any MTLTexture
     ) -> Pass.Plan {
         var record = self
         record.poses = UInt32(clamping: poses.count)
         let reading = measures.merging([.scene: scene]) { _, light in light }.mapValues { texture in texture.map { Pass.Plan.Resource.texture($0) } }
         return Pass.Plan(reading: reading, writing: [.picture: .texture(picture)], library: .imaging) { [record] request, storage, size, refusal in
             poses.withUnsafeBufferPointer { poses in
-                unsafe withUnsafePointer(to: imaging_motion_blur_scene(blur: record, poses: poses.baseAddress, origin: origin, whole: whole)) { scene in unsafe imaging_motion_blur_plan(scene, request, storage, size, refusal) }
+                unsafe withUnsafePointer(to: imaging_motion_blur_scene(blur: record, poses: poses.baseAddress, origin: origin, whole: whole)) { scene in
+                    unsafe imaging_motion_blur_plan(scene, request, storage, size, refusal)
+                }
             }
         }
     }

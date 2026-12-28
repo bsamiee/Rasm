@@ -78,10 +78,6 @@ public struct PictureWindows: Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension MTLRegion {
-    fileprivate init(_ start: SIMD2<Int>, _ end: SIMD2<Int>) { self = MTLRegionMake2D(start.x, start.y, end.x - start.x, end.y - start.y) }
-}
+extension MTLRegion { fileprivate init(_ start: SIMD2<Int>, _ end: SIMD2<Int>) { self = MTLRegionMake2D(start.x, start.y, end.x - start.x, end.y - start.y) } }
 
-extension metal_grid_origin {
-    fileprivate init(_ place: SIMD2<Int>) { self.init(x: UInt32(clamping: place.x), y: UInt32(clamping: place.y)) }
-}
+extension metal_grid_origin { fileprivate init(_ place: SIMD2<Int>) { self.init(x: UInt32(clamping: place.x), y: UInt32(clamping: place.y)) } }

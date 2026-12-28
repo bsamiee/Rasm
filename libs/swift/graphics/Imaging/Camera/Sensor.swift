@@ -13,8 +13,7 @@ extension imaging_sensor_capture {
             .scene: .texture(scene), .infrared: infrared.map { .texture($0) }, .lamp: lamp.map { .texture($0) }, .columns: columns.map { .texture($0) }
         ]
         let shown = picture ?? scene
-        return Pass.Plan(
-            imaging_sensor_plan, self, size: SIMD2(shown.width, shown.height), reading: reading, writing: picture.map { [.picture: .texture($0)] } ?? [:], making: made, library: .imaging)
+        return Pass.Plan(imaging_sensor_plan, self, size: SIMD2(shown.width, shown.height), reading: reading, writing: picture.map { [.picture: .texture($0)] } ?? [:], making: made, library: .imaging)
     }
 
     public func development(of raw: any MTLTexture, into picture: any MTLTexture) -> Pass.Plan {
