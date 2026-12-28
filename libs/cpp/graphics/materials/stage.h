@@ -41,6 +41,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_role : uint32_
 #define ROLE(role, width) ANNOTATED("role", material_role_##role, width)
 
 #ifdef __METAL_VERSION__
+struct Shown_loss;
 struct Surface_loss;
 struct Surface_state;
 #define STAGE \
@@ -55,11 +56,13 @@ struct Surface_state;
     auto lost(const Surface_state held) const -> Surface_loss; \
     auto operator()(const Surface_state held, __VA_ARGS__) const->Surface_state;
 #define WEAR LOSS(false, const Dual<2> taken)
-#define BREAK LOSS(true, const Surface_state found)
+#define MARKS LOSS(false, const Shown_loss taken)
+#define BREAK LOSS(true, const Surface_state found, const Shown_loss taken)
 #else
 #define STAGE
 #define JOIN
 #define WEAR
+#define MARKS
 #define BREAK
 #endif
 
@@ -530,6 +533,36 @@ struct Surface_loss {
 
     [[gnu::always_inline]] Surface_loss(const Dual<2> gone, const float share = 1.0F, const Surface_location place = {}, const float left = 1.0F)
         : depth(gone), struck(share), site(place), narrowed(left) {}
+};
+
+MEANING("What an event took, and how much its marks cover of what is being formed, as a texel is formed by itself for the face between marks and for the marks") struct Shown_loss {
+    Dual<2> depth MEANING("Meters taken in the mean over the texel, by which every height goes on");
+    float struck MEANING("Share of the texel its marks cover, 1 where it works the whole face") = 1.0F;
+    float lying MEANING("Share they cover of what is being formed, 0 for the face between them") = 1.0F;
+
+    operator Dual<2>() const { return depth; }
+
+    MEANING("How much more or less of what lies on its marks alone is here than in the whole texel") auto on() const -> float { return lying / struck; }
+
+    MEANING("The same for what keeps off its marks") auto off() const -> float { return safe_div(1.0F - lying, 1.0F - struck, 1.0F); }
+
+    MEANING("Share here of a finish that covers so much of the texel, its marks first and past them the face between") auto over(const float area) const -> float {
+        return struck < 1.0F ? metal::min(area / struck, 1.0F) * lying + metal::fdim(area, struck) * off() : area;
+    }
+
+    auto over(const Dual<2> area) const -> Dual<2> {
+        const auto parted = [&]() -> Dual<2> { return min(area * (1.0F / struck), 1.0F) * lying + max(area - struck, 0.0F) * off(); };
+        return struck < 1.0F ? parted() : area;
+    }
+
+    MEANING("Meters taken in the mean over what is being formed") auto here() const -> Dual<2> {
+        const auto parted = [&]() -> Dual<2> {
+            const Dual<2> mean = depth * on();
+            const float power = on() * (depth.variance + depth.value * depth.value);
+            return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(mean, metal::fdim(power, mean.value * mean.value), depth.slope_covariance * on());
+        };
+        return struck < 1.0F ? parted() : depth;
+    }
 };
 
 template <typename Recipe, auto... Stage>

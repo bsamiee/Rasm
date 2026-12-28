@@ -85,8 +85,7 @@
     const float2 range =
         over_marks(float2(INFINITY, 0.0F), [](const float2 held, const material_stored_loss mark) { return float2(metal::min(held.x, mark.deep()), metal::max(held.y, mark.deep())); });
     const float border = range.y > apart * range.x ? metal::sqrt(range.x * range.y) : range.y;
-    const auto place_of = [&](const material_stored_loss loss) { return !loss.marks() ? 0U : loss.deep() > border ? 2U : 1U; };
-    const float clear = over_marks(1.0F, [&](const float held, const material_stored_loss mark) { return place_of(mark) == place ? held * (1.0F - mark.struck) : held; });
+    const float clear = over_marks(1.0F, [&](const float held, const material_stored_loss mark) { return mark.place(border) == place ? held * (1.0F - mark.struck) : held; });
     const float share = place > 0U ? 1.0F - clear : 1.0F;
 
     // --- [SURFACES]
@@ -94,7 +93,7 @@
     const Changes changes = fold(Steps<material_readings_limit>(count), Changes{}, [&](const uint index, const Changes held) -> Changes {
         const material_loss_reading surface = readings[index];
         const material_stored_loss loss = loss_at(index);
-        const uint own = place_of(loss);
+        const uint own = loss.place(border);
         const auto below = [&]() -> material_worn_depth {
             const material_worn_depth above = worn[(surface.reader - 1U) * texels + texel];
             const Dual<2> later = above.field();
@@ -112,5 +111,6 @@
         const bool strays = beneath.narrowed != 1.0F || metal::any(metal::abs(float3(reach.value - formed, reach.slope)) > formed / float(material_evenness));
         return {held.taken || (fresh && loss.depth.x > 0.0F), held.marked || (!fresh && own > 0U), held.worn || (formed > 0.0F ? strays : fresh && reach.value > 0.0F)};
     });
+    reached[texels + texel] = border;
     reached[texel] = place > 0U ? share * float(changes.taken) : float(changes.worn || (changes.taken && changes.marked));
 }

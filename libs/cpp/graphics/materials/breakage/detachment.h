@@ -242,7 +242,7 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_rind {
     packed_float3 tint TINT("Color of the outer skin that still stands, over that of the matter beneath");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Depth to which matter lets go, through every coat within it, baring what lies there") USUAL(0.0001F, 0.02F);
     material_detachment loss MEANING("How it goes, its plates those the cracks before it left");
-    WEAR
+    MARKS
 } material_rind;
 
 #ifdef __METAL_VERSION__
@@ -367,9 +367,9 @@ inline auto material_detachment::profile(const Layer_loss& gone, const Dual<2> t
     return thickness > 0.0F ? parted() : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_rind::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_rind::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
     const auto skin = recolored(held.surface, tinted(held.surface.base.rgb, float3(tint)));
-    const Dual<2> stands = saturate(1.0F - taken * safe_div(1.0F, thickness));
+    const Dual<2> stands = saturate(1.0F - taken.here() * safe_div(1.0F, thickness));
     const Dual<2> lifted = loss.lift > 0.0F && stands.value > 0.0F ? loss.lost(held).lift * stands : Dual<2>();
     return held.replaced(skin, stands, held.constituent, held.pores, held.color_ior).with<&Surface_state::soaked>(held.soaked).raised(lifted);
 }

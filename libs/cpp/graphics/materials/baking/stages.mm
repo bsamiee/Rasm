@@ -151,7 +151,7 @@ struct Stages::Tile_run {
 
     auto worn() const -> id<MTLBuffer> _Nullable { return scratch("worn", stages.most(&Forming_plan::rows), worn_size); }
 
-    auto reached() const -> id<MTLBuffer> _Nullable { return scratch("reached", stages.most(&Forming_plan::rows) != 0U ? 1U : 0U, sizeof(float)); }
+    auto reached() const -> id<MTLBuffer> _Nullable { return scratch("reached", stages.most(&Forming_plan::rows) != 0U ? 2U : 0U, sizeof(float)); }
 
     auto risen() const -> id<MTLBuffer> _Nullable { return scratch("risen", stages.sampling ? plan.rows : 0U, sizeof(float)); }
 
@@ -198,6 +198,8 @@ struct Stages::Tile_run {
         material_history history{};
         history.worn = address(worn(), step.worn, worn_size);
         history.reached = address(reached(), step.worn != 0U ? 1U : 0U, sizeof(float));
+        history.border = address(reached(), step.worn != 0U ? 2U : 0U, sizeof(float));
+        history.place = static_cast<std::uint32_t>(step.mark);
         history.sunk = sunk(step);
         return history;
     }
@@ -445,7 +447,7 @@ auto Stages::tile_bytes() const -> std::size_t {
     const auto copies = domain.bounds.overlap > 0.0F ? 3U * states / parts : 0U;
     const auto exposure = std::ranges::contains(program->surfaces.nodes, weathering_stage, &Node::stage) ? library.state_size : 0U;
     const auto kept = history_bytes(most(&Forming_plan::depths), most(&Forming_plan::losses), most(&Forming_plan::places));
-    const auto history = std::ranges::fold_left(kept, most(&Forming_plan::rows) * worn_size + (losing ? sizeof(float) : 0UZ), std::plus{});
+    const auto history = std::ranges::fold_left(kept, most(&Forming_plan::rows) * worn_size + (losing ? 2U * sizeof(float) : 0UZ), std::plus{});
     return std::max(states + copies + exposure + history + evaluations.texel_bytes(), 1UZ);
 }
 

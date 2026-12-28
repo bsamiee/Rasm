@@ -214,7 +214,7 @@ private:
 
 public:
 #endif
-    WEAR
+    MARKS
 } material_abrasion;
 
 typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_scratches {
@@ -232,7 +232,7 @@ private:
 
 public:
 #endif
-    WEAR
+    MARKS
 } material_scratches;
 
 static_assert(sizeof(material_abrasion) == 32U && alignof(material_abrasion) == 8U);
@@ -429,6 +429,11 @@ struct Abraded {
     float2 splinter MEANING("Width in meters of the splinters torn at a border, and the share of the borders that lost them") = 0.0F;
 
     auto finished(const shading_surface_properties surface, const material_tool_marks::Scratches cut = {}, const Surface_location at = {}) const -> shading_surface_properties;
+
+    MEANING("The same finish over as much of what is being formed as lies there") [[gnu::always_inline]] auto seen(const Shown_loss taken) const -> Abraded {
+        const float part = safe_div(taken.over(renewed), renewed, 1.0F);
+        return with<&Abraded::renewed, &Abraded::scattered, &Abraded::crushed>(*this, renewed * part, scattered * part, crushed * part);
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -1119,8 +1124,8 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     return {with<&Dual<2>::variance, &Dual<2>::slope_covariance>(own.loss, metal::fdim(own.relief.height.variance, face.relief.height.variance), own.relief.height.slope_covariance), own.struck};
 }
 
-[[gnu::always_inline]] inline auto material_abrasion::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
-    const Surface_state found = restored(held, taken);
+[[gnu::always_inline]] inline auto material_abrasion::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
+    const Surface_state found = restored(held, taken.depth);
     const Abraded own = worked(held, met(found).grained(found));
     const float bare = 1.0F - held.surface.coat.a;
     const float solid = 1.0F - held.opened().value * safe_div(held.pore_depth.value, held.pore_depth.value + own.scratch);
@@ -1135,9 +1140,9 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     };
     const material_tool_marks::Scratches scratches = scored ? drawn() : material_tool_marks::Scratches{};
     const Dual<2> marks = scratches.relief.without_unresolved_variance() * solid;
-    const Dual<2> moved = (taken - own.loss).without_unresolved_variance() + marks;
+    const Dual<2> moved = (taken.depth - own.loss).without_unresolved_variance() + marks;
     const Worked_relief relief = scored ? own.relief.marked(own.relief.height + marks, 0.0F, 0.0F, own.scratch, tool.grit.scored().width * metal::sqrt(sinking)) : own.relief;
-    const auto face = with<&Abraded::renewed, &Abraded::scattered, &Abraded::crushed>(own, own.renewed * solid, own.scattered * solid, own.crushed * solid);
+    const auto face = with<&Abraded::renewed, &Abraded::scattered, &Abraded::crushed>(own, own.renewed * solid, own.scattered * solid, own.crushed * solid).seen(taken);
     const auto left = [&](const Dual<2> before, const Dual<2> hidden, const float share) {
         return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(before + moved * share, hidden.variance, hidden.slope_covariance);
     };
@@ -1186,11 +1191,14 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     return {max(-marks.height, 0.0F), marks.coverage()};
 }
 
-[[gnu::always_inline]] inline auto material_scratches::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_scratches::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
     const Strand_sample marks = cut(held);
-    const Dual<2> rise = (taken + marks.height).without_unresolved_variance();
+    const Dual<2> rise = (taken.depth + marks.height).without_unresolved_variance();
     return held.with<&Surface_state::height, &Surface_state::coat>(held.height + rise * (1.0F - held.surface.coat.a), held.coat + rise)
-        .replaced(shading::lying_on(held.surface, beneath(held.surface, float3(splinters)), shading::grain_light(float3(splinters), 0.0F)), filling * marks.coverage(), held.constituent, held.pores);
+        .replaced(shading::lying_on(held.surface, beneath(held.surface, float3(splinters)), shading::grain_light(float3(splinters), 0.0F)),
+            taken.over(filling * marks.coverage()),
+            held.constituent,
+            held.pores);
 }
 
 #endif

@@ -197,7 +197,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_fractures {
 
     auto sealed(const Surface_state body, const Surface_state before, const struct Filled vein) const -> Surface_state;
 
-    auto finished(const Surface_state held, const Surface_state found, const struct Fractured& crack, const Dual<2> scale) const -> Surface_state;
+    auto finished(const Surface_state held, const Surface_state found, const struct Fractured& crack, const Dual<2> scale, const Shown_loss taken) const -> Surface_state;
 #endif
     BREAK
 } material_fractures;
@@ -711,6 +711,11 @@ struct Filled {
     float struck MEANING("Share of the area either opened");
 
     [[gnu::always_inline]] auto loss(const Surface_location stood) const -> Surface_loss { return {taken, struck, stood}; }
+
+    MEANING("The same vein over as much of what is being formed as lies there. Its heights go on by the texel") [[gnu::always_inline]] auto seen(const Shown_loss lost) const -> Filled {
+        const Dual<2> filled = lost.over(share);
+        return with<&Filled::share, &Filled::margin, &Filled::light, &Filled::worn>(*this, filled, lost.over(share + margin) - filled, 1.0F - lost.over(1.0F - light), lost.over(worn));
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -1583,12 +1588,14 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     return filled(*this, crack).loss(crack.stock);
 }
 
-[[gnu::always_inline]] inline auto material_fractures::finished(const Surface_state held, const Surface_state found, const Fractured& crack, const Dual<2> scale) const -> Surface_state {
-    return sealed(held, found, with<&Filled::taken>(filled(*this, crack, scale), Dual<2>())).with<&Surface_state::pieces>(parted_by(*this, held.pieces, crack));
+[[gnu::always_inline]] inline auto material_fractures::finished(const Surface_state held, const Surface_state found, const Fractured& crack, const Dual<2> scale, const Shown_loss taken) const
+    -> Surface_state {
+    const Filled whole = with<&Filled::taken>(filled(*this, crack, scale), Dual<2>());
+    return sealed(held, found, taken.struck < 1.0F ? whole.seen(taken) : whole).with<&Surface_state::pieces>(parted_by(*this, held.pieces, crack));
 }
 
-[[gnu::always_inline]] inline auto material_fractures::operator()(const Surface_state held, const Surface_state found) const -> Surface_state {
-    return finished(held, found, fractures<true>(*this, Fracture_ground::on(found, found.unit, held.surroundings.worn.value)), 1.0F);
+[[gnu::always_inline]] inline auto material_fractures::operator()(const Surface_state held, const Surface_state found, const Shown_loss taken) const -> Surface_state {
+    return finished(held, found, fractures<true>(*this, Fracture_ground::on(found, found.unit, held.surroundings.worn.value)), 1.0F, taken);
 }
 
 // --- [SHRINKAGE]
@@ -1661,12 +1668,12 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     return share.value > 0.0F && active(depth) ? opened() : Surface_loss{Dual<2>(), 1.0F, held.site};
 }
 
-[[gnu::always_inline]] inline auto material_shrinkage::operator()(const Surface_state held, const Surface_state found) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_shrinkage::operator()(const Surface_state held, const Surface_state found, const Shown_loss taken) const -> Surface_state {
     const Dual<2> share = reached(found);
     const auto plated = [&]() __attribute__((always_inline)) {
         const material_fractures set = cracks(depth);
         const Fractured crack = split(set, Fracture_ground::on(found, {.own = found.unit.own}, held.surroundings.worn.value), share);
-        return bordered(set, crack, set.finished(held, found, crack, share));
+        return bordered(set, crack, set.finished(held, found, crack, share, taken));
     };
     return share.value > 0.0F && active(depth) ? plated() : held;
 }

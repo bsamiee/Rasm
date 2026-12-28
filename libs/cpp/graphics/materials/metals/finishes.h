@@ -32,7 +32,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
 #ifdef __METAL_VERSION__
     auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{tool.steps()}}; }
 #endif
-    WEAR
+    MARKS
 } material_metal_finish;
 
 #ifdef __METAL_VERSION__
@@ -49,7 +49,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
     return tool.share > 0.0F ? cut() : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_metal_finish::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_metal_finish::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
     struct Striking {
         float depth = 0.0F;
         float size = 0.0F;
@@ -119,21 +119,21 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
             surface.film_weight * (1.0F - opened));
         const Dual<2> relief = contact.relief.height + struck.rise * landing;
         const auto finished = widened(hazed(tooled, haze, haze_spread), metric_relief(at, relief).slope_covariance * safe_div(1.0F, area) + metal::float2x2(0.5F * bared * bared));
-        const auto shown = phase_mixed(surface, finished, area);
+        const auto shown = phase_mixed(surface, finished, taken.over(area));
 
         const Dual<2> form =
             fold(Steps<field_rows_limit>(waves.count), Dual<2>(), [&](const uint index, const Dual<2> sum) { return sum + waves.first[index](at, tool.lay.direction, branch(seed, 32U + index)); });
         const Worked_relief made = contact.relief.marked(Dual<2>(relief.value, relief.slope, relief.curvature, relief.variance), 0.0F, blows.raised * tool.share, blows.depth * tool.share, blows.size);
-        const Dual<2> moved = (form + made.height + held.recess + taken).without_unresolved_variance();
-        const float hidden = metal::max(form.variance + made.height.variance - held.recess.variance - taken.variance, 0.0F);
-        const float removed = metallic > 0.0F ? (1.0F - intact) * metal::min(held.oxide, 1.0F - metallic) : 0.0F;
+        const Dual<2> moved = (form + made.height + held.recess + taken.depth).without_unresolved_variance();
+        const float hidden = metal::max(form.variance + made.height.variance - held.recess.variance - taken.depth.variance, 0.0F);
+        const float removed = metallic > 0.0F ? taken.over(1.0F - intact) * metal::min(held.oxide, 1.0F - metallic) : 0.0F;
         return made.left(held)
             .with<&Surface_state::surface, &Surface_state::oxide, &Surface_state::taken, &Surface_state::leveled, &Surface_state::flakes>(
                 with<&shading_surface_properties::conductor>(shown, float4(shown.conductor.rgb, metallic + removed)),
                 held.oxide - removed,
                 held.taken.field() + min(met.height - contact.relief.height, 0.0F),
                 held.leveled.field() - contact.relief.crest,
-                held.flakes.mixed(shading::Flakes::of(safe_div(blows.light * blows.light, blows.flicker), smooth), area))
+                held.flakes.mixed(shading::Flakes::of(safe_div(blows.light * blows.light, blows.flicker), smooth), taken.over(area)))
             .raised(with<&Dual<2>::variance, &Dual<2>::slope_covariance>(moved, hidden, form.slope_covariance));
     };
     return tool.share > 0.0F ? worked() : held;

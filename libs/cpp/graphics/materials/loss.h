@@ -41,6 +41,10 @@ typedef struct material_stored_loss {
     MEANING("Whether it left matter standing between its marks") auto marks() const -> bool { return depth.x > 0.0F && struck < 1.0F - 1.0F / float(material_evenness); }
 
     MEANING("Meters gone where it struck") auto deep() const -> float { return depth.x / struck; }
+
+    MEANING("Which of the formings of a texel shows its marks: 1 up to that depth and 2 beyond, 0 where it left none") auto place(const float border) const -> uint {
+        return !marks() ? 0U : deep() > border ? 2U : 1U;
+    }
 #endif
 } material_stored_loss;
 
@@ -66,6 +70,7 @@ typedef struct material_history {
     device float* risen;
     const device Surface_state* level;
     const device Surface_state* second_level;
+    const device float* border;
 #else
     uint64_t kept MEANING("GPU address this step keeps the height it leaves at, 0 where nobody asks");
     uint64_t top MEANING("Of the height the stage left before, 0 in the first forming");
@@ -77,9 +82,12 @@ typedef struct material_history {
     uint64_t risen MEANING("Of how far its height at that depth strays from the one before, 0 where nobody asks");
     uint64_t level MEANING("Of the surface under it, formed at a footprint that evens it out, 0 where nothing asks for that");
     uint64_t second_level MEANING("Of the second surface of a join, formed at the same footprint");
+    uint64_t border MEANING("Of the depth of each texel that parts its shallow marks from its deep ones, 0 in the first forming");
 #endif
     float sunk MEANING("Depth the first forming takes the stage at, where every texel is known to lose about that");
     float spanned MEANING("Meters of relief that surface evens out");
+    uint32_t place MEANING("Which marks this forming shows, as material_stored_loss.place counts them, 0 for the face between them");
+    uint32_t reserved;
 } material_history;
 
 typedef struct material_loss_reading {
@@ -96,7 +104,7 @@ typedef struct material_sampled_depth {
 } material_sampled_depth;
 
 static_assert(sizeof(material_sampled_depth) == 8U && sizeof(material_stored_loss) == 36U && alignof(material_stored_loss) == 4U && sizeof(material_worn_depth) == 16U);
-static_assert(sizeof(material_history) == 88U && alignof(material_history) == 8U);
+static_assert(sizeof(material_history) == 104U && alignof(material_history) == 8U);
 static_assert(sizeof(material_loss_reading) == 20U && alignof(material_loss_reading) == 4U);
 
 #ifdef __METAL_VERSION__
@@ -155,7 +163,18 @@ struct Stage_history {
 
     auto depth(const device Differential* const held) const -> Dual<2> { return held != nullptr ? held[texel].field() : Dual<2>(); }
 
-    auto taken() const -> Dual<2> { return entry.taken != nullptr ? entry.taken[texel].field() : Dual<2>(); }
+    MEANING("What this event took. The first forming of a surface that is formed again for its marks shows the face between them") auto taken() const -> Shown_loss {
+        const auto met = [&]() -> Shown_loss {
+            const material_stored_loss loss = entry.taken[texel];
+            const bool again = entry.worn != nullptr;
+            const auto covering = [&] {
+                const uint own = loss.place(entry.border[texel]);
+                return own > entry.place ? 0.0F : own < entry.place ? loss.struck : metal::min(loss.struck / entry.reached[texel], 1.0F);
+            };
+            return loss.marks() && (again || entry.kept != nullptr) ? Shown_loss{loss.field(), loss.struck, again ? covering() : 0.0F} : Shown_loss{loss.field()};
+        };
+        return entry.taken != nullptr ? met() : Shown_loss{};
+    }
 
     [[gnu::always_inline]] auto found() const -> Surface_state { return entry.found[texel]; }
 
@@ -196,7 +215,7 @@ struct Stage_history {
 template <typename Event>
 [[gnu::always_inline]] static inline auto finished(const Event& event, const Surface_state held, const Stage_history past) -> Surface_state {
     if constexpr (Event::moves) {
-        return event(held, past.found());
+        return event(held, past.found(), past.taken());
     } else {
         return event(held, past.taken());
     }

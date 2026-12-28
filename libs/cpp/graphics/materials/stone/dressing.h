@@ -50,7 +50,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_dressing {
 #ifdef __METAL_VERSION__
     auto worked(const Surface_state held) const -> struct Dressed_face;
 #endif
-    WEAR
+    MARKS
 } material_dressing;
 
 #ifdef __METAL_VERSION__
@@ -161,12 +161,13 @@ inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> 
     return {max(own.loss, 0.0F), own.reached.value};
 }
 
-[[gnu::always_inline]] inline auto material_dressing::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
-    const Dressed_face own = worked(restored(held, taken));
+[[gnu::always_inline]] inline auto material_dressing::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
+    const Dressed_face own = worked(restored(held, taken.depth));
     const float share = own.reached.value * (1.0F - held.opened().value);
     const Abraded face{.renewed = share, .scattered = share, .crushed = own.crushed * share};
     const Dual<2> loss = own.loss.value > 0.0F ? own.loss.without_unresolved_variance() : own.loss;
-    return held.with<&Surface_state::surface, &Surface_state::leveled>(face.finished(held.surface), held.leveled.field() + own.area * depth).raised(taken.without_unresolved_variance() - loss);
+    return held.with<&Surface_state::surface, &Surface_state::leveled>(face.seen(taken).finished(held.surface), held.leveled.field() + own.area * depth)
+        .raised(taken.depth.without_unresolved_variance() - loss);
 }
 
 #endif

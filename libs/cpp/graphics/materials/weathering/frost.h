@@ -55,7 +55,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
     float softening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its hardness the ground under a scale lost to fine cracks") USUAL(0.0F, 0.6F);
     float crumbs PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of what broke off that lies loose on the break until water takes it") USUAL(0.0F, 0.1F);
     uint32_t seed SEED("Draw of the scales");
-    WEAR
+    MARKS
 } material_frost_damage;
 
 #ifdef __METAL_VERSION__
@@ -194,9 +194,9 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
     return metal::min(scaled, open) > 0.0F ? burst() : Dual<2>();
 }
 
-[[gnu::always_inline]] inline auto material_frost_damage::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
-    const float bared = metal::saturate(safe_div(taken.value, 0.25F * thickness * least * breadth));
-    const Dual<2> left = max(taken.without_unresolved_variance() * crumbs - held.surroundings.worn, 0.0F);
+[[gnu::always_inline]] inline auto material_frost_damage::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
+    const float bared = metal::saturate(safe_div(taken.here().value, 0.25F * thickness * least * breadth));
+    const Dual<2> left = max(taken.depth.without_unresolved_variance() * crumbs - held.surroundings.worn, 0.0F);
     const auto broken = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
         held.surface, metal::mix(held.surface.roughness, metal::max(roughness, held.surface.roughness), bared), metal::mix(held.surface.diffuse_roughness, 1.0F, bared));
     return held.with<&Surface_state::surface, &Surface_state::hardness, &Surface_state::deposit>(broken, held.hardness * (1.0F - softening * bared), held.deposit * (1.0F - bared))

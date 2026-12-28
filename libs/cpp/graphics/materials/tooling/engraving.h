@@ -35,7 +35,7 @@ private:
 
 public:
 #endif
-    WEAR
+    MARKS
 } material_engraving;
 
 #ifdef __METAL_VERSION__
@@ -129,20 +129,25 @@ inline auto material_engraving::running_out(const Drawn_stroke& way, const Surfa
     return {held.surface.thickness > 0.0F ? min(depth, held.surface.thickness) : depth, made.renewed};
 }
 
-[[gnu::always_inline]] inline auto material_engraving::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_engraving::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
     const float thickness = held.surface.thickness;
     const Engraved own = cut(held);
     const auto engraved = [&] {
         const Dual<2> depth = thickness > 0.0F ? min(own.made.loss, thickness) : own.made.loss;
         return own.made.relief.left(held)
-            .with<&Surface_state::surface, &Surface_state::edge>(own.made.finished(held.surface), max(held.edge, -abs(own.edge)))
-            .raised(taken.without_unresolved_variance() - (depth.value > 0.0F ? depth.without_unresolved_variance() : depth));
+            .with<&Surface_state::surface, &Surface_state::edge>(own.made.seen(taken).finished(held.surface), max(held.edge, -abs(own.edge)))
+            .raised(taken.depth.without_unresolved_variance() - (depth.value > 0.0F ? depth.without_unresolved_variance() : depth));
     };
     const Surface_state face = metal::isfinite(own.edge.value) ? engraved() : held;
     const auto opened = [&](const Surface_state left, const Abraded made) __attribute__((always_inline)) { return pierced(left, Impression{.rise = -made.loss, .pressed = made.renewed}); };
     const auto through = [&] {
         const auto behind = [&](const Surface_location at) { return with<&Surface_location::outward>(at.moved(-at.normal(), thickness), -at.outward); };
-        return opened(opened(face, own.made), cut(held.with<&Surface_state::site, &Surface_state::stock>(behind(held.site), behind(held.stock))).made);
+        const auto parted = [&](const Surface_state whole) __attribute__((always_inline)) {
+            const float gone = 1.0F - safe_div(whole.surface.opacity, face.surface.opacity, 1.0F);
+            return whole.with<&Surface_state::surface>(with<&shading_surface_properties::opacity>(whole.surface, face.surface.opacity * (1.0F - taken.over(gone))));
+        };
+        const Surface_state first = opened(face, own.made);
+        return opened(taken.struck < 1.0F ? parted(first) : first, cut(held.with<&Surface_state::site, &Surface_state::stock>(behind(held.site), behind(held.stock))).made);
     };
     return thickness > 0.0F ? through() : face;
 }
