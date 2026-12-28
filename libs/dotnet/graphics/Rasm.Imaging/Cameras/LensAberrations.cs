@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using System.Text.Json;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
@@ -20,7 +19,7 @@ public sealed record LensProfile([property: Usual(0d, 0.15d)] double Dispersion 
     [Range(0f, 8f), Usual(1d, 6d)]
     public float Order { get; init; } = 2f;
     public LensDistortion Lens { get; init; } = LensDistortion.Create(-0.05d, 0d, 0d, 0d, 0d);
-    public LensDirection Direction { get; init; } = LensDirection.Distort;
+    [Description("Straightens what the lens bent, in place of bending as the lens does")] public bool Undistorts { get; init; }
 
     [Description("Width an anamorphic lens takes in over that of a round one, 1 for round glass, along which it distorts less")]
     [Range(0.5d, 2d)] public float Squeeze { get; init; } = 1f;
@@ -35,30 +34,16 @@ public sealed record LensProfile([property: Usual(0d, 0.15d)] double Dispersion 
     [Description("Way between the picture a perfect lens gives and the one this lens gives")]
     public WarpMap.Lens Map(Projection.Rectilinear rendering) {
         Projection.Rectilinear distorted = rendering with { Window = rendering.Window.Scaled(new Vector2(1f / Squeeze, 1f)), Distortion = Lens };
-        (Projection output, Projection input) = Direction.Paired(distorted, new Projection.Fitted(distorted, Fit));
-        return new WarpMap.Lens(output, input, Quaternion.Identity);
+        Projection.Fitted straight = new(distorted, Fit);
+        return Undistorts ? new WarpMap.Lens(straight, distorted, Quaternion.Identity) : new WarpMap.Lens(distorted, straight, Quaternion.Identity);
     }
 
     private (float Amount, float Power, Vector2 Axis) Fringe(Projection.Rectilinear rendering) {
         ViewWindow window = rendering.Window;
         double reach = rendering.Extent.ShortSide * window.Size.X / rendering.Extent.Width / 2d;
-        return ((float)(Direction.Outward * Dispersion / 4d * double.Pow(reach, Order)), Order,
+        return ((float)((Undistorts ? -Dispersion : Dispersion) / 4d * double.Pow(reach, Order)), Order,
             new Vector2(0.5f - window.Center.X / window.Size.X, 0.5f + window.Center.Y / window.Size.Y));
     }
-}
-
-[SmartEnum<string>]
-public sealed partial class LensDirection {
-    public static readonly LensDirection Distort = new(
-        JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Distort)), outward: 1, static (distorted, fitted) => (distorted, fitted));
-    public static readonly LensDirection Undistort = new(
-        JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Undistort)), outward: -1, static (distorted, fitted) => (fitted, distorted));
-
-    [Description("Way red is read from under positive dispersion, 1 away from the axis and -1 toward it")]
-    public int Outward { get; }
-
-    [UseDelegateFromConstructor]
-    public partial (Projection Output, Projection Input) Paired(Projection distorted, Projection fitted);
 }
 
 public sealed record AxialAberration : IEffect<AxialAberration>, IDomains<AxialAberration> {

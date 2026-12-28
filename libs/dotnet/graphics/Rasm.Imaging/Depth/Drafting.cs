@@ -38,12 +38,6 @@ public closed record Drafting : ProceduralField {
         Picture Scalar, ChannelSource Channel, Isolines Contours, float LineWidth, float IndexWidth, RampTable Ramp, Vector4 Ink, Option<Picture> LabelMask = default) : Drafting;
 }
 
-[SmartEnum]
-public sealed partial class IsolineSource {
-    public static readonly IsolineSource Luminance = new();
-    public static readonly IsolineSource Elevation = new();
-}
-
 public sealed record Isolines(
     [property: Description("Level interval in meters for elevation or linear light for luminance")][property: Range(0f,
         float.MaxValue, MinimumIsExclusive = true), Usual(0.05d, 5d)] float Interval = 0.1f,
@@ -56,24 +50,22 @@ public sealed record Isolines(
     };
 
     public static Seq<EffectLook<Isolines>> Looks { get; } = [
-        new(nameof(IsolineSource.Luminance), new Isolines { Source = IsolineSource.Luminance }),
-        new(nameof(IsolineSource.Elevation), Default),
+        new(nameof(Luminance), new Isolines { FollowsLight = true }),
+        new(nameof(Elevation), Default),
     ];
 
     public ShortSideLength LineWidth { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1.6d));
     public ShortSideLength IndexWidth { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(3.2d));
-    public IsolineSource Source { get; init; } = IsolineSource.Elevation;
+    [Description("Joins places of equal light in the picture, in place of equal height in the scene")] public bool FollowsLight { get; init; }
     public LevelRange Range { get; init; } = new(0f, 1f);
     public float Origin { get; init; }
     public ColorRamp Ramp { get; init; } = Ramps.Grayscale;
     public Unicolour Ink { get; init; } = Css.Black;
 
-    public EffectNeeds Needs => Source == IsolineSource.Elevation ? new() { Guides = [PlaneRole.Depth] } : EffectNeeds.None;
+    public EffectNeeds Needs => FollowsLight ? EffectNeeds.None : new() { Guides = [PlaneRole.Depth] };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from field in Source.Switch((Picture: input, Context: context),
-               luminance: static held => Luminance(held.Picture, held.Context),
-               elevation: static held => Elevation(held.Context))
+        => from field in FollowsLight ? Luminance(input, context) : Elevation(context)
            from ramp in context.Ramp(Ramp)
            select Some(context.Layer(
                new Drafting.Bands(
