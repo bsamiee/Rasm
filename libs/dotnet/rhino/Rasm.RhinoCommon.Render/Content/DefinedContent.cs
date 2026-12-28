@@ -66,7 +66,7 @@ public static class ContentDefinition {
 
 public sealed class ContentBinding<TState>(RenderContent content, ContentDefinition<TState> definition) where TState : notnull {
     private readonly Seq<(Field Field, ContentField<TState> Row)> _fields = Session.Run(Bound(content, definition)).ThrowIfFail();
-    internal Atom<TState> Context { get; } = Atom(definition.Default);
+    private readonly Atom<TState> _context = Atom(definition.Default);
 
     private static IO<Seq<(Field Field, ContentField<TState> Row)>> Bound(RenderContent content, ContentDefinition<TState> definition)
         => (from dynamic in when(
@@ -82,9 +82,14 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
         => Read().IfFail(error => Session.Failed(error, definition.Caption).Return(definition.Default));
 
     public Fin<TState> Read()
-        => _fields.FoldM(Context.Value, static (state, bound) => bound.Row.Read(bound.Field, state)).As().Map(state => Retain(state).Return(state));
+        => _fields.FoldM(_context.Value, static (state, bound) => bound.Row.Read(bound.Field, state)).As().Map(state => Retain(state).Return(state));
 
-    internal Unit Retain(TState state) => definition.Context.Iter(context => ignore(Context.Swap(held => context(held, state))));
+    public Unit Retain(TState state) => definition.Context.Iter(context => ignore(_context.Swap(held => context(held, state))));
+
+    public void CopyContextTo(ContentBinding<TState> copy) {
+        TState current = _context.Value;
+        _ = copy._context.Swap(_ => current);
+    }
 
     public IO<RenderContent> Change(Func<TState, Fin<TState>> change)
         => (from current in IO.lift(Read)

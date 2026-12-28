@@ -270,7 +270,7 @@ public static class Contents {
                 + RenderEnvironments.ForRendering(doc, settings).Choose(static row => row.Environment.Map<RenderContent>(identity))
                 + Conversions.Present(ground.Enabled, ground.MaterialInstanceId).Bind(id => Optional<RenderContent>(doc.RenderMaterials.Find(id))).ToSeq()).Strict()).Bracket()).Bind(active => Prepare(doc, active));
 
-    internal static Seq<RenderMaterial> Worn(RhinoDoc doc) {
+    public static Seq<RenderMaterial> Worn(RhinoDoc doc) {
         FrozenSet<Guid> assigned = toSeq(doc.Materials).Filter(static row => !row.IsDeleted).Map(static row => row.RenderMaterialInstanceId).ToFrozenSet();
         return Listed<RenderMaterial>(doc).Filter(material => assigned.Contains(material.Id) || material.UseCount() > 0).Strict();
     }

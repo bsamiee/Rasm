@@ -35,6 +35,7 @@
         <ProjectReference Include="../Rasm.RhinoCommon.Display/Rasm.RhinoCommon.Display.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
+        <ProjectReference Include="../Rasm.RhinoCommon.Panels/Rasm.RhinoCommon.Panels.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.PlugIns/Rasm.RhinoCommon.PlugIns.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Render/Rasm.RhinoCommon.Render.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Widgets/Rasm.RhinoCommon.Widgets.csproj" />

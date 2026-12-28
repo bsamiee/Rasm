@@ -39,7 +39,7 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
             ContentField.Of<FormedSurface, Guid>("source", static surface => surface.Design, static (surface, id) => surface with { Design = id }),
             ContentField.Of<FormedSurface, string>("wearers", static surface => string.Join(' ', surface.Wearers.Map(static wearer
                     => string.Create(CultureInfo.InvariantCulture, $"{wearer.Object}:{(int)wearer.Face.ComponentIndexType}:{wearer.Face.Index}"))),
-                static (surface, text) => toSeq(text.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Traverse(Wearer).As()
+                static (surface, text) => toSeq(text.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Traverse(static part => Wearer(part)).As()
                     .ToFin(Fault.Of(RhinoReason.Unreadable, text)).Map(wearers => surface with { Wearers = wearers.Strict() })),
             ContentField.Of<FormedSurface, int>("channel", static surface => surface.Channel, static (surface, channel) => surface with { Channel = channel }),
             ContentField.Of<FormedSurface, double>("texel", static surface => surface.Texel.Meters.ToDouble(), static (surface, meters) => surface with { Texel = UnitsNet.Length.FromMeters(Quantities.Exact(meters)) }),
@@ -96,7 +96,7 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
             select material).OnMainThread;
 
     internal IO<Unit> Write(FormedSurface surface, MaterialFinish finish, MaterialBake bake)
-        => Binding.Change(_ => surface) >> Contents.Edit(this, DesignMaterial.Remember(finish)) >> Kept(bake);
+        => Binding.Change(_ => surface).Map(unit) >> Contents.Edit(this, DesignMaterial.Remember(finish)).Map(unit) >> Kept(bake);
 
     private protected override Fin<MaterialFinish> Worn(FormedSurface state)
         => Finish.Map(finish => finish with { MappingChannel = state.Channel, MappedScale = 1d, Across = 0d, Up = 0d, Rotation = 0d });
