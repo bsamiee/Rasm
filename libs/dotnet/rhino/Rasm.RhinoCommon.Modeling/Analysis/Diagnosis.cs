@@ -35,7 +35,7 @@ public sealed partial class DefectKind {
 public sealed record Defect<T>(DefectKind Kind, int Count, Seq<ComponentIndex> At, Seq<GeometryEdit<T>> Repair) where T : GeometryBase;
 
 public sealed record Diagnosis<T>(Option<string> Log, Seq<Defect<T>> Defects) where T : GeometryBase {
-    public Recipe<T> Repair => new(Defects.Bind(static defect => defect.Repair).Strict());
+    public EditSequence<T> Repair => new(Defects.Bind(static defect => defect.Repair).Strict());
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

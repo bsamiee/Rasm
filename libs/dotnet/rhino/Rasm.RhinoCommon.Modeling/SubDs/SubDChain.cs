@@ -97,7 +97,7 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
     private IO<T> Evaluated<T>(SubD subd, Func<SubDEdgeChain, IO<T>> read)
         => Calls.OnGeometry([subd],
             (from held in IO.lift(Fault.Unless(BelongsTo(subd), RhinoReason.Mismatched, this))
-             from evaluated in Scopes.Acquired(Recipe<SubD>.Stage.Copy(subd))
+             from evaluated in Scopes.Acquired(EditSequence<SubD>.Stage.Copy(subd))
              from settled in IO.lift(() => evaluated.UpdateSurfaceMeshCache(lazyUpdate: true))
              from links in IO.lift(() => On(evaluated))
              from chain in use(() => new SubDEdgeChain(evaluated, links[0]))

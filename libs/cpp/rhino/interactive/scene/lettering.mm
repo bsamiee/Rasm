@@ -25,8 +25,8 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/values/text.hpp"
 #include "screens.hpp"
 
 namespace rhino::interactive::scene {

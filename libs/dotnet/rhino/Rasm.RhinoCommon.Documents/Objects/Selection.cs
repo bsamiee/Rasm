@@ -214,53 +214,15 @@ public sealed record Selection(
     public static IO<Seq<Guid>> Highlight(RhinoDoc doc, ObjectTarget target, bool active)
         => target.Each(doc, found => found.Highlight(active) == active);
 
-    // --- [NAMED_SELECTIONS]
+    // --- [REFERENCES]
 
-    public static IO<Seq<string>> NamedNames(RhinoDoc doc) => IO.lift(() => toSeq(doc.NamedSelections.Names)).OnMainThread;
-
-    public static IO<Unit> SaveNamed(RhinoDoc doc, string name, Option<Selection> selection = default)
-        => selection.Match(
-            Some: held => WithObjRefs(doc, held, refs => Calls.Accepted(() => doc.NamedSelections.Save(name, refs))),
-            None: () => Calls.Accepted(() => doc.NamedSelections.Save(name))).OnMainThread;
-
-    public static IO<Unit> AppendNamed(RhinoDoc doc, string name, Option<Selection> selection = default)
-        => selection.Match(
-            Some: held => WithObjRefs(doc, held, refs => Calls.Accepted(() => doc.NamedSelections.Append(name, refs))),
-            None: () => Calls.Accepted(() => doc.NamedSelections.Append(name))).OnMainThread;
-
-    public static IO<Selection> ReadNamed(RhinoDoc doc, string name)
-        => Scopes.Acquired(IO.lift(() => Conversions.Rows(doc.NamedSelections.Objects(name)))).Map(static refs => {
-            Seq<(Guid Id, ObjectSelection State)> objects = refs
-                .Filter(static item => item.GeometryComponentIndex.IsUnset() && item.Object() is not GripObject)
-                .Map(static item => (item.ObjectId, ObjectSelection.Persistent))
-                .Distinct()
-                .Strict();
-            Seq<(Guid ObjectId, ComponentIndex Component, ObjectSelection State)> subObjects = refs
-                .Filter(static item => !item.GeometryComponentIndex.IsUnset())
-                .Map(static item => (item.ObjectId, item.GeometryComponentIndex, ObjectSelection.Persistent))
-                .Distinct()
-                .Strict();
-            Seq<(GripReference Grip, ObjectSelection State)> grips = refs
-                .Choose(static item => item.Object() is GripObject grip ? GripReference.Of(grip).Map(reference => (reference, ObjectSelection.Persistent)) : None)
-                .Distinct()
-                .Strict();
-            return Of(objects, subObjects, grips);
-        }).Bracket().OnMainThread;
-
-    public static IO<int> SelectNamed(RhinoDoc doc, string name)
-        => IO.lift(() => doc.NamedSelections.Select(name)).OnMainThread;
-
-    public static IO<Unit> DeleteNamed(RhinoDoc doc, string name)
-        => Calls.Accepted(() => doc.NamedSelections.Delete(name)).OnMainThread;
-
-    public static IO<Unit> RenameNamed(RhinoDoc doc, string oldName, string newName)
-        => Calls.Accepted(() => doc.NamedSelections.Rename(oldName, newName)).OnMainThread;
-
-    private static IO<Unit> WithObjRefs(RhinoDoc doc, Selection selection, Func<Seq<ObjRef>, IO<Unit>> act)
-        => (from resolved in IO.lift(() => selection.Resolve(doc))
-            from whole in Scopes.Acquired(IO.lift(() => selection.Objects.Map(row => new ObjRef(doc, row.Id)).Strict()))
-            from parts in Scopes.Acquired(IO.lift(() => selection.SubObjects.Map(row => new ObjRef(doc, row.ObjectId, row.Component)).Strict()))
+    internal IO<T> Referenced<T>(RhinoDoc doc, Func<Seq<ObjRef>, IO<T>> use)
+        => (from resolved in IO.lift(() => Resolve(doc))
+            from whole in Scopes.Acquired(IO.lift(() => Objects.Map(static row => row.Id).Distinct().Map(id => new ObjRef(doc, id)).Strict()))
+            from parts in Scopes.Acquired(IO.lift(() => SubObjects.Distinct().Map(row => new ObjRef(doc, row.ObjectId, row.Component)).Strict()))
+            from valid in IO.lift(() => Calls.Each(parts, static (part, index) =>
+                Fault.Unless(!part.GeometryComponentIndex.IsUnset() && part.Geometry() is not null, RhinoReason.Invalid, (part.ObjectId, part.GeometryComponentIndex), index)))
             from grips in Scopes.Acquired(IO.lift(() => resolved.Grips.Map(static row => new ObjRef(row.Grip)).Strict()))
-            from done in act((whole + parts + grips).Strict())
+            from done in use((whole + parts + grips).Strict())
             select done).Bracket();
 }

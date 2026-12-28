@@ -16,16 +16,16 @@ dependencies = [
     "openimageio",               # Readback of rendered EXR passes
     "pytest",                    # Fixtures, parameters, and raised refusals inside Blender
     "rasm-addons",
+    "rasm-blender-datablocks",
+    "rasm-blender-host",         # Host lifecycle, scene builders, and pixel matchers inside Blender
+    "rasm-blender-image-data",
+    "rasm-blender-nodes",
     "rasm-compositing",
-    "rasm-datablocks",
     "rasm-editors",
-    "rasm-image-data",
-    "rasm-nodes",
     "rasm-rasters",
+    "rasm-records",              # Faults of refused operations
     "rasm-render-jobs",
     "rasm-render-outputs",
     "rasm-render-sessions",
-    "rasm-blender-host",         # Host lifecycle, scene builders, and pixel matchers inside Blender
-    "rasm-records",              # Faults of refused operations
     "rasm-testing[arrays,ocio]", # Seeded plates, array digests, the session OCIO config, and settled outcomes
 ]

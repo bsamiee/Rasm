@@ -67,6 +67,11 @@ public closed record ViewportSet {
     public sealed record Every(ViewTypeFilter Filter, bool Details) : ViewportSet;
 
     public sealed record Group(ComponentRef<PageViewGroup> Address, bool Details) : ViewportSet;
+
+    internal static ViewportSet Of(Option<Seq<Guid>> viewports)
+        => viewports.Match<ViewportSet>(
+            Some: static ids => new Many(ids.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).Strict()),
+            None: static () => new One(new ViewportTarget.Active()));
 }
 
 internal readonly record struct ViewportScreen(Transform Matrix, System.Drawing.Rectangle Port) {
@@ -356,7 +361,7 @@ public static class Viewports {
                 let opening = page.Map(static layout => Conversions.Present(layout.ActiveDetailId)).Bind(identity)
                 let restore = page.Traverse(layout => Activate(layout, opening)).As().Map(unit)
                     >> prior.Traverse(view => Shown(doc, view)).As().Map(unit)
-                from shown in new NamedWrite(restore).OrUndo(Shown(doc, row.View)
+                from shown in new DocumentHold(restore).OrRevert(Shown(doc, row.View)
                     >> page.Traverse(layout => Activate(layout, row.Detail.Map(static detail => detail.Id))).As().Map(unit))
                 select shown));
 
@@ -389,7 +394,7 @@ public static class Viewports {
             view.ShowConstructionZAxis, view.ShowWorldAxes, view.WallpaperFilename, view.ShowWallpaperInGrayScale, view.WallpaperHidden, view.LockedProjection, view.SectionBehavior);
     }
 
-    internal static IO<NamedWrite> Held<T>(
+    internal static IO<DocumentHold> Held<T>(
         RhinoDoc doc,
         ViewportSet set,
         Func<ViewportRef, IO<T>> read,
@@ -400,8 +405,8 @@ public static class Viewports {
                from states in rows.MapM(row => read(row).OnMainThread.Map(state => (row.Target, State: state)))
                select (Rows: rows, States: states))
            let restore = held.Value.States.Map(item => With(doc, item.Target, row => write(row, item.State) >> row.Commit))
-           let saved = new NamedWrite(Commits.Drawn(doc, new Redraw.AllViews(Deferred: true), Calls.Each(restore).Map(unit)), held.Release)
-           from applied in apply.Traverse(edit => saved.OrUndo(Edited(held.Value.Rows, edit))).As()
+           let saved = new DocumentHold(Commits.Drawn(doc, new Redraw.AllViews(Deferred: true), Calls.Each(restore).Map(unit)), held.Release)
+           from applied in apply.Traverse(edit => saved.OrRevert(Edited(held.Value.Rows, edit))).As()
            select saved;
 
     // --- [STORES]

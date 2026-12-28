@@ -28,7 +28,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     [Fact]
     public async Task AFileCannotAcceptLiveSnapshotClientData() {
         using File3dm file = new();
-        SnapshotAddress address = new(file, SnapshotName.Validated("North").ThrowIfFail());
+        SnapshotAddress address = new(file, StateName.Validated("North").ThrowIfFail());
         DocumentSet<int> client = new(Guid.NewGuid().ToString(), DictionaryCodec.Info<int>());
         await Expect.FailReasonAsync(address.Use(IO.pure(Instant.MinValue), store =>
             store.Run(client.Put(address.Name, 2))), StorageReason.Unsupported);
@@ -39,7 +39,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     [InlineData(true)]
     public async Task PlanningRejectsAnInvalidClientOrAForeignSnapshotBeforeLookingUpEither(bool invalidClient) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        SnapshotName name = SnapshotName.Validated("North").ThrowIfFail();
+        StateName name = StateName.Validated("North").ThrowIfFail();
         DocumentSet<int> client = new(invalidClient ? "unassigned" : Guid.NewGuid().ToString(), DictionaryCodec.Info<int>());
         Fin<Unit> planned = await RhinoHost.RunAsync(new SnapshotAddress(doc, name).Use(IO.pure(Instant.MinValue),
             store => IO.pure(store.Check(client.Put(invalidClient ? "North" : "South", 2)))));
@@ -71,13 +71,12 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     [SupportedOSPlatform("macos")]
     public async Task ACorruptClientHeaderCannotMasqueradeAsAnAbsentSnapshot(byte[] chunk) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        SnapshotName name = SnapshotName.Validated("Plan").ThrowIfFail();
+        StateName name = StateName.Validated("Plan").ThrowIfFail();
         SnapshotDefinition<int, Unit> client = PrecisionClient;
         DocumentSet<int> records = new(client.Client.ToString(), DictionaryCodec.Info<int>());
         Fin<Envelope<Stored<int>, Stored<EncodedBytes>>> result = await RhinoHost.RunAsync(RhinoHost.Native(
             from registered in client.Register
-            from state in IO.lift(StateName.Validated(name))
-            from snapshot in NamedStates.Apply(doc, [new SnapshotState(state, Some(Seq(client.Client)))])
+            from snapshot in NamedStates.Apply(doc, [new SnapshotState(name, Some(Seq(client.Client)))])
             from changed in Commits.Commit(doc, nameof(SnapshotEdit.ClientData),
                 Snapshots.Edit(doc, name, new SnapshotEdit.ClientData(client.Client, chunk)), new Redraw.Silent())
             from read in new SnapshotAddress(doc, name).Use(IO.pure(Instant.MinValue),
@@ -92,15 +91,14 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     public async Task ReopeningASnapshotPreservesTheClientSchemaUnixTicksAndJsonPayload() {
         FilePath path = FilePath.From(await fixtures.PathAsync("snapshot.3dm")).ThrowIfFail();
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        SnapshotName name = SnapshotName.Validated("Plan").ThrowIfFail();
+        StateName name = StateName.Validated("Plan").ThrowIfFail();
         Instant saved = Instant.FromUnixTimeTicks(0x1020_3040_5060_708);
         SnapshotDefinition<int, Unit> client = PrecisionClient;
         DocumentSet<int[]> records = new(client.Client.ToString(), DictionaryCodec.Info<int[]>(), WriteVersion: 258);
         int[] revisions = [7, 11, 13];
         ReadOnlyMemory<byte> chunk = await RhinoHost.RunAsync(RhinoHost.Native(
             from registered in client.Register
-            from state in IO.lift(StateName.Validated(name))
-            from snapshot in NamedStates.Apply(doc, [new SnapshotState(state, Some(Seq(client.Client)))])
+            from snapshot in NamedStates.Apply(doc, [new SnapshotState(name, Some(Seq(client.Client)))])
             from write in Commits.Commit(doc, "Revise", new SnapshotAddress(doc, name).Use(IO.pure(saved), store =>
                 store.Run(records.Put(name, revisions))), new Redraw.Silent())
             from written in RhinoHost.Write(doc, path)
@@ -121,7 +119,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     [SupportedOSPlatform("macos")]
     public async Task OnlyAReplacementDropsOmittedKeysBesideAnExplicitDeletion(bool replaces) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        SnapshotName name = SnapshotName.Validated("S").ThrowIfFail();
+        StateName name = StateName.Validated("S").ThrowIfFail();
         SnapshotEdit.Texts edit = new(toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>([("A", Some("revised")), ("B", Option<string>.None)]), replaces);
         (Committed<Unit> _, HashMap<EqStringOrdinalIgnoreCase, string, string> texts) = await RhinoHost.RunAsync(TextsAfter(doc, name,
             Commits.Commit(doc, nameof(SnapshotEdit.Texts), Snapshots.Edit(doc, name, edit), new Redraw.Silent())));
@@ -136,7 +134,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     [SupportedOSPlatform("macos")]
     public async Task AnEmptyTextIsRefusedBeforeAnyKeyOfTheEditIsWritten() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        SnapshotName name = SnapshotName.Validated("S").ThrowIfFail();
+        StateName name = StateName.Validated("S").ThrowIfFail();
         SnapshotEdit.Texts edit = new(toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>([("A", Some("revised")), ("B", Some(""))]));
         (Fin<Unit> result, HashMap<EqStringOrdinalIgnoreCase, string, string> texts) = await RhinoHost.RunAsync(TextsAfter(doc, name,
             Snapshots.Edit(doc, name, edit).Try().Run().As()));
@@ -151,7 +149,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     [SupportedOSPlatform("macos")]
     public async Task ALateInvalidKeyLeavesEveryEarlierTextOfTheBatchUnwritten() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        SnapshotName name = SnapshotName.Validated("S").ThrowIfFail();
+        StateName name = StateName.Validated("S").ThrowIfFail();
         IO<rhino_status> change = IO.lift(() => {
             unsafe {
                 return Native.Sent(name, title => Native.Sent("A", key => {
@@ -175,10 +173,9 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         Assert.Equal(Some("omitted"), texts.Find("C"));
     }
 
-    private static IO<(T Result, HashMap<EqStringOrdinalIgnoreCase, string, string> Texts)> TextsAfter<T>(RhinoDoc doc, SnapshotName name, IO<T> change)
+    private static IO<(T Result, HashMap<EqStringOrdinalIgnoreCase, string, string> Texts)> TextsAfter<T>(RhinoDoc doc, StateName name, IO<T> change)
         => RhinoHost.Native(
-            from state in IO.lift(StateName.Validated(name))
-            from saved in NamedStates.Apply(doc, [new SnapshotState(state)])
+            from saved in NamedStates.Apply(doc, [new SnapshotState(name)])
             from seeded in Commits.Commit(doc, nameof(SnapshotEdit.Texts), Snapshots.Edit(doc, name, new SnapshotEdit.Texts(
                 toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>([("A", Some("original")), ("B", Some("removed")), ("C", Some("omitted"))]))), new Redraw.Silent())
             from result in change

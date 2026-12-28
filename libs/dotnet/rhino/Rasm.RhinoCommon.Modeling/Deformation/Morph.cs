@@ -405,7 +405,7 @@ public sealed class PreparedMorph {
             _built is Morph.NativeMorph native && subjects.ForAll(piece => piece.IsDeformable
                 && (_source.PreserveStructure || piece is not ((Surface and not Extrusion) or (Curve and not NurbsCurve))))
                 ? Using(() => native.Copies(_settings, subjects))
-                : Recipe<T>.Copies(subjects, [[Stepped<T>()]])));
+                : EditSequence<T>.Copies(subjects, [[Stepped<T>()]])));
 
     internal IO<T> Edited<T>(T copy) where T : GeometryBase
         => copy switch {

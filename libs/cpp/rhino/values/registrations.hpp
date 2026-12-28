@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ankerl/unordered_dense.h>
+
 #include <algorithm>
 #include <atomic>
 #include <concepts>
@@ -7,6 +9,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stop_token>
 #include <type_traits>
@@ -97,6 +100,23 @@ private:
 
 template <Callback_table Callbacks>
 Registration(Callbacks, std::stop_token = {}) -> Registration<Callbacks>;
+
+template <typename Value>
+class Process_slots {
+public:
+    static auto slot_for(const ON_UUID& id) -> std::shared_ptr<Value> {
+        [[clang::no_destroy]] static Registry registry;
+        const std::scoped_lock lock{registry.guard};
+        const auto found = registry.entries.find(id);
+        return found != registry.entries.end() ? found->second : registry.entries.emplace(id, std::make_shared<Value>()).first->second;
+    }
+
+private:
+    struct Registry {
+        std::mutex guard{};
+        ankerl::unordered_dense::map<ON_UUID, std::shared_ptr<Value>, ON_UuidHasher> entries{};
+    };
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

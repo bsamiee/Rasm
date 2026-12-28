@@ -31,8 +31,9 @@
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
-#include "rhino/values/host.hpp"
 #include "rhino/values/pixels.h"
+#include "rhino/values/pixels.hpp"
+#include "rhino/values/text.hpp"
 
 namespace rhino::modeling {
 

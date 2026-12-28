@@ -125,6 +125,7 @@ targets.wheel.sources      = { "." = "rasm/<leaf>" }
 ```
 
 Distribution rules:
+- Name a distribution `rasm-<package>`, or `rasm-blender-<package>` when it imports Blender’s modules. Both import as `rasm.<package>`
 - Sources sit beside `pyproject.toml` with no `src/` or package folder below the project
 - `targets.wheel.sources` maps the folder to `rasm/<leaf>`. Declare imports and shared namespaces per [PEP 794](https://peps.python.org/pep-0794/)
 - `dev-mode-dirs` names a projection root with a link from the import path to the project. The editable `.pth` lists only that root
@@ -145,12 +146,12 @@ Distribution rules:
 Blender workspace members
 
 - Each [Blender category](architecture/Python.md#01-categories) contributes one member glob to `libs/python/blender/pyproject.toml`
-- `authoring/nodes` builds `rasm-nodes`. Its editable link and wheel both expose `rasm.nodes`
-- `rasm-blend-files[pack]` traces file dependencies. Blender supplies its own USD and MaterialX bindings
-- USD import and export take material hooks as arguments, which an extension depending on `rasm-materials` passes (`import_hook`, `export_hook`)
+- `authoring/nodes` builds `rasm-blender-nodes`. Its editable link and wheel both expose `rasm.nodes`
+- `rasm-blender-blend-files[pack]` traces file dependencies. Blender supplies its own USD and MaterialX bindings
+- USD import and export take material hooks as arguments, which an extension depending on `rasm-blender-materials` passes (`import_hook`, `export_hook`)
 - `rasm-textures[materialx]` reads standalone MaterialX documents. Its `metal` extra enables macOS rendering
 - `rasm-rasters[denoise]` supplies Open Image Denoise
-- `rasm-image-data[commands]` adds registration for installing and restoring color configurations
+- `rasm-blender-image-data[commands]` adds registration for installing and restoring color configurations
 
 Blender extension manifests:
 - `blender_manifest.toml` beside a virtual `pyproject.toml` declares a Python-backed extension
@@ -340,8 +341,8 @@ Each sequence leaves the tree correct.
 Add a library:
 1. Create `libs/python/<category>/<name>/` holding `pyproject.toml` from the `[03]-[MANIFESTS]` template, `__init__.py`, and `py.typed`
 2. For a Blender package, use `libs/python/blender/<category>/<name>/`
-3. Link `.config/python/rasm-<name>/rasm/<leaf>` by relative path. For `rasm.nodes`, use `../../../../libs/python/blender/authoring/nodes`
-4. Add `rasm-<name> = { workspace = true }` to its root's `[tool.uv.sources]`
+3. Link `.config/python/<distribution>/rasm/<package>` by relative path. For `rasm.nodes`, use `../../../../libs/python/blender/authoring/nodes`
+4. Add `<distribution> = { workspace = true }` to its root's `[tool.uv.sources]`
 5. For a distribution both roots install, declare `requires-python`, `[tool.ruff] extend`, and the Blender root `{ workspace = "../../.." }` row
 6. Run `uv lock` in each root it joins, then `dev-setup uv` or `dev-setup blender`, and commit manifests, link, and locks
 

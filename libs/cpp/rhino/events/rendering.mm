@@ -28,8 +28,8 @@
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/events.h"
-#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/values/identities.hpp"
 #include "watchers.hpp"
 
 namespace rhino::events {
