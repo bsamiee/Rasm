@@ -57,45 +57,34 @@ jobs:
             - id: released
               name: Select deliveries from the new tags
               env:
-                  BEFORE: ${{ steps.checkout.outputs.commit }}
+                  BEFORE: ${{ github.run_attempt == 1 && steps.checkout.outputs.commit || github.sha }} # The tip of main holds the release once a rerun starts
                   GH_TOKEN: ${{ github.token }}
               run: |-
                   commit="$(git rev-parse HEAD)"
                   [[ "${commit}" != "${BEFORE}" ]] || exit 0
                   printf 'commit=%s\n' "${commit}" >> "${GITHUB_OUTPUT}"
-                  tags="$(git tag --points-at HEAD --list '*@*' | sed 's/@[^@]*$//')"
-                  graph="${RUNNER_TEMP}/graph.json"
-                  nx graph --print > "${graph}"
-                  members="$(jq -r '.release.groups | to_entries[] | select(.value.projectsRelationship == "fixed") | [.key, (.value.projects | join(","))] | @tsv' .config/nx.json |
-                      while IFS=$'\t' read -r group patterns; do
-                          nx show projects -p "${patterns}" --json < /dev/null | jq --arg group "${group}" '{($group): .}'
-                      done | jq -s 'add // {}')"
-                  jq -r --argjson members "${members}" --arg tags "${tags}" '
-                      .graph.nodes as $nodes
-                      | ($tags | split("\n")[]) as $group
-                      | $members[$group] | values
-                      | [$group, $nodes[.[]].data.root] | @tsv' "${graph}" |
+                  tags="$(git tag --points-at HEAD --list '*@*')"
+                  released="${RUNNER_TEMP}/released.json"
+                  nx graph --print | jq --arg tags "${tags}" --slurpfile nx .config/nx.json '
+                      [.graph.nodes[].data] as $projects
+                      | [$tags | split("\n")[] | capture("^(?<tag>(?<name>.+)@.+)$")
+                          | [$nx[0].release.groups[.name].projects[]? | ltrimstr("tag:")] as $shared
+                          | . + {shared: ($shared != []), projects: (.name as $name | $projects | map(select(if $shared == [] then .name == $name else any(.tags[]?; IN($shared[])) end)))}]' > "${released}"
+                  jq -r '.[] | select(.shared) | [.tag, .name, .projects[].root] | @tsv' "${released}" |
                       while IFS=$'\t' read -ra row; do
-                          tag="$(git tag --points-at HEAD --list "${row[0]}@*")"
-                          previous="$(git tag --merged "${BEFORE}" --list "${row[0]}@*" --sort=-v:refname | sed -n 1p)"
-                          git log --no-merges --format='- %s' "${previous:+${previous}..}${BEFORE}" -- "${row[@]:1}" |
-                              gh release create "${tag}" --verify-tag --title "${tag}" --notes-file -
+                          previous="$(git tag --merged "${BEFORE}" --list "${row[1]}@*" --sort=-v:refname | sed -n 1p)"
+                          gh release view "${row[0]}" &> /dev/null || git log --no-merges --format='- %s' "${previous:+${previous}..}${BEFORE}" -- "${row[@]:2}" |
+                              gh release create "${row[0]}" --verify-tag --title "${row[0]}" --notes-file -
                       done
-                  jq -r --argjson members "${members}" --arg tags "${tags}" '
+                  jq -r '
                       def channel: .targets["nx-release-publish"].metadata.technologies[0];
-                      def built: (.targets.pack // .targets.build).metadata;
-                      def parts: built.configurations.release.platforms // [];
-                      def linux: built.platforms // .metadata.platforms // ["linux"] | index("linux") != null;
-                      def native: (.targets.pack.metadata.technologies // []) | index("cpp") != null;
-                      .graph.nodes as $nodes
-                      | [$tags | split("\n")[] as $tag | ($members[$tag] // [$tag])[] | $nodes[.].data
-                          | select(.targets.attach or .targets["nx-release-publish"])]
+                      def portable: .targets.attach.metadata.platforms // .metadata.platforms // ["linux"] | index("linux");
+                      map(.projects[] | select(.targets.attach))
                       | group_by(channel // .name)
-                      | map(all(.[] | select(parts == []); linux) as $portable | .[]
-                          | (parts[], (select(parts == []) | (select($portable) | "linux"), (select(($portable | not) or native) | "darwin"))) as $platform
-                          | {system: {darwin: "aarch64-darwin", linux: "x86_64-linux", win32: "x86_64-windows"}[$platform], channel: (channel // "archives"), project: .name})
-                      | group_by(.system, .channel) | map({system: .[0].system, channel: .[0].channel, projects: (map(.project) | join(","))})
-                      | "deliveries=\(tojson)"' "${graph}" >> "${GITHUB_OUTPUT}"
+                      | map((if all(.targets.attach.metadata.systems or portable) then "linux" else "darwin" end) as $any
+                          | .[] | {system: ((.targets.attach.metadata.systems // [$any])[] | {darwin: "aarch64-darwin", linux: "x86_64-linux"}[.] // select(contains("-"))), channel: (channel // "archives"), name})
+                      | group_by(.system, .channel) | map({system: .[0].system, channel: .[0].channel, projects: (map(.name) | join(","))})
+                      | "deliveries=\(tojson)"' "${released}" >> "${GITHUB_OUTPUT}"
 
     # --- [DELIVER]
 

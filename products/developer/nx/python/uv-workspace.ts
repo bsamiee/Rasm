@@ -1,4 +1,5 @@
 import { join, posix } from 'node:path';
+import process from 'node:process';
 import type { CreateNodesContext } from '@nx/devkit';
 import { NxError } from '@rasm/nx/errors';
 import { Traversal } from '@rasm/nx/traversal';
@@ -211,6 +212,12 @@ class UvWorkspace {
         return Effect.validate(fileList, (file) => settings.getOrInsertComputed(join(workspaceRoot, file), readSettings).pipe(Effect.mapBoth({ onFailure: (cause) => ({ file, cause }), onSuccess: (value) => [file, value] as const })), { concurrency: 'unbounded' }).pipe(
             Effect.mapError((failures) => NxError.of({ _tag: 'Undecodable', detail: failures.map(({ file, cause }) => `${file}: ${cause.message}`).join(', ') }, source)),
         );
+    };
+    static readonly delivery = (wheels: readonly string[], parts: readonly string[]) => {
+        const makers = Array.dedupe(Array.getSomes(wheels.map(NxWorkspace.system))).toSorted();
+        const made = parts.map((part) => ({ part, maker: makers.find((system) => Option.contains(NxWorkspace.system(part), system)) ?? makers[0] }));
+        const running = Option.getOrUndefined(NxWorkspace.system(`${process.platform}-${process.arch}`));
+        return { systems: Array.dedupe(made.flatMap(({ maker }) => Array.fromNullishOr(maker))), here: made.filter(({ maker = running }) => maker === running).map(Struct.get('part')) };
     };
     static readonly wheelPlatforms = (context: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, roots: readonly string[], source: string) =>
         UvWorkspace.settings(

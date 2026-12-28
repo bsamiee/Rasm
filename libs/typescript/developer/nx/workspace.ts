@@ -158,6 +158,7 @@ const NxWorkspace = {
     Platform,
     platform: findName(PLATFORMS),
     architecture: findName({ arm64: /a(?:arch|rm)64/iv, x64: /(?:amd|x|x86[\-_])64/iv }),
+    system: (text: string): Option.Option<string> => Option.zipWith(NxWorkspace.architecture(text), NxWorkspace.platform(text), (processor, host) => `${{ arm64: 'aarch64', x64: 'x86_64' }[processor]}-${{ darwin: 'darwin', linux: 'linux', win32: 'windows' }[host]}`),
     platforms: (os: readonly string[]) => NxWorkspace.Platform.literals.filter((system) => !os.includes(`!${system}`) && (os.includes(system) || os.every((entry) => entry.startsWith('!')))),
     caller: (root: string) =>
         Option.map(calling(), ({ system, remote, commands }) => {

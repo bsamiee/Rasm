@@ -98,6 +98,7 @@ type CleanContribution = Omit<(typeof cleanExecutor)['options']['Encoded'], 'cac
 type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly name?: never; readonly verb: string }) & {
     readonly target: TargetConfiguration;
     readonly release?: boolean;
+    readonly systems?: readonly string[];
     readonly platforms?: readonly (typeof NxWorkspace.Platform.Type)[];
     readonly configurations?: Record.ReadonlyRecord<string, readonly (typeof NxWorkspace.Platform.Type)[]>;
     readonly local?: boolean;
@@ -954,7 +955,7 @@ const Plugin = Object.assign(
                         const annotated = { ...technologyOf(technology), ...base.metadata };
                         const policy = { module: LAUNCH, ...Struct.pick(row, ['randomSeed', 'toolchain']) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
-                        const entry = { ...place(verb), suite, target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, local: row.local === true, platforms, limits: row.configurations ?? {}, elsewhere: isElsewhere(platforms) };
+                        const entry = { ...place(verb), suite, target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, systems: row.systems ?? [], local: row.local === true, platforms, limits: row.configurations ?? {}, elsewhere: isElsewhere(platforms) };
                         return launch && suite && row.randomSeed !== undefined ? [entry, { ...entry, ...place('explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, freshSeed: true } } } }] : [entry];
                     });
                     const variants = Array.groupBy(rows, Struct.get('name'));
@@ -982,7 +983,10 @@ const Plugin = Object.assign(
                         const selectable = { ...Record.fromEntries((variants[name] ?? []).flatMap(({ target }) => Record.toEntries<string, unknown>(target.configurations ?? {}))), ...mergedTarget.configurations };
                         return Record.isEmptyRecord(selectable) ? mergedTarget : { ...mergedTarget, configurations: selectable };
                     });
-                    const releaseTargets = Array.dedupe(rows.filter(Struct.get('release')).map(Struct.get('name')));
+                    const releaseRows = rows.filter(Struct.get('release'));
+                    const releaseTargets = Array.dedupe(releaseRows.map(Struct.get('name')));
+                    const systems = Array.dedupe(releaseRows.flatMap(Struct.get('systems')));
+                    const attached = { ...technologyOf(spec.technology), ...(systems.length > 0 && { systems }) };
                     const platformsByTarget = Record.map(variants, (group) => platformsOf(group.map(Struct.get('platforms'))));
                     const limits = { ...(releaseTargets.length > 0 && { [targetName('attach')]: platformsOf(releaseTargets.map((name) => platformsByTarget[name] ?? [])) }), ...platformsByTarget };
                     const selections = Record.map(variants, (group) =>
@@ -1009,7 +1013,7 @@ const Plugin = Object.assign(
                         configurations: { cache: { cache: true } },
                     }));
                     const extra: Record.ReadonlyRecord<string, TargetConfiguration> = {
-                        ...(releaseTargets.length > 0 && { [targetName('attach')]: { executor: `${NxWorkspace.ownManifest.name}:attach`, dependsOn: extendDependencies(releaseTargets), inputs: ['...', { dependentTasksOutputFiles: '**/*' }], configurations: { release: {} }, metadata: technologyOf(spec.technology) } }),
+                        ...(releaseTargets.length > 0 && { [targetName('attach')]: { executor: `${NxWorkspace.ownManifest.name}:attach`, dependsOn: extendDependencies(releaseTargets), inputs: ['...', { dependentTasksOutputFiles: '**/*' }], configurations: { release: {} }, metadata: attached } }),
                         ...((Record.values(declared).some(({ outputs }) => outputs !== undefined && outputs.length > 0) || cleans.length > 0) && { [targetName('clean')]: { ...spreadTarget(Array.reduce(Array.tailNonEmpty(cleaning), Array.headNonEmpty(cleaning), joinTargets)), inputs: [] } }),
                     };
                     const combined = Record.union(declared, extra, mergeTargetConfigurations);
@@ -1074,8 +1078,8 @@ const Plugin = Object.assign(
                     const { platforms = NxWorkspace.Platform.literals, ...stating } = metadata ?? {};
                     const supported = NxWorkspace.Platform.literals.filter((system) => platforms.includes(system)).toSorted();
                     const described: NonNullable<ProjectConfiguration['metadata']> = { ...technologyOf(spec.technology), ...stating, ...(supported.length < NxWorkspace.Platform.literals.length && { platforms: supported }) };
-                    const rest = { ...Struct.omit(project, ['targets', 'clean', 'release', 'metadata']), ...(Struct.keys(described).length > 0 && { metadata: described }) };
-                    const tags = Array.dedupe([...(rest.tags ?? []), ...(hasRelease ? ['release'] : [])]);
+                    const rest = { ...Struct.omit(project, ['targets', 'clean', 'release', 'metadata', 'tags']), ...(Struct.keys(described).length > 0 && { metadata: described }) };
+                    const tags = Array.dedupe([...(project.tags ?? []), ...(hasRelease ? ['release'] : [])]);
                     const out: Omit<ProjectConfiguration, 'root'> = { ...rest, ...(tags.length > 0 && { tags }), ...(hasRelease && { release: resolvedRelease }), ...(Struct.keys(targets).length > 0 && { targets }) };
                     return { root, moduleFiles: Array.dedupe(finalizedRows.flatMap(Struct.get('ownModules'))), installed: finalizedRows.flatMap(Struct.get('installed')), project: out };
                 });
