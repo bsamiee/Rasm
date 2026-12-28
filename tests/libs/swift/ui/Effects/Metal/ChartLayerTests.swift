@@ -149,6 +149,24 @@ private struct Sheet {
         #expect(abs((read?.turn ?? .nan) - turn) < 1e-6)
     }
 
+    @Test func aTrailRunsAheadWithTimeAndReturnsToWhereItWas() async throws {
+        let sheet = try Sheet()
+        let vectors = try sheet.device.texture(.rgba32, 8, 8) { x, _ in x < 4 ? SIMD4(1, 0, 0, 1) : SIMD4(.nan, .nan, 0, 1) }
+        let field = FlowField(ChartPicture(vectors, across: 0...1, up: 0...1))
+        func trails(at time: Double) -> TrailLayer {
+            TrailLayer(field, time: time, speed: 0.2, spacing: 8, life: 1...1, tail: 0.5, stroke: VectorStroke(width: 2), colors: ColorScale(0...1, colors: [Sheet.red]))
+        }
+        let places = (0..<16).flatMap { row in (0..<16).map { column in SIMD2(Double(column) + 0.5, Double(row) + 0.5) / 16 } }
+        let (first, later, again) = (
+            try await sheet.colors([trails(at: 3)], at: places), try await sheet.colors([trails(at: 3.4)], at: places), try await sheet.colors([trails(at: 3)], at: places)
+        )
+        let unmeasured = zip(places, first).filter { place, _ in place.x > 0.7 }.map(\.1)
+        #expect(first.contains { color in color.w > 0.5 })
+        #expect(first != later)
+        #expect(first == again)
+        #expect(unmeasured.allSatisfy { color in color == .zero })
+    }
+
     @Test(arguments: [(2.0, 0.25, 0), (6, 0.75, 1), (2, 0.75, nil), (4, 0.25, nil)] as [(Double, Double, Int?)]) func aClickNamesTheLineAndAMissingSampleLeavesAGap(
         across: Double, up: Double, line: Int?
     ) async throws {

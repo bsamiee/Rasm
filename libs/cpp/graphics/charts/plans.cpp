@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -10,6 +11,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/value_scale.h"
+#include "graphics/vector/paints.h"
 #include "graphics/vector/ribbons.h"
 #include "marks.h"
 #include "series.h"
@@ -155,7 +157,8 @@ auto planned(const chart_flow_drawing& drawing, const scheduling_request& reques
         within("flow.axes", std::abs(flow.axes.x) + std::abs(flow.axes.y), least_normal, greatest_finite),
         within("flow.reference", flow.reference, least_normal, greatest_finite),
         within("flow.grain", flow.grain, 0.5, greatest_finite),
-        within("flow.spacing", flow.spacing, 1.0, greatest_finite))
+        within("flow.spacing", flow.spacing, 1.0, greatest_finite),
+        within("trails.stations", drawing.trails.stations, 0.0, chart_trail_most_stations))
         .transform([&] {
             Plan plan{request, chart_flow_role_streaks};
             const Record settings{flow};
@@ -171,6 +174,17 @@ auto planned(const chart_flow_drawing& drawing, const scheduling_request& reques
             plan.output({.function = "chart_flow_arrows", .grid = {flow.columns, rows, 1U}},
                 as_role(chart_flow_role_arrows, scheduling::buffer(std::uint64_t{flow.columns} * rows * sizeof(chart_arrow))),
                 {.resources = {vectors}, .records = {settings}});
+            const auto each = [&](chart_flow_role role, std::size_t count, std::size_t size) { return as_role(role, scheduling::buffer(std::uint64_t{flow.columns} * rows * count * size)); };
+            const auto stations = std::max(drawing.trails.stations, 2U);
+            plan.output({.function = "chart_flow_trails", .grid = {flow.columns, rows, 1U}},
+                std::array{
+                    each(chart_flow_role_joints, stations, sizeof(vector_joint)),
+                    each(chart_flow_role_distances, stations, sizeof(float)),
+                    each(chart_flow_role_paths, 1U, sizeof(vector_ribbon_path)),
+                    each(chart_flow_role_trails, 1U, sizeof(vector_ribbon)),
+                    each(chart_flow_role_paints, 1U, sizeof(vector_paint))
+                },
+                {.resources = {field}, .records = {settings, Record{drawing.trails}, Record{scheduling::listed(drawing.knots, drawing.knot_count)}}});
             return plan;
         });
 }

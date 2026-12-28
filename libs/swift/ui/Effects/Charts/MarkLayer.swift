@@ -137,7 +137,7 @@ extension MarkLayer {
         ]
         let marks = page.pass(
             "chart_marks_vertex", "chart_marks_fragment", .indirect(.triangleStrip, arguments: corners), bindings: bindings.compactMapValues(\.self),
-            constants: [Int(chart_constant_crowded.rawValue): .bool(binned != nil)], label: "Chart.Marks")
+            constants: [Int(chart_constant.crowded.rawValue): .bool(binned != nil)], label: "Chart.Marks")
         return (beneath ?? []) + [marks]
     }
 

@@ -283,6 +283,17 @@ private func registerRasters() {
         return [Claim("coverage against cells less their gaps", picture.mean().w / filled, in: 0.8...1.15), Claim("light", picture.light, in: 0.05...1)]
     }
 
+    [8.0, 24].forEach { spacing in
+        registerLayers("TrailLayer.passes", tags: ["spacing": "\(Int(spacing))"]) { device throws(RenderingError) in
+            let colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
+            return try Resolution.fullHD.textures(on: device, velocity2DTexture).enumerated().map { index, vectors in
+                TrailLayer(FlowField(ChartPicture(vectors, across: 0...1, up: 0...1), second: .down), time: Double(index) * 0.5, speed: 0.1, spacing: spacing, colors: colors)
+            }
+        } answer: { _, _, picture in
+            [picture.drawn(on: 1e-3...0.98)]
+        }
+    }
+
     [8, 32].forEach { steps in
         registerLayers("StreakLayer.passes", tags: ["steps": "\(steps)"]) { device throws(RenderingError) in
             let colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
