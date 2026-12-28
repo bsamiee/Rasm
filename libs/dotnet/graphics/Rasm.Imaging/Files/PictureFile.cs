@@ -245,14 +245,16 @@ public closed record PictureFile {
 
     private static IO<OpenedImage> Image(Input input)
         => (input.Family, input.File.Page) switch {
-            (ImageFamily.Pdf, var page) => IO.lift(() => {
-                using Stream document = Reader(input.Bytes);
-                using MemoryStream picture = new();
-                int pages = Conversion.GetPageCount(document, leaveOpen: true);
-                document.Position = 0;
-                Conversion.SavePng(picture, document, page, leaveOpen: true);
-                return (Pixels: new ReadOnlyMemory<byte>(picture.ToArray()), Pages: pages);
-            }).Bind(sheet => RasterFiles.Image(sheet.Pixels, input.File.Name).Map(image => image with { Pages = IO.pure(sheet.Pages) })),
+            (ImageFamily.Pdf, var page) when OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() || OperatingSystem.IsBrowser()
+                || OperatingSystem.IsAndroidVersionAtLeast(31) || OperatingSystem.IsIOSVersionAtLeast(17, 4) || OperatingSystem.IsMacCatalystVersionAtLeast(17, 4) => IO.lift(() => {
+                    using Stream document = Reader(input.Bytes);
+                    using MemoryStream picture = new();
+                    int pages = Conversion.GetPageCount(document, leaveOpen: true);
+                    document.Position = 0;
+                    Conversion.SavePng(picture, document, page, leaveOpen: true);
+                    return (Pixels: new ReadOnlyMemory<byte>(picture.ToArray()), Pages: pages);
+                }).Bind(sheet => RasterFiles.Image(sheet.Pixels, input.File.Name).Map(image => image with { Pages = IO.pure(sheet.Pages) })),
+            (ImageFamily.Pdf, _) => IO.fail<OpenedImage>(Fault.Of(ImagingReason.Unsupported, input.Family)),
             (ImageFamily.Tiff, var page) => TiffFiles.Image(input.Bytes, input.File.Name, page),
             (_, not 0) => IO.fail<OpenedImage>(Fault.Of(ImagingReason.NoSamples, input.File)),
             (ImageFamily.Exr, _) => ExrSource.Opened(input.Bytes, input.File.Name, partial: false).Map(static source => source.Image),
