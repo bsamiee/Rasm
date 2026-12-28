@@ -1,11 +1,12 @@
 """Resources owned per enabled extension or per open Blender file."""
 
-from collections.abc import Callable, Generator
-from contextlib import AbstractContextManager, contextmanager, ExitStack
+from collections.abc import Callable, Generator, Hashable
+from contextlib import AbstractContextManager, contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import bpy
+from cachetools import LRUCache
 from expression import NOTHING, Ok, Option, Some
 
 from rasm.addons.lifecycle.callbacks import reported_listener
@@ -93,6 +94,17 @@ class Resource[T]:
         return ((Tier.RESOURCES, self.held(identity)),)
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def bounded_cache[K: Hashable, V](limit: float, size: Callable[[V], float] | None = None, /) -> Resource[LRUCache[K, V]]:
+    """Return a cache for values computed from the open file, dropping the least recently read once their sizes pass the limit.
+
+    Each value counts as one unless `size` measures it. A value above the whole limit raises `ValueError` when stored.
+    """
+    return Resource(made=lambda _identity: nullcontext(LRUCache[K, V](limit, getsizeof=size)), file_scoped=True)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Resource"]
+__all__ = ["Resource", "bounded_cache"]
