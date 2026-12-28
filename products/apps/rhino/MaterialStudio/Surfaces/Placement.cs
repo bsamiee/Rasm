@@ -21,9 +21,7 @@ using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -166,9 +164,7 @@ internal static class Placement {
                 Emphasis = Emphasis.Primary,
             },
             s_along, s_up, s_return, s_bed,
-            Row.Show<StudioState>("Cuts", static state => new View.Text(state.Bench.SettingOut.Map(held => Counted(state, held)).IfNone("")) { Role = TypeRole.Note }) with {
-                Shown = static state => state.Bench.SettingOut.IsSome,
-            },
+            StudioTools.Note("Cuts", static state => state.Bench.SettingOut.Map(held => Counted(state, held))),
             Row.Each<StudioState, (string Name, double Along, double Narrowest, int Bought)>("Starts", static state => state.Bench.SettingOut.Bind(static held => held.Counted).Map(static count => count.Starts)) with {
                 Ordered = false,
                 Removable = false,

@@ -39,7 +39,7 @@ internal sealed partial class Reach {
 
     public static readonly Reach Uses = new(Objects.Tally,
         static state => state.Worn.Map<MaterialTarget>(static worn => new MaterialTarget.Uses(worn.Id)),
-        static state => state.Worn.Map(static worn => $"Everything with {LocalText.Isolated(worn.Name)}").IfNone(""));
+        static state => state.Worn.Match(Some: static worn => $"Everything with {LocalText.Isolated(worn.Name)}", None: static () => "Everything with this material"));
 
     private const int Told = 2;
 

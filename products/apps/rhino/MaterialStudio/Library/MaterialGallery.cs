@@ -1,5 +1,6 @@
 using System.Globalization;
 using MaterialStudio.Delivery;
+using MaterialStudio.Editing;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -116,7 +117,7 @@ internal static class MaterialGallery {
             _ => Fault.Of(SkiaReason.Unfit, transfer),
         };
 
-    private static IO<Unit> Looking(StudioState state, FilePath photo) => Asking(state, query => query.By(Some(photo))) >> StudioPanel.Open(state.Document, StudioTools.Find);
+    internal static IO<Unit> Looking(StudioState state, FilePath photo) => Asking(state, query => query.By(Some(photo))) >> StudioPanel.Open(state.Document, StudioTools.Find);
 
     private static IO<Unit> Pasted(StudioState state, SKData picture)
         => from folder in IO.lift(static () => Session.SettingsFolder)
@@ -160,6 +161,11 @@ internal static class MaterialGallery {
         },
         Row.Change<StudioState>("Use Every Color", static state => Marked(state, static photo => photo with { LeftOut = [] })) with {
             Shown = static state => Query(state).Photo.Exists(static photo => !photo.LeftOut.IsEmpty),
+        },
+        Row.Run<StudioState>("Mix From This Photo…", static state => state.Finish.Bind(static finish => Blend.Of(finish.Design).Find(static blend => blend.Kiln.IsSome))
+            .Map(blend => PhotoLots.Ask(state, blend)).ToFin(Fault.Of(RhinoReason.Missing, nameof(Blend)))) with {
+            Shown = static state => state.Gallery.Photo.IsSome && HasPhoto(state) && state.Finish.Exists(static finish => Blend.Of(finish.Design).Exists(static blend => blend.Kiln.IsSome)),
+            Help = "Makes the lots of the material in hand from the colors of the marked wall. The mortar is left out.",
         },
         Row.Change<StudioState>("Stop Looking for the Photo", static state => Asked(state, static query => query.By(None))) with { Shown = HasPhoto },
         Row.Of<StudioState, Seq<PaletteColor>>("Colors", static state => Query(state).Colors.Map(static palette => palette.Colors),
@@ -256,7 +262,7 @@ internal static class MaterialGallery {
 
     private static Row<StudioState> Told(string text) => Row.Show<StudioState>(text, _ => new View.Text(text) { Role = TypeRole.Note });
 
-    private static View Swatches(Bound<Seq<PaletteColor>> bound, bool weighed) {
+    internal static View Swatches(Bound<Seq<PaletteColor>> bound, bool weighed) {
         Seq<PaletteColor> colors = bound.Value.IfNone([]);
         Sizing side = new Sizing.Fixed(new StyleLength { Controls = 0.6f });
         return new View.Flex(PhysicalAxis.Horizontal, colors.Map((color, index) => (View)new View.Flex(PhysicalAxis.Horizontal,
