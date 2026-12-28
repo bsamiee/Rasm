@@ -85,6 +85,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
 
 [[gnu::always_inline]] inline auto material_dust::operator()(const Surface_state held) const -> Surface_state {
     constexpr float kilograms_a_year = 365.2425e-6F;
+    constexpr float mineral = 2650.0F;
     const auto& around = held.surroundings;
     const float pixel = held.site.footprint();
     const auto [slope, convexity] = held.shape(reach);
@@ -109,7 +110,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
     const float open = metal::exp(-shadow * (1.0F - specks)) * bare * hairs.clear;
     const Dual<2> loose = around.loose + depth;
     const float3 matter = safe_div(around.matter * around.loose.value + float3(color) * depth.value, float3(loose.value), around.matter);
-    return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), 1.0F), 1.0F), 1.0F - open, held.constituent)
+    return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), 1.0F), 1.0F), 1.0F - open, held.constituent, 1.0F - metal::min(density / mineral, 1.0F))
         .with<&Surface_state::surroundings, &Surface_state::coat, &Surface_state::deposit>(
             with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, loose, matter), held.coat + depth + hairs.height, metal::max(held.deposit, 1.0F - open));
 }
