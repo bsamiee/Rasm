@@ -47,7 +47,9 @@ typedef struct imaging_glyph_page {
     uint32_t letters SUPPLIED("Letters of the text");
     uint32_t areas PARAMETER(parameter_unit_one, 1.0F, 4.0F, "Parts along a side of a cell in which the ink of character and picture are compared");
     metal_seed_parameters seed;
-    metal_grid_origin texels SUPPLIED("Texels across and down the picture of cells laid before");
+    metal_grid_origin texels SUPPLIED(
+        "Texels across and down the picture of cells laid before. For a page without rows its cells across and down, which the plan counts where this is 0. A part states "
+        "those of the whole, the size of its choices");
     metal_grid_origin origin SUPPLIED("Pixel of the whole page at the first pixel of this one");
     metal_grid_origin whole SUPPLIED(
         "Pixels of the whole page where this one is a part of it, 0 where it is all of it. A part takes the characters and inks, and any cells and contours, that the whole was set in at any size");

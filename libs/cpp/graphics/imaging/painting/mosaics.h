@@ -102,7 +102,8 @@ typedef struct SUBJECT(pattern) imaging_mosaic {
     imaging_mosaic_fitting fitting;
     imaging_mosaic_leading leading MEANING("Read for a drawing");
     metal_grid_origin texels SUPPLIED(
-        "Texels across and down the picture of points, that of tesserae laid before, or a drawing of another size than the whole picture. The plan counts the pieces of a lattice");
+        "Texels across and down the picture of points, that of tesserae laid before, or a drawing of another size than the whole picture. For a lattice its pieces across and down, "
+        "which the plan counts where this is 0. A part states those of the whole, the colors less twice imaging_mosaic_margin");
     uint32_t numbers SUPPLIED("Greatest number in a drawing or in pieces of the caller's own");
     metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
     metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the colors, and any tesserae, contours and drawing, that the "

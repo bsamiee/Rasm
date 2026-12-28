@@ -12,7 +12,9 @@ extension imaging_mosaic {
         writing results: [imaging_mosaic_role: any MTLTexture] = [:], on stream: Pass.Plan.Stream? = nil, step: Int? = nil
     ) -> Pass.Plan {
         var record = self
-        (laid[.tesserae] ?? laid[.points] ?? laid[.drawing]).map { table in record.texels = .init(x: UInt32(table.width), y: UInt32(table.height)) }
+        let margins = arrangement == .lattice ? 2 * Int(imaging_mosaic_margin) : 0
+        let table = arrangement == .lattice ? laid[.colors] : laid[.tesserae] ?? laid[.points] ?? laid[.drawing]
+        table.map { table in record.texels = .init(x: UInt32(clamping: table.width - margins), y: UInt32(clamping: table.height - margins)) }
         let written = shown.map { target in results.merging([.shown: target]) { _, target in target } } ?? results
         let read = guides.roles(from: imaging_mosaic_role.guides).merging(laid) { guide, _ in guide }.merging([.picture: picture]) { _, picture in picture }
         return Pass.Plan(
@@ -29,7 +31,7 @@ extension imaging_glyph_page {
         into shown: (any MTLTexture)? = nil, writing results: [imaging_glyph_role: any MTLTexture] = [:], on stream: Pass.Plan.Stream? = nil, step: Int? = nil
     ) -> Pass.Plan {
         var record = self
-        laid[.cells].map { table in record.texels = .init(x: UInt32(table.width), y: UInt32(table.height)) }
+        (laid[.cells] ?? laid[.choices]).map { table in record.texels = .init(x: UInt32(table.width), y: UInt32(table.height)) }
         let written = shown.map { target in results.merging([.shown: target]) { _, target in target } } ?? results
         let read = guides.roles(from: imaging_glyph_role.guides).merging(laid) { guide, _ in guide }.merging([.picture: picture, .sheet: sheet]) { _, given in given }
         return Pass.Plan(
