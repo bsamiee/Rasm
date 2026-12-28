@@ -14,10 +14,10 @@ namespace Rasm.Imaging.Print;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Screening(Print_process Process, Vector2 Corner, int Rounds) : PositionalOperation;
+public sealed record Screening(PrintProcess Process, float TexelSize, Vector2 Corner, int Rounds) : PositionalOperation;
 
 public sealed record Halftone(
-    [property: Description("Inks, plates, press and stock")] Print_process Process,
+    [property: Description("Plates in print order with their inks and screens, press and paper")] PrintProcess Process,
     [property: Description("Distance between neighboring dots of the first plate")] ShortSideLength Size) : IEffect<Halftone>, IDomains<Halftone> {
     public static Seq<DomainRule<Halftone>> Domains { get; } = [
         DomainRule.Of(static (Halftone state) => state.Size, static _ => Scale.Free with { Usual = Some((0.005d, 0.08d)) }),
@@ -26,7 +26,7 @@ public sealed record Halftone(
     public static Halftone Default { get; } = new(print_process_newsprint with { count = 1u }, ShortSideLength.Create(PixelExtent.Reference.Share(8d)));
     public static Halftone Newsprint { get; } = Default with { Process = print_process_newsprint };
     public static Halftone Offset { get; } = Default with { Process = print_process_offset };
-    public static Halftone Risograph { get; } = Default with { Process = print_process_risograph.Screened(static screen => screen with { ruling = 75f, lattice = screen_lattice_square, mark = screen_mark_round, grain = default }) };
+    public static Halftone Risograph { get; } = Default with { Process = ((PrintProcess)print_process_risograph).Screened(static screen => screen with { ruling = 75f, lattice = screen_lattice_square, mark = screen_mark_round, grain = default }) };
     public static Halftone ScreenPrint { get; } = Default with { Process = print_process_screen_print };
 
     [Description("Mark every plate prints in place of its own")]
@@ -49,12 +49,13 @@ public sealed record Halftone(
         PixelExtent canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent);
         Vector2 origin = context.Window.Map(static region => new Vector2(region.Origin.X, region.Origin.Y)).IfNone(Vector2.Zero);
         ColorEncoding light = ColorMetadata.LinearSrgb.Encoding;
-        float ruling = Process.plates[0].screen.ruling;
+        float ruling = Process.Plates.Head.Map(static plate => plate.Settings.screen.ruling).IfNone(0f);
         float texel = (float)(UnitsNet.Length.FromInches(1m).Meters.ToDouble() / (ruling * Size.Pixels(canvas)));
-        Print_process inked = Mark.Fold(Process, static (held, mark) => held.Screened(screen => screen with { mark = mark })).Inked(Inks.Map(ink => light.Gamut.Linear(ink).AsVector3())) with { texel_size = texel };
-        return from valid in Fault.Unless(float.IsNormal(texel) && texel > 0f && Process.count is >= 1u and <= (uint)Print_limit.plates && Rounds is >= 1 and <= 32, ImagingReason.Range, (Size, ruling, Process.count, Rounds))
-               let process = Paper.Map(paper => light.Gamut.Linear(paper).AsVector3()).Fold(inked, static (held, paper) => held.On(paper))
+        PrintProcess inked = Mark.Fold(Process, static (held, mark) => held.Screened(screen => screen with { mark = mark })).Colored(Inks);
+        return from plates in Process.Valid
+               from valid in Fault.Unless(float.IsNormal(texel) && texel > 0f && Rounds is >= 1 and <= 32, ImagingReason.Range, (Size, ruling, Rounds))
                let corner = (origin - new Vector2(canvas.Width, canvas.Height) / 2f) * texel
-               select Some<EffectResult>(new PixelPass.Positional(input.Converted(context.Encoding, light), new Screening(process, corner, Rounds)).Converted(light, context.Encoding));
+               select Some<EffectResult>(new PixelPass.Positional(input.Converted(context.Encoding, light),
+                   new Screening(Paper.Fold(inked, static (held, paper) => held.On(paper)), texel, corner, Rounds)).Converted(light, context.Encoding));
     }
 }

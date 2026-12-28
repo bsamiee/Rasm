@@ -14,11 +14,6 @@ public sealed partial class EngravingRelief {
     public static readonly EngravingRelief Normal = new();
 }
 
-public closed partial record Printing {
-    public sealed record Engraving(PixelPass Picture, PixelPass Palette, Option<(EngravingRelief Kind, PixelPass Picture)> Relief,
-        Engraved_lines First, Engraved_lines Crossing, float Spacing, float Bend) : Printing;
-}
-
 public sealed record LineEngraving : IEffect<LineEngraving>, IDomains<LineEngraving> {
     public static LineEngraving Default { get; } = new();
 

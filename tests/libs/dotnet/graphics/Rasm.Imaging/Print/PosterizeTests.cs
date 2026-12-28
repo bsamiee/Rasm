@@ -25,7 +25,7 @@ public sealed class PosterizeTests {
         Property<Posterize, int> levels = Property.Of(static (Posterize state) => state.Levels);
 
         Assert.True(levels.Written(Posterize.Default, 257).ThrowIfFail().Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
-        _ = Expect.FailedReason(levels.Written(Posterize.Default, 1), SkiaReason.Range);
+        _ = Expect.FailedReason(levels.Written(Posterize.Default, 1), EditingReason.Range);
     }
 
     [Theory]

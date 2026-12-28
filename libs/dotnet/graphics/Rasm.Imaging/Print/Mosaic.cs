@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -14,13 +13,6 @@ using Wacton.Unicolour.Datasets;
 namespace Rasm.Imaging.Print;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public closed partial record Tiling {
-    public sealed record MosaicCells(PixelPass Input, double Cell, float Grout, float Bevel, Vector2 Light, Unicolour GroutColor, ColorEncoding Encoding) : Tiling;
-
-    public sealed record MosaicSites(
-        PixelPass Input, float Pitch, NoiseBasis Sites, HashSeed Seed, float Grout, float Bevel, Vector2 Light, Unicolour GroutColor, ColorEncoding Encoding) : Tiling;
-}
 
 public closed record Mosaic : IEffect<Mosaic>, IDomains<Mosaic> {
     public sealed record Square : Mosaic;
