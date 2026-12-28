@@ -317,7 +317,7 @@ internal sealed class CommandScope {
             Work.FusedChain chain => Image(chain.Source).Bind(source => Published(node, source).Match(
                 Some: target => Wrap(target).Bind(destination => Colored(chain, source, destination, Deferred).Map(_ => destination)),
                 None: () => Transform(node, chain.Source, Fin.Succ, (read, destination) => Colored(chain, read, destination, identity)))).Map(static image => new Made(image)),
-            Work.Layers layers => Operated(node, layers.Backdrop, _ => Passes.Layers.Stated(layers.Backdrop, layers.Laid)),
+            Work.Layers layers => Operated(node, layers.Backdrop, _ => Passes.Layers.Stated(layers.Backdrop, layers.Laid), numbers: false),
             Work.Run run => Ran(node, run).Bracket(),
             Work.Planned { Stated.Outputs: var outputs, Plan: var plan } => Planned(node, plan, outputs).Bracket(),
             Work.Output output => IO.lift(() => Claimed(node, output)),
