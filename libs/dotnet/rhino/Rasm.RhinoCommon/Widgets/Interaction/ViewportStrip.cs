@@ -8,7 +8,7 @@ using Rasm.RhinoCommon.Widgets.Details;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
-using Rasm.Typography;
+using Rasm.Unicode;
 using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;

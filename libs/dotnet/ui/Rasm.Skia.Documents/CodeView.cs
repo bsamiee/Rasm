@@ -11,6 +11,7 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
+using Rasm.Unicode;
 using SkiaSharp;
 
 namespace Rasm.Skia.Documents;

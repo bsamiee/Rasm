@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Version>0.1.0</Version>
+        <Description>Order Persian, Arabic and Hebrew with joined letters for a program that draws from left to right, and case and cut text of any script into lines, words and characters, with no font and no native library</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup>
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="Meziantou.Framework.Unicode" />
+        <PackageReference Include="Meziantou.Framework.Unicode.Dictionaries" />
+        <PackageReference Include="SuperLinq" />
+    </ItemGroup>
+</Project>

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using HarfBuzzSharp;
+using Rasm.Unicode;
 using SkiaSharp;
 
 namespace Rasm.Typography;
@@ -11,12 +12,6 @@ public enum FontVariant {
     Normal,
     Superscript,
     Subscript,
-}
-
-public enum TextCase {
-    Written,
-    Upper,
-    Lower,
 }
 
 public enum UnderlineStyle {

@@ -5,6 +5,7 @@ using System.Text;
 using HarfBuzzSharp;
 using Meziantou.Framework;
 using Rasm.Traversals;
+using Rasm.Unicode;
 using SkiaSharp;
 
 namespace Rasm.Typography;
@@ -42,7 +43,7 @@ internal static class TextRuns {
             from face in FaceSegments(fonts, fullText.AsSpan(run.Start, run.Length), run.Style, culture)
             let instance = fonts.Instance(face.Typeface, run.Style)
             let start = run.Start + face.Start
-            from piece in Bidi.Segments(bidi.Levels.Span.Slice(start, face.Length), start)
+            from piece in bidi.Runs(start, start + face.Length)
             from script in ScriptSegments(fullText, piece.Start, piece.End - piece.Start, run.Style)
             select (script.Start, script.Length, script.Style, instance, piece.Level)).Strict();
 
@@ -50,7 +51,7 @@ internal static class TextRuns {
         if (style.Mask.IsSome || style.Script.IsSome)
             return [(start, length, style)];
         List<(int Start, int Length, TextStyle Style)> scripts = [];
-        foreach (UnicodeScriptRun run in Unicode.EnumerateScriptRuns(fullText.AsSpan(start, length))) {
+        foreach (UnicodeScriptRun run in Meziantou.Framework.Unicode.EnumerateScriptRuns(fullText.AsSpan(start, length))) {
             TextStyle scripted = style with { Script = Script.Parse(UnicodeScripts.GetIso15924Code(run.Script)) };
             (int first, int end) = (start + run.Index, start + run.Index + run.Length);
             while (first < end) {
@@ -72,7 +73,7 @@ internal static class TextRuns {
         if (!text.ContainsAnyExceptInRange('\0', (char)(EnclosingKeycap - 1)) && Covers(primary, text))
             return [(0, text.Length, face)];
         List<(int Start, int Length, SKTypeface Typeface)> clusters = [];
-        foreach (System.Range cluster in Unicode.EnumerateGraphemeClusters(text)) {
+        foreach (System.Range cluster in Meziantou.Framework.Unicode.EnumerateGraphemeClusters(text)) {
             (int start, int length) = cluster.GetOffsetAndLength(text.Length);
             SKTypeface fallback = Fallback(fonts, text.Slice(start, length), style, primary, culture).IfNone(face);
             if (clusters.Count > 0 && ReferenceEquals(clusters[^1].Typeface, fallback))

@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using Meziantou.Framework;
+using Rasm.Unicode;
 using SkiaSharp;
 
 namespace Rasm.Typography;
@@ -330,5 +331,5 @@ public sealed record TextEditorState(TextSelection Selection, string SavedText) 
     }
 
     private static Seq<int> WordBreaks(string text, Option<TextLayout> layout)
-        => TextLayout.Matching(text, layout).Map(static set => set.Paragraph.WordBoundaries).IfNone(() => TextBoundaries.Words(text, CultureInfo.InvariantCulture));
+        => TextLayout.Matching(text, layout).Map(static set => set.Paragraph.WordBoundaries).IfNone(() => TextBoundaries.Words(text));
 }

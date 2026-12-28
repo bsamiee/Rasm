@@ -65,6 +65,7 @@
         <ProjectReference Include="../../observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
+        <ProjectReference Include="../../typography/Rasm.Unicode/Rasm.Unicode.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">

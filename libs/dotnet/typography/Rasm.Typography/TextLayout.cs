@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Geometry.Curves;
 using Rasm.Traversals;
+using Rasm.Unicode;
 using SkiaSharp;
 
 namespace Rasm.Typography;

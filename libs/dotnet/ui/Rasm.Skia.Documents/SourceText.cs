@@ -8,6 +8,7 @@ using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Traversals;
 using Rasm.Typography;
+using Rasm.Unicode;
 using SuperLinq;
 
 namespace Rasm.Skia.Documents;
