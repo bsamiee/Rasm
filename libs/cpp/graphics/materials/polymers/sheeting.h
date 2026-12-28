@@ -53,6 +53,8 @@ typedef struct SUBJECT(joints) material_lapping {
 #endif
 } material_lapping;
 
+ROWS(material_patches);
+
 typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_sheeting {
     material_constituent body MEANING("Plastic, resin or paper of the sheet");
     material_strip strip;
@@ -68,7 +70,10 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_sheeting {
     float flattening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief below that the press irons out") USUAL(0.0F, 0.7F);
     float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hollows left below that a sheet pressed on them sinks into");
     float matting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Gloss the pores of what lies below cost the face");
-    material_patches air MEANING("Pockets where it does not touch what it lies on, and where one lap does not touch the next");
+    material_patches_rows air MEANING("Places it does not touch what it lies on, of any number of kinds. It stands over those of the first, which also part one lap from the next, and later ones are "
+                                      "too fine to lift it, as "
+                                      "where an adhesive never wetted the face");
+    float pressure PARAMETER(parameter_unit_one, -4.0F, 4.0F, "How much harder than usual it was rubbed down, in standard deviations, which closes every kind of them at once") USUAL(-1.0F, 2.0F);
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height the sheet stands over a pocket") USUAL(0.0F, 0.0005F);
     float drawing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the edges it is drawn tight over and of the hollows it bridges, 0 for a sheet laid without a pull") USUAL(0.0F, 0.1F);
     material_marks grains MEANING("Dust and grit caught beneath it, a depth below 0 standing the sheet up in a tent around each");
@@ -172,14 +177,17 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const bool spans = loose == 0U && drawing * held.surroundings.finest > 0.0F;
         const Dual<2> bridge = spans ? max(-local_relief(held, drawing).without_unresolved_variance(), 0.0F) : Dual<2>();
         const float tight = spans ? metal::saturate(held.shape(drawing).convexity.x * drawing) : 0.0F;
-        const float parted = surest * (metal::saturate(bridge.value / parting) - tight);
+        const float parted = surest * (metal::saturate(bridge.value / parting) - tight) - pressure;
         const Impression tents = grains.active() ? grains.landed(at) : Impression{};
         const float speck = metal::saturate(2.0F * safe_div(tents.rise.value, -grains.depth * grains.size) - 1.0F);
-        const material_patches apart = with<&material_patches::seed>(air, branch(seed, 2U) + air.seed);
-        const Dual<2> pockets = apart(at, parted);
+        const auto apart = [&](const uint index) {
+            const material_patches own = air.first[index];
+            return with<&material_patches::seed>(own, branch(branch(seed, 2U), index) + own.seed);
+        };
+        const Dual<2> pockets = 1.0F - fold(Steps<field_rows_limit>(air.count), Dual<2>(1.0F), [&](const uint index, const Dual<2> closed) { return closed * (1.0F - apart(index)(at, parted)); });
         const Dual<2> lifted = pockets + (1.0F - pockets) * tents.pressed;
-        const Dual<2> pillow = lift > 0.0F ? max(with<&material_patches::border>(apart, air.size)(at, parted) * 2.0F - 1.0F, 0.0F) * lift : Dual<2>();
-        const float between = laps.width > 0.0F ? with<&material_patches::share, &material_patches::seed>(apart, 1.0F - laps.cling, branch(seed, 3U))(at).value : 0.0F;
+        const Dual<2> pillow = lift > 0.0F && air.count > 0U ? max(with<&material_patches::border>(apart(0U), air.first[0].size)(at, parted) * 2.0F - 1.0F, 0.0F) * lift : Dual<2>();
+        const float between = laps.width > 0.0F && air.count > 0U ? with<&material_patches::share, &material_patches::seed>(apart(0U), 1.0F - laps.cling, branch(seed, 3U))(at).value : 0.0F;
         const float gaps = (wound.layers.value - 1.0F) * between;
 
         // --- [BODY]
