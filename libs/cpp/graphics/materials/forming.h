@@ -287,6 +287,7 @@ template <bool Loses, typename Stage, auto... Part>
     const auto run = [&]() __attribute__((always_inline)) {
         const Surface_location stock = state[index].stock;
         const Dual<2> ground = state[index].coat;
+        const Dual<2> bed = state[index].bed;
         const Surface_state held = material_has_losses ? past().given(state[index]) : state[index];
         const auto form = [&](const Stage& own) __attribute__((always_inline)) {
             const Stage whole = stated<Part...>(own);
@@ -302,7 +303,7 @@ template <bool Loses, typename Stage, auto... Part>
             }
         };
         material_is_varied ? formed_following(Stage_controls<Stage>{record, following, index}, state[index], form) : void(state[index] = form(record));
-        Loses ? void() : bury(ground, held.surroundings.loose, state[index]);
+        Loses ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
         material_has_losses ? past().settle(stock, ground, held.stock, state[index]) : void();
     };
     const bool skips = material_has_losses ? past().skipped() : false;
