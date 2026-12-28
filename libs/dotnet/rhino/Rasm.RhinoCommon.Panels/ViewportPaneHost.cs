@@ -51,16 +51,6 @@ internal sealed class ViewportPaneHost : IPaneHost {
            from typed in when(OperatingSystem.IsWindows() && _area.IsSome, HeldKeys.Pressed.Within(Pressed)).As()
            select unit;
 
-    public void Dispose() {
-        Presented = unitIO;
-        EnvIO? scope;
-        lock (_pending)
-            scope = Interlocked.Exchange(ref _scope, value: null);
-
-        scope?.Source.Cancel();
-        scope?.Dispose();
-    }
-
     // --- [KEYBOARD]
 
     internal static Func<NSEvent, Option<NSResponder>, bool>? InterceptsKey(RhinoDoc document) => OperatingSystem.IsMacOS() ? Allowed(document) : null;
@@ -196,5 +186,17 @@ internal sealed class ViewportPaneHost : IPaneHost {
                    : IO.pure(Option<double>.None)
                from pointed in Sent(Some(new Spot(new Vector2(at.X, at.Y), relative, region.Key, read)))
                select unit;
+    }
+
+    // --- [CLEANUP]
+
+    public void Dispose() {
+        Presented = unitIO;
+        EnvIO? scope;
+        lock (_pending)
+            scope = Interlocked.Exchange(ref _scope, value: null);
+
+        scope?.Source.Cancel();
+        scope?.Dispose();
     }
 }

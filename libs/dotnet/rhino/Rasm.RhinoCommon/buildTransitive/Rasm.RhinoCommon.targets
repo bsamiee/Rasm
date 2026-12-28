@@ -1,8 +1,8 @@
 <Project>
 
-    <!-- [ITEMS] ─────────────────────────────────────────────────────────────────────── -->
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Analyzer Options">
+    <ItemGroup>
         <EditorConfigFiles Include="$(MSBuildThisFileDirectory)Rasm.RhinoCommon.globalconfig" />
     </ItemGroup>
 </Project>

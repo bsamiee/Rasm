@@ -89,12 +89,12 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
 
     public IO<SKImage> Picture(ViewCaptureSettings settings)
         => (from captured in use(IO.lift(() => Optional(ViewCapture.CaptureToBitmap(settings)).ToFin(Fault.Of(RhinoReason.Missing, settings))))
-            from seat in IO.lift(() => Optional(settings.GetViewport()).Bind(static viewport => Optional(viewport.ParentView)).Bind(_area.Region)
+            from region in IO.lift(() => Optional(settings.GetViewport()).Bind(static viewport => Optional(viewport.ParentView)).Bind(_area.Region)
                 .Filter(static held => held.Frame.Width > 0f)
                 .ToFin(Fault.Of(RhinoReason.Missing, settings)))
             from behind in use(BitmapImages.Of(captured))
-            from still in Session.Renderer(Some(seat.Key))
-            from picture in (still with { Behind = Some(behind) }).Image(scale: captured.Width / seat.Frame.Width)
+            from still in Session.Renderer(Some(region.Key))
+            from picture in (still with { Behind = Some(behind) }).Image(scale: captured.Width / region.Frame.Width)
             select picture).Bracket().OnMainThread;
 
     public void Dispose() => Interlocked.Exchange(ref _scope, value: null)?.Dispose();

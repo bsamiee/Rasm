@@ -27,7 +27,7 @@ namespace Rasm.RhinoCommon.Panels;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ViewportArea : IDisposable {
-    private sealed record Seat(RhinoView View) {
+    private sealed record ViewState(RhinoView View) {
         internal Key Key { get; } = new Key.Ordinal(View.RuntimeSerialNumber);
         internal Option<nint> Handle { get; } = OperatingSystem.IsMacOS() ? Viewports.Content(View) : Some(View.Handle);
         internal LuminanceRange Shades { get; init; } = Shaded(View);
@@ -37,7 +37,7 @@ internal sealed class ViewportArea : IDisposable {
     }
 
     private sealed record Held {
-        internal HashMap<Key, Seat> Views { get; init; }
+        internal HashMap<Key, ViewState> Views { get; init; }
         internal HashMap<Key, (LuminanceRange Shades, Option<CameraSample> Camera)> Underlays { get; init; }
         internal Seq<BoundingBox> Subjects { get; init; }
         internal bool Moving { get; init; }
@@ -78,11 +78,6 @@ internal sealed class ViewportArea : IDisposable {
         => Scopes.Transfer(() => new ViewportArea(doc, host, viewports, targets, subjects, pictures),
             static area => (area.Watches >> area.Covered >> area.Aimed).Scoped(Some(area._watched)).Map(_ => area));
 
-    public void Dispose() {
-        _watched.Dispose();
-        Frames.Dispose();
-    }
-
     private IO<Unit> Watches
         => from viewed in (Viewports.Topology.In(_doc).Signal() + DocumentEvents.ViewsReady.In(_doc).Signal()
                    + Viewports.Framed(_doc).Distinct(static view => view.RuntimeSerialNumber, static view => view.Floating).Signal())
@@ -92,10 +87,10 @@ internal sealed class ViewportArea : IDisposable {
                .PerTurn().Within(_ => Restaged)
            from pictured in HostEvent.Of(_pictures).Signal().PerTurn().Within(_ => Underlaid)
            from shaded in (RhinoAppearance.Changed + Viewports.ModeSwitched.In(_doc).Signal() + DisplayModes.Changed.Signal()).PerTurn().Within(_ =>
-               _held.SwapIO(static prior => prior with { Views = prior.Views.Map(static seat => seat with { Shades = Shaded(seat.View) }) }).Bind(_ => Underlaid))
+               _held.SwapIO(static prior => prior with { Views = prior.Views.Map(static state => state with { Shades = Shaded(state.View) }) }).Bind(_ => Underlaid))
            from moving in HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler, static handler => DisplayPipeline.DrawForeground -= handler)
                .Choose(args => Optional(args.Viewport?.ParentView).Bind(Of))
-               .Choose(_ => Some(_held.Value.Views.Exists(static (_, seat) => seat.View.InDynamicViewChange)).Filter(moves => moves != _held.Value.Moving))
+               .Choose(_ => Some(_held.Value.Views.Exists(static (_, state) => state.View.InDynamicViewChange)).Filter(moves => moves != _held.Value.Moving))
                .Within(moves => _held.SwapIO(prior => prior with { Moving = moves }).Bind(_ => Restaged))
            from holding in ShownWidget.Holding(_doc).Within(holds => _held.SwapIO(prior => prior with { Holding = holds }).Bind(_ => Restaged))
            select unit;
@@ -117,36 +112,36 @@ internal sealed class ViewportArea : IDisposable {
     // --- [COVERS]
 
     private IO<Unit> Covered
-        => from seats in IO.lift(() => toSeq(_doc.Views.GetViewList(ViewTypeFilter.All)).Filter(_viewports).Map(static view => new Seat(view)).Strict())
+        => from views in IO.lift(() => toSeq(_doc.Views.GetViewList(ViewTypeFilter.All)).Filter(_viewports).Map(static view => new ViewState(view)).Strict())
            from held in _held.SwapIO(prior => prior with {
-               Views = toHashMap(seats.Map(static seat => (seat.Key, seat))),
-               Moving = seats.Exists(static seat => seat.View.InDynamicViewChange),
+               Views = toHashMap(views.Map(static state => (state.Key, state))),
+               Moving = views.Exists(static state => state.View.InDynamicViewChange),
            })
-           from covered in _host.Cover(toSeq(seats.OrderBy(static seat => seat.View.Floating))
-               .Choose(static seat => seat.Handle.Map(handle => new CoveredView(seat.Key, handle))).Strict())
+           from covered in _host.Cover(toSeq(views.OrderBy(static state => state.View.Floating))
+               .Choose(static state => state.Handle.Map(handle => new CoveredView(state.Key, handle))).Strict())
            from underlaid in Underlaid
            select unit;
 
     private IO<Unit> Underlaid
         => from held in _held.ValueIO
            from pictures in _pictures.ValueIO
-           let next = held.Views.Map(seat => (seat.Shades, Camera: seat.Camera(pictures)))
+           let next = held.Views.Map(state => (state.Shades, Camera: state.Camera(pictures)))
            from kept in _held.SwapIO(prior => prior with { Underlays = next })
-           from laid in toSeq(held.Views.Values).IterM(seat => next.Find(seat.Key).Filter(under => held.Underlays.Find(seat.Key) != Some(under))
-               .Traverse(under => Laid(seat, under.Shades, under.Camera)).As().Map(static _ => unit))
+           from laid in toSeq(held.Views.Values).IterM(state => next.Find(state.Key).Filter(under => held.Underlays.Find(state.Key) != Some(under))
+               .Traverse(under => Laid(state, under.Shades, under.Camera)).As().Map(static _ => unit))
            select unit;
 
-    private IO<Unit> Laid(Seat seat, LuminanceRange shades, Option<CameraSample> camera)
+    private IO<Unit> Laid(ViewState state, LuminanceRange shades, Option<CameraSample> camera)
         => IO.lift(() => new Underlay(
                 Some(camera.Bind(static sample => sample.Tones).Match<ToneField>(Some: grid => grid with { Outside = Some(shades) }, None: () => new ToneField.Uniform(shades))),
-                OperatingSystem.IsMacOS() ? Pictured(seat, camera) : None))
-            .Transferring(underlay => _host.Beneath(seat.Key, underlay), static underlay => IO.lift(underlay.Dispose));
+                OperatingSystem.IsMacOS() ? Pictured(state, camera) : None))
+            .Transferring(underlay => _host.Beneath(state.Key, underlay), static underlay => IO.lift(underlay.Dispose));
 
     [SupportedOSPlatform("macos")]
-    private static Option<(ImageSource Source, SKRect Frame)> Pictured(Seat seat, Option<CameraSample> camera)
+    private static Option<(ImageSource Source, SKRect Frame)> Pictured(ViewState state, Option<CameraSample> camera)
         => from sample in camera
            from surface in sample.Surface
-           from view in seat.Handle.Bind(Viewports.Viewed)
+           from view in state.Handle.Bind(Viewports.Viewed)
            let frame = surface.Frame
            let size = new SKSize((float)view.Bounds.Width, (float)view.Bounds.Height)
            from held in surface.Picture.Retain()
@@ -176,15 +171,15 @@ internal sealed class ViewportArea : IDisposable {
            from active in IO.lift(() => Optional(_doc.Views.ActiveView).Bind(Of))
            from targets in _targets
            let axes = Appearance.WorldAxesIconSize.ToOption()
-           let regions = measured.Regions.Map(region => held.Views.Find(region.Key).Map(seat => region with {
-               Occupied = region.Occupied + Occupied(seat, region, axes),
-               Subjects = region.Subjects + Placed(held.Subjects, seat.View, region),
+           let regions = measured.Regions.Map(region => held.Views.Find(region.Key).Map(state => region with {
+               Occupied = region.Occupied + Occupied(state, region, axes),
+               Subjects = region.Subjects + Placed(held.Subjects, state.View, region),
            }).IfNone(region)).Strict()
            let indexed = toHashMap(regions.Map(static region => (region.Key, region)))
            let projected = (from key in active
-                            from seat in held.Views.Find(key)
+                            from state in held.Views.Find(key)
                             from region in indexed.Find(key)
-                            select targets.Map(target => (World: target, Screen: At(seat.View, region, seat.View.ActiveViewport.WorldToClient(target))))).IfNone([])
+                            select targets.Map(target => (World: target, Screen: At(state.View, region, state.View.ActiveViewport.WorldToClient(target))))).IfNone([])
            from placed in _placed.SwapIO(_ => new Placement { Regions = indexed, Targets = projected, Active = active })
            select measured with { Regions = regions, ActiveRegion = active, Moving = held.Moving, Holding = held.Holding, Targets = projected.Map(static target => target.Screen) };
 
@@ -201,9 +196,9 @@ internal sealed class ViewportArea : IDisposable {
             : new SKRect(client.Min(static at => at.X), client.Min(static at => at.Y), client.Max(static at => at.X), client.Max(static at => at.Y));
     }
 
-    private static Seq<SKRect> Occupied(Seat seat, StageRegion region, Option<float> axes)
-        => (OperatingSystem.IsMacOS() ? Subviews(seat, region.Frame) : [])
-            + axes.Filter(_ => seat.View.ActiveViewport.WorldAxesVisible).Map(side => LowerLeft(seat.View, region, side)).ToSeq();
+    private static Seq<SKRect> Occupied(ViewState state, StageRegion region, Option<float> axes)
+        => (OperatingSystem.IsMacOS() ? Subviews(state, region.Frame) : [])
+            + axes.Filter(_ => state.View.ActiveViewport.WorldAxesVisible).Map(side => LowerLeft(state.View, region, side)).ToSeq();
 
     private static SKRect LowerLeft(RhinoView view, StageRegion region, float side) {
         int bottom = view.ClientRectangle.Height;
@@ -213,8 +208,8 @@ internal sealed class ViewportArea : IDisposable {
     }
 
     [SupportedOSPlatform("macos")]
-    private static Seq<SKRect> Subviews(Seat seat, SKRect frame)
-        => seat.Handle.Bind(Viewports.Viewed).ToSeq().Bind(view => toSeq(view.Subviews).Filter(static subview => !subview.Hidden)
+    private static Seq<SKRect> Subviews(ViewState state, SKRect frame)
+        => state.Handle.Bind(Viewports.Viewed).ToSeq().Bind(view => toSeq(view.Subviews).Filter(static subview => !subview.Hidden)
             .Map(subview => view.ConvertRectFromView(subview.Bounds, subview))
             .Map(rect => SKRect.Create(
                 frame.Left + (float)rect.X,
@@ -282,4 +277,11 @@ internal sealed class ViewportArea : IDisposable {
 
     [SupportedOSPlatform("macos")]
     private IO<bool> Printed(DisplayPipeline display) => MetalFrame.Read(display, _doc.ModelAbsoluteTolerance).Map(static frame => frame.Printing);
+
+    // --- [CLEANUP]
+
+    public void Dispose() {
+        _watched.Dispose();
+        Frames.Dispose();
+    }
 }
