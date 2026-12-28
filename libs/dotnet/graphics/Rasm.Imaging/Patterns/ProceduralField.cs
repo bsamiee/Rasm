@@ -154,6 +154,7 @@ public closed record ProceduralField {
         public Option<Picture> Depth { get; init; }
         public Seq<VolumeGrid> Grids { get; init; }
         [Description("Light each mask lets pass, in the order of the masks. None for a dark card")] public Seq<Option<Picture>> Masks { get; init; }
+        [Description("Rows of effect_sprite whose light falls on the matter around them, from the boxes of VolumeForm.Sprites, and how many of them hold one. Placed by the same camera")] public Option<(KernelRows Rows, Option<KernelRows> Count)> Embers { get; init; }
         [Description("Meters to the first thing a lamp sees every way, with the camera that stands there and the place of the lamp among the others")] public Seq<(int Lamp, Camera Camera, Picture Depth)> Shades { get; init; }
     }
 

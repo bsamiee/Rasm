@@ -29,6 +29,7 @@ internal static class LitVolumes {
             (effect_volume_role.scene, volumes.Scene), (effect_volume_role.depth, volumes.Depth),
             .. volumes.Grids.Map(static (grid, number) => (effect_volume_role.grid + (uint)number, new PlannedSource(grid.Cells))),
             .. volumes.Masks.Somes().Map(static (picture, number) => (effect_volume_role.lamp + (uint)number, new PlannedSource(PictureCopies.WithMipmaps(Some(picture))))),
+            (effect_volume_role.sprites, PlannedSource.Of(volumes.Embers.Map(static embers => embers.Rows))), (effect_volume_role.sprite_count, PlannedSource.Of(volumes.Embers.Bind(static embers => embers.Count))),
             .. volumes.Shades.Map(static (shade, number) => (effect_volume_role.shade + (uint)number, new PlannedSource(shade.Depth))),
         ]).Following(stream.IsSome);
 
@@ -46,12 +47,13 @@ internal static class LitVolumes {
     internal static unsafe effect_volume_scene Stated(ProceduralField.Volumes held, PinnedMemory pins, Option<(Accumulation Settings, Option<DrawnSlices> Before)> stream = default) {
         VolumeScene scene = held.Settings;
         Option<DrawnSlices> before = stream.Bind(static frames => frames.Before);
+        Seq<Volume> volumes = scene.Volumes.Filter(volume => held.Embers.IsSome || volume.Form is not VolumeForm.Sprites).Strict();
         return new() {
             view = scene.View.Parameters(camera: Atmospheres.Upright(held.Camera), seed: new HashSeed(0, 0u, held.Stream).Parameters(), frame: before.Map(static drawn => drawn.Frame + 1u).IfNone(0u)),
-            volumes = pins.Of<effect_volume>(scene.Volumes.Map(volume => {
+            volumes = pins.Of<effect_volume>(volumes.Map(volume => {
                 effect_volume placed = Placed(volume, held.Time, held.Stream, held.Grids);
                 return placed with { fire = placed.fire with { brightness = placed.fire.brightness / (float)scene.White.CandelasPerSquareMeter } };
-            }).ToArray()), volume_count = (uint)scene.Volumes.Count,
+            }).ToArray()), volume_count = (uint)volumes.Count, sprite_capacity = held.Embers.Map(static embers => (uint)embers.Rows.Count).IfNone(0u),
             lamps = pins.Of<metal_light>(scene.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)scene.Lamps.Count,
             masks = pins.Of<light_mask>(scene.Masks.Map((mask, place) => Atmospheres.Upright(mask.Mask) with {
                 picture = new metal_filtered_texture { handle = held.Masks.At(place).Flatten().Map(_ => (ulong)held.Masks.Take(place + 1).Somes().Count).IfNone(0UL) },
