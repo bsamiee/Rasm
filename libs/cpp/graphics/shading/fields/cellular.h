@@ -282,7 +282,7 @@ struct Cells {
 
     template <typename Read>
     auto read(const Read taken) const {
-        return field_of([held = *this, taken](const auto& at) __attribute__((always_inline)) { return taken(held(at)); });
+        return field_of([held = *this, taken](const auto& at) __attribute__((always_inline)) { return by_reference([&]() __attribute__((always_inline)) { return taken(held(at)); }); });
     }
 
     auto distance() const {

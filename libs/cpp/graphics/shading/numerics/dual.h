@@ -102,7 +102,7 @@ struct Dual {
 
     [[gnu::always_inline]] friend auto operator-(const Dual& a) -> Dual { return a * -1.0F; }
 
-    [[gnu::always_inline]] friend auto operator+(const Dual& a, const float level) -> Dual { return {a.value + level, a.slope, a.curvature, a.variance, a.slope_covariance}; }
+    [[gnu::always_inline]] friend auto operator+(const Dual& a, const float level) -> Dual { return with<&Dual::value>(a, a.value + level); }
 
     [[gnu::always_inline]] friend auto operator+(const float level, const Dual& a) -> Dual { return a + level; }
 
@@ -111,16 +111,19 @@ struct Dual {
     [[gnu::always_inline]] friend auto operator-(const float level, const Dual& a) -> Dual { return -a + level; }
 
     [[gnu::always_inline]] friend auto operator*(const Dual& a, const float scale) -> Dual {
-        return {a.value * scale, a.slope * scale, a.curvature * scale, a.variance * (scale * scale), a.slope_covariance * (scale * scale)};
+        return by_reference(
+            [&]() __attribute__((always_inline)) -> Dual { return {a.value * scale, a.slope * scale, a.curvature * scale, a.variance * (scale * scale), a.slope_covariance * (scale * scale)}; });
     }
 
     [[gnu::always_inline]] friend auto operator*(const float scale, const Dual& a) -> Dual { return a * scale; }
 
     [[gnu::always_inline]] friend auto operator/(const Dual& a, const float divisor) -> Dual {
+        return by_reference([&]() __attribute__((always_inline)) -> Dual {
 #pragma METAL fp math_mode(safe)
-        const float inverse = 1.0F / divisor;
-        const float rate = metal::select(0.0F, inverse, metal::isfinite(inverse));
-        return {a.value * inverse, a.slope * rate, a.curvature * rate, a.variance * (rate * rate), a.slope_covariance * (rate * rate)};
+            const float inverse = 1.0F / divisor;
+            const float rate = metal::select(0.0F, inverse, metal::isfinite(inverse));
+            return {a.value * inverse, a.slope * rate, a.curvature * rate, a.variance * (rate * rate), a.slope_covariance * (rate * rate)};
+        });
     }
 
     [[gnu::always_inline]] friend auto operator+(const Dual& a, const Dual& b) -> Dual {
@@ -258,7 +261,7 @@ struct Dual {
         return a.mapped(level, level, level);
     }
 
-    [[gnu::always_inline]] friend auto saturate(const Dual& a) -> Dual { return min(1.0F, max(0.0F, a)); }
+    [[gnu::always_inline]] friend auto saturate(const Dual& a) -> Dual { return a.value > 0.0F && a.value < 1.0F ? a : Dual(metal::saturate(a.value)); }
 };
 
 template <int L, int N>
@@ -282,10 +285,12 @@ struct Dual_vector {
 
     template <int Rank>
     [[gnu::always_inline]] auto turned(const float2 heading) const -> Dual_vector {
-        return unrolled<0, Rank - 1>(*this, [&](const int plane, const Dual_vector& held) __attribute__((always_inline)) {
-            return made([&](const int axis) __attribute__((always_inline)) {
-                const float2 row = metal::select(float2(heading.x, -heading.y), heading.yx, bool2(axis == plane + 1));
-                return axis == plane || axis == plane + 1 ? held[plane] * row.x + held[plane + 1] * row.y : held[axis];
+        return by_reference([&]() __attribute__((always_inline)) -> Dual_vector {
+            return unrolled<0, Rank - 1>(*this, [&](const int plane, const Dual_vector& held) __attribute__((always_inline)) {
+                return made([&](const int axis) __attribute__((always_inline)) {
+                    const float2 row = metal::select(float2(heading.x, -heading.y), heading.yx, bool2(axis == plane + 1));
+                    return axis == plane || axis == plane + 1 ? held[plane] * row.x + held[plane + 1] * row.y : held[axis];
+                });
             });
         });
     }

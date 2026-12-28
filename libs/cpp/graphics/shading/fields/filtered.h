@@ -107,10 +107,12 @@ struct Place {
     [[gnu::always_inline]] auto tiled(const metal::vec<int, lanes> cells) const -> Place<Rank, N, Filtered, true> { return {at, pixel, cells, stream, phase}; }
 
     [[gnu::always_inline]] auto closed(const metal::float2x2 sides) const -> Place<Rank, N, Filtered, true> {
-        const Lattice_tiling tiling = lattice_tiling(sides);
-        const auto laid =
-            Dual_vector<lanes, N>::made([&](const int axis) __attribute__((always_inline)) -> Dual<N> { return axis < 2 ? at[0] * tiling.laid[0][axis] + at[1] * tiling.laid[1][axis] : at[axis]; });
-        return {laid, pixel, lanes_of<lanes, int>([&](const int axis) { return axis < 2 ? tiling.period[axis] : period[axis]; }), stream, phase, tiling.slant};
+        return by_reference([&]() __attribute__((always_inline)) -> Place<Rank, N, Filtered, true> {
+            const Lattice_tiling tiling = lattice_tiling(sides);
+            const auto laid = Dual_vector<lanes, N>::made(
+                [&](const int axis) __attribute__((always_inline)) -> Dual<N> { return axis < 2 ? at[0] * tiling.laid[0][axis] + at[1] * tiling.laid[1][axis] : at[axis]; });
+            return {laid, pixel, lanes_of<lanes, int>([&](const int axis) { return axis < 2 ? tiling.period[axis] : period[axis]; }), stream, phase, tiling.slant};
+        });
     }
 
     [[gnu::always_inline]] auto scaled(const metal::vec<float, lanes> frequency) const -> Place {
@@ -126,7 +128,7 @@ struct Place {
                 const Place deep{at * (frequency * stretch), pixel, metal::vec<int, lanes>(cells), stream, phase};
                 return deep.closed(metal::float2x2(float2(float(period[0]) * frequency[0], 0.0F), float2(float(slant) * frequency[0], float(period[1]) * frequency[1])));
             };
-            return metal::all(frequency == metal::rint(frequency)) ? multiplied() : fitted();
+            return metal::all(frequency == metal::rint(frequency)) ? by_reference(multiplied) : by_reference(fitted);
         } else {
             return moved(at * frequency);
         }
@@ -162,36 +164,44 @@ struct Place {
     }
 
     [[gnu::always_inline]] auto displacement(const int side) const -> Dual_vector<lanes, N> {
-        return Dual_vector<lanes, N>::made([&](const int axis) __attribute__((always_inline)) { return axis < Rank ? step(at[axis], side) : Dual<N>(); });
+        return by_reference([&]() __attribute__((always_inline)) -> Dual_vector<lanes, N> {
+            return Dual_vector<lanes, N>::made([&](const int axis) __attribute__((always_inline)) { return axis < Rank ? step(at[axis], side) : Dual<N>(); });
+        });
     }
 
     auto footprint() const -> metal::matrix<float, 2, lanes> { return {displacement(0).value(), displacement(1).value()}; }
 
     [[gnu::always_inline]] auto spread(const float width) const {
-        struct Attenuation {
-            Dual<N> volume;
-            Dual<N> frequency;
-        };
+        return by_reference([&]() __attribute__((always_inline)) {
+            struct Attenuation {
+                Dual<N> volume;
+                Dual<N> frequency;
+            };
 
-        const float unit = metal::rsqrt(12.0F * width);
-        const auto across = displacement(0) * unit;
-        const auto down = displacement(1) * unit;
-        const auto trace = length_squared(across) + length_squared(down);
-        const auto spanned = [&]() __attribute__((always_inline)) -> Attenuation {
-            const Dual<N> area = unrolled<0, Rank>(Dual<N>(), [&](const int first, const Dual<N>& held) __attribute__((always_inline)) {
-                return unrolled<0, Rank>(held, [&](const int second, const Dual<N>& sum) __attribute__((always_inline)) {
-                    return first < second ? sum + squared(across[first] * down[second] - across[second] * down[first]) : sum;
+            const float unit = metal::rsqrt(12.0F * width);
+            const auto across = displacement(0) * unit;
+            const auto down = displacement(1) * unit;
+            const auto trace = length_squared(across) + length_squared(down);
+            const auto spanned = [&]() __attribute__((always_inline)) -> Attenuation {
+                const Dual<N> area = unrolled<0, Rank>(Dual<N>(), [&](const int first, const Dual<N>& held) __attribute__((always_inline)) {
+                    return unrolled<0, Rank>(held, [&](const int second, const Dual<N>& sum) __attribute__((always_inline)) {
+                        return first < second ? sum + squared(across[first] * down[second] - across[second] * down[first]) : sum;
+                    });
                 });
-            });
-            const Dual<N> determinant = 1.0F + trace + area;
-            return {1.0F / sqrt(determinant), (float(Rank) + float(Rank - 1) * trace + float(Rank - 2) * area) / (float(Rank) * determinant)};
-        };
-        return trace.value < 1.0F / (unseen_energy * unseen_energy) ? spanned() : Attenuation{Dual<N>(), Dual<N>(1.0F)};
+                const Dual<N> determinant = 1.0F + trace + area;
+                return {1.0F / sqrt(determinant), (float(Rank) + float(Rank - 1) * trace + float(Rank - 2) * area) / (float(Rank) * determinant)};
+            };
+            return trace.value < 1.0F / (unseen_energy * unseen_energy) ? spanned() : Attenuation{Dual<N>(), Dual<N>(1.0F)};
+        });
     }
 
-    template <typename Evaluate>
-    [[gnu::always_inline]] auto resolved(const Spectrum spectrum, const Evaluate evaluate) const -> Dual<N> {
-        if constexpr (Filtered) {
+    MEANING("What a pixel keeps of a pattern of that spectrum, and what it shows of one too fine for it") [[gnu::always_inline]] auto faded(const Spectrum spectrum) const {
+        struct Faded {
+            Dual<N> retained;
+            Dual<N> mean;
+        };
+
+        return by_reference([&]() __attribute__((always_inline)) -> Faded {
             const auto attenuation = spread(spectrum.width);
             const auto kept = attenuation.volume * powr(attenuation.frequency, spectrum.falloff);
             const auto retained = sqrt(kept) * smoothstep(unseen_energy, 2.0F * unseen_energy, kept);
@@ -200,8 +210,15 @@ struct Place {
                 const auto& coordinate = at[axis];
                 return sum + Dual<N>::outer(coordinate.slope, coordinate.slope) + coordinate.slope_covariance;
             });
-            const Dual<N> mean(spectrum.mean, 0.0F, metal::matrix<float, N, N>(0.0F), lost, shape * (lost * (0.5F + spectrum.falloff / float(Rank)) / spectrum.width));
-            return retained.value > 0.0F ? mean + retained * (evaluate() - spectrum.mean) : mean;
+            return {retained, Dual<N>(spectrum.mean, 0.0F, metal::matrix<float, N, N>(0.0F), lost, shape * (lost * (0.5F + spectrum.falloff / float(Rank)) / spectrum.width))};
+        });
+    }
+
+    template <typename Evaluate>
+    [[gnu::always_inline]] auto resolved(const Spectrum spectrum, const Evaluate evaluate) const -> Dual<N> {
+        if constexpr (Filtered) {
+            const auto seen = faded(spectrum);
+            return seen.retained.value > 0.0F ? seen.mean + seen.retained * (evaluate() - spectrum.mean) : seen.mean;
         } else {
             return evaluate();
         }
@@ -215,26 +232,30 @@ struct Place {
 
     template <typename Profile>
     [[gnu::always_inline]] auto averaged(const Profile profile, const Dual<N>& level) const -> Dual<N> {
-        const auto span = filter(level);
-        const auto seen = profile.averaged(level.value, {span.width.value, span.shoulder.value});
-        return seen.applied(level, seen.blur_rate.x * span.width.slope + seen.blur_rate.y * span.shoulder.slope);
+        return by_reference([&]() __attribute__((always_inline)) -> Dual<N> {
+            const auto span = filter(level);
+            const auto seen = profile.averaged(level.value, {span.width.value, span.shoulder.value});
+            return seen.applied(level, seen.blur_rate.x * span.width.slope + seen.blur_rate.y * span.shoulder.slope);
+        });
     }
 
     [[gnu::always_inline]] auto magnitude(const Dual<N>& level) const -> Dual<N> {
-        const float variance = Filtered ? metal::max(level.variance, metal::length_squared(across(level)) / 12.0F) : 0.0F;
-        const auto folded = [&]() __attribute__((always_inline)) {
-            const Normal_excess above = Normal_excess::of(level.value, metal::sqrt(variance));
-            const float side = 2.0F * above.share - 1.0F;
-            const Dual<N> mean = level.mapped(2.0F * above.mean - level.value, side, 2.0F * above.bend);
-            return Dual<N>{
-                mean.value,
-                mean.slope,
-                mean.curvature,
-                metal::max(level.value * level.value + variance - mean.value * mean.value, 0.0F),
-                level.slope_covariance + Dual<N>::outer(level.slope, level.slope * (1.0F - side * side))
+        return by_reference([&]() __attribute__((always_inline)) -> Dual<N> {
+            const float variance = Filtered ? metal::max(level.variance, metal::length_squared(across(level)) / 12.0F) : 0.0F;
+            const auto folded = [&]() __attribute__((always_inline)) {
+                const Normal_excess above = Normal_excess::of(level.value, metal::sqrt(variance));
+                const float side = 2.0F * above.share - 1.0F;
+                const Dual<N> mean = level.mapped(2.0F * above.mean - level.value, side, 2.0F * above.bend);
+                return Dual<N>{
+                    mean.value,
+                    mean.slope,
+                    mean.curvature,
+                    metal::max(level.value * level.value + variance - mean.value * mean.value, 0.0F),
+                    level.slope_covariance + Dual<N>::outer(level.slope, level.slope * (1.0F - side * side))
+                };
             };
-        };
-        return variance > 0.0F ? folded() : abs(level);
+            return variance > 0.0F ? folded() : abs(level);
+        });
     }
 };
 

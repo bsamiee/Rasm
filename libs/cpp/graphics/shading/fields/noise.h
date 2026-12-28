@@ -409,7 +409,7 @@ static inline auto gradient_noise(const uint seed) {
         const auto gradient = [](const auto& place) __attribute__((always_inline)) {
             return Gradient_lattice::level<rank, decltype(at)::repeats>(Lattice<rank>::at(place.at.value(), place.period, place.slant), place.stream, place.phase);
         };
-        return at.resolved(spectrum, [&]() __attribute__((always_inline)) { return at.local(gradient); });
+        return by_reference([&]() __attribute__((always_inline)) { return at.resolved(spectrum, [&]() __attribute__((always_inline)) { return at.local(gradient); }); });
     }).branched(seed);
 }
 
@@ -748,7 +748,7 @@ static inline auto shard_noise(const float sharpness, const uint seed, const uin
                                    __attribute__((always_inline)) { return impulse_rows<decltype(place)::repeats>(lattice, branch(place.stream, index), held, row); };
             return fold(shards, Dual<L>(), splat) * gain;
         };
-        return at.resolved({0.0F, 1.0F, envelope.width, 1.0F}, [&]() __attribute__((always_inline)) { return at.local(summed); });
+        return by_reference([&]() __attribute__((always_inline)) { return at.resolved({0.0F, 1.0F, envelope.width, 1.0F}, [&]() __attribute__((always_inline)) { return at.local(summed); }); });
     }).branched(seed);
 }
 

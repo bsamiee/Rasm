@@ -109,7 +109,8 @@ static inline auto delivered(const thread Work& work, thread Result& result) -> 
 MEANING("What a piece of work gives. The compiler may leave it a real call however large that is, as it goes back by reference. Apple GPUs lose fields of a record over 128 bytes a real call takes or "
         "gives by value, so the work itself is always inlined") template <typename Work>
 [[gnu::always_inline]] static inline auto by_reference(const thread Work& work) {
-    decltype(work()) result;
+    alignas(decltype(work())) uchar room[sizeof(decltype(work()))];
+    auto& result = *reinterpret_cast<thread decltype(work())*>(&room);
     delivered(work, result);
     return result;
 }
