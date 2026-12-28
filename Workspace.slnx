@@ -145,7 +145,6 @@
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Eto/Rasm.Skia.Eto.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Charts/Rasm.Skia.Charts.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Documents/Rasm.Skia.Documents.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia/Rasm.Skia.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/products/ai/derang/fixtures/">
