@@ -37,6 +37,15 @@
                 { "stage": "material_weathering", "base": "wall_rain" }
             ]
         },
+        "soaped_tadelakt": {
+            "synonyms": ["hammam plaster", "waterproof lime plaster", "bath plaster", "polished lime"],
+            "source": "Tadelakt as its preset, then olive soap rubbed in with the stone. Its fats and the lime make a soap water runs off. How far it soaks and the shine the stone leaves are estimates",
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_plaster", "base": "tadelakt" },
+                { "stage": "material_oiling", "base": "soap", "uptake": 0.6, "burnish": 0.5, "roughness": 0.3, "haze": 0.6 }
+            ]
+        },
         "sgraffito": {
             "source": "A coat of 2 mm scratched away to the dark one beneath while both are soft, by the figure of material_engraving/scraped, which a design replaces with its own",
             "width": 1.0,
