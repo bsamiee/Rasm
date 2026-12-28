@@ -7,9 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <expected>
-#include <filesystem>
 #include <format>
 #include <functional>
 #include <map>
@@ -30,12 +28,22 @@
 #include "data/outcomes/traversal.hpp"
 #include "graphics/emulation/formats.hpp"
 #include "graphics/emulation/kernel.hpp"
+#include "graphics/emulation/memory/bytes.hpp"
 #include "graphics/emulation/raster.hpp"
+#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/status.h"
+#include "graphics/scheduling/timing.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/shading/texture_memory.h"
 
 #pragma clang assume_nonnull begin
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::One_of;
+using data::outcomes::Overloaded;
 
 namespace graphics::scheduling {
 
@@ -44,9 +52,12 @@ namespace {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Rows {
-    std::byte* first;
-    std::size_t row;
-    std::size_t slice;
+    std::span<std::byte> bytes;
+    std::size_t row{};
+    std::size_t slice{};
+    std::size_t width{};
+    std::size_t height{};
+    std::size_t depth{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -59,96 +70,100 @@ auto workers_of(const scheduling_pace& pace) -> std::uint32_t {
     return std::clamp(static_cast<std::uint32_t>(std::lround(share * static_cast<float>(threads))), 1U, threads);
 }
 
+auto proceeds(std::optional<const std::uint32_t&> cancelled) -> std::expected<void, Failure> {
+    return stopped(cancelled) ? failure(Cause::cancelled, "the caller stopped the work") : std::expected<void, Failure>{};
+}
+
 // --- [BINDING]
 
-auto address_of(const Range& range) -> std::byte* {
-#pragma clang unsafe_buffer_usage begin
-    return static_cast<std::byte*>(range.buffer.contents) + range.offset;
-#pragma clang unsafe_buffer_usage end
+auto bytes_of(const Range& range) -> std::span<std::byte> {
+    const auto whole = viewed(static_cast<std::byte*>(range.buffer.contents), range.buffer.length).subspan(range.offset);
+    return whole.first(range.length > 0U ? range.length : whole.size());
 }
 
 auto counts_of(const MTLSize& size) -> std::array<std::uint32_t, 3U> {
     return {static_cast<std::uint32_t>(size.width), static_cast<std::uint32_t>(size.height), static_cast<std::uint32_t>(size.depth)};
 }
 
-auto grid_of(const Pass& pass, const std::array<std::uint32_t, 3U>& group) -> std::array<std::uint32_t, 3U> {
+auto group_of(const Pass& pass) -> std::array<std::uint32_t, 3U> { return pass.group.transform(counts_of).value_or(std::array{1U, 1U, 1U}); }
+
+auto grid_of(const Pass& pass) -> std::array<std::uint32_t, 3U> {
     const auto counted = [&](const Counted_grid& stated) {
         std::array<std::uint32_t, 3U> grid{};
-        std::memcpy(grid.data(), address_of(stated.arguments), sizeof(grid));
-        std::ranges::transform(grid, group, grid.begin(), [&](std::uint32_t count, std::uint32_t threads) { return stated.groups ? count * threads : count; });
+        const auto stored = std::as_writable_bytes(std::span{grid});
+        std::ranges::copy(bytes_of(stated.arguments).first(stored.size()), stored.begin());
+        std::ranges::transform(grid, group_of(pass), grid.begin(), [&](std::uint32_t count, std::uint32_t threads) { return stated.groups ? count * threads : count; });
         return grid;
     };
     return pass.counted.transform(counted).value_or(counts_of(pass.grid));
 }
 
-auto work_of(const Pass& pass) -> double {
-    const auto grid = pass.counted ? grid_of(pass, pass.group.transform(counts_of).value_or(std::array{1U, 1U, 1U})) : counts_of(pass.grid);
-    return std::ranges::fold_left(grid, pass.weight, std::multiplies<double>{});
+auto work_of(const Pass& pass) -> double { return std::ranges::fold_left(grid_of(pass), pass.weight, std::multiplies<double>{}); }
+
+auto passes_of(std::span<const Step> steps) -> std::vector<std::reference_wrapper<const Pass>> {
+    std::vector<std::reference_wrapper<const Pass>> passes{};
+    std::ranges::for_each(steps, [&](const Step& step) {
+        step.visit<void>(Overloaded{[&](const Pass& pass) { passes.emplace_back(pass); }, [](const One_of<Fill, Copy, Command, Framework, Mapping, Drawing> auto&) static {}});
+    });
+    return passes;
 }
 
-auto bound(const Pass& pass, std::vector<Argument>& arguments) -> emulation::Bindings {
+auto bound(const Pass& pass, std::vector<Argument>& arguments) -> std::expected<emulation::Bindings, Failure> {
     emulation::Bindings bindings{};
-    bindings.group = pass.group.transform(counts_of).value_or(std::array{1U, 1U, 1U});
-    bindings.grid = grid_of(pass, bindings.group);
+    bindings.group = group_of(pass);
+    bindings.grid = grid_of(pass);
     bindings.origin = counts_of(pass.origin);
-    bindings.memory.front() = pass.scratch;
-    std::ranges::transform(pass.textures, bindings.textures.begin(), [](const id<MTLTexture>& texture) static { return texture != nil ? &texture.object()->image() : nullptr; });
-    std::ranges::for_each(arguments, [&](Argument& argument) {
-        bindings.buffers[argument.slot] = argument.value.visit<void*>(data::outcomes::Overloaded{
-            [](const Range& range) static -> void* { return address_of(range); },
-            [](std::vector<std::byte>& record) static -> void* { return record.data(); },
-            [](const id<MTLAccelerationStructure>&) static -> void* { return nullptr; }
-        });
-    });
     std::ranges::for_each(pass.memory, [&](const Group_memory& memory) { bindings.memory[memory.slot] = memory.bytes; });
     std::ranges::for_each(pass.kernel.constants, [&](const Constant& constant) { bindings.state(constant.index, constant.value); });
-    return bindings;
-}
-
-auto accepted(const Pass& pass) -> std::expected<void, Failure> {
-    const bool traced = std::ranges::any_of(pass.arguments, [](const Argument& argument) static { return std::holds_alternative<id<MTLAccelerationStructure>>(argument.value); });
-    return traced ? failure(Cause::unsupported, pass.kernel.name + " traces rays through an acceleration structure, which needs a GPU")
-           : pass.textures.size() > emulation::Bindings::texture_slots
-               ? failure(Cause::unsupported, std::format("{} binds {} textures, and a processor takes {}", pass.kernel.name, pass.textures.size(), emulation::Bindings::texture_slots))
-               : std::expected<void, Failure>{};
+    std::ranges::for_each(std::views::zip(bindings.textures, pass.textures), [](const auto& bound) static {
+        const auto& [slot, texture] = bound;
+        slot = texture != nil ? &texture.object()->image() : nullptr;
+    });
+    const auto bind = [&](Argument& argument) {
+        auto& slot = bindings.buffers[argument.slot];
+        return argument.value.visit<std::expected<void, Failure>>(Overloaded{
+            [&](const Range& range) {
+                slot = bytes_of(range).data();
+                return std::expected<void, Failure>{};
+            },
+            [&](std::vector<std::byte>& record) {
+                slot = record.data();
+                return std::expected<void, Failure>{};
+            },
+            [&](const id<MTLAccelerationStructure>&) -> std::expected<void, Failure> {
+                return failure(Cause::unsupported, pass.kernel.name + " traces rays through an acceleration structure, which needs a GPU");
+            }
+        });
+    };
+    return (pass.textures.size() <= emulation::Bindings::texture_slots
+                ? each(arguments, bind)
+                : failure(Cause::unsupported, std::format("{} binds {} textures, and a processor takes {}", pass.kernel.name, pass.textures.size(), emulation::Bindings::texture_slots)))
+        .transform([&] { return bindings; });
 }
 
 // --- [TRANSFERS]
 
 auto rows_of(const id<MTLTexture>& texture) -> Rows {
-    const auto& level = *texture.object()->image().level;
-    return {.first = static_cast<std::byte*>(level.first), .row = level.row, .slice = level.slice};
+    const auto& texels = *texture.object();
+    const auto held = texels.occupied();
+    const auto& level = *texels.image().level;
+    return {.bytes = viewed(static_cast<std::byte*>(level.first), held.length), .row = held.row, .slice = level.slice, .width = held.width, .height = level.height, .depth = level.depth};
+}
+
+auto copied(const Rows& from, const Rows& into) -> void {
+    const auto& shape = from.height > 0U ? from : into;
+    const auto slice = [&](const Rows& rows) { return rows.slice > 0U ? rows.slice : rows.row * shape.height; };
+    std::ranges::for_each(std::views::indices(shape.depth), [&](std::size_t z) {
+        std::ranges::for_each(std::views::indices(shape.height),
+            [&](std::size_t y) { std::ranges::copy(from.bytes.subspan(z * slice(from) + y * from.row, shape.width), into.bytes.subspan(z * slice(into) + y * into.row).begin()); });
+    });
 }
 
 auto copied(const Copy& copy) -> void {
-    const auto extent_of = [](const auto& held) {
-        return held.template visit<const MTLTexture*>(data::outcomes::Overloaded{
-            [](const id<MTLTexture>& texture) static -> const MTLTexture* { return texture.object().get(); }, [](const Range&) static -> const MTLTexture* { return nullptr; }
-        });
-    };
-    const auto* const from = extent_of(copy.from);
-    const auto* const texture = from != nullptr ? from : extent_of(copy.into);
-    const auto placed = [&](const std::variant<id<MTLTexture>, Range>& held) {
-        return held.visit<Rows>(
-            data::outcomes::Overloaded{rows_of, [&](const Range& range) { return Rows{.first = address_of(range), .row = range.stride, .slice = range.stride * texture->height()}; }});
-    };
-    const auto images = [&] {
-        const auto source = placed(copy.from);
-        const auto target = placed(copy.into);
-        const auto width = texture->occupied().width;
-        std::ranges::for_each(std::views::indices(texture->image().level->depth), [&](std::size_t slice) {
-            std::ranges::for_each(std::views::indices(texture->height()), [&](std::size_t row) {
-#pragma clang unsafe_buffer_usage begin
-                std::memcpy(target.first + slice * target.slice + row * target.row, source.first + slice * source.slice + row * source.row, width);
-#pragma clang unsafe_buffer_usage end
-            });
-        });
-    };
-    const auto buffers = [&] {
-        const auto& into = std::get<Range>(copy.into);
-        std::memcpy(address_of(into), address_of(std::get<Range>(copy.from)), into.length);
-    };
-    texture != nullptr ? images() : buffers();
+    const auto rows = Overloaded{[](const id<MTLTexture>& texture) static { return rows_of(texture); }, [](const Range& range) static { return Rows{.bytes = bytes_of(range), .row = range.stride}; }};
+    const auto from = copy.from.visit<Rows>(rows);
+    const auto into = copy.into.visit<Rows>(rows);
+    from.height + into.height > 0U ? copied(from, into) : void(std::ranges::copy(from.bytes.first(std::min(from.bytes.size(), into.bytes.size())), into.bytes.begin()));
 }
 
 }
@@ -160,183 +175,156 @@ auto Kernel::operator<(const Kernel& other) const -> bool {
     return key(*this) < key(other);
 }
 
-struct Pipelines::Compilation {
-    std::mutex lock{};
-    std::map<Kernel, Pipeline> made{};
-};
-
-Pipeline::Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<double>> built)
-    : state_{std::move(compiled)}, built_{built} {}
-
-Pipelines::Pipelines(
-    id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout, std::function<std::chrono::steady_clock::time_point()> now)
-    : compiler_{std::move(compiler)}, folder_{std::move(folder)}, archives_{std::move(archives)}, layout_{layout}, now_{std::move(now)}, compilation_{std::make_shared<Compilation>()} {}
-
-auto Pipelines::open(id<MTLDevice>, std::filesystem::path archives, std::optional<std::uint64_t> layout, std::function<std::chrono::steady_clock::time_point()> now)
-    -> std::expected<std::unique_ptr<Pipelines>, Failure> {
-    return std::unique_ptr<Pipelines>{new Pipelines{nil, std::move(archives), {}, layout, std::move(now)}};
-}
-
-auto Pipelines::device() const -> id<MTLDevice> { return shared_device(); }
-
-auto Pipelines::library(const std::string& name) const -> id<MTLLibrary> _Nullable {
-    static const id<MTLLibrary> own{std::make_shared<MTLLibrary>()};
-    return emulation::kernel_named(name) != nullptr ? own : id<MTLLibrary>{};
-}
-
-auto Pipelines::known(const Kernel& kernel) const -> std::optional<const Pipeline&> {
-    const std::unique_lock held{compilation_->lock};
-    const auto found = compilation_->made.find(kernel);
-    return found != compilation_->made.end() ? std::optional<const Pipeline&>{found->second} : std::nullopt;
-}
-
-auto Pipelines::find(const Kernel& kernel) -> std::expected<std::reference_wrapper<const Pipeline>, Failure> {
-    const auto* const named = emulation::kernel_named(kernel.name);
-    const auto held = [&] {
-        const std::unique_lock guard{compilation_->lock};
-        return std::cref(compilation_->made.try_emplace(kernel, id<MTLComputePipelineState>{std::make_shared<MTLComputePipelineState>(*named)}).first->second);
-    };
-    return kernel.raster                               ? failure(Cause::unsupported, kernel.name + " draws, which needs a GPU")
-           : kernel.chain || !kernel.reachable.empty() ? failure(Cause::unsupported, kernel.name + " is linked from parts, which needs a Metal compiler")
-           : named == nullptr                          ? failure(Cause::missing, kernel.name + " is no kernel this library was built with")
-                                                       : std::expected<std::reference_wrapper<const Pipeline>, Failure>{held()};
-}
-
-auto Pipelines::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) -> std::expected<void, Failure> {
-    return data::outcomes::each(kernels, [&](const Kernel& kernel) {
-        return stopped(cancelled) ? std::expected<void, Failure>{failure(Cause::cancelled, "the caller stopped the preparation")} : find(kernel).transform([](const Pipeline&) static {});
-    });
-}
-
 // --- [QUEUE]
 
-Machine::Machine(std::unique_ptr<Pipelines> pipelines)
-    : pipelines_{std::move(pipelines)} {}
+struct Queue::State {
+    scheduling_memory memory;
+    std::chrono::steady_clock::time_point (*now)() noexcept {std::chrono::steady_clock::now};
+    id<MTLDevice> device{shared_device()};
+    id<MTL4Compiler> _Nullable compiler{};
+    id<MTLLibrary> library{std::make_shared<MTLLibrary>()};
+    id<MTLComputePipelineState> pipeline{std::make_shared<MTLComputePipelineState>()};
+    mutable std::mutex lock{};
+    std::map<Kernel, Timings> timings{};
+    scheduling_usage usage{};
 
-auto Machine::usage() const -> scheduling_usage {
-    const std::unique_lock held{state_mutex_};
-    return usage_;
-}
+    auto known(const Kernel& kernel) const -> std::optional<const Timings&> {
+        const std::unique_lock held{lock};
+        const auto found = timings.find(kernel);
+        return found != timings.end() ? std::optional<const Timings&>{found->second} : std::nullopt;
+    }
 
-struct Queue::Lending {};
+    auto find(const Kernel& kernel) -> std::expected<std::reference_wrapper<Timings>, Failure> {
+        const auto held = [&] {
+            const std::unique_lock guard{lock};
+            return std::ref(timings.try_emplace(kernel).first->second);
+        };
+        return kernel.raster                                     ? failure(Cause::unsupported, kernel.name + " draws, which needs a GPU")
+               : kernel.chain || !kernel.reachable.empty()       ? failure(Cause::unsupported, kernel.name + " is linked from parts, which needs a Metal compiler")
+               : emulation::kernel_named(kernel.name) == nullptr ? failure(Cause::missing, kernel.name + " is no kernel this library was built with")
+                                                                 : std::expected<std::reference_wrapper<Timings>, Failure>{held()};
+    }
 
-auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> {
-    return Pipelines::open(shared_device(), opening.archives, opening.layout).transform([&](std::unique_ptr<Pipelines> pipelines) {
-        return std::shared_ptr<Queue>{new Queue{std::move(queue), std::unique_ptr<Machine>{new Machine{std::move(pipelines)}}, opening.memory, nullptr}};
-    });
+    auto spend(double seconds) -> void {
+        const std::unique_lock held{lock};
+        usage = {.longest = std::max(usage.longest, seconds), .seconds = usage.seconds + seconds, .peak = std::max(usage.peak, emulation::Bytes::held())};
+    }
+};
+
+auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> { return std::make_shared<Queue>(std::make_shared<State>(opening.memory)); }
+
+auto Queue::device() const -> id<MTLDevice> { return state_->device; }
+
+auto Queue::compiler() const -> id<MTL4Compiler> { return state_->compiler; }
+
+auto Queue::memory() const -> Memory { return {device(), state_->memory}; }
+
+auto Queue::usage() const -> scheduling_usage {
+    const std::unique_lock held{state_->lock};
+    return state_->usage;
 }
 
 auto Queue::add(const scheduling_shaders&) const -> std::expected<id<MTLLibrary>, Failure> {
     return failure(Cause::unsupported, "a processor runs the shaders its library was built with, and takes no others");
 }
 
+auto Queue::library(const std::string& function) const -> id<MTLLibrary> _Nullable { return emulation::kernel_named(function) != nullptr ? state_->library : id<MTLLibrary>{}; }
+
 auto Queue::begin(std::span<const Kernel> kernels) const -> void { static_cast<void>(prepare(kernels)); }
 
-auto Queue::built(const Kernel& kernel) const -> std::optional<Built> {
-    return machine_->pipelines().known(kernel).transform([](const Pipeline& pipeline) static { return Built{.state = pipeline.state(), .took = pipeline.built()}; });
+auto Queue::built(const Kernel& kernel) const -> std::optional<Built> { return emulation::kernel_named(kernel.name) != nullptr ? std::optional{Built{}} : std::nullopt; }
+
+auto Queue::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) const -> std::expected<void, Failure> {
+    return each(kernels, [&](const Kernel& kernel) { return proceeds(cancelled).and_then([&] { return state_->find(kernel); }).transform([](const Timings&) static {}); });
 }
 
-auto Queue::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) const -> std::expected<void, Failure> { return machine_->pipelines().prepare(kernels, cancelled); }
-
 auto Queue::pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputePipelineState>, Failure> {
-    return machine_->pipelines().find(kernel).transform([](const Pipeline& pipeline) static { return pipeline.state(); });
+    return state_->find(kernel).transform([this](const Timings&) { return state_->pipeline; });
 }
 
 auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, Failure> {
     const auto add = [&](Demand held, const Pass& pass) {
-        const auto cost = machine_->pipelines().known(pass.kernel).transform([&](const Pipeline& pipeline) { return pipeline.cost(pass.workload); }).value_or(Cost{});
+        const auto cost = state_->known(pass.kernel).transform([&](const Timings& known) { return known.cost(pass.workload); }).value_or(Cost{});
         const auto seconds = cost.known() ? cost.estimate(work_of(pass)) : 0.0;
         held.seconds += seconds;
         held.indivisible = std::max(held.indivisible, seconds);
         held.unmeasured += cost.known() ? 0U : 1U;
         return held;
     };
-    const auto passes = steps
-                        | std::views::filter([](const Step& step) static { return std::holds_alternative<Pass>(step); })
-                        | std::views::transform([](const Step& step) static -> const Pass& { return std::get<Pass>(step); });
-    return std::ranges::fold_left(passes, Demand{}, add);
+    return std::ranges::fold_left(passes_of(steps), Demand{}, add);
 }
 
 auto Queue::prepare(std::span<const Step> steps, const Submission& submission) const -> std::expected<Demand, Failure> {
-    const auto compile = [&](const Step& step) {
-        const auto* const pass = std::get_if<Pass>(&step);
-        return pass != nullptr ? prepare(std::span{&pass->kernel, 1UZ}, data::outcomes::borrowed(submission.cancelled)) : std::expected<void, Failure>{};
-    };
-    return data::outcomes::each(steps, compile).and_then([&] { return demand(steps); });
+    return each(passes_of(steps), [&](const Pass& pass) { return prepare(std::span{&pass.kernel, 1UZ}, borrowed(submission.cancelled)); }).and_then([&] { return demand(steps); });
 }
 
-auto Queue::encode(std::span<const Step>, id<NSObject>, scheduling_pace) const -> std::expected<id<NSObject> _Nullable, Failure> {
-    return failure(Cause::unsupported, "work written into a command buffer needs a GPU");
+auto Queue::encode(std::span<const Step> steps, id<NSObject>, scheduling_pace) const -> std::expected<id<NSObject> _Nullable, Failure> {
+    return prepare(steps).and_then([](const Demand&) static->std::expected<id<NSObject> _Nullable, Failure> { return failure(Cause::unsupported, "work written into a command buffer needs a GPU"); });
 }
 
 // --- [SCHEDULE]
 
-Schedule::Schedule(Machine& machine, id<MTL4CommandQueue> queue, scheduling_pace pace, id<NSObject> _Nullable backing, Timeline timeline, std::optional<std::uint64_t> memory)
-    : machine_{machine},
-      queue_{std::move(queue)},
-      clock_{std::make_shared<scheduling_clock>()},
-      backing_{std::move(backing)},
-      timeline_{timeline},
-      memory_{memory.value_or(shared_device().recommendedMaxWorkingSetSize)},
-      pace_{pace} {}
+class Schedule::Recorder {
+public:
+    Recorder(Queue::State& state, const Submission& submission)
+        : state_{state}, submission_{submission} {}
 
-Schedule::~Schedule() = default;
+    auto run(const auto& steps, Portion portion) -> std::expected<void, Failure> {
+        return each(steps, [&](const auto& step) { return proceeds(borrowed(submission_.cancelled)).and_then([&] { return perform(step); }); }).transform([&] {
+            std::ranges::for_each(borrowed(submission_.share), [&](double& into) { std::atomic_ref{into}.store(portion.last, std::memory_order_relaxed); });
+        });
+    }
 
-auto Schedule::Release::operator()(Machine* machine) const noexcept -> void { static_cast<void>(machine); }
-
-auto Schedule::proceeds() const -> std::expected<void, Failure> {
-    return stopped(data::outcomes::borrowed(timeline_.cancelled)) ? failure(Cause::cancelled, "the caller stopped the work") : std::expected<void, Failure>{};
-}
-
-auto Schedule::report(double share) -> void {
-    std::ranges::for_each(data::outcomes::borrowed(timeline_.share), [&](double& into) { std::atomic_ref{into}.store(share, std::memory_order_relaxed); });
-}
-
-auto Schedule::encode(const Pass& pass) -> std::expected<void, Failure> {
-    const auto dispatched = [&](const Pipeline& pipeline) -> std::expected<void, Failure> {
-        const auto workers = workers_of(pace_);
-        auto arguments = pass.arguments;
-        const auto bindings = bound(pass, arguments);
+private:
+    auto perform(const Pass& pass) -> std::expected<void, Failure> {
         const auto work = work_of(pass);
-        const auto start = std::chrono::steady_clock::now();
-        const bool ended = work > 0.0 ? emulation::dispatch(pipeline.state().object()->kernel, bindings, workers) : true;
-        const auto elapsed = std::chrono::duration<double>{std::chrono::steady_clock::now() - start}.count();
-        const auto whole = elapsed * workers / std::max(std::thread::hardware_concurrency(), 1U);
-        std::ranges::for_each(work > 0.0 ? std::optional{pipeline.timing(pass.workload)} : std::nullopt,
-            [&](const std::shared_ptr<Timing>& timing) { timing->update(false, [&](const Cost& prior) { return prior.observed(work, whole); }); });
-        const std::unique_lock held{machine_.state_mutex_};
-        auto& usage = machine_.usage_;
-        usage = {.longest = std::max(usage.longest, elapsed), .seconds = usage.seconds + elapsed, .peak = std::max(usage.peak, emulation::Bytes::held())};
-        return ended ? std::expected<void, Failure>{} : failure(Cause::failed, pass.kernel.name + " ends some threads of a group while the others wait at its threadgroup_barrier");
-    };
-    return proceeds().and_then([&] { return accepted(pass); }).and_then([&] { return machine_.pipelines_->find(pass.kernel); }).and_then(dispatched);
-}
+        auto arguments = pass.arguments;
+        const auto dispatched = [&](Timings& known, const emulation::Bindings& bindings) -> std::expected<void, Failure> {
+            const auto workers = workers_of(submission_.pace);
+            const auto start = state_.now();
+            const bool ended = emulation::dispatch(*emulation::kernel_named(pass.kernel.name), bindings, workers);
+            const auto elapsed = std::chrono::duration<double>{state_.now() - start}.count();
+            const auto whole = elapsed * workers / std::max(std::thread::hardware_concurrency(), 1U);
+            known.timing(pass.workload)->update(false, [&](const Cost& prior) { return prior.observed(work, whole); });
+            state_.spend(elapsed);
+            return ended ? std::expected<void, Failure>{} : failure(Cause::failed, pass.kernel.name + " ends some threads of a group while the others wait at its threadgroup_barrier");
+        };
+        const auto run = [&](Timings& known) { return bound(pass, arguments).and_then([&](const emulation::Bindings& bindings) { return dispatched(known, bindings); }); };
+        return work > 0.0 ? state_.find(pass.kernel).and_then(run) : std::expected<void, Failure>{};
+    }
 
-auto Schedule::encode(const Step& step) -> std::expected<void, Failure> {
-    const auto refused = [](const data::outcomes::One_of<Command, Framework, Mapping, Drawing> auto&) static -> std::expected<void, Failure> {
-        return failure(Cause::unsupported, "a step that draws or encodes commands itself needs a GPU");
-    };
-    return step.visit<std::expected<void, Failure>>(data::outcomes::Overloaded{
-        [&](const Pass& pass) { return encode(pass); },
-        [&](const Fill& fill) {
-            return proceeds().transform([&] { std::memset(address_of(fill.range), fill.value, fill.range.length > 0U ? fill.range.length : fill.range.buffer.length - fill.range.offset); });
-        },
-        [&](const Copy& copy) { return proceeds().transform([&] { copied(copy); }); },
-        refused
-    });
-}
+    auto perform(const Step& step) -> std::expected<void, Failure> {
+        return step.visit<std::expected<void, Failure>>(Overloaded{
+            [&](const Pass& pass) { return perform(pass); },
+            [](const Fill& fill) static {
+                std::ranges::fill(bytes_of(fill.range), std::byte{fill.value});
+                return std::expected<void, Failure>{};
+            },
+            [](const Copy& copy) static {
+                copied(copy);
+                return std::expected<void, Failure>{};
+            },
+            [](const One_of<Command, Framework, Mapping, Drawing> auto&) static -> std::expected<void, Failure> {
+                return failure(Cause::unsupported, "a step that draws or encodes commands itself needs a GPU");
+            }
+        });
+    }
 
-auto Schedule::run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> {
-    return data::outcomes::each(passes, [&](const Pass& pass) { return encode(pass); }).transform([&] { report(portion.last); });
-}
+    Queue::State& state_;
+    const Submission& submission_;
+};
 
-auto Schedule::run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> {
-    return data::outcomes::each(steps, [&](const Step& step) { return encode(step); }).transform([&] { report(portion.last); });
-}
+auto Schedule::run(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> { return recorder_.run(passes, portion); }
+
+auto Schedule::run(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> { return recorder_.run(steps, portion); }
 
 auto Schedule::wait() -> std::expected<void, Failure> { return {}; }
 
-auto Schedule::finish(std::expected<void, Failure> recorded) -> std::expected<void, Failure> { return recorded; }
+auto Queue::perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure> {
+    Schedule::Recorder recorder{*state_, submission};
+    Schedule schedule{recorder};
+    return contain([&] { return std::invoke(record, schedule); });
+}
 
 // --- [RESOURCES]
 
@@ -380,9 +368,9 @@ auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions option
         };
         return bytes > 0U && bytes <= memory.room(bytes) ? std::expected<id<MTLTexture>, Failure>{stored()} : failure(Cause::out_of_memory, std::format("{} bytes do not fit in memory", bytes));
     };
-    return emulation::layout_of(static_cast<std::uint32_t>(shape.format))
-        .transform(made)
-        .value_or(failure(Cause::unsupported, std::format("pixel format {} has no layout on a processor", static_cast<std::uint32_t>(shape.format))));
+    const auto number = static_cast<std::uint32_t>(shape.format);
+    const auto layout = emulation::layout_of(number);
+    return layout ? made(*layout) : failure(Cause::unsupported, std::format("pixel format {} has no layout on a processor", number));
 }
 
 auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions options) -> std::expected<id<MTLBuffer>, Failure> {
@@ -393,9 +381,7 @@ auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions options
 
 auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure> {
     return buffer(memory, contents.size(), MTLResourceStorageModeShared).transform([&](id<MTLBuffer> made) {
-#pragma clang unsafe_buffer_usage begin
-        std::ranges::copy(contents, static_cast<std::byte*>(made.contents));
-#pragma clang unsafe_buffer_usage end
+        std::ranges::copy(contents, bytes_of({.buffer = made}).begin());
         return made;
     });
 }
@@ -403,7 +389,7 @@ auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::e
 auto Transients::open(const Memory& memory, std::span<const Transient> requests) -> std::expected<Transients, Failure> {
     const auto placed = [&](const Transient& request) {
         const auto resource = [](const auto& made) static { return id<MTLResource>{made}; };
-        return request.content.visit<std::expected<id<MTLResource>, Failure>>(data::outcomes::Overloaded{
+        return request.content.visit<std::expected<id<MTLResource>, Failure>>(Overloaded{
             [&](const Shape& shape) { return scheduling::texture(memory, shape).transform(resource); }, [&](std::size_t bytes) { return scheduling::buffer(memory, bytes).transform(resource); }
         });
     };

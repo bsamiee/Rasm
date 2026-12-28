@@ -35,7 +35,6 @@ target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi PRIVATE rasm-ou
 # --- [METAL_HOST_CODE]
 
 add_library(${PROJECT_NAME}-scheduling STATIC host/objects.cpp host/scheduling.cpp)
-target_metal_host_sources(${PROJECT_NAME}-scheduling ../scheduling/timing.mm)
 target_sources(${PROJECT_NAME}-scheduling INTERFACE FILE_SET stand_ins TYPE SOURCES BASE_DIRS ../.. FILES ${stand_ins})
 target_include_directories(${PROJECT_NAME}-scheduling SYSTEM BEFORE PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/host>")
 target_compile_options(${PROJECT_NAME}-scheduling PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:-fdeclspec>")
