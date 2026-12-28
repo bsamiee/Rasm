@@ -13,7 +13,6 @@
 
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hpp"
-#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hpp"
 #include "graphics/scheduling/plan.h"
@@ -29,16 +28,13 @@ namespace {
 using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::includes;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::sized;
 using scheduling::supplies;
 using scheduling::within;
 
@@ -49,17 +45,15 @@ constexpr auto numbers_across = 4096U;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Commission {
-    const imaging_mosaic& work;
+    imaging_mosaic work;
     scheduling_resource image;
     scheduling_resource whole;
     Resource picture;
-    imaging_mosaic_laying laying;
-
-    static auto of(Plan& plan, const imaging_mosaic& work) -> Commission;
+    float height;
 
     auto reads(std::vector<Resource> resources) const -> Reads {
         const std::vector reach(resources.size(), Reach{});
-        return {.resources = std::move(resources), .records = {Record{laying}}, .reach = reach};
+        return {.resources = std::move(resources), .records = {Record{work}}, .reach = reach};
     }
 };
 
@@ -72,13 +66,6 @@ struct Laid {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto placed(imaging_mosaic work, const scheduling_request& request) -> imaging_mosaic {
-    const bool part = work.whole.x != 0U && work.whole.y != 0U;
-    work.origin = part ? work.origin : metal_grid_origin{};
-    work.whole = part ? work.whole : metal_grid_origin{.x = request.width, .y = request.height};
-    return work;
-}
 
 auto colors_of(std::uint32_t width, std::uint32_t height) -> scheduling_resource { return as_role(imaging_mosaic_role_colors, plane(scheduling_format_rgba16_float, width, height)); }
 
@@ -94,38 +81,14 @@ auto pieces_of(const scheduling_resource& image) -> std::array<scheduling_resour
     };
 }
 
-auto Commission::of(Plan& plan, const imaging_mosaic& work) -> Commission {
-    const auto [width, height] = work.whole;
-    const auto image = plan.picture(scheduling_format_any);
-    const auto side = static_cast<float>(std::min(width, height)) * work.size;
-    const auto fitted = [](std::uint32_t pixels, float pitch) static {
-        return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / pitch), 1.0F, static_cast<float>(pixels)));
-    };
-    return {
-        .work = work,
-        .image = image,
-        .whole = plane(scheduling_format_any, width, height),
-        .picture = plan.supplied(imaging_mosaic_role_picture, image),
-        .laying = {
-            .extent = {static_cast<float>(width), static_cast<float>(height)},
-            .origin = work.origin,
-            .half_extent = {0.5F * side * work.proportion, 0.5F * side},
-            .columns = fitted(width, side * work.proportion),
-            .rows = fitted(height, side),
-            .hand = work.course.hand,
-            .cuts = work.cuts,
-            .fitting = work.fitting,
-            .leading = work.leading
-        }
-    };
-}
-
 // --- [ARRANGEMENTS]
 
-auto latticed(Plan& plan, const Commission& order) -> Laid {
-    const auto laid = plan.run({.function = "imaging_mosaic_lattice"}, pieces_of(order.image), order.reads({}));
+auto latticed(Plan& plan, Commission order) -> Laid {
     constexpr auto margins = 2U * imaging_mosaic_margin;
-    return {.pieces = laid[0], .edges = laid[1], .table = colors_of(order.laying.columns + margins, order.laying.rows + margins)};
+    auto& texels = order.work.texels;
+    texels = {.x = fitted(order.whole.extent[0], order.height * order.work.proportion), .y = fitted(order.whole.extent[1], order.height)};
+    const auto laid = plan.run({.function = "imaging_mosaic_lattice"}, pieces_of(order.image), order.reads({}));
+    return {.pieces = laid[0], .edges = laid[1], .table = colors_of(texels.x + margins, texels.y + margins)};
 }
 
 auto ruled(const imaging_mosaic& work, float spacing) -> Stripes {
@@ -158,7 +121,7 @@ auto cut(Plan& plan, const Commission& order) -> Laid {
     constexpr auto uneven = 1.5F;
     const auto& work = order.work;
     const auto& whole = order.whole;
-    const auto rows = ruled(work, 2.0F * order.laying.half_extent.y);
+    const auto rows = ruled(work, order.height);
     const auto grid = Stripe_grid::over(whole.extent[0], whole.extent[1], rows.spacing, closest(work));
     const bool pointed = work.arrangement == imaging_mosaic_arrangement_points;
     const bool stood = plan.holds(imaging_mosaic_role_tesserae);
@@ -168,7 +131,7 @@ auto cut(Plan& plan, const Commission& order) -> Laid {
         stood ? Rows_lead{.contours = plan.supplied(imaging_mosaic_role_contours, any_size(whole))} : led(plan, rows, imaging_mosaic_role_guides, order.picture, whole.extent[0], whole.extent[1]);
     const auto contours = stood || lead.contours == Resource::none ? lead.contours : plan.delivered(imaging_mosaic_role_contours, lead.contours);
     const bool varies = pointed || std::max(work.rows.crowding.x, work.rows.crowding.y) > 0.0F;
-    const auto farthest = std::hypot(order.laying.half_extent.x, order.laying.half_extent.y) * (varies ? std::max(work.rows.finest, uneven) : uneven);
+    const auto farthest = 0.5F * order.height * std::hypot(work.proportion, 1.0F) * (varies ? std::max(work.rows.finest, uneven) : uneven);
     const auto owned = [&](Resource sites) { return site_owners(plan, whole, table, sites, contours, farthest); };
     const auto stands = [&](std::uint32_t round) { return round == work.rounds ? as_role(imaging_mosaic_role_tesserae, table) : table; };
     const auto settled = [&](Resource sites, Resource sums, std::uint32_t round) {
@@ -244,11 +207,8 @@ auto carried(const imaging_mosaic& work, const scheduling_request& request) -> s
     const bool measured = !brought && work.arrangement != imaging_mosaic_arrangement_drawing;
     const bool cuts = measured && work.arrangement != imaging_mosaic_arrangement_lattice;
     const bool pointed = cuts && work.arrangement == imaging_mosaic_arrangement_points && !stood;
-    const bool moves = includes(request.held, std::uint32_t{imaging_mosaic_role_guides} + imaging_guide_motion);
     const double pixel = 1.0 / std::max(std::min(work.whole.x, work.whole.y), 1U);
-    return every(sized(request, widest),
-        within("origin.x", work.origin.x, 0.0, static_cast<double>(work.whole.x) - request.width),
-        within("origin.y", work.origin.y, 0.0, static_cast<double>(work.whole.y) - request.height),
+    return every(lies_in_whole(work, request, imaging_mosaic_role_guides),
         supplies(request, imaging_mosaic_role_picture, "picture"),
         supplies(request, imaging_mosaic_role_edges, "edges", brought),
         supplies(request, imaging_mosaic_role_colors, "colors", part),
@@ -260,28 +220,29 @@ auto carried(const imaging_mosaic& work, const scheduling_request& request) -> s
         within("size", measured ? double{work.size} : pixel, pixel, longest),
         within("proportion", measured ? double{work.proportion} : 1.0, 1.0 / proportions, proportions),
         within("rows.finest", cuts ? double{work.rows.finest} : 1.0, 1.0, finest),
-        within("course.motion.span", cuts && moves ? std::abs(double{work.course.motion.span}) : 1.0, least_normal, greatest_finite),
         within("rounds", work.rounds, 0.0, rounds));
 }
 
 auto planned(const imaging_mosaic& work, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, imaging_mosaic_role_shown};
     return carried(work, request).transform([&] {
-        const auto order = Commission::of(plan, work);
-        const auto laid = laid_out(plan, order);
-        const auto table = [&](imaging_mosaic_role role) { return plan.supplied(role, any_size(order.image)); };
-        const auto sums = numbered_sums(plan, order.picture, laid.pieces, order.image, laid.table.extent[0] * laid.table.extent[1], false);
-        const auto set = [&](std::vector<Resource> resources) {
-            auto reads = order.reads(std::move(resources));
-            reads.records = {Record{work.setting}, Record{order.laying}};
-            return reads;
+        const auto image = plan.picture(scheduling_format_any);
+        const Commission order{
+            .work = work,
+            .image = image,
+            .whole = plane(scheduling_format_any, work.whole.x, work.whole.y),
+            .picture = plan.supplied(imaging_mosaic_role_picture, image),
+            .height = static_cast<float>(std::min(work.whole.x, work.whole.y)) * work.size
         };
+        const auto laid = laid_out(plan, order);
+        const auto table = [&](imaging_mosaic_role role) { return plan.supplied(role, any_size(image)); };
+        const auto sums = numbered_sums(plan, order.picture, laid.pieces, image, laid.table.extent[0] * laid.table.extent[1], false);
         const auto colors =
-            plan.run({.function = "imaging_mosaic_colors"}, laid.table, set({table(imaging_mosaic_role_glasses), table(imaging_mosaic_role_borders), laid.tesserae, laid.contours, sums}));
+            plan.run({.function = "imaging_mosaic_colors"}, laid.table, order.reads({table(imaging_mosaic_role_glasses), table(imaging_mosaic_role_borders), laid.tesserae, laid.contours, sums}));
         const auto wanted = [&](imaging_mosaic_role role, scheduling_format format) { return plan.wants(role) ? as_role(role, plan.picture(format)) : scheduling_resource{}; };
         plan.output({.function = "imaging_mosaic"},
             std::array{wanted(imaging_mosaic_role_shown, scheduling_format_any), wanted(imaging_mosaic_role_surface, scheduling_format_rgba16_float)},
-            set({order.picture, laid.pieces, laid.edges, colors, laid.tesserae}));
+            order.reads({order.picture, laid.pieces, laid.edges, colors, laid.tesserae}));
         return std::move(plan);
     });
 }

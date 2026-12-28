@@ -48,7 +48,7 @@ typedef struct SUBJECT(pattern) imaging_mosaic_fitting {
 
 typedef struct SUBJECT(pattern) imaging_mosaic_rows {
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in tesserae") USUAL(0.0F, 0.5F);
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows from the form, 0 along it and a quarter turn around it");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows from the form, 0 along it and a quarter turn around it") USUAL(-3.1415927F, 3.1415927F);
     float finest PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Times smaller than stated a tessera is in full detail, and most times a tessera at a point departs from its size") USUAL(1.0F, 10.0F);
     packed_float2 crowding LANES("rows", "tesserae") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that by which rows close up, and by which tesserae do along a row");
     packed_float4 weights PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Weights of the four channels of the picture of detail, whose sum with the ground is 1 in full detail");
@@ -60,18 +60,6 @@ typedef struct SUBJECT(joints) imaging_mosaic_leading {
     uint32_t across PARAMETER(parameter_unit_one, 0U, 1U, "1 where regions go on over the right edge at the left one, as those of a repeat do");
     uint32_t down PARAMETER(parameter_unit_one, 0U, 1U, "1 where they go on over the lower edge at the upper one");
 } imaging_mosaic_leading;
-
-typedef struct imaging_mosaic_laying {
-    packed_float2 extent MEANING("Width and height of the whole picture in pixels");
-    metal_grid_origin origin MEANING("Pixel of it at the first pixel of this part");
-    packed_float2 half_extent MEANING("Half the length and half the width in pixels of a tessera that starts from a point");
-    uint32_t columns MEANING("Pieces across and down a lattice");
-    uint32_t rows;
-    float hand;
-    imaging_mosaic_cuts cuts;
-    imaging_mosaic_fitting fitting;
-    imaging_mosaic_leading leading;
-} imaging_mosaic_laying;
 
 // --- [SETTING]
 
@@ -115,7 +103,7 @@ typedef struct SUBJECT(pattern) imaging_mosaic {
     uint32_t rounds PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Rounds in which tesserae settle") USUAL(0.0F, 3.0F);
     imaging_mosaic_fitting fitting;
     imaging_mosaic_leading leading MEANING("Read for a drawing");
-    metal_grid_origin texels SUPPLIED("Texels across and down the picture of points, or that of tesserae laid before");
+    metal_grid_origin texels SUPPLIED("Texels across and down the picture of points, or that of tesserae laid before. The plan counts the pieces of a lattice");
     uint32_t numbers SUPPLIED("Greatest number in a drawing or in pieces of the caller's own");
     metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
     metal_grid_origin whole SUPPLIED(
@@ -147,7 +135,6 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_mosaic_role : uin
 } imaging_mosaic_role;
 
 static_assert(sizeof(imaging_mosaic_cuts) == 24U && sizeof(imaging_mosaic_fitting) == 12U && sizeof(imaging_mosaic_leading) == 12U && sizeof(imaging_mosaic_rows) == 40U);
-static_assert(sizeof(imaging_mosaic_laying) == 84U && alignof(imaging_mosaic_laying) == 4U && __builtin_offsetof(imaging_mosaic_laying, cuts) == 36U);
 static_assert(sizeof(imaging_mosaic_face) == 20U && sizeof(imaging_mosaic_setting) == 120U + sizeof(Sheet_light) && alignof(imaging_mosaic_setting) == 4U);
 static_assert(__builtin_offsetof(imaging_mosaic_setting, stone) == 52U && __builtin_offsetof(imaging_mosaic_setting, lamp) == 120U);
 
