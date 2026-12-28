@@ -248,13 +248,14 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
 
 // --- [LITTER]
 
-[[gnu::always_inline]] inline auto material_litter::operator()(const Surface_state ground) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_litter::operator()(const Surface_state substrate) const -> Surface_state {
     struct Laying {
         Surface_state state;
         float covered;
     };
 
     constexpr float faintest = 0.001F;
+    const Surface_state ground = substrate.with<&Surface_state::stock>(substrate.site);
     const float beyond = 2.0F * leaching;
     const float dryness = 1.0F - moisture;
     const uint species = leaves.count;
@@ -310,7 +311,7 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
         };
         return Laying{spread && portion <= 0.0F ? held.state : laid(), held.covered + portion};
     };
-    return age < 0.0F ? ground : fold(Steps<most + Heap::layers>(spreads + count), Laying{damp, 0.0F}, laying).state;
+    return age < 0.0F ? substrate : fold(Steps<most + Heap::layers>(spreads + count), Laying{damp, 0.0F}, laying).state.with<&Surface_state::stock>(substrate.stock);
 }
 
 #endif

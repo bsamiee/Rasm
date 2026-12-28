@@ -107,7 +107,7 @@ struct Heaped_section {
     Dual<2> edge MEANING("Meters outside its outline");
     Dual<2> rise MEANING("Meters its face stands over its foot");
     bool lies = true;
-    bool whole MEANING("Hides what is beneath all over its outline") = true;
+    bool whole MEANING("Hides what is beneath all over its outline and is too thin to be lifted by it") = true;
     float2 drawn MEANING("Meters its face lies aside of the place it is drawn at, as on the flank of a curled margin") = 0.0F;
     Dual<2> support MEANING("Broad rise carried into a layer draped over this one") = {};
 };
@@ -206,7 +206,7 @@ inline auto material_piece::section(const Heaped& piece, const Dual<2> along, co
     const Dual<2> beside = min(max(1.0F + safe_div(found.edge, found.radius), 0.0F), steepest);
     const Dual<2> crown = powr(max(1.0F - powr(beside, fullness), 0.0F), 1.0F / fullness) * found.load * (thickness * piece.size);
     const float2 lean = metal::tan(tilt * (2.0F * draw.yz - 1.0F));
-    return {found.edge, crown + (along - 0.5F * extent) * lean.x + across * lean.y};
+    return {.edge = found.edge, .rise = crown + (along - 0.5F * extent) * lean.x + across * lean.y, .whole = false};
 }
 
 inline auto material_piece::broken(const Heaped piece, const Surface_location& own) const -> Dual<2> {
