@@ -27,7 +27,7 @@ extension imaging_glare {
         return Pass.Plan(reading: reading, writing: [role: .texture(picture)], library: .imaging) { request, storage, size, refusal in
             causes.withUnsafeBufferPointer { causes in
                 let scene = unsafe imaging_glare_scene(
-                    glare: self, causes: .init(first: causes.baseAddress, count: UInt32(clamping: causes.count), offset: 0), strength: 1, size: 1, halvings: UInt32(clamping: halvings),
+                    causes: .init(first: causes.baseAddress, count: UInt32(clamping: causes.count), offset: 0), glare: self, strength: 1, size: 1, halvings: UInt32(clamping: halvings),
                     origin: origin, whole: whole)
                 return withUnsafePointer(to: scene) { scene in unsafe imaging_glare_plan(scene, request, storage, size, refusal) }
             }

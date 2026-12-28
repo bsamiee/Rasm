@@ -39,8 +39,8 @@ using scheduling::within_limits;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Gathering {
-    imaging_glare glare;
     scheduling_resource output;
+    imaging_glare glare;
     Resource far;
     metal_grid_origin origin;
     metal_grid_origin whole;
@@ -158,8 +158,8 @@ auto planned(const imaging_glare_scene& scene, const scheduling_request& request
         const auto last = halvings(glare, plane(scheduling_format_any, whole.x, whole.y));
         const auto reached = scene.halvings + std::uint32_t{imaging_glare_far_overlap};
         const Gathering way{
-            .glare = glare,
             .output = as_role(afar ? imaging_glare_role_far : imaging_glare_role_spread, light),
+            .glare = glare,
             .far = !afar && last > reached ? plan.supplied(imaging_glare_role_far, plane(scheduling_format_any, 0U, 0U)) : Resource::none,
             .origin = scene.origin,
             .whole = whole,
