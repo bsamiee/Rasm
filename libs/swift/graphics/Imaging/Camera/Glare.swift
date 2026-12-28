@@ -11,7 +11,7 @@ extension imaging_glare {
         opacity: Float = 0, occlusion: Float = 0, restraint: UInt32 = 0, from source: shading_color_encoding = .init(), to destination: shading_color_encoding = .init()
     ) {
         self.init(
-            spread: spread, air: air, radian: radian, threshold: threshold, knee: knee, tint: .init(tint), dirt: dirt, opacity: opacity, occlusion: occlusion, restraint: restraint, source: source,
+            spread: spread, air: air, radian: radian, threshold: threshold, knee: knee, tint: .init(tint), dirt: dirt, opacity: opacity, occlusion: occlusion, restraint: restraint, stored: source,
             destination: destination)
     }
 

@@ -100,8 +100,8 @@ typedef struct SUBJECT(light) imaging_glare_cause {
 // --- [GLARE]
 
 typedef struct SUBJECT(light) imaging_glare_air {
-    packed_float3 extinction PARAMETER(parameter_unit_per_meter, 0.0F, 10.0F, "Red, green and blue light a meter of air scatters, 0 where nothing lies between the scene and the lens")
-        USUAL(0.0F, 0.1F);
+    packed_float3 extinction LANES("red", "green", "blue")
+        PARAMETER(parameter_unit_per_meter, 0.0F, 10.0F, "Red, green and blue light a meter of air scatters, 0 where nothing lies between the scene and the lens") USUAL(0.0F, 0.1F);
     float distance PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance to the lamps where no picture states it") USUAL(1.0F, 1000.0F);
     float asymmetry PARAMETER(parameter_unit_one, 0.05F, 0.999F, "Mean cosine of the angle light turns by, near 1 for the droplets of a fog") USUAL(0.5F, 0.99F);
 } imaging_glare_air;
@@ -117,7 +117,7 @@ typedef struct SUBJECT(light) imaging_glare {
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its brightness by which a light holds back the picture where no distance is known");
     float occlusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that which shows");
     uint32_t restraint PARAMETER(parameter_unit_one, 0, 16, "Halvings of the picture that hold back single bright texels, which would flicker as they move. Their light is then lost") USUAL(0, 3);
-    shading_color_encoding source SUPPLIED("How the picture is stored");
+    shading_color_encoding stored SUPPLIED("How the picture is stored");
     shading_color_encoding destination SUPPLIED("How the result is stored");
 
 #ifdef __METAL_VERSION__
@@ -143,7 +143,7 @@ static_assert(sizeof(imaging_glare_air) == 20U && alignof(imaging_glare_air) == 
 static_assert(sizeof(imaging_glare) == 296U && alignof(imaging_glare) == 4U);
 static_assert(sizeof(imaging_glare_level) == 8U && alignof(imaging_glare_level) == 4U);
 static_assert(__builtin_offsetof(imaging_glare_spread, count) == 224U && __builtin_offsetof(imaging_glare, air) == 228U && __builtin_offsetof(imaging_glare, threshold) == 252U);
-static_assert(__builtin_offsetof(imaging_glare, tint) == 260U && __builtin_offsetof(imaging_glare, source) == 288U);
+static_assert(__builtin_offsetof(imaging_glare, tint) == 260U && __builtin_offsetof(imaging_glare, stored) == 288U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
