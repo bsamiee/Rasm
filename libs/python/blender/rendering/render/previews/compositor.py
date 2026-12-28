@@ -14,7 +14,6 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.entries import added_entry, Enabled
 from rasm.compositing.effects.inputs import inputs_of, restored
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
@@ -38,6 +37,7 @@ from rasm.rasters.frames import Raster, Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
+from rasm.render.compositor_effects import add_effect, Enabled
 from rasm.render.execution.render import reads_render
 from rasm.render.previews.objects import CameraPose, PreviewMesh
 
@@ -125,9 +125,9 @@ def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, rele
         return (
             option
             .of_optional(try_downcast(numpy.ndarray, staging.input))
-            .map(lambda pixels: build_preview_input(addon, pixels, image_owner, input_key).bind(lambda group: added_entry(release, scene, group)).map(lambda _: None))
+            .map(lambda pixels: build_preview_input(addon, pixels, image_owner, input_key).bind(lambda group: add_effect(scene, group, scope=release)).map(lambda _: None))
             .default_value(Ok(None))
-            .bind(lambda _: accumulated(isolated(held.group).bind(lambda tree: added_entry(release, scene, tree)).bind(lambda entry: copied(held, entry)) for held in staging.entries))
+            .bind(lambda _: accumulated(isolated(held.group).bind(lambda tree: add_effect(scene, tree, scope=release)).bind(lambda entry: copied(held, entry)) for held in staging.entries))
             .bind(lambda _: staging.place(release, addon, staging.source, scene, rasters) if staging.place is not None else Ok(None))
         )
 

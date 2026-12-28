@@ -16,7 +16,6 @@ from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import emission_plane, use_cycles
-from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.luts.baking import selected
@@ -34,6 +33,7 @@ from rasm.rasters.color.colorimetry import Rgb
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Reason
+from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.render import RenderCall
 from rasm.testing.outcomes import refused, settled
 

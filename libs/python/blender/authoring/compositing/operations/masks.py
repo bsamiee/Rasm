@@ -12,7 +12,6 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.compositing.color.transforms import converted_color, hsy, logarithmic, straight
-from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.compositing.effects.graph_inputs import declared_inputs
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace, shorter, uv_mapped
 from rasm.compositing.operations.shapes import turned
@@ -27,6 +26,7 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Identifier
+from rasm.render.compositor_effects import COLOR_INPUT
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

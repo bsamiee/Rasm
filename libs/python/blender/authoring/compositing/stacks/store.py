@@ -15,7 +15,7 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached
 from rasm.compositing.effects.camera_inputs import CameraFrame, FRAME
-from rasm.compositing.effects.entries import added_entry, EXECUTING, relocated
+from rasm.compositing.effects.entries import EXECUTING
 from rasm.compositing.effects.inputs import captured, defaulted, entered, restored, snapshot, valued
 from rasm.compositing.effects.presets import Valued
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix
@@ -42,6 +42,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, t
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens
 from rasm.records.transactions import commit
+from rasm.render.compositor_effects import add_effect, move_effect
 from rasm.render.view_layers.passes import PassFlags, PassRequest, required
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -344,7 +345,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                     return self.input_store.read(group).bind(lambda values: values.map(partial(restored, self.addon, entry)).default_value(Ok(False))).map(lambda _: entry)
 
                 selection = context_member(context, bpy.types.Screen).to_option().map(self.view.struct)
-                entry = self.head(scene).to_option().map(swapped).default_with(lambda: added_entry(rollback, scene, group, name=Some(TITLE), at=Some(0)).bind(restore))
+                entry = self.head(scene).to_option().map(swapped).default_with(lambda: add_effect(scene, group, name=TITLE, index=0, scope=rollback).bind(restore))
                 return (
                     entry
                     .bind(lambda active: scoped_head(scene, active, rollback))
@@ -384,8 +385,8 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def scoped_head(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, scope: ExitStack, /) -> Outcome[bool]:
-    scope.callback(relocated, scene, entry, scene.compositor_effects.find(entry.name))
-    return relocated(scene, entry, 0)
+    scope.callback(move_effect, scene, entry, scene.compositor_effects.find(entry.name))
+    return move_effect(scene, entry, 0)
 
 
 def stacked_by(addon: Addon, tree: bpy.types.NodeTree | None, /) -> Option[bpy.types.NodeTree]:

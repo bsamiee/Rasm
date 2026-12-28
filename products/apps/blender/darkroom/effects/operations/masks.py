@@ -9,7 +9,6 @@ import bpy
 import msgspec
 import PyOpenColorIO
 
-from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.compositing.operations.masks import ASPECT_SOCKET, KEY, KEYING, relayed, SCALE_SOCKET
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.placement import place_group
@@ -18,6 +17,7 @@ from rasm.nodes.graphs.topology import End, NodeGroup
 from rasm.nodes.interfaces.records import controls
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import NonNegative, Unit
+from rasm.render.compositor_effects import COLOR_INPUT
 
 from .nodes import menu_switch
 

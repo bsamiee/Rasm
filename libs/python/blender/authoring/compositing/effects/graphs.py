@@ -11,7 +11,6 @@ from rasm.addons.addon import Addon
 from rasm.compositing.color import transforms
 from rasm.compositing.color.transforms import associated_color, converted_color, pointwise_color, with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
-from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
 from rasm.compositing.effects.graph_inputs import declared_inputs, GraphInputs, PreviewFrame
 from rasm.compositing.effects.inputs import DerivedInputs
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix, ResultOverBase
@@ -30,6 +29,7 @@ from rasm.nodes.trees.traversal import nested
 from rasm.rasters.frames import Raster
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier
+from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.render_layers import output_ports, render_layer, render_layers
 from rasm.render.resolution.grids import render_rasters
 from rasm.render.view_layers.passes import PassRequest

@@ -10,7 +10,6 @@ import msgspec
 
 from rasm.compositing.color.transforms import extreme, with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
-from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
@@ -24,6 +23,7 @@ from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import GRAY
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
+from rasm.render.compositor_effects import Enabled
 
 from ..operations.filters import antialiased, neighbor, percentile, statistic
 from ..operations.masks import Mask

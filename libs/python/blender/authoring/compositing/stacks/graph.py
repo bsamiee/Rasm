@@ -16,7 +16,6 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME, FRAME_ASPECT, FRAME_SCALE
-from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.effects.registration import SceneEffects
@@ -38,6 +37,7 @@ from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.interfaces.sockets import DATA_TYPES
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
+from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import FileItem, FileItems
 from rasm.render.files.render_layers import OutputPorts, render_layer
 from rasm.render.formats.images import OutputFormat

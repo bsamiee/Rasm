@@ -13,7 +13,6 @@ from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
-from rasm.compositing.effects.entries import COLOR_INPUT, Enabled
 from rasm.compositing.effects.inputs import input_sockets
 from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct
@@ -24,6 +23,7 @@ from rasm.editors.interface.panels import Panel
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
+from rasm.render.compositor_effects import COLOR_INPUT, Enabled
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

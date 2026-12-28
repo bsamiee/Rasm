@@ -17,7 +17,7 @@ from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Draw, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
-from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT, EXECUTING, Named
+from rasm.compositing.effects.entries import EXECUTING, Named
 from rasm.compositing.effects.inputs import grouped
 from rasm.compositing.effects.installation import VIEWER
 from rasm.compositing.effects.registration import SceneEffects
@@ -46,6 +46,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.capture.color_origins import entering_space
 from rasm.render.capture.results import INTERMEDIATES
+from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

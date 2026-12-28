@@ -12,13 +12,13 @@ import pytest
 from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import passthrough_sockets
-from rasm.compositing.effects.entries import added_entry
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.rna.values import Value
 from rasm.records.fields import Identifier
+from rasm.render.compositor_effects import add_effect
 from rasm.render.previews.objects import CameraPose
 from rasm.render.previews.scene import PreviewScene
 from rasm.testing.outcomes import settled
@@ -80,7 +80,7 @@ def _alpha_as_gray(scope: ExitStack, scene: bpy.types.Scene, /) -> bpy.types.Sce
     for channel in ("Red", "Green", "Blue"):
         tree.links.new(separate.outputs["Alpha"], combine.inputs[channel])
     tree.links.new(combine.outputs["Image"], result.inputs["Image"])
-    return settled(added_entry(scope, scene, tree))
+    return settled(add_effect(scene, tree, scope=scope))
 
 
 # --- [FIXTURES] -------------------------------------------------------------------------

@@ -12,7 +12,6 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.settings.presets import Preset
-from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.presets import applied, projected, recorded, Valued
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.effects.registration import SceneEffects
@@ -23,6 +22,7 @@ from rasm.editors.interface.presets import PresetList
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.hashes import content_hash
+from rasm.render.compositor_effects import Enabled
 from rasm.render.sets.locks import ENTRY_LOCKS, Locks, SETTING_LOCKS
 from rasm.render.sets.members import KEY, Members
 from rasm.render.view_layers.selection import layer_of

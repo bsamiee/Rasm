@@ -8,7 +8,6 @@ import bpy
 import msgspec
 import PyOpenColorIO
 
-from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.compositing.operations.emission import Gradient, Incandescence, Tint
 from rasm.compositing.operations.masks import LUMINANCE, luminance_group
 from rasm.datablocks.rna.enums import DescribedEnum
@@ -17,6 +16,7 @@ from rasm.nodes.expressions.terms import Expr, Input, math, mixed, vector
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.rasters.color.processors import Stops
 from rasm.records.faults import Outcome
+from rasm.render.compositor_effects import COLOR_INPUT
 
 from .nodes import color_ramp, menu_switch, PanelToggle
 

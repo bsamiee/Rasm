@@ -15,7 +15,7 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import CameraFrame
-from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT, EXECUTING
+from rasm.compositing.effects.entries import EXECUTING
 from rasm.compositing.effects.inputs import captured, grouped, inputs_of, interface_input, value, valued
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace
 from rasm.compositing.preparation.stacks import StageTarget
@@ -46,6 +46,7 @@ from rasm.records.transactions import remove_on_exit
 from rasm.render.capture.files import exr_format, file_output
 from rasm.render.capture.results import intermediate, listed
 from rasm.render.capture.slots import private_slot
+from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.execution.render import rendered_scenes
 from rasm.render.files.nodes import FileItem, FileItems
 

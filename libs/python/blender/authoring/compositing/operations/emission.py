@@ -13,7 +13,6 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import chosen, path_key, Step
 from rasm.compositing.operations.masks import LUMINANCE, luminance_group
@@ -36,6 +35,7 @@ from rasm.rasters.color.processors import rgb, Stops, WorkingSpace
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 from rasm.records.structs import Case
+from rasm.render.compositor_effects import COLOR_INPUT
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

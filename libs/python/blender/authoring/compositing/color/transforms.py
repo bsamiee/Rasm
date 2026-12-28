@@ -11,7 +11,6 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import numpy
 import PyOpenColorIO
 
-from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.color.management import display_view_properties, EmulationMode
 from rasm.nodes.expressions.choices import equal, where
@@ -27,6 +26,7 @@ from rasm.rasters.color.processors import lin_to_log, luma, processor
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
+from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

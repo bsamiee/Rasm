@@ -12,7 +12,6 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.compositing.preparation.graph import StagedScene
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import assigned
@@ -27,6 +26,7 @@ from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Outcome
 from rasm.render.capture.files import exr_format, file_output
+from rasm.render.compositor_effects import COLOR_INPUT
 from rasm.render.files.nodes import FileItem, FileItems
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

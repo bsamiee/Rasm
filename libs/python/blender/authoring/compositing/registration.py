@@ -12,7 +12,7 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declarations
-from rasm.compositing.effects.entries import Enabled, Pinned, StackEnd
+from rasm.compositing.effects.entries import Pinned, StackEnd
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.order import Phase, StageBorder
 from rasm.compositing.effects.presets import Valued
@@ -27,6 +27,7 @@ from rasm.compositing.stacks.layers import LayerStack, PINNED
 from rasm.compositing.stacks.registration import LayerStacks
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import Outcome
+from rasm.render.compositor_effects import Enabled
 from rasm.render.files.routing import RoutingRow
 from rasm.render.previews.scene import PreviewScene
 from rasm.render.sets.locks import ENTRY_LOCK_PANEL, ENTRY_LOCKS

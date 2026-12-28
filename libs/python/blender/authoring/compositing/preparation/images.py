@@ -13,7 +13,6 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.compositing.effects.entries import COLOR_RESULT
 from rasm.compositing.effects.inputs import captured, restored
 from rasm.compositing.effects.records import Prepared, Stage
 from rasm.compositing.operations.masks import relayed
@@ -41,6 +40,7 @@ from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
+from rasm.render.compositor_effects import COLOR_RESULT
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

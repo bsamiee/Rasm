@@ -21,7 +21,6 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.scheduler import Scheduler
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.inputs import entered, entry_value
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.registration import SceneEffects
@@ -50,6 +49,7 @@ from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, converted_value, Outcome, typed
 from rasm.records.fields import Identifier
 from rasm.render.capture.results import INTERMEDIATES
+from rasm.render.compositor_effects import Enabled
 from rasm.render.previews.cache import PreviewCache
 from rasm.render.previews.pending import PreviewJob, PreviewPriority
 from rasm.render.previews.queue import PreviewFeed, PreviewQueue

@@ -15,7 +15,7 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.compositing.effects.camera_inputs import FRAMING
-from rasm.compositing.effects.entries import added_entry, Enabled, marked
+from rasm.compositing.effects.entries import marked
 from rasm.compositing.effects.graph_inputs import declared_inputs, PreviewFrame
 from rasm.compositing.effects.graphs import effect_graph
 from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, entered, entry_values, grouped, restored
@@ -45,6 +45,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, t
 from rasm.records.fields import Identifier, Name
 from rasm.records.names import label
 from rasm.records.transactions import commit
+from rasm.render.compositor_effects import add_effect, Enabled
 from rasm.render.view_layers.passes import PassRequest, required
 from rasm.render.view_layers.selection import used
 
@@ -57,10 +58,19 @@ FROM_RECORD: Final = Interface()
 
 
 class FromFile(msgspec.Struct, frozen=True, kw_only=True):
-    """Records built from a chosen file, one entry per file, its extensions the file browser and drop handler filter by."""
+    """Records built from chosen files, an effect for each.
+
+    The file browser lists `extensions`. A file dropped on an editor adds the effect when its suffix is one of `drops`, any extension while `None`.
+    """
 
     extensions: Callable[[], tuple[str, ...]]
     of: Callable[[str], CompositorRecord]
+    drops: Callable[[], tuple[str, ...]] | None = None
+
+    @property
+    def dropped(self) -> tuple[str, ...]:
+        """Suffixes the drop handler takes."""
+        return (self.extensions if self.drops is None else self.drops)()
 
 
 @final
@@ -68,8 +78,8 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     """Offers a record class as an editable compositor effect.
 
     The record states the group: its sockets, panels, ranges and defaults. What is declared here is
-    how the effect mixes, what a search finds it by, which evaluations a new entry runs in, and
-    what it asks of the scene.
+    how the effect mixes, the submenu that lists it, what a search finds it by, which evaluations a
+    new entry runs in, and what it asks of the scene.
     """
 
     _record: type[R]
@@ -78,6 +88,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     pointwise: bool = False
     scale: EffectScale = EffectScale.BROAD
     enables: frozenset[Enabled] = frozenset(Enabled)
+    category: str | None = None
     synonyms: tuple[str, ...] = ()
     main: Identifier | tuple[object, ...] | None = None
     usual: tuple[float, float] | None = None
@@ -243,7 +254,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             return commit(
                 self
                 .made(rollback, addon, scene, record, preview=preview, rasters=rasters)
-                .bind(lambda built: added_entry(rollback, scene, built[0], name=Some(name.default_value(self.title)), at=at, enables=self.enables))
+                .bind(lambda built: add_effect(scene, built[0], name=name.default_value(self.title), index=at.to_optional(), enables=self.enables, scope=rollback))
                 .bind(lambda entry: entered(addon, entry, self.values(record.record)).bind(lambda _: self.derive(addon, scene, entry)).map(lambda _: entry)),
                 rollback,
                 scope,

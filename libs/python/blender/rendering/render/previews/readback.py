@@ -17,7 +17,6 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color.transforms import with_alpha
-from rasm.compositing.effects.entries import added_entry, COLOR_INPUT, COLOR_RESULT
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.ids.references import IdName
@@ -32,6 +31,7 @@ from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.transactions import remove_on_exit
 from rasm.render.capture.files import exr_format, file_output
+from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import FileItem, FileItems
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -85,7 +85,7 @@ def capture(addon: Addon, render: Callable[[bpy.types.Scene], Outcome[object]], 
                 )
                 group = build_group("preview_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree)
                 tree = group.bind(lambda graph: install_group(msgspec.structs.replace(graph, saved=Persistence.RUNTIME, single=False), addon.manifest.id))
-                return remove_on_exit(release, bpy.data.node_groups.remove, tree).bind(partial(added_entry, release, scene))
+                return remove_on_exit(release, bpy.data.node_groups.remove, tree).bind(partial(add_effect, scene, scope=release))
 
             def read(item: str, *channels: str) -> Outcome[NDArray[numpy.float32]]:
                 return Multilayer.read(Path(directory, f"{item}.exr")).bind(lambda file: file.picked(("",), channels))

@@ -17,7 +17,6 @@ from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declaration
-from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.records import Entry
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -36,6 +35,7 @@ from rasm.editors.screens.arrangements import Arrangement, EditorPlacement, Edit
 from rasm.lights.sun import SceneSun
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.execution.slots import RenderSlots
+from rasm.render.compositor_effects import Enabled
 from rasm.render.node_previews.controls import NodePreview
 from rasm.render.paths.templates import ScenePaths
 
@@ -144,9 +144,7 @@ def toggle_difference(call: Call) -> Outcome[OperatorResult]:
             case (*_, existing):
                 return assigned(existing, {Enabled.PREVIEW.descriptor.member: not existing.enable_for_preview}).map(lambda _: Finished())
             case _:
-                return effect_chain.rows.placed(call.addon, scene, difference, Entry(Difference())).map(
-                    lambda entry: Finished() if effect_chain.rows.row(call.addon, entry) == Some(difference) else Cancelled(reason=f"{entry.name} is already in its place")
-                )
+                return effect_chain.rows.placed(call.addon, scene, difference, Entry(Difference())).map(lambda _: Finished())
 
     return context_member(call.context, bpy.types.Scene).bind(toggled)
 

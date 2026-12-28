@@ -11,7 +11,6 @@ from expression import Error, Ok, Option, option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.entries import Enabled, keeping_active, relocated
 from rasm.compositing.effects.inputs import captured, rebased, regrouped, restored
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import Entry
@@ -25,6 +24,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.transactions import commit
+from rasm.render.compositor_effects import Enabled, keeping_active, move_effect
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -90,20 +90,20 @@ def applied(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene, recipe: Ma
                 entry = native.get(name)
                 if entry is None:
                     return row.appended(addon, scene, val.structure, name=Some(name), scope=scope)
-                rollback.callback(lambda: addon.log.faults(Enabled.applied(entry, current[name].enables)))
+                rollback.callback(lambda: addon.log.faults(Enabled.write(entry, current[name].enables)))
                 return row.write(addon, scene, entry, val.structure, scope=scope).map(lambda _: entry)
 
             def written_entry(name: Name, val: Valued[Entry], row: CompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
                 return revised(name, val, row).bind(
-                    lambda entry: combined(val.captured.map(partial(restored, addon, entry)).default_value(Ok(False)), Enabled.applied(entry, val.enables)).map(lambda *_: entry)
+                    lambda entry: combined(val.captured.map(partial(restored, addon, entry)).default_value(Ok(False)), Enabled.write(entry, val.enables)).map(lambda *_: entry)
                 )
 
             def arranged(placed: tuple[bpy.types.SceneCompositorEffect, ...]) -> Outcome[None]:
                 selected = map((native | dict(zip(requested, placed, strict=True))).__getitem__, desired)
                 target = tuple(next(selected) if name in current else entry for name, entry in native.items()) + tuple(selected)
                 kept = frozenset(native[name] for name in current).union(placed)
-                rollback.callback(lambda: addon.log.faults(accumulated(relocated(scene, entry, index) for index, entry in enumerate(native.values()))))
-                return accumulated(relocated(scene, entry, index) for index, entry in enumerate(target) if entry in kept).map(lambda _: None)
+                rollback.callback(lambda: addon.log.faults(accumulated(move_effect(scene, entry, index) for index, entry in enumerate(native.values()))))
+                return accumulated(move_effect(scene, entry, index) for index, entry in enumerate(target) if entry in kept).map(lambda _: None)
 
             def write(_: tuple[None, ...], offered: tuple[CompositorEffect, ...], restores: tuple[CompositorEffect, ...]) -> Outcome[None]:
                 return (

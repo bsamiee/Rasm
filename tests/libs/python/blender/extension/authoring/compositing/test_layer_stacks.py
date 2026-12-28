@@ -9,7 +9,7 @@ import pytest
 
 from rasm.blender_host.addons import Registered
 from rasm.compositing.effects.camera_inputs import FRAME_METERS
-from rasm.compositing.effects.entries import Enabled, Toward
+from rasm.compositing.effects.entries import Toward
 from rasm.compositing.effects.inputs import captured, entered, valued
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.order import Phase
@@ -24,6 +24,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.ports import Fixed
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import Reason
+from rasm.render.compositor_effects import Enabled
 from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------

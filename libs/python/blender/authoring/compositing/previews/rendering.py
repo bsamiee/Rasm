@@ -17,7 +17,6 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
 from rasm.compositing.effects.catalog import EffectCatalog
-from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.inputs import captured, restored, snapshot, valued
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.presets import Valued
@@ -36,6 +35,7 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.frames import Raster, Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
+from rasm.render.compositor_effects import Enabled
 from rasm.render.previews.cache import PreviewCache
 from rasm.render.previews.compositor import RoutedEntry, Staging
 from rasm.render.previews.lighting import PreviewLighting
@@ -199,7 +199,7 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
 
         def placed(held: bpy.types.SceneCompositorEffect, entry: Valued[Entry]) -> Outcome[None]:
             scope.callback(lambda name: addon.log.faults(self.rows.removed(addon, target, name)), held.name)
-            return Enabled.applied(held, frozenset(Enabled)).bind(lambda _: entry.rebased("").map(lambda values: restored(addon, held, values).map(lambda _: None)).default_value(Ok(None)))
+            return Enabled.write(held, frozenset(Enabled)).bind(lambda _: entry.rebased("").map(lambda values: restored(addon, held, values).map(lambda _: None)).default_value(Ok(None)))
 
         def stacked(stack: Valued[LayerStack]) -> Outcome[None]:
             return (

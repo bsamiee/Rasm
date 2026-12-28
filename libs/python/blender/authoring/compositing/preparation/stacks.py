@@ -7,10 +7,8 @@ import itertools
 import bpy
 from expression import Error, Ok, Option, option, Some
 import msgspec
-from rasm.rasters.frames import Raster
 
 from rasm.compositing.effects.camera_inputs import CameraFrame
-from rasm.compositing.effects.entries import added_entry
 from rasm.compositing.effects.inputs import entered, restored
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.presets import Valued
@@ -23,9 +21,11 @@ from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.editing import new_group
 from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import reconcile_tree
+from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
+from rasm.render.compositor_effects import add_effect
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -58,7 +58,7 @@ def preview_stack(
             .written(tree, record)
             .bind(lambda _: stacking.graph(target, record, tree, files=False, scope=Some(rollback)))
             .bind(lambda desired: reconcile_tree(desired, tree, stacking.addon.manifest.id, scope=Some(rollback)))
-            .bind(lambda _: added_entry(rollback, target, tree, at=Some(int(lead))))
+            .bind(lambda _: add_effect(target, tree, index=int(lead), scope=rollback))
             .bind(
                 lambda entry: (
                     preset

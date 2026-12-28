@@ -1,58 +1,28 @@
-"""Native compositor entries, stack position, enable flags, and scoped input capture."""
+"""Compositor entries an extension owns, the ends of the stack, and scoped input capture."""
 
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager, ExitStack, nullcontext
-from enum import auto, Enum, StrEnum
-from functools import partial
+from enum import auto, Enum
 from typing import Annotated, Final
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Option, option, Some
 from expression.collections import seq
-from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
-from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
-from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.conditions import Condition, Equals
-from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.conditions import Condition
 from rasm.nodes.expressions.placement import group_input
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.trees.reconciliation import install_group
-from rasm.records.faults import accumulated, combined, Fault, Outcome
-from rasm.records.transactions import remove_on_exit
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-COLOR_INPUT: Final = Socket(key="image", kind=bpy.types.NodeSocketColor)
-COLOR_RESULT: Final = Socket(key="result", name="Image", kind=bpy.types.NodeSocketColor)
-composites: Final = Equals(descriptor=Descriptor(root=bpy.types.Scene, owner=("render",), prop=bpy.types.RenderSettings.bl_rna.properties["use_compositing"]))
+from rasm.records.faults import accumulated, Outcome
+from rasm.render.compositor_effects import add_effect, COLOR_INPUT, COLOR_RESULT, COMPOSITING, Enabled, keeping_active
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Enabled(StrEnum):
-    """Compositor effect enable flag an evaluation reads, valued by its RNA identifier."""
-
-    RENDER = "enable_for_render"
-    PREVIEW = "enable_for_preview"
-
-    @property
-    def descriptor(self) -> Descriptor:
-        """Owning RNA property for reads and writes."""
-        return Descriptor(root=bpy.types.SceneCompositorEffect, prop=bpy.types.SceneCompositorEffect.bl_rna.properties[self.value])
-
-    @classmethod
-    def applied(cls, entry: bpy.types.SceneCompositorEffect, enables: frozenset["Enabled"], /) -> Outcome[None]:
-        """Writes the entry's evaluation mask to its native flags."""
-        return accumulated(flag.descriptor.write(entry, flag in enables) for flag in cls).map(lambda _: None)
 
 
 class StackEnd(Enum):
@@ -101,47 +71,9 @@ class Pinned(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def added_entry(
-    scope: ExitStack, scene: bpy.types.Scene, group: bpy.types.NodeTree, /, *, name: Option[str] = NOTHING, at: Option[int] = NOTHING, enables: frozenset[Enabled] = frozenset(Enabled)
-) -> Outcome[bpy.types.SceneCompositorEffect]:
-    """Creates a scene compositor entry running a group under `name`, removed when `scope` closes, with enable flags written and relocated to `at` when given."""
-    created = catch(scene.compositor_effects.new, exception=RuntimeError)(name.default_value(group.name)).map_error(partial(Fault.of, BlenderReason.REFUSED, scene.compositor_effects))
-    return remove_on_exit(scope, scene.compositor_effects.remove, created).bind(
-        lambda entry: (
-            combined(written(entry, ("node_group",), group), Enabled.applied(entry, enables))
-            .bind(lambda *_: at.map(lambda index: relocated(scene, entry, index)).default_value(Ok(False)))
-            .map(lambda _: entry)
-        )
-    )
-
-
-def relocated(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, index: int) -> Outcome[bool]:
-    """Moves entry to stack index unless it sits there, answering whether it moved."""
-    return (
-        Ok(False)
-        if scene.compositor_effects.find(entry.name) == index
-        else call_operator(bpy.ops.scene.move_compositor_effect_to_index, {"name": entry.name, "index": index}, override=Some(bpy.context.temp_override(scene=scene))).map(lambda _: True)
-    )
-
-
 def marked(addon: Addon, scene: bpy.types.Scene) -> Iterator[tuple[bpy.types.SceneCompositorEffect, OwnershipTag]]:
     """Returns the scene entries whose groups hold an extension ownership mark, with that mark, in stack order."""
     return ((entry, mark) for entry in scene.compositor_effects for group in option.of_optional(entry.node_group).to_list() for mark in OwnershipTag.read(addon.manifest.id, group).to_list())
-
-
-@contextmanager
-def keeping_active(scene: bpy.types.Scene, /) -> Generator[None]:
-    """Restores the active compositor entry after scoped operations."""
-    entries = scene.compositor_effects
-    name = option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, entries.active)).map(lambda entry: entry.name)
-    try:
-        yield
-    finally:
-        match name.map(lambda before: try_downcast(bpy.types.SceneCompositorEffect, entries.get(before))).to_optional():
-            case bpy.types.SceneCompositorEffect() as active if active != entries.active:
-                entries.active = active
-            case _:
-                pass
 
 
 @contextmanager
@@ -159,13 +91,13 @@ def capturing(addon: Addon, scene: bpy.types.Scene, before: bpy.types.SceneCompo
         seq.iter(restore)(suffix)
 
         yield (
-            composites
+            COMPOSITING
             .check(bpy.context, Some(scene))
             .bind(lambda _: accumulated(Enabled.RENDER.descriptor.write(entry, value=False) for entry in suffix))
             .bind(lambda _: build_group("input_capture", interface, {COLOR_RESULT.key: group_input(COLOR_INPUT).keeping(*output)}, bpy.types.CompositorNodeTree))
             .map(lambda group: msgspec.structs.replace(group, single=False, saved=Persistence.RUNTIME))
             .bind(lambda group: install_group(group, addon.manifest.id, of=Some(scene), scope=Some(scope)))
-            .bind(lambda tree: added_entry(scope, scene, tree, at=Some(at)))
+            .bind(lambda tree: add_effect(scene, tree, index=at, scope=scope))
         )
 
 
@@ -175,4 +107,4 @@ EXECUTING: Final = Resource[set[int]](made=lambda _addon: nullcontext(set()))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["COLOR_INPUT", "COLOR_RESULT", "EXECUTING", "Enabled", "Named", "Pinned", "StackEnd", "Toward", "added_entry", "capturing", "composites"]
+__all__ = ["EXECUTING", "Named", "Pinned", "StackEnd", "Toward", "capturing"]

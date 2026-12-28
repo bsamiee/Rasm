@@ -12,7 +12,6 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import entry_input, path_key
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -36,6 +35,7 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative
+from rasm.render.compositor_effects import Enabled
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
