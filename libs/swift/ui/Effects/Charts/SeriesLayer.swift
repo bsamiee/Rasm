@@ -68,7 +68,7 @@ extension SeriesLayer.Line {
 
     fileprivate var count: Int { [across.count, up.count].compactMap(\.self).min() ?? 0 }
 
-    fileprivate var isAnchored: Bool { style.startTaper == 0 && style.endTaper == 0 && style.widths.isEmpty }
+    fileprivate var isAnchored: Bool { style.start.taper == 0 && style.end.taper == 0 && style.widths.isEmpty }
 }
 
 extension ChartPage {

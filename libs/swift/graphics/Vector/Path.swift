@@ -58,6 +58,21 @@ public struct VectorPath: Hashable, Sendable {
     }
 }
 
+extension vector_nib: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+
+extension vector_end: Equatable {
+    public static let round = Self(cap: .round)
+    public static let butt = Self(cap: .butt)
+
+    public init(cap: vector_cap, taper: Float = 0, reach: Float = 0, stray: Float = 0, arrow: SIMD2<Float> = .zero, arrowLean: Float = 0) {
+        self.init(cap: cap, taper: taper, reach: reach, stray: stray, arrow: arrow, arrow_lean: arrowLean)
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) }
+
+    func scaled(by factor: Float) -> Self { Self(cap: cap, taper: taper * factor, reach: reach * factor, stray: stray, arrow: arrow * factor, arrowLean: arrow_lean) }
+}
+
 @MemberwiseInit(.public) public struct VectorStrokeStyle: Equatable, Sendable {
     @MemberwiseInit(.public) public struct Width: Equatable, Sendable {
         public var position: Float
@@ -67,22 +82,20 @@ public struct VectorPath: Hashable, Sendable {
 
     public static let standard = Self()
 
-    public var startCap: vector_cap = .round
-    public var endCap: vector_cap = .round
+    public var start: vector_end = .round
+    public var end: vector_end = .round
+    public var nib: vector_nib = vector_nib()
     public var join: vector_join = .round
     public var miterLimit: Float = 1
     public var dashes: [Float] = []
     public var dashPhase: Float = 0
+    public var dashFade: Float = 0
+    public var fitsDashes: Bool = false
     public var offset: Float = 0
-    public var startTaper: Float = 0
-    public var endTaper: Float = 0
     public var bristleWidth: Float = 0
     public var bristleLength: Float = 0
     public var widths: [Width] = []
     public var space: vector_width_space = .path
-    public var arrow: SIMD2<Float> = .zero
-    public var arrowLean: Float = 0
-    public var dashFade: Float = 0
 
     package var profile: [vector_width] {
         widths.sorted { one, other in one.position < other.position }.map { width in vector_width(position: width.position, left: width.left, right: width.right) }
@@ -91,11 +104,11 @@ public struct VectorPath: Hashable, Sendable {
     package func record(width: Float, firstDash: Int, firstWidth: Int) -> vector_stroke {
         var record = vector_stroke()
         (record.width, record.offset, record.miter_limit, record.space) = (width, offset, miterLimit, space)
-        (record.start_taper, record.end_taper, record.bristle_width, record.bristle_length) = (startTaper, endTaper, bristleWidth, bristleLength)
-        (record.dash_phase, record.first_dash, record.dash_count) = (dashPhase, UInt32(firstDash), UInt32(dashes.count))
+        (record.start, record.end, record.nib, record.join) = (start, end, nib, join)
+        (record.bristle_width, record.bristle_length) = (bristleWidth, bristleLength)
+        (record.dash_phase, record.dash_fade, record.dash_fit) = (dashPhase, dashFade, fitsDashes ? 1 : 0)
+        (record.first_dash, record.dash_count) = (UInt32(firstDash), UInt32(dashes.count))
         (record.first_width, record.width_count) = (UInt32(firstWidth), UInt32(widths.count))
-        (record.start_cap, record.end_cap, record.join) = (startCap, endCap, join)
-        (record.arrow, record.arrow_lean, record.dash_fade) = (arrow, arrowLean, dashFade)
         return record
     }
 }
