@@ -339,7 +339,13 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
 
     const auto wound = [&](const uint side, const float sought, const auto by) -> Wound_yarn {
         constexpr bool counted = decltype(by)::value;
-        const auto across = [&](const float at) { return wound_yarn<counted>(side == 0U ? ends : picks, orders[side], at, branch(seed, 16U + side), spaced(side)); };
+        const auto across = [&](const float at) {
+            const float threads = laps[side].threads;
+            const float turns = metal::floor(safe_div(at, counted ? threads : threads * pitch[side]));
+            const float2 passed = turns * threads * float2(1.0F, pitch[side]);
+            const Wound_yarn own = wound_yarn<counted>(side == 0U ? ends : picks, orders[side], at - (counted ? passed.x : passed.y), branch(seed, 16U + side), spaced(side));
+            return with<&Wound_yarn::number, &Wound_yarn::center>(own, own.number + passed.x, own.center + passed.y);
+        };
         const auto within = [&]() -> Wound_yarn {
             const float whole = counted ? every_end : wide;
             const float margin = counted ? rim.yarns : rim.length;
