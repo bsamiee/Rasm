@@ -60,10 +60,9 @@ typedef struct SUBJECT(form) effect_water_ripples {
 
 typedef struct SUBJECT(light) effect_water_gathering {
     packed_float2 center PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Middle of the square across x and z, where the water does not repeat");
-    float size PARAMETER(parameter_unit_meter,
-        0.0F,
-        __FLT_MAX__,
-        "Side of the square of water whose light is followed down. 0 for the one the waves repeat over, which leaves out the ripples given, as they lie in one place") USUAL(0.0F, 200.0F);
+    float size PARAMETER(
+        parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of the square that gathers light. 0 follows the visible bed on open water or the repeating tile without local ripples on tiled water")
+        USUAL(0.0F, 200.0F);
     float deepest PARAMETER(parameter_unit_meter, 0.0F, 10000.0F, "Depth of the last plane its light is kept at, 0 for that of the bed. Below it the light stays as it is there") USUAL(0.0F, 20.0F);
     uint32_t cells PARAMETER(parameter_unit_one, 0, 2048, "Cells of light along a side of that square. 0 for light as even as under still water") USUAL(256, 1024) SUBJECT(quality);
     uint32_t depths PARAMETER(parameter_unit_one, 0, effect_water_most_depths, "Planes between the surface and the deepest, closer to each other near the surface") USUAL(2, 6) SUBJECT(quality);
