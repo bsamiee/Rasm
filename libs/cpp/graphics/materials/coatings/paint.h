@@ -379,7 +379,7 @@ static inline auto rolled_back(const Layer_loss& gone, const material_fracture_m
             const Dual<2> bare = shape_coverage(gone.inside);
             const Dual<2> along = min(max(gone.inside, 0.0F) / radius, 2.0F);
             const Dual<2> arched = sqrt(along.mapped(along.value * (2.0F - along.value), 2.0F * (1.0F - along.value), -2.0F));
-            return {saturate(safe_div(shape_coverage(gone.inside - breadth) - bare, 1.0F - bare)), (1.0F + arched) * radius, gone.standing.value};
+            return {saturate(safe_div(shape_coverage(gone.inside - breadth) - bare, 1.0F - bare)), (1.0F + arched) * radius, gone.standing.value, false};
         };
         return turn.value > upright ? curled() : Film_roll{};
     };
