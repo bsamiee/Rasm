@@ -21,7 +21,7 @@ from rasm.compositing.effects.entries import placed_effects, PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.panels.effect_commands import EffectForm
-from rasm.compositing.panels.viewers import READ
+from rasm.compositing.panels.viewers import measuring
 from rasm.datablocks.rna.paths import beneath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
@@ -185,7 +185,7 @@ def followed_view() -> CompositorEffect[ViewTransform]:
 
 
 view_transform: Final = followed_view()
-peak_mapping: Final = READ.measuring(
+peak_mapping: Final = measuring(
     CompositorEffect(HDRPeakMapping, mix=Mix.STRAIGHT, pointwise=True, synonyms=("peak mapping", "hdr", "pq", "nits", "bt2390", "eetf", "rolloff", "highlights", "clip"), main=("target_peak",)),
     measure_peak,
     native=True,

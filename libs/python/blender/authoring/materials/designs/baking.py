@@ -192,7 +192,7 @@ def export_material_textures(call: Call[SetChoices]) -> Generator[float, None, O
     return (yield from continued(combined(MaterialDesign.active(call.context), LIBRARY[call.addon]()).outcome, repeating))
 
 
-@Operator.of(condition=ACTIVE_OBJECT, invoke=SaveFile(extensions=lambda _: (_EXR,)), icon="EXPORT")
+@Operator.of(condition=ACTIVE_OBJECT, invoke=SaveFile(extensions=(_EXR,)), icon="EXPORT")
 def export_material_atlas(call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
     """Writes everything the active object wears as full-precision material properties, one file for each UDIM tile."""
     path = call.paths[0]
@@ -205,9 +205,7 @@ def export_material_atlas(call: Call) -> Generator[float, None, Outcome[Operator
     return (yield from continued(active_item(call.context).bind(partial(_read, call.addon)), written))
 
 
-@Operator.of(
-    ReceivingMap, condition=ACTIVE_OBJECT, invoke=OpenFiles[ReceivingMap](extensions=lambda _: (_EXR,)), draw=lambda layout, context, form, _addon: receiving_maps(layout, context, form), icon="IMPORT"
-)
+@Operator.of(ReceivingMap, condition=ACTIVE_OBJECT, invoke=OpenFiles[ReceivingMap](extensions=(_EXR,)), draw=lambda layout, context, form, _addon: receiving_maps(layout, context, form), icon="IMPORT")
 def import_material_atlas(call: Call[ReceivingMap]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Shows EXR material planes on the active object, on their recorded UV map or the selected one. Tiles of one set show together."""
     paths, uv_map = call.paths, call.properties.uv_map

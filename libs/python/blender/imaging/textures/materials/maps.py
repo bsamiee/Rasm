@@ -60,6 +60,17 @@ class Window(msgspec.Struct, frozen=True):
         rows, columns = shape
         return tuple(cls(left, top, min(side[1], columns - left), min(side[0], rows - top)) for top in range(0, rows, side[0]) for left in range(0, columns, side[1]))
 
+    def texels(self, step: int = 1, /) -> tuple[slice, slice]:
+        """Rows and columns of a raster under this window, or the middle of each square of `step` texels."""
+        return slice(self.top + step // 2, self.top + self.height, step), slice(self.left + step // 2, self.left + self.width, step)
+
+    def grown(self, shape: tuple[int, int], margin: int, step: int = 1, /) -> tuple[Self, tuple[slice, slice]]:
+        """Adds up to `margin` squares of `step` texels on each side within a raster of `shape`, and tells which of the squares were there before."""
+        rooms = (self.left, self.top, shape[1] - self.left - self.width, shape[0] - self.top - self.height)
+        left, top, right, below = (min(margin, room // step) for room in rooms)
+        whole = type(self)(self.left - left * step, self.top - top * step, self.width + (left + right) * step, self.height + (top + below) * step)
+        return whole, (slice(top, top + self.height // step), slice(left, left + self.width // step))
+
 
 class OpenPBR(msgspec.Struct, frozen=True, eq=False):
     """A bake as the inputs OpenPBR 1.1 names, in SI units and linear Rec.709.
@@ -207,11 +218,10 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
 
     def window(self, window: Window, /) -> Self:
         """Cuts every varying property to one window, which keeps the limits of the whole and goes on at the opposite side only where it spans it."""
-        columns, rows = slice(window.left, window.left + window.width), slice(window.top, window.top + window.height)
         height, width = self.extent
         return msgspec.structs.replace(
             self,
-            values={**self.values, **{name: plane[rows, columns] for name, plane in self.varying.items()}},
+            values={**self.values, **{name: plane[window.texels()] for name, plane in self.varying.items()}},
             shape=(window.height, window.width),
             limits={**self.limits, **{name: self.reach(name) for name in self.values}},
             repeats=(self.repeats[0] and window.height == height, self.repeats[1] and window.width == width),

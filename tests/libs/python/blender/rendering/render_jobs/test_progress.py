@@ -154,7 +154,7 @@ def test_forecast_drops_warmup_scales_unmeasured_jobs_and_divides_between_machin
 
     def finish(machines: str, *marks: tuple[int, str, float]) -> datetime | None:
         finished = tuple(Rendered(frame=frame, tile=None, elapsed=timedelta(seconds=seconds), machine=machine) for frame, machine, seconds in marks)
-        return Progress(finished={key: finished}, machines=dict.fromkeys(machines, ())).forecast(queue, now).to_optional()
+        return Progress(finished={key: finished}, machines=dict.fromkeys(machines, queue.tasks()[-1:])).forecast(queue, now).to_optional()
 
     assert Progress().forecast(queue, now) == NOTHING
     assert finish("A", (1, "A", 10)) == now + timedelta(seconds=5 * 10 + 2 * 40)

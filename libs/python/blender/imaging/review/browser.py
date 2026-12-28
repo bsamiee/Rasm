@@ -499,9 +499,9 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Write stored render note. A render with a note is never removed to make room."""
         return self.chosen(call.addon, call.context).bind(lambda render: HISTORY[call.addon].stored.annotate(render.key, call.properties.note)).map(lambda _: Finished())
 
-    def noted(self, _properties: Noting, _event: bpy.types.Event, addon: Addon) -> Mapping[str, Value]:
+    def noted(self, call: Call[Noting], _event: bpy.types.Event) -> Mapping[str, Value]:
         """Seeds the note popup with the chosen render's note."""
-        return self.chosen(addon, bpy.context).map(lambda render: {"note": render.note}).default_value({})
+        return self.chosen(call.addon, call.context).map(lambda render: {"note": render.note}).default_value({})
 
     def remove_render(self, call: Call) -> Outcome[OperatorResult]:
         """Delete stored render and files."""
@@ -527,8 +527,8 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def opening(self) -> Operator[Opening]:
         """Command showing the chosen render or a compared version."""
 
-        def describe(_context: bpy.types.Context, properties: Opening) -> str:
-            return "Show this version in the image editor, and tint what changed" if properties.rank else "Show the stored render in the image editor"
+        def describe(call: Call[Opening]) -> str:
+            return "Show this version in the image editor, and tint what changed" if call.properties.rank else "Show the stored render in the image editor"
 
         return Operator.of(Opening, options=frozenset(), describe=describe)(self.open_render)
 

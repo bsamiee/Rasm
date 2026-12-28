@@ -224,12 +224,9 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 image = next((value for value in (*node.inputs.values(), node.members.get("image")) if isinstance(value, IdName)), None)
                 inputs = {0 if address in COLORS else address: value for address, value in node.inputs.items() if value is not image}
                 members = {path: value for path, value in node.members.items() if path != "image"}
-                match image, node.kind:
-                    case IdName(), bpy.types.GeometryNodeImageTexture:
-                        inputs["Image"] = image
-                    case IdName(), _:
-                        members["image"] = image
-                return msgspec.structs.replace(node, inputs=inputs, members=members)
+                if image is not None and node.kind is bpy.types.GeometryNodeImageTexture:
+                    return msgspec.structs.replace(node, inputs={**inputs, "Image": image}, members=members)
+                return msgspec.structs.replace(node, inputs=inputs, members=members if image is None else {**members, "image": image})
 
             links = tuple(msgspec.structs.replace(link, source=end(link.source), target=end(link.target)) for link in self.links)
             return msgspec.structs.replace(self, kind=tree, nodes=nodes | {key: told(nodes[key]) for key in renamed}, links=links)

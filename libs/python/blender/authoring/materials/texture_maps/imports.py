@@ -124,7 +124,7 @@ def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, se
     relief.prop(setup, "midlevel")
 
 
-@Operator.of(TextureImport, condition=ACTIVE_OBJECT, invoke=OpenFiles[TextureImport](extensions=lambda _: IMAGE_EXTENSIONS), draw=_texture_controls)
+@Operator.of(TextureImport, condition=ACTIVE_OBJECT, invoke=OpenFiles[TextureImport](extensions=IMAGE_EXTENSIONS), draw=_texture_controls)
 def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
     """Shade the active object with the texture files chosen, a new material named by the words their names share."""
 
@@ -166,7 +166,7 @@ def _exemplars(paths: tuple[Path, ...], width: float, evened: float, /) -> Outco
     return sets.bind(lambda found: completed(map(sized, found)))
 
 
-@Operator.of(RepeatingTile, condition=ACTIVE_OBJECT, invoke=OpenFiles[RepeatingTile](extensions=lambda _: IMAGE_EXTENSIONS), draw=_tile_controls, icon="TEXTURE")
+@Operator.of(RepeatingTile, condition=ACTIVE_OBJECT, invoke=OpenFiles[RepeatingTile](extensions=IMAGE_EXTENSIONS), draw=_tile_controls, icon="TEXTURE")
 def make_repeating_material(call: Call[RepeatingTile]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Makes a material that repeats without a seam from photographs or a scanned set of maps, in the active slot of the active object."""
     form, paths = call.properties, call.paths

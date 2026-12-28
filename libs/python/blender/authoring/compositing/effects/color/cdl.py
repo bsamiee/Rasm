@@ -139,7 +139,7 @@ cdl: Final = CompositorEffect(
             form=Imported,
             run=import_cdl,
             label="Import CDL",
-            invoke=OpenFiles[Imported](extensions=lambda _properties: (".cdl", ".ccc", ".cc")),
+            invoke=OpenFiles[Imported](extensions=(".cdl", ".ccc", ".cc")),
             callbacks=lambda _addon: {"correction": PropertyCallbacks[Imported](items=_offered)},
         ),
         Operator(form=Exported, run=export_cdl, label="Export CDL", invoke=SaveFile[Exported](extensions=CorrectionFile.extensions), options=frozenset()),

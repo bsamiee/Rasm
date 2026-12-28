@@ -21,7 +21,7 @@ from rasm.nodes.expressions.values import Expr
 from rasm.nodes.interfaces.items import ordered_items
 from rasm.nodes.settings.contents import ItemSettings, SocketMap
 from rasm.nodes.trees.editing import new_group, new_node
-from rasm.nodes.trees.links import links_of, nested, set_links, SocketAddress, top_first
+from rasm.nodes.trees.links import link_rows, links_of, nested, set_links, SocketAddress
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, remove_on_exit, unwrap
@@ -134,11 +134,7 @@ class FileItems(ItemSettings, frozen=True, kw_only=True):
 
         try:
             with ExitStack() as rollback:
-                before = tuple(
-                    (SocketAddress.of(source), SocketAddress.of(target), link.is_muted)
-                    for link in top_first(tree)
-                    if (source := link.from_socket) is not None and (target := link.to_socket) is not None
-                )
+                before = tuple((SocketAddress.of(source), SocketAddress.of(target), muted) for source, target, muted in link_rows(tree))
                 rollback.callback(lambda: unwrap(relink()))
                 staged = accumulated(_prepared(output, rollback, matched.get(key), item) for key, item in self.items.items())
                 return commit(

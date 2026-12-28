@@ -18,7 +18,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.masks import luminance
-from rasm.compositing.panels.viewers import READ
+from rasm.compositing.panels.viewers import measuring
 from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, vector_math
@@ -460,7 +460,7 @@ def sample_white(placed: PlacedEffect[WhiteBalance], file: ImageFile, /) -> Outc
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-primary_grade: Final = READ.measuring(
+primary_grade: Final = measuring(
     CompositorEffect(
         PrimaryGrade,
         mix=Mix.STRAIGHT,
@@ -473,7 +473,7 @@ primary_grade: Final = READ.measuring(
     icon="SEQ_HISTOGRAM",
 )
 
-white_balance: Final = READ.picking(
+white_balance: Final = measuring(
     CompositorEffect(
         WhiteBalance,
         mix=Mix.STRAIGHT,
@@ -482,6 +482,7 @@ white_balance: Final = READ.picking(
         main=(WhiteBalance.source, White.temperature),
     ),
     sample_white,
+    spot=True,
 )
 
 saturation: Final = CompositorEffect(

@@ -70,12 +70,8 @@ def new_node[N: bpy.types.Node](tree: bpy.types.NodeTree, kind: type[N]) -> Outc
 
 def remove_item(tree: bpy.types.NodeTree, item: bpy.types.Node | bpy.types.NodeLink, /) -> Outcome[None]:
     """Removes a node or link through its owning collection."""
-    match item:
-        case bpy.types.NodeLink():
-            result = catch(tree.links.remove, exception=RuntimeError)(item)
-        case _:
-            result = catch(tree.nodes.remove, exception=RuntimeError)(item)
-    return result.map_error(partial(Fault.of, BlenderReason.REFUSED, tree))
+    remove = partial(tree.links.remove, item) if isinstance(item, bpy.types.NodeLink) else partial(tree.nodes.remove, item)
+    return catch(remove, exception=RuntimeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, tree))
 
 
 def new_group_node(tree: bpy.types.NodeTree, group: bpy.types.NodeTree, /, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Node]:

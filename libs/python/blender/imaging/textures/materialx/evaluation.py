@@ -15,6 +15,7 @@ from rasm.textures.materialx.networks import component_count, component_index, g
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Samples = NDArray[numpy.floating]
+type Read = Samples | str | Input
 
 
 class SampledImage(Struct, frozen=True):
@@ -35,9 +36,7 @@ class SampledImage(Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def graph_samples(
-    graph: Document | NodeGraph, charts: Mapping[str, Samples], primary: str, image: Callable[[SampledImage, Samples], Samples], /, *, interface: Callable[[str], Samples | str | Input] | None = None
-) -> Callable[[PortElement], Samples]:
+def graph_samples(graph: Document | NodeGraph, charts: Mapping[str, Samples], primary: str, image: Callable[[SampledImage, Samples], Samples], /) -> Callable[[PortElement], Samples]:
     """Returns a reader of the values a port takes over some points, lanes along the last axis and one row alone where nothing varies.
 
     Points laid out in rows and columns give a height its slope, and any others leave that slope undefined. Directions
@@ -48,25 +47,24 @@ def graph_samples(
         charts: Coordinates of the points on each UV property.
         primary: UV property that coordinates without a name read.
         image: Reads four lanes of an image at some coordinates. It is asked in the same order at every call of a port.
-        interface: Reads an input of the node that `graph` implements.
     """
 
-    def evaluated(node: Node, declaration: NodeDef, output: Output, operand: Callable[[Input], Samples | str | Input], /) -> Samples | str | Input:
+    def evaluated(node: Node, declaration: NodeDef, output: Output, operand: Callable[[Input], Read], /) -> Read:
         category, kind, place = declaration.getNodeString(), output.getType(), node.getNamePath()
         ports = {port.getName(): port for port in declaration.getActiveInputs()}
 
+        def read(name: str, /) -> Read:
+            return operand(ports[name])
+
         def number(name: str, /) -> Samples:
-            value = operand(ports[name])
-            if not isinstance(value, numpy.ndarray):
-                raise MaterialXError(place, name, "expected a number")
-            return value
+            return _numbers(ports[name], read(name))
 
         match category:
             case "image":
-                return sampled(kind, lambda name: operand(ports[name]), number)
+                return sampled(kind, read, number)
             case "texcoord" if not number("index").any() and primary in charts:
                 return charts[primary]
-            case "geompropvalue" if kind == "vector2" and (chart := charts.get(str(operand(ports["geomprop"])))) is not None:
+            case "geompropvalue" if kind == "vector2" and (chart := charts.get(str(read("geomprop")))) is not None:
                 return chart
             case "normal" | "tangent" | "bitangent":
                 return _FRAME[category]
@@ -80,23 +78,23 @@ def graph_samples(
                 with numpy.errstate(all="ignore"):
                     return numpy.asarray(calculate(*map(number, ports)))
             case _ if isinstance(body := declaration.getImplementation(), NodeGraph):
-                return graph_samples(body, charts, primary, image, interface=lambda name: operand(ports[name]))(selected_output(body, output.getName()))
+                return graph_values(body, evaluated, literal, interface=read)(selected_output(body, output.getName()))
             case _:
                 pass
         raise MaterialXError(place, "states nothing a UV chart can hold", category)
 
-    def sampled(kind: str, read: Callable[[str], object], number: Callable[[str], Samples], /) -> Samples:
+    def sampled(kind: str, read: Callable[[str], Read], number: Callable[[str], Samples], /) -> Samples:
         """Samples an image, whose default stands for one that names no file."""
         file, width, default = read("file"), component_count(kind), number("default")
         if not isinstance(file, Input) or not file.getValueString():
             return default
-        border = (*map(float, default.reshape((-1, width))[0]), 0.0, 0.0)[:3] if width < 4 else tuple(map(float, default.reshape((-1, 4))[0, :3]))
-        alpha = float(default.reshape((-1, width))[0, 3]) if width == 4 else 1.0
+        lanes = tuple(map(float, default.reshape((-1, width))[0]))
+        border = lanes if width == 4 else (*(*lanes, 0.0, 0.0)[:3], 1.0)
         space = file.getActiveColorSpace() if kind.startswith("color") else None
-        source = SampledImage(file.getValueString(), space, (str(read("uaddressmode")), str(read("vaddressmode"))), str(read("filtertype")), (*border, alpha))
+        source = SampledImage(file.getValueString(), space, (str(read("uaddressmode")), str(read("vaddressmode"))), str(read("filtertype")), border)
         return image(source, number("texcoord"))[..., :width]
 
-    def literal(port: PortElement, /) -> Samples | str | Input:
+    def literal(port: PortElement, /) -> Read:
         match port.getType(), port.getAttribute("defaultgeomprop"), port.getValue():
             case kind, _, _ if kind == FILENAME_TYPE_STRING and isinstance(port, Input):
                 return port
@@ -111,16 +109,15 @@ def graph_samples(
             case _, _, value:
                 return numpy.atleast_1d(numpy.asarray(value, dtype=numpy.float64))
 
-    read = graph_values(graph, evaluated, literal, interface=interface)
+    values = graph_values(graph, evaluated, literal)
+    return lambda port: _numbers(port, values(port))
 
-    def values(port: PortElement, /) -> Samples:
-        match read(port):
-            case numpy.ndarray() as held:
-                return held
-            case _:
-                raise MaterialXError(port.getNamePath(), "expected a number")
 
-    return values if interface is None else read
+def _numbers(port: PortElement, held: Read, /) -> Samples:
+    """Refuses a text or a file where a calculation takes a number."""
+    if isinstance(held, str | Input):
+        raise MaterialXError(port.getNamePath(), "expected a number")
+    return held
 
 
 # --- [CALCULATIONS]

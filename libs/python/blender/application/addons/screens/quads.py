@@ -66,7 +66,7 @@ class QuadHandles(msgspec.Struct, frozen=True, kw_only=True):
     """
 
     key: Identifier
-    read: Callable[[bpy.types.Context], Outcome[Option[QuadEdit]]]
+    read: Callable[[Addon, bpy.types.Context], Outcome[Option[QuadEdit]]]
     transform: frozenset[Literal["TRANSLATE", "ROTATE", "SCALE", "SCALE_UNIFORM"]] = frozenset({"TRANSLATE", "SCALE"})
     corners: bool = False
     bounds: Rect | None = None
@@ -90,17 +90,17 @@ class QuadHandles(msgspec.Struct, frozen=True, kw_only=True):
         def outline(corners: Corners) -> Geometry:
             return Geometry.of("LINE_STRIP", (*corners, corners[0]))
 
-        def read(_addon: Addon, context: bpy.types.Context) -> Outcome[Option[Geometry]]:
-            return self.read(context).map(lambda found: found.map(lambda edit: outline(edit.corners)))
+        def read(addon: Addon, context: bpy.types.Context) -> Outcome[Option[Geometry]]:
+            return self.read(addon, context).map(lambda found: found.map(lambda edit: outline(edit.corners)))
 
         def draw(geometry: Geometry, canvas: Canvas) -> None:
             canvas.draw(geometry, color=display_color(canvas.metrics.theme.user_interface.gizmo_primary))
 
         return (group(gizmos=(*points, cage)), Overlay(area=image_editors(self.condition), read=read, draw=draw, draw_type="POST_VIEW", triggers=self.triggers))
 
-    def _held(self, _addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[QuadEdit, Rect]]]:
+    def _held(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[QuadEdit, Rect]]]:
         frame = context_member(context, bpy.types.Region).to_option().map(image_rect).filter(lambda rect: rect.width > 0.0 and rect.height > 0.0)
-        return self.read(context).map(lambda found: found.map2(lambda edit, rect: (edit, rect), frame))
+        return self.read(addon, context).map(lambda found: found.map2(lambda edit, rect: (edit, rect), frame))
 
     def _transformed(self, state: tuple[QuadEdit, Rect], values: tuple[float, ...]) -> Outcome[None]:
         edit, frame = state
@@ -151,7 +151,7 @@ def rectangle_picker[P: PickPoint](cursor: "rna_enums.WindowCursorItems", form: 
             .bind(lambda rect: pick(call, rect))
         )
 
-    return Operator(form=form, run=ran, cursor_pending=cursor, seed=lambda _properties, event, _addon: {"x": event.mouse_region_x, "y": event.mouse_region_y})
+    return Operator(form=form, run=ran, cursor_pending=cursor, seed=lambda _call, event: {"x": event.mouse_region_x, "y": event.mouse_region_y})
 
 
 def _picked(point: PickPoint, space: bpy.types.SpaceImageEditor, region: bpy.types.Region) -> Outcome[Rect]:

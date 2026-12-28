@@ -11,7 +11,6 @@ from typing import Final, Self
 import bpy
 from expression import Error, Ok, option
 import msgspec
-import numpy
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import OwnershipTag
@@ -299,8 +298,8 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def _lit(self, domain: SurfaceDomain, /) -> Mapping[int, bpy.types.Material]:
         """Materials baked from their shader nodes that lie on a tile, by slot."""
-        present = frozenset(numpy.unique(domain.slots).tolist())
-        return {slot: material for slot, material in self.nodes.items() if slot + 1 in present}
+        worn = domain.worn
+        return {slot: material for slot, material in self.nodes.items() if slot in worn}
 
     def _raster(self, scope: ExitStack, domain: SurfaceDomain, /) -> Generator[float, None, Outcome[Raster]]:
         """Lays everything the object wears over one tile, to be read while the scope is open."""

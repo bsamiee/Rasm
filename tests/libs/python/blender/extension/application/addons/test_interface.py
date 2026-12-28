@@ -58,7 +58,7 @@ def _place(scene: bpy.types.Scene, name: str, data: bpy.types.ID | None = None, 
 def _square(moved: Callable[[float], Outcome[None]], /) -> Gizmo[Point]:
     """Builds a gizmo that handles its own drag."""
 
-    def began(_addon: Addon, _gizmo: bpy.types.Gizmo, _context: bpy.types.Context) -> Outcome[Option[Drag]]:
+    def began(_addon: Addon, _context: bpy.types.Context, _gizmo: bpy.types.Gizmo) -> Outcome[Option[Drag]]:
         return Ok(Some(Drag(move=lambda travel: moved(travel.dx), cancel=lambda: moved(0.0))))
 
     corners = ((-20.0, -20.0), (20.0, -20.0), (20.0, 20.0), (-20.0, -20.0), (20.0, 20.0), (-20.0, 20.0))

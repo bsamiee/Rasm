@@ -1,4 +1,4 @@
-"""Packs native libraries into the distributions of a package, each with what its build wrote beside it, or a listing alone. Packages that ship one link this file."""
+"""Packs what CMake projects build into the distributions of a package, or the listing of a library alone. Packages that ship any of it link this file."""
 
 import os
 from pathlib import Path
@@ -15,13 +15,14 @@ from packaging.tags import mac_platforms
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class NativeLibraryHook(BuildHookInterface[BuilderConfig]):
-    """Adds the libraries of CMake projects where this checkout or source distribution holds them, `denoiser` for the project `<owner>-denoiser`.
+class NativeBuildHook(BuildHookInterface[BuilderConfig]):
+    """Adds the files of CMake projects where this checkout or source distribution holds them, `denoiser` for the project `<owner>-denoiser`.
 
     The manifest states:
-    - `projects`, `configuration`, `platform`: Projects to pack, the preset that builds them and the one platform it builds for
+    - `projects`, `configuration`: Projects to pack, and the preset that builds them
+    - `platform`: The one platform their files are for, left out where they fit any
     - `folder`: Where the package looks for them, its root if left out
-    - `beside`: Other files and folders of a build, by what follows `<project>-` in their names, which keep that name
+    - `files`: Files and folders each project has to write, `{}` for its name, a library and its listing if left out
     - `headers`, `exports`: Folders the first library is listed from where nothing is built, its own first, and what its functions open with
     """
 
@@ -33,41 +34,40 @@ class NativeLibraryHook(BuildHookInterface[BuilderConfig]):
         A source distribution takes the file behind a link, as this one is to the packages that ship a library.
 
         Raises:
-            FileNotFoundError: A source distribution made on another platform lacks the libraries of this one.
+            FileNotFoundError: A source distribution made on another platform lacks the files of this one.
         """
         match build_data:
             case {"force_include": dict() as included}:
                 build_data["force_include"] = {str(Path(str(source)).resolve()): place for source, place in included.items()}
         names = {project: project.partition("-")[2] for project in self.config["projects"]}
         listing = f"{next(iter(names.values()))}.json"
+        built = self.config.get("platform") in {None, os.environ.get("WHEEL_PLATFORM", f"{sys.platform}-{platform.machine()}")}
+        needed = self.config.get("files", ("lib{}.dylib", "{}.json"))
         root = next((root for root in Path(self.root).parents if (root / "CMakePresets.json").is_file()), None)
         if version != "standard":
-            if root is not None:
+            if root is not None and "headers" in self.config:
                 try:
-                    build_data["force_include_editable"] = {str(self._listed(root / "libs/cpp", listing)): self._placed(listing)}
+                    build_data["force_include_editable"] = self._listed(root / "libs/cpp", listing)
                 except (OSError, subprocess.CalledProcessError) as error:
                     self.app.display_warning(f"This install holds no {listing}, so nothing that reads it works. {error}")
             return
-        native = self.config["platform"] == os.environ.get("WHEEL_PLATFORM", f"{sys.platform}-{platform.machine()}")
-        if native and self.target_name == "wheel":
+        if built and "platform" in self.config and self.target_name == "wheel":
             build_data.update(pure_python=False, tag=f"py3-none-{next(mac_platforms(self._oldest_system()))}")
         if root is None:
-            needed = [f"lib{name}.dylib" for name in names.values()] if native else []
-            missing = [file for file in (listing, *needed) if not Path(self.root, self._folder, file).is_file()]
+            held = [form.format(name) for name in names.values() for form in needed] if built else [listing]
+            missing = [file for file in held if not Path(self.root, self._folder, file).exists()]
             if missing:
-                raise FileNotFoundError(f"This source distribution holds no {', '.join(missing)}. Build it on {self.config['platform']}, or build the wheel from a checkout")
-            build_data["artifacts"] = [(self._folder / file).as_posix() for file in (*(f"*{name}.*" for name in names.values()), *(f"{file}*" for file in self.config.get("beside", ())))]
+                raise FileNotFoundError(f"This source distribution holds no {', '.join(missing)}. Build it on {self.config.get('platform', 'any platform')}, or build the wheel from a checkout")
+            build_data["artifacts"] = [(self._folder / file).as_posix() for file in (*(f"*{name}.*" for name in names.values()), *held)]
             return
         build = root / ".artifacts" / "cmake" / self.config["configuration"]
-        needed, found = (("lib{}.dylib", "{}.json"), ("{}.metallib", "{}.mtl4archive")) if native else ((), ())
         packed = {
-            str(source): self._placed(place.format(name))
+            str(source): self._placed(form.format(name))
             for project, name in names.items()
-            for form, place in {**{form: form for form in (*needed, *found)}, **{f"{{}}-{file}": file for file in self.config.get("beside", ())}}.items()
+            for form in (*needed, "{}.metallib", "{}.mtl4archive")
             if (source := build / project / form.format(project)).exists() or form in needed
         }
-        listed = {} if native else {str(self._listed(root / "libs/cpp", listing)): self._placed(listing)}
-        self.build_config.build_force_include.update(listed | packed)
+        self.build_config.build_force_include.update(packed if built else self._listed(root / "libs/cpp", listing))
 
     @property
     def _folder(self) -> Path:
@@ -86,13 +86,13 @@ class NativeLibraryHook(BuildHookInterface[BuilderConfig]):
             case _:
                 return None
 
-    def _listed(self, include: Path, name: str, /) -> Path:
-        """Lists a library from its declarations, compiling no shader."""
+    def _listed(self, include: Path, name: str, /) -> dict[str, str]:
+        """Lists a library from its declarations, compiling no shader, and places the listing."""
         self._scratch = TemporaryDirectory()
         listing = Path(self._scratch.name, name)
         environment = {**os.environ, "LISTING_EXPORTS": " ".join(self.config.get("exports", ()))}
         subprocess.run((include / "graphics/shading/listing/listing.sh", listing, include, *self.config["headers"]), check=True, env=environment)
-        return listing
+        return {str(listing): self._placed(name)}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

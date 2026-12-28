@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack
-from functools import cache, cached_property, lru_cache, partial
+from functools import cache, partial
 from types import MappingProxyType
 from typing import Final, Literal, override, Self
 
@@ -17,6 +17,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.geometry import evaluated_mesh, member_values
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
+from rasm.materials.surfaces.fields import primaries
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.transactions import unwrap
@@ -33,7 +34,7 @@ _SURFACES: Final = frozenset(("CURVE", "FONT", "MESH", "META", "SURFACE"))
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
+class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Top-first planes of one UDIM tile of an object, which nothing writes to once they are read.
 
     - `uv_map`: Layer on the evaluated geometry
@@ -46,6 +47,7 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
     - `sky`: Way the sky stands open to each texel, right, down and outward, with the open share in the fourth lane, for an object read among others
     - `curvature`: Measures the largest and smallest curvature in 1/m of such an object within some radii in meters, one plane for each
     - `attributes`: What is painted on the mesh by name, each plane formed when it is first asked for. Colors are in linear Rec.709 with their alpha, and it is 0 where nothing lies
+    - `formed`: Newest raster of the design in some slots, with the texels and the options it lies by. An edited design goes on from it, so only the changed stage and those behind it are formed again
     """
 
     receiver: bpy.types.Object
@@ -59,6 +61,9 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
     sky: Supply | None = None
     curvature: Callable[[tuple[float, ...]], Generator[float, None, Outcome[tuple[Plane, ...]]]] | None = None
     attributes: Mapping[str, Plane] = MappingProxyType({})
+    formed: dict[frozenset[int], tuple[Atlas, object, Raster]] = msgspec.field(default_factory=dict)
+    _curved: dict[float, Supply] = msgspec.field(default_factory=dict)
+    _laid: dict[object, Atlas] = msgspec.field(default_factory=dict)
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -66,9 +71,10 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
         rows, columns = self.charts.shape
         return rows, columns
 
-    @cached_property
-    def _curved(self) -> dict[float, Supply]:
-        return {}
+    @property
+    def worn(self) -> frozenset[int]:
+        """Material slots that lie on the tile."""
+        return frozenset(numpy.flatnonzero(numpy.bincount(self.slots.ravel())[1:]).tolist())
 
     def curving(self, radii: tuple[float, ...], /) -> Generator[float, None, Outcome[None]]:
         """Measures the curvature of an object read among others within each radius nobody asked for before, and lets go of those nobody asks for now.
@@ -94,26 +100,16 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
 
         The same choices are one value until others are asked for, as a device keeps its planes for as long as that value lives.
         """
-        return self._grouped(groups, pitch, (*self._curved.values(), *(() if self.sky is None else (self.sky,))))
-
-    @cached_property
-    def _grouped(self) -> Callable[[tuple[frozenset[int], ...], float | None, tuple[Supply, ...]], Atlas]:
-        positions, charts, slots, measured, last, uv_map = self.positions, self.charts, self.slots, self.pitch, int(self.slots.max()), self.uv_map
-
-        @lru_cache(maxsize=1)
-        def grouped(groups: tuple[frozenset[int], ...], pitch: float | None, given: tuple[Supply, ...], /) -> Atlas:
-            numbers = numpy.zeros(last + 1, numpy.uint32)
+        asked = groups, pitch, tuple(self._curved)
+        if asked not in self._laid:
+            numbers = numpy.zeros(int(self.slots.max()) + 1, numpy.uint32)
             for number, group in enumerate(groups, 1):
                 numbers[[slot + 1 for slot in group]] = number
-            apart = len(groups) > 1 or not numbers[numpy.unique(slots[slots > 0])].all()
-            return Atlas(positions, charts, measured if pitch is None else pitch, uv_map=uv_map, slots=numbers[slots] if apart else None, given=given)
-
-        return grouped
-
-    @cached_property
-    def formed(self) -> dict[frozenset[int], tuple[Atlas, object, Raster]]:
-        """The newest raster of the design in some slots, with the texels and the options it lies by. An edited design goes on from it, so only the changed stage and those behind it are formed again."""
-        return {}
+            apart = not any(self.worn <= group for group in groups)
+            given = (*self._curved.values(), *(() if self.sky is None else (self.sky,)))
+            self._laid.clear()
+            self._laid[asked] = Atlas(self.positions, self.charts, self.pitch if pitch is None else pitch, uv_map=self.uv_map, slots=numbers[self.slots] if apart else None, given=given)
+        return self._laid[asked]
 
 
 class _Painted(Mapping[str, Plane]):
@@ -156,7 +152,7 @@ class _Paint(msgspec.Struct, frozen=True, eq=False):
     @classmethod
     def of(cls, receiver: bpy.types.Object, mesh: bpy.types.Mesh, rows: Mapping[str, NDArray[numpy.int32]], wanted: Collection[str] | None, /) -> Self:
         """Copies the attributes of an evaluated mesh and the vertex groups wanted, or all of them where `None` is."""
-        linear = numpy.array([Color(axis).from_scene_linear_to_rec709_linear()[:] for axis in numpy.eye(3).tolist()], numpy.float32)
+        linear = primaries(Color.from_scene_linear_to_rec709_linear)
 
         def lanes(attribute: bpy.types.Attribute, /) -> NDArray[numpy.float32]:
             values = member_values(attribute, "data")
@@ -285,18 +281,17 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             tiles = body.tiles
             if not tiles:
                 return Error(Fault.of(Reason.ABSENT, receiver, member=f"faces on the UDIM tiles of {held.name}"))
-            whole = space == "WORLD"
-            frame = numpy.diag((unit, unit, unit, 1.0)) if whole else _metered(placed, matrix.translation, unit)
+            whole, stands, meters = space == "WORLD", _split(matrix, Vector(), unit)[1], numpy.diag((unit, unit, unit, 1.0))
             made = partial(
                 cls,
                 receiver=receiver,
                 uv_map=held.name,
                 materials=materials,
                 tiles=tiles,
-                frame=frame,
+                frame=meters if whole else numpy.linalg.inv(stands) @ meters,
                 _space=Space.SCENE if whole else Space.BODY,
                 _origin=numpy.asarray((*matrix.translation, 0.0) if whole else (0.0,) * 4, numpy.float32) * unit,
-                _placed=_split(matrix, Vector(), unit)[1],
+                _placed=stands,
                 _mesh=body,
                 _paint=_Paint.of(receiver, mesh, rows, groups),
                 _sheltered=None if reach is None else (Openness(toward=(0.0, 0.0, 1.0), reach=reach, error=error), _surroundings(((body, placed), *around))),
@@ -328,7 +323,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         positions, sky = numpy.zeros((rows, columns, 4), numpy.float32), None if self._sheltered is None else numpy.tile(numpy.array((0.0, 0.0, 1.0, 1.0), numpy.float32), (rows, columns, 1))
 
         def measured(atlas: MeshAtlas, window: Window, /) -> Generator[float, None, Outcome[MeshAtlas]]:
-            band = slice(window.top, window.top + window.height)
+            band, part = window.texels(), msgspec.structs.astuple(window)
 
             def written(sites: NDArray[numpy.void], numbers: NDArray[numpy.uint32], points: Plane, seen: Plane | None, /) -> MeshAtlas:
                 there = sites["coverage"] != 0.0
@@ -337,8 +332,13 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     sky[band] = seen
                 return atlas
 
+            def placed(sites: NDArray[numpy.void], numbers: NDArray[numpy.uint32], /) -> Outcome[MeshAtlas]:
+                points = self._scene.at(sites[sites["coverage"] != 0.0]).positions(space=self._space)
+                seen = Ok(None) if self._sheltered is None else atlas.texels(part, scene=self._scene).openness(self._sheltered[0]).map(fst)
+                return combined(points, seen).map(partial(written, sites, numbers))
+
             yield 1.0
-            return self._found(window, atlas).map(lambda found: written(*found))
+            return atlas.sites(part).bind(lambda found: placed(*found))
 
         def described(atlas: MeshAtlas, /) -> Outcome[SurfaceDomain]:
             if not (positions[..., 3] > 0.0).any():
@@ -368,28 +368,13 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         rows, columns = atlas.shape
         plane = numpy.zeros((rows, columns, self._paint.corners(name, numpy.zeros(1, numpy.int64)).shape[-1]), numpy.float32)
         for window in Window.cut(atlas.shape, (max(1, _BAND // columns), columns)):
-            sites, _ = unwrap(atlas.sites((window.left, window.top, window.width, window.height)))
+            sites, _ = unwrap(atlas.sites(msgspec.structs.astuple(window)))
             there = sites["coverage"] != 0.0
             inner = sites[there]
             shares = numpy.column_stack((1.0 - inner["weights"].sum(axis=1), inner["weights"]))[..., None]
-            plane[window.top : window.top + window.height][there] = (self._paint.corners(name, inner["triangle"]) * shares).sum(axis=1)
+            plane[window.texels()][there] = (self._paint.corners(name, inner["triangle"]) * shares).sum(axis=1)
         plane.setflags(write=False)
         return plane
-
-    def _found(self, window: Window, atlas: MeshAtlas, /) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32], Plane, Plane | None]]:
-        """Measures one window.
-
-        Returns:
-            Sites and charts of the window, the place of each site there is, and how the sky stands open to each texel.
-        """
-        part = (window.left, window.top, window.width, window.height)
-
-        def placed(sites: NDArray[numpy.void], charts: NDArray[numpy.uint32], /) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32], Plane, Plane | None]]:
-            points = self._scene.at(sites[sites["coverage"] != 0.0]).positions(space=self._space)
-            seen = Ok(None) if self._sheltered is None else atlas.texels(part, scene=self._scene).openness(self._sheltered[0]).map(fst)
-            return combined(points, seen).map(lambda places, sky: (sites, charts, places, sky))
-
-        return atlas.sites(part).bind(lambda found: placed(*found))
 
     # --- [IDENTITY]
 
@@ -438,8 +423,8 @@ def _curvature(atlas: MeshAtlas, radii: tuple[float, ...], /) -> Generator[float
 
     def measured(planes: NDArray[numpy.float32], window: Window, /) -> Generator[float, None, Outcome[NDArray[numpy.float32]]]:
         yield 1.0
-        found = atlas.texels((window.left, window.top, window.width, window.height)).curvature(radii)
-        return found.map(lambda bent: numpy.copyto(planes[:, window.top : window.top + window.height], bent)).map(lambda _: planes)
+        found = atlas.texels(msgspec.structs.astuple(window)).curvature(radii)
+        return found.map(lambda bent: numpy.copyto(planes[:, *window.texels()], bent)).map(lambda _: planes)
 
     whole = yield from in_bands(atlas.shape, Ok(numpy.zeros((len(radii), *atlas.shape, 2), numpy.float32)), measured, texels=_BAND)
     return whole.map(tuple)
@@ -512,14 +497,6 @@ def _split(matrix: Matrix, origin: Vector, unit: float, /) -> tuple[NDArray[nump
     stretch[:3, :3] = turn.T @ numpy.asarray(matrix.to_3x3(), numpy.float64) * unit
     placed[:3, :3], placed[:3, 3] = turn, (numpy.asarray(matrix.translation, numpy.float64) - numpy.asarray(origin, numpy.float64)) * unit
     return stretch, placed
-
-
-def _metered(placed: NDArray[numpy.float64], origin: Vector, unit: float, /) -> NDArray[numpy.float64]:
-    """Matrix from the world in scene units into the axes of an object in meters."""
-    frame = numpy.eye(4)
-    frame[:3, :3] = placed[:3, :3].T * unit
-    frame[:3, 3] = -frame[:3, :3] @ numpy.asarray(origin, numpy.float64)
-    return frame
 
 
 def _scene(bodies: tuple[tuple[MeshBody, NDArray[numpy.float64]], ...], /) -> Outcome[tuple[MeshShape, MeshScene]]:

@@ -1,0 +1,11 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-bench-telemetry"
+version = "0.1.0"
+
+dependencies = [
+    "msgspec",
+    "rasm-telemetry",
+    "rasm-testing[telemetry]", # Telemetry isolation and benchmark passes
+]

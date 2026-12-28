@@ -215,6 +215,11 @@ def active_item(context: bpy.types.Context, /) -> Outcome[bpy.types.Object]:
     return option.of_optional(context.active_object).to_result_with(lambda: Fault.of(Reason.ABSENT, context, member="active object"))
 
 
+def is_shared(material: bpy.types.Material, item: bpy.types.Object | None, /) -> bool:
+    """Whether other objects show a material too, on their own slots or on a mesh they share."""
+    return material.users - material.use_fake_user > 1 or (item is not None and item.data is not None and item.data.users > 1)
+
+
 def scene_unit(context: bpy.types.Context, /) -> float:
     """Meters of one unit of the scene."""
     return length_scale(context.scene.unit_settings) if context.scene is not None else 1.0

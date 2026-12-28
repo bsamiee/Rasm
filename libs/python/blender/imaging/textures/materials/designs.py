@@ -172,7 +172,7 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @cached_property
     def standard(self) -> Mapping[str, Value]:
-        """Every control as the presets give it, those the records inside the stage stand on included, at 0 where none says anything and left out where one gives it a field. A lane that varies alone stands beside its whole."""
+        """Every control as the presets give it, those the records inside the stage stand on included, as they start where none says anything and left out where one gives it a field. A lane that varies alone stands beside its whole."""
 
         def given(held: tuple[Mapping[str, Value | None], Mapping[str, str]], row: tuple[str, tuple[Part, object]], /) -> tuple[Mapping[str, Value | None], Mapping[str, str]]:
             (values, bases), (path, (part, _)) = held, row
@@ -185,7 +185,7 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         start: tuple[Mapping[str, Value | None], Mapping[str, str]] = {}, {}
         found, _ = reduce(given, self._records.items(), start)
-        usual = ((path, found.get(path, "" if control.named else control.stated((0,) * control.lanes))) for path, control in self.controls.items())
+        usual = ((path, found.get(path, control.unstated)) for path, control in self.controls.items())
         whole = {path: value for path, value in usual if value is not None}
         lanes = ((path, whole.get(path.rpartition("[")[0]), path_steps(path)[-1]) for path in self._stated if path not in whole)
         return {**whole, **{path: held[index] for path, held, index in lanes if isinstance(held, tuple) and isinstance(index, int)}}

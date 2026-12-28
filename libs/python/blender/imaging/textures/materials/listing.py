@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from enum import auto, StrEnum
 from functools import cache, cached_property
 from itertools import batched, chain, count, takewhile
+import math
 from pathlib import Path
 import re
 import sys
@@ -61,14 +62,19 @@ class Control(rasm.bindings.listing.Control, frozen=True, kw_only=True):
         """Whether the control can follow a field, which a choice or a name cannot."""
         return not self.cases and not self.named
 
+    @property
+    def unstated(self) -> Value:
+        """What it holds where nothing states it: a blank name, or the number it starts from in every lane."""
+        return "" if self.named else self.stated((self.start,) * self.lanes)
+
     def number(self, value: float, /) -> int | float:
         """Returns the shortest number the shader's scalar type stores as it stores `value`, so 1.1 for the nearest single."""
         stored = numpy.dtype(self.scalar).type(value)
         return float(numpy.format_float_positional(stored)) if stored.dtype.kind == "f" else int(stored)
 
-    def stated(self, lanes: Iterable[float], /) -> Value:
-        """Returns lanes as a design states them, a lone one as it is and a choice by its name."""
-        numbers = tuple(map(self.number, lanes))
+    def stated(self, lanes: Iterable[float | None], /) -> Value:
+        """Returns lanes as a design states them, a lone one as it is and a choice by its name, `None` standing for a number without end."""
+        numbers = tuple(self.number(math.inf if lane is None else lane) for lane in lanes)
         names = {case.value: case.name for case in reversed(self.cases)}
         return numbers if self.lanes > 1 else names.get(int(numbers[0]), numbers[0]) if names else numbers[0]
 
@@ -105,7 +111,7 @@ class Slot(msgspec.Struct, frozen=True, kw_only=True):
 class Preset(msgspec.Struct, frozen=True):
     """One named setting of a record, or an entry of a list in one.
 
-    - `values`: Controls by path, those at 0 left out
+    - `values`: Controls by path, those at 0 left out and `None` for a number without end
     - `names`: Controls that hold a name, and the entries of arrays, by path
     - `rows`: Entries of each list of any length
     - `follows`: Controls that follow a field, as a design states them, each with its field in line
@@ -114,7 +120,7 @@ class Preset(msgspec.Struct, frozen=True):
     """
 
     name: str = ""
-    values: Mapping[str, tuple[int | float, ...]] = msgspec.field(default_factory=dict)
+    values: Mapping[str, tuple[int | float | None, ...]] = msgspec.field(default_factory=dict)
     names: Mapping[str, str] = msgspec.field(default_factory=dict)
     rows: "Mapping[str, tuple[Preset, ...]]" = msgspec.field(default_factory=dict)
     follows: Mapping[str, object] = msgspec.field(default_factory=dict)
@@ -154,12 +160,12 @@ class Part(Described, frozen=True, kw_only=True, eq=False, dict=True):
         return {preset.name: preset for preset in self.settings}
 
     def standard(self, preset: Preset | None = None, /) -> Mapping[str, Value | None]:
-        """Returns every control by path as one of its presets gives it, those of the entries it lists included, or at 0 without one. One that follows a field there is `None`."""
+        """Returns every control by path as one of its presets gives it, those of the entries it lists included, or as it starts without one. One that follows a field there is `None`."""
         held = Preset() if preset is None else preset
         rows = ((f"{slot.path}[{index}]", slot.record, row) for slot in self.slots if slot.record is not None for index, row in enumerate(held.rows.get(slot.path, ())))
         return {
             **{
-                control.path: None if control.path in held.follows else held.names.get(control.path, "") if control.named else control.stated(held.values.get(control.path, (0,) * control.lanes))
+                control.path: None if control.path in held.follows else held.names.get(control.path, control.stated(held.values[control.path]) if control.path in held.values else control.unstated)
                 for control in self.controls
             },
             **{joined(place, path): value for place, record, row in rows for path, value in record.standard(row).items()},
@@ -429,7 +435,7 @@ def _settled(preset: Preset, part: Part, records: Callable[[str], Part], around:
         return *((preset, ".".join(steps[:count])) for count in range(len(steps), -1, -1)), *around
 
     def called(control: Control, /) -> str:
-        number, frames = int(values[control.path][0]), enclosing(control.path)
+        number, frames = int(values[control.path][0] or 0), enclosing(control.path)
         if not control.entries:
             return next((name for held, _ in frames for word, name in _words(held) if word == number), "")
         lists = (_entries(held, joined(place, control.entries)) for held, place in frames)
@@ -437,7 +443,7 @@ def _settled(preset: Preset, part: Part, records: Callable[[str], Part], around:
 
     def followed(path: str, answer: Mapping[str, object], /) -> Mapping[str, object]:
         """States what a control or a guide follows, a guide giving its numbers as they are."""
-        control, knots = controls.get(path), msgspec.convert(answer.get("knots", ()), tuple[tuple[float, tuple[float, ...]], ...])
+        control, knots = controls.get(path), msgspec.convert(answer.get("knots", ()), tuple[tuple[float, tuple[float | None, ...]], ...])
         points = {"knots": [[place, control.stated(lanes) if control is not None else lanes if len(lanes) > 1 else lanes[0]] for place, lanes in knots]} if knots else {}
         if "field" not in answer:
             return {**answer, **points}
@@ -462,7 +468,7 @@ def _entries(preset: Preset, place: str, /) -> tuple[str, ...]:
     return tuple(row.name for row in preset.rows.get(place, ())) or tuple(takewhile(bool, (preset.names.get(f"{place}[{index}]", "") for index in count())))
 
 
-def _words(preset: Preset, /) -> Iterator[tuple[int | float, str]]:
+def _words(preset: Preset, /) -> Iterator[tuple[int | float | None, str]]:
     """Numbers that stand for the names of the entries a setting lists, at any depth."""
     yield from ((number, name) for place, name in preset.names.items() for number in preset.values.get(f"{place}.name", ()))
     for row in chain.from_iterable(preset.rows.values()):

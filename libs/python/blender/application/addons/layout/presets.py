@@ -162,14 +162,11 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
         """Operators over the presets, one set per preset key."""
         key = self.preset.key
 
-        def json(_properties: object) -> tuple[str, *tuple[str, ...]]:
-            return (".json",)
-
         def asked(template: str, call: Call[PresetForm]) -> Outcome[str]:
             return Ok(bpy.app.translations.pgettext_iface(template).format(file_label(call.properties.preset)))
 
-        def named(properties: NamedPresetForm, _event: bpy.types.Event, _addon: Addon) -> Mapping[str, Value]:
-            return {"name": file_label(properties.preset)}
+        def named(call: Call[NamedPresetForm], _event: bpy.types.Event) -> Mapping[str, Value]:
+            return {"name": file_label(call.properties.preset)}
 
         return _PresetCommands(
             apply=settings_command(f"apply_{key}", PresetForm, self._apply, icon="PRESET", undo=True),
@@ -184,8 +181,8 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
             ),
             rename=settings_command(f"rename_{key}", NamedPresetForm, self._rename, icon="GREASEPENCIL", invoke=Popup[NamedPresetForm].dialog(), seed=named),
             delete=settings_command(f"delete_{key}", PresetForm, self._delete, icon="X", invoke=Popup[PresetForm].confirm(confirm_text="Remove", icon="WARNING", message=partial(asked, "Remove {}"))),
-            load=settings_command(f"import_{key}", None, self._import, icon="IMPORT", invoke=OpenFiles(extensions=json)),
-            export=settings_command(f"export_{key}", PresetForm, self._export, icon="EXPORT", invoke=SaveFile[PresetForm](extensions=json)),
+            load=settings_command(f"import_{key}", None, self._import, icon="IMPORT", invoke=OpenFiles(extensions=(".json",))),
+            export=settings_command(f"export_{key}", PresetForm, self._export, icon="EXPORT", invoke=SaveFile[PresetForm](extensions=(".json",))),
         )
 
     def _written(self, addon: Addon, result: Outcome[OperatorResult], /) -> Outcome[OperatorResult]:
@@ -352,7 +349,7 @@ def settings_command[F: bpy.types.PropertyGroup](
     icon: "rna_enums.IconItems",
     undo: bool = False,
     invoke: Invoke[F] | None = None,
-    seed: Callable[[F, bpy.types.Event, Addon], Mapping[str, Value]] | None = None,
+    seed: Callable[[Call[F], bpy.types.Event], Mapping[str, Value]] | None = None,
 ) -> Operator[F]:
     """Builds an operator only the package's own buttons run."""
     options: frozenset[rna_enums.OperatorTypeFlagItems] = frozenset({"INTERNAL", "UNDO"}) if undo else frozenset({"INTERNAL"})

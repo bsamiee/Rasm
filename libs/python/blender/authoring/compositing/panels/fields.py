@@ -152,7 +152,7 @@ class FieldEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             command(Entering.TOGGLE),
             command(Entering.CHOICE, Popup.search(), primary="choice"),
             command(Entering.NUMBER, Popup.dialog(), entered("number")),
-            command(Entering.FILE, OpenFiles(extensions=lambda _: ())),
+            command(Entering.FILE, OpenFiles(extensions=())),
             command(Entering.TEXT, Popup.dialog(), entered("text")),
         )
         return MappingProxyType(dict(zip(Entering, made, strict=True)))

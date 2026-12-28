@@ -1,30 +1,34 @@
-"""How a queue goes, as a Blender session last read it: its preparation, what refused it, and its run."""
+"""Queues sent from a file and the others of its folder, as a Blender session last read them: their preparation, what refused them, and their runs."""
 
-from collections.abc import Callable, Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 import datetime
 from enum import auto, StrEnum
+from functools import partial
 import os
 from pathlib import Path
 from queue import SimpleQueue
 import subprocess
 from threading import Thread
+from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
-from expression import Error, identity, NOTHING, Ok, Option, option, Some
+from expression import Error, identity, Ok, Option, option
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.errors import bpy_call
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import RecordFile, remove_folder
-from rasm.render_jobs.queues.files import QueueFiles, Watched
+from rasm.records.locks import with_lock
+from rasm.render.queues.plans import Plan, PLAN_DECODER
+from rasm.render_jobs.queues.files import QueueFile, QueueFiles, Watched
 from rasm.render_jobs.queues.progress import Status
 from rasm.render_jobs.workers.processes import terminate_child
-from rasm.render_jobs.workers.supervision import HostCommands
-from rasm.render_jobs.workers.targets import JobFile, Renderon, Submission, Target
+from rasm.render_jobs.workers.supervision import HostCommands, RunSettings
+from rasm.render_jobs.workers.targets import JobFile, Submission, Target
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -85,32 +89,55 @@ class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
         return accumulated(map(remove_folder, folders)).map(lambda _: None)
 
 
-class Observed(msgspec.Struct, frozen=True, kw_only=True):
-    """Plan key, where its queue went, the run and refusals the timer last read."""
+class SentQueue(msgspec.Struct, frozen=True, kw_only=True):
+    """Queue sent from a file as this session last read it.
 
-    plan: str
-    sent: Option[Submission]
-    run: Option[Watched]
+    Attributes:
+        key: Name of its folder, which its commands take.
+        plan: What it renders.
+        sent: Where it went, `None` until its files are saved.
+        run: State of its run, `None` where this machine cannot read one, as of a program that keeps its own.
+        refused: Why its files could not be saved.
+    """
+
+    key: str
+    plan: Plan
+    sent: Submission | None = None
+    run: Watched | None = None
     refused: tuple[str, ...] = ()
 
-    def next(self, stale: datetime.timedelta, /) -> bool:
-        """Whether another observation can discover work or a final receipt."""
-        match self.sent, self.run:
-            case _, _ if self.refused:
-                return False
-            case Some(Submission(target=Renderon())), _:
-                return False
-            case Some(Submission(target=target)), Some(run):
-                return run.progress.ending is None and (isinstance(target, JobFile) or run.status(stale) is not Status.STOPPED)
-            case _:
-                return True
+    @property
+    def file(self) -> QueueFile | None:
+        """Saved queue to stop, resume or edit, `None` before it is sent and where another program keeps it."""
+        return None if self.sent is None else self.sent.queue
+
+    def status(self, timeout: datetime.timedelta, /) -> Status | None:
+        """Returns where it stands, `WAITING` while its files are saved, `None` once it went where nobody can watch it. A machine silent for `timeout` counts as gone."""
+        if self.refused:
+            return Status.FAILED
+        return Status.WAITING if self.sent is None else None if self.run is None else self.run.status(timeout)
+
+    def pending(self, timeout: datetime.timedelta, /) -> bool:
+        """Whether another read can find something new."""
+        exported = self.sent is not None and isinstance(self.sent.target, JobFile) and self.run is not None and self.run.progress.ending is None
+        return exported or self.status(timeout) in {Status.WAITING, Status.RENDERING, Status.STOPPING}
+
+    def resumable(self, timeout: datetime.timedelta, /) -> bool:
+        """Whether frames are left that nobody renders."""
+        return self.run is not None and self.status(timeout) in {Status.STOPPED, Status.FAILED, Status.CANCELLED} and bool(self.run.progress.remaining(self.run.queue))
+
+    @property
+    def failures(self) -> tuple[str, ...]:
+        """Why its files could not be saved, or each job that failed with what every machine said of it."""
+        states = () if self.run is None else tuple((job.title, self.run.progress.job(self.run.queue, key)) for key, job in self.run.queue.keyed.items())
+        return (*self.refused, *(f"{title}: {'. '.join(state.reasons)}" for title, state in states if state.status is Status.FAILED))
 
 
 class QueueState:
-    """Last queue observation, the read under way, and the preparation process with guaranteed cleanup on exit/cancel."""
+    """Queues sent from the folder of the open file as they were last read, the last sent first, and the preparations of this session, which end with it."""
 
     def __init__(self, addon: Addon) -> None:
-        """Start with the queue's local files and no pending preparation or read."""
+        """Start with the machine's own folder of queues and nothing read."""
         self.addon = addon
         access = "--online-mode" if bpy.app.online_access else "--offline-mode"
         self.host = HostCommands(
@@ -123,79 +150,124 @@ class QueueState:
             blender=bpy.app.version_string,
             extension=addon.manifest.version,
         )
-        self.observed: Option[Observed] = NOTHING
-        self.observe: Callable[[], Outcome[float | None]] = lambda: Ok(None)
-        self.reading: tuple[SimpleQueue[Outcome[Option[Observed]]], Option[tuple[str, int]]] | None = None
-        self.ended: Option[tuple[str, int]] = NOTHING
-        self.preparing: tuple[PrepareArguments, subprocess.Popen[bytes]] | None = None
+        self.queues: Mapping[str, SentQueue] = MappingProxyType({})
+        self.timeout = RunSettings().machine_timeout
+        self.preparing: dict[str, tuple[PrepareArguments, subprocess.Popen[bytes]]] = {}
+        self._exits: dict[str, int] = {}
+        self._plans: dict[Path, Plan | None] = {}
+        self._reading: SimpleQueue[Outcome[Mapping[str, SentQueue]]] | None = None
 
-    def started(self, arguments: PrepareArguments, process: subprocess.Popen[bytes]) -> None:
-        """Track a preparation process until it completes or is cancelled."""
-        self.preparing = arguments, process
+    # --- [PREPARATION]
 
-    def released(self, arguments: PrepareArguments) -> None:
-        """Release the preparation belonging to this plan."""
-        self.preparing = None
-        self.addon.log.faults(arguments.released())
-
-    def cancel(self) -> Outcome[Option[Refused]]:
-        """Stop pending preparation and record a refusal if the worker never accepted the plan."""
-        match self.preparing:
+    def cancel(self, key: str, /) -> Outcome[None]:
+        """Ends the preparation of a queue where this session runs it."""
+        match self.preparing.get(key):
             case arguments, process:
-                code = process.poll()
-                if code is None and not terminate_child(process, owned=True):
+                if process.poll() is None and not terminate_child(process, owned=True):
                     return Error(Fault.of(Reason.FAILED, RunCommand.PREPARE, process.pid, member="process still running"))
-                self.released(arguments)
-
-                def recorded(sent: Option[Submission]) -> Outcome[Option[Refused]]:
-                    if sent.is_some():
-                        return Ok(NOTHING)
-                    return self.refusal(arguments.plan).found().bind(lambda refused: Ok(refused) if refused.is_some() else self.refused(arguments.plan, Refused.preparation(code)).map(Some))
-
-                return read_submission(self.host.files, arguments.plan).bind(recorded)
+                del self.preparing[key]
+                return arguments.released()
             case None:
-                return Ok(NOTHING)
-
-    def refusal(self, plan: str, /) -> RecordFile[Refused]:
-        """Returns the record of why a plan could not be prepared."""
-        return RecordFile(path=self.host.files.folder / plan / PlanFile.REFUSED, decoder=REFUSED_DECODER)
-
-    def refused(self, plan: str, refusal: Refused, /, *, timeout: datetime.timedelta = datetime.timedelta(seconds=30)) -> Outcome[Refused]:
-        """Record why the plan could not be prepared."""
-        return self.refusal(plan).write(refusal, timeout=timeout).map(lambda _: refusal)
-
-    def exited(self) -> Option[tuple[str, int]]:
-        """Release an exited process and return the plan and exit status."""
-        match self.preparing:
-            case arguments, process if (code := process.poll()) is not None:
-                self.released(arguments)
-                return Some((arguments.plan, code))
-            case _:
-                return NOTHING
-
-    def read(self, observation: Callable[[], Outcome[Option[Observed]]], /) -> None:
-        """Runs a read on a thread of its own, which nothing waits for, so a drive that went away never holds Blender."""
-        answer = SimpleQueue[Outcome[Option[Observed]]]()
-        self.reading = answer, self.ended
-        Thread(target=lambda: answer.put(bpy_call(self.host.files.folder, observation).bind(identity)), daemon=True).start()
-
-    def step(self) -> Outcome[float | None]:
-        """Goes on with what is observed."""
-        return self.observe()
-
-    def watch(self, observe: Callable[[], Outcome[float | None]], /) -> None:
-        """Observes on Blender's main loop until the step answers `None`, once however often it is asked for."""
-        self.observe = observe
-        self.addon.scheduler.repeat(self.step, after=1.0)
+                return Ok(None)
 
     def close(self) -> Outcome[None]:
-        """Cancel pending preparation."""
-        return self.cancel().map(lambda _: None)
+        """Ends every preparation."""
+        return accumulated(map(self.cancel, tuple(self.preparing))).map(lambda _: None)
+
+    # --- [READING]
+
+    def listed(self, filepath: str, /) -> Outcome[Mapping[str, SentQueue]]:
+        """Reads the queues sent from a file and the others of its folder, the last sent first. It takes nothing from Blender and can wait for a drive.
+
+        A queue that has ended stays as it was read, as does one whose drive is away.
+
+        Returns:
+            Each queue by its key, none for a file that was never saved, or the fault of a record nobody can read.
+        """
+        if not filepath:
+            return Ok({})
+        folder = Path(filepath).absolute().parent
+        beside = folder / "snapshots"
+
+        def planned(path: Path) -> Plan | None:
+            if path not in self._plans:
+                self._plans[path] = self.addon.log.to_option(RecordFile(path=path, decoder=PLAN_DECODER).read()).to_optional()
+            return self._plans[path]
+
+        found = {
+            path.parent.name: plan
+            for root in (self.host.files.folder, beside)
+            for path in root.glob(f"*/{PlanFile.PLAN}")
+            if (plan := planned(path)) is not None and plan.source is not None and (root == beside or Path(plan.source).parent == folder)
+        }
+        recent = sorted(found.items(), key=lambda item: item[1].moment, reverse=True)
+        return accumulated(self._known(key, plan, beside) for key, plan in recent).map(lambda held: {queue.key: queue for queue in held})
+
+    def _known(self, key: str, plan: Plan, beside: Path, /) -> Outcome[SentQueue]:
+        earlier = self.queues.get(key)
+        return Ok(earlier) if earlier is not None and not earlier.pending(self.timeout) else self.read(SentQueue(key=key, plan=plan) if earlier is None else earlier, beside)
+
+    def read(self, queue: SentQueue, beside: Path | None = None, /) -> Outcome[SentQueue]:
+        """Reads again where a queue went and how it runs, from this machine's folder or the one beside its file."""
+        key, folder = queue.key, Path(queue.plan.source or "").parent / "snapshots" if beside is None else beside
+        lease = self.host.files.queue(key).lease(self.host.machine)
+        prepares = queue.sent is None and (key in self.preparing or with_lock(lease, lambda: Ok(None), timeout=datetime.timedelta()).is_error())
+
+        def watched(sent: Submission | None, refused: tuple[str, ...]) -> Outcome[SentQueue]:
+            stopped = () if sent is not None or refused or prepares else Refused.preparation(self._exits.get(key)).messages
+            held = msgspec.structs.replace(queue, sent=sent, refused=(*refused, *stopped))
+            run = Ok(queue.run) if held.file is None else held.file.watch(queue.run).or_else_with(lambda _: Ok(queue.run))
+            return run.map(lambda found: msgspec.structs.replace(held, run=found))
+
+        here = read_submission(self.host.files, key)
+        sent = here.bind(lambda held: Ok(held) if held.is_some() else read_submission(QueueFiles(folder=folder), key))
+        return combined(sent, self.refusal(key).found()).bind(lambda held, refusal: watched(held.to_optional(), refusal.map(lambda record: record.messages).default_value(())))
+
+    def refusal(self, key: str, /) -> RecordFile[Refused]:
+        """Returns the record of why the files of a queue could not be saved."""
+        return RecordFile(path=self.host.files.folder / key / PlanFile.REFUSED, decoder=REFUSED_DECODER)
+
+    # --- [FOLLOWING]
+
+    def follow(self, timeout: datetime.timedelta, /, *, again: str | None = None) -> None:
+        """Reads the queues beside Blender's main loop until none is pending, `again` one that had ended. A machine silent for `timeout` counts as gone."""
+        self.timeout, self.queues, self._reading = timeout, {key: held for key, held in self.queues.items() if key != again}, None
+        self.addon.scheduler.repeat(self.step)
+
+    def step(self) -> Outcome[float | None]:
+        """Takes in the last read and starts the next one, on a thread nothing waits for, so a drive that went away never holds Blender.
+
+        Returns:
+            Seconds to the next call, `None` once nothing is pending, or the faults of a read.
+        """
+        for key, (arguments, process) in tuple(self.preparing.items()):
+            if (code := process.poll()) is not None:
+                self._exits[key] = code
+                del self.preparing[key]
+                self.addon.log.faults(arguments.released())
+        if (answer := self._reading) is None:
+            answer = self._reading = SimpleQueue()
+            read = partial(self.listed, bpy.data.filepath)
+            Thread(target=lambda: answer.put(bpy_call(self.host.files.folder, read).bind(identity)), daemon=True).start()
+            return Ok(0.1)
+        if answer.empty():
+            return Ok(0.1)
+        self._reading = None
+        return answer.get().map(self._taken)
+
+    def _taken(self, queues: Mapping[str, SentQueue], /) -> float | None:
+        self.queues = queues
+        return 1.0 if any(held.pending(self.timeout) for held in queues.values()) else None
+
+    def renewed(self) -> Self:
+        """Forgets the queues of the file that was open."""
+        self.queues, self._reading = {}, None
+        return self
 
     @classmethod
     @contextmanager
     def held(cls, addon: Addon) -> Generator[Self]:
-        """Keep preparation and progress state until the add-on unregisters."""
+        """Keep preparations and what was read until the add-on unregisters."""
         state = cls(addon)
         try:
             yield state
@@ -224,9 +296,8 @@ def no_trailing(command: str, trailing: tuple[str, ...]) -> Outcome[None]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-QUEUES: Final = Resource[QueueState](made=QueueState.held)
-
+QUEUES: Final = Resource[QueueState](made=QueueState.held, renewed=QueueState.renewed)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ()
+__all__ = ["SentQueue"]

@@ -28,6 +28,7 @@ members = [
     "rasm-bench-cli",
     "rasm-bench-fonts",
     "rasm-bench-records",
+    "rasm-bench-telemetry",
     "rasm-bindings",
     "rasm-cli",
     "rasm-cli-tests",
@@ -7753,9 +7754,21 @@ name = "rasm-bench-records"
 version = "0.1.0"
 source = { virtual = "tests/benchmarks/python/data/records" }
 dependencies = [
+    { name = "expression" },
     { name = "numpy" },
+    { name = "pytest" },
     { name = "rasm-records" },
     { name = "rasm-testing" },
+]
+
+[[package]]
+name = "rasm-bench-telemetry"
+version = "0.1.0"
+source = { virtual = "tests/benchmarks/python/observability/telemetry" }
+dependencies = [
+    { name = "msgspec" },
+    { name = "rasm-telemetry" },
+    { name = "rasm-testing", extra = ["telemetry"] },
 ]
 
 [[package]]
@@ -8008,6 +8021,7 @@ arrays = [
     { name = "numpy" },
 ]
 bench = [
+    { name = "memray", marker = "sys_platform != 'win32'" },
     { name = "pytest-benchmark" },
     { name = "pytest-memray", marker = "sys_platform != 'win32'" },
 ]

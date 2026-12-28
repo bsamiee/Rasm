@@ -1,4 +1,4 @@
-"""Persian probe face with contextual forms and a lam-alef ligature, and its build."""
+"""A Naskh a designer starts from, and a Persian probe face with contextual forms and a lam-alef ligature with its build."""
 
 import pytest
 
@@ -15,6 +15,12 @@ from rasm.testing.outcomes import settled
 _WORDS = ("کتاب", "باران", "معلم", "تابلو", "جهان", "سلام", "نگاه", "پیچید")
 
 # --- [FIXTURES] -------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def naskh(pytestconfig: pytest.Config) -> OpenTypeFont:
+    """Bawwab Regular, whose curves, marks and ligatures the drawn probe has none of."""
+    return OpenTypeFont(data=(pytestconfig.rootpath / "assets/fonts/perso-arabic/naskh/Bawwab/Bawwab-Regular.ttf").read_bytes())
 
 
 @pytest.fixture(scope="session")

@@ -78,7 +78,7 @@ def test_a_node_carries_the_type_of_its_operand(addon: Addon) -> None:
     fields = (named_attribute("count", bpy.types.NodeSocketInt), named_attribute("way", bpy.types.NodeSocketVector))
     a, b = (named_attribute(name, bpy.types.NodeSocketBool) for name in ("first", "second"))
     read = (Expr.of(bpy.types.GeometryNodeFieldAtIndex, field, 1) for field in (*fields, a))
-    count, way, flag, *combined = settled(evaluate_fields(addon.manifest.id, columns, *read, a & b, a | b, ~(a | b), native=True))
+    count, way, flag, *combined = settled(evaluate_fields(addon.manifest.id, columns, *read, a & b, a | b, ~(a | b)))
     numpy.testing.assert_array_equal(count, numpy.full(3, 2**24 + 1, dtype=numpy.int32), strict=True)
     numpy.testing.assert_array_equal(way, numpy.tile(numpy.array((0.5, 4.0, -8.0), dtype=numpy.float32), (3, 1)), strict=True)
     numpy.testing.assert_array_equal(flag, numpy.array([True] * 3), strict=True)

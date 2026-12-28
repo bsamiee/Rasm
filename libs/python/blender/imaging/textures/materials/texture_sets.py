@@ -564,7 +564,7 @@ def read_plane(path: Path, /, *, color: bool) -> Outcome[Plane]:
 
 
 def _fitted(pixels: Plane, window: Window, shape: tuple[int, int], /) -> Plane:
-    part = numpy.ascontiguousarray(pixels[window.top : window.top + window.height, window.left : window.left + window.width])
+    part = numpy.ascontiguousarray(pixels[window.texels()])
     if part.shape[:2] == shape:
         return part
     sized = OpenImageIO.ImageBufAlgo.resize(OpenImageIO.ImageBuf(part), roi=OpenImageIO.ROI(0, shape[1], 0, shape[0]))

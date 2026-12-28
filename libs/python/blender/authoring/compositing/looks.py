@@ -100,7 +100,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return context_member(call.context, bpy.types.Scene).bind(lambda scene: self.write(call.addon, scene, call.paths[0])).map(told)
 
-        return Operator.of(condition=~JobRunning(kind="RENDER"), invoke=SaveFile(extensions=lambda _: (self.suffix,)), options=frozenset(), icon="EXPORT")(save_look)
+        return Operator.of(condition=~JobRunning(kind="RENDER"), invoke=SaveFile(extensions=(self.suffix,)), options=frozenset(), icon="EXPORT")(save_look)
 
     @cached_property
     def opening(self) -> Operator:
@@ -118,7 +118,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return combined(self.read(path), context_member(call.context, bpy.types.Scene)).bind(given)
 
-        return Operator.of(condition=~JobRunning(kind="RENDER"), invoke=OpenFiles(extensions=lambda _: (self.suffix,)), icon="IMPORT")(open_look)
+        return Operator.of(condition=~JobRunning(kind="RENDER"), invoke=OpenFiles(extensions=(self.suffix,)), icon="IMPORT")(open_look)
 
     def declarations(self, _addon: Addon, /) -> Declarations:
         """Returns the menu entries of both commands and the handler of dropped files, which takes the suffix from the LUT effect."""

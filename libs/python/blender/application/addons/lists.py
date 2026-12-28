@@ -318,7 +318,8 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
             source, end = (rows()[row] for row in (start, target))
             return (Ok(items.move(source, end)) if self.move is None else self.move(addon, context, source, end)).map(lambda _: write_index(index, rows()[target]))
 
-        def began(context: bpy.types.Context, _travel: Travel) -> Outcome[_Drag]:
+        def began(call: Call, _travel: Travel) -> Outcome[_Drag]:
+            context = call.context
             ui, owner, active = context.ui_list, getattr(context, name, None), getattr(context, f"{name}_active", None)
             stored: Index | None = None if active is None else (active, str(getattr(context, f"{name}_index")))
             index = region_index(context, name, "" if ui is None else ui.list_id).to_optional() if stored is None else stored
@@ -336,7 +337,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
             """Drag the active item to another row. Escape puts it back."""
 
         modal = Modal(
-            gesture=Gesture.DRAG_Y, begin=began, preview=lambda context, drag, travel: drag.moved(context, travel.dy).map(lambda _: NOTHING), restore=lambda context, drag: drag.moved(context)
+            gesture=Gesture.DRAG_Y, begin=began, preview=lambda call, drag, travel: drag.moved(call.context, travel.dy).map(lambda _: NOTHING), restore=lambda call, drag: drag.moved(call.context)
         )
         return Operator(run=drag_item, invoke=modal, options=frozenset({"INTERNAL", "UNDO"}), key=f"{self.key}_drag")
 

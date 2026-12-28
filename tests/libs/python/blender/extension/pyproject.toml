@@ -5,7 +5,6 @@ name    = "rasm-extension-tests"
 version = "0.1.0"
 
 dependencies = [
-    "colour-science",                  # Independent colorimetry of graded plates
     "expression",
     "msgspec",
     "numpy",
