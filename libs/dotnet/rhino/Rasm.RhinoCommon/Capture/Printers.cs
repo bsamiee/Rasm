@@ -86,9 +86,14 @@ public static class Printers {
 
     // --- [PRINTING]
 
-    public static IO<Unit> Print(RhinoDoc doc, IterableNE<PdfSource> pages, PageText text, string printer, int copies = 1)
-        => (IO.lift(Fault.Unless(copies > 0, RhinoReason.OutOfRange, copies))
-            >> (OperatingSystem.IsMacOS() ? Finished(doc, pages, text, printer, copies) : Hosted(doc, pages, text, printer, copies))).Bracket();
+    public static IO<Unit> Print(RhinoDoc doc, IterableNE<PdfSource> pages, PageText text, string printer, int copies = 1) {
+        Seq<PdfSource> listed = toSeq(pages.AsEnumerable()).Strict();
+        Seq<PdfSource.Blank> blank = listed.Choose(static page => Optional(page as PdfSource.Blank)).Strict();
+        return (IO.lift(Fault.Unless(copies > 0, RhinoReason.OutOfRange, copies))
+            >> (OperatingSystem.IsMacOS() ? Finished(doc, pages, text, printer, copies)
+                : OperatingSystem.IsWindows() && blank.Count == listed.Count ? GdiPrinting.Print(doc, blank, printer, copies)
+                : Hosted(doc, pages, text, printer, copies))).Bracket();
+    }
 
     [SupportedOSPlatform("macos")]
     private static IO<Unit> Finished(RhinoDoc doc, IterableNE<PdfSource> pages, PageText text, string printer, int copies)
