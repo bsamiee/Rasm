@@ -303,7 +303,14 @@ def transport(
         return depth / (depth + contact.depth)
 
     def crossed(work: Expr, depth: Expr, elapsed: Expr) -> tuple[Expr, Expr]:
-        """Moves the film out over each edge by the head that overcomes contact hysteresis, no face giving more than is mobile."""
+        """Moves the film by the head that overcomes contact hysteresis.
+
+        A shared edge damps changes of head on both faces. An open edge drains a fraction of the passing film
+        per second, applied to what remains at the end of the step so a long step cannot empty the face twice.
+
+        Returns:
+            Mesh and discharge in cubic meters per second over the edge after each corner.
+        """
         mobile, relief = positive(depth - contact.pinning_depth), depth + contact.depth
         adhesion = contact.affinity * contact.depth / relief**2.0
         laplacian = face_corner_sum(way.coupling * (crossing.facing(depth) - depth)) / face.area
@@ -317,7 +324,8 @@ def transport(
         passing = switch(way.crest > 0.0, mobile, positive(mobile - way.crest / face.pressure) * (face.pressure > 0.0))
         mobility = way.conductance * passing**3.0 * (excess > 0.0)
         demand = mobility * excess
-        stiffness = mobility * (film["Slope"] + crossing.shared * crossing.facing(film["Slope"])) + 3.0 * demand / (passing * face.area)
+        rate = demand / (passing * face.area)
+        stiffness = switch(crossing.shared, rate, mobility * (film["Slope"] + crossing.facing(film["Slope"])) + 3.0 * rate)
         work, asked = capture_attribute(work, "CORNER", {"Demand": demand, "Stiffness": stiffness})
         work, damped = capture_attribute(work, "FACE", {"Rate": face_corner_sum(asked["Stiffness"] + crossing.shared * crossing.across(asked["Stiffness"]))})
         work, slowed = capture_attribute(work, "CORNER", {"Flux": asked["Demand"] / (1.0 + elapsed * math("MAXIMUM", damped["Rate"], crossing.shared * crossing.facing(damped["Rate"])))})
