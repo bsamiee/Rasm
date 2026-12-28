@@ -16,9 +16,10 @@ import pytest
 from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scaled
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
+from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
-from rasm.blender_host.plugin import BlendFile, Registered
+from rasm.blender_host.plugin import BlendFile
+from rasm.blender_host.scenes import add_file_output
 from rasm.datablocks.errors import BlenderReason
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
@@ -132,7 +133,7 @@ def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene
             device_limit = gpu.capabilities.max_texture_size_get()
             native_gpu_final_limit = 8192
             compare_limits(device_limit, min(device_limit, native_gpu_final_limit))
-            attach_exr_compositor_sink(camera_scene, directory=tmp_path)
+            add_file_output(camera_scene, tmp_path)
             camera_scene.render.resolution_x, camera_scene.render.resolution_y = native_gpu_final_limit + 1, 32
             camera_scene.render.resolution_percentage = 100
             camera_scene.render.use_border = camera_scene.render.use_crop_to_border = True
@@ -147,7 +148,7 @@ def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene
 # --- [OUTPUTS]
 
 
-def test_output_path_composition_versioning_and_node_paths(registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, blend_file: BlendFile) -> None:
+def test_output_path_composition_versioning_and_node_paths(registered: Registered, scene: bpy.types.Scene, render_output_directory: Path, blend_file: BlendFile) -> None:
     """Compose literal paths and advance the latest existing take."""
     paths_ext = ScenePaths()
     active = registered((paths_ext,))
@@ -161,9 +162,9 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
 
     day = datetime.date(2026, 5, 1)
 
-    path = settled(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), Some(source.path), day))
+    path = settled(OutputPath.of(outputs, scene, (render_output_directory.as_posix(), render_output_directory), Some(source.path), day))
     literal_path = settled(path.literal("ViewLayer", Output.BEAUTY, Some("Image"), 12, suffix=Some(".exr")))
-    assert literal_path == render_output_dir / "ACME" / "sh010" / "v002" / "ViewLayer" / "Image" / "0012.exr"
+    assert literal_path == render_output_directory / "ACME" / "sh010" / "v002" / "ViewLayer" / "Image" / "0012.exr"
 
     assert settled(path.literal("ViewLayer", Output.BEAUTY, Some("Color {camera}"), 12, suffix=Some(".exr"))) == literal_path.parent.parent / "Color {camera}" / literal_path.name
     old = literal_path.parent.parent.parent.parent / "v009" / "ViewLayer" / "Diffuse" / literal_path.name
@@ -174,14 +175,14 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
 
     layered = settled(pathed.node(path, "ViewLayer", Output.BEAUTY, ("Image", "Diffuse"), layered=True))
     assert layered.items == ("Image", "Diffuse")
-    assert layered.members[pathed.directory] == render_output_dir.as_posix()
+    assert layered.members[pathed.directory] == render_output_directory.as_posix()
     assert layered.members[pathed.file_name] == "ACME/sh010/v002/ViewLayer/beauty/####"
 
     split = settled(pathed.node(path, "ViewLayer", Output.DATA, ("Depth", "Normal"), layered=False))
     assert not split.members[pathed.file_name]
     assert split.items == ("ACME/sh010/v002/ViewLayer/Depth/####", "ACME/sh010/v002/ViewLayer/Normal/####")
 
-    refused(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), NOTHING, day), BlenderReason.REQUIRED)
+    refused(OutputPath.of(outputs, scene, (render_output_directory.as_posix(), render_output_directory), NOTHING, day), BlenderReason.REQUIRED)
 
 
 @pytest.mark.parametrize(

@@ -8,7 +8,8 @@ from expression import Error, NOTHING, Ok, Some
 import pytest
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.blender_host.plugin import BlendFile, Registered
+from rasm.blender_host.addons import Registered
+from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.records.faults import Fault, Outcome, Reason

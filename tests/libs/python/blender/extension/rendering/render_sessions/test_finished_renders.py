@@ -3,8 +3,8 @@
 import bpy
 import PyOpenColorIO
 
-from rasm.blender_host.bench.scenes import emission_plane
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.addons import Registered
+from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.rna.writes import written
 from rasm.editors.elements.preferences import PreferencesPage
 from rasm.render_sessions.capture.results import holds_picture

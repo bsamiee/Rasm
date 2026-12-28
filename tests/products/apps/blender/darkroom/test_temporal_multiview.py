@@ -9,9 +9,9 @@ import bpy
 import numpy
 import pytest
 
-from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
-from rasm.blender_host.plugin import Installed
+from rasm.blender_host.plugin import Extension
+from rasm.blender_host.scenes import use_cycles
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.commands import HostCommands
@@ -22,24 +22,23 @@ from rasm.testing.outcomes import settled
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-@pytest.mark.blender_replay
 @pytest.mark.enable_socket
 @pytest.mark.timeout(180)
 def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_views(
-    installed: Installed,
+    extension: Extension,
     camera_scene: bpy.types.Scene,
     motion_scene: tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]],
-    blender_artifacts: Path,
+    tmp_path: Path,
     prepare_queue: Callable[[Path, RenderScope, Machine], tuple[RenderQueue, Run, HostCommands]],
 ) -> None:
     """Sparse and dense delivery pixels match across two layers and stereo views."""
     layer = bpy.context.view_layer
     assert layer is not None
-    succeeded = installed(Progress.__module__).Ending.SUCCEEDED
+    succeeded = extension.module(Progress.__module__).Ending.SUCCEEDED
     scope = RenderScope.SCENE
-    machine = installed.symbol(Machine)(retries=0, sampled=False)
+    machine = extension.vendored(Machine)(retries=0, sampled=False)
 
-    configure_cycles_cpu(camera_scene, threads=2)
+    use_cycles(camera_scene, threads=2)
     quad, _ = motion_scene
     camera = camera_scene.camera
     assert camera is not None
@@ -67,13 +66,13 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
     sparse, dense = range(1, 6, 2), range(1, 6)
 
     def verify_render(mode: str, frames: range) -> Path:
-        output = blender_artifacts / mode
+        output = tmp_path / mode
         output.mkdir()
         source = output / "Motion_001.blend"
         camera_scene.frame_start, camera_scene.frame_end, camera_scene.frame_step = (frames.start, frames[-1], frames.step)
         camera_scene.frame_set(frames.start)
         queue, run, host = prepare_queue(source, scope, machine)
-        progress = settled(installed(Machine.__module__).supervise(run, queue, host, timedelta(seconds=1)))
+        progress = settled(extension.module(Machine.__module__).supervise(run, queue, host, timedelta(seconds=1)))
         assert progress.ending is succeeded, progress
 
         root = output / source.stem
@@ -89,7 +88,7 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
         rel = Path(name, "beauty", f"{frame:04}{suffix}.exr")
         delivered = read_exr(sparse_root / "v002" / rel)
         reference = read_exr(dense_root / "v002" / rel)
-        assert_pixels_close(delivered, reference, rtol=0.0, atol=1e-6, artifacts=blender_artifacts, label=f"{name}-{suffix}-{frame}")
+        assert_pixels_close(delivered, reference, rtol=0.0, atol=1e-6, artifacts=tmp_path, label=f"{name}-{suffix}-{frame}")
         match frame:
             case value if value == middle:
                 base = read_exr(sparse_root / "v001" / rel)

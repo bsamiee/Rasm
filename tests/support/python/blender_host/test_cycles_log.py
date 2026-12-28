@@ -1,6 +1,6 @@
 """Render, sample and device metrics across complete and interrupted Cycles reports."""
 
-from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
+from rasm.blender_host.cycles_log import CyclesMetrics, parse_cycles_log
 
 # --- [TESTS] ----------------------------------------------------------------------------
 

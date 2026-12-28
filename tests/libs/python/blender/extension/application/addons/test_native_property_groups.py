@@ -5,7 +5,8 @@ from typing import Annotated
 import bpy
 
 from rasm.addons.registration.forms import pointed
-from rasm.blender_host.plugin import BlendFile, Registered
+from rasm.blender_host.addons import Registered
+from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.testing.outcomes import settled
 

@@ -1,20 +1,30 @@
 """Native library, geometry and compositor fixtures for extension cases."""
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import override
 
 import bpy
-from expression import Ok
+from expression import Ok, Some
 import numpy
 from numpy.typing import NDArray
 import pytest
-from rasm.nodes.expressions.terms import Expr
 
-from rasm.blender_host.plugin import BlendFile
+from rasm.addons.registration.declarations import Registration
+from rasm.blender_host.compositing import PreviewSampler
+from rasm.blender_host.plugin import BlendFile, Extension
 from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import CompositorRecord, Entry, Mix
+from rasm.nodes.expressions.terms import Expr
 from rasm.records.faults import Outcome
+from rasm.render_sessions.previews.runtime import PreviewScene
+from rasm.testing.outcomes import settled
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+pytest_plugins = ("rasm.blender_host.addons", "rasm.blender_host.compositing")
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
@@ -44,9 +54,7 @@ def detached_library(blend_file: BlendFile) -> Callable[[], Path]:
 
 
 @pytest.fixture
-def eval_graph(
-    eval_effect: Callable[[CompositorRecord, NDArray[numpy.float32], Mix], NDArray[numpy.float32]],
-) -> Callable[[Callable[[GraphInputs], Expr | Outcome[Expr]], NDArray[numpy.float32], Mix], NDArray[numpy.float32]]:
+def eval_graph(extension: Extension, scene: bpy.types.Scene) -> Callable[[Callable[[GraphInputs], Expr | Outcome[Expr]], NDArray[numpy.float32], Mix], NDArray[numpy.float32]]:
     """Evaluate an authored graph without declaring unrelated effect settings."""
 
     def evaluate(graph: Callable[[GraphInputs], Expr | Outcome[Expr]], plane: NDArray[numpy.float32], mix: Mix, /) -> NDArray[numpy.float32]:
@@ -56,6 +64,10 @@ def eval_graph(
                 term = graph(shell)
                 return Ok(term) if isinstance(term, Expr) else term
 
-        return eval_effect(GraphSample(), plane, mix)
+        preview, effect = PreviewScene(), CompositorEffect(GraphSample, mix=mix)
+        with Registration(extension.package, (preview, effect)).opened() as opened, ExitStack() as scope:
+            identity = settled(opened)
+            entry = settled(effect.appended(identity, scene, Entry(GraphSample()), scope=Some(scope)))
+            return PreviewSampler(identity, scene, preview)((entry,), plane)
 
     return evaluate

@@ -10,7 +10,7 @@ from rasm.image_data.pixels.arrays import aspect, pixels, read_pixels_into
 from rasm.image_data.pixels.buffers import load_imbuf
 from rasm.image_data.sources.tags import ImageTag, Tag
 
-from rasm.blender_host.bench.devices import configure_cycles_cpu
+from rasm.blender_host.scenes import use_cycles
 from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
@@ -44,7 +44,7 @@ def test_native_multilayer_file_refuses_single_layer_access(tmp_path: Path, came
 
     output = tmp_path / "layered.exr"
     render = camera_scene.render
-    configure_cycles_cpu(camera_scene, resolution=(8, 8), film_transparent=False)
+    use_cycles(camera_scene, resolution=(8, 8), film_transparent=False)
     camera_scene.view_layers[0].use_pass_z = True
     render.image_settings.media_type = "MULTI_LAYER_IMAGE"
     render.image_settings.file_format = "OPEN_EXR_MULTILAYER"

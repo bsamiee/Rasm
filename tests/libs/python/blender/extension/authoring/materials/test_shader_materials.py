@@ -9,12 +9,12 @@ from expression import Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
+import OpenImageIO
 import pytest
 from rasm.image_data.pixels.arrays import pixels
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.blender_host.bench.scenes import emission_plane
-from rasm.blender_host.pixels import write_exr
+from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.evaluation.geometry import attribute_values
 from rasm.datablocks.evaluation.meshes import evaluated_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -253,7 +253,7 @@ def test_texture_set_retains_one_tiled_image_and_its_editable_bindings(identity:
     """Bind both UDIM tiles of one roughness image to the native shader."""
     paths = tuple(tmp_path / f"Stone_Roughness.{tile}.exr" for tile in (1001, 1002))
     for path, roughness in zip(paths, (0.25, 0.65), strict=True):
-        write_exr(path, numpy.full((4, 4, 3), roughness, dtype=numpy.float32))
+        assert OpenImageIO.ImageBuf(numpy.full((4, 4, 3), roughness, dtype=numpy.float32)).write(str(path))
     setup, _ = settled(Textured.from_paths(paths))
     tree = settled(tree_of(settled(overrides.material(setup, identity))))
     assert settled(overrides.stored(identity).read(tree)) == Some(setup)

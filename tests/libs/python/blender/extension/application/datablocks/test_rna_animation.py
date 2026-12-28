@@ -10,7 +10,7 @@ import pytest
 from rasm.addons.lifecycle.callbacks import DepsgraphHandler
 from rasm.addons.registration.forms import Callbacks
 from rasm.addons.settings.attachments import Attachment
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.addons import Registered
 from rasm.datablocks.animation.curves import Animation, Driver, FModifier, Keyframes, sample
 from rasm.datablocks.ids import scopes
 from rasm.datablocks.rna.conditions import Equals, JobRunning, Present

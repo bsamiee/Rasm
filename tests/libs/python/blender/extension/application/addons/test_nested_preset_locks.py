@@ -6,7 +6,7 @@ import bpy
 import numpy
 
 from rasm.addons.settings.attachments import Attachment
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.addons import Registered
 from rasm.testing.outcomes import settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------

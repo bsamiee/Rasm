@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from itertools import repeat
 import logging
 from pathlib import Path
-from types import ModuleType
 from typing import Annotated, override, TYPE_CHECKING
 
 import bpy
@@ -22,7 +21,8 @@ from rasm.addons.registration.declarations import Registration
 from rasm.addons.registration.registries import CliCommand
 from rasm.addons.registration.resources import Resource
 from rasm.addons.settings.attachments import Attachment
-from rasm.blender_host.plugin import BlendFile, Registered
+from rasm.blender_host.addons import Registered
+from rasm.blender_host.plugin import BlendFile, Extension
 from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.testing.outcomes import refused, settled
@@ -109,7 +109,7 @@ class _Work(WorkStep):
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(addon: ModuleType, identity: Identity, scene: bpy.types.Scene) -> None:
+def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(extension: Extension, identity: Identity, scene: bpy.types.Scene) -> None:
     """Late operator/group refusal releases prior RNA, leaves original `PropertyGroup` unmutated, and allows subsequent registration."""
     attachment = Attachment(key="probe_settings", form=ProbeSettings, owner=bpy.types.Scene)
     pointer = identity.identifier(attachment.key)
@@ -117,7 +117,7 @@ def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(ad
     operators = getattr(bpy.ops, category)
     assert pointer not in bpy.types.Scene.bl_rna.properties
 
-    with Registration(addon.__name__, (attachment, RefusingOperator)).opened() as outcome:
+    with Registration(extension.package, (attachment, RefusingOperator)).opened() as outcome:
         refused(outcome, BlenderReason.UNREGISTERED, subject=RefusingOperator.__name__, cause=RuntimeError)
 
     assert pointer not in bpy.types.Scene.bl_rna.properties
@@ -125,19 +125,19 @@ def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(ad
     assert "bl_rna" not in vars(ProbeSettings)
     assert ProbeSettings.__name__ == "ProbeSettings"
 
-    with Registration(addon.__name__, (RefusingGroup,)).opened() as group_outcome:
+    with Registration(extension.package, (RefusingGroup,)).opened() as group_outcome:
         refused(group_outcome, BlenderReason.UNREGISTERED, subject="RefusingGroup")
     assert "bl_rna" not in vars(RefusingGroup)
     assert RefusingGroup.__name__ == "RefusingGroup"
 
-    with Registration(addon.__name__, (attachment,)).opened() as enabled:
+    with Registration(extension.package, (attachment,)).opened() as enabled:
         active = settled(enabled)
         settings = settled(attachment.read(active, scene))
         assert settings.samples == 13
     assert pointer not in bpy.types.Scene.bl_rna.properties
 
 
-def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, identity: Identity, scene: bpy.types.Scene) -> None:
+def test_foreign_class_collision_preserves_foreign_operator(extension: Extension, identity: Identity, scene: bpy.types.Scene) -> None:
     """A foreign class collision refuses registration without unregistering or disabling the foreign operator."""
     attachment = Attachment(key="probe_settings", form=ProbeSettings, owner=bpy.types.Scene)
     pointer = identity.identifier(attachment.key)
@@ -156,7 +156,7 @@ def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, i
         cleanup.callback(unregister_foreign)
         assert getattr(operators, foreign)() == {"FINISHED"}
         del scene["foreign_ran"]
-        with Registration(addon.__name__, (attachment, ForeignOperator)).opened() as outcome:
+        with Registration(extension.package, (attachment, ForeignOperator)).opened() as outcome:
             refused(outcome, BlenderReason.UNREGISTERED, subject=ForeignOperator.__name__)
         assert foreign in dir(operators)
         assert getattr(operators, foreign)() == {"FINISHED"}
@@ -164,15 +164,15 @@ def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, i
         assert pointer not in bpy.types.Scene.bl_rna.properties
 
 
-def test_registration_refuses_cycles_without_acquiring_either_class(addon: ModuleType, identity: Identity) -> None:
+def test_registration_refuses_cycles_without_acquiring_either_class(extension: Extension, identity: Identity) -> None:
     """A dependency cycle must leave neither class registered."""
-    with Registration(addon.__name__, (CycleA, CycleB)).opened() as cyclic:
+    with Registration(extension.package, (CycleA, CycleB)).opened() as cyclic:
         refused(cyclic, BlenderReason.UNREGISTERED)
 
     assert all(bpy.types.PropertyGroup.bl_rna_get_subclass_py(identity.name(bpy.types.PropertyGroup, group.__name__)) is None for group in (CycleA, CycleB))
 
 
-def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, blend_file: BlendFile) -> None:
+def test_resource_lifecycle_and_load_post_renewal(extension: Extension, blend_file: BlendFile) -> None:
     """`Resource` is readable only inside registration scope, invokes cleanup on exit, and runs `renewed` after `.blend` load."""
     closed: list[int] = []
 
@@ -183,7 +183,7 @@ def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, blend_file:
             yield 1
 
     state = Resource[int](made=make_state, renewed=Some(lambda value: value + 10))
-    with Registration(addon.__name__, (state,)).opened() as outcome:
+    with Registration(extension.package, (state,)).opened() as outcome:
         active = settled(outcome)
         assert state[active] == 1
 

@@ -5,10 +5,9 @@ from functools import partial
 import bpy
 import numpy
 import pytest
-
-from rasm.blender_host.bench.scenes import build_hdr_plate_image
 from rasm.image_data.pixels.arrays import pixels
-from rasm.testing.arrays import digest_array
+
+from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled
 
@@ -19,7 +18,9 @@ from rasm.testing.outcomes import settled
 def test_pixels_read(benchmark: BenchmarkFixture, size: tuple[int, int]) -> None:
     """Measure a full image read into a fresh pixel array."""
     height, width = size
-    image, plate = build_hdr_plate_image(f"Read {width}x{height}", height, width)
+    plate = synthetic_hdr_grid(height, width, channels=4, seed=42)
+    image = bpy.data.images.new("Read", width, height, alpha=True, float_buffer=True)
+    image.pixels.foreach_set(memoryview(plate.reshape(-1)))
     read = partial(pixels, image)
     try:
         plane = settled(benchmark(read))

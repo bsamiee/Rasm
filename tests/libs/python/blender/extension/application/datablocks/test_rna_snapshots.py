@@ -9,7 +9,8 @@ import pytest
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.settings.attachments import Attachment
-from rasm.blender_host.plugin import BlendFile, Registered
+from rasm.blender_host.addons import Registered
+from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.limits import storable_floats, storable_text
 from rasm.datablocks.rna.structs import path_from_id, PropertyCollection

@@ -1,15 +1,14 @@
 """Darkroom registration lifecycle, effect ordering, stage borders, scale metadata, and exclusive slots in Blender."""
 
-from collections.abc import Mapping
-import subprocess
+from collections.abc import Callable
 
 import bpy
 from expression import Some
 import pytest
 
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.compositing import EffectPlacement
 from rasm.blender_host.plugin import Extension
-from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.entries import Toward
 from rasm.compositing.effects.records import Entry
 from rasm.compositing.effects.registration import SceneEffects
@@ -21,12 +20,10 @@ from rasm.testing.outcomes import refused, settled
 
 
 @pytest.mark.timeout(90)
-def test_darkroom_unregister_and_reregister_cycle_restores_handlers_and_operators(
-    extension: Extension, identity: Identity, offered: SceneEffects, extension: Extension, extension_profile: Mapping[str, str]
-) -> None:
+def test_darkroom_unregister_and_reregister_cycle_restores_handlers_and_operators(extension: Extension, identity: Identity, offered: SceneEffects, run_script: Callable[[str], None]) -> None:
     """Disabling the installed extension releases its callbacks and commands. Re-enabling restores effect placement."""
     exposure = extension.module("effects.grade.exposure").exposure
-    script = f"""
+    run_script(f"""
 import bpy
 
 pkg = {extension.package!r}
@@ -58,15 +55,7 @@ assert getattr(operators, adding)(kind={exposure.kind!r}) == {{'FINISHED'}}
 assert added.name == {exposure.title!r} and added.node_group is not None
 assert bpy.ops.preferences.addon_disable(module=pkg) == {{'FINISHED'}}
 assert state() == (baseline, False)
-"""
-    completed = subprocess.run(
-        (bpy.app.binary_path, "--offline-mode", "--background", "--factory-startup", "-noaudio", "--python-exit-code", "1", "--python-expr", script),
-        env=extension_profile,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert completed.returncode == 0, completed.stdout + completed.stderr
+""")
 
 
 def test_catalog_orders_effects_inserted_out_of_order(extension: Extension, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:

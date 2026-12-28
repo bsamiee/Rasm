@@ -12,9 +12,9 @@ import PyOpenColorIO
 import pytest
 
 from rasm.addons.lifecycle.identity import Identity
+from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.blender_host.plugin import Installed
-from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
+from rasm.blender_host.plugin import Extension
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.records import Stage
 from rasm.compositing.effects.registration import SceneEffects
@@ -34,10 +34,10 @@ from rasm.testing.outcomes import refused, settled
 
 
 def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_halftone_oracles(
-    installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
+    extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
 ) -> None:
     """`Pixelation` averages blocks; `Palette` quantizes onto exact `{0, 0.5, 1}` levels, preserves Bayer spatial mean, and retains HSY hue; `Pattern` halftone matches coverage, paper stock, and ink black lift."""
-    patterns_mod = installed("effects.finish.patterns")
+    patterns_mod = extension.module("effects.finish.patterns")
 
     checker = numpy.zeros((16, 16, 4), dtype=numpy.float32)
     checker[..., 3] = 1.0
@@ -94,10 +94,10 @@ def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_half
 
 
 def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discontinuity(
-    installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
+    extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
 ) -> None:
     """Geometry outlines request depth and normal passes. `Edges` draws perceptual contrast lines over flat fill and softened luminance underlay."""
-    edges_mod = installed("effects.finish.edges")
+    edges_mod = extension.module("effects.finish.edges")
     req = settled(edges_mod.edges.record(source=edges_mod.IdSource.INDEX).requested("ViewLayer"))
     assert req.precise is True
     assert any(flag.prop.identifier == "use_pass_normal" for flag in req.flags)
@@ -167,19 +167,19 @@ def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discont
 
 
 def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
-    installed: Installed,
+    extension: Extension,
     identity: Identity,
     place_effect: EffectPlacement,
     build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
     camera_scene: bpy.types.Scene,
 ) -> None:
     """`Damage` returns exact input with zero error when all 5 panels are off, caches baked mark planes by content hash, zeros collapsed apertures, obeys `white <= total` on vectorized `Scratches`, and darkens gate corners."""
-    frames = installed(Raster.__module__)
-    inputs = installed(entered.__module__)
+    frames = extension.module(Raster.__module__)
+    inputs = extension.module(entered.__module__)
 
-    damage_mod = installed("effects.finish.damage")
+    damage_mod = extension.module("effects.finish.damage")
     raster = frames.Raster(bounds=frames.Region(), shape=(12, 12))
-    precision = installed.symbol(Precision)(power=2, replicates=2)
+    precision = extension.vendored(Precision)(power=2, replicates=2)
 
     collapsed_gate = damage_mod.Gate(inset=0.6)
     pts = numpy.array([[0.5, 0.5], [0.1, 0.1]], dtype=numpy.float64)
@@ -219,16 +219,16 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
 
 
 def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
-    installed: Installed,
+    extension: Extension,
     identity: Identity,
     place_effect: EffectPlacement,
     build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
     camera_scene: bpy.types.Scene,
 ) -> None:
     """Tape refuses oversized canvases. Higher JPEG quality lowers error, and compression preserves coverage."""
-    inputs = installed(entered.__module__)
+    inputs = extension.module(entered.__module__)
 
-    emulation_mod = installed("effects.finish.emulation")
+    emulation_mod = extension.module("effects.finish.emulation")
     entry = place_effect(camera_scene, emulation_mod.emulation)
     defaults = dict(inputs.valued(settled(inputs.captured(identity, entry))))
 
@@ -240,7 +240,7 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
     grad[..., :3] *= grad[..., 3:]
 
     oversized = defaults | {"tape": True, "lines": 50000, "tape_jitter_period": 1.0, "compression": False}
-    refused(emulation_mod.emulation.record().prepare(build_stage(grad, oversized, None)), installed.symbol(Reason).OUTSIDE)
+    refused(emulation_mod.emulation.record().prepare(build_stage(grad, oversized, None)), extension.vendored(Reason).OUTSIDE)
 
     def coded(quality: int) -> NDArray[numpy.float32]:
         controls = defaults | {"tape": False, "compression": True, "compression_quality": quality, "compression_generations": 2}
@@ -253,7 +253,7 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
 
 
 def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writes_png(
-    installed: Installed,
+    extension: Extension,
     identity: Identity,
     offered: SceneEffects,
     place_effect: EffectPlacement,
@@ -263,7 +263,7 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     ocio_config: PyOpenColorIO.Config,
 ) -> None:
     """`Dither` blue noise stays within `[-step, +step]` with exact `[0, 1]` endpoints, holds `render.dither_intensity = 0`, and `diffuse` writes a Floyd-Steinberg PNG copy beside EXR outputs."""
-    dither_mod = installed("effects.finish.dither")
+    dither_mod = extension.module("effects.finish.dither")
 
     camera_scene.render.dither_intensity = 1.0
     camera_scene.render.image_settings.media_type = "IMAGE"
@@ -286,15 +286,15 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     exr_path = tmp_path / "render.exr"
     png_path = tmp_path / "render.png"
     float_plane = numpy.full((16, 16, 4), (0.18, 0.36, 0.54, 1.0), dtype=numpy.float32)
-    settled(installed.symbol(ImageFile)(pixels=float_plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(exr_path, installed.symbol(Storage)(), {}, ocio_config))
-    exr_format = installed.symbol(OutputFormat)(media_type="IMAGE", file_format="OPEN_EXR", color_depth="32")
+    settled(extension.vendored(ImageFile)(pixels=float_plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(exr_path, extension.vendored(Storage)(), {}, ocio_config))
+    exr_format = extension.vendored(OutputFormat)(media_type="IMAGE", file_format="OPEN_EXR", color_depth="32")
     with exr_format.held(camera_scene.render.image_settings) as applied:
         settled(applied)
-        (written,) = installed.symbol(Written).scene(camera_scene, ((exr_path, NOTHING),))
+        (written,) = extension.vendored(Written).scene(camera_scene, ((exr_path, NOTHING),))
     settled(dither_mod.diffuse.run(camera_scene, written, identity))
     assert not png_path.exists()
 
-    settled(installed.symbol(entered)(identity, dither_entry, {"method": "Diffused"}))
+    settled(extension.vendored(entered)(identity, dither_entry, {"method": "Diffused"}))
     settled(dither_mod.diffuse.run(camera_scene, written, identity))
     png = OpenImageIO.ImageBuf(str(png_path))
     assert png.spec().format == OpenImageIO.UINT8, png.geterror()
@@ -310,7 +310,7 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
 
 
 def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reach_oracles(
-    installed: Installed,
+    extension: Extension,
     identity: Identity,
     offered: SceneEffects,
     place_effect: EffectPlacement,
@@ -321,9 +321,9 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     ocio_config: PyOpenColorIO.Config,
 ) -> None:
     """`Contours` draws stop-crossing lines and >1.0 burn hatch; `Isolation` dims/hatches exterior and outlines boundary via SDF; `Difference` scales `0.5 + gain*(after-before)` with 96th-percentile `Reach`."""
-    inputs = installed(entered.__module__)
+    inputs = extension.module(entered.__module__)
 
-    diag_mod = installed("effects.finish.diagnostics")
+    diag_mod = extension.module("effects.finish.diagnostics")
 
     contours_entry = place_effect(
         camera_scene,
@@ -390,7 +390,7 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     before = numpy.full((16, 16, 4), (0.4, 0.4, 0.4, 1.0), dtype=numpy.float32)
     after = numpy.full((16, 16, 4), (0.45, 0.35, 0.4, 1.0), dtype=numpy.float32)
     ref_path = tmp_path / "before.exr"
-    settled(installed.symbol(ImageFile)(pixels=before, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(ref_path, installed.symbol(Storage)(), {}, ocio_config))
+    settled(extension.vendored(ImageFile)(pixels=before, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(ref_path, extension.vendored(Storage)(), {}, ocio_config))
 
     diff_record = diag_mod.difference.record(reference=str(ref_path))
     settled(offered.removed(identity, camera_scene, iso_entry.name))

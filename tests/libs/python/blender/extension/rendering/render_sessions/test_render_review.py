@@ -8,8 +8,9 @@ from expression import Error, NOTHING, Ok, Some
 import numpy
 import OpenImageIO
 import PyOpenColorIO
+
 from rasm.addons.lifecycle.identity import Identity
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.addons import Registered
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.elements.preferences import PreferencesPage
 from rasm.rasters.color.charts import PublishedChart

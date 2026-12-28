@@ -2,7 +2,7 @@
 
 import bpy
 
-from rasm.blender_host.bench.scenes import passthrough_sockets
+from rasm.blender_host.scenes import passthrough_sockets
 from rasm.nodes.trees.editing import created, new_group
 from rasm.nodes.trees.links import linked_sockets
 from rasm.nodes.trees.traversal import feeds, SocketOccurrence, upstream

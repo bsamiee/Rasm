@@ -6,8 +6,8 @@ from pathlib import Path
 import bpy
 from expression import NOTHING, Some
 
-from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import read_exr
+from rasm.blender_host.scenes import add_file_output
 from rasm.nodes.trees.links import linked_sockets
 from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.files.nodes import FileItem, FileItems, FileLabels
@@ -21,7 +21,7 @@ def test_multilayer_receipt_tracks_real_file_and_ignores_muted_outputs(camera_sc
     """Match the written EXR and suppress receipts for muted links or nodes."""
     scene = camera_scene
     scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = 12, 8, 100
-    node = attach_exr_compositor_sink(scene, directory=tmp_path, file_name="active")
+    node = add_file_output(scene, tmp_path, file_name="active")
     node.format.media_type = "MULTI_LAYER_IMAGE"
     node.format.file_format = "OPEN_EXR_MULTILAYER"
     layer = scene.view_layers[0].name

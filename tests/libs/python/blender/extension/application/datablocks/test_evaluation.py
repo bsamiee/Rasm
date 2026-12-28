@@ -9,7 +9,7 @@ from mathutils import Vector
 import pytest
 
 from rasm.addons.lifecycle.callbacks import DepsgraphHandler
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.addons import Registered
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import instances
 from rasm.datablocks.evaluation.meshes import evaluated_mesh, surface_hit

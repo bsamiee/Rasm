@@ -7,7 +7,7 @@ import bpy
 from expression import NOTHING, Ok, Some
 import pytest
 
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.addons import Registered
 from rasm.compositing.effects.camera_inputs import FRAME_METERS
 from rasm.compositing.effects.entries import Enabled, Toward
 from rasm.compositing.effects.holds import Holds

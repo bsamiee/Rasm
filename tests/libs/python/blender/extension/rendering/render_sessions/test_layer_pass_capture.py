@@ -8,9 +8,9 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender_host.bench.scenes import emission_plane, passthrough_sockets
+from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.scenes import emission_plane, passthrough_sockets
 from rasm.datablocks.rna.writes import written
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.render_sessions.capture.passes import capture_passes

@@ -1,13 +1,11 @@
 """Redraw the published vectorscope in a Blender Image Editor."""
 
-from collections.abc import Generator
-
 import msgspec
 import numpy
 import PyOpenColorIO
 import pytest
 
-from rasm.blender_host.events import UiPump
+from rasm.blender_host.windows import Window
 from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.framebuffer import pixel_projection, read_pixels
 from rasm.editors.drawing.offscreen import Offscreen
@@ -20,13 +18,12 @@ from rasm.testing.outcomes import settled
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-@pytest.mark.blender_ui
-def test_vectorscope_redrawn(benchmark: BenchmarkFixture, ui_pump: UiPump, monkeypatch: pytest.MonkeyPatch) -> Generator[float]:
+def test_vectorscope_redrawn(benchmark: BenchmarkFixture, window: Window, monkeypatch: pytest.MonkeyPatch) -> None:
     """Measure cached GPU chart submission during image-editor redraw."""
-    area, _ = ui_pump.area()
+    area, _ = window.area()
     monkeypatch.setattr(area, "type", "IMAGE_EDITOR")
-    yield from ui_pump.step()
-    area, region = ui_pump.area("IMAGE_EDITOR")
+    window.step()
+    area, region = window.area("IMAGE_EDITOR")
     canvas = Canvas.of(area, region)
     plate = synthetic_hdr_grid(1080, 1920, channels=4, seed=48)
     chart = settled(vectorscope_scope(PyOpenColorIO.GetCurrentConfig(), canvas.metrics, plate))
