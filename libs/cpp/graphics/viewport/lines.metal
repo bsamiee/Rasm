@@ -99,7 +99,8 @@ struct Drawn_part {
         const float3 first = (view.projection * float4(start, 1.0F)).xyw;
         const float3 last = (view.projection * float4(end, 1.0F)).xyw;
         const float2 wide = 1.0F + 2.0F * lines.margin / view.extent;
-        const auto inside = [&](const float3 at) { return float4(at.z * wide - at.xy, at.z * wide + at.xy); };
+        const float2 aside = 2.0F * lines.reach / (view.extent * float2(metal::length(view.screen[0]), metal::length(view.screen[1])));
+        const auto inside = [&](const float3 at) { return float4(at.z * wide + aside - at.xy, at.z * wide + aside + at.xy); };
         const float4 heads = inside(first);
         const float4 tails = inside(last);
         const float2 depths(view.distance(start) - view.near, view.distance(end) - view.near);

@@ -85,6 +85,7 @@ struct Study {
     std::vector<viewport_plane> planes{};
     bool notched{};
     float mirror{1};
+    float reach{};
     std::vector<std::function<Supplied(const Scene&)>> surfaces{};
 };
 
@@ -163,7 +164,8 @@ auto drawn(const Study& study) -> Drawn {
                 .spacing = 1,
                 .margin = 4,
                 .bias = 0.001F,
-                .steadied = 2},
+                .steadied = 2,
+                .reach = study.reach},
         .section = {.camera = scene.camera(shading_camera_projection_rectilinear), .count = counted(study.planes), .tolerance = 1e-4F},
         .pens = study.pens.data(),
         .levels = study.levels.data(),
@@ -300,6 +302,16 @@ TEST_CASE("Height lines stand at their interval and stop at their count", "[gpu]
         CAPTURE(segment.place, segment.step);
         CHECK_THAT(segment.start.z, Catch::Matchers::WithinAbs(-3.75F + (0.5F * static_cast<float>(segment.step)), 1e-5));
     });
+}
+
+TEST_CASE("A line that leaves the picture ends its margin beyond the edge, and as many meters more as its stroke reaches", "[gpu][viewport]") {
+    const auto reach = GENERATE(0.0F, 0.5F);
+    CAPTURE(reach);
+    const auto result = drawn(
+        {.solid = {.positions = {{.x = -20, .y = 0, .z = -5}, {.x = 20, .y = 0, .z = -5}, {.x = 0, .y = 200, .z = -5}}, .triangles = {0, 1, 2}},
+            .pens = {pen(viewport_line_flags_boundary, 0U)},
+            .reach = reach});
+    CHECK_THAT(result.length(1U, 0U), Catch::Matchers::WithinAbs(2 * (5 + (5 * 4 * 2.0 / side) + double{reach}), 1e-3));
 }
 
 TEST_CASE("An outline behind a wall changes its stroke where it goes under, and knows how deep it lies", "[gpu][viewport]") {

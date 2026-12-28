@@ -127,6 +127,7 @@ typedef struct SUBJECT(form) viewport_lines {
     uint32_t steadied PARAMETER(parameter_unit_one, 0U, 16U, "Samples on either side whose majority decides whether a place is in view, so a line does not flicker");
     uint32_t stations PARAMETER(
         parameter_unit_one, 0U, viewport_most_samples, "Samples from one joint to the next along a segment, where a stroke follows values that change within it. 0 for joints at its ends alone");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance in meters added to that margin, for strokes whose width is in meters");
 } viewport_lines;
 
 #ifndef __METAL_VERSION__
@@ -238,7 +239,7 @@ static_assert(sizeof(viewport_pen) == 64U && alignof(viewport_pen) == 4U);
 static_assert(sizeof(viewport_edge) == 16U && alignof(viewport_edge) == 4U);
 static_assert(sizeof(viewport_topology) == 48U && alignof(viewport_topology) == 8U && __builtin_offsetof(viewport_topology, first_edge) == 32U);
 static_assert(sizeof(viewport_level) == 76U && alignof(viewport_level) == 4U && __builtin_offsetof(viewport_level, light) == 36U);
-static_assert(sizeof(viewport_lines) == 64U && alignof(viewport_lines) == 4U && __builtin_offsetof(viewport_lines, crease) == 40U);
+static_assert(sizeof(viewport_lines) == 68U && alignof(viewport_lines) == 4U && __builtin_offsetof(viewport_lines, crease) == 40U);
 static_assert(sizeof(viewport_segment) == 92U && alignof(viewport_segment) == 4U && __builtin_offsetof(viewport_segment, kept) == 24U);
 static_assert(sizeof(viewport_line_counts) == 24U && sizeof(viewport_junction) == 8U && sizeof(viewport_line_sample) == 16U);
 
