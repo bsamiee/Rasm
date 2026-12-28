@@ -44,9 +44,10 @@ public struct GPUSubmission: Sendable {
 
     public func completion() async throws(RenderingError) -> GPUCommitMetrics {
         let last = try await result.value()
-        let commands = earlier + [last]
-        let idleTime = zip(commands, commands.dropFirst()).reduce(0) { idle, pair in idle + max(0, pair.1.gpuStartTime - pair.0.gpuEndTime) }
-        return GPUCommitMetrics(id: last.id, gpuStartTime: commands[0].gpuStartTime, gpuEndTime: last.gpuEndTime, passTimings: commands.flatMap(\.passTimings), idleTime: idleTime)
+        let commands = (earlier + [last]).sorted { left, right in left.gpuStartTime < right.gpuStartTime }
+        let start = commands[0].gpuStartTime
+        let (end, idleTime) = commands.reduce((start, CFTimeInterval.zero)) { held, command -> (CFTimeInterval, CFTimeInterval) in (max(held.0, command.gpuEndTime), held.1 + max(0, command.gpuStartTime - held.0)) }
+        return GPUCommitMetrics(id: last.id, gpuStartTime: start, gpuEndTime: end, passTimings: commands.flatMap(\.passTimings), idleTime: idleTime)
     }
 
     func following(_ commands: [GPUCommitMetrics]) -> Self {
@@ -57,6 +58,22 @@ public struct GPUSubmission: Sendable {
 
     static func awaitSuccess(of producers: [Self]) async throws(RenderingError) {
         _ = try await producers.concurrentMap(maxConcurrent: max(producers.count, 1)) { producer async throws(RenderingError) in try await producer.completion() }
+    }
+}
+
+final class PriorCommands: Sendable {
+    @TaskLocal static var current: PriorCommands?
+
+    private let ended = Mutex<[GPUCommitMetrics]>([])
+
+    func append(_ commands: [GPUCommitMetrics]) { ended.withLock { ended in ended += commands } }
+
+    static func collecting<Value: Sendable>(_ body: () async throws(RenderingError) -> Value) async throws(RenderingError) -> (value: Value, commands: [GPUCommitMetrics]) {
+        let prior = PriorCommands()
+        let value = try await $current.withValue(prior) { await Result { () async throws(RenderingError) in try await body() } }.get()
+        let commands = prior.ended.withLock(\.self)
+        current?.append(commands)
+        return (value, commands)
     }
 }
 
@@ -252,11 +269,12 @@ public final class FrameRing: Sendable {
         let result = Deferred<GPUCommitMetrics, RenderingError>()
         let ticket = try schedule.begin(
             on: index,
-            answer: { [history, ended = request.ended] id, outcome in
+            answer: { [history, ended = request.ended, prior = PriorCommands.current] id, outcome in
                 let metrics = outcome.map { GPUCommitMetrics(id: id, gpuStartTime: $0.start, gpuEndTime: $0.end, passTimings: measurements?.resolve() ?? []) }
                 switch metrics {
                 case .success(let metrics):
                     ended(metrics)
+                    prior?.append([metrics])
                     plans.finish(in: history)
                 case .failure: ()
                 }

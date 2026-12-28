@@ -128,7 +128,7 @@ public final class Renderer: Sendable {
         try RenderingError.require(ring.device === device, .sameDevice)
         try await GPUSubmission.awaitSuccess(of: producers)
         try validate()
-        let passes = try await arrived(passes, on: ring)
+        let (passes, prior) = try await PriorCommands.collecting { () async throws(RenderingError) in try await arrived(passes, on: ring) }
         let early = try await program(passes, on: ring, bundle: bundle)
         try await ring.waitForEvents(waitingFor)
         return try await ring.inTurn { () async throws(RenderingError) in
@@ -158,7 +158,7 @@ public final class Renderer: Sendable {
                     return try await sendAll(rest, after: earlier + [ended])
                 }
             }
-            return try await sendAll(passes, after: [])
+            return try await sendAll(passes, after: prior)
         }
     }
 
