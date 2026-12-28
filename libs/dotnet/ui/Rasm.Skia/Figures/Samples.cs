@@ -37,7 +37,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
     public Samples(ReadOnlyMemory<float> values) : this(Canonicalized(values.ToArray()), None) { }
 
     internal Samples(AxisRange domain, Func<float, float> read)
-        : this(new(() => Canonicalized(Generate.LinearSpacedMap(256, 0d, 1d, share => read((float)double.Lerp(domain.From, domain.To, share))).Value)), Some((domain, read))) { }
+        : this(new(() => Canonicalized(Generate.LinearSpacedMap(256, 0d, 1d, share => read((float)double.Lerp(domain.From, domain.To, share)))).Value), Some((domain, read))) { }
 
     private Samples(Lazy<ImmutableArray<float>> items, Option<(AxisRange Domain, Func<float, float> Read)> source) {
         (_items, _source) = (items, source);
