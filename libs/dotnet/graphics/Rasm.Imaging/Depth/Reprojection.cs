@@ -15,20 +15,25 @@ public closed record Reprojection : ProceduralField {
         Picture Picture, Picture Depth, Option<Picture> Normal, Option<Picture> Albedo, Camera Camera,
         Seq<RelightLamp> Lamps, float Discontinuity, float ShadowBias, float Roughness, float PriorIllumination) : Reprojection;
 
-    [Description("Blur along the motion of each point to its place an interval of the shutter ago, as Velocity and Flow measure it")]
+    [Description("Exposure of a picture over the motion of each point and the turn of the camera")]
     public sealed record Blur(
-        Picture Picture, Picture Motion, ShutterCurve Shutter,
-        [property: Description("Time between the two moments a motion vector joins")] NodaTime.Duration Interval,
-        [property: Description("Farthest a point moves from its pictured place, at most 32 tiles")] ShortSideLength Radius,
-        int Taps, int Tile) : Reprojection {
+        Picture Picture, ShutterCurve Shutter,
+        [property: Description("Time from the picture to the one its motion and turn lead to, below 0 for an earlier one")] NodaTime.Duration Interval,
+        [property: Description("Farthest a point is followed from its pictured place")] ShortSideLength Radius, int Taps) : Reprojection {
+        [Description("Pixels each point moves in that time, with trust from 0 to 1, as Velocity and Flow measure them. The turn stays out of them")]
+        public Option<Picture> Motion { get; init; }
+
+        [Description("Turn of the camera in that time, which takes its directions then to those of the picture")]
+        public Option<(Projection.Rectilinear Lens, Quaternion Turn)> Turned { get; init; }
+
         [Description("Meters to the surface of each pixel, which sorts what hides what")]
         public Option<Picture> Depth { get; init; }
 
+        [Description("Picture this made of what the scene hides, which fills the places moving things leave")]
+        public Option<Picture> Behind { get; init; }
+
         [Description("Meters between surfaces that hide one another")]
         public float Discontinuity { get; init; } = 1f;
-
-        [Description("Seconds from the first column and row to the last, as a rolling shutter reads them")]
-        public Vector2 Readout { get; init; }
     }
 
     [Description("Pixels from each point to its place under the previous camera, trust from 0 to 1, and the change of distance in meters")]

@@ -3,7 +3,7 @@ namespace Rasm.Metal.Pipelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ShaderFunction {
-    AirLayer, AntialiasSignal, AtmosphereMultipleScattering, AtmosphereOpticalDepth, BrushResolve, CameraMotionBlur, CameraMotionMaximum, CellMeans,
+    AirLayer, AntialiasSignal, AtmosphereMultipleScattering, AtmosphereOpticalDepth, BrushResolve, CellMeans,
     ChartScaledColors, ClearSky, ClearSkyScattering, CloudLayer, CloudShading, ColorMatchApplied, ColorMatchCurve, ColorMatchDisplaced, ColorMatchSmoothed,
     ColorProgram, Convolution, CornerColors, CubicUpsample, DefocusGather, DefocusLayers, DefocusLimited, DefocusMagnitude, DefocusReduce, DefocusReduceGuided,
     DefocusResolve, DepthMeters, Diffused, Distance, EdgeSourceAlpha, EdgeSourceHue, EdgeSourceSaturation, EdgeSourceValue, EffectPrismDelays,
