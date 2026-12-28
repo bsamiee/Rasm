@@ -64,6 +64,7 @@ public import Tagged
         case frameInterpolator
         case denoiser
         case materials
+        case plan
         case heap(bytes: Int)
         case buffer(bytes: Int)
         case texture(width: Int, height: Int)

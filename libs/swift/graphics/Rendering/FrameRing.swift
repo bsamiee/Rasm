@@ -98,7 +98,7 @@ public final class FrameRing: Sendable {
     public let commandQueue: any MTL4CommandQueue
     public let residency: ResidencyLedger
     public let depth: RingDepth
-    let history = FrameHistory()
+    let history: FrameHistory
     let transients: TransientLease.Pools
     private let passLimit: Int
     private let logState: (any MTLLogState)?
@@ -132,6 +132,7 @@ public final class FrameRing: Sendable {
         }
         recorder = Mutex(Recorder(slots: slots))
         self.device = device
+        history = FrameHistory(device: device)
         transients = TransientLease.Pools(device: device, idleFrames: configuration.scratch.idleFrameRetention)
         depth = configuration.depth
         passLimit = configuration.passLimit
@@ -225,6 +226,7 @@ public final class FrameRing: Sendable {
             return (retentions: retentions, resident: resident)
         }
         let (recordedTracker, measurements, submitted) = (graph.tracker, graph.measurements, graph.submittedHistory)
+        let plans = graph.plans
         slot = graph.slot
         switch recorded {
         case .success: ()
@@ -235,16 +237,19 @@ public final class FrameRing: Sendable {
         let result = Deferred<GPUCommitMetrics, RenderingError>()
         let ticket = try schedule.begin(
             on: index,
-            answer: { [ended = request.ended] id, outcome in
+            answer: { [history, ended = request.ended] id, outcome in
                 let metrics = outcome.map { GPUCommitMetrics(id: id, gpuStartTime: $0.start, gpuEndTime: $0.end, passTimings: measurements?.resolve() ?? []) }
                 switch metrics {
-                case .success(let metrics): ended(metrics)
+                case .success(let metrics):
+                    ended(metrics)
+                    plans.finish(in: history)
                 case .failure: ()
                 }
                 result.resolve(with: metrics)
             }, signal: { [signaling = request.signaling] in signaling.forEach { signal in signal.event.signaledValue = max(signal.event.signaledValue, signal.value) } },
             retire: { [residency] in withExtendedLifetime((retentions, measurements)) { residency.release(resident) } })
         held.tracker = recordedTracker
+        plans.commit(in: history)
         commit(commands, as: ticket, presenting: request.drawable, request.presentation)
         submitted.values.forEach { $0() }
         return GPUSubmission(id: ticket, retentions: request.retainsResources ? retentions : nil, owner: self, result: result)
@@ -286,6 +291,7 @@ public final class FrameRing: Sendable {
 
     public func releaseIdleMemory() {
         transients.removeAll()
+        history.prepared.removeAll()
         recorder.withLock { held in
             held.slots.indices.forEach { index in
                 switch held.slots[index].take() {

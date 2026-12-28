@@ -16,8 +16,10 @@ struct ReflectedArguments: Sendable {
     let samplers: Int
     let bindings: [Binding]
 
-    init(_ reflection: [any MTLBinding], arguments: [Pass.Binding: Pass.Argument], stages: MTLStages, device: any MTLDevice, shared: [Pass.Binding: Pass.Argument] = [:]) throws(RenderingError) {
-        try arguments.validate(in: reflection)
+    init(
+        _ reflection: [any MTLBinding], arguments: [Pass.Binding: Pass.Argument], stages: MTLStages, device: any MTLDevice, shared: [Pass.Binding: Pass.Argument] = [:], allowsSpare: Bool = false
+    ) throws(RenderingError) {
+        try arguments.validate(in: reflection, allowsSpare: allowsSpare)
         let active = reflection.filter { binding in
             switch binding.type {
             case .imageblockData, .imageblock, .objectPayload: false
@@ -187,9 +189,9 @@ struct ReflectedArguments: Sendable {
 extension Dictionary where Key == Pass.Binding, Value == Pass.Argument {
     subscript(_ binding: any MTLBinding) -> Value? { Pass.Binding(binding).flatMap { self[$0] } ?? self[.named(binding.name)] }
 
-    func validate(in reflection: [any MTLBinding]) throws(RenderingError) {
-        let slots = isEmpty ? [] : Set(reflection.compactMap(Pass.Binding.init))
-        let invalid = keys.first { key in
+    func validate(in reflection: [any MTLBinding], allowsSpare: Bool = false) throws(RenderingError) {
+        let slots = isEmpty || allowsSpare ? [] : Set(reflection.compactMap(Pass.Binding.init))
+        let invalid = (allowsSpare ? [:] : self).keys.first { key in
             switch key {
             case .named(let name):
                 let matches = reflection.filter { $0.name == name }

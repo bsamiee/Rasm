@@ -85,6 +85,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
     private(set) var tracker: BarrierTracker
     private(set) var measurements: PassMeasurements?
     var submittedHistory: [ObjectIdentifier: @Sendable () -> Void] = [:]
+    var plans = PlanChanges()
     public package(set) var residency = RecordingResidency()
     private let reservedAllocations = Mutex<[any MTLAllocation]>([])
     private var exchanges: [ObjectIdentifier: Int] = [:]
@@ -117,12 +118,6 @@ public struct PassGraph: ~Copyable, ~Sendable {
     public mutating func buffer<Element: BitwiseCopyable>(of _: Element.Type, count: Int, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
         let length = count.multipliedReportingOverflow(by: MemoryLayout<Element>.stride)
         let buffer = try slot.transients.buffer(length: length.overflow ? .max : length.partialValue, label: label)
-        residency.retain(buffer)
-        return buffer
-    }
-
-    mutating func buffer(for transient: Pass.Transient) throws(RenderingError) -> any MTLBuffer {
-        let buffer = try slot.transients.buffer(for: transient)
         residency.retain(buffer)
         return buffer
     }

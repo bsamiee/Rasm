@@ -132,15 +132,15 @@ struct PreparedPass: Sendable {
 
     // --- [PREPARATION]
 
-    init?(_ operation: Pass.Operation, device: any MTLDevice, history: FrameHistory, load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) {
-        switch operation {
+    init?(_ pass: Pass, device: any MTLDevice, history: FrameHistory, load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) {
+        switch pass.operation {
         case .compute(let shader, let arguments, let grid):
             let (pipeline, name): (any MTLComputePipelineState, String) =
                 switch shader {
-                case .function(let name, let constants, let source): (try load(source).prepared(ComputeRequest(name, constants: constants)), name)
+                case .function(let name, let constants, let source, let linkage): (try load(source).prepared(ComputeRequest(name, constants: constants, linkage: linkage)), name)
                 case .compiled(let pipeline): (pipeline, pipeline.label ?? "Compiled compute")
                 }
-            self.init(name, try .dispatch(pipeline, arguments: arguments, grid: grid, device: device))
+            self.init(name, try .dispatch(pipeline, arguments: arguments, grid: grid, device: device, allowsSpare: pass.allowsSpareArguments))
         case .render(let render, let commands):
             let attachments = try render.attachments(on: device)
             let attempts = commands.map { command in Result { () throws(RenderingError) in try RenderCommand(command, attachments: attachments, device: device, load: load) } }
@@ -177,7 +177,7 @@ struct PreparedPass: Sendable {
             }
         case .effect(let label, let encode): self.init(label, encode)
         case .native(let label, let usages, let body): self.init(label) { graph throws(RenderingError) in try graph.computePass(label: label, usages: usages, body) }
-        case .model, .awaited, .fillTransient: return nil
+        case .model, .plan, .awaited, .fillTransient: return nil
         }
     }
 }
@@ -187,9 +187,11 @@ struct PreparedPass: Sendable {
 // --- [COMPUTE]
 
 extension ComputeCommand {
-    fileprivate static func dispatch(_ pipeline: any MTLComputePipelineState, arguments: [Pass.Binding: Pass.Argument], grid stated: Pass.Grid?, device: any MTLDevice) throws(RenderingError) -> Self {
+    fileprivate static func dispatch(
+        _ pipeline: any MTLComputePipelineState, arguments: [Pass.Binding: Pass.Argument], grid stated: Pass.Grid?, device: any MTLDevice, allowsSpare: Bool
+    ) throws(RenderingError) -> Self {
         try RenderingError.require(pipeline.device === device, .sameDevice)
-        let bound = try ReflectedArguments(pipeline.reflection.bindings(\.bindings), arguments: arguments, stages: .dispatch, device: device)
+        let bound = try ReflectedArguments(pipeline.reflection.bindings(\.bindings), arguments: arguments, stages: .dispatch, device: device, allowsSpare: allowsSpare)
         try PassResourceUsage.validateTextureBindings(bound.usages)
         let grid: Pass.Grid =
             switch stated ?? bound.outputGrid {
@@ -262,9 +264,10 @@ extension RenderCommand {
             }
         try RenderingError.require(pipeline.device === device && command.state.depthStencil.map { $0.device === device } ?? true, .sameDevice)
         let reflected = try stages.map { stage throws(RenderingError) in (stage: stage, bindings: try pipeline.reflection.bindings { stage.bindings(in: $0) }) }
-        try command.sharedArguments.validate(in: reflected.flatMap(\.bindings))
+        try command.sharedArguments.validate(in: reflected.flatMap(\.bindings), allowsSpare: command.allowsSpareArguments)
         let arguments = try reflected.map { stage, bindings throws(RenderingError) in
-            let bound = try ReflectedArguments(bindings, arguments: command.stageArguments[stage] ?? [:], stages: stage.stages.hazards, device: device, shared: command.sharedArguments)
+            let bound = try ReflectedArguments(
+                bindings, arguments: command.stageArguments[stage] ?? [:], stages: stage.stages.hazards, device: device, shared: command.sharedArguments, allowsSpare: command.allowsSpareArguments)
             return (stage: stage, bindings: bound)
         }
         let bound = arguments.flatMap(\.bindings.usages)
@@ -294,15 +297,16 @@ extension Pass.RenderShader {
     fileprivate func pipeline(for attachments: RenderAttachments, load: (Pass.Library?) throws(RenderingError) -> PipelineLibrary) throws(RenderingError) -> any MTLRenderPipelineState {
         switch self {
         case .compiled(let state): state
-        case .functions(let vertex, let fragment, let source, let constants, let geometry, let blends, let masks):
+        case .functions(let vertex, let fragment, let source, let constants, let geometry, let linkage, let blends, let masks):
             try load(source).prepared(
                 RenderRequest(
-                    .vertex(vertex), fragment: fragment, attachments: attachments.formats(blends: blends, masks: masks), constants: constants, geometryConstants: geometry,
+                    .vertex(vertex), fragment: fragment, attachments: attachments.formats(blends: blends, masks: masks), constants: constants, geometryConstants: geometry, linkage: linkage,
                     sampleCount: attachments.sampleCount))
-        case .mesh(let mesh, let object, let fragment, let source, let constants, let blends, let masks):
+        case .mesh(let mesh, let object, let fragment, let source, let constants, let linkage, let blends, let masks):
             try load(source).prepared(
                 RenderRequest(
-                    .mesh(mesh, object: object), fragment: fragment, attachments: attachments.formats(blends: blends, masks: masks), constants: constants, sampleCount: attachments.sampleCount))
+                    .mesh(mesh, object: object), fragment: fragment, attachments: attachments.formats(blends: blends, masks: masks), constants: constants, linkage: linkage,
+                    sampleCount: attachments.sampleCount))
         }
     }
 }
@@ -380,6 +384,7 @@ extension Renderer {
         let width = max(min(pipeline.threadExecutionWidth, most), 1)
         let limit = pipeline.device.maxThreadsPerThreadgroup
         let required = pipeline.requiredThreadsPerThreadgroup.nonempty
+        let row = MTLSize(width: min(most, limit.width), height: 1, depth: 1)
         let (group, isCountable): (MTLSize?, Bool) =
             switch grid {
             case .threads(let threads, let stated):
@@ -387,13 +392,17 @@ extension Renderer {
                     stated ?? required ?? MTLSize(width: min(width, limit.width), height: min(threads.height, most / width, limit.height), depth: 1),
                     isCountable(threads) && required.map { size in threads.sides % size.sides == .zero } ?? true
                 )
-            case .threadgroups(let groups, let threads): (threads, isCountable(groups, by: threads))
+            case .threadgroups(let groups, let stated):
+                {
+                    let threads = stated ?? required ?? row
+                    return (threads, isCountable(groups, by: threads))
+                }()
             case .cooperative(let groups, let simdgroups):
                 {
                     let threads = MTLSize(width: min(simdgroups, most) * pipeline.threadExecutionWidth, height: 1, depth: 1)
                     return (threads, isCountable(groups, by: threads))
                 }()
-            case .indirectThreadgroups(_, _, let threads): (threads ?? required, true)
+            case .indirectThreadgroups(_, _, let threads): (threads ?? required ?? row, true)
             case .indirect: (required ?? .one, true)
             }
         switch group {
