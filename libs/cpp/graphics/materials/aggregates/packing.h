@@ -473,7 +473,7 @@ private:
             const float apart = packing.grading.halvings(1U);
             const Packed::Fines even =
                 fold(sizes, Packed::Fines{}, [&](const uint size, const Packed::Fines held) { return held.holding(size, areas.shares[size].field() * safe_div(1.0F, weight(apart * float(size)))); });
-            return fold(kinds(), start, [&](const uint index, const thread State& held) {
+            return fold(kinds(), start, [&](const uint index, const thread State& held) __attribute__((always_inline)) {
                 const Dual<2> area = fold(sizes, Dual<2>(), [&](const uint size, const Dual<2> sum) { return sum + even.shares[size].field() * weight(index, apart * float(size)); });
                 const material_particle_kind kind = parts.first[index].kind;
                 return step(held, kind, area);
@@ -877,7 +877,7 @@ struct material_packing::Window {
             const float2 inverse = safe_div(float2(1.0F), ends * ends * ends);
             const float solid = body * safe_div(3.0F * metal::log(metal::max(safe_div(ends.y, ends.x, 1.0F), 1.0F)), inverse.x - inverse.y, ends.y * ends.y * ends.y);
             const float pitch = metal::powr(solid * occupancy * even / metal::max(loads.x, 0x1p-40F), 1.0F / 3.0F);
-            const auto entered = [&] {
+            const auto entered = [&]() __attribute__((always_inline)) {
                 const float girth = metal::powr(slenderness, 1.0F / 3.0F);
                 auto next = held.grades;
                 next[index] = {sizes, inverse, pitch, occupancy, rise, girth, longest, coated * sizes.coarse, yields ? 0.3F * pitch : 0.0F, index, branch(seed, index), loads.x, wanted.x};
@@ -962,13 +962,13 @@ template <typename State, typename Rich, typename Sight, typename Step>
             const int3 cell = cycled(row.first + int3(int(index), 0, 0), 2 - axis);
             const float3 middle = relative(float3(cell) + 0.5F);
             const float open = seen(held);
-            const auto sampled = [&] {
+            const auto sampled = [&]() __attribute__((always_inline)) {
                 const float4 draw = unit_draws(words(cell, grade.field));
                 const float3 center = relative(float3(cell) + draw.xyz);
-                const auto sized = [&] {
+                const auto sized = [&]() __attribute__((always_inline)) {
                     const float limit = chance(stock, center, rich);
                     const float size = grade.size(draw.w, limit);
-                    const auto stood = [&] {
+                    const auto stood = [&]() __attribute__((always_inline)) {
                         const uint4 depths = words(cell, ~grade.field);
                         const float3 own = unit_draws(depths.w, 3U).xyz;
                         const float3 lean = lanes_of<3, float>([&](const int lane) { return stock.clustering.alike(own[lane], at.shifted(center), branch(stock.seed, 64U + uint(lane))); });
@@ -985,7 +985,7 @@ template <typename State, typename Rich, typename Sight, typename Step>
                             const float distance = metal::length_squared(delta);
                             return distance <= form.reach(delta) + metal::sqrt(distance) * slack;
                         };
-                        const auto settled = [&] {
+                        const auto settled = [&]() __attribute__((always_inline)) {
                             const Site site = rested(grade.strayed > 0.0F ? yielded(cell, center, size, limit) : center);
                             return touching(site, margin) ? step(held, site, form) : held;
                         };
@@ -1055,7 +1055,7 @@ template <typename Rich, typename... Around>
         const auto grades = bed.graded(richest);
         const auto fillet = [&](const Grade& grains) { return metal::min(exposure.fillet, 0.5F * grains.sizes.coarse); };
         const auto resolved = [&](const Grade& grains) { return frequency_clamp(pixel / grains.sizes.fine); };
-        const auto each_grade = [&](const auto start, const auto step, const auto... continuing) {
+        const auto each_grade = [&](const auto start, const auto step, const auto... continuing) __attribute__((always_inline)) {
             return fold(
                 grading.steps(),
                 start,
@@ -1289,7 +1289,7 @@ template <typename Rich, typename... Around>
                 const float difference = pressure(found) - pressure(other);
                 return found.order != other.order ? found.order < other.order : difference != 0.0F ? difference < 0.0F : found.site.depths.w < other.site.depths.w;
             };
-            const auto offered = [&](const Pair& so, const Hit& found) {
+            const auto offered = [&](const Pair& so, const Hit& found) __attribute__((always_inline)) {
                 const bool visible = found.distance < beside && found.order < cutoff && before(found, so.runner_up);
                 return visible ? before(found, so.first) ? Pair{found, so.first} : Pair{so.first, found} : so;
             };
@@ -1301,13 +1301,13 @@ template <typename Rich, typename... Around>
                                     : held.first.top <= closest                  ? Dual<2>()
                                     : debonding > 0.0F && held.first.top == base ? washed
                                                                                  : -crest(held.first, foundation, coarser);
-            const auto intersected = [&](const Pair& so, const Site site, const Shape& form) {
+            const auto intersected = [&](const Pair& so, const Site site, const Shape& form) __attribute__((always_inline)) {
                 const Particle body = form.formed(site);
                 const Placement place = placement(site);
                 const Grip bond = loosening && !flat ? grip(site, place, form.height, support) : Grip{};
                 const bool unbroken = bond.kept > 0.0F && !bond.split;
                 const Level section = unbroken ? body.closest(normal, base, beside) : body.gauge(normal, base);
-                const auto weighed = [&] {
+                const auto weighed = [&]() __attribute__((always_inline)) {
                     const float steepness = section.steepness();
                     const float2 sloping = location(place.plane - section.seat).differential(section.slope) - (section.seat == base ? washed.slope * metal::dot(normal, section.slope) : float2(0.0F));
                     const float width = metal::length(sloping) / steepness;
@@ -1327,8 +1327,8 @@ template <typename Rich, typename... Around>
                 const float needed = metal::min3(cutoff, so.runner_up.order, so.first.order + half_pixel.value);
                 return needed < -climb * visibility ? metal::max(needed / visibility + climb - binder.value, 0.0F) : INFINITY;
             };
-            const auto ranked = [&](const Pair& so, const Site site, const Shape& form) { return summit(site, form) < -sight(so) ? so : intersected(so, site, form); };
-            const auto searched = [&] {
+            const auto ranked = [&](const Pair& so, const Site site, const Shape& form) __attribute__((always_inline)) { return summit(site, form) < -sight(so) ? so : intersected(so, site, form); };
+            const auto searched = [&]() __attribute__((always_inline)) {
                 const float sunk = sinking(grains.sizes);
                 const Window window{grains, normal, base, lattice_at(cut.point, 1.0F / grains.pitch), cut, removed.value - metal::max(sunk, 0.0F), metal::max(-sunk, 0.0F), beside, exposure.proud};
                 const Pair made = window.through(bed, Pair{}, [&](const Surface_location there) { return rich(there) * (1.0F / richest); }, sight, ranked);
@@ -1404,7 +1404,7 @@ template <typename Rich, typename... Around>
             const Dual<2> width = flat || lost ? width_of(edge) : span_at_face;
             const Dual<2> visible = resolved(grains);
             const float blend = shape.fading * site.breadth;
-            const auto covered = [&](const Dual<2>& reached) {
+            const auto covered = [&](const Dual<2>& reached) __attribute__((always_inline)) {
                 return Cover<Dual<2>>::over(reached + 0.5F * blend, blend > 0.0F ? length(width, Dual<2>(blend)) : width, visible, bond.loose, crack, climb, opened);
             };
             const Dual<2> cavity = shape.wall > 0.0F ? cleaved(worn + shape.wall * site.breadth) : Dual<2>(FLT_MAX);
@@ -1598,7 +1598,7 @@ template <typename Finish, typename... Around>
         const Dual<2> lost = face.lost + held.unit.break_depth.field();
         const Dual<2> bare = 1.0F - bed.covered;
         const float open = matrix.skin.thickness > 0.0F ? 1.0F - pressed.value : 1.0F;
-        const auto grained = [&] {
+        const auto grained = [&]() __attribute__((always_inline)) {
             const auto grains = with<&material_aggregate::packing>(aggregate, with<&material_packing::film>(sown, sown.film > 0.0F ? sown.film : matrix.skin.thickness));
             return grains(bed,
                 {.settings = with<&material_exposure::cut, &material_exposure::residue>(

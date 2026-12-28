@@ -168,7 +168,7 @@ inline auto material_piece::section(const Heaped& piece, const Dual<2> along, co
     constexpr float steepest = 0.995F;
     const float extent = piece.size * length;
     const float4 draw = piece.drawn(1U);
-    const auto barred = [&] { return outline(Dual_vector<2, 2>{{{across, along - 0.5F * extent}}}, extent); };
+    const auto barred = [&]() __attribute__((always_inline)) { return outline(Dual_vector<2, 2>{{{across, along - 0.5F * extent}}}, extent); };
     const auto bladed = [&]() __attribute__((always_inline)) {
         const float half_width = 0.5F * width * extent;
         const Blade_shape blade = Blade_profile{widest, slimness}(along, across, extent, bow * extent * (2.0F * draw.x - 1.0F));
@@ -323,7 +323,7 @@ template <typename Section>
             };
             return plant.draw.y < clustering.accepted(at.shifted(float3(-offset, 0.0F)).widened(0.0F), breadth, branch(seed, 1U)) ? standing() : held;
         };
-        const auto joined = [](const Heap& held, const Heap& drawn, const Boolean_level) { return held.joined(drawn); };
+        const auto joined = [](const Heap& held, const Heap& drawn, const Boolean_level) __attribute__((always_inline)) { return held.joined(drawn); };
         return share > 0.0F && reach.seen(at) > 0.0F ? heap.joined(boolean_fold<2, material_heap_visits>(model(reach).within(material_heap_visits, at), at, seed, Heap{}, placed, joined)) : heap;
     });
 }
