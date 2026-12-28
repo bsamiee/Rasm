@@ -14,7 +14,7 @@ namespace Rasm.RhinoCommon.Documents.Blocks;
 
 [Flags]
 public enum BlockEntry {
-    Skip = 0,
+    None = 0,
     Keep = 1 << 0,
     Open = 1 << 1,
 }
@@ -101,7 +101,7 @@ public static partial class Instances {
                     ? Part(child.Piece, nested, child.Start, part) : Entered(child.Piece, child.Start));
 
         private Seq<PlacedObject> Entered(PlacedObject at, int start) => (_enters(at), at.Object) switch {
-            (BlockEntry.Skip, _) => [],
+            (BlockEntry.None, _) => [],
             (var entry, InstanceObject instance) => (entry.HasFlag(BlockEntry.Keep) ? Seq(at) : []) + (entry.HasFlag(BlockEntry.Open) ? Inside(at, instance, start).Bind(child => Entered(child.Piece, child.Start)) : []),
             _ => Seq(at),
         };
@@ -210,7 +210,7 @@ public static partial class Instances {
             from pieces in Placed(found, at => (at.Within.IsEmpty, nested, filter?.Invoke(at) ?? true) switch {
                 (true, _, _) or (_, true, true) => BlockEntry.Open,
                 (_, false, true) => BlockEntry.Keep,
-                (_, _, false) => BlockEntry.Skip,
+                (_, _, false) => BlockEntry.None,
             })
             from baked in Commits.Write(doc,
                 (from added in pieces.Map(static (piece, index) => (Piece: piece, Index: index)).Strict().MapM(row => Baked(doc, row.Piece, row.Index, attributes ?? (static _ => Seq<Step<ObjectAttributes>>())).Bracket())

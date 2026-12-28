@@ -166,7 +166,7 @@ public closed record ObjectTarget {
                     FrozenSet<Seq<Guid>> named = at.Paths.ToFrozenSet();
                     FrozenSet<Seq<Guid>> around = at.Paths.Bind(static path => toSeq(Range(1, path.Count - 1)).Map(count => path.Take(count).Strict())).ToFrozenSet();
                     return Instances.Placed(owners, piece =>
-                        (named.Contains(piece.Path) ? BlockEntry.Keep : BlockEntry.Skip) | (around.Contains(piece.Path) ? BlockEntry.Open : BlockEntry.Skip));
+                        (named.Contains(piece.Path) ? BlockEntry.Keep : BlockEntry.None) | (around.Contains(piece.Path) ? BlockEntry.Open : BlockEntry.None));
                 })
                 .Bind(found => IO.lift(() => Calls.Each(at.Paths, (path, index) => Conversions.Required(found.Find(piece => piece.Path == path), index, path)))),
             Union or Intersect or Except or Where => Combined(target => target.Placed(doc), static piece => piece.Path, static piece => piece.Object),
@@ -175,7 +175,7 @@ public closed record ObjectTarget {
                  from blocks in members.Count is 0 ? IO.pure(Seq<RhinoObject>()) : All.InSpace(ActiveSpace.None, ObjectType.InstanceReference).In(doc)
                  from standing in Instances.Placed(found.Filter(static item => !item.IsInstanceDefinitionGeometry), static _ => BlockEntry.Keep)
                  from inside in Instances.Placed(blocks, piece =>
-                     (members.Contains(piece.Object.Id) ? BlockEntry.Keep : BlockEntry.Skip) | (piece.Object is InstanceObject ? BlockEntry.Open : BlockEntry.Skip))
+                     (members.Contains(piece.Object.Id) ? BlockEntry.Keep : BlockEntry.None) | (piece.Object is InstanceObject ? BlockEntry.Open : BlockEntry.None))
                  select (standing + inside).Strict(),
         }).OnMainThread;
 

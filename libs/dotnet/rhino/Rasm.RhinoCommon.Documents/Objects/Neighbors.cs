@@ -64,7 +64,7 @@ public sealed record Neighbors([property: Range(0d, double.MaxValue)] double Rea
     }
 
     private static IO<Seq<BoundedObject>> Bodies(Seq<RhinoObject> objects, Func<PlacedObject, bool> shown, Func<BoundingBox, bool> reached)
-        => Instances.Placed(objects, placed => shown(placed) && Bounds(placed).Exists(reached) ? BlockEntry.Open : BlockEntry.Skip)
+        => Instances.Placed(objects, placed => shown(placed) && Bounds(placed).Exists(reached) ? BlockEntry.Open : BlockEntry.None)
             .Map(static placed => placed.Choose(static piece => Bounds(piece).Map(box => new BoundedObject(piece, box))).Strict());
 
     private static Option<BoundingBox> Bounds(PlacedObject placed) {

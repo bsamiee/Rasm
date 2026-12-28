@@ -33,7 +33,7 @@ internal sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes
 
     private static IO<SightedScene> Of(RhinoDoc doc)
         => (from placed in Instances.Placed(SceneMember.Placed(doc).Filter(static item => item.Attributes.Space is ActiveSpace.ModelSpace).Strict(),
-                static piece => piece.Shows() && (piece.Object is InstanceObject || (piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None) ? BlockEntry.Open : BlockEntry.Skip)
+                static piece => piece.Shows() && (piece.Object is InstanceObject || (piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None) ? BlockEntry.Open : BlockEntry.None)
             from shapes in placed.MapM(static piece => Scopes.Acquired(Calls.Copied(piece.Object.Geometry, shape => _ = piece.Placement.IsIdentity || shape.Transform(piece.Placement)))
                 .Map(shape => (Shape: shape, Glass: IsGlass(piece))))
             select new SightedScene(shapes, shapes.Fold(BoundingBox.Empty, static (held, row) => BoundingBox.Union(held, row.Shape.GetBoundingBox(accurate: false))), doc.ModelUnits)).OnMainThread;
@@ -114,7 +114,7 @@ internal sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes
         double pixel = double.Max(window.Width, window.Height) / side;
         return new(frame, frame.PointAt(0d, 0d, -0.5d * window.Far), lens, window, new Size(Pixels(window.Width), Pixels(window.Height)), Unit);
 
-        int Pixels(double length) => int.Clamp((int)double.Round(length / pixel), 1, side);
+        int Pixels(double length) => int.Clamp((int)double.Round(length / pixel, MidpointRounding.ToEven), 1, side);
     }
 
     // --- [DEPTHS]
