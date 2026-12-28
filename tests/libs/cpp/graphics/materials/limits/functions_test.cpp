@@ -143,3 +143,26 @@ TEST_CASE("a tilted texel keeps facing out of its plane and stands on both of it
     CHECK(std::abs(along(normal, climbed(plane.across, right))) < 1e-5F);
     CHECK(std::abs(along(normal, climbed(plane.down, rise))) < 1e-5F);
 }
+
+TEST_CASE("damp climbs a wall as high as Hall and Hoff's theory and two walls of Rirsch and Zhang say", "[limits]") {
+    struct Row {
+        const char* wall;
+        functions::Wall built;
+        float years;
+        float height;
+        float tolerance;
+    };
+
+    const auto [name, built, years, height, tolerance] = GENERATE(values<Row>({
+        {.wall = "limestone, 150 mm, steady", .built = {0.15F, 0.001F, 0.2F, 0.526F}, .years = 100.0F, .height = 0.61F, .tolerance = 0.03F},
+        {.wall = "the same after 31 days", .built = {0.15F, 0.001F, 0.2F, 0.526F}, .years = 31.0F / 365.25F, .height = 0.95F * 0.61F, .tolerance = 0.03F},
+        {.wall = "gravity against 1000 mm", .built = {0.056F, 0.001F, 0.2F, 0.07363F}, .years = 100.0F, .height = 0.951F, .tolerance = 0.005F},
+        {.wall = "gravity against 500 mm", .built = {0.056F, 0.001F, 0.2F, 0.29453F}, .years = 100.0F, .height = 0.488F, .tolerance = 0.005F},
+        {.wall = "brick in lean mortar", .built = {0.11F, 0.0012F, 0.34F, 0.526F}, .years = 1.0F, .height = 0.48F, .tolerance = 0.03F},
+        {.wall = "brick in cement mortar", .built = {0.11F, 0.00025F, 0.34F, 0.526F}, .years = 1.0F, .height = 0.09F, .tolerance = 0.15F},
+        {.wall = "no drying at all", .built = {0.15F, 0.001F, 0.2F, 0.0F}, .years = 1e4F, .height = 10.0F, .tolerance = 0.05F},
+        {.wall = "dry ground", .built = {0.15F, 0.001F, 0.2F, 0.526F}, .years = 0.0F, .height = 0.0F, .tolerance = 0.0F},
+    }));
+    CAPTURE(name, years);
+    CHECK(std::abs(functions::damp_height(built, years) - height) <= tolerance * height);
+}

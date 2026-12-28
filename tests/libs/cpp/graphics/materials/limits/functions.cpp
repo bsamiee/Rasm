@@ -3,6 +3,7 @@
 #include <metal_stdlib>
 
 #include "graphics/materials/aggregates/marks.h"
+#include "graphics/materials/weathering/damp.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/surfaces/lit_surface.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -53,6 +54,10 @@ auto tilted(const Plane& plane, const std::array<float, 2> slope) -> std::array<
     const auto vector = [](const std::array<float, 3>& held) { return float3(held[0], held[1], held[2]); };
     const float3 normal = shading::Tangent_plane{vector(plane.across), vector(plane.down), vector(plane.outward)}.tilted(float2(slope[0], slope[1]));
     return {normal.x, normal.y, normal.z};
+}
+
+auto damp_height(const Wall wall, const float years) -> float {
+    return material_capillary_height({.thickness = wall.thickness, .suction = wall.suction, .water_content = wall.water_content, .evaporation = wall.evaporation}, years, 0.0F, 0.0F);
 }
 
 }
