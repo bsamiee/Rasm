@@ -3,7 +3,7 @@
 #include <stddef.h>
 
 #include "bake.h"
-#include "graphics/imaging/relief/conversion.h"
+#include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/regions.h"
 #include "graphics/imaging/relief/sky_view.h"

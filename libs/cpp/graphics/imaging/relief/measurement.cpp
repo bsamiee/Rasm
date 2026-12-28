@@ -13,10 +13,10 @@
 #include <utility>
 #include <vector>
 
-#include "conversion.h"
 #include "domain.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "heights.h"
 #include "regions.h"
 #include "sky_view.h"
 

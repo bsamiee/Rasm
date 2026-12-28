@@ -197,7 +197,7 @@ auto labeled(const Image& image, const Field& field, const Ruled& ruled) -> Labe
         step("region_places", entries, {}, buffers),
         step("region_measures", rows, textures, buffers),
         step("region_shapes", entries, {}, buffers),
-        step("region_texels", image.extent, {{.index = 0U, .texture = texels}, {.index = 1U, .texture = nil}, {.index = 2U, .texture = labels}}, buffers)
+        step("imaging_region_texels", image.extent, {{.index = 0U, .texture = texels}, {.index = 1U, .texture = nil}, {.index = 2U, .texture = labels}}, buffers)
     };
     const auto placed = image.read<std::array<std::uint32_t, 4>>(texels, steps);
     return {
