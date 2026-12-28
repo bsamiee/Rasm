@@ -3,7 +3,7 @@ internal import Concurrency
 internal import Encoding
 public import Foundation
 internal import Imaging
-public import MaterialsLayout
+internal import MaterialsLayout
 internal import OrderedCollections
 public import Rendering
 public import ShadingLayout

@@ -1,4 +1,4 @@
-public import Foundation
+internal import Foundation
 public import Interface
 public import Materials
 internal import MaterialsLayout
