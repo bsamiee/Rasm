@@ -182,7 +182,7 @@ static inline auto fronts_at(const effect_transition_scene& scene, const Transit
     const float whole = span.start + span.end;
     const float hold = metal::max(1.0F - whole, 0.0F);
     const auto drawn = [&] {
-        const auto field = Wipe_field<Pictures>::of(scene.wipe, seed, at, pictures);
+        const auto field = Wipe_field<Pictures>::of(scene.wipe, seed, at, pictures, scene.timing.seconds * hold);
         return fold(Steps<4U>(), float4(0.0F), [&](const uint tap, const float4 held) { return metal::select(held, float4(field(at.beside(taps[tap]))), uint4(0U, 1U, 2U, 3U) == tap); });
     };
     const float4 arrivals = hold > 0.0F ? drawn() : float4(0.0F);

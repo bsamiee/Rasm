@@ -26,6 +26,7 @@
                 "light": { "base": "key", "ambient": 0.5, "shadow": 0.6 }
             }
         },
+        "scattered_ignition": { "base": "burn", "scene": { "wipe": { "corners": 0.0, "angle": -1.5707963, "cell": 0.03, "speed": 0.035, "drift": 0.2, "jitter": 1.0, "roughness": 0.15, "scatter": 0.6 } } },
         "discharge": {
             "scene": {
                 "timing": { "seconds": 1.8 },

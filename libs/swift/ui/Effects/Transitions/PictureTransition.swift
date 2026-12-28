@@ -287,6 +287,7 @@ nonisolated extension Transition where Self == PictureTransition<FlatGeometry> {
     public static var honeycomb: Self { Self(preset: .honeycomb) }
     public static var splinters: Self { Self(preset: .splinters) }
     public static var burn: Self { Self(preset: .burn) }
+    public static var scatteredIgnition: Self { Self(preset: .scatteredIgnition) }
     public static var discharge: Self { Self(preset: .discharge) }
     public static var tear: Self { Self(preset: .tear) }
     public static var ink: Self { Self(preset: .ink) }

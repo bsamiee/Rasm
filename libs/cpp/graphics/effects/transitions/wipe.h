@@ -87,6 +87,26 @@ struct Outline {
 
 // --- [GROWTH]
 
+struct Nucleation {
+    float drift;
+    float lag;
+
+    static constexpr auto window(const int) -> int { return 3; }
+
+    static constexpr auto quadratic() -> bool { return false; }
+
+    static constexpr auto ball() -> float { return 2.0F; }
+
+    auto limits(const int) const -> float2 { return float2(1.0F / (1.0F + metal::abs(drift)), 1.0F / (1.0F - metal::abs(drift))); }
+
+    template <typename Number>
+    auto operator()(const metal::array<Number, 2> from, const Number draw) const -> Number {
+        const float free = 1.0F - drift * drift;
+        const Number root = metal::sqrt(from[0] * from[0] + free * from[1] * from[1]);
+        return (root + drift * from[0]) / free + lag * draw;
+    }
+};
+
 struct Forks {
     float nearest;
     metal::float3x2 channels;
@@ -95,7 +115,7 @@ struct Forks {
 template <typename Pictures>
 struct Wipe_field {
     const Pictures& pictures;
-    effect_transition_wipe wipe;
+    const effect_transition_wipe& wipe;
     Outline outline;
     Outline hole;
     Turn_span sweep;
@@ -108,8 +128,9 @@ struct Wipe_field {
     float side;
     float frequency;
     uint seed;
+    float seconds;
 
-    [[gnu::always_inline]] static auto of(const effect_transition_wipe& wipe, const uint seed, const Transition_location at, const Pictures& pictures) -> Wipe_field {
+    [[gnu::always_inline]] static auto of(const effect_transition_wipe& wipe, const uint seed, const Transition_location at, const Pictures& pictures, const float seconds = 1.0F) -> Wipe_field {
         const float2 half_size = at.half_size();
         const float2 origin = (2.0F * wipe.center - 1.0F) * half_size;
         const float2 half_piece(1.0F, wipe.hexagonal != 0U ? 0.5F / hexagon_row : 1.0F);
@@ -129,7 +150,8 @@ struct Wipe_field {
             .step = at.step().y,
             .side = at.side,
             .frequency = 1.0F / metal::max(wipe.grain, at.step().y),
-            .seed = seed
+            .seed = seed,
+            .seconds = seconds
         };
     }
 
@@ -215,11 +237,22 @@ struct Wipe_field {
         return wipe.cell <= 0.0F ? Piece{.center = point} : wipe.hexagonal != 0U || wipe.jitter <= 0.0F ? regular() : scattered();
     }
 
+    auto spreading() const -> bool { return wipe.speed > 0.0F && wipe.cell > 0.0F && seconds > 0.0F; }
+
+    auto colony(const float2 point) const {
+        const float2 place = aligned * (point - origin) / float2(metal::max(wipe.stretch, 1.0F), 1.0F);
+        const Even_noise noise{.frequency = frequency, .smoothness = wipe.smoothness, .step = step};
+        const auto warped = [&] { return wipe.roughness * (float2(noise(place, branch(seed, 2U)), noise(place, branch(seed, 3U))) - 0.5F); };
+        const float2 where = place / wipe.cell + (wipe.roughness > 0.0F ? warped() : float2(0.0F));
+        const Cells<Nucleation, 1U> sites{{wipe.drift, 0.5F * wipe.scatter}, wipe.jitter, 0.0F};
+        return sites(placed(where + 0.5F).branched(branch(seed, 0U))).first;
+    }
+
     auto named(const Transition_location at) const -> float {
         constexpr int along = 1 << 12;
         const Piece held = piece(at.point());
         const auto label = [&] { return pictures.guided(metal::saturate(at.frame_uv(held.center)), false).y; };
-        const int2 cell = held.key.xy & (along - 1);
+        const int2 cell = (spreading() ? colony(at.point()).cell : held.key.xy) & (along - 1);
         return wipe.ranked != 0U ? label() : wipe.cell > 0.0F ? float(cell.y * along + cell.x + 1) : 0.0F;
     }
 
@@ -241,7 +274,7 @@ struct Wipe_field {
         return wipe.repeats > 1.0F ? repeated() : level;
     }
 
-    auto operator()(const Transition_location at) const -> float {
+    auto patterned(const Transition_location at) const -> float {
         const Piece held = piece(at.point());
         const float2 point = held.center - origin;
         const auto run = [&](const float shape) { return guided(shape, at.frame_uv(held.center)); };
@@ -255,6 +288,12 @@ struct Wipe_field {
         const auto drawn = [&] { return wipe.cell > 0.0F ? unit_draws(held.key, branch(seed, 3U)).x : sample_sequence(uint2(at.uv * at.extent / at.pixel), 0U, branch(seed, 3U))(0U).square.x; };
         const float strewn = wipe.scatter > 0.0F ? metal::mix(rough, drawn(), wipe.scatter) : rough;
         const float arrival = wipe.growth != 0.0F && wipe.cell > 0.0F ? opened(strewn, metal::saturate(hole(2.0F * held.offset) / opening)) : strewn;
+        return arrival;
+    }
+
+    auto operator()(const Transition_location at) const -> float {
+        const auto reached = [&] { return guided(colony(at.point()).order * wipe.cell / (seconds * wipe.speed), at.uv); };
+        const float arrival = spreading() ? reached() : patterned(at);
         return wipe.inverted != 0U ? 1.0F - arrival : arrival;
     }
 };

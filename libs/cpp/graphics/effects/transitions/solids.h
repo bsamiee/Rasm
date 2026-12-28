@@ -299,7 +299,7 @@ template <typename Pictures>
     const float2 count = metal::clamp(metal::floor(metal::abs(heading.y) > metal::abs(heading.x) ? squared.yx : squared), 1.0F, float(effect_transition_limit_prisms));
     const float2 half_size = extent_along(heading, at.half_size()) / count;
     const Prism_form form = Prism_form::of(heading, half_size, settings.turn, metal::min(metal::max(scene.stock.thickness, at.step().y), 2.0F * half_size.x));
-    const auto field = Wipe_field<Pictures>::of(scene.wipe, scene.frame.seed, at, pictures);
+    const auto field = Wipe_field<Pictures>::of(scene.wipe, scene.frame.seed, at, pictures, scene.timing.seconds * scene.timing.stagger);
     const float stagger = scene.timing.stagger;
     const float away = at.excursion() * settings.recede;
     const float rest = -away - form.apothem;

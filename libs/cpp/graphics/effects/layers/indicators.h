@@ -163,7 +163,7 @@ static_assert(sizeof(effect_loupe) == 80U && alignof(effect_loupe) == 16U);
 static_assert(sizeof(effect_loupe_lens) == 48U && alignof(effect_loupe_lens) == 4U);
 static_assert(sizeof(effect_level_surface) == 28U && alignof(effect_level_surface) == 4U);
 static_assert(sizeof(effect_level) == 128U && alignof(effect_level) == 16U);
-static_assert(sizeof(effect_front) == 224U && alignof(effect_front) == 16U && __builtin_offsetof(effect_front, progress) == 160U);
+static_assert(sizeof(effect_front) == 240U && alignof(effect_front) == 16U && __builtin_offsetof(effect_front, progress) == 176U);
 static_assert(sizeof(effect_orb) == 112U && alignof(effect_orb) == 16U && __builtin_offsetof(effect_orb, rim) == 64U);
 static_assert(sizeof(effect_spotlight) == 64U && alignof(effect_spotlight) == 16U);
 static_assert(__builtin_offsetof(effect_scrim, softening) == 32U && __builtin_offsetof(effect_scrim, shape) == 56U);

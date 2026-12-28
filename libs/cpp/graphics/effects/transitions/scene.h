@@ -150,6 +150,8 @@ typedef struct SUBJECT(motion) effect_transition_wipe {
     uint32_t hexagonal PARAMETER(parameter_unit_one, 0U, 1U, "Six-sided pieces in place of squares");
     uint32_t inverted PARAMETER(parameter_unit_one, 0U, 1U, "Runs the wipe from its end");
     uint32_t ranked PARAMETER(parameter_unit_one, 0U, 1U, "Read the guide by distance along each outline between its own start and end, keeping its piece number");
+    float speed PARAMETER(parameter_unit_meter_per_second, 0.0F, 100.0F, "Spread per second from scattered sites one cell apart. Stretch acts along the heading. Zero keeps whole pieces");
+    float drift PARAMETER(parameter_unit_one, -0.25F, 0.25F, "Drift along the grain as a fraction of the spread speed there");
 } effect_transition_wipe;
 
 typedef struct SUBJECT(motion) effect_transition_front {
@@ -355,12 +357,12 @@ static_assert(sizeof(effect_transition_frame) == 96U && alignof(effect_transitio
 static_assert(sizeof(effect_transition_timing) == 60U && alignof(effect_transition_timing) == 4U);
 static_assert(sizeof(effect_transition_dissolve) == 20U && alignof(effect_transition_dissolve) == 4U);
 static_assert(sizeof(effect_transition_camera) == 144U && alignof(effect_transition_camera) == 16U);
-static_assert(sizeof(effect_transition_wipe) == 112U && alignof(effect_transition_wipe) == 8U);
+static_assert(sizeof(effect_transition_wipe) == 120U && alignof(effect_transition_wipe) == 8U);
 static_assert(sizeof(effect_transition_front) == 64U && alignof(effect_transition_front) == 16U);
 static_assert(sizeof(effect_transition_flow) == 72U && alignof(effect_transition_flow) == 8U);
 static_assert(sizeof(effect_transition_stock) == 64U && alignof(effect_transition_stock) == 16U);
 static_assert(sizeof(effect_transition_light) == 48U && alignof(effect_transition_light) == 16U);
-static_assert(sizeof(effect_transition_scene) == 928U && alignof(effect_transition_scene) == 16U);
+static_assert(sizeof(effect_transition_scene) == 944U && alignof(effect_transition_scene) == 16U);
 static_assert(sizeof(effect_transition_prisms) == 48U && alignof(effect_transition_prisms) == 16U);
 static_assert(sizeof(effect_transition_panels) == 16U && alignof(effect_transition_panels) == 4U);
 static_assert(sizeof(effect_transition_page) == 16U && alignof(effect_transition_page) == 8U);
@@ -369,7 +371,7 @@ static_assert(sizeof(effect_transition_melt) == 12U && alignof(effect_transition
 static_assert(sizeof(effect_transition_genie) == 40U && alignof(effect_transition_genie) == 4U);
 static_assert(sizeof(effect_transition_container) == 64U && alignof(effect_transition_container) == 16U);
 static_assert(sizeof(effect_transition_shatter) == 132U && alignof(effect_transition_shatter) == 4U);
-static_assert(sizeof(effect_transition) == 1088U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 944U);
+static_assert(sizeof(effect_transition) == 1104U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 960U);
 
 #undef COSTS
 

@@ -164,7 +164,7 @@ static inline auto written(const Transition_textures textures, const effect_tran
     const Picture_pair pictures = textures.pictures(scene);
     const Fronts fronts = fronts_at(scene, at, pictures);
     const float2 share = scene.front_count > 0U ? float2(fronts.start, fronts.hold) / metal::max(fronts.whole, 1.0F) : float2(0.0F, scene.timing.stagger);
-    const float piece = Wipe_field<Picture_pair>::of(scene.wipe, scene.frame.seed, at, pictures).named(at);
+    const float piece = Wipe_field<Picture_pair>::of(scene.wipe, scene.frame.seed, at, pictures, scene.timing.seconds * share.y).named(at);
     textures.output.write(float4(share.x + share.y * metal::dot(fronts.arrivals, float4(1.0F / 4.0F)), fronts.slope * share.y / at.step().y, piece), pixel);
 }
 
