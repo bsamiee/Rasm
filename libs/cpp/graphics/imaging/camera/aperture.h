@@ -185,8 +185,8 @@ static inline auto iris_area(const metal_iris_parameters iris) -> float {
     const auto uneven = [&] {
         const Iris_boundary boundary = iris_radius(iris);
         const float half_sector = 0.5F * boundary.sector;
-        const float squared = fold(Steps<2U * uint(iris_most_blades)>(2U * uint(metal::max(3, iris.blades))), 0.0F, [&](const uint half, const float held) {
-            const float2 angles = boundary.phase + half_sector * (float(half) + 0.5F + 0.5F * metal::rsqrt(3.0F) * float2(-1.0F, 1.0F));
+        const float squared = fold(Steps<2U * uint(iris_most_blades)>(2U * uint(metal::max(3, iris.blades))), 0.0F, [&](const uint part, const float held) {
+            const float2 angles = boundary.phase + half_sector * (float(part) + 0.5F + 0.5F * metal::rsqrt(3.0F) * float2(-1.0F, 1.0F));
             return held + metal::length_squared(float2(boundary(angles.x), boundary(angles.y)));
         });
         return 0.25F * half_sector * squared;
