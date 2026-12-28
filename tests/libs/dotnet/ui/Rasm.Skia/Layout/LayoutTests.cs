@@ -112,7 +112,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         Key end = new Key.Ordinal(3);
         static View Tile(Key key) => Cell(key, 0f, 30f) with { BoxSizing = new(Sizing.Fill, Fixed(30f)) };
         View grid = new View.Grid(new Tracks(Fixed(100f), Fixed(100f), Fixed(100f)), [
-            [Tile(tall) with { BoxSizing = new(Sizing.Fill, Fixed(60f)) { Span = new CellSpan(1, 2) } }, Tile(top)],
+            [Tile(tall) with { BoxSizing = new(Sizing.Fill, Fixed(60f)) { Span = new TrackSpan(1, 2) } }, Tile(top)],
             [Tile(bottom), Tile(end)],
         ]);
         Mount panel = Mounted(grid, new SKSize(300f, 120f));

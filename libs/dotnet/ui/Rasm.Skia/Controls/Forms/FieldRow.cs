@@ -121,7 +121,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
             : None;
     }
 
-    internal static View Spanned(View view, Tracks columns) => view with { BoxSizing = view.BoxSizing with { Span = new CellSpan(columns.Sizes.Count, 1) } };
+    internal static View Spanned(View view, Tracks columns) => view with { BoxSizing = view.BoxSizing with { Span = new TrackSpan(columns.Sizes.Count, 1) } };
 
     internal static View Laid(Seq<Seq<View>> rows, Tracks columns) {
         Seq<Seq<View>> cells = rows.Strict();

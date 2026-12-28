@@ -91,7 +91,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     public Factor Aspect { get; init; } = Factor.Unit;
     [Description("Columns and rows a tile of a gallery covers. Tiles fill the gaps beside a larger one in the order of the items")]
-    public Option<Func<T, CellSpan>> Span { get; init; }
+    public Option<Func<T, TrackSpan>> Span { get; init; }
     [Description("Width over height of an item's picture. Rows of a gallery then run edge to edge, with whole pictures at one height")]
     public Option<Func<T, Factor>> Proportion { get; init; }
     public Option<ImageComparison> Compared { get; init; }

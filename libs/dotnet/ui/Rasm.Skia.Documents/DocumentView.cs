@@ -300,7 +300,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
 
             Flex Cell(TableRow row, TableCell cell, int at, int ordinal) {
                 int column = cell.ColumnIndex >= 0 ? cell.ColumnIndex : ordinal;
-                CellSpan span = new(int.Max(1, cell.ColumnSpan), int.Max(1, cell.RowSpan));
+                TrackSpan span = new(int.Max(1, cell.ColumnSpan), int.Max(1, cell.RowSpan));
                 return Stacked(cell) with {
                     Key = SourceKey(cell),
                     Style = new(row.IsHeader ? StyleRole.Header : StyleRole.Cell),

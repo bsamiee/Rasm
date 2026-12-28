@@ -718,7 +718,7 @@ public closed record Figure : IInterpolated<Figure> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class GeometryPaths {
-    extension(Geometry geometry) {
+    extension(NetTopologySuite.Geometries.Geometry geometry) {
         public Seq<Figure.Path> Paths
             => geometry switch {
                 { IsEmpty: true } => [],
