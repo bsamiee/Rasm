@@ -37,7 +37,7 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/texture_memory.h"
+#include "graphics/shading/textures.h"
 
 namespace graphics::materials {
 
