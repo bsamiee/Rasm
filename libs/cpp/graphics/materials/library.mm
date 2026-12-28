@@ -280,9 +280,11 @@ extern "C" auto material_error_read(const void* error) noexcept -> material_diag
     NSData* const spot = details[@"MaterialPlace"];
     const auto message = static_cast<const char*>(text.bytes);
     const auto place = static_cast<const char*>(spot.bytes);
-    const auto kind = static_cast<material_refusal>([details[@"MaterialRefusal"] unsignedIntValue]);
+    NSNumber* const refusal = details[@"MaterialRefusal"];
+    const auto kind = static_cast<material_refusal>(refusal.unsignedIntValue);
     const auto number = [&](const char* key, double absent = 0.0) {
-        NSNumber* const value = details[@(key)];
+        NSString* const named = @(key);
+        NSNumber* const value = details[named];
         return value != nil ? value.doubleValue : absent;
     };
 #else

@@ -633,7 +633,7 @@ auto surface_key(const material_shape& shape, const material_surface& surface, s
     };
     const auto given = [&] {
         const bool named = shape.contents != 0U;
-        return Surface_key{.whole = digest_of(surface.texel, named ? nullptr : surface.rows, shape.contents, named ? slot : 0UZ, surface.row_mask, extent, relief_depth(surface)).value()};
+        return Surface_key{.whole = digest_of(surface.texel, named ? nullptr : (__bridge const void*)surface.rows, shape.contents, named ? slot : 0UZ, surface.row_mask, extent, relief_depth(surface)).value()};
     };
     return surface.program != nullptr ? baked() : given();
 }
@@ -896,7 +896,7 @@ auto form_key(const material_shape& shape, const Placed_shape& placed) -> Form_k
     const auto gridded = [&] {
         const bool walled = raised && !is_sheet(placed.grid) && shape.form == material_form_plane;
         return digest_of(
-            placed.grid, named ? nullptr : shape.positions, shape.contents, raised, placed.surfaces.front()->is_opaque(is_sheet(placed.grid)), walled ? placed.surfaces.front()->heights.x : 0.0F)
+            placed.grid, named ? nullptr : (__bridge const void*)shape.positions, shape.contents, raised, placed.surfaces.front()->is_opaque(is_sheet(placed.grid)), walled ? placed.surfaces.front()->heights.x : 0.0F)
             .value();
     };
     const auto triangles = [&] {
