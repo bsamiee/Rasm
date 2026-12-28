@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { platform } from 'node:process';
+import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import { buildExecutor } from '@rasm/nx-dotnet/executors/build/executor';
 import { formatExecutor } from '@rasm/nx-dotnet/executors/format/executor';
 import { runExecutor } from '@rasm/nx/executors/run/executor';
 import type { Workspace } from '@rasm/testing-nx/workspace';
-import { Option, Record, Schema, Struct } from 'effect';
+import { Option, Predicate, Record, Schema, Struct } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
@@ -141,6 +142,11 @@ describe.concurrent('format project', () => {
 });
 
 describe('test host, benchmark, and affected discovery', () => {
+    const affectedSuites = (workspace: Workspace, projectGraph: ProjectGraph) => {
+        const nxJson = readNxJson(workspace.root);
+        return (file: string) => computeAffectedTasks({ projectGraph, nxJson, targets: ['test', 'test-host'], touchedFiles: calculateFileChanges([file]) }).then(Struct.get('affectedTaskIds'));
+    };
+
     it('runs a TestHost project through uncached test-host alone, naming its host in metadata.host, beside cached tests of an ordinary test project', ({ discovered: { graph } }) => {
         const targets = (name: string) => graph.nodes[name]?.data.targets ?? {};
         const host: unknown = graph.nodes['Host']?.data.metadata?.['host'];
@@ -179,13 +185,10 @@ describe('test host, benchmark, and affected discovery', () => {
 
     it('selects tests after changes to project references or linked runtime inputs and hashes linked runtime inputs', async ({ workspace }) => {
         const discovered = await workspace.write(DISCOVERY_FILES).graph(plugin);
-        const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: discovered, nxJson: readNxJson(workspace.root), targets: ['test', 'test-host'], touchedFiles: calculateFileChanges(['libs/Core/Entry.cs']) });
+        const affected = affectedSuites(workspace, discovered);
 
-        expect(affectedTaskIds).toStrictEqual(new Set(['Cases:test', 'Host:test-host']));
-
-        const linked = await computeAffectedTasks({ projectGraph: discovered, nxJson: readNxJson(workspace.root), targets: ['test', 'test-host'], touchedFiles: calculateFileChanges(['shared/fixture.txt']) });
-
-        expect(linked.affectedTaskIds).toStrictEqual(new Set(['Cases:test']));
+        await expect(affected('libs/Core/Entry.cs')).resolves.toStrictEqual(new Set(['Cases:test', 'Host:test-host']));
+        await expect(affected('shared/fixture.txt')).resolves.toStrictEqual(new Set(['Cases:test']));
 
         const hash = await workspace.hashed({ graph: discovered, project: 'Cases', target: 'test' });
         const edited = await workspace.write({ 'shared/fixture.txt': 'changed test input' }).graph(plugin);
@@ -193,16 +196,19 @@ describe('test host, benchmark, and affected discovery', () => {
         await expect(workspace.hashed({ graph: edited, project: 'Cases', target: 'test' })).resolves.not.toBe(hash);
     });
 
-    it('keeps pack and nx-release-publish of foreign native runtimes, foreign suites and foreign benchmarks uncached and without inputs, and preserves testResults cleanup on foreign suites', async ({ workspace, report }) => {
+    it('selects uncached foreign suites by source, reference and linked file, keeps test results cleanable and leaves foreign releases and benchmarks without inputs', async ({ workspace, report }) => {
         const foreign = platform === 'darwin' ? { platform: 'Windows', runtime: 'win-x64' } : { platform: 'macOS', runtime: 'osx-arm64' };
         const graph = await workspace
-            .write(
-                report({
+            .write({
+                ...report({
                     'libs/Native/Native.csproj': { packable: true, version: '0.1.0', nativeRuntimes: [foreign.runtime] },
                     'tests/Foreign/Foreign.csproj': { test: true, platforms: [foreign.platform], testResults: '.artifacts/dotnet/test/Foreign' },
+                    'tests/Hosted/Hosted.csproj': { test: true, testHost: 'rhino', platforms: [foreign.platform], testInputs: ['shared/fixture.txt'], references: [{ root: 'libs/Native', declared: 'tests/Hosted/Hosted.csproj', linked: true, copied: true, namedOutput: false }] },
                     'bench/ForeignBench/ForeignBench.csproj': { benchmarks: [{ configuration: 'Release', framework: 'net10.0', platform: foreign.platform, host: true, arguments: [], suite: '' }] },
                 }),
-            )
+                'tests/Foreign/Suite.cs': 'class Suite;',
+                'shared/fixture.txt': 'external test input',
+            })
             .graph(plugin);
         const nativeTargets = graph.nodes['Native']?.data.targets ?? {};
         const foreignTargets = graph.nodes['Foreign']?.data.targets ?? {};
@@ -211,9 +217,15 @@ describe('test host, benchmark, and affected discovery', () => {
             Option.getOrElse(() => []),
         );
 
-        const emptyRows = [nativeTargets['pack'], nativeTargets['nx-release-publish'], foreignTargets['test'], graph.nodes['ForeignBench']?.data.targets?.['bench']].map((target) => target?.cache === false && target.inputs?.length === 0);
+        const emptyRows = [nativeTargets['pack'], nativeTargets['nx-release-publish'], graph.nodes['ForeignBench']?.data.targets?.['bench']].map((target) => target?.cache === false && target.inputs?.length === 0);
+        const suites = [foreignTargets['test'], graph.nodes['Hosted']?.data.targets?.['test-host']];
+        const affected = affectedSuites(workspace, graph);
 
-        expect({ emptyRows, cleanPatterns }).toStrictEqual({ emptyRows: [true, true, true, true], cleanPatterns: ['.artifacts/dotnet/test/Foreign'] });
+        expect({ emptyRows, cleanPatterns }).toStrictEqual({ emptyRows: [true, true, true], cleanPatterns: ['.artifacts/dotnet/test/Foreign'] });
+        expect(suites.every((target) => target?.cache === false && target.inputs?.every((input) => Predicate.isString(input) || !('runtime' in input || 'externalDependencies' in input || 'dependentTasksOutputFiles' in input)) === true)).toBe(true);
+        await expect(affected('tests/Foreign/Suite.cs')).resolves.toStrictEqual(new Set(['Foreign:test']));
+        await expect(affected('libs/Native/Native.csproj')).resolves.toStrictEqual(new Set(['Hosted:test-host']));
+        await expect(affected('shared/fixture.txt')).resolves.toStrictEqual(new Set(['Hosted:test-host']));
     });
 });
 

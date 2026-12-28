@@ -10,23 +10,19 @@ import bpy
 from expression import Error, Ok, option
 import msgspec
 
-from rasm.datablocks.ids.ownership import OwnershipTag, property_identifier
+from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, struct_at
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.interfaces.items import is_zone, SocketItems
-from rasm.nodes.interfaces.panels import Side
 from rasm.nodes.settings.contents import EditorSettings, ItemSettings, NodeContent, SocketMap
-from rasm.nodes.settings.curves import CurvePoints
-from rasm.nodes.settings.ramps import ColorRamp
+from rasm.nodes.settings.curves import ColorRamp, CurvePoints
+from rasm.nodes.trees.declarations import DeclaredTree, last_declared, Side
 from rasm.nodes.trees.editing import group_tree
-from rasm.nodes.trees.links import SocketAddress
-from rasm.nodes.trees.sockets import interface_of, interface_sockets, socket_index
-from rasm.nodes.trees.writes import recalled
+from rasm.nodes.trees.links import interface_of, interface_sockets, socket_index, SocketAddress
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.hashes import ContentHash
 from rasm.records.transactions import commit
 
 if TYPE_CHECKING:
@@ -34,7 +30,6 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Address = tuple[Side | Literal["TOGGLE"], Identifier]
 type InterfaceItem = bpy.types.NodeTreeInterfaceSocket | bpy.types.NodeTreeInterfacePanel
 type GroupUser = bpy.types.NodesModifier | bpy.types.SceneCompositorEffect | bpy.types.SequencerCompositorModifierData | bpy.types.CompositorStrip
 
@@ -44,6 +39,8 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     tree: bpy.types.NodeTree
     namespace: str
+    given: DeclaredTree | None = None
+    """What an edit under way has declared so far, in place of what the tree holds."""
 
     @classmethod
     def of(cls, tree: bpy.types.NodeTree, namespace: str, /) -> Self:
@@ -79,24 +76,10 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [INTERFACE]
 
-    @property
-    def slot(self) -> str:
-        """Custom property holding the interface items a namespace declared."""
-        return property_identifier(self.namespace, "interface")
-
     @cached_property
-    def _rows(self) -> tuple[tuple[Address, str | int, ContentHash | None], ...]:
-        return recalled(self.tree, self.slot, tuple[tuple[tuple[Side | Literal["TOGGLE"], str], str | int, ContentHash | None], ...]) or ()
-
-    @cached_property
-    def stored(self) -> Mapping[Address, str | int]:
-        """Identifier of each declared interface item by its side and key."""
-        return {address: native for address, native, _ in self._rows}
-
-    @cached_property
-    def drawn(self) -> Mapping[str | int, ContentHash]:
-        """Curve or ramp last written into each interface item, by identifier."""
-        return {native: stamp for _, native, stamp in self._rows if stamp is not None}
+    def declared(self) -> DeclaredTree:
+        """What the last edit declared of the tree."""
+        return last_declared(self.tree, self.namespace, DeclaredTree) if self.given is None else self.given
 
     @property
     def live(self) -> dict[str | int, InterfaceItem]:
@@ -104,11 +87,11 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return {item.identifier: item for item in interface_of(self.tree).items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket | bpy.types.NodeTreeInterfacePanel)}
 
     @property
-    def resolved(self) -> dict[Address, InterfaceItem]:
+    def resolved(self) -> dict[tuple[Side, Identifier], InterfaceItem]:
         """Live items by side and key, removed items left out, with the checkbox each panel holds whoever added it."""
         live = self.live
-        held = {address: live[native] for address, native in self.stored.items() if native in live}
-        toggles: dict[Address, InterfaceItem] = {
+        held = {item.address: live[item.identifier] for item in self.declared.items if item.identifier in live}
+        toggles: dict[tuple[Side, Identifier], InterfaceItem] = {
             ("TOGGLE", key): child
             for (_, key), item in held.items()
             if isinstance(item, bpy.types.NodeTreeInterfacePanel)
@@ -132,7 +115,7 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def item[T: bpy.types.NodeTreeInterfaceItem](self, key: Identifier, kind: type[T], /) -> Outcome[T]:
         """Live item of a kind at a key, input before output, `absent` fault naming the key otherwise."""
         resolved = self.resolved
-        sides: tuple[Side | Literal["TOGGLE"], ...] = ("INPUT", "OUTPUT", "PANEL", "TOGGLE")
+        sides: tuple[Side, ...] = ("INPUT", "OUTPUT", "PANEL", "TOGGLE")
         held = (item for side in sides if isinstance(item := resolved.get((side, key)), kind))
         return option.of_optional(next(held, None)).to_result_with(partial(Fault.of, Reason.ABSENT, interface_of(self.tree), member=key))
 

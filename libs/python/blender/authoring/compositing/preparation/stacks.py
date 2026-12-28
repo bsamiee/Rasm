@@ -8,7 +8,7 @@ import bpy
 from expression import Error, Ok, Option, option
 import msgspec
 
-from rasm.compositing.effects.camera_inputs import CameraFrame
+from rasm.compositing.effects.graph_inputs import CameraFrame
 from rasm.compositing.effects.inputs import entered, restored
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.presets import Valued

@@ -76,6 +76,7 @@ TEST_CASE("A lens turned to a leaning facade is sharp from pavement to cornice, 
                 .limit = 0.5F,
                 .highlights = 0.0F,
                 .detail = 8.0F,
+                .highlight_detail = 0.0F,
                 .time = 0.0F,
                 .border = metal_wrap_mode_code_clamp
             }

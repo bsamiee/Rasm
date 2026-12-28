@@ -5,13 +5,13 @@ using Grasshopper2.Types.Colour;
 using Grasshopper2.Types.Fields;
 using Grasshopper2.Types.Functions;
 using Grasshopper2.Types.Shapes;
-using Rasm.Geometry.Splines;
+using Rasm.Geometry.Curves;
 using Rasm.Grasshopper.Components;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Placement;
-using Rasm.RhinoCommon.Modeling.Planar;
 using Rhino;
 using Wacton.Unicolour;
 

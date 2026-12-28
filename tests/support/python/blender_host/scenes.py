@@ -92,6 +92,17 @@ def add_file_output(scene: bpy.types.Scene, directory: Path, /, *, file_name: st
     return output
 
 
+def show_scene(scene: bpy.types.Scene, other: bpy.types.Scene, /) -> None:
+    """Replace the picture of a scene with the render of another, through a Render Layers node of its compositor."""
+    tree = bpy.data.node_groups.new("Other Scene", "CompositorNodeTree")
+    assert tree is not None
+    passthrough_sockets(tree, "Image", bpy.types.NodeSocketColor)
+    source, result = (tree.nodes.new(kind.__name__) for kind in (bpy.types.CompositorNodeRLayers, bpy.types.NodeGroupOutput))
+    _assign(source, scene=other)
+    tree.links.new(source.outputs["Image"], result.inputs["Image"])
+    scene.compositor_effects.new(tree.name).node_group = tree
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["add_file_output", "emission_plane", "passthrough_sockets", "use_cycles"]
+__all__ = ["add_file_output", "emission_plane", "passthrough_sockets", "show_scene", "use_cycles"]

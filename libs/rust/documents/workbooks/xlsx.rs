@@ -21,9 +21,7 @@ mod tables;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 impl IntoExcelData for Value<'_> {
-    fn write(self, sheet: &mut Worksheet, row: RowNum, col: ColNum) -> Result<&mut Worksheet, XlsxError> {
-        self.writable()?.put(sheet, (row, col), None)
-    }
+    fn write(self, sheet: &mut Worksheet, row: RowNum, col: ColNum) -> Result<&mut Worksheet, XlsxError> { self.writable()?.put(sheet, (row, col), None) }
 
     fn write_with_format<'sheet>(self, sheet: &'sheet mut Worksheet, row: RowNum, col: ColNum, format: &Format) -> Result<&'sheet mut Worksheet, XlsxError> {
         self.writable()?.put(sheet, (row, col), Some(format))
@@ -36,7 +34,9 @@ impl Value<'_> {
             Self::Integer(value) => excel_integer(value).map(Self::Number),
             Self::Date(value) => excel_date(value).map(|_| self),
             Self::DateTime(value) => excel_date(value).map(|_| self),
-            Self::Error(CellErrorType::Div0 | CellErrorType::NA | CellErrorType::Name | CellErrorType::Null | CellErrorType::Num | CellErrorType::Ref | CellErrorType::Value | CellErrorType::GettingData) => Ok(self),
+            Self::Error(
+                CellErrorType::Div0 | CellErrorType::NA | CellErrorType::Name | CellErrorType::Null | CellErrorType::Num | CellErrorType::Ref | CellErrorType::Value | CellErrorType::GettingData,
+            ) => Ok(self),
             Self::Error(error) => Err(XlsxError::ParameterError(format!("XLSX writer cannot encode the cell error {error}"))),
             value => Ok(value),
         }
@@ -89,13 +89,9 @@ fn put<'sheet>(sheet: &'sheet mut Worksheet, (row, col): (RowNum, ColNum), value
     }
 }
 
-fn position(at @ (row, column): (RowNum, ColNum)) -> Result<(), WorkbooksError> {
-    CellRef::new(row, column).map(drop).map_err(|_| refused(at, XlsxError::RowColumnLimitError))
-}
+fn position(at @ (row, column): (RowNum, ColNum)) -> Result<(), WorkbooksError> { CellRef::new(row, column).map(drop).map_err(|_| refused(at, XlsxError::RowColumnLimitError)) }
 
-fn refused((row, column): (RowNum, ColNum), source: XlsxError) -> WorkbooksError {
-    WorkbooksError::Write { cell: (row, u32::from(column)), source }
-}
+fn refused((row, column): (RowNum, ColNum), source: XlsxError) -> WorkbooksError { WorkbooksError::Write { cell: (row, u32::from(column)), source } }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

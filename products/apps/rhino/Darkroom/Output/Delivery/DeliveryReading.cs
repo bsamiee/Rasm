@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using Darkroom.Looks;
-using Darkroom.Queue.Frames;
+using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;

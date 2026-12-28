@@ -41,6 +41,13 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
 
         public Complex At(double share) => Arc.Match(Some: arc => arc.At(share), None: () => From + Chord * share);
 
+        public double Off(Complex at) => double.Abs(Arc.Match(Some: arc => arc.Circle.Distance(at), None: () => Chord.Cross(at - From) / Complex.Abs(Chord)));
+
+        public Seq<Complex> Steps(double tolerance) {
+            int count = Arc.Map(arc => int.Max(1, (int)double.Ceiling(double.Abs(arc.Sweep) / (2d * double.Acos(double.Max(0d, 1d - tolerance / arc.Radius)))))).IfNone(1);
+            return toSeq(Range(0, count)).Map(step => At((double)step / count));
+        }
+
         public Complex Inward(double share) => Complex.ImaginaryOne * Arc.Match(Some: arc => arc.Tangent(share), None: () => Chord / Complex.Abs(Chord));
 
         public double Turn(Side next, double reach)
@@ -130,10 +137,17 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
     public static ArcPolygon Rectangle(double left, double bottom, double right, double top)
         => new([new(new(left, bottom)), new(new(right, bottom)), new(new(right, top)), new(new(left, top))]);
 
-    [Description("Vertices along a curve, one side between two stations through the middle of the curve between them, with sides joined that go on as one line, or as one circle up to half a turn, to a ten-millionth of their length. The last vertex ends the curve")]
-    public static Seq<ArcVertex> Traced(Func<double, Complex> curve, Seq<double> stations) {
-        Seq<Side> sides = Smoothed(stations.Zip(stations.Tail, (from, to) => Side.Through(curve(from), curve((from + to) / 2d), curve(to))));
+    [Description("Vertices along a curve that turns sharply at its stations alone, with sides that follow it to the tolerance and that go on as one line, or as one circle up to half a turn, where neighbors agree. The last vertex ends the curve")]
+    public static Seq<ArcVertex> Traced(Func<double, Complex> curve, Seq<double> stations, double tolerance) {
+        Seq<Side> sides = Smoothed(stations.Zip(stations.Tail).Bind(span => Fitted(span.First, span.Second)));
         return (sides.Map(static side => side.Vertex) + sides.Last.Map(static side => new ArcVertex(side.To)).ToSeq()).Strict();
+
+        Seq<Side> Fitted(double from, double to) {
+            double middle = (from + to) / 2d;
+            Side side = Side.Through(curve(from), curve(middle), curve(to));
+            double reach = double.Max(tolerance, Roundoff * Complex.Abs(side.Chord));
+            return Seq(from, to).Exists(end => side.Off(curve((end + middle) / 2d)) > reach) ? Fitted(from, middle) + Fitted(middle, to) : [side];
+        }
     }
 
     // --- [MEASURES]
@@ -141,6 +155,13 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
     [Description("Shell and then each hole, as sides from one vertex to the next with an arc where they are circular")]
     public Seq<Seq<(Complex From, Complex To, Option<CircularArc> Arc)>> Rings
         => Edges.Map(static ring => ring.Map(static side => (side.From, side.To, side.Arc)).Strict()).Strict();
+
+    [Description("Length along the vertices of an open path")]
+    public static double Length(Seq<ArcVertex> path) => Sided(path).Init.Sum(static side => side.Length);
+
+    [Description("Shell and then each hole as a closed line that leaves a circular side by no more than the tolerance")]
+    public Seq<Seq<Complex>> Flattened(double tolerance)
+        => Edges.Map(ring => ring.Bind(side => side.Steps(tolerance)).Add(ring[0].From).Strict()).Strict();
 
     public double Area => Edges.Sum(static ring => Measured(ring));
 

@@ -354,7 +354,7 @@ internal sealed class GltfSource {
     private IO<PixelFrame> Opened(Texture texture, bool color)
         => IO.lift(Seq(Optional(texture.PrimaryImage), Optional(texture.FallbackImage)).Somes().Find(static image => image.Content is { IsPng: true } or { IsJpg: true } or { IsWebp: true })
                 .ToFin(Fault.Of(ImagingReason.Unsupported, $"{_name}: {texture.PrimaryImage?.Content.MimeType}")))
-            .Bind(image => ImageFile.Read(image.Content.Content, _name, values: !color)).Map(pixels => MaterialMaps.Measured(pixels, color, ColorEncoding.Srgb));
+            .Bind(image => ImageFile.Read(new(_name, image.Content.Content), values: !color)).Map(pixels => MaterialMaps.Measured(pixels, color, ColorEncoding.Srgb));
 
     private static WrapMode Edge(TextureWrapMode mode) => mode switch {
         TextureWrapMode.CLAMP_TO_EDGE => WrapMode.Clamp,

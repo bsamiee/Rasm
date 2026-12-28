@@ -298,6 +298,20 @@ static inline auto scattered_toward(
 
 // --- [LIGHTS]
 
+struct Closest_approach {
+    float before MEANING("Way from the place on a ray nearest a source to the start of a stretch of it");
+    float squared MEANING("Square of the distance there");
+    float angle MEANING("Angle the stretch spans, seen from the source");
+
+    static auto of(const float3 source, const float spread, const Ray sight, const Segment<> segment) -> Closest_approach {
+        const float3 offset = source - sight.origin;
+        const float nearest = metal::dot(offset, sight.direction);
+        const float squared = metal::length_squared(offset - nearest * sight.direction) + metal::max(spread, FLT_EPSILON);
+        const float before = segment.first - nearest;
+        return {before, squared, metal::precise::atan2(metal::sqrt(squared) * segment.width, metal::fma(before, before + segment.width, squared))};
+    }
+};
+
 template <typename Phase, typename Shadow>
 static inline auto dome_scattering(const metal_dome_light dome, const float3 up, const Phase phase, const float3 origin, const float3 ray, const Shadow shadow) {
     return [=](const Medium<> medium, const Segment<> segment) {
@@ -311,8 +325,7 @@ template <typename Phase, typename Shadow>
 static inline auto in_scattering(const Light light, const Phase phase, const uint octaves, const Ray sight, const float2 random, const Shadow shadow) {
     return [=](const Medium<> medium, const Segment<> segment) {
         const float2 drawn = metal::fract(random + segment.draw);
-        const auto arriving = [&](const float3 point, const Segment<> across, const auto glow) {
-            const Light_sample found = light.sample(point, drawn);
+        const auto arriving = [&](const float3 point, const Light_sample found, const Segment<> across, const auto glow) {
             const auto lit = [&] {
                 const Optical_depths<> depths = shadow(point, found.direction, found.distance);
                 const auto diffusion = diffusion_of(medium, phase.asymmetry());
@@ -322,18 +335,17 @@ static inline auto in_scattering(const Light light, const Phase phase, const uin
             return found.density > 0.0F && metal::any(found.radiance > 0.0F) ? medium.scattering * lit() : float3(0.0F);
         };
         const auto distant = [&] {
-            return arriving(sight.origin + sight.direction * segment.place, segment, [](const auto diffusion, const auto depths) { return slab_of(diffusion, depths).beam(); });
+            const float3 point = sight.origin + sight.direction * segment.place;
+            const float3 half_run = 0.5F * segment.width * sight.direction;
+            const Light_sample found = light.sample(point, drawn, sight.origin + sight.direction * segment.first + half_run, half_run);
+            return arriving(point, found, segment, [](const auto diffusion, const auto depths) { return slab_of(diffusion, depths).beam(); });
         };
         const auto local = [&] {
             const float across = metal::length(float3(light.held.across));
             const float up = metal::length(float3(light.held.up));
             const float breadth = light.flat() ? across * up : light.held.shape == metal_light_shape_tube ? up * up : across * across;
-            const float3 offset = float3(light.held.center) - sight.origin;
-            const float nearest = metal::dot(offset, sight.direction);
-            const float squared = metal::length_squared(offset - nearest * sight.direction) + metal::max(breadth, FLT_EPSILON);
+            const auto [before, squared, angle] = Closest_approach::of(float3(light.held.center), breadth, sight, segment);
             const float reach = metal::sqrt(squared);
-            const float before = segment.first - nearest;
-            const float angle = metal::precise::atan2(reach * segment.width, metal::fma(before, before + segment.width, squared));
             const float mean_depth = channel_mean(segment.depth);
             const float survival = exprel(-mean_depth);
             const float draw = metal::fract(2.0F * segment.draw);
@@ -344,7 +356,7 @@ static inline auto in_scattering(const Light light, const Phase phase, const uin
             const float relative = inside / segment.width;
             const float density = 0.5F * (reach / (angle * metal::fma(before + inside, before + inside, squared)) + metal::exp(-mean_depth * relative) / (segment.width * survival));
             const float3 point = sight.origin + sight.direction * (segment.first + inside);
-            return arriving(point, segment.within(relative), [](const auto diffusion, const auto depths) { return point_glow(diffusion, depths); }) / density;
+            return arriving(point, light.sample(point, drawn), segment.within(relative), [](const auto diffusion, const auto depths) { return point_glow(diffusion, depths); }) / density;
         };
         return metal::any(medium.scattering > 0.0F) ? (light.distant() ? distant() : local()) : float3(0.0F);
     };
@@ -352,8 +364,8 @@ static inline auto in_scattering(const Light light, const Phase phase, const uin
 
 // --- [RAY_MARCHING]
 
-template <uint Most, typename State, typename Step, typename... Continue>
-static inline auto marched(const Ray_path path, const Steps<Most> steps, const float growth, const float offset, const State initial, const Step step, const Continue... continuing) -> State {
+template <uint Most, typename State, typename Step, typename Path = Ray_path, typename... Continue>
+static inline auto marched(const Path path, const Steps<Most> steps, const float growth, const float offset, const State initial, const Step step, const Continue... continuing) -> State {
     struct Reached {
         State held;
         float edge;

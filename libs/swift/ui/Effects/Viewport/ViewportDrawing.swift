@@ -77,7 +77,7 @@ extension ViewportGeometryBuffer where Element == ViewportLineSegment {
         try target.requireExtent(of: [depth].compactMap(\.self))
         let strokes = pencil?.strokes ?? 1
         var settings = shader_draft_lines()
-        (settings.camera, settings.passes) = (try camera.view(of: target), UInt32(strokes))
+        (settings.camera, settings.passes) = (try camera.flatView(of: target), UInt32(strokes))
         (settings.visible, settings.hidden) = (stroke.uniforms, (hidden?.stroke ?? stroke).uniforms)
         (settings.end_pressure, settings.pressure_exponent, settings.frequency) = (1, 1, 1)
         (settings.bias, settings.fade) = (max(0, hidden?.depthBias ?? 0), held(hidden?.fade ?? 0, in: 0...1))

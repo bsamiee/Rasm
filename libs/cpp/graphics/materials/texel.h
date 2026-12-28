@@ -85,14 +85,14 @@
     HELD(oxide, 100U, 1, (0.0F), area, float, oxide, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Progress of corrosion")) \
     HELD(deposit, 101U, 1, (0.0F), area, float, deposit, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share under settled matter")) \
     HELD(wear, 102U, 1, (0.0F), area, float, wear, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Progress of abrasion")) \
-    HELD(worn, 103U, 1, (0.0F), area, float, taken, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Depth events took off the surface here, over the whole of its history")) \
+    HELD(worn, 103U, 1, (0.0F), area, Differential, taken, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Depth events took off the surface here, over the whole of its history")) \
     HELD(edge_distance, 104U, 1, (-__FLT_MAX__), own, Dual<2>, edge, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Distance to the edge of the unit, negative inside")) \
     HELD(corner_distance, 105U, 1, (UNBOUNDED), front, float, corner_distance, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance to the nearest inside corner, the largest number where none is near")) \
     HELD(boundary_distance, 106U, 1, (UNBOUNDED), front, float, boundary_distance, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance to the nearest free boundary, the largest number where none is near")) \
     HELD(contact, 107U, 1, (UNBOUNDED), front, float, contact, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Way through the air to the nearest other piece, 0 where they touch and the largest number where none is near")) \
     AROUND(contact_height, 108U, 1, (UNBOUNDED), front, float, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Rise above the line where the body meets what it stands on, against gravity and negative below it, the largest number where it meets nothing")) \
     SEEN(projection, 109U, 1, (0.0F), area, held.unit.projection, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Way the layout sets the unit proud of its wall")) \
-    AROUND(rain, 110U, 1, (1.0F), area, float, PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of open rain that arrives, over 1 where a roof edge or the wind brings more")) \
+    AROUND(rain, 110U, 1, (1.0F), area, float, PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of the rain a free face there takes that arrives, over 1 where a roof edge or the wind brings more")) \
     AROUND(washed, 111U, 1, (0.0F), area, float, PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "What water carried here, in the unit of the property it was taken from")) \
     HELD(heat, 112U, 1, (0.0F), fired, float, heat, PARAMETER(parameter_unit_kelvin, 0.0F, __FLT_MAX__, "Temperature the piece reached in firing, 0 where it was never fired")) \
     HELD(age, 113U, 1, (UNBOUNDED), front, float, age, PARAMETER(parameter_unit_year, 0.0F, __FLT_MAX__, "Time since this face was laid or opened, the largest number where it is as old as the body")) \
@@ -101,7 +101,7 @@
     AROUND(matter, 116U, 3, (0.0F, 0.0F, 0.0F), gathered, float3, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the loose matter when dry, linear Rec.709")) \
     SEEN(piece_depth, 119U, 1, (0.0F), front, piece.depth, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth the walls around that piece reach below the face")) \
     SEEN(sky, 120U, 3, (0.0F, 0.0F, 1.0F), area, around.sky, TRANSFORM(direction_down) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction of the open sky, x to the right, y down and z outward")) \
-    SEEN(visibility, 123U, 1, (1.0F), area, around.visibility.value * held.local_visibility, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sky the texel sees")) \
+    SEEN(visibility, 123U, 1, (1.0F), area, around.visibility.value * held.local_visibility, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sky before its face the texel sees, 1 for a wall or a floor in the open")) \
     AROUND(facing, 124U, 3, (0.0F, 1.0F, 0.0F), area, float3, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit gravity to the right and down, and the outward normal against up")) \
     AROUND(splash, 127U, 1, (0.0F), area, float, PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Share of the rain thrown back from the ground that arrives")) \
     SEEN(convexity, 128U, 2, (0.0F, 0.0F), area, around.shapes[0].convexity, PARAMETER(parameter_unit_per_meter, -__FLT_MAX__, __FLT_MAX__, "Largest and smallest curvature, positive on crests")) \

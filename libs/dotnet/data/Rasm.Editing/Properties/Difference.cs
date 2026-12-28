@@ -31,7 +31,7 @@ public abstract record Difference<TState>(Key Key, Seq<string> Place) where TSta
             (false, true, true) => "Difference.Changed",
             (false, true, false) => "Difference.Removed",
             (false, false, _) => "Difference.Added",
-        }, ("name", string.Join(" · ", Place)), ("from", from.IfNone("")), ("to", to.IfNone("")));
+        }, [("name", string.Join(" · ", Place)), .. from.Map<(string, MessageValue)>(static held => ("from", held)).ToSeq(), .. to.Map<(string, MessageValue)>(static held => ("to", held)).ToSeq()]);
     }
 }
 

@@ -63,10 +63,13 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
 
     @Test func followHoldsALineUntilItsNewlineArrives() async throws {
         try Data().write(to: current)
-        let reads = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log"))
-        try await append([Data(Array("prefix ".utf8) + [0xF0, 0x9F]), Data([0x98, 0x80] + Array("\n".utf8))])
-        let read = try await lines(of: reads, until: ["prefix 😀"])
-        expectNoDifference(read.map(\.text), ["prefix 😀"])
+        var reads = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")).makeAsyncIterator()
+        try await append([Data(Array("ready\nprefix ".utf8) + [0xF0, 0x9F])])
+        let ready = try await reads.next()?.get().text
+        expectNoDifference(ready, "ready")
+        try await append([Data([0x98, 0x80] + Array("\n".utf8))])
+        let joined = try await reads.next()?.get().text
+        expectNoDifference(joined, "prefix 😀")
     }
 
     @Test func followReadsNestedFoldersAndEndsALineAtANewlineAlone() async throws {
@@ -82,11 +85,15 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
     }
 
     @Test func followReadsEachLineOnceWhenMoreFilesChangeThanItKeepsOpen() async throws {
-        let reads = LogLine.follow(in: LogLine.Folder(url: folder), openFiles: 2)
-        let texts = (0..<7).map { index in "line of \(index)" }
-        try texts.enumerated().forEach { index, text in try Data("\(text)\n".utf8).write(to: folder.appending(component: "\(index).log")) }
-        let read = try await lines(of: reads, until: Set(texts))
-        expectNoDifference(read.map(\.text).sorted(), texts)
+        var reads = LogLine.follow(in: LogLine.Folder(url: folder), openFiles: 1).makeAsyncIterator()
+        try Data("first\nheld ".utf8).write(to: current)
+        let first = try await reads.next()?.get().text
+        try Data("other\n".utf8).write(to: folder.appending(component: "other.log"))
+        let other = try await reads.next()?.get().text
+        try await append([Data("over\nlast\n".utf8)])
+        let resumed = try await reads.next()?.get().text
+        let last = try await reads.next()?.get().text
+        expectNoDifference([first, other, resumed, last], ["first", "other", "held over", "last"])
     }
 
     @Test func followReadsTheLastLinesOfADeletedFile() async throws {
@@ -98,16 +105,18 @@ private func lines(of reads: some AsyncSequence<Result<LogLine, FileError>, Neve
         expectNoDifference([first, last], ["first", "last"])
     }
 
-    @Test func aLineWithoutAnEndIsReadInPiecesOfTheStatedSize() async throws {
-        let (size, endless) = (100 << 10, Data(repeating: UInt8(ascii: "x"), count: 1 << 20))
-        let reads = LogLine.follow(in: LogLine.Folder(url: folder), maxLineBytes: size)
-        try (endless + Data("\nend\n".utf8)).write(to: current)
+    @Test(arguments: [5, 100 << 10]) func aLineWithoutAnEndIsReadInPiecesOfTheStatedSize(size: Int) async throws {
+        let source = LogLine.Folder(url: folder)
+        let reads = LogLine.follow(in: source, maxLineBytes: size)
+        let below = String(repeating: "a", count: size - 1)
+        let exact = String(repeating: "b", count: size)
+        let above = "c" + below + "d"
+        try Data("\(below)\n\(exact)\n\(above)\nend\n".utf8).write(to: current)
         let followed = try await lines(of: reads, until: ["end"])
-        let newest = LogLine.newest(in: [LogLine.Folder(url: folder)], limit: .max, maxLineBytes: size).lines
-        [followed, newest].forEach { read in
-            expectNoDifference(read.reduce(0) { total, line in total + line.text.utf8.count }, endless.count + 3)
-            #expect(read.allSatisfy { line in line.text.utf8.count < size * 2 })
-        }
+        let newest = LogLine.newest(in: [source], limit: .max, maxLineBytes: size)
+        expectNoDifference(followed.map(\.text), [below, exact, "c" + below, "d", "end"])
+        expectNoDifference(newest.lines.map(\.text), ["end", below + "d", "c", exact, below])
+        #expect(newest.failures.isEmpty)
     }
 
     // --- [NEWEST]

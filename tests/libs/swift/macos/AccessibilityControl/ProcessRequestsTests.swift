@@ -174,12 +174,13 @@ internal import Testing
         task.cancel()
         release.resolve()
         let cancelled = await task.value
+        expectNoDifference(cancelled, expected)
         expectNoDifference(worker.performSync { 7 }, .success(7))
         let closed = worker.performSync(call: call) {
             worker.shutdown()
             return 42
         }
-        expectNoDifference([cancelled, closed], [expected, expected])
+        expectNoDifference(closed, expected)
         await #expect(throws: AccessibilityError.cancelled) { try await worker.perform { 7 } }
     }
 

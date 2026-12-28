@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "frames.h"
+#include "graphics/scheduling/outcome.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/errors.h"
@@ -37,15 +38,6 @@ constexpr auto archive = std::to_array<std::uint8_t>({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Made>
-auto made(Made object, NSError* error, NSString* subject) -> std::expected<Made, values::Rhino_error> {
-    const auto refused = [&] {
-        os_log_error(OS_LOG_DEFAULT, "%{public}@: %{public}@", subject, error);
-        return std::expected<Made, values::Rhino_error>{std::unexpected{values::Rhino_error::failed}};
-    };
-    return object != nil ? std::expected<Made, values::Rhino_error>{object} : refused();
-}
 
 auto depth_state(id<MTLDevice> device, Depth_test test) -> id<MTLDepthStencilState> {
     const auto comparison = [test] {
@@ -105,7 +97,7 @@ auto Pass_pipelines::compiled(const Pass::Format& format, const Stage& stage) co
     return {
         .vertex = stage.vertex,
         .fragment = stage.fragment,
-        .state = made(state, error, stage.fragment.name).value_or(nil),
+        .state = graphics::scheduling::required<id<MTLRenderPipelineState>>(state, error, stage.fragment.name.UTF8String).transform_error(refusal_of).value_or(nil),
         .destination = stage.destination,
         .topology = stage.topology,
         .format = format
@@ -174,11 +166,33 @@ auto draw_in_pass(CRhinoDisplayPipeline& pipeline, const std::function<std::expe
 
 // --- [RESOURCES]
 
+auto refusal_of(const graphics::scheduling::Failure& failure) -> values::Rhino_error {
+    os_log_error(OS_LOG_DEFAULT, "viewport: %{public}s", failure.message.c_str());
+    switch (failure.cause) {
+    case graphics::scheduling::Cause::invalid:
+        return values::Rhino_error::invalid;
+    case graphics::scheduling::Cause::missing:
+        return values::Rhino_error::missing;
+    case graphics::scheduling::Cause::unsupported:
+        return values::Rhino_error::unsupported;
+    case graphics::scheduling::Cause::out_of_memory:
+        return values::Rhino_error::out_of_memory;
+    case graphics::scheduling::Cause::cancelled:
+        return values::Rhino_error::declined;
+    case graphics::scheduling::Cause::failed:
+    case graphics::scheduling::Cause::timed_out:
+    case graphics::scheduling::Cause::diverged:
+    case graphics::scheduling::Cause::interrupted:
+        return values::Rhino_error::failed;
+    }
+    __builtin_verbose_trap("viewport", "cause outside Cause");
+}
+
 auto library_of(id<MTLDevice> device) -> std::expected<id<MTLLibrary>, values::Rhino_error> {
     const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, ^{});
     NSError* error = nil;
     const id<MTLLibrary> library = data != nil ? [device newLibraryWithData:data error:&error] : nil;
-    return made(library, error, @"viewport Metal library");
+    return graphics::scheduling::required<id<MTLLibrary>>(library, error, "the viewport has no Metal library").transform_error(refusal_of);
 }
 
 auto bind_bytes(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes, MTLRenderStages stages, NSUInteger index) -> std::expected<void, values::Rhino_error> {

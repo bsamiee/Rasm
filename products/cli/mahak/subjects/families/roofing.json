@@ -8,14 +8,14 @@
             { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.175, 0.141, 0.112] } } }
         ]
     },
-    { "name": "terracotta-tiles", "reference": "Roofing Terracotta 2_Textures", "width": 2.0, "formed": [{ "stage": "material_fired_clay", "base": "plain_tile", "clays": { "red": { "color": [0.135, 0.064, 0.036] } }, "kiln": { "arris": 55.0 } }] },
+    { "name": "terracotta-tiles", "reference": "Roofing Terracotta 2_Textures", "width": 2.0, "formed": [{ "stage": "material_fired_clay", "base": "plain_tile", "clays": { "red": { "body": { "matrix": { "body": { "color": [0.135, 0.064, 0.036] } } } } }, "kiln": { "arris": 55.0 } }] },
     {
         "name": "polyhaven-bitumen",
         "reference": "Bitumen_Poly Haven",
         "width": 19.999996185302734,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [20, 6.6], "joint": [0, 0.02], "depth": 0.004, "cell": "stack", "tolerance": "floor", "edge": "eased" },
-            { "stage": "material_bed", "base": "new_asphalt", "binder": { "film": 0.00003 } },
+            { "stage": "material_bed", "base": "new_asphalt", "stones": { "film": 0.00003 } },
             { "stage": "material_application", "base": "masonry_roller" }
         ]
     },
@@ -52,7 +52,7 @@
         "width": 1.5,
         "formed": [
             { "stage": "material_units", "base": "slates", "size": [0.215, 0.32] },
-            { "stage": "material_banded_stone", "base": "slate_edge" },
+            { "stage": "material_rock", "base": "slate", "slabs": { "dip": 1.5708 }, "splitting": { "walls": { "amplitude": 0 } } },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.35, 0.35, 0.35] } } },
             { "stage": "material_growth", "base": "lichen" }
         ]

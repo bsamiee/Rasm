@@ -10,7 +10,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Color.Calibration;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;

@@ -30,31 +30,31 @@ public sealed class RenderTilesTests(Fixtures fixtures) {
     [InlineData(2.2f)]
     public Task TilesShowTheirShareOfAGradientBackground(float gamma)
         => RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from tiles in IO.lift(new RenderTiles(100) { Border = 6 }.Of(s_picture))
+            from tiles in IO.lift(new PictureTiles(100) { Border = 6 }.Of(s_picture))
             from shown in tiles.MapM(tile => (from settings in use(() => new RenderSettings {
                 BackgroundStyle = BackgroundStyle.Gradient, BackgroundColorTop = Color.FromArgb(240, 128, 16), BackgroundColorBottom = Color.FromArgb(16, 32, 200),
             })
-                                              from backed in RenderSettingsSource.Edit(new RenderSettingsSource.Detached(settings), tile.Backdrop(s_picture, gamma))
-                                              select (tile.Rendered, Top: Linear(settings.BackgroundColorTop, gamma), Bottom: Linear(settings.BackgroundColorBottom, gamma))).Bracket())
-            from compared in IO.lift(() => Assert.All(shown, share => Assert.All(shown.Filter(other => other.Rendered.Top <= share.Rendered.Bottom && other.Rendered.Bottom >= share.Rendered.Top), other => {
-                int row = int.Max(share.Rendered.Top, other.Rendered.Top);
+                                              from backed in RenderSettingsSource.Edit(new RenderSettingsSource.Detached(settings), RenderJob.Backdrop(tile, s_picture, gamma))
+                                              select (tile.Drawn, Top: Linear(settings.BackgroundColorTop, gamma), Bottom: Linear(settings.BackgroundColorBottom, gamma))).Bracket())
+            from compared in IO.lift(() => Assert.All(shown, share => Assert.All(shown.Filter(other => other.Drawn.Top <= share.Drawn.Bottom && other.Drawn.Bottom >= share.Drawn.Top), other => {
+                int row = int.Max(share.Drawn.Top, other.Drawn.Top);
                 Assert.Equal(At(share, row), At(other, row), 0.01f);
             })))
             select unit).OnMainThread);
 
     private static float Linear(Color color, float gamma) => Color4f.ApplyGamma(new Color4f(color), gamma).R;
 
-    private static float At((Rectangle Rendered, float Top, float Bottom) share, int row)
-        => float.Lerp(share.Top, share.Bottom, (float)(row - share.Rendered.Top) / share.Rendered.Height);
+    private static float At((Rectangle Drawn, float Top, float Bottom) share, int row)
+        => float.Lerp(share.Top, share.Bottom, (float)(row - share.Drawn.Top) / share.Drawn.Height);
 
     [Fact]
     public Task AWallpaperIsRefusedUnlessTheBackgroundIsTransparent()
         => RhinoHost.RunAsync(RhinoHost.Headless(static _ =>
-            from tiles in IO.lift(new RenderTiles(100) { Border = 6 }.Of(s_picture))
+            from tiles in IO.lift(new PictureTiles(100) { Border = 6 }.Of(s_picture))
             from settings in use(static () => new RenderSettings { BackgroundStyle = BackgroundStyle.WallpaperImage, TransparentBackground = true })
-            from accepted in RenderSettingsSource.Edit(new RenderSettingsSource.Detached(settings), tiles[0].Backdrop(s_picture, 1f))
+            from accepted in RenderSettingsSource.Edit(new RenderSettingsSource.Detached(settings), RenderJob.Backdrop(tiles[0], s_picture, 1f))
             from shown in IO.lift(() => settings.TransparentBackground = false)
-            from refused in RenderSettingsSource.Edit(new RenderSettingsSource.Detached(settings), tiles[0].Backdrop(s_picture, 1f))
+            from refused in RenderSettingsSource.Edit(new RenderSettingsSource.Detached(settings), RenderJob.Backdrop(tiles[0], s_picture, 1f))
                 .Map(static _ => false) | @catch(static error => error.Only(RhinoReason.Unsupported), static _ => IO.pure(value: true))
             from held in IO.lift(() => Assert.True(refused))
             select unit).OnMainThread);
@@ -67,7 +67,7 @@ public sealed class RenderTilesTests(Fixtures fixtures) {
         CameraView camera = await RhinoHost.RunAsync(new CameraSource.Port(new ViewportTarget.Active()).Read(doc).OnMainThread);
         Atom<int> drawn = Atom(0);
         RenderJob whole = new() { Renderer = new Renderer.Own(Sights(drawn, int.MaxValue)), Camera = Some(camera), Size = Some<RenderSize>(new RenderSize.Fixed(s_picture)) };
-        RenderJob cut = whole with { Tiles = Some(new RenderTiles(100) { Border = 6 }) };
+        RenderJob cut = whole with { Tiles = Some(new PictureTiles(100) { Border = 6 }) };
         int tiles = cut.Tiles.Bind(static held => held.Of(s_picture).ToOption()).Map(static held => held.Count).IfNone(0);
         FolderPath kept = FolderPath.From(folder.FullName).ThrowIfFail();
 
@@ -90,7 +90,7 @@ public sealed class RenderTilesTests(Fixtures fixtures) {
         RenderQueue queue = RenderQueue.In(FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail());
         CameraView camera = await RhinoHost.RunAsync(new CameraSource.Port(new ViewportTarget.Active()).Read(doc).OnMainThread);
         Atom<int> drawn = Atom(0);
-        RenderTiles tiles = new(100) { Border = 6 };
+        PictureTiles tiles = new(100) { Border = 6 };
         int count = tiles.Of(s_picture).ThrowIfFail().Count;
         IO<QueueReading> Run(int limit) {
             RenderProgram<int, int> program = new("Tiles", 1, DictionaryCodec.Info<int>(), DictionaryCodec.Info<int>(), (_, _) => IO.pure(new JobPlan(new RenderJob {

@@ -15,11 +15,10 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
-from rasm.addons.layout.properties import Property
+from rasm.addons.layout.properties import DataPath, Property
+from rasm.addons.operators.dialogs import ScopeForm
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.operators.scopes import ScopeForm
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.ids.blocks import remove_ids

@@ -37,11 +37,11 @@ struct EffectBudgetTests {
             }
             #expect(records[0] == records[1], sourceLocation: location)
         }
-        expectKept(BlurEffect.Gaussian(), shader_field_blur.self)
-        expectKept(BlurEffect.Backdrop(), shader_backdrop_blur.self)
-        expectKept(OpticsEffect.VelocityMotionBlur(), shader_directional_blur.self)
+        expectKept(Blur(), imaging_blur.self)
+        expectKept(MotionBlur(travel: 24), imaging_path_blur.self)
+        expectKept(Kuwahara(), imaging_kuwahara.self)
         expectKept(LayerBody.clearGlass, metal_surface_properties.self)
         expectKept(Debanding(), Deband.self)
-        expectKept(MediaEffect.BlockGlitch(), Glitch.self)
+        expectKept(BlockGlitch(), Glitch.self)
     }
 }

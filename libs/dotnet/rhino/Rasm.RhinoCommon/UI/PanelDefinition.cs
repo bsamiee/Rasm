@@ -57,11 +57,11 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
         get {
             Seq<Property<TState>> properties = Property.Derived<TState>();
             HostView.Panel panel = Panel;
-            return new(Presentation.Name, run => run.Mode switch {
+            return new CommandDefinition(Presentation.Name, run => run.Mode switch {
                 RunMode.Scripted => panel.Floated(run.Document, None)
                     >> IO.lift(() => State(run.Document)).Bind(source => run.Edit(panel.Presentation.Text, source, _ => properties)),
                 RunMode.Interactive => Show(run.Document, expand: true).Map(unit),
-            }, CommandProperties.Of(Option<TState>.None, properties)) { Presentation = panel.Presentation };
+            }) { Presentation = panel.Presentation }.Offering(properties);
         }
     }
 

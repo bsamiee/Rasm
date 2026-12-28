@@ -281,7 +281,7 @@ public sealed class NamedViews : NamedTable {
 
     private static unsafe Fin<Unit> RestoreState(ViewportRef row, RhinoViewport copy)
         => Native.Value<Unit>(row.Target, _ => HostNative.rhino_viewport_state_restore(
-            (void*)Interop.NativeNonConstPointer(row.Viewport), (void*)Interop.NativeNonConstPointer(copy)), row.Viewport, copy);
+            (CRhinoViewport*)Interop.NativeNonConstPointer(row.Viewport), (CRhinoViewport*)Interop.NativeNonConstPointer(copy)), row.Viewport, copy);
 
     private static Fin<Unit> RestoreManaged(RhinoViewport viewport, RhinoViewport copy) {
         using ViewInfo view = new(copy);

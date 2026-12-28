@@ -224,7 +224,7 @@ public sealed record FrameRequest(ObjectRequest Objects) : Request<Plane> {
                kind = rhino_shape_getter_kind.frame,
                data = new() {
                    frame = new() {
-                       geometry = (void*)Interop.NativeGeometryConstPointer(geometry),
+                       geometry = (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry),
                        accept_nothing = prompt.Accepts.Nothing.IsSome,
                        transparent_commands = prompt.TransparentCommands,
                    },

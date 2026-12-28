@@ -3,11 +3,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use formualizer_common::LiteralValue;
-use futures::TryStreamExt;
+use futures::TryStreamExt as _;
 use futures_core::TryStream;
 use imbl::{HashMap, OrdSet, Vector};
 use indexmap::{IndexMap, IndexSet};
-
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -94,17 +93,18 @@ impl Workspace {
         Ok(Self { revision: Uuid::new_v4(), schema: Arc::new(schema), state: State { rows, keys, ..State::default() } })
     }
 
+    #[must_use]
     pub fn books(&self) -> &IndexMap<WorkbookId, Workbook> { &self.schema.books }
 
-    pub fn revision(&self) -> Uuid { self.revision }
+    #[must_use]
+    pub const fn revision(&self) -> Uuid { self.revision }
 
-    pub fn evaluation(&self) -> Evaluation { self.state.evaluation }
+    #[must_use]
+    pub const fn evaluation(&self) -> Evaluation { self.state.evaluation }
 
     pub fn sheet(&self, sheet: SheetId) -> Result<&Sheet, ModelError> { self.schema.sheet(sheet) }
 
-    pub fn owner(&self, sheet: SheetId) -> Result<WorkbookId, ModelError> {
-        self.schema.sheets.get(&sheet).copied().ok_or(ModelError::MissingSheet(sheet))
-    }
+    pub fn owner(&self, sheet: SheetId) -> Result<WorkbookId, ModelError> { self.schema.sheets.get(&sheet).copied().ok_or(ModelError::MissingSheet(sheet)) }
 
     pub fn field(&self, sheet: SheetId, field: FieldId) -> Result<&Field, ModelError> { self.schema.field(sheet, field) }
 
@@ -116,9 +116,7 @@ impl Workspace {
 
     pub fn record(&self, id: RecordId) -> Result<&Record, ModelError> { self.state.record(id).ok_or(ModelError::MissingRecord(id)) }
 
-    pub fn value(&self, record: RecordId, field: FieldId) -> Result<&LiteralValue, ModelError> {
-        Ok(self.value_if_present(record, field)?.unwrap_or(&LiteralValue::Empty))
-    }
+    pub fn value(&self, record: RecordId, field: FieldId) -> Result<&LiteralValue, ModelError> { Ok(self.value_if_present(record, field)?.unwrap_or(&LiteralValue::Empty)) }
 
     pub fn label(&self, id: RecordId) -> Result<Option<&LiteralValue>, ModelError> {
         let row = self.record(id)?;
@@ -137,9 +135,7 @@ impl Workspace {
         self.schema.resolve(sheet, relation, |_, _| ())
     }
 
-    pub fn related(&self, record: RecordId, relation: &Relation) -> Result<Vec<RecordId>, ModelError> {
-        self.related_records(record, relation).map(|(_, rows)| rows)
-    }
+    pub fn related(&self, record: RecordId, relation: &Relation) -> Result<Vec<RecordId>, ModelError> { self.related_records(record, relation).map(|(_, rows)| rows) }
 
     pub(super) fn related_records(&self, record: RecordId, relation: &Relation) -> Result<(SheetId, Vec<RecordId>), ModelError> {
         let sheet = self.target(self.record(record)?.sheet, relation)?;
@@ -147,24 +143,29 @@ impl Workspace {
     }
 
     pub fn aggregate(&self, rows: impl IntoIterator<Item = RecordId>, formula: &Compiled) -> Result<LiteralValue, ModelError> {
-        let owner = formula.dependencies().next().map(|first| {
-            let sheet = *self.schema.fields.get(&first).ok_or(ModelError::MissingField(first))?;
-            formula.dependencies().try_for_each(|field| self.scalar(sheet, field).map(drop))?;
-            Ok::<_, ModelError>(sheet)
-        }).transpose()?;
-        let rows = rows.into_iter().map(|record| {
-            let row = self.record(record)?;
-            match owner {
-                Some(sheet) if sheet != row.sheet => Err(ModelError::WrongSheet { sheet, record }),
-                _ => Ok(record),
-            }
-        }).collect::<Result<Vec<_>, _>>()?;
+        let owner = formula
+            .dependencies()
+            .next()
+            .map(|first| {
+                let sheet = *self.schema.fields.get(&first).ok_or(ModelError::MissingField(first))?;
+                formula.dependencies().try_for_each(|field| self.scalar(sheet, field).map(drop))?;
+                Ok::<_, ModelError>(sheet)
+            })
+            .transpose()?;
+        let rows = rows
+            .into_iter()
+            .map(|record| {
+                let row = self.record(record)?;
+                match owner {
+                    Some(sheet) if sheet != row.sheet => Err(ModelError::WrongSheet { sheet, record }),
+                    _ => Ok(record),
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(self.aggregate_bound(&rows, formula))
     }
 
-    pub(super) fn aggregate_bound(&self, rows: &[RecordId], formula: &Compiled) -> LiteralValue {
-        formula.evaluate_with(&self.state.evaluation, |field| self.state.column(rows, field))
-    }
+    pub(super) fn aggregate_bound(&self, rows: &[RecordId], formula: &Compiled) -> LiteralValue { formula.evaluate_with(&self.state.evaluation, |field| self.state.column(rows, field)) }
 
     pub fn find(&self, field: FieldId, value: LiteralValue) -> Result<Option<RecordId>, ModelError> {
         let definition = self.schema.definition(field)?;
@@ -173,11 +174,9 @@ impl Workspace {
         Ok(self.state.keys.get(&field).and_then(|keys| keys.get(&key)).and_then(OrdSet::get_min).copied())
     }
 
-    pub fn edit(&mut self, change: impl FnOnce(&mut Edit<'_>) -> Result<(), ModelError>) -> Result<Changes, ModelError> {
-        self.try_edit(change)
-    }
+    pub fn edit(&mut self, change: impl FnOnce(&mut Edit<'_>) -> Result<(), ModelError>) -> Result<Changes, ModelError> { self.try_edit(change) }
 
-    pub fn try_edit<E: From<ModelError>>(&mut self, change: impl FnOnce(&mut Edit<'_>) -> Result<(), E>) -> Result<Changes, E> {
+    pub fn try_edit<E>(&mut self, change: impl FnOnce(&mut Edit<'_>) -> Result<(), E>) -> Result<Changes, E> where E: From<ModelError> {
         let mut draft = Edit::new(self);
         change(&mut draft)?;
         Ok(self.commit(draft.finish(&self.state.evaluation)?))
@@ -234,14 +233,18 @@ impl Workspace {
 impl TryFrom<Snapshot> for Workspace {
     type Error = ModelError;
 
-    fn try_from(snapshot: Snapshot) -> Result<Self, Self::Error> {
-        let mut workspace = Self::new(snapshot.books)?;
-        workspace.edit_with(&snapshot.evaluation, |draft| snapshot.records.into_iter().try_for_each(|(id, record)| draft.restore(id, record)))?;
-        workspace.state.sources = snapshot.sources.into_iter().collect();
-        workspace.state.members = snapshot.members.into_iter().map(|(record, source)| {
-            workspace.record(record)?;
-            workspace.state.sources.contains_key(&source).then_some((record, source)).ok_or(ModelError::MissingSource(source))
-        }).collect::<Result<_, _>>()?;
+    fn try_from(value: Snapshot) -> Result<Self, Self::Error> {
+        let mut workspace = Self::new(value.books)?;
+        workspace.edit_with(&value.evaluation, |draft| value.records.into_iter().try_for_each(|(id, record)| draft.restore(id, record)))?;
+        workspace.state.sources = value.sources.into_iter().collect();
+        workspace.state.members = value
+            .members
+            .into_iter()
+            .map(|(record, source)| {
+                workspace.record(record)?;
+                workspace.state.sources.contains_key(&source).then_some((record, source)).ok_or(ModelError::MissingSource(source))
+            })
+            .collect::<Result<_, _>>()?;
         Ok(workspace)
     }
 }
@@ -249,31 +252,24 @@ impl TryFrom<Snapshot> for Workspace {
 impl State {
     fn record(&self, id: RecordId) -> Option<&Record> { self.records.get(&id).map(AsRef::as_ref) }
 
-    pub(super) fn content_from<'a>(&'a self, row: (RecordId, &'a Record), field: (FieldId, &Field)) -> Content<'a> {
+    pub(super) fn content_from<'state>(&'state self, row: (RecordId, &'state Record), field: (FieldId, &Field)) -> Content<'state> {
         match field.1.kind {
             FieldKind::Link { .. } => Content::Links(row.1.links.get(&field.0).map_or(&[], Vec::as_slice)),
             _ => Content::Value(self.value_from(row, field)),
         }
     }
 
-    pub(super) fn value_from<'a>(&'a self, row: (RecordId, &'a Record), field: (FieldId, &Field)) -> &'a LiteralValue {
-        self.present_from(row, field).unwrap_or(&LiteralValue::Empty)
-    }
+    pub(super) fn value_from<'state>(&'state self, row: (RecordId, &'state Record), field: (FieldId, &Field)) -> &'state LiteralValue { self.present_from(row, field).unwrap_or(&LiteralValue::Empty) }
 
-    fn present_from<'a>(&'a self, (row, record): (RecordId, &'a Record), (id, field): (FieldId, &Field)) -> Option<&'a LiteralValue> {
-        match field.kind.computed() {
-            true => self.computed.get(&(row, id)).map(AsRef::as_ref),
-            false => record.values.get(&id),
-        }
+    fn present_from<'state>(&'state self, (row, record): (RecordId, &'state Record), (id, field): (FieldId, &Field)) -> Option<&'state LiteralValue> {
+        if field.kind.computed() { self.computed.get(&(row, id)).map(AsRef::as_ref) } else { record.values.get(&id) }
     }
 
     fn value(&self, record: RecordId, field: FieldId) -> &LiteralValue {
         self.computed.get(&(record, field)).map(AsRef::as_ref).or_else(|| self.records.get(&record)?.values.get(&field)).unwrap_or(&LiteralValue::Empty)
     }
 
-    fn column(&self, rows: &[RecordId], field: FieldId) -> LiteralValue {
-        LiteralValue::Array(rows.iter().map(|&row| vec![self.value(row, field).clone()]).collect())
-    }
+    fn column(&self, rows: &[RecordId], field: FieldId) -> LiteralValue { LiteralValue::Array(rows.iter().map(|&row| vec![self.value(row, field).clone()]).collect()) }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

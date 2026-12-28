@@ -7,7 +7,7 @@ from rasm.render.execution.slots import RENDER_HISTORY
 
 from . import interchange, sidebar, viewport, views
 from .catalog import effect_chain
-from .color import looks
+from .looks import commands
 from .render import export, queue
 from .review import color_chart, image_editor, metering
 
@@ -20,7 +20,7 @@ _registration = Registration(
         effect_chain,
         *export.declarations,
         *queue.declarations,
-        *looks.declarations,
+        *commands.declarations,
         *image_editor.declarations,
         *metering.declarations,
         *color_chart.declarations,

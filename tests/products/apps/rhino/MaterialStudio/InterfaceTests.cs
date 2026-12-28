@@ -1,5 +1,4 @@
 using System.Drawing;
-using MaterialStudio.Interface;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Events;

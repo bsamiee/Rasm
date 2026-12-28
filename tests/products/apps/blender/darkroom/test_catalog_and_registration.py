@@ -23,7 +23,7 @@ from rasm.testing.outcomes import refused, settled
 @pytest.mark.timeout(90)
 def test_darkroom_unregister_and_reregister_cycle_restores_handlers_and_operators(extension: Extension, addon: Addon, offered: SceneEffects, run_script: Callable[[str], None]) -> None:
     """Disabling the installed extension releases its callbacks and commands. Re-enabling restores effect placement."""
-    exposure = extension.module("effects.grade.exposure").exposure
+    exposure = extension.module("rasm.compositing.effects.color.exposure").exposure
     run_script(f"""
 import bpy
 
@@ -61,10 +61,10 @@ assert state() == (baseline, False)
 
 def test_catalog_orders_effects_inserted_out_of_order(extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Effects placed out of order still process optics, grade, formation, then finish, and moving across the formation border is refused."""
-    detail = extension.module("effects.optics.detail")
-    dither = extension.module("effects.finish.dither").dither
-    formation = extension.module("effects.formation.display").view_transform
-    exposure = extension.module("effects.grade.exposure").exposure
+    detail = extension.module("rasm.compositing.effects.filters.detail")
+    dither = extension.module("rasm.compositing.effects.color.dither").dither
+    formation = extension.module("rasm.compositing.effects.color.display").view_transform
+    exposure = extension.module("rasm.compositing.effects.color.exposure").exposure
     settled(write(camera_scene.render, {"engine": "CYCLES"}))
     top, border, grade, base = (place_effect(camera_scene, effect) for effect in (dither, formation, exposure, detail.denoise))
     assert tuple(camera_scene.compositor_effects) == (base, grade, border, top)
@@ -74,14 +74,14 @@ def test_catalog_orders_effects_inserted_out_of_order(extension: Extension, addo
 
 def test_an_effect_with_a_slot_of_its_own_is_placed_once(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """An effect that takes a slot alone is there once. Exposure effects stack independently."""
-    display = extension.module("effects.formation.display")
+    display = extension.module("rasm.compositing.effects.color.display")
 
-    for effect in (display.view_transform, display.peak_mapping, extension.module("effects.finish.dither").dither):
+    for effect in (display.view_transform, display.peak_mapping, extension.module("rasm.compositing.effects.color.dither").dither):
         first = place_effect(camera_scene, effect)
         assert place_effect(camera_scene, effect) == first, effect.kind
         assert tuple(effect.entries(addon, camera_scene)) == (first,), effect.kind
 
-    exposure = extension.module("effects.grade.exposure").exposure
+    exposure = extension.module("rasm.compositing.effects.color.exposure").exposure
     first_exp = place_effect(camera_scene, exposure)
     second_exp = place_effect(camera_scene, exposure)
     assert first_exp != second_exp
@@ -90,9 +90,9 @@ def test_an_effect_with_a_slot_of_its_own_is_placed_once(extension: Extension, a
 
 def test_a_tone_mapper_takes_over_the_place_and_the_keyed_opacity_of_the_one_before(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Trying one tone mapper after another keeps the finishing around it, and leaves no keyframe of the old one behind."""
-    neutral = extension.module("effects.formation.tone").neutral
+    neutral = extension.module("rasm.compositing.effects.color.tone").neutral
     read = extension.vendored(entry_input)
-    exposure = place_effect(camera_scene, extension.module("effects.grade.exposure").exposure)
+    exposure = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.exposure").exposure)
     first = place_effect(camera_scene, neutral, values={"blend_opacity": 0.4})
     settled(read(addon, first, "blend_opacity")).keyframe_insert("value", frame=1)
     index = camera_scene.compositor_effects.find(first.name)

@@ -16,16 +16,16 @@ enum { stipple_sum_words = 6U, imaging_stipple_levels = 15U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Stippling {
+typedef struct SUBJECT(pattern) Stippling {
     packed_float4 ink;
     packed_float4 paper;
     packed_float3 luminance;
-    float least_radius PARAMETER("px", 0.0F, INFINITY, "Radius of a dot on white");
-    float greatest_radius PARAMETER("px", 0.0F, INFINITY, "Radius of a dot on black");
-    float jitter PARAMETER("1", 0.0F, 1.0F, "Share of its cell in which a dot starts away from the middle");
-    float relaxation PARAMETER("1", 0.0F, 1.0F, "Share of the way each round moves a dot to the center of its darkness");
-    float power PARAMETER("1", 0.0F, 16.0F, "Exponent on darkness. Above 1 gathers dots in the shadows");
-    float faint PARAMETER("1", 0.0F, 1.0F, "Share of the greatest dot under which dots fade out");
+    float least_radius PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Radius of a dot on white");
+    float greatest_radius PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Radius of a dot on black");
+    float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its cell in which a dot starts away from the middle");
+    float relaxation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way each round moves a dot to the center of its darkness");
+    float power PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Exponent on darkness. Above 1 gathers dots in the shadows");
+    float faint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the greatest dot under which dots fade out");
     uint32_t width MEANING("Pixels of the picture across");
     uint32_t height MEANING("Pixels of the picture down");
     uint32_t columns MEANING("Texels of the seeds texture across");
@@ -50,10 +50,10 @@ typedef struct Stippling {
 
 static_assert(sizeof(Stippling) == 92U && alignof(Stippling) == 4U);
 
-typedef struct imaging_stipple {
-    packed_float4 ink MEANING("Color of a dot, premultiplied");
-    packed_float4 paper MEANING("Color between dots, premultiplied. Clear for one ink of several");
-    packed_float3 luminance MEANING("Share of red, green and blue in the light a dot stands against, one of them alone for a plate of one ink");
+typedef struct SUBJECT(pattern) imaging_stipple {
+    packed_float4 ink COLOR("Color of a dot, premultiplied");
+    packed_float4 paper COLOR("Color between dots, premultiplied. Clear for one ink of several");
+    packed_float3 luminance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of red, green and blue in the light a dot stands against, one of them alone for a plate of one ink");
     uint32_t dots PARAMETER(parameter_unit_one, 1.0F, 16777216.0F, "Dots that share the darkness of the picture") USUAL(1000.0F, 200000.0F);
     uint32_t rounds PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Times every dot moves to the middle of the darkness nearest to it. In a frame that goes on from the last one they move once")
         USUAL(4.0F, 24.0F);

@@ -23,12 +23,17 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
         const module: string = Keychain.key;
         const call = Ffi.describeCall(module);
         const encode = (attributes: Attributes) => Effect.flatMap(Ffi.scopedStack, (stack) => Effect.fromResult(createValue(Record.mapEntries(attributes, toSecurity), stack)));
-        const readItems = (result: bigint): readonly Item[] => Option.toArray(readPropertyList(result)).flatMap(Array.ensure).filter(Ffi.isDictionary).map(fromSecurity);
+        const readItems = (called: ReturnType<typeof call>) => (result: bigint) =>
+            readPropertyList(result).pipe(
+                Option.flatMap((value) => Option.all(Array.ensure(value).map((item) => Option.map(Option.liftPredicate(item, Ffi.isDictionary), fromSecurity)))),
+                Effect.fromOption(() => Ffi.invalidError(called, 'expected keychain item attributes')),
+            );
+        const find = call('find', functions.SecItemCopyMatching);
         return {
             find: (query: Attributes) =>
                 encode({ ...query, kSecReturnAttributes: true }).pipe(
-                    Effect.flatMap((encoded) => checkStatus(call('find', functions.SecItemCopyMatching), ({ result }) => functions.SecItemCopyMatching(encoded, result))),
-                    Effect.map(readItems),
+                    Effect.flatMap((encoded) => checkStatus(find, ({ result }) => functions.SecItemCopyMatching(encoded, result))),
+                    Effect.flatMap(readItems(find)),
                     Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<Item>())),
                     Effect.scoped,
                 ),
@@ -36,7 +41,8 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
                 const called = call('add', functions.SecItemAdd);
                 return encode({ ...attributes, kSecReturnAttributes: true }).pipe(
                     Effect.flatMap((encoded) => checkStatus(called, ({ result }) => functions.SecItemAdd(encoded, result))),
-                    Effect.flatMap((added) => Effect.fromOption(Array.head(readItems(added)), () => Ffi.invalidError(called, 'returned no attributes of the item'))),
+                    Effect.flatMap(readItems(called)),
+                    Effect.flatMap((added) => Effect.fromOption(Array.head(added), () => Ffi.invalidError(called, 'returned no attributes of the item'))),
                     Effect.scoped,
                 );
             },
@@ -83,8 +89,10 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/keychain', {
                     getUint8Array: read,
                     set: (key, value) => {
                         const kSecValueData = Predicate.isString(value) ? Buffer.from(value) : value;
-                        return keychain.update({ ...item, kSecAttrAccount: key }, { kSecValueData }).pipe(
-                            Effect.catchReason('PlatformError', 'NotFound', () => Effect.asVoid(keychain.add({ ...item, kSecAttrAccount: key, kSecValueData }))),
+                        const query = { ...item, kSecAttrAccount: key };
+                        const update = keychain.update(query, { kSecValueData });
+                        return update.pipe(
+                            Effect.catchReason('PlatformError', 'NotFound', () => keychain.add({ ...query, kSecValueData }).pipe(Effect.asVoid, Effect.catchReason('PlatformError', 'AlreadyExists', () => update))),
                             failed('set', key),
                         );
                     },

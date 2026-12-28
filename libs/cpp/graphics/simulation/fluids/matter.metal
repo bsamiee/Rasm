@@ -72,7 +72,7 @@ struct Load {
     }
 };
 
-struct Boundary {
+struct Exchange {
     int3 lower;
     int3 upper;
     float carried;
@@ -100,7 +100,7 @@ struct Transport {
 
     auto opened(const int3 cell) const -> bool { return flow.open(position(float3(cell) + 0.5F)) > 0.0F; }
 
-    auto boundary(const int3 cell, const uint axis) const -> Boundary {
+    auto boundary(const int3 cell, const uint axis) const -> Exchange {
         const int3 upper = fine.around(cell);
         const int3 lower = fine.around(cell - axis_unit(axis));
         const bool below = fine.holds(lower);
@@ -115,13 +115,13 @@ struct Transport {
                 return provisional.read(uint3(at))[axis] + heaviness.yielding(heaviness.surplus(at)) * 2.0F * pressure.read(uint3(at)).r / flow.grid.spacing[axis];
             };
             const float carried = share * interval * (above ? flow.component(place, axis) : outlet()) / fine.spacing[axis];
-            return Boundary{lower, upper, carried, share * diffusion / (fine.spacing[axis] * fine.spacing[axis])};
+            return Exchange{lower, upper, carried, share * diffusion / (fine.spacing[axis] * fine.spacing[axis])};
         };
-        return joined ? exchange() : Boundary{lower, upper, 0.0F, 0.0F};
+        return joined ? exchange() : Exchange{lower, upper, 0.0F, 0.0F};
     }
 
     auto lost(const int3 cell) const -> float {
-        const auto outward = [&](const Boundary met, const float direction) { return metal::max(direction * met.carried, 0.0F) + met.spread; };
+        const auto outward = [&](const Exchange met, const float direction) { return metal::max(direction * met.carried, 0.0F) + met.spread; };
         const auto along = [&](const uint axis) { return outward(boundary(cell, axis), -1.0F) + outward(boundary(cell + axis_unit(axis), axis), 1.0F); };
         return metal::dot(along_axes(along), 1.0F);
     }
@@ -153,7 +153,7 @@ struct Standing {
     Grid_field earlier;
     float rebased;
 
-    auto open(const Grid_field field, const int3 cell) const -> bool { return metal::is_null_texture(field) || field.sample(grid_linear, fine.coordinate(float3(cell) + 0.5F)).w > 0.0F; }
+    auto open(const Grid_field field, const int3 cell) const -> bool { return pictured(field, fine, float3(cell) + 0.5F, float4(1.0F)).w > 0.0F; }
 
     auto stored(const int3 cell) const -> Stained {
         const Matter held = Matter::of(matter.read(uint3(cell)));
@@ -234,7 +234,6 @@ struct Standing {
     const float interval = step.interval;
     const int3 cell = int3(index);
     const float3 point = fine.center(cell);
-    const float3 across = fine.coordinate(float3(index) + 0.5F);
     const Standing standing{fine, gas, matter, {color, age}, faces, earlier, step.rebased};
     const Stained stood = standing(cell);
     const Matter before = stood.matter;
@@ -245,7 +244,7 @@ struct Standing {
     const Stained left{faded, float4(metal::mix(worn.rgb, float3(faded.smoke), -expm1(-interval * fading.color)), worn.a)};
     const Stained given = fold_feeds(
         step, rows, fine, point, matter_followed != 0U, left, [&](const simulation_fluid_feed feed, const float share, const Stained held) { return fed(feed.source, held, gas, share, feed.active); });
-    const float3 skin = metal::is_null_texture(skins) ? float3(0.0F) : skins.sample(grid_linear, across).xyz;
+    const float3 skin = pictured(skins, fine, float3(index) + 0.5F, float4(0.0F)).xyz;
     const float touched = -expm1(-skin.z * interval);
     const Matter warmed = with<&Matter::excess>(given.matter, metal::mix(given.matter.excess, safe_div(skin.x, skin.y) - step.air.temperature, touched));
     const simulation_fuel fuel = numbers.fuel;
@@ -323,7 +322,7 @@ struct Standing {
         return advection + spread > 0.0F && fine.holds(donor) ? outgoing() : Load{float4(0.0F), float4(0.0F), advection + spread};
     };
     const auto passed = [&](const int3 at, const uint axis) {
-        const Boundary met = transport.boundary(at, axis);
+        const Exchange met = transport.boundary(at, axis);
         return sent(met.lower, axis, metal::max(met.carried, 0.0F), met.spread, 1.0F).joined(sent(met.upper, axis, metal::max(-met.carried, 0.0F), met.spread, -1.0F).scaled(-1.0F));
     };
     const Matter own = Matter::of(matter.read(index));

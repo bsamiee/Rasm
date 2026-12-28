@@ -1,7 +1,7 @@
 #include "aces.h"
 #include "channels.h"
 #include "grading.h"
-#include "graphics/imaging/print/separations.h"
+#include "graphics/imaging/print/processes.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
@@ -23,8 +23,6 @@ template <auto& Applied, metal_pixel_alpha Alpha>
 #define INSTANTIATE_COLOR_STEP(code, name, alpha, texture, view) INSTANTIATE(name, stitchable, color_step, texture, metal_pixel_alpha_##alpha);
 
 IMAGING_COLOR_STEPS(INSTANTIATE_COLOR_STEP)
-INSTANTIATE("hue_range", stitchable, color_step, hue_range_applied, metal_pixel_alpha_straight);
-INSTANTIATE("hue_weight", stitchable, color_step, hue_weight_applied, metal_pixel_alpha_straight);
 INSTANTIATE("photoreceptor", stitchable, color_step, photoreceptor_applied, metal_pixel_alpha_straight);
 INSTANTIATE("aces", stitchable, color_step, aces_applied, metal_pixel_alpha_straight);
 INSTANTIATE("halftone", stitchable, color_step, halftone_applied, metal_pixel_alpha_straight);
@@ -46,9 +44,10 @@ INSTANTIATE("difference", stitchable, color_step, difference_applied, metal_pixe
     output.write(color_run(input.read(position), position, texture_extent(output), steps), position);
 }
 
-[[kernel]] void image_first_channel(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]]) {
-    const uint2 position = grid_position();
-    output.write(float4(float3(input.read(position).r), 1.0F), position);
+[[fragment]] auto color_program_fragment(
+    const float4 at [[position]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]], constant uint2& extent [[buffer(1)]]) -> float4 {
+    const uint2 position = uint2(at.xy);
+    return color_run(input.read(position), position, extent, steps);
 }
 
 [[kernel]] void depth_meters(

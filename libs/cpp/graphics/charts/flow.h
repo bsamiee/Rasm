@@ -29,7 +29,7 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_direction : uint3
     chart_direction_axis MEANING("A vector and its opposite mean the same, as in the grain of wood or a stress")
 } chart_direction;
 
-typedef struct chart_flow {
+typedef struct SUBJECT(form) chart_flow {
     packed_float2 corner MEANING("Texel of the field at the top left of the page");
     packed_float2 step MEANING("Texels of the field from one pixel of the page to the next");
     float reference PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Length of a strong vector. Weaker ones give way to it where two texels meet");
@@ -46,7 +46,7 @@ typedef struct chart_flow {
     uint32_t reserved;
 } chart_flow;
 
-typedef struct chart_arrow {
+typedef struct SUBJECT(form) chart_arrow {
     packed_float2 at MEANING("Page point");
     float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Heading from the top of the page toward its right, not a number where nothing was measured");
     float length MEANING("Mean length of the vectors around the arrow");
@@ -57,16 +57,12 @@ static_assert(sizeof(chart_arrow) == 16U && alignof(chart_arrow) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Texels from one arrow to the next along one axis")
-
-static inline float chart_flow_pitch(const float spacing, const float step) {
+MEANING("Texels from one arrow to the next along one axis") static inline float chart_flow_pitch(const float spacing, const float step) {
     const float level = SCALAR(log2)(spacing * SCALAR(fabs)(step));
     return SCALAR(exp2)(SCALAR(floor)(level + 0.5F));
 }
 
-MEANING("Columns and rows of arrows that cover a page")
-
-static inline packed_float2 chart_flow_arrows_over(const chart_flow flow, const float width, const float height) {
+MEANING("Columns and rows of arrows that cover a page") static inline packed_float2 chart_flow_arrows_over(const chart_flow flow, const float width, const float height) {
     const float across = width * SCALAR(fabs)(flow.step.x) / chart_flow_pitch(flow.spacing, flow.step.x);
     const float down = height * SCALAR(fabs)(flow.step.y) / chart_flow_pitch(flow.spacing, flow.step.y);
     const packed_float2 arrows = {SCALAR(ceil)(across) + 1.0F, SCALAR(ceil)(down) + 1.0F};
@@ -85,8 +81,8 @@ typedef struct chart_flow_drawing {
 
 static_assert(sizeof(chart_flow_drawing) == 72U && alignof(chart_flow_drawing) == 4U);
 
-[[gnu::nothrow]] MEANING("Passes that draw the streaks of a field over the picture asked for, and the arrows on it") size_t
-    chart_flow_plan(const chart_flow_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that draw the streaks of a field over the picture asked for, and the arrows on it") size_t chart_flow_plan(
+    const chart_flow_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

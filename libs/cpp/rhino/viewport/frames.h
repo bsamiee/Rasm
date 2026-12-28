@@ -8,6 +8,7 @@
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -35,7 +36,7 @@ typedef struct rhino_frame {
     double pixel_scale;
     double paper_scale;
     double width_scale;
-    const void* _Nullable print_info;
+    const CRhinoPrintInfo* _Nullable print_info;
     void* _Nullable device;
     void* _Nullable command_queue;
     void* _Nullable render_encoder;
@@ -150,8 +151,9 @@ typedef enum __attribute__((flag_enum)) rhino_frame_push_flags : uint32_t {
 } rhino_frame_push_flags;
 
 typedef struct rhino_frame_projection {
-    const void* _Nullable projection;
-    const void* _Nullable lights;
+    const ON_Viewport* _Nullable projection;
+    const ON_Light* _Nonnull const* _Nullable lights;
+    size_t light_count;
     const bool* _Nullable clipping;
     const rhino_view_side* _Nullable side;
     rhino_frame_push_flags flags;
@@ -162,23 +164,23 @@ typedef struct rhino_frame_projection {
 
 // --- [READS]
 
-[[gnu::nothrow]] rhino_status rhino_frame_read(void* pipeline, double tolerance, rhino_frame* frame, rhino_frame_pass* _Nullable pass);
+[[gnu::nothrow]] rhino_status rhino_frame_read(CRhinoDisplayPipeline* pipeline, double tolerance, rhino_frame* frame, rhino_frame_pass* _Nullable pass);
 
-[[gnu::nothrow]] rhino_status rhino_frame_image_read(void* pipeline, const rhino_frame_image* image, rhino_rows pixels);
+[[gnu::nothrow]] rhino_status rhino_frame_image_read(CRhinoDisplayPipeline* pipeline, const rhino_frame_image* image, rhino_rows pixels);
 
 // --- [DRAWING]
 
-[[gnu::nothrow]] rhino_status rhino_frame_draw(void* pipeline, double tolerance, rhino_frame_drawer draw);
+[[gnu::nothrow]] rhino_status rhino_frame_draw(CRhinoDisplayPipeline* pipeline, double tolerance, rhino_frame_drawer draw);
 
-[[gnu::nothrow]] rhino_status rhino_frame_draw_nested(void* pipeline, const rhino_frame_nested* nested);
+[[gnu::nothrow]] rhino_status rhino_frame_draw_nested(CRhinoDisplayPipeline* pipeline, const rhino_frame_nested* nested);
 
-[[gnu::nothrow]] rhino_status rhino_frame_draw_captured(void* pipeline, const void* destination, bool refresh);
+[[gnu::nothrow]] rhino_status rhino_frame_draw_captured(CRhinoDisplayPipeline* pipeline, const ON_Viewport* destination, bool refresh);
 
 // --- [SCOPES]
 
-[[gnu::nothrow]] rhino_status rhino_frame_push(void* pipeline, const rhino_frame_projection* projection, rhino_prior_frame* _Nullable* _Nonnull prior);
+[[gnu::nothrow]] rhino_status rhino_frame_push(CRhinoDisplayPipeline* pipeline, const rhino_frame_projection* projection, rhino_prior_frame* _Nullable* _Nonnull prior);
 
-[[gnu::nothrow]] rhino_status rhino_frame_pop(void* pipeline, rhino_prior_frame* _Nullable prior);
+[[gnu::nothrow]] rhino_status rhino_frame_pop(CRhinoDisplayPipeline* pipeline, rhino_prior_frame* _Nullable prior);
 
 #pragma clang assume_nonnull end
 

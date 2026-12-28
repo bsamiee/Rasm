@@ -1,5 +1,4 @@
 using System.Numerics;
-using Arches.Modeling;
 using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
@@ -30,7 +29,20 @@ public sealed class ProfilesTests {
         { nameof(ArchType.Depressed), 1d / 3d },
         { nameof(ArchType.PseudoElliptical), 1d / 3d },
         { nameof(ArchType.Tudor), double.CosPi(1d / 8d) - 0.5 },
-        { nameof(ArchType.Persian), double.Sqrt(4.25 - 2d * double.Sqrt(2d)) - double.Sqrt(0.5) },
+        { nameof(ArchType.PanjOHaft), double.Sqrt(4.25 - 2d * double.Sqrt(2d)) - double.Sqrt(0.5) },
+        { nameof(ArchType.PanjOHaftOnTenths), double.Sqrt(0.82 + 0.42 * double.Sqrt(2d)) - 0.7 },
+        { nameof(ArchType.ShakhBozi), double.Sqrt(91d) / 6d - 2d / double.Sqrt(3d) },
+        { nameof(ArchType.SeBakhshi), double.Sqrt(2d) - 1d },
+        { nameof(ArchType.HashtOPanj), (double.Sqrt(1891d) - 32d) / 30d },
+        { nameof(ArchType.PaToPa), (double.Sqrt(2d + 2d * double.Sqrt(2d)) - 1d) / 2d },
+        { nameof(ArchType.Shabdari), (double.Sqrt(7d) - 1d) / (2d * double.Sqrt(2d)) },
+        { nameof(ArchType.Chamaneh), 2d / 3d },
+        { nameof(ArchType.Kalil), (double.Sqrt(10d) - 2d) / 4d },
+        { nameof(ArchType.Sasanian), 0.75 },
+        { nameof(ArchType.SegmentalPointed), (double.Sqrt(7d) - 2d) / 2d },
+        { nameof(ArchType.Triangular), 0.5 },
+        { nameof(ArchType.Shouldered), 1d / 3d },
+        { nameof(ArchType.Inflexed), 1d / 3d },
         { nameof(ArchType.Keel), (1d + double.Sqrt(3d)) / 4d },
         { nameof(ArchType.Trefoil), 0.5 },
         { nameof(ArchType.Quatrefoil), 0.5 / (1d + 2d * double.SinPi(1d / 12d)) },

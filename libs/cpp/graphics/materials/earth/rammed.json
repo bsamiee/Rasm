@@ -130,24 +130,6 @@
         "sleeved": { "base": "ochre", "ties": "sleeved" },
         "repaired": { "base": "ochre", "ties": { "plug_rise": -0.004, "plugged": 0.95 }, "settlement": "settlement" },
         "calcified": { "base": "repaired", "settlement": { "filling": "banded_calcite" } },
-        "climbed": {
-            "base": "ochre",
-            "source": "studies/evidence/masonry/cement.md, Lifts, density and form: a form moved up 600 to 900 mm at a time leaves a level joint. The width of its sheets and what the joint lost are estimates",
-            "synonyms": ["form joints"],
-            "form": {
-                "panels": { "cell": "stack", "size": [2.397, 0.717], "joint": [0.003, 0.003], "depth": 0.0004, "tolerance": { "thickness": 0.0012, "tilt": [0.0008, 0.0008], "wander": 0.0004, "reach": 0.05 }, "edge": "square", "turns": 1, "seed": 24 },
-                "joint": "groove",
-                "opened": 0.6,
-                "run": 0.8,
-                "leakage": 0.012
-            }
-        },
-        "boarded": {
-            "base": "ochre",
-            "source": "Rammed against new sawn boards of 150 mm. How much of their grain earth takes is an estimate",
-            "synonyms": ["board-marked rammed earth"],
-            "form": { "base": "sawn_boards", "joint": "groove", "leak": 0.0, "washout": 0.0, "transfer": 0.6, "thirst": 0.0, "batch": 0.0, "stain": 0.0, "gloss": 0.0, "fibers": 0.0 }
-        },
         "cement_stabilized": {
             "base": "ochre",
             "source": "studies/evidence/masonry/cement.md, Lift after ramming 150 mm and loss of 0.15 to 0.19 mm a year in Western Australia, holes of 18 to 20 mm. The foot of an air rammer is an estimate",
@@ -208,5 +190,22 @@
             "lifts": { "variation": 0.3, "slump": 0.008 }
         },
         "lime_stabilized": { "base": "ochre", "source": "studies/evidence/masonry/cement.md, 5% hydraulic lime, 20 years in Grenoble", "mixes": [{ "name": "earth", "base": "white_lime" }], "lifts": { "height": 0.1, "tone": 0.03, "seed": 15 } }
+    },
+    "chains": {
+        "climbed_rammed_earth_wall": {
+            "source": "studies/evidence/masonry/cement.md, Lifts, density and form: a form moved up 600 to 900 mm at a time leaves a level joint. The width of its sheets and what the joint lost are estimates",
+            "synonyms": ["form joints"],
+            "width": 2.4,
+            "stages": [
+                { "stage": "material_units", "base": "steel_form", "size": [2.397, 0.717], "joint": [0.003, 0.003], "tolerance": { "thickness": 0.0012, "tilt": [0.0008, 0.0008], "wander": 0.0004 }, "seed": 24 },
+                { "stage": "material_rammed_earth", "base": "ochre", "form": { "transfer": 1.0, "joint": "groove", "opened": 0.6, "run": 0.8, "leakage": 0.012 } }
+            ]
+        },
+        "board_marked_rammed_earth_wall": {
+            "source": "Rammed against new sawn boards of 150 mm. How much of their grain earth takes is an estimate",
+            "synonyms": ["board-marked rammed earth"],
+            "width": 1.5,
+            "stages": [{ "chain": "sawn_board_form" }, { "stage": "material_rammed_earth", "base": "ochre", "form": { "transfer": 0.5, "joint": "groove", "opened": 0.35, "run": 0.45, "leakage": 0.01 } }]
+        }
     }
 }

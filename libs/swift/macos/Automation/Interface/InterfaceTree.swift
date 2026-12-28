@@ -220,13 +220,14 @@ extension InterfaceTree {
             })
         let ancestorRefs: [ElementID: Int] = Dictionary(uniqueKeysWithValues: ancestorScopes.filter { scope in scopes[scope.id] == nil }.map { scope in (scope.id, intern(locatorOf(scope.id))) })
         let contents = Array(traversed.lazy.filter { kinds[$0.id] == nil }.compactMap { held[$0.id] })
-        let titles = Set(traversed.compactMap { entry -> ElementID? in
-            let owner = scopes[entry.id]?.element.id ?? lineage[entry.id]?.owner
-            return switch held[entry.id]?.values[.titleUIElement]?.element {
-            case let title? where title != entry.id && title != parents[entry.id] && lineage[title]?.owner == owner: title
-            default: nil
-            }
-        })
+        let titles = Set(
+            traversed.compactMap { entry -> ElementID? in
+                let owner = scopes[entry.id]?.element.id ?? lineage[entry.id]?.owner
+                return switch held[entry.id]?.values[.titleUIElement]?.element {
+                case let title? where title != entry.id && title != parents[entry.id] && lineage[title]?.owner == owner: title
+                default: nil
+                }
+            })
         let operable = contents.filter { member in !titles.contains(member.id) }
         let unit = Regex {
             ZeroOrMore(.whitespace)
@@ -235,20 +236,20 @@ extension InterfaceTree {
             CharacterClass(.digit, .whitespace, .anyOf(".,+-")).inverted
         }
         let measured = Set(operable.filter { $0.contentValue?.string?.prefixMatch(of: unit) != nil }.map(\.id))
-        let sections: [ElementID: String] = Dictionary(samples.flatMap(\.sections).compactMap { section -> (ElementID, String)? in
-            switch (section.object, section.description) {
-            case (let object?, let name?) where !name.isEmpty: (object, name)
-            default: nil
+        let sections: [ElementID: String] = Dictionary(
+            samples.flatMap(\.sections).compactMap { section -> (ElementID, String)? in
+                switch (section.object, section.description) {
+                case (let object?, let name?) where !name.isEmpty: (object, name)
+                default: nil
+                }
             }
-        }) { first, _ in first }
+        ) { first, _ in first }
         let own: [ElementID: Control.Kind] = Dictionary(
             uniqueKeysWithValues: operable.compactMap { member in member.controlKind(measured: measured.contains(member.id), recognized: recognized[member.id]).map { kind in (member.id, kind) } })
         let enclosing = lineage.compactMapValues { path in path.inner.first { own[$0] == .collection } }
         let lists = operable.filter { own[$0.id] == .collection }.map { list in
             let columns = Set(list.values[.columns]?.elements ?? [])
-            let members = list.members(in: held, paging: snapshot.page).filter { id in
-                enclosing[id] == list.id && own[id] != .collection && held[id]?.role != .column && !columns.contains(id)
-            }
+            let members = list.members(in: held, paging: snapshot.page).filter { id in enclosing[id] == list.id && own[id] != .collection && held[id]?.role != .column && !columns.contains(id) }
             return (list: list, members: members)
         }
         let indexed: [ElementID: Int] = Dictionary(lists.flatMap { list, members in list.indices(of: members, in: held, paging: snapshot.page) }) { first, _ in first }
@@ -296,8 +297,7 @@ extension InterfaceTree {
                 case .label: element.labelled(.value) ?? caption
                 case .row: element.rowLabel(over: beneath[element.id] ?? [], in: held)
                 case .action, .toggle, .item: (caption ?? child) ?? (element.labelled(.value) ?? element.labelled(.roleDescription))
-                case .choice, .collection, .number, .measure, .text, .color, .date, .region:
-                    caption ?? element.labelled(element.role == .staticText ? .value : .roleDescription)
+                case .choice, .collection, .number, .measure, .text, .color, .date, .region: caption ?? element.labelled(element.role == .staticText ? .value : .roleDescription)
                 }
             let set: [ElementSnapshot<ElementID>]? = leaders[element.id]
             return kind == .label && label == nil ? nil : (element: element, inner: inner, parent: parent, kind: set.map { _ in Control.Kind.choice } ?? kind, set: set, label: label)
@@ -346,7 +346,7 @@ extension InterfaceTree {
                 case .item: (element, nil, nil, nil)
                 case .row: (nil, element, nil, nil)
                 case .text: (nil, nil, characters, nil)
-                case .collection: (nil, nil, nil, element.totalRows)
+                case .collection: (nil, nil, nil, content?.totalRows)
                 case .action, .toggle, .choice, .number, .measure, .color, .date, .region, .label: (nil, nil, nil, nil)
                 }
             let children = OrderedSet(element.elementChildren).compactMap { held[$0] }
@@ -365,9 +365,7 @@ extension InterfaceTree {
                 }
             let listed = offered.map { option in (element: option, text: option.optionText(recognized: recognized[option.id])) }
             let optionSteps = Locator.Step.distinguish(
-                listed.map { option in
-                    (role: option.element.role ?? .unknown, keys: option.text.flatMap { text in Locator.Step.Key.label(folding: text, withholding: names) }.map { [$0] } ?? [])
-                })
+                listed.map { option in (role: option.element.role ?? .unknown, keys: option.text.flatMap { text in Locator.Step.Key.label(folding: text, withholding: names) }.map { [$0] } ?? []) })
             let choices = zip(listed, optionSteps).compactMap { option, step in
                 option.text.map { text in (option: Control.Option(label: text, ref: intern(locator.appending(step)), help: option.element.text(.help)), element: option.element.id) }
             }
@@ -409,8 +407,8 @@ extension InterfaceTree {
             let labels = (element.values[.userInputLabels]?.list?.compactMap(\.text) ?? []).filter { text in !text.isEmpty && text != entry.label?.text }
             let path = chain([element.id], entry.inner)
             let presentation = Control.Presentation(
-                label: entry.label, labels: labels.isEmpty ? nil : labels, section: path.prefix { $0 != entry.parent }.firstNonNil { sections[$0] },
-                help: entry.set == nil ? element.text(.help) : nil, frame: frames.reduce(CGRect?.none) { bound, frame in bound?.union(frame) ?? frame })
+                label: entry.label, labels: labels.isEmpty ? nil : labels, section: path.prefix { $0 != entry.parent }.firstNonNil { sections[$0] }, help: entry.set == nil ? element.text(.help) : nil,
+                frame: frames.reduce(CGRect?.none) { bound, frame in bound?.union(frame) ?? frame })
             let spoken: String? = content?.text(.valueDescription).flatMap { text in text.isEmpty || text == value?.text ? nil : text }
             let interaction = Control.Interaction(
                 value: value, valueDescription: spoken, composing: content?.composing, enabled: element.flag(.enabled), focused: focus(element), selected: selected,
@@ -433,8 +431,8 @@ extension InterfaceTree {
                 return title?.cellLabel(in: held)?.text ?? cell.text(.header)
             }
             let collection = Control.Collection(
-                level: row?.values[.disclosureLevel]?.index, index: row.flatMap { $0.values[.index]?.index ?? $0.position ?? indexed[$0.id] },
-                parent: entry.parent.flatMap { refs[$0] }, disclosedBy: related(.disclosedByRow), total: total, sort: element.sort, column: column, scroll: scroll)
+                level: row?.values[.disclosureLevel]?.index, index: row.flatMap { $0.values[.index]?.index ?? $0.position ?? indexed[$0.id] }, parent: entry.parent.flatMap { refs[$0] },
+                disclosedBy: related(.disclosedByRow), total: total, sort: element.sort, column: column, scroll: scroll)
             let editable: ElementSnapshot<ElementID>? =
                 switch entry.kind {
                 case .text, .measure, .date: content
@@ -446,8 +444,7 @@ extension InterfaceTree {
             let text = Control.Text(
                 placeholder: element.text(.placeholderValue), selectedTextRanges: ranges.isEmpty ? nil : ranges, numberOfCharacters: counted,
                 insertionPointLineNumber: editable?.values[.insertionPointLineNumber]?.index, runs: runs[element.id])
-            let menu = Control.Menu(
-                mark: mark, shortcut: item?.shortcut, separated: separated.contains(element.id) ? true : nil, alternate: related(.menuItemPrimaryUIElement))
+            let menu = Control.Menu(mark: mark, shortcut: item?.shortcut, separated: separated.contains(element.id) ? true : nil, alternate: related(.menuItemPrimaryUIElement))
             let control = Control(
                 ref: ref, locator: locator, kind: entry.kind, role: role, subrole: element.subrole, presentation: presentation, interaction: interaction, menu: menu, collection: collection, text: text
             )
@@ -488,12 +485,11 @@ extension InterfaceTree {
             let buttons = [close, button(.minimizeButton), button(.zoomButton), button(.fullScreenButton)].compactMap(\.self).compactMap { refs[$0] }
             return Container(
                 ref: ref, locator: locator, kind: kind, title: kind == .menu ? anchor?.title ?? named(element)?.text : named(element)?.text ?? anchor?.title, help: element.text(.help),
-                document: element.document, edited: close.flatMap { held[$0]?.flag(.edited) }, fullScreen: element.flag(.fullScreen),
-                minimized: element.flag(.minimized) ?? row?.minimized, loaded: element.flag(.loaded), loadingProgress: element.values[.loadingProgress]?.number, window: window, frame: frame,
-                layer: row?.layer, closed: kind == .menu && (frame == nil || (!snapshot.windows.isEmpty && row?.onScreen != true)), modal: modal,
-                prompting: modal && (kind.isPrompting || frame != nil), focused: focus(element), parent: parent,
-                default: button(.defaultButton).flatMap { refs[$0] }, cancel: button(.cancelButton).flatMap { refs[$0] },
-                close: close.flatMap { refs[$0] }, windowButtons: buttons.isEmpty ? nil : buttons,
+                document: element.document, edited: close.flatMap { held[$0]?.flag(.edited) }, fullScreen: element.flag(.fullScreen), minimized: element.flag(.minimized) ?? row?.minimized,
+                loaded: element.flag(.loaded), loadingProgress: element.values[.loadingProgress]?.number, window: window, frame: frame, layer: row?.layer,
+                closed: kind == .menu && (frame == nil || (!snapshot.windows.isEmpty && row?.onScreen != true)), modal: modal, prompting: modal && (kind.isPrompting || frame != nil),
+                focused: focus(element), parent: parent, default: button(.defaultButton).flatMap { refs[$0] }, cancel: button(.cancelButton).flatMap { refs[$0] }, close: close.flatMap { refs[$0] },
+                windowButtons: buttons.isEmpty ? nil : buttons,
                 text: inner.filter { member in member.role == .staticText && member.worded && !claimed.contains(member.id) }.compactMap { $0.contentValue?.string }, runs: runs[element.id],
                 truncated: partial, opaque: heads.contains(element.id) && kind != .menu, controls: owned[element.id] ?? [])
         }

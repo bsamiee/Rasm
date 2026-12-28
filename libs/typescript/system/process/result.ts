@@ -2,11 +2,21 @@ import { Data, String } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { ProcessError } from '#/errors';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const decoder = new TextDecoder();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class ProcessResult extends Data.Class<{ readonly subject: string; readonly cwd?: string; readonly status: ChildProcessSpawner.ExitStatus; readonly stdoutBytes: Uint8Array; readonly stderr: string }> {
+class ProcessResult extends Data.Class<Pick<ProcessError, 'subject' | 'cwd'> & { readonly status: ChildProcessSpawner.ExitStatus; readonly stdoutBytes: Uint8Array; readonly stderrBytes: Uint8Array }> {
+    // --- [OUTPUT]
+
     get stdout() {
-        return new TextDecoder().decode(this.stdoutBytes);
+        return decoder.decode(this.stdoutBytes);
+    }
+
+    get stderr() {
+        return decoder.decode(this.stderrBytes);
     }
 
     get text() {
@@ -16,6 +26,8 @@ class ProcessResult extends Data.Class<{ readonly subject: string; readonly cwd?
     get lines(): readonly string[] {
         return [...String.linesIterator(this.text)];
     }
+
+    // --- [TERMINATION]
 
     hasExitCode(...codes: readonly number[]) {
         return this.status._tag === 'Exited' && codes.includes(this.status.code);

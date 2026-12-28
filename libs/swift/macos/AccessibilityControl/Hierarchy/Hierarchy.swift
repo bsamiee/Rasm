@@ -10,7 +10,6 @@ internal import MacOSSPI
 internal import MemberwiseInit
 internal import OrderedCollections
 internal import Processes
-internal import Synchronization
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -120,37 +119,6 @@ private struct HierarchyReader: Sendable {
         var stringTruncationRequested: Set<NSAccessibility.Attribute> = []
     }
 
-    private final class OmissionRetries: Sendable {
-        private let remaining = Mutex<[NSAccessibility.Attribute: Int?]>([:])
-        private let limit: Int
-
-        init(limit: Int) { self.limit = max(0, limit) }
-
-        func hasAttempts(for name: NSAccessibility.Attribute) -> Bool { remaining.withLock { $0[name, default: limit] != 0 } }
-
-        func recover(
-            _ name: NSAccessibility.Attribute, using read: () throws(AccessibilityError) -> AttributeObservation<AXElementHandle>
-        ) throws(AccessibilityError) -> AttributeObservation<AXElementHandle>? {
-            let attempts = remaining.withLock { ledger in
-                let available = ledger[name, default: limit]
-                ledger.updateValue(available.map { max(0, $0 - 1) }, forKey: name)
-                return available
-            }
-            let reply: AttributeObservation<AXElementHandle>? =
-                switch attempts {
-                case 0?: nil
-                default: try read()
-                }
-            switch reply {
-            case .value(.refused), .value(.malformed), .value(.truncated), .value(.unresolved), .refused, .unanswered, .malformed: return reply
-            case .value:
-                remaining.withLock { $0[name, default: limit] = nil }
-                return reply
-            default: return nil
-            }
-        }
-    }
-
     private let request: Hierarchy<Element>.Request
     private let priority: AccessibilityClient.Priority
     private let deadline: ContinuousClock.Instant?
@@ -160,11 +128,11 @@ private struct HierarchyReader: Sendable {
     private let relationships: OrderedSet<NSAccessibility.Attribute>
     private let traversed: OrderedSet<NSAccessibility.Attribute>
     private let protectionAttributes: OrderedSet<NSAccessibility.Attribute>
-    private let omissionRetries: OmissionRetries
+    private let recovery: AttributeRecovery?
 
     init(_ request: Hierarchy<Element>.Request, priority: AccessibilityClient.Priority, protecting: Bool) {
         (self.request, self.priority) = (request, priority)
-        omissionRetries = OmissionRetries(limit: request.omissionRetryLimit)
+        recovery = AttributeRecovery(retryingOmissions: request.retryingOmissions, protecting: protecting, limit: request.omissionRetryLimit)
         deadline = request.timeout.map { ContinuousClock.now.advanced(by: max(.zero, $0)) }
         (depth, arrayLimit) = (max(0, request.maxDepth), max(0, request.maxArrayCount))
         protectionAttributes = OrderedSet(contentProtectionAttributes.filter { _ in protecting })
@@ -264,7 +232,7 @@ private struct HierarchyReader: Sendable {
         }
         let fieldError = visible.firstNonNil { $0.failure(process: root.process?.pid, relationship: relationships.contains($0.name), childLimit: childLimit) }
         let error = read.error ?? fieldError ?? references.firstNonNil { bindings[$0]?[case: \.failure] }
-        let truncated = fields.contains { ($0.count ?? 0) - $0.offset > arrayLimit }
+        let truncated = fields.contains { $0.exceeds(arrayLimit) }
         let limits: OrderedDictionary<TraversalLimit, Bool> = [.attributes: read.hasOmittedAttributes, .array: truncated || read.hasOmittedDetails, .deadline: deadline.map { $0 <= .now } == true]
         let node = Hierarchy<Element>.Node(
             id: root, depth: visit.depth, source: read.source, fields: fields, edges: edges, actionNames: read.actionNames, parameterizedAttributeNames: read.parameterizedAttributeNames, error: error,
@@ -276,9 +244,7 @@ private struct HierarchyReader: Sendable {
             error == nil && accepted.count == references.count && read.actionNames?[case: \.failure] == nil && read.parameterizedAttributeNames?[case: \.failure] == nil
             && !read.descriptionResults.values.contains { $0[case: \.failure] != nil }
             && fields.allSatisfy { field in field.isComplete(arrayLimit: arrayLimit, childLimit: childLimit, relationships: relationships) }
-        let omitted =
-            childLimit < arrayLimit
-            && read.fields.contains { field in relationships.contains(field.name) && (field.count.map { $0 - field.offset } ?? field.observation.projected?.list?.count ?? 0) > childLimit }
+        let omitted = childLimit < arrayLimit && read.fields.contains { relationships.contains($0.name) && $0.exceeds(childLimit) }
         let cut = expand && (omitted || visit.depth == depth && !successors.isEmpty)
         return .init(children: successors.filter { _ in expand && visit.depth < depth }, isTruncated: cut, match: node, isComplete: complete)
     }
@@ -294,7 +260,7 @@ private struct HierarchyReader: Sendable {
 
     private func sample(_ root: Element, captured: Sample?, childLimit: Int, offsets: [NSAccessibility.Attribute: Int]) async throws(AccessibilityError) -> Sample {
         let previous = captured ?? Sample(fields: [])
-        let missing = Set(
+        lazy var missing = Set(
             previous.fields.filter { field in
                 let limit =
                     switch field.name {
@@ -302,20 +268,17 @@ private struct HierarchyReader: Sendable {
                     default: arrayLimit
                     }
                 switch field.observation {
+                case .malformed: return true
                 case .missing: return field.count == nil || limit > 0
                 case .value(.list(let items)): return field.count.map { items.count < min($0 - field.offset, limit) } == true
                 default: return field.observation.isOmitted && (required.contains(field.name) || contentProtectionAttributes.contains(field.name) || request.retryingOmissions)
                 }
             }.map(\.name))
         switch captured {
-        case let row? where request.mode.options?.required == true || row.error != .absent && row.error != .missing && missing.isEmpty: return row
+        case let row? where request.mode.options?.required == true || row.error == nil && missing.isEmpty: return row
         default: break
         }
-        let recovering =
-            switch (captured?.error, missing.isEmpty) {
-            case (.missing?, true): Set(previous.fields.map(\.name))
-            default: missing
-            }
+        let recovering = previous.error == .missing && missing.isEmpty ? Set(previous.fields.map(\.name)) : missing
         do throws(AccessibilityError) {
             return try await access(root) { element throws(AccessibilityError) in try read(element, previous: captured, recovering: recovering, childLimit: childLimit, offsets: offsets) }
         } catch where error.cause != .cancelled {
@@ -342,7 +305,7 @@ private struct HierarchyReader: Sendable {
             case .success(false): nil
             case .success(true): Sample(fields: batch.protectionFields)
             case .failure(let error) where error.cause == .cancelled: throw error
-            case .failure(let error): Sample(fields: batch.protectionFields, error: error)
+            case .failure(let error): Sample(fields: (try? batch.answered())?.protectionFields ?? [], error: error)
             }
         default: nil
         }
@@ -370,20 +333,16 @@ private struct HierarchyReader: Sendable {
         let batch =
             switch initial {
             case let probe? where ordinary.allSatisfy(protectionAttributes.contains): probe
-            default: try ProcessRequests.sample(until: deadline) { () throws(AccessibilityError) in element.attributes(ordinary, required: demanded, until: deadline, decoding: decoding) }
+            default:
+                try ProcessRequests.sample(until: deadline) { () throws(AccessibilityError) in
+                    element.attributes(ordinary, recovery: recovery, required: demanded, until: deadline, decoding: decoding, advertised: request.attributes == nil ? discovered : nil)
+                }
             }
         switch try withheld(batch) {
         case let evidence?: return evidence
         case nil: break
         }
         let answer = Result(catching: batch.answered)
-        let omitted = batch.ordered.filter { request.retryingOmissions && $0.observation.isOmitted && !demanded.contains($0.name) && omissionRetries.hasAttempts(for: $0.name) }.map(\.name)
-        let recovery = Result { () throws(AccessibilityError) in try recoverOmissions(omitted, on: element, discovered: discovered, decoding: decoding) }
-        let recovered: (values: [NSAccessibility.Attribute: AttributeObservation<AXElementHandle>], error: AccessibilityError?) =
-            switch recovery {
-            case .success(let reply): reply
-            case .failure(let error): ([:], error)
-            }
         let included = request.excludingRoles.isEmpty || batch.snapshotRole.map(request.excludingRoles.contains) == false
         let pages = (paged + relationships.elements).filter { included && needsRead($0) }.map { name in
             let limit: Int? =
@@ -404,9 +363,8 @@ private struct HierarchyReader: Sendable {
         let parameters = detail(included && request.includeParameterizedAttributes) { () throws(AccessibilityError) in
             try element.parameterizedAttributes(until: deadline).sorted { left, right in left.rawValue < right.rawValue }
         }
-        let retryingContent = !omitted.isEmpty || ordinary.contains { demanded.contains($0) && !protectionAttributes.contains($0) }
         let final: AXUIElement.Attributes? =
-            switch (pages.isEmpty, retryingContent, actions, parameters) {
+            switch (pages.isEmpty, batch.supplementedContent, actions, parameters) {
             case (true, false, nil, nil): nil
             default: try probe(element, decoding: decoding)
             }
@@ -417,64 +375,32 @@ private struct HierarchyReader: Sendable {
         let fetched = Dictionary(uniqueKeysWithValues: pages.map { ($0.name, $0) })
         let process = element.process
         func observed(_ name: NSAccessibility.Attribute) -> ElementSnapshot<AXElementHandle>.Field? {
-            let observation = final?.observations[name] ?? recovered.values[name] ?? batch.observations[name]
-            let error = final?.slotErrors[name] ?? batch.slotErrors[name]
+            let observation = final?.observations[name] ?? batch.observations[name]
+            let error = final?.observations[name] == nil ? batch.slotErrors[name] : final?.slotErrors[name]
             return fetched[name] ?? observation.map { .init(name: name, observation: $0, count: decoding.counts[name], error: error) }
         }
         let retained = prior.filter { name, field in
-            !recovering.contains(name) || observed(name)?.failure(process: process, relationship: relationships.contains(name), childLimit: childLimit) != nil
-                && field.observation.projected != nil
+            !recovering.contains(name) || observed(name)?.failure(process: process, relationship: relationships.contains(name), childLimit: childLimit) != nil && field.observation.projected != nil
         }
-        let fields = (projection.fields + relationships.elements).compactMap { name in
-            retained[name] ?? observed(name)
-        }
+        let fields = (projection.fields + relationships.elements).compactMap { name in retained[name] ?? observed(name) }
         let source: Hierarchy<Element>.Source =
             switch previous?.source {
             case .bulk?: .recovered
             default: .element
             }
         let overflow = max(parameters?[case: \.success]?.count ?? 0, actions?[case: \.success]?.count ?? 0) > arrayLimit
-        let pageError: AccessibilityError? = pages.firstNonNil { page in
-            switch page.error ?? page.countError {
-            case let error? where !error.isAbsent || retained[page.name] != nil: error
-            default: nil
-            }
-        }
+        let pageError: AccessibilityError? = pages.firstNonNil { page in [page.error, page.countError].compactMap(\.self).first { !$0.isAbsent || retained[page.name] != nil } }
         let retainedError: AccessibilityError? = projection.fields.firstNonNil { name in
             switch retained[name] {
             case .some where recovering.contains(name): observed(name)?.failure(process: process, relationship: relationships.contains(name), childLimit: childLimit)
             default: nil
             }
         }
-        let error = answer[case: \.failure] ?? recovered.error ?? pageError ?? retainedError
+        let error = answer[case: \.failure] ?? pageError ?? retainedError
         return Sample(
             fields: fields, actionNames: offered, descriptionResults: descriptions, parameterizedAttributeNames: parameters?.map { Array($0.prefix(arrayLimit)) }, source: source, error: error,
             hasOmittedAttributes: projection.truncated, hasOmittedDetails: overflow || decoding.truncated || previous?.hasOmittedDetails == true,
             stringTruncationRequested: previous?.stringTruncationRequested.intersection(retained.keys) ?? [])
-    }
-
-    private func recoverOmissions(
-        _ omitted: [NSAccessibility.Attribute], on element: AXUIElement, discovered: [NSAccessibility.Attribute], decoding: AttributeDecoding
-    ) throws(AccessibilityError) -> (values: [NSAccessibility.Attribute: AttributeObservation<AXElementHandle>], error: AccessibilityError?) {
-        let advertised: Set<NSAccessibility.Attribute> =
-            switch (omitted.first, request.attributes) {
-            case (nil, _): []
-            case (.some, nil): Set(discovered)
-            case (.some, .some): try Set(element.attributeNames(until: deadline))
-            }
-        let replies = omitted.filter(advertised.contains).map { name in
-            Result { () throws(AccessibilityError) in
-                try omissionRetries.recover(name) { () throws(AccessibilityError) in try element.observeAttribute(name, until: deadline, decoding: decoding) }.map { (name, $0) }
-            }
-        }
-        let values = replies.compactMap { try? $0.get() }
-        let failure: AccessibilityError? = replies.firstNonNil { reply in
-            switch reply {
-            case .success: nil
-            case .failure(let error): error
-            }
-        }
-        return (Dictionary(uniqueKeysWithValues: values), failure)
     }
 
     private func detail<Value>(_ requested: Bool, _ read: () throws(AccessibilityError) -> Value) -> Result<Value, AccessibilityError>? {
@@ -569,8 +495,8 @@ private struct HierarchyReader: Sendable {
                         }
                     }
                     sample = Sample(
-                        fields: values, source: .bulk, error: incomplete ? .missing : nil, hasOmittedAttributes: omitted,
-                        hasOmittedDetails: decoding.truncated, stringTruncationRequested: Set(truncating.map(\.name)))
+                        fields: values, source: .bulk, error: incomplete ? .missing : nil, hasOmittedAttributes: omitted, hasOmittedDetails: decoding.truncated,
+                        stringTruncationRequested: Set(truncating.map(\.name)))
                 }
                 return (AXElementHandle(raw), sample)
             }
@@ -626,37 +552,38 @@ extension AXUIElement {
         let total = count?[case: \.success]
         let countError = count?[case: \.failure]
         let start = limit.map { _ in min(max(0, offset), total ?? .max) } ?? 0
-        let result = Result { () throws(AccessibilityError) -> AttributeObservation<AXElementHandle> in
+        func field(_ observation: AttributeObservation<AXElementHandle>, reported: Int? = nil, error: AccessibilityError? = nil) -> ElementSnapshot<AXElementHandle>.Field {
+            let cardinality = reported ?? total ?? observation.projected?.element.map { _ in 1 }
+            return .init(name: name, observation: observation, count: cardinality, offset: start, error: error, countError: countError)
+        }
+        do throws(AccessibilityError) {
             switch (limit, countError?.cause) {
-            case (nil, _): return try observeAttribute(name, until: deadline, decoding: decoding)
+            case (nil, _): return field(try observeAttribute(name, until: deadline, decoding: decoding))
             case (_, .accessibility(let status)?) where status.code == .noValue: throw countError ?? .absent
-            case (let width?, let cause?) where width <= 0 && cause.isAbsent: throw cause
+            case (let width?, let cause?) where width <= 0 && cause.isAbsent: throw countError ?? cause
             case (_, .cancelled?), (_, .noSuchProcess?), (_, .notOpen?): throw countError ?? .notOpen
             case (let width?, _):
                 let length = min(max(0, width), decoding.arrayLimit, (total ?? .max) - start)
                 switch length {
-                case 0: return .value(.list(values: []))
-                case _ where !decoding.admitsContainer(at: 1): return .value(.truncated)
+                case 0: return field(.value(.list(values: [])))
+                case _ where !decoding.admitsContainer(at: 1): return field(.value(.truncated))
                 default:
-                    let items = try ProcessRequests.sample(until: deadline) { () throws(AccessibilityError) in
-                        try attributeValues(name, in: start..<(start + length), until: deadline, decoding: decoding).required(or: .missing)
-                    }
-                    return .value(.list(values: items))
+                    let slice = try ProcessRequests.sample(until: deadline) { () throws(AccessibilityError) in try page(name, in: start..<(start + length), until: deadline) }
+                    return field(.init(answer: .success, raw: slice.values, for: name, decoding: decoding), reported: slice.total)
                 }
             }
+        } catch {
+            let observation: AttributeObservation<AXElementHandle> =
+                switch error.cause {
+                case .accessibility(let status): .init(answer: status.code, raw: nil)
+                case .missing, .absent: .missing
+                case .null: .null
+                case .malformed: .malformed
+                case .notOpen: .refused(.invalidUIElement)
+                default: .unanswered
+                }
+            return field(observation, error: error)
         }
-        let observation: AttributeObservation<AXElementHandle> =
-            switch result {
-            case .success(let observed): observed
-            case .failure(.accessibility(let status)): .init(answer: status.code, raw: nil)
-            case .failure(.missing), .failure(.absent): .missing
-            case .failure(.null): .null
-            case .failure(.malformed): .malformed
-            case .failure(.notOpen): .refused(.invalidUIElement)
-            case .failure: .unanswered
-            }
-        let cardinality = total ?? observation.projected?.element.map { _ in 1 }
-        return .init(name: name, observation: observation, count: cardinality, offset: start, error: result[case: \.failure], countError: countError)
     }
 }
 
@@ -729,6 +656,13 @@ extension ElementSnapshot.Field where Reference == AXElementHandle {
 }
 
 extension ElementSnapshot.Field {
+    fileprivate func exceeds(_ limit: Int) -> Bool {
+        switch count {
+        case let total?: total - offset > limit
+        case nil: (observation.projected?.list?.count ?? 0) > limit || nextOffset(requesting: limit) != nil
+        }
+    }
+
     fileprivate func isComplete(arrayLimit: Int, childLimit: Int, relationships: OrderedSet<NSAccessibility.Attribute>) -> Bool {
         let relationship = relationships.contains(name)
         switch observation {
@@ -750,7 +684,7 @@ extension ElementSnapshot.Field {
 }
 
 extension AttributeValue {
-    fileprivate var isComplete: Bool {
+    var isComplete: Bool {
         switch self {
         case .malformed, .refused, .unresolved, .truncated: false
         case .list(let values): values.allSatisfy(\.isComplete)

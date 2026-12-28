@@ -88,7 +88,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
             + run.Entry.Fields.ToSeq().Map(field => (View)new Flex(PhysicalAxis.Horizontal,
                 new Text(asked.Marked(field.Key, culture)) { Role = TypeRole.Note },
                 new Text(asked.Marked(field.Value, culture)) { Role = TypeRole.Code }) { Style = StyleRole.Chip })
-            + (run.Count > 1 ? Seq(CommandAppearance.Badge(run.Count.ToString(culture)) with {
+            + (run.Count > 1 ? Seq(CommandAppearance.Badge(culture.Figure(run.Count)) with {
                 Spoken = Accessible.Derived with { Label = Readout.Words.Write(culture, "Log.Repeated", ("count", run.Count)) },
             }) : [])) {
             Style = ElementStyle.None with { States = signal },
@@ -111,7 +111,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
                 Key = shown.Key,
                 Kind = ControlKind.Button,
                 Content = [new Layers { Style = new(StyleRole.Status) { States = Signal(level) } }, new Text(label),
-                    new Text(group.Count.ToString(culture)) { Role = TypeRole.Note }],
+                    new Text(culture.Figure(group.Count)) { Role = TypeRole.Note }],
             };
         })).IfNone([]) + Query.Field.Map<View>(static field => field).ToSeq();
         return entries.IsEmpty ? None : Some<View>(new Flex(PhysicalAxis.Horizontal, entries) {

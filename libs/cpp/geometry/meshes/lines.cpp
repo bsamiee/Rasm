@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -24,7 +25,6 @@
 #include "atlas.hpp"
 #include "graphics/shading/primitives.h"
 #include "lines.hpp"
-#include "refinement.hpp"
 #include "scene.hpp"
 #include "topology.hpp"
 
@@ -74,8 +74,7 @@ auto drawn(std::span<const mesh_line_point> points, bool closed, std::uint32_t l
     std::partial_sum(lengths.begin(), lengths.end(), std::ranges::next(starts.begin()));
     return std::views::indices(steps) | std::views::transform([&](std::size_t index) {
         return Piece{
-            .segment = {.start = points[index], .end = after(index), .along = {.x = starts[index], .y = starts[index + 1UZ]}, .line = line},
-            .facings = {Eigen::Vector3f::Zero(), Eigen::Vector3f::Zero()}
+            .segment = {.start = points[index], .end = after(index), .along = {starts[index], starts[index + 1UZ]}, .line = line}, .facings = {Eigen::Vector3f::Zero(), Eigen::Vector3f::Zero()}
         };
     }) | std::ranges::to<std::vector>();
 }
@@ -83,10 +82,7 @@ auto drawn(std::span<const mesh_line_point> points, bool closed, std::uint32_t l
 auto bare_piece(const Eigen::Vector3f& start, const Eigen::Vector3f& end, std::uint32_t line, const Eigen::Vector3f& first, const Eigen::Vector3f& second) -> Piece {
     return {
         .segment =
-            {.start = {.place = packed(start), .width = 0.0F, .pressure = 1.0F},
-                .end = {.place = packed(end), .width = 0.0F, .pressure = 1.0F},
-                .along = {.x = 0.0F, .y = (end - start).norm()},
-                .line = line},
+            {.start = {.place = packed(start), .width = 0.0F, .pressure = 1.0F}, .end = {.place = packed(end), .width = 0.0F, .pressure = 1.0F}, .along = {0.0F, (end - start).norm()}, .line = line},
         .facings = {first, second}
     };
 }
@@ -172,11 +168,8 @@ auto contacts(const Scene& scene, const mesh_edge_search& search, const Progress
 // --- [NEAREST]
 
 auto measure(RTCPointQueryFunctionArguments* arguments) -> bool {
-    const auto& search = *static_cast<const Search*>(arguments->userPtr);
-    const float radius = search.visit.get()(search.lines.get().from(arguments->primID, search.point), arguments->query->radius);
-    const bool shrunk = radius < arguments->query->radius;
-    arguments->query->radius = radius;
-    return shrunk;
+    const auto& asked = *static_cast<const Search*>(arguments->userPtr);
+    return narrowed(*arguments->query, asked.visit.get()(asked.lines.get().from(arguments->primID, asked.point), arguments->query->radius));
 }
 
 auto away_from(const mesh_lines& lines, std::uint32_t segment, const Eigen::Vector3f& axis) -> float {
@@ -188,8 +181,6 @@ auto away_from(const mesh_lines& lines, std::uint32_t segment, const Eigen::Vect
 constexpr auto same_way = 1.4F;
 
 auto nearer(const Nearest& first, const Nearest& second) -> Nearest { return second.outside < first.outside || (second.outside <= first.outside && second.segment > first.segment) ? second : first; }
-
-constexpr Nearest farthest{.segment = 0U, .share = 0.0F, .distance = std::numeric_limits<float>::infinity(), .outside = std::numeric_limits<float>::infinity()};
 
 auto found_nearest(const Nearest& found) -> std::optional<Nearest> { return std::isfinite(found.distance) ? std::optional{found} : std::nullopt; }
 
@@ -246,15 +237,13 @@ inline constexpr auto each_nearest = [](this const auto& self,
     const bool read = candidates.size() <= most_candidates || block.side <= 2U;
     std::ranges::for_each(members | std::views::take(read ? std::ssize(members) : 0Z), [&](std::uint32_t member) {
         const auto& at = *places[member];
-        std::invoke(visit, member, found_nearest(std::ranges::fold_left(candidates, farthest, [&](const Nearest& held, const Nearest& candidate) {
+        std::invoke(visit, member, found_nearest(std::ranges::fold_left(candidates, Nearest{}, [&](const Nearest& held, const Nearest& candidate) {
             const auto here = lines.from(candidate.segment, at.place);
             return here.outside <= reach && away_from(lines, here.segment, at.facing) < same_way ? nearer(held, here) : held;
         })));
     });
-    std::ranges::for_each(std::views::indices(read ? 0U : 4U), [&](std::uint32_t index) {
-        const auto part = block.quarter(index);
-        const auto inside = members | std::views::filter([&](std::uint32_t member) { return part.holds(member % across, member / across); }) | std::ranges::to<std::vector>();
-        std::ranges::for_each(std::views::single(part) | std::views::take(inside.empty() ? 0 : 1), [&](const Block& held) { self(lines, places, across, held, inside, reach, visit); });
+    parted(block, block.side / 2U, std::span{members}.first(read ? 0UZ : members.size()), across, [&](const Block& part, const std::vector<std::uint32_t>& inside) {
+        self(lines, places, across, part, inside, reach, visit);
     });
 };
 
@@ -313,27 +302,22 @@ mesh_lines::mesh_lines(const std::vector<geometry::meshes::Piece>& pieces)
 
 auto mesh_lines::from(std::uint32_t segment, const Eigen::Vector3f& point) const -> geometry::meshes::Nearest {
     const auto& held = segments[segment];
-    const Eigen::Vector3f start = geometry::meshes::vector_of(held.start.place);
-    const Eigen::Vector3f side = geometry::meshes::vector_of(held.end.place) - start;
-    const float length = side.squaredNorm();
-    const float share = length > 0.0F ? std::clamp(side.dot(point - start) / length, 0.0F, 1.0F) : 0.0F;
-    const float distance = (start + share * side - point).norm();
+    const float share = geometry::meshes::share_along<3>(geometry::meshes::vector_of(held.start.place), geometry::meshes::vector_of(held.end.place), point);
+    const float distance = (place({.segment = segment, .share = share}) - point).norm();
     return {.segment = segment, .share = share, .distance = distance, .outside = std::max(0.0F, distance - 0.5F * std::lerp(held.start.width, held.end.width, share))};
 }
 
 auto mesh_lines::near(const Eigen::Vector3f& point, float reach, const std::function<float(const geometry::meshes::Nearest&, float)>& visit) const -> void {
-    geometry::meshes::Search search{.lines = *this, .visit = visit, .point = point};
-    RTCPointQuery query{.x = point.x(), .y = point.y(), .z = point.z(), .time = 0.0F, .radius = reach};
-    RTCPointQueryContext context;
-    rtcInitPointQueryContext(&context);
-    rtcPointQuery(tree.get(), &query, &context, geometry::meshes::measure, &search);
+    geometry::meshes::Search asked{.lines = *this, .visit = visit, .point = point};
+    auto query = geometry::meshes::query_at(point, reach);
+    geometry::meshes::search(tree.get(), query, geometry::meshes::measure, &asked);
 }
 
 auto mesh_lines::nearest(const Eigen::Vector3f& point, const Eigen::Vector3f& facing, float reach) const -> std::optional<geometry::meshes::Nearest> {
-    auto held = geometry::meshes::farthest;
+    geometry::meshes::Nearest held;
     const auto closer = [&](const geometry::meshes::Nearest& found, float radius) {
         const bool counts = found.outside <= radius && geometry::meshes::away_from(*this, found.segment, facing) < geometry::meshes::same_way;
-        held = geometry::meshes::nearer(held, counts ? found : geometry::meshes::farthest);
+        held = geometry::meshes::nearer(held, counts ? found : geometry::meshes::Nearest{});
         return counts ? found.outside : radius;
     };
     near(point, reach, std::ref(closer));
@@ -385,7 +369,7 @@ extern "C" mesh_status mesh_lines_measure(
     const mesh_lines* lines, const mesh_scene* scene, const mesh_site* _Nullable sites, size_t count, float reach, packed_float3 up, mesh_line_reading* _Nullable readings) noexcept {
     return geometry::meshes::boundary([&] {
         const Eigen::Vector3f above = geometry::meshes::vector_of(up).stableNormalized();
-        const auto read = [&](const geometry::meshes::Surface_point& point) {
+        const auto read = [&](const geometry::meshes::Surface_point& point, const mesh_site&) {
             const geometry::meshes::Texel_place at{.place = point.place(), .facing = point.face()};
             return lines->nearest(at.place, at.facing, reach)
                 .transform([&](const geometry::meshes::Nearest& found) { return geometry::meshes::reading(*lines, found, at, above); })
@@ -410,7 +394,7 @@ extern "C" mesh_status mesh_atlas_lines_measure(const mesh_atlas* atlas,
         const auto count = std::size_t{window->width} * window->height;
         const auto distances = geometry::meshes::wanted(planes->distances, count);
         const auto heights = geometry::meshes::wanted(planes->heights, count);
-        const auto strokes = geometry::meshes::wanted(planes->strokes, count);
+        const auto strokes = geometry::meshes::wanted<4>(planes->strokes, count);
         const auto numbers = geometry::meshes::wanted(planes->lines, count);
         const Eigen::Vector3f above = geometry::meshes::vector_of(up).stableNormalized();
         const auto cells = atlas->cells(*window);
@@ -433,18 +417,17 @@ extern "C" mesh_status mesh_atlas_lines_measure(const mesh_atlas* atlas,
             };
             constexpr std::uint32_t largest = 16U;
             const auto across = patch.window.width;
-            std::ranges::for_each(std::views::indices(64U), [&](std::uint32_t part) {
-                const geometry::meshes::Block block{.x = part % 8U * largest, .y = part / 8U * largest, .side = largest};
-                const auto shown = [&](std::uint32_t texel) { return places[texel].has_value() && block.holds(texel % across, texel / across); };
-                const auto members = std::views::indices(static_cast<std::uint32_t>(places.size())) | std::views::filter(shown) | std::ranges::to<std::vector>();
-                std::ranges::for_each(std::views::single(block) | std::views::take(members.empty() ? 0 : 1),
-                    [&](const geometry::meshes::Block& held) { geometry::meshes::each_nearest(*lines, places, across, held, members, reach, visit); });
-            });
+            const auto shown =
+                std::views::indices(static_cast<std::uint32_t>(places.size())) | std::views::filter([&](std::uint32_t texel) { return places[texel].has_value(); }) | std::ranges::to<std::vector>();
+            geometry::meshes::parted(
+                {.x = 0U, .y = 0U, .side = geometry::meshes::cell_side}, largest, shown, across, [&](const geometry::meshes::Block& block, const std::vector<std::uint32_t>& members) {
+                    geometry::meshes::each_nearest(*lines, places, across, block, members, reach, visit);
+                });
             geometry::meshes::over(patch, *window, [&](std::size_t place, std::size_t texel) {
                 const auto& held = readings[texel];
                 geometry::meshes::put(distances, place, [&] { return held.distance; });
                 geometry::meshes::put(heights, place, [&] { return held.height; });
-                geometry::meshes::put(strokes, place, [&] { return packed_float4{held.along, held.side, held.width, held.pressure}; });
+                geometry::meshes::put(strokes, place, [&] { return std::array{held.along, held.side, held.width, held.pressure}; });
                 geometry::meshes::put(numbers, place, [&] { return held.line; });
             });
         };

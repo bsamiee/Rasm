@@ -6,8 +6,8 @@ version = "0.1.0"
 
 dependencies = [
     "pytest",
+    "rasm-fonts",
     "rasm-foundry",
     "rasm-testing[fonts,telemetry]", # Probe fonts and outcome settlement
-    "rasm-typography",
     "sysexits",                      # Exit statuses of refused commands
 ]

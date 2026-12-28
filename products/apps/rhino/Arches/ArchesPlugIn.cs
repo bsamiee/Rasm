@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
-using Arches.Commands;
-using Arches.Modeling;
+using Arches.Placement;
 using Arches.Viewport;
 using Arches.Walls;
 using Rasm.Editing;
@@ -28,13 +27,14 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     private static readonly Seq<Seq<ArchFamily>> s_families = [
         [ArchFamily.Circular, ArchFamily.Horseshoe], [ArchFamily.Gothic, ArchFamily.Ogee],
-        [ArchFamily.ThreeCentered, ArchFamily.FourCentered], [ArchFamily.Multifoil, ArchFamily.Catenary, ArchFamily.Flat],
+        [ArchFamily.ThreeCentered, ArchFamily.FourCentered], [ArchFamily.Persian, ArchFamily.Kalil], [ArchFamily.Multifoil, ArchFamily.Catenary, ArchFamily.Flat],
     ];
 
     private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones];
 
-    private static readonly CommandItem<Macro>.Run s_edit = new(new CommandPresentation(nameof(ArchEditing.Edit)) { Help = "Edit arches by typing their values", Icon = Icon(nameof(ArchEditing.Edit)) },
-        Macro.Of(ArchPlacement.Definition, ScriptWord.Create(nameof(ArchEditing.Edit))));
+    private static readonly CommandItem<Macro> s_edit = ArchPlacement.Definition.Item(MacroStep.Word(nameof(ArchEditing.Edit))) with {
+        Presentation = new(nameof(ArchEditing.Edit)) { Help = "Edit arches by typing their values", Icon = Icon(nameof(ArchEditing.Edit)) },
+    };
 
     private static readonly DocumentData<bool> s_holdsArches = new(DictionaryCodec.Json<bool>(nameof(Arches), version: 1), Default: false,
         static (doc, _) => ArchObjects.Definition.States(doc).Read.Map(static arches => !arches.IsEmpty), static (_, _) => unitIO);
@@ -56,8 +56,8 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         ],
         Toolbars = new RuiFile {
             Toolbars = [new ToolbarDefinition(s_title, [
-                .. s_families.Map(static group => group.Bind(Items).Strict()),
-                [ArchSnap.Item, s_edit, .. s_actions.Map<CommandItem<Macro>>(static action => action.Item)],
+                .. s_families.Map(static group => group.Map(static family => Item(family)).Strict()),
+                [ArchSnap.Item, s_edit, .. s_actions.Map(static action => action.Item())],
             ])],
         },
     };
@@ -100,14 +100,18 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     internal static IconResource Icon(string name) => new IconResource.Embedded(typeof(ArchesPlugIn).Assembly, $"{name}.svg");
 
-    private static Seq<CommandItem<Macro>> Items(ArchFamily family)
-        => (ArchPlacement.Definition.Items(ArchPlacement.Type) with {
-            Arrangement = ItemArrangement.FlyoutUnderCommand,
-            Fixed = [ArchPlacement.Type.To(family.Types[0])],
-            Stops = family.Types,
-            Alternate = [ArchPlacement.BothSides.To(value: true)],
-            AlternateHelp = static (shown, effects) => string.Join(", ", shown.Caption.Cons(effects)),
-            Presented = static type => new(type.Key) { Caption = type.Title, Help = type.Help, Icon = Icon(type.Key) },
-            Whole = new(family.Key + nameof(Arch)) { Caption = family.Title, Help = $"{family.Title} arch: {family.Forms}", Icon = Icon(family.Types[0].Key) },
-        }).Groups.Flatten();
+    internal static string Listed(ArchFamily family) => string.Join(", ", family.Types.Map(static type => type.Title));
+
+    private static CommandItem<Macro> Item(ArchFamily family)
+        => Item(family.Types[0], new(family.Key + nameof(Arch)) { Caption = family.Title, Help = $"{family.Title} arch: {Listed(family)}", Icon = Icon(family.Types[0].Key) }) with {
+            Groups = [family.Types.Map(static type => Item(type, new(type.Key) { Caption = type.Title, Help = type.Help, Icon = Icon(type.Key) }))],
+        };
+
+    private static CommandItem<Macro> Item(ArchType type, CommandPresentation shown)
+        => ArchPlacement.Definition.Item(MacroStep.Of(ArchPlacement.Type, type)) with {
+            Presentation = shown,
+            Alternate = ArchPlacement.Definition.Item(MacroStep.Of(ArchPlacement.Type, type), MacroStep.Of(ArchPlacement.BothSides, value: true)) with {
+                Presentation = shown with { Help = shown.Caption, Notes = [ArchPlacement.BothSides.Help.IfNone(ArchPlacement.BothSides.Name)] },
+            },
+        };
 }

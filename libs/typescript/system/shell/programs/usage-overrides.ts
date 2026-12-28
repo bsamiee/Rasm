@@ -2,12 +2,13 @@ import type { Usage } from '#/programs/usage';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+// --- [OPERANDS]
+
 const word = {} as const;
 const words = { count: 'rest' } as const;
 const file = { roles: ['read'] } as const;
 const files = { ...file, count: 'rest' } as const;
 const trees = { ...files, isRecursive: true } as const;
-const copy = { roles: ['read', 'copy'] } as const;
 const edits = { roles: ['read', 'write'], count: 'rest' } as const;
 const writes = { roles: ['write'], count: 'rest' } as const;
 const deletes = { roles: ['delete'], count: 'rest' } as const;
@@ -23,7 +24,7 @@ const variables = { ...variable, count: 'rest' } as const;
 const user = { roles: ['user'] } as const;
 const host = { roles: ['host'] } as const;
 const container = { roles: ['container'] } as const;
-const assignment = { roles: ['assignment'] } as const;
+const assignments = { roles: ['assignment'], count: 'rest' } as const;
 const unset = { roles: ['unset'] } as const;
 const placeholder = { roles: ['placeholder'] } as const;
 const code = { roles: ['code'] } as const;
@@ -32,8 +33,11 @@ const shell = { roles: ['shell'] } as const;
 const script = { roles: ['script'] } as const;
 const scripts = { ...script, count: 'rest' } as const;
 const command = { roles: ['command'], count: 'rest' } as const;
-const suffix = { roles: ['suffix'] } as const;
 const wrapper = { operands: [command], interspersed: 0 } as const;
+const inFolder = { ...writes, isRecursive: true, count: 'optional', implicit: true } as const;
+
+// --- [PLACEHOLDERS]
+
 const paths = /\{(?:\/{1,2}|\/?\.)?\}/v;
 const replacements = /\{\d*(?:\/{1,2}|\/?\.)\}|\{\d+\}|\{[#%]\}|\{\d*=[\s\S]*?=\}/v;
 const placeholders = {
@@ -41,7 +45,6 @@ const placeholders = {
     parallel: new RegExp(globalThis.String.raw`\{\}|${replacements.source}`, 'u'),
     plus: /\{\d*(?:\+\/|\+\.{1,3}|\.{2,3}|\/\.{2,3}|##|0[#%]|agrp|argument|argument-1|choose_k|hgrp|host|seq-1|sshlogin|uniq)\}|\{(?::-|:\d|[#%,\/^])[^\}]+\}/v,
 } as const;
-const inFolder = { ...writes, isRecursive: true, count: 'optional', implicit: true } as const;
 const findExec = { roles: ['command'], terminators: [';', '+'], placeholders: /\{\}/v } as const;
 const findOperators = ['!', '(', ')', ','] as const;
 const findOk = { ...findExec, terminators: [';'] } as const;
@@ -60,10 +63,25 @@ const toggle = (argument: Argument, change: Argument, ...flags: readonly string[
 const launch = (...names: readonly string[]) => names.map((name) => ({ name, ...wrapper }));
 const interpret = (codes: readonly string[], ...rest: readonly Argument[]) => ({ operands: [unless(optional(program), ...codes), ...rest], input: unless(code, ...codes), interspersed: 0 }) as const;
 const eitherDash = (flags: string) => flags.replaceAll(/(?<=^| )-[^ =]+/gv, '-$&|$&');
+
 const cargoFmt = { flags: '--check --all -p|--package= --manifest-path= --message-format=', values: { '--manifest-path': file } } as const;
 const swiftLint = { flags: '--fix|--autocorrect', operands: toggle(trees, edits, '--fix') } as const;
+const rsyncSource = { ...trees, remotes: true } as const;
+const rsyncCopy = { ...folder, remotes: true, minimumOperands: 2 } as const;
+const rsyncPreview = ['-n', '--dry-run', '--list-only'] as const;
+const dockerCopy = {
+    name: 'cp',
+    operands: [
+        { ...trees, count: 'one', remotes: true },
+        { ...folder, remotes: true },
+    ],
+} as const;
+const dockerExec = { values: { '-w': directory, '-u': user, '-e': { roles: assignments.roles } }, operands: [container, command], interspersed: 0 } as const;
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 const usageOverrides: readonly (typeof Usage.Encoded)[] = [
-    { name: 'cat', operands: [files], input: copy, output: stdout, abbreviates: true },
+    { name: 'cat', operands: [files], input: { roles: ['read', 'copy'] }, output: stdout, abbreviates: true },
     { name: 'cp', values: { '-t': target }, operands: [...toggle(files, trees, '-R', '-r', '-a'), unless(target, '-t')], abbreviates: true },
     { name: 'mv', values: { '-t': target }, operands: [moves, unless(target, '-t')], abbreviates: true },
     { name: 'rm', flags: '-R|-r|--recursive', operands: toggle(deletes, removals, '-R'), abbreviates: true },
@@ -71,8 +89,10 @@ const usageOverrides: readonly (typeof Usage.Encoded)[] = [
     {
         name: 'rsync',
         operands: [
-            ...toggle({ ...trees, remotes: true }, { ...moves, isKept: true }, '--remove-source-files'),
-            ...toggle({ ...folder, remotes: true }, { roles: ['create', 'write', 'delete'], isKept: true }, '--delete', '--del', '--delete-before', '--delete-during', '--delete-delay', '--delete-after', '--delete-excluded'),
+            unless(when({ ...rsyncSource, roles: moves.roles, filesOnly: true, minimumOperands: rsyncCopy.minimumOperands }, '--remove-source-files'), ...rsyncPreview),
+            rsyncSource,
+            ...toggle(rsyncCopy, { roles: ['create', 'write', 'delete'], isKept: true }, '--delete', '--del', '--delete-before', '--delete-during', '--delete-delay', '--delete-after', '--delete-excluded').map((argument) => unless(argument, ...(argument.unless ?? []), ...rsyncPreview)),
+            unless(when({ ...rsyncCopy, roles: file.roles }, '-n', '--dry-run'), '--list-only'),
         ],
     },
     {
@@ -97,7 +117,7 @@ const usageOverrides: readonly (typeof Usage.Encoded)[] = [
     { name: 'sort', values: { '-o': target }, operands: [files], input: file, output: unless(stdout, '-o'), abbreviates: true },
     { name: 'uniq', operands: [optional(file), optional(target)], input: file, output: stdout, abbreviates: true },
     { name: 'tr', operands: [word, optional(word)], input: file, output: stdout, abbreviates: true },
-    { name: 'tee', operands: [targets], input: copy, output: stdout, abbreviates: true },
+    { name: 'tee', operands: [targets], input: { roles: ['read', 'copy'] }, output: stdout, abbreviates: true },
     { name: 'shred', operands: [{ roles: ['write', 'delete'], count: 'rest' }], abbreviates: true },
     { name: 'trash', aliases: ['rimraf'], operands: [removals] },
     { name: 'mktemp', operands: [optional(word)], output: stdout, abbreviates: true },
@@ -105,7 +125,7 @@ const usageOverrides: readonly (typeof Usage.Encoded)[] = [
     { name: 'screencapture', operands: [targets] },
     { name: 'base64', flags: '-i|--input= -o|--output=', values: { '-i': file, '-o': target }, operands: [optional(file)], input: unless(file, '-i'), output: unless(stdout, '-o'), abbreviates: true },
     { name: 'shuf', flags: '-e|--echo -i|--input-range= -n|--head-count= -o|--output=', values: { '-o': target }, operands: [unless(optional(file), '-e', '-i'), when(words, '-e')], input: unless(file, '-e', '-i'), output: unless(stdout, '-o'), abbreviates: true },
-    { name: 'sed', flags: '-i|--in-place[=]', values: { '-f': file, '-i': suffix }, operands: [unless(word, '-e', '-f'), ...toggle(files, edits, '-i')], input: unless(file, '-i'), output: unless(stdout, '-i'), abbreviates: true },
+    { name: 'sed', flags: '-i|--in-place[=]', values: { '-f': file, '-i': { roles: ['suffix'] } }, operands: [unless(word, '-e', '-f'), ...toggle(files, edits, '-i')], input: unless(file, '-i'), output: unless(stdout, '-i'), abbreviates: true },
     { name: 'sd', operands: [word, word, ...toggle(edits, files, '-p')], input: file, output: stdout },
     { name: 'awk', values: { '-f': program }, operands: [unless(code, '-f'), files], input: file, output: stdout },
     { name: 'grep', values: { '-f': file }, operands: [unless(word, '-e', '-f'), ...toggle(files, trees, '-R', '-r')], input: file, output: stdout, abbreviates: true },
@@ -139,13 +159,13 @@ const usageOverrides: readonly (typeof Usage.Encoded)[] = [
     { name: 'yq', flags: '-i|--inplace -n|--null-input --from-file=', values: { '--from-file': file }, operands: [unless(word, '--from-file'), ...toggle(files, edits, '-i')], input: unless(file, '-n'), output: unless(stdout, '-i') },
     { name: 'duckdb', aliases: ['sqlite3'], flags: '-c= -s= -f= -cmd= -init= -no-stdin', values: { '-c': code, '-s': code, '-cmd': code, '-f': program, '-init': program }, operands: [optional(edits), { ...code, count: 'rest' }], input: unless(code, '-c', '-s', '-f', '-no-stdin'), output: stdout },
     { name: 'hyperfine', values: { '-p': script, '-s': script, '-c': script, '-C': script, '--export-json': target }, output: stdout },
-    { name: 'printf', flags: '-v=', values: { '-v': variable }, operands: [words], output: unless(stdout, '-v') },
+    { name: 'printf', flags: '-v=', values: { '-v': variable }, operands: [words], output: unless(stdout, '-v'), interspersed: 0 },
     { name: 'print', flags: '-a -b -c -D -e -i -l -m -n -N -o -O -p -P -r -R -s -S -z -C= -f= -u= -v= -x= -X=', values: { '-v': variable }, operands: [words], output: unless(stdout, '-v') },
     { name: 'test', aliases: ['['], flags: '-b= -c= -d= -e= -f= -g= -h= -k= -n= -p= -r= -s= -t= -u= -v= -w= -x= -z= -G= -L= -N= -O= -R= -S= -a -o -eq -ne -lt -le -gt -ge -nt -ot -ef', values: { '-v': variable }, operands: [words] },
     { name: 'declare', aliases: ['typeset', 'local', 'export', 'readonly'], flags: '-a -A -E -f -F -g -h -H -i -I -k -l -L -m -n -p -r -R -t -T -u -U -W -x -z -Z', operands: toggle(words, variables, '-a', '-A', '-i', '-n') },
     { name: 'integer', aliases: ['float'], operands: [variables] },
     { name: 'echo', operands: [words], output: stdout },
-    { name: 'read', flags: '-t= -p= -d= -n= -u= -a= -r', values: { '-a': variable }, operands: [variables], input: file },
+    { name: 'read', flags: '-t= -p= -d= -n= -N= -u= -a= -A -i= -r -s -e -E', values: { '-a': variable }, operands: [variables], input: file, interspersed: 0 },
     { name: 'mapfile', aliases: ['readarray'], flags: '-d= -n= -O= -s= -u= -C= -c= -t', operands: [optional(variable)], input: file },
     { name: 'getopts', operands: [word, variable, words] },
     { name: 'wait', flags: '-p= -f -n', values: { '-p': variable }, operands: [words] },
@@ -166,32 +186,18 @@ const usageOverrides: readonly (typeof Usage.Encoded)[] = [
     },
     { name: 'python', aliases: ['python3'], flags: '-c=... -m=...', values: { '-c': code }, ...interpret(['-c', '-m'], words) },
     { name: 'node', aliases: ['tsx'], flags: '-e|--eval= -p|--print=', values: { '-e': code, '-p': code }, ...interpret(['-e', '-p'], words) },
-    { name: 'perl', aliases: ['ruby'], flags: '-e= -E= -i[=] -a -n -p -w', values: { '-e': code, '-E': code, '-i': suffix }, ...interpret(['-e', '-E'], ...toggle(files, edits, '-i')) },
+    { name: 'perl', aliases: ['ruby'], flags: '-e= -E= -i[=] -a -n -p -w', values: { '-e': code, '-E': code, '-i': { roles: ['suffix'] } }, ...interpret(['-e', '-E'], ...toggle(files, edits, '-i')) },
     { name: 'osascript', values: { '-e': code }, ...interpret(['-e'], words) },
     { name: 'Blender', aliases: ['blender'], flags: '-P|--python= --python-expr= -b|--background', values: { '-P': program, '--python-expr': code }, operands: [optional(edits)] },
     { name: 'ssh', values: { '-l': user, '-J': host, '-F': file, '-i': file }, operands: [host, scripts], input: unless(shell, '-n', '-f', '-N', '-O', '-G', '-V', '-Q'), output: stdout, interspersed: 1 },
-    {
-        name: 'docker',
-        commands: [
-            { name: 'exec', values: { '-w': directory, '-u': user, '-e': assignment }, operands: [container, command], interspersed: 0 },
-            { name: 'run', flags: '-w|--workdir= -u|--user= -e|--env= -v|--volume= --rm', values: { '-w': directory, '-u': user, '-e': assignment }, operands: [container, command], interspersed: 0 },
-            {
-                name: 'cp',
-                operands: [
-                    { ...trees, count: 'one', remotes: true },
-                    { ...folder, remotes: true },
-                ],
-            },
-            { name: 'compose', commands: ['exec', 'run'].map((name) => ({ name, values: { '-w': directory, '-u': user, '-e': assignment }, operands: [container, command], interspersed: 0 })) },
-        ],
-    },
+    { name: 'docker', commands: [{ name: 'exec', ...dockerExec }, { name: 'run', flags: '-w|--workdir= -u|--user= -e|--env= -v|--volume= --rm', ...dockerExec }, dockerCopy, { name: 'container', commands: [dockerCopy] }, { name: 'compose', commands: ['exec', 'run'].map((name) => ({ name, ...dockerExec })) }] },
     { name: 'kubectl', commands: [{ name: 'exec', values: { '-c': container }, operands: [container, command] }] },
-    { name: 'sudo', values: { '-u': user, '-D': directory }, clears: unless(word, '-E'), operands: [{ ...assignment, count: 'rest' }, unless(command, '-s', '-i', '-e', '-l'), when(scripts, '-s', '-i'), when(edits, '-e'), when(words, '-l')], interspersed: 0 },
+    { name: 'sudo', values: { '-u': user, '-D': directory }, clears: unless(word, '-E'), operands: [assignments, unless(command, '-s', '-i', '-e', '-l'), when(scripts, '-s', '-i'), when(edits, '-e'), when(words, '-l')], interspersed: 0 },
     { name: 'su', values: { '-c': script, '--session-command': script }, clears: unless(word, '-m', '-p'), operands: [optional(user), words], input: unless(shell, '-c', '--session-command') },
     { name: 'chroot', operands: [container, command], interspersed: 0 },
     { name: 'script', values: { '-c': script, '-O': target, '-B': target, '-I': target }, operands: [optional(target), command], interspersed: 1 },
     { name: 'doas', values: { '-u': user, '-C': file }, clears: word, operands: [unless(command, '-s')], interspersed: 0 },
-    { name: 'env', values: { '-u': unset, '-C': directory, '-S': script }, clears: when(unset, '-i'), operands: [{ ...assignment, count: 'rest' }, command], interspersed: 0 },
+    { name: 'env', values: { '-u': unset, '-C': directory, '-S': script }, clears: when(unset, '-i'), operands: [assignments, command], interspersed: 0 },
     { name: 'xargs', values: { '-I': placeholder, '-J': placeholder, '-a': file }, operands: toggle({ ...command, isInputAppended: true }, { isInputAppended: false }, '-I'), interspersed: 0, input: { roles: ['command'], unless: ['-a'] } },
     {
         name: 'parallel',

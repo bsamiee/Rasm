@@ -1,3 +1,4 @@
+using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Media;
 using Rasm.Skia.Motion;
@@ -164,4 +165,21 @@ public sealed partial class ContextColor {
 
     [UseDelegateFromConstructor]
     internal partial Seq<ColorValue> Colors(ViewStyle style);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class BoundStates {
+    private static readonly View s_blank = new View.Layers { Style = new(StyleRole.Checkmark) { States = [StyleState.Mixed] } };
+
+    extension(Bound) {
+        public static View Blank => s_blank;
+    }
+
+    extension(Bound bound) {
+        public HashSet<StyleState> States
+            => toHashSet(Seq((Holds: bound.Changed, State: StyleState.Changed), (Holds: bound.Mixed, State: StyleState.Mixed), (Holds: bound.Refused.IsSome, State: StyleState.Refused))
+                .Filter(static mark => mark.Holds)
+                .Map(static mark => mark.State));
+    }
 }

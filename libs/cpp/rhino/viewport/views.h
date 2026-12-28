@@ -10,6 +10,7 @@
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/render/overlays.h"
+#include "rhino/sdk.h"
 #include "rhino/views.h"
 
 #ifdef __cplusplus
@@ -29,7 +30,7 @@ typedef enum rhino_view_layer : uint32_t { rhino_view_layer_picture, rhino_view_
 
 typedef struct rhino_view_capture {
     rhino_render_view view;
-    const void* _Nullable draft;
+    const DisplayAttrsMgrListDesc* _Nullable draft;
     rhino_frame_mask mask;
     rhino_uuid viewport;
     rhino_uuid mode;
@@ -56,17 +57,17 @@ typedef struct rhino_view_image {
 
 [[gnu::nothrow]] rhino_status rhino_screen_hits_read(uint32_t view, const rhino_screen_point* points, rhino_object_component* hits, size_t count);
 
-[[gnu::nothrow]] rhino_status rhino_perspective_match(uint32_t view, const rhino_point* world, const rhino_screen_point* screen, size_t count, void* viewport);
+[[gnu::nothrow]] rhino_status rhino_perspective_match(uint32_t view, const rhino_point* world, const rhino_screen_point* screen, size_t count, ON_Viewport* viewport);
 
-[[gnu::nothrow]] rhino_status rhino_viewport_camera_set(uint32_t document, rhino_uuid viewport, const void* projection, bool record);
+[[gnu::nothrow]] rhino_status rhino_viewport_camera_set(uint32_t document, rhino_uuid viewport, const ON_Viewport* projection, bool record);
 
-[[gnu::nothrow]] rhino_status rhino_viewport_state_restore(void* viewport, const void* snapshot);
+[[gnu::nothrow]] rhino_status rhino_viewport_state_restore(CRhinoViewport* viewport, const CRhinoViewport* snapshot);
 
-[[gnu::nothrow]] rhino_status rhino_construction_z_axis_set(void* viewport, bool visible);
+[[gnu::nothrow]] rhino_status rhino_construction_z_axis_set(CRhinoViewport* viewport, bool visible);
 
 [[gnu::nothrow]] rhino_status rhino_view_capture_read(const rhino_view_capture* capture, rhino_rows images);
 
-[[gnu::nothrow]] rhino_status rhino_print_tile_read(const void* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels);
+[[gnu::nothrow]] rhino_status rhino_print_tile_read(const CRhinoPrintInfo* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels);
 
 [[gnu::nothrow]] rhino_status rhino_uv_indicators_set(const bool* _Nullable shown, bool* prior);
 

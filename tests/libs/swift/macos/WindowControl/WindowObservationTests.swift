@@ -52,7 +52,7 @@ struct WindowObservationTests {
         tags: WindowTags, tabGroupID: String?, isHidden: Bool
     ) {
         let prior = DesktopFixtures.makeWindow(id: 1).with { window in window.tabGroupID = tabGroupID }
-        expectNoDifference(observe(WindowRecord(id: 1, ownerPID: 100, bounds: bounds, tags: tags), after: prior).isHidden, isHidden)
+        expectNoDifference(observe(WindowRecord(id: 1, ownerPID: 100, bounds: bounds, tags: tags, spaceIDs: []), after: prior).isHidden, isHidden)
     }
 
     @Test func aWindowThatComesForwardLeadsAndTheOthersKeepTheirOrder() {

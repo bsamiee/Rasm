@@ -51,7 +51,7 @@ typedef struct imaging_video {
     uint32_t height;
 } imaging_video;
 
-static_assert(sizeof(imaging_video) == 3584U && alignof(imaging_video) == 8U);
+static_assert(sizeof(imaging_video) == 3744U && alignof(imaging_video) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

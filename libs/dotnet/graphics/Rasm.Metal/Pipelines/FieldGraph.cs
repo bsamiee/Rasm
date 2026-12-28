@@ -20,11 +20,28 @@ internal sealed record FieldNode<TSource>(uint Kind, BoundRecord<TSource> Record
     internal Seq<(int Offset, KernelRows.Stated Rows)> Lists { get; init; }
     internal Seq<FieldFollower> Followers { get; init; }
 
-    [Description("Picture laid whole over the one it is read for, each lane as it is stored")]
-    internal static FieldNode<TSource> Over(TSource picture)
-        => new((uint)field_kind.picture, BoundRecord.Of<field_picture, TSource>(new field_picture {
-            fit = picture_fit.stretched, across = WrapMode.Clamp.Code, down = WrapMode.Clamp.Code, sampling = field_sampling.linear,
-        }) with { Handles = [((int)Marshal.OffsetOf<field_picture>(nameof(field_picture.picture)), picture)] });
+    internal static FieldNode<TSource> Of<T>(field_kind kind, T record) where T : unmanaged => new((uint)kind, BoundRecord.Of<T, TSource>(record));
+
+    [Description("Picture laid whole over the one it is read for, each lane as it is stored. Without one, the picture under the effect")]
+    internal static FieldNode<TSource> Over(Option<TSource> picture, field_sampling sampling = field_sampling.linear) {
+        metal_wrap_mode_code edge = WrapMode.Clamp.Code;
+        FieldNode<TSource> whole = Of(field_kind.picture, new field_picture { fit = picture_fit.stretched, sides = new[] { edge, edge, edge }, sampling = sampling });
+        return whole with { Record = whole.Record with { Handles = picture.ToSeq().Map(static read => ((int)Marshal.OffsetOf<field_picture>(nameof(field_picture.picture)), read)).Strict() } };
+    }
+}
+
+[Description("A lowered graph: the record with its even numbers in place, the chain that answers the others, and the pictures the chain reads by number")]
+internal sealed record FieldChain<TSource>(ReadOnlyMemory<byte> Record, ReadOnlyMemory<byte> Bytes, Seq<TSource> Pictures) where TSource : notnull {
+    [Description("The record with the chain and the handles of its pictures behind it. A word of the record at the offset states how far on the chain begins")]
+    internal BoundRecord<TBound> Behind<TBound>(Seq<(int Offset, TBound Source)> handles, Func<TSource, TBound> bind, Option<int> offset = default) {
+        int start = checked((Record.Length + ShadingTypes.field_alignment - 1) / ShadingTypes.field_alignment * ShadingTypes.field_alignment);
+        int stride = Unsafe.SizeOf<metal_table_texture>();
+        byte[] bytes = [.. Record.Span, .. new byte[start - Record.Length], .. Bytes.Span, .. new byte[Pictures.Count * stride]];
+        offset.Iter(at => MemoryMarshal.Write(bytes.AsSpan(at), (uint)start));
+        return Bytes.IsEmpty ? new(Record, handles) : new(bytes, handles + Pictures.Map((picture, index) => (start + Bytes.Length + index * stride, bind(picture))).Strict());
+    }
+
+    internal IO<FieldChain<TBound>> Bound<TBound>(Func<TSource, IO<TBound>> bind) where TBound : notnull => Pictures.MapM(bind).Map(bound => new FieldChain<TBound>(Record, Bytes, bound));
 }
 
 [Description("Fields that numbers of a record follow, each reading those before it alone")]
@@ -45,12 +62,11 @@ internal sealed record FieldGraph<TSource>(params Seq<FieldNode<TSource>> Fields
 
     // --- [LOWERING]
 
-    [Description("The record with numbers that are even everywhere in place. The chain the others follow stands behind it with its pictures, as far on as the word at the offset states")]
-    internal unsafe Fin<(BoundRecord<TSource> Record, field_lowered Chain)> Lowered(BoundRecord<TSource> record, int offset) {
+    internal unsafe Fin<FieldChain<TSource>> Lowered(ReadOnlyMemory<byte> record = default) {
         List<object> held = [];
         Seq<TSource> sources = Fields.Bind(static node => node.Record.Handles.Map(static handle => handle.Source)).Strict();
         Seq<int> firsts = Fields.Scan(1, static (count, node) => count + node.Record.Handles.Count).Strict();
-        byte[] answered = Pinned(record.Bytes.Span);
+        byte[] answered = Pinned(record.Span);
         field_graph graph = new() {
             fields = Rows(Fields.Map((node, index) => Node(node, firsts[index]))), field_count = (nuint)Fields.Count,
             controls = Rows(Followers.Map(Control)), control_count = (nuint)Followers.Count,
@@ -70,15 +86,7 @@ internal sealed record FieldGraph<TSource>(params Seq<FieldNode<TSource>> Fields
         field_lowered lowered = sized.refusal is field_refusal.none ? NativeMethods.field_graph_lower(&graph, &room) : sized;
         GC.KeepAlive(held);
         return Fault.Unless(lowered.refusal is field_refusal.none, MetalReason.Invalid, (lowered.refusal, lowered.field, lowered.reason, lowered.entry, lowered.part))
-            .Map(_ => (lowered.bytes is 0u ? record with { Bytes = answered } : Joined(), lowered));
-
-        BoundRecord<TSource> Joined() {
-            int start = checked((answered.Length + (int)ShadingTypes.field_alignment - 1) / (int)ShadingTypes.field_alignment * (int)ShadingTypes.field_alignment);
-            int stride = Unsafe.SizeOf<metal_table_texture>();
-            byte[] bytes = [.. answered, .. new byte[start - answered.Length], .. chain, .. new byte[slots.Length * stride]];
-            MemoryMarshal.Write(bytes.AsSpan(offset), (uint)start);
-            return new(bytes, record.Handles + toSeq(slots).Map((slot, index) => (start + chain.Length + index * stride, sources[(int)(nint)slot.texture - 1])).Strict());
-        }
+            .Map(_ => new FieldChain<TSource>(answered, chain, toSeq(slots).Map(slot => sources[(int)(nint)slot.texture - 1]).Strict()));
 
         field_node Node(FieldNode<TSource> node, int first) {
             byte[] bytes = Pinned(node.Record.Bytes.Span);
@@ -113,13 +121,13 @@ internal static class FollowedNumbers {
         [Description("The record with the number at one offset following the picture it varies with. The word at the other states where the chain begins")]
         internal Fin<BoundRecord<TSource>> Following(VaryingNumber number, Func<Picture, TSource> source, int at, int offset)
             => number.Coverage.Filter(_ => number.IsVarying).Match<Fin<BoundRecord<TSource>>>(
-                Some: coverage => new FieldGraph<TSource>(FieldNode<TSource>.Over(source(coverage))) {
+                Some: coverage => new FieldGraph<TSource>(FieldNode<TSource>.Over(Some(source(coverage)))) {
                     Followers = [new FieldFollower(
                         new field_control {
                             field = 1u, lane = field_lane.x, offset = (uint)at, lanes = 1u, scalar = parameter_scalar.float32, response = new() { blend = field_blend.linear },
                         },
                         new field_knot { at = 0f, value = new Vector4(number.Value * number.Least) }, new field_knot { at = 1f, value = new Vector4(number.Value) })],
-                }.Lowered(record, offset).Map(static held => held.Record),
+                }.Lowered(record.Bytes).Map(chain => chain.Behind(record.Handles, identity, Some(offset))),
                 None: () => record);
     }
 }

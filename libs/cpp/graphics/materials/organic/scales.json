@@ -1,6 +1,6 @@
 {
     "material_constituent": { "horn": { "color": [0.3, 0.16, 0.07], "roughness": 0.22, "ior": 1.55 }, "hinge": { "color": [0.5, 0.34, 0.2], "roughness": 0.55, "ior": 1.5 } },
-    "material_scales": { "crocodile_belly": { "rows": { "pitch": [0.019, 0.014], "shuffle": 1.0, "irregularity": 0.2, "division": 1.15, "squareness": 0.75 }, "valley": 0.0013, "depth": 0.0005, "fullness": 1.3, "corner": 0.6, "skin": 0.00018, "tilt": 0.015 } },
+    "material_scales": { "crocodile_belly": { "rows": { "pitch": [0.019, 0.014], "shuffle": 1.0, "irregularity": 0.2, "division": 1.15, "squareness": 0.75 }, "valley": 0.0013, "depth": 0.0005, "fullness": 1.3, "corner": 0.6, "skin": 0.00018, "tilt": 0.015, "dome": 0.00025 } },
     "material_scaled_skin": {
         "saffiano": { "source": "Plate of crossed lines, its scales squares", "plate": "horn", "hinge": "hinge", "anatomy": { "heading": 0.7854 }, "scales": { "rows": { "pitch": [0.0011, 0.0011], "irregularity": 0.05, "squareness": 0.8 }, "valley": 0.00022, "depth": 8e-5, "fullness": 1.4, "tilt": 0.02 }, "seed": 2 },
         "crocodile_belly": {
@@ -17,7 +17,8 @@
             "variety": 0.06,
             "seed": 1,
             "flexing": 0.3,
-            "source": "27 to 37 transverse belly rows with a mean of 31.2 on saltwater crocodiles, researchrepository.murdoch.edu.au/id/eprint/54383. Sizes authored"
+            "source": "27 to 37 transverse belly rows with a mean of 31.2 on saltwater crocodiles, researchrepository.murdoch.edu.au/id/eprint/54383. Sizes authored",
+            "synonyms": ["alligator", "caiman"]
         },
         "crocodile_back": {
             "plate": "horn",
@@ -33,7 +34,8 @@
             "rim": 0.25,
             "variety": 0.08,
             "seed": 2,
-            "flexing": 0.2
+            "flexing": 0.2,
+            "synonyms": ["hornback"]
         },
         "python": {
             "plate": { "color": [0.5, 0.42, 0.3], "roughness": 0.3, "ior": 1.55 },
@@ -50,7 +52,7 @@
         },
         "reticulated_python": {
             "base": "python",
-            "wrinkles": { "base": "crushed", "lines": { "walls": { "amplitude": 7.09e-5, "wavelength": 0.0017 }, "spacing": 0.0017, "length": 0.005, "aperture": 0.00013, "sheets": 1, "seed": 8, "band": [0.008, 0.0025], "finest": 0.001 }, "steepness": 0.13 },
+            "wrinkles": { "base": "crushed", "lines": { "walls": { "amplitude": 7.09e-5, "wavelength": 0.0017 }, "spacing": 0.0017, "length": 0.005, "aperture": 0.00013, "sheets": 1, "seed": 8, "bands": { "size": 0.0025, "finest": 0.00125, "border": 0.000205, "stretch": 3.2 }, "finest": 0.001 }, "steepness": 0.13 },
             "marking": "reticulated"
         },
         "lizard": {
@@ -71,7 +73,9 @@
             "scales": { "rows": { "pitch": [0.0015, 0.0014], "stagger": 0.5, "irregularity": 0.55, "division": 1.0 }, "valley": 0.0005, "depth": 0.00035, "fullness": 1.0, "corner": 0.6, "dome": 0.00025, "grinding": 0.45, "spread": 0.22, "pearl": 1.0, "crown": [0.012, 0.007], "skin": 0.0001 },
             "variety": 0.08,
             "seed": 5,
-            "source": "Granular denticles that grow toward the midline with 1 to 5 enlarged ones between the shoulders, Urogymnus lobistoma. Sizes authored"
-        }
+            "source": "Granular denticles that grow toward the midline with 1 to 5 enlarged ones between the shoulders, Urogymnus lobistoma. Sizes authored",
+            "synonyms": ["shagreen", "galuchat"]
+        },
+        "crocodile": { "synonyms": ["whole crocodile hide"], "base": "crocodile_belly", "anatomy": "crocodile", "source": "Belly from flank to flank between its limbs. Limbs authored" }
     }
 }

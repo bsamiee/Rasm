@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Numerics;
-using Rasm.Drafting.Scales;
+using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;

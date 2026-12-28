@@ -19,6 +19,7 @@ from rasm.records.files import read_bytes, RecordFile, remove_file, remove_folde
 from rasm.records.locks import with_lock
 from rasm.render_jobs.queues.inventory import RENDER_QUEUE_DECODER, RenderQueue, saved_key, Task
 from rasm.render_jobs.queues.progress import Ending, Heartbeats, Liveness, Progress, PROGRESS_DECODER
+from rasm.render_jobs.queues.traces import current_trace
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -203,12 +204,12 @@ class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):
 
     def record(self, queue: RenderQueue) -> Outcome[QueueFile]:
         """Saves a queue under its content key and opens its run. One that has not succeeded goes on where it was, and one that has starts over."""
-        file = self.queue(queue.stem)
+        file, fresh = self.queue(queue.stem), Progress(trace=current_trace())
 
         def opened(held: Progress) -> Outcome[Progress]:
-            return Ok(Progress() if held.ending is Ending.SUCCEEDED else held.resumed())
+            return Ok(fresh if held.ending is Ending.SUCCEEDED else held.resumed())
 
-        return self._retained(lambda: file.inventory.write(queue).bind(lambda _: file.progress.update(opened, initial=Progress()))).map(lambda _: file)
+        return self._retained(lambda: file.inventory.write(queue).bind(lambda _: file.progress.update(opened, initial=fresh))).map(lambda _: file)
 
     def release(self, key: str, stored: Collection[Path], /) -> Outcome[None]:
         """Removes folders of stored frames a queue no longer needs, leaving those another unfinished queue reads. What cannot go now goes when the queue is cleared."""

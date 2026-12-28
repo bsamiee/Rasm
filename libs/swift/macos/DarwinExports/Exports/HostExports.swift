@@ -9,7 +9,7 @@ public import os
 private final class PowerObservation {
     private let token: NotificationCenter.ObservationToken
 
-    init(notification: String, center: NotificationCenter = .default) { token = center.addObserver(for: ProcessInfo.PowerStateDidChangeMessage.self) { _ in _ = unsafe notify_post(notification) } }
+    init(notification: String) { token = NotificationCenter.default.addObserver(of: ProcessInfo.processInfo, for: .powerStateDidChange) { _ in _ = unsafe notify_post(notification) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -24,6 +24,13 @@ private func isLogSeverity(_ severity: OSLogType) -> Bool {
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+@c(darwin_notify_relay) @implementation public func relayNotification(_ context: UnsafeMutableRawPointer?) {
+    switch unsafe context {
+    case let name?: _ = unsafe notify_post(name.assumingMemoryBound(to: CChar.self))
+    case nil: ()
+    }
+}
 
 @c(darwin_low_power_mode_read) @implementation public func readLowPowerMode() -> Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
 

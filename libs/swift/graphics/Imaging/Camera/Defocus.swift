@@ -6,16 +6,15 @@ public import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Lens_glass { public static let clear = Self(rings: 0, ring_depth: 0, density: 0, closing: 1, dust: 0, speck: 0.1, seed: .init()) }
-
 extension imaging_defocus {
     public init(
         through lens: Lens, glass: Lens_glass = .clear, sharp zone: SIMD2<Float> = .zero, strength: SIMD2<Float> = .one, channels: SIMD4<Float> = .one, radius: Float = 0, limit: Float,
-        highlights: Float = 0, detail: Float = 12, time: Float = 0, border: metal_wrap_mode_code = .clamp
+        highlights: Float = 0, detail: Float = 10, highlightDetail: Float = 32, time: Float = 0, border: metal_wrap_mode_code = .clamp
     ) {
         self.init(
             lens: lens, glass: glass, zone: .init(x: zone.x, y: zone.y), strength: .init(x: strength.x, y: strength.y),
-            channel_scale: .init(x: channels.x, y: channels.y, z: channels.z, w: channels.w), radius: radius, limit: limit, highlights: highlights, detail: detail, time: time, border: border)
+            channel_scale: .init(x: channels.x, y: channels.y, z: channels.z, w: channels.w), radius: radius, limit: limit, highlights: highlights, detail: detail,
+            highlight_detail: highlightDetail, time: time, border: border)
     }
 
     public func plan(

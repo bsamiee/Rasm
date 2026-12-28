@@ -4,6 +4,7 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
@@ -93,7 +94,7 @@ public sealed record StarGlare : IEffect<StarGlare> {
     public static StarGlare Default { get; } = new();
 
     public static StarGlare Sparkle { get; } = Default with {
-        Aperture = Iris.Create(4, double.Pi / 4d, 0d, 0d, 1d),
+        Aperture = new Iris { Blades = 4, Rotation = Angle.FromDegrees(45), Roundness = 0f },
         From = new Coverage(
             CoverageSource.Peaks.Default,
             new CoverageLayer(new CoverageSource.Scattered(new Scatter(ShortSideLength.Create(0.06f), ShortSideLength.Create(0.06f)) {
@@ -105,7 +106,7 @@ public sealed record StarGlare : IEffect<StarGlare> {
         Recovery = 5f,
     };
 
-    public Iris Aperture { get; init; } = Iris.Create(6, double.Pi / 3d, 0d, 0d, 1d);
+    public Iris Aperture { get; init; } = new() { Blades = 6, Roundness = 0f };
     [Range(0d, double.PositiveInfinity), Usual(0d, 0.02d)] public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(2d));
     [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
     [Description("Stops of light that clipped highlights regain before they spread")] public float Recovery { get; init; }
@@ -115,7 +116,7 @@ public sealed record StarGlare : IEffect<StarGlare> {
     [Range(0d, double.PositiveInfinity)] public float Threshold { get; init; }
     [Range(0d, double.PositiveInfinity)] public float Knee { get; init; }
 
-    private bool Dark => Strength is 0f || (float)Radius is 0f || Aperture.Obstruction is 1d;
+    private bool Dark => Strength is 0f || (float)Radius is 0f || Aperture.Obstruction is 1f;
 
     public EffectNeeds Needs => Dark ? EffectNeeds.None : From.Needs;
 
@@ -141,10 +142,10 @@ public sealed record Ghosts(
     [Range(0d, double.PositiveInfinity)] public float Spread { get; init; } = 2f;
     [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
 
-    public EffectNeeds Needs => Copies is 0 || Aperture.Obstruction is 1d ? EffectNeeds.None : From.Needs;
+    public EffectNeeds Needs => Copies is 0 || Aperture.Obstruction is 1f ? EffectNeeds.None : From.Needs;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Copies is 0 || Aperture.Obstruction is 1d ? Option<EffectResult>.None :
+        => Copies is 0 || Aperture.Obstruction is 1f ? Option<EffectResult>.None :
             from valid in Fault.Unless(
                 Threshold is >= 0f and < float.PositiveInfinity && Knee is >= 0f and < float.PositiveInfinity
                 && Modulation is >= 0f and <= 1f && Spread is >= 0f and < float.PositiveInfinity
@@ -156,4 +157,17 @@ public sealed record Ghosts(
             from narrow in Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius), WrapMode.Black)
             from wide in Copies is 1 || Spread is 1f ? narrow : Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius * Spread), WrapMode.Black)
             select Some<EffectResult>(new EffectResult.Layer(new Picture.Filtered(narrow, new ImageFilter.Ghosts(wide, Copies, First, Last, Modulation, ColorShift))) { AddsLight = true });
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class Glare {
+    internal static Picture Bright(Picture input, float threshold, float knee, Seq<Mask> from) {
+        Picture light = new Picture.Positional(input, new PositionalOperation.BrightPass(threshold, knee));
+        return from.IsEmpty ? light : BlendingMode.Normal.Composite(light, light.Opaque, 1f, from, AlphaComposition.DestIn);
+    }
+
+    internal static Picture Dirt(Picture light, Picture texture, float gain)
+        => BlendingMode.Multiply.Composite(
+            light.Opaque, new Picture.Point(texture.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, []);
 }

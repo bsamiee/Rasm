@@ -6,11 +6,13 @@ internal import Rendering
 internal import SwiftUI
 internal import Vector
 internal import VectorLayout
+internal import Viewport
 internal import simd
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 internal let workloadSeed: UInt32 = 0x5F1F_2026
+internal let blankImage = Image(size: CGSize(width: 1, height: 1)) { _ in }
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,6 +23,11 @@ internal struct Resolution: Sendable {
     internal static let fullHD = Self(width: 1_920, height: 1_080)
 
     internal var label: String { "\(width)x\(height)" }
+
+    internal func part(from origin: CGFloat, spanning share: CGFloat) -> CGRect {
+        let extent = CGSize(width: width, height: height)
+        return CGRect(x: origin * extent.width, y: origin * extent.height, width: share * extent.width, height: share * extent.height)
+    }
 
     internal func output<Value>(_ texels: Texels<Value> = Texels<SIMD4<Float16>>.rgba16) throws(RenderingError) -> any MTLTexture {
         let device = try Renderer.shared.device
@@ -41,9 +48,7 @@ internal struct Resolution: Sendable {
         return sources
     }
 
-    internal func vectorScene(_ nodes: [VectorNode]) throws(RenderingError) -> VectorScene {
-        VectorScene(try VectorDrawing(nodes), view: VectorView(extent: SIMD2(UInt32(width), UInt32(height))))
-    }
+    internal func vectorScene(_ nodes: [VectorNode]) throws(RenderingError) -> VectorScene { VectorScene(try VectorDrawing(nodes), view: VectorView(extent: SIMD2(UInt32(width), UInt32(height)))) }
 }
 
 internal enum Subject: Sendable {
@@ -57,11 +62,13 @@ internal enum Subject: Sendable {
         case .photograph: SIMD4(color, 1)
         case .cutout: SIMD4(color, 1) * simd_clamp((frame.isMultiple(of: 2) ? 0.42 : 0.36) * extent.y - simd_distance(point, extent / 2) + 0.5, 0, 1)
         case .gradient: SIMD4((ramp * 200).rounded(.down) / 200, 1)
-        case .slope: SIMD4(SIMD3(repeating: (point.y + 0.5 < Self.slope(at: point.x + 0.5, height: extent.y)) == frame.isMultiple(of: 2) ? 1 : 0), 1)
+        case .slope: SIMD4(SIMD3(repeating: Self.isAboveSlope(point, height: extent.y) == frame.isMultiple(of: 2) ? 1 : 0), 1)
         }
     }
 
     private static func slope(at across: Float, height: Float) -> Float { height / 3 + across / 10 }
+
+    private static func isAboveSlope(_ point: SIMD2<Float>, height: Float) -> Bool { point.y + 0.5 < slope(at: point.x + 0.5, height: height) }
 
     internal static func shareAboveSlope(_ x: Int, _ y: Int, height: Int) -> Float {
         let area = { (depth: Float) in depth < 1 ? 0.5 * max(depth, 0) * max(depth, 0) : depth - 0.5 }
@@ -129,7 +136,7 @@ internal func makeBuffer<Value: BitwiseCopyable>(_ values: [Value], device: any 
 
 // --- [TEXTURES]
 
-private func sampledTexture<Value>(device: any MTLDevice, width: Int, height: Int, texels: Texels<Value>, texel: (Int, Int) -> Value) throws(RenderingError) -> any MTLTexture {
+internal func sampledTexture<Value>(device: any MTLDevice, width: Int, height: Int, texels: Texels<Value>, texel: (Int, Int) -> Value) throws(RenderingError) -> any MTLTexture {
     do { return try device.texture(texels, width, height, usage: .shaderRead, texel) } catch { throw .unavailable(.texture(width: width, height: height)) }
 }
 
@@ -174,14 +181,19 @@ extension Camera {
     }
 }
 
+internal func worldPlace(_ x: Int, _ y: Int, width: Int, height: Int, frame: UInt32) -> SIMD4<Float> {
+    let (across, down) = (Float(x) / Float(width) * 2 - 1, Float(y) / Float(height) * 2 - 1)
+    let depth: Float = 3.0 + 1.5 * sin(across * 2.5 + (frame == 0 ? 0 : 0.35)) * cos(down * 2.5)
+    return SIMD4(across * depth * 0.6, down * depth * 0.4, -depth, 1)
+}
+
+internal func worldNormal(_ x: Int, _ y: Int, width: Int, height: Int, frame: UInt32) -> SIMD3<Float> {
+    let (across, down) = (Float(x) / Float(width) * 2 - 1, Float(y) / Float(height) * 2 - 1)
+    return simd_normalize(SIMD3<Float>(0.35 * sin(across * 3 + (frame == 0 ? 0 : 0.25)), 0.35 * cos(down * 3), 1))
+}
+
 internal func worldPositionTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let shift: Float = frame == 0 ? 0 : 0.35
-    return try sampledTexture(device: device, width: width, height: height, texels: .rgba32) { x, y -> SIMD4<Float> in
-        let across = Float(x) / Float(width) * 2 - 1
-        let down = Float(y) / Float(height) * 2 - 1
-        let depth: Float = 3.0 + 1.5 * sin(across * 2.5 + shift) * cos(down * 2.5)
-        return SIMD4(across * depth * 0.6, down * depth * 0.4, -depth, 1)
-    }
+    try sampledTexture(device: device, width: width, height: height, texels: .rgba32) { x, y in worldPlace(x, y, width: width, height: height, frame: frame) }
 }
 
 internal func worldNormalTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
@@ -189,13 +201,7 @@ internal func worldNormalTexture(device: any MTLDevice, width: Int, height: Int,
 }
 
 internal func normalTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32, _ encode: (SIMD3<Float>) -> SIMD3<Float>) throws(RenderingError) -> any MTLTexture {
-    let shift: Float = frame == 0 ? 0 : 0.25
-    return try sampledTexture(device: device, width: width, height: height, texels: .rgba32) { x, y -> SIMD4<Float> in
-        let across = Float(x) / Float(width) * 2 - 1
-        let down = Float(y) / Float(height) * 2 - 1
-        let normal = simd_normalize(SIMD3<Float>(0.35 * sin(across * 3 + shift), 0.35 * cos(down * 3), 1))
-        return SIMD4(encode(normal), 1)
-    }
+    try sampledTexture(device: device, width: width, height: height, texels: .rgba32) { x, y in SIMD4(encode(worldNormal(x, y, width: width, height: height, frame: frame)), 1) }
 }
 
 internal func objectIDTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
@@ -305,14 +311,14 @@ internal func defaultViewportCamera(width: Int, height: Int, shift: Float = 0) t
     }
 }
 
-internal func defaultViewportPlane(normal: SIMD3<Float> = SIMD3(0, 1, 0)) throws(RenderingError) -> ViewportPlane {
-    switch ViewportPlane(origin: SIMD3(0, 0, -4), normal: normal, xAxis: SIMD3(1, 0, 0)) {
+internal func levelPlane() throws(RenderingError) -> ModelPlane {
+    switch ModelPlane(origin: .zero, normal: SIMD3(0, 0, 1), across: SIMD3(1, 0, 0)) {
     case let plane?: plane
     case nil: throw RenderingError.unmet(.parameters)
     }
 }
 
-internal func makeViewportAcceleration(renderer: Renderer) async throws(RenderingError) -> ViewportAcceleration {
+internal func makeSurfaceRays(renderer: Renderer) async throws(RenderingError) -> SurfaceRays {
     let device = renderer.device
     let vertices: [SIMD3<Float>] = [SIMD3(-2, -1, -4), SIMD3(2, -1, -4), SIMD3(0, 2, -4), SIMD3(-1.5, -0.5, -2.5), SIMD3(1.5, -0.5, -2.5), SIMD3(0, 1.5, -2.5)]
     let vertexBuffer = try makeBuffer(vertices, device: device)
@@ -334,7 +340,7 @@ internal func makeViewportAcceleration(renderer: Renderer) async throws(Renderin
     instanceDescriptor.instanceCount = 1
     instanceDescriptor.instanceDescriptorStride = MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride
     let tlas = try await renderer.buildAccelerationStructure(instanceDescriptor, reading: [instanceBuffer, blas])
-    return ViewportAcceleration(instance: tlas, dependencies: [blas, vertexBuffer, instanceBuffer])
+    return SurfaceRays(tlas, dependencies: [blas, vertexBuffer, instanceBuffer])
 }
 
 internal func makeLineSegments(count: Int, device: any MTLDevice) throws(RenderingError) -> ViewportGeometryBuffer<ViewportLineSegment> {

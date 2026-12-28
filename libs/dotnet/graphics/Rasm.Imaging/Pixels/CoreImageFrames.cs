@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -47,14 +48,17 @@ public static class CoreImageFrames {
     }
 
     extension(CIImage image) {
-        public IO<PixelFrame> ToFrame(PixelContent content, CGColorSpace? space)
+        public IO<PixelFrame> ToFrame(PixelContent content, CGColorSpace? space, Option<Rectangle> region = default)
             => from context in IO.lift(static () => Context)
                from extent in IO.lift(PixelExtent.Validated((int)image.Extent.Width, (int)image.Extent.Height))
+               let window = region.IfNone(new Rectangle(0, 0, extent.Width, extent.Height))
+               from size in IO.lift(PixelExtent.Validated(window.Width, window.Height))
                from format in IO.lift(Optional(CIFormat.Rgbaf.GetConstant()).ToFin(Fault.Of(ImagingReason.Unsupported, CIFormat.Rgbaf)))
-               from frame in IO.lift(() => new PixelFrame(default, extent, extent, content, block => {
+               from frame in IO.lift(() => new PixelFrame(window.Location, size, extent, content, block => {
                    unsafe {
                        fixed (float* data = block)
-                           context.RenderToBitmap(image, (nint)data, RowBytes(extent), image.Extent, format, space);
+                           context.RenderToBitmap(image, (nint)data, RowBytes(size),
+                               new CGRect(image.Extent.X + window.Left, image.Extent.Y + extent.Height - window.Bottom, size.Width, size.Height), format, space);
                    }
                }))
                select frame;

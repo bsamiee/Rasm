@@ -269,16 +269,13 @@ struct Share_search {
 
     auto counts(const float4 pixel) const -> bool { return pixel.a > 0.0F && present(pixel); }
 
-    auto key(const float4 pixel) const -> uint { return ordered_float(turn.order == imaging_ranks_order_greatest ? metal::max3(pixel.r, pixel.g, pixel.b) : pixel.r); }
+    auto key(const float4 pixel, const uint place) const -> ulong {
+        return (ulong(ordered_float(turn.order == imaging_ranks_order_greatest ? metal::max3(pixel.r, pixel.g, pixel.b) : pixel.r)) << 32) | ulong(place);
+    }
 
-    auto first_alike(const device Ranks_found* const found, const uint digits) const -> uint {
+    auto first_alike(const device Ranks_found* const found, const ulong digits) const -> uint {
         return partition_point(0U, turn.count, [&](const uint at) { return found[at].key < digits; });
     }
-};
-
-struct Located {
-    uint index;
-    uint before;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -288,17 +285,6 @@ struct Located {
 inline auto float_of(const uint key) -> float {
     constexpr uint sign = 1U << 31U;
     return as_type<float>((key & sign) != 0U ? key ^ sign : 0U - key);
-}
-
-template <uint Most, typename Read>
-[[gnu::always_inline]] inline auto located(const uint count, const uint wanted, const Read read) -> Located {
-    uint2 found(0U);
-    static_cast<void>(simd_scan<Most>(count, read, [&](const uint index, const uint through) {
-        const uint before = through - read(index);
-        found = through > wanted && before <= wanted ? uint2(index, wanted - before) : found;
-    }));
-    const uint2 shared = metal::simd_max(found);
-    return {shared.x, shared.y};
 }
 
 // --- [PALETTES]
@@ -414,7 +400,8 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     constant Imaging_measured& settings [[buffer(0)]]) {
     const uint2 position = grid_position();
     const Measured_picture pixels{picture, other, selection, ranks, settings, texture_extent(picture)};
-    const Measured_pixel pixel = metal::all(position >= pixels.first() && position < pixels.end()) ? pixels(position) : Measured_pixel{float4(0.0F), 0.0F};
+    const uint2 at = (2U * position + 1U) * pixels.extent / (2U * texture_extent(output));
+    const Measured_pixel pixel = metal::all(at >= pixels.first() && at < pixels.end()) ? pixels(at) : Measured_pixel{float4(0.0F), 0.0F};
     output.write(float4(pixel.value.rgb, pixel.weight), position);
 }
 
@@ -446,11 +433,13 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     const device Ranks_found* const found [[buffer(1)]],
     constant Ranks_turn& turn [[buffer(2)]]) {
     const Share_search ranked{turn};
-    const float4 pixel = quantities.read(grid_position());
-    const uint digits = ranked.key(pixel) >> turn.shift;
-    const uint first = ranked.first_alike(found, digits >> uint(ranks_digit_bits));
-    const bool held = ranked.counts(pixel) && first < turn.count && found[metal::min(first, turn.count - 1U)].key == digits >> uint(ranks_digit_bits);
-    static_cast<void>(histogram_vote(counts, held ? first * uint(ranks_digits) + digits % uint(ranks_digits) : 0U, uint(held)));
+    const uint2 position = grid_position();
+    const float4 pixel = quantities.read(position);
+    const ulong digits = ranked.key(pixel, position.y * quantities.get_width() + position.x) >> turn.shift;
+    const ulong before = digits >> uint(ranks_digit_bits);
+    const uint first = ranked.first_alike(found, before);
+    const bool held = ranked.counts(pixel) && first < turn.count && found[metal::min(first, turn.count - 1U)].key == before;
+    static_cast<void>(histogram_vote(counts, held ? first * uint(ranks_digits) + uint(digits) % uint(ranks_digits) : 0U, uint(held)));
 }
 
 [[kernel]] void imaging_ranks_find(device Ranks_found* const next [[buffer(0)]],
@@ -461,52 +450,31 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
     const uint index [[threadgroup_position_in_grid]]) {
     const Ranks_found held = found[index];
     const device uint* const row = counts + Share_search{turn}.first_alike(found, held.key) * uint(ranks_digits);
-    const auto tally = [&](const uint digit) { return row[digit]; };
-    const bool opens = turn.shift + uint(ranks_digit_bits) == uint(sizeof(uint) * CHAR_BIT);
-    const uint total = opens ? simd_scan<uint(ranks_digits)>(uint(ranks_digits), tally, [](const uint, const uint) {}) : held.total;
-    const Located digit = located<uint(ranks_digits)>(uint(ranks_digits), opens ? nearest_rank(total, shares[index].share) - 1U : held.before, tally);
-    const Ranks_found refined{(held.key << uint(ranks_digit_bits)) | digit.index, digit.before, total};
+    const auto scanned = [&](const auto visit) { return simd_scan<uint(ranks_digits)>(uint(ranks_digits), [&](const uint digit) { return row[digit]; }, visit); };
+    const bool opens = turn.shift + uint(ranks_digit_bits) == uint(sizeof(ulong) * CHAR_BIT);
+    const uint total = opens ? scanned([](const uint, const uint) {}) : held.total;
+    const uint wanted = opens ? nearest_rank(total, shares[index].share) - 1U : held.before;
+    uint2 reached(0U);
+    static_cast<void>(scanned([&](const uint digit, const uint through) {
+        const uint before = through - row[digit];
+        reached = through > wanted && before <= wanted ? uint2(digit, wanted - before) : reached;
+    }));
+    const uint2 digit = metal::simd_max(reached);
+    const Ranks_found refined{(held.key << uint(ranks_digit_bits)) | ulong(digit.x), digit.y, total};
     metal::simd_is_first() ? static_cast<void>(next[index] = refined) : static_cast<void>(0);
 }
 
 [[kernel]] void imaging_ranks_values(metal::texture2d<float, metal::access::write> table [[texture(0)]],
+    metal::texture2d<float, metal::access::read> quantities [[texture(1)]],
     const device Ranks_found* const found [[buffer(0)]],
-    constant Ranked_share* const shares [[buffer(1)]],
+    constant Ranks_turn& turn [[buffer(1)]],
+    constant Ranked_share* const shares [[buffer(2)]],
     const uint index [[thread_position_in_grid]]) {
     const Ranks_found held = found[index];
-    table.write(held.total > 0U ? float4(float3(float_of(held.key)), float(held.total)) : float4(0.0F), uint2(shares[index].column, 0U));
-}
-
-[[kernel]] void imaging_ranks_rows(device metal::atomic_uint* const rows [[buffer(0)]],
-    metal::texture2d<float, metal::access::read> quantities [[texture(0)]],
-    const device Ranks_found* const found [[buffer(1)]],
-    constant Ranks_turn& turn [[buffer(2)]]) {
-    const Share_search ranked{turn};
-    const uint2 position = grid_position();
-    const float4 pixel = quantities.read(position);
-    const uint first = ranked.first_alike(found, ranked.key(pixel));
-    const bool held = ranked.counts(pixel) && first < turn.count && found[metal::min(first, turn.count - 1U)].key == ranked.key(pixel);
-    static_cast<void>(histogram_vote(rows, held ? first * quantities.get_height() + position.y : 0U, uint(held)));
-}
-
-[[kernel]] void imaging_ranks_colors(metal::texture2d<float, metal::access::write> table [[texture(0)]],
-    metal::texture2d<float, metal::access::read> quantities [[texture(1)]],
-    const device uint* const rows [[buffer(0)]],
-    const device Ranks_found* const found [[buffer(1)]],
-    constant Ranks_turn& turn [[buffer(2)]],
-    constant Ranked_share* const shares [[buffer(3)]],
-    const uint index [[threadgroup_position_in_grid]]) {
-    constexpr uint most = uint(grid_longest_side) / least_lanes;
-    const Share_search ranked{turn};
-    const Ranks_found held = found[index];
-    const device uint* const alike = rows + ranked.first_alike(found, held.key) * quantities.get_height();
-    const Located row = located<most>(quantities.get_height(), held.before, [&](const uint y) { return alike[y]; });
-    const Located column = located<most>(quantities.get_width(), row.before, [&](const uint x) {
-        const float4 pixel = quantities.read(uint2(x, row.index));
-        return uint(ranked.counts(pixel) && ranked.key(pixel) == held.key);
-    });
-    const float4 color(quantities.read(uint2(column.index, row.index)).rgb, float(held.total));
-    metal::simd_is_first() ? table.write(held.total > 0U ? color : float4(0.0F), uint2(shares[index].column, 0U)) : static_cast<void>(0);
+    const uint word = uint(held.key);
+    const uint width = quantities.get_width();
+    const float3 value = turn.shift == 0U ? quantities.read(uint2(word % width, word / width)).rgb : float3(float_of(word));
+    table.write(held.total > 0U ? float4(value, float(held.total)) : float4(0.0F), uint2(shares[index].column, 0U));
 }
 
 // --- [SCORES]
@@ -547,12 +515,6 @@ inline auto scope_bin(const thread imaging_scope& scope, const float4 color, con
 }
 
 // --- [PALETTES]
-
-[[kernel]] void imaging_palette_samples(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> quantities [[texture(1)]]) {
-    const uint2 position = grid_position();
-    const float2 scale = float2(texture_extent(quantities)) / float2(texture_extent(output));
-    output.write(quantities.read(metal::min(uint2(shading::sample_position(position) * scale), texture_extent(quantities) - 1U)), position);
-}
 
 [[kernel]] void imaging_palette_gather(device Palette_sums* const sums [[buffer(0)]],
     metal::texture2d<float, metal::access::read> samples [[texture(0)]],

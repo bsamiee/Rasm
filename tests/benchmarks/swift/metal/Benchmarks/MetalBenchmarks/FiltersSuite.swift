@@ -1,6 +1,4 @@
 internal import Effects
-internal import Imaging
-internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
@@ -17,7 +15,7 @@ private let blurs = [
 ]
 
 private func scharr(_ picture: Picture, _ x: Int, _ y: Int) -> Float {
-    let level = { (across: Int, down: Int) in picture[clamping: x + across, y + down].displayP3Luminance }
+    let level = { (across: Int, down: Int) in picture.linearSRGB(x + across, y + down).luminance }
     let across = 10 * (level(1, 0) - level(-1, 0)) + 3 * (level(1, 1) - level(-1, 1) + level(1, -1) - level(-1, -1))
     let down = 10 * (level(0, 1) - level(0, -1)) + 3 * (level(1, 1) - level(1, -1) + level(-1, 1) - level(-1, -1))
     return simd_length(SIMD2(across, down)) / 16
@@ -26,10 +24,10 @@ private func scharr(_ picture: Picture, _ x: Int, _ y: Int) -> Float {
 private let knee: ClosedRange<Float> = 0.4...0.45
 
 private func sharpened(_ picture: Picture, _ x: Int, _ y: Int) -> SIMD3<Float> {
-    let color = picture[x, y].rgb
+    let color = picture.linearSRGB(x, y)
     let ring = { (across: Int, down: Int) in
         let taps = simd_float4x3(
-            picture[clamping: x + across, y + down], picture[clamping: x - across, y - down], picture[clamping: x - down, y + across], picture[clamping: x + down, y - across])
+            picture.linearSRGB(x + across, y + down), picture.linearSRGB(x - across, y - down), picture.linearSRGB(x - down, y + across), picture.linearSRGB(x + down, y - across))
         let (first, second, third, fourth) = taps.columns
         return (
             low: simd_min(color, simd_min(simd_min(first, second), simd_min(third, fourth))), high: simd_max(color, simd_max(simd_max(first, second), simd_max(third, fourth))),
@@ -38,30 +36,28 @@ private func sharpened(_ picture: Picture, _ x: Int, _ y: Int) -> SIMD3<Float> {
     }
     let (cross, corners) = (ring(1, 0), ring(1, 1))
     let (low, high) = ((cross.low + simd_min(cross.low, corners.low)) / 2, (cross.high + simd_max(cross.high, corners.high)) / 2)
-    let gain = 1 - simd_smoothstep(knee.lowerBound, knee.upperBound, (high - low).displayP3Luminance / max(1, color.displayP3Luminance))
-    return simd_clamp(color + gain * (0.2 * cross.detail + 0.05 * corners.detail), low, high)
+    let gain = 1 - simd_smoothstep(knee.lowerBound, knee.upperBound, (high - low).luminance / max(1, color.luminance))
+    return simd_float3x3.displayP3FromSRGB * simd_clamp(color + gain * (0.2 * cross.detail + 0.05 * corners.detail), low, high)
 }
 
 private let details = [
-    EffectCase(OpticsEffect.AnisotropicKuwahara(), answer: changes(detail: 0.01...0.6)),
-    EffectCase(OpticsEffect.AdaptiveSharpen(strength: 1, contrast: knee), answer: equals(within: 0.002, over: 0.995...1, sharpened)),
-    EffectCase(OpticsEffect.Bilateral(), answer: changes(detail: 0.1...0.55)), EffectCase(ColorGradeEffect.Clarity(), answer: changes(detail: 1.02...2.2, balance: 0.6...1.6)),
+    EffectCase(Sharpen(strength: 1, contrast: knee), answer: equals(within: 0.002, over: 0.995...1, sharpened)),
     EffectCase(
-        ColorGradeEffect.Threshold(mode: .edgeContour, threshold: 0.2, foreground: .white, background: .black), ["mode": "edgeContour"],
+        EdgeMatte(threshold: 0.2, foreground: .white, background: .black),
         answer: equals(within: 0.01) { source, x, y in SIMD3(repeating: simd_smoothstep(0.15, 0.25, scharr(source, x, y))) }),
-    EffectCase(FinishingEffect.GuidedFilter(radius: 4, edgeTolerance: 0.08), ["radius": "4"], answer: changes(light: 0.97...1.03, detail: 0.15...0.75)),
-    EffectCase(FinishingEffect.GuidedFilter(radius: 16, edgeTolerance: 0.08), ["radius": "16"], answer: changes(light: 0.97...1.03, detail: 0.2...0.8)),
+    EffectCase(GuidedFilter(), ["radius": "3"], answer: changes(light: 0.97...1.03, detail: 0.1...0.6)),
+    EffectCase(GuidedFilter(radius: 16, tolerance: 0.08), ["radius": "16"], answer: changes(light: 0.97...1.03, detail: 0.2...0.8)),
+    EffectCase(LocalTone.clarity(), ["preset": "clarity"], answer: changes(detail: 1.02...2.2)),
     EffectCase(
-        FinishingEffect.Detail(
-            gains: zip([0.3, 0.15, -0.05, 0.05, 0], 0...).map { gain, octave in Detail_gain(width: Float(1 << octave) / 1080, gain: gain) }, edgeThreshold: 0.12, shadows: 0.3, highlights: 0.3),
-        answer: changes(light: 0.8...1.3, detail: 1.01...1.8))
+        LocalTone(
+            details: [.init(width: 1, gain: 0.3), .init(width: 2, gain: 0.15), .init(width: 4, gain: -0.05), .init(width: 8, gain: 0.05)], shadows: 0.3, highlights: 0.3, edge: 0.12),
+        ["preset": "details"], answer: changes(light: 0.8...1.3, detail: 1.01...1.8))
 ]
 
 private let dehazes = [("measured", false), ("depth", true)].map { haze, readsDepth in
     EffectCase(["haze": haze], answer: changes(light: 0.2...1, detail: 0.9...5, touched: 0.3...1, balance: nil)) { surfaces throws(RenderingError) in
-        try FinishingEffect.Dehaze(
-            haze: readsDepth ? .depth(surfaces.depth(), density: 0.8) : .measured, air: SIMD3(0.85, 0.88, 0.92), strength: 0.85, minimumTransmission: 0.15,
-            refinement: FinishingEffect.GuidedFilter(radius: 8, edgeTolerance: 0.06))
+        let depth = try readsDepth ? LocalTone.Haze.Depth(distances: surfaces.depth(), density: 0.8, refinement: GuidedFilter(radius: 8, tolerance: 0.06)) : nil
+        return LocalTone(haze: .init(strength: 0.85, air: SIMD3(0.85, 0.88, 0.92), minimumTransmission: 0.15, depth: depth))
     }
 }
 

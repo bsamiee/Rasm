@@ -105,7 +105,7 @@ public sealed record FrameMetadata(FileMetadata File, Option<CameraView> Camera,
     public Fin<Option<Seq<RenderOwnerId>>> Owners => Field<Seq<RenderOwnerId>>(File, nameof(RenderOwnerId));
 
     public static IO<FrameMetadata> Read(FilePath layers, Option<CameraView> camera = default)
-        => Imaging.Files.ImageFile.Metadata(layers).Bind(file => IO.lift(Of(file, camera)));
+        => Imaging.Files.ImageFile.Metadata(layers.To()).Bind(file => IO.lift(Of(file, camera)));
 
     public static Fin<FrameMetadata> Of(FileMetadata file, Option<CameraView> camera = default)
         => from view in camera.IsSome ? camera : Field<CameraView>(file, nameof(CameraView))

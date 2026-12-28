@@ -19,19 +19,34 @@
             "seed": 1
         },
         "flat_riveted": {
-            "source": "Flattened links closed by a lap and a wedge rivet, four through one. Sizes are estimates for links 10.6 mm across, packed so none passes through another",
+            "source": "Panel of mail, Cleveland Museum of Art 1916.1971, CC0: flat links 8.3 mm across of a band 1.2 to 1.4 mm wide, laps 3.3 by 2 mm with a pointed end, 8.24 mm along a row and 6.61 mm between rows by autocorrelation. The thickness of the band is an estimate",
             "links": [
-                { "name": "proud", "wire": { "width": 0.0016, "thickness": 0.0009, "rounding": 0.6, "crown": 0.25 }, "place": [0.25, 0.25], "radius": 0.0045, "lean": 0.65, "join": { "place": 0.12, "stray": 0.03, "length": 0.0042, "swell": 0.8, "bias": 0.7, "step": 0.45, "rivet": 0.00055, "head": 0.45, "peak": 1.0 } },
-                { "name": "shy", "wire": { "width": 0.0016, "thickness": 0.0009, "rounding": 0.6, "crown": 0.25 }, "place": [0.75, 0.75], "radius": 0.0045, "lean": -0.65, "join": { "place": 0.12, "stray": 0.03, "length": 0.0042, "swell": 0.8, "bias": 0.7, "step": 0.45, "rivet": 0.00055, "head": 0.45, "peak": 1.0 } }
+                {
+                    "name": "proud",
+                    "wire": { "width": 0.00122, "thickness": 0.00075, "rounding": 0.45, "crown": 0.1 },
+                    "place": [0.25, 0.25],
+                    "radius": 0.00352,
+                    "lean": 0.48,
+                    "join": { "place": 0.45, "stray": 0.04, "length": 0.0033, "swell": 0.5, "bias": 0.3, "point": 0.8, "step": 0.5, "rivet": 0.00034, "head": 0.45, "peak": 0.7 }
+                },
+                {
+                    "name": "shy",
+                    "wire": { "width": 0.00122, "thickness": 0.00075, "rounding": 0.45, "crown": 0.1 },
+                    "place": [0.75, 0.75],
+                    "radius": 0.00352,
+                    "lean": -0.48,
+                    "join": { "place": 0.55, "stray": 0.04, "length": 0.0033, "swell": 0.5, "bias": 0.3, "point": 0.8, "step": 0.5, "rivet": 0.00034, "head": 0.45, "peak": 0.7 }
+                }
             ],
-            "cell": [0.0108, 0.0056],
-            "tolerance": 0.00012,
+            "cell": [0.0083, 0.0066],
+            "tolerance": 4e-5,
             "slack": 0.05,
+            "turned": 0.15,
             "irregularity": 0.012,
-            "drift": 0.0006,
+            "drift": 0.0003,
             "reach": 0.06,
             "worn": 0.6,
-            "rub": 0.0005,
+            "rub": 0.0004,
             "coil": 6.0,
             "seed": 12
         },

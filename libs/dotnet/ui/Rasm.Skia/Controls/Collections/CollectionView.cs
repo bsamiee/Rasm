@@ -58,8 +58,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     public Option<IO<Unit>> Added { get; init; }
     public Option<Func<T, Edit<string>, IO<Unit>>> Renamed { get; init; }
     public Option<Func<Seq<Seq<T>>, DataTransfer>> Lifted { get; init; }
-    [Description("Follows lifted items beyond the panes, as Lift does")]
-    public Option<Func<DataTransfer, Func<EditPhase, IO<bool>>>> Outside { get; init; }
+    [Description("Follows items carried beyond the panes, as Lift does")]
+    public Option<Func<Seq<T>, Func<EditPhase, IO<bool>>>> Carried { get; init; }
     public Option<Drop> Dropped { get; init; }
     public Option<IO<Unit>> Cancelled { get; init; }
     public bool Disabled { get; init; }
@@ -91,7 +91,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     public Factor Aspect { get; init; } = Factor.Unit;
     [Description("Columns and rows a tile of a gallery covers. Tiles fill the gaps beside a larger one in the order of the items")]
-    public Option<Func<T, CellSpan>> Span { get; init; }
+    public Option<Func<T, TrackSpan>> Span { get; init; }
     [Description("Width over height of an item's picture. Rows of a gallery then run edge to edge, with whole pictures at one height")]
     public Option<Func<T, Factor>> Proportion { get; init; }
     public Option<ImageComparison> Compared { get; init; }
@@ -134,6 +134,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Followed = None,
             Added = None,
             Lifted = None,
+            Carried = None,
             Dropped = None,
             Cancelled = None,
         } : this) with {
@@ -250,16 +251,19 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             ? Some(Items.Edited(new Edit<Seq<T>>(EditPhase.Commit, items => Rewritten(items, [row.Path], static _ => Option<T>.None)))) : None;
 
     internal Behavior Transfers(CollectionRows<T> rows, Option<Interaction> choice = default)
-        => Behavior.None with {
-            Interaction = choice,
-            Lift = Lifted.Map(lift => {
-                Lazy<HashMap<Key, Seq<T>>> chains = new(() => Keyed.Index(rows.Rows.Zip(
-                    rows.Rows.Scan(Seq<T>(), static (chain, row) => chain.Take(row.Depth).Add(row.Item.Item)).Tail,
-                    static (row, chain) => (row.Key, chain))));
-                return Lift.Of(moving => lift(moving.Choose(key => chains.Value.Find(key)))) with { Outside = Outside };
-            }),
+        => Transfers(key => rows.ByKey.Find(key).Map(static entry => (entry.Row.Path, entry.Row.Above.Add(entry.Row.Item).Map(static held => held.Item)))) with { Interaction = choice };
+
+    internal Behavior Transfers(Func<Key, Option<(Seq<Key> Path, Seq<T> Items)>> find, bool moves = false) {
+        return Behavior.None with {
+            Lift = moves || Lifted.IsSome || Carried.IsSome
+                ? Some(Lift.Of(moving => Lifted.Map(lift => lift(Held(moving, static row => row.Items))).IfNone(() => Held(moving, static row => row.Path))) with {
+                    Outside = Carried.Map<Func<Seq<Key>, Func<EditPhase, IO<bool>>>>(carry => moving => carry(Held(moving, static row => row.Items).Choose(static items => items.Last))),
+                }) : None,
             Drop = Dropped,
         };
+
+        Seq<TPart> Held<TPart>(Seq<Key> moving, Func<(Seq<Key> Path, Seq<T> Items), TPart> part) => moving.Choose(find).Map(part).Strict();
+    }
 
     internal Accessible CollectionSpeech(Interaction.Choose choose, AccessRole role, PhysicalAxis axis)
         => Accessible.Derived with {

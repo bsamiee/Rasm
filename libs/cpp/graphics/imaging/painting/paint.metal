@@ -146,16 +146,21 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     metal::texture2d<float> relief [[texture(2)]],
     const constant imaging_paint_sheet& sheet [[buffer(0)]],
     const constant imaging_paint_palette& palette [[buffer(1)]]) {
-    constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear, metal::mip_filter::linear);
+    constexpr metal::sampler whole(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
     const uint2 at = grid_position();
-    const auto risen = [&] {
-        const float2 size(sheet.relief_size);
-        const float2 place = rotation(-sheet.relief_angle) * (pixel_offset(at, float2(texture_extent(painting))) * sheet.pixel) / size;
-        const float2 texels = float2(texture_extent(relief)) * sheet.pixel / size;
-        return micrometers * sheet.tooth * relief.sample(tiled, 0.5F + place, metal::level(metal::log2(metal::max(metal::max(texels.x, texels.y), 1.0F)))).r;
+    const float2 extent = float2(texture_extent(painting));
+    const paper_tooth tooth = sheet.tooth;
+    const auto measured = [&] {
+        const float2 texels = float2(texture_extent(relief)) / extent;
+        return relief.sample(whole, shading::sample_position(at) / extent, metal::level(metal::log2(metal::max3(texels.x, texels.y, 1.0F)))).r;
     };
+    const auto grown = [&] {
+        const metal::float2x2 along = sheet.pixel * rotation(-sheet.grain);
+        return tooth(along * pixel_offset(at, extent), along, relief).seen.value;
+    };
+    const float height = metal::is_null_texture(relief) || tooth.pictured() ? grown() : measured();
     const Band_spectrum bare = Band_spectrum::reflecting(float3(sheet.color)).mapped([&](const float4 seen) { return saunderson_internal(seen, palette.binder); });
-    write_painted(painting, Painted{{}, {}, metal::is_null_texture(relief) ? 0.0F : risen(), 0.0F, 0.0F}, at);
+    write_painted(painting, Painted{{}, {}, micrometers * height, 0.0F, 0.0F}, at);
     ground.write(bare.shorter, at, 0U);
     ground.write(bare.longer, at, 1U);
 }
@@ -203,7 +208,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     };
     const auto pooled = [&] {
         const float2 point = shading::sample_position(at) * sheet.pixel;
-        return metal::max(1.0F + wash.unevenness * gradient_noise(point / wash.pooling, wash.seed) / (2.0F * noise_deviation), 0.0F);
+        return metal::max(1.0F + 0.5F * wash.unevenness * gradient_noise(point / wash.pooling, wash.seed), 0.0F);
     };
 
     const Painted before = painted_at(painting, at);
@@ -267,7 +272,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         const float width = metal::max(stated, 2.0F * sheet.pixel);
         const float inside = (metal::max(metal::distance(float2(at), float2(edge)), 1.0F) - 0.5F) * sheet.pixel / width;
         const float uneven = 2.0F * liquid.straying;
-        const float strayed = gradient_noise(shading::sample_position(at) * sheet.pixel / (10.0F * stated), liquid.seed) / noise_deviation;
+        const float strayed = gradient_noise(shading::sample_position(at) * sheet.pixel / (10.0F * stated), liquid.seed);
         return liquid.rim * sheet.sizing * stated / width * metal::exp2(-4.0F * (inside - 0.5F) * (inside - 0.5F)) * metal::exp(uneven * (strayed - 0.5F * uneven));
     };
     output.write(float4(bed.xy, edge.x >= 0 && bed.w > 0.0F ? gathered() : 0.0F, bed.w), at);

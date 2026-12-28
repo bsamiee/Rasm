@@ -16,20 +16,19 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.icons import icon_value
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Content, Layout, separator
 from rasm.addons.layout.presets import PresetList
-from rasm.addons.layout.properties import icon_view, Property
+from rasm.addons.layout.properties import DataPath, icon_view, Property
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lists import UIList
 from rasm.addons.menus import Menu
 from rasm.addons.operators.calls import OperatorCall, PopupTarget
 from rasm.addons.operators.operator import Draw, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.panels import Panel, Popover
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.forms import PropertyCallbacks, Update
+from rasm.addons.settings.definitions import PropertyCallbacks, Update
 from rasm.addons.settings.presets import Preset
 from rasm.addons.theme import CLEAR
 from rasm.compositing.effects.inputs import captured, input_sockets, interface_input
@@ -40,13 +39,12 @@ from rasm.compositing.panels.effects import node_editors
 from rasm.compositing.panels.layer_commands import add_effect_to_layer, add_mask, edit_layer, LAYER_SOURCES, new_stack, operators, select_output, STACK_COMMANDS
 from rasm.compositing.stacks import documents
 from rasm.compositing.stacks.layers import Edit, EFFECTS, LayerStack, OWNERSHIP, StackLayer, StackTarget, TITLE
-from rasm.compositing.stacks.registration import LayerStacks
-from rasm.compositing.stacks.store import LayerStackService, Selection
+from rasm.compositing.stacks.store import LayerStacks, LayerStackService, Selection
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.enums import IconedItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
 from rasm.datablocks.rna.writes import write
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.color import processors
@@ -397,7 +395,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def declarations(self, addon: Addon) -> Outcome[Declarations]:
         """Registers stack editor controls, listings, and menus."""
         operators = self.operating[addon]
-        return self.stacks.bound(addon).map(lambda stacking: (*operators.values(), *self.menus(operators), *self.preset_listings(stacking), self.layer_list(stacking), self.presets.placed(Popover())))
+        return self.stacks.bound(addon).map(lambda stacking: (*operators.values(), *self.menus(operators), *self.preset_listings(stacking), self.layer_list(stacking)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

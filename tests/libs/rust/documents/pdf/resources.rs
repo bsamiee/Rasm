@@ -2,10 +2,11 @@ use core::assert_matches;
 use core::panic::Location;
 
 use approx::assert_abs_diff_eq;
+use hayro_interpret::InterpreterSettings;
 use image::ExtendedColorType;
 use image::codecs::jpeg::JpegEncoder;
 use kurbo::{Point, Rect, Size};
-use pdf_writer::{Filter, Name, Pdf, Ref};
+use pdf_writer::{Filter, Finish as _, Name, Pdf, Ref};
 use rasm_drawing::Visibility;
 use rasm_pdf::extraction::resources::inventory;
 use rasm_pdf::{Document, PdfError};
@@ -24,30 +25,21 @@ fn inventory_distinguishes_shared_paint_from_declarations_inside_forms() -> Resu
     let mut pdf = Pdf::new();
     let mut ids = Ref::new(1);
     let [outer, inner, used, unused] = core::array::from_fn(|_| ids.bump());
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [
-        b"q 0 0 37 100 re W n 1 0 0 1 20 30 cm /Outer Do Q q 1 0 0 1 70 30 cm /Outer Do Q",
-    ], |_, page| {
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"q 0 0 37 100 re W n 1 0 0 1 20 30 cm /Outer Do Q q 1 0 0 1 70 30 cm /Outer Do Q"], |_, page| {
         page.resources().x_objects().pair(Name(b"Outer"), outer).pair(Name(b"Tile"), unused);
     })?;
     pdf.catalog(ids.bump()).pages(tree);
     let bounds = pdf_writer::Rect::new(0.0, 0.0, 100.0, 100.0);
     pdf.form_xobject(outer, b"/Tile Do").bbox(bounds).matrix([1.0, 0.0, 0.0, 1.0, 2.0, 3.0]).resources().x_objects().pair(Name(b"Tile"), inner);
-    pdf.form_xobject(inner, b"q 20 15 0 40 1 2 cm /Tile Do Q")
-        .bbox(bounds)
-        .matrix([1.0, 0.0, 0.0, 1.0, 5.0, 7.0])
-        .resources()
-        .x_objects()
-        .pair(Name(b"Tile"), used)
-        .pair(Name(b"Ancestor"), outer);
+    pdf.form_xobject(inner, b"q 20 15 0 40 1 2 cm /Tile Do Q").bbox(bounds).matrix([1.0, 0.0, 0.0, 1.0, 5.0, 7.0]).resources().x_objects().pair(Name(b"Tile"), used).pair(Name(b"Ancestor"), outer);
     pdf.image_xobject(unused, &[0]).width(1).height(1).bits_per_component(8).color_space().device_gray();
-    {
-        let mut image = pdf.image_xobject(used, &jpeg);
-        image.width(2).height(4).bits_per_component(8).color_space().device_rgb();
-        image.filter(Filter::DctDecode);
-    }
+    let mut image = pdf.image_xobject(used, &jpeg);
+    image.width(2).height(4).bits_per_component(8).color_space().device_rgb();
+    image.filter(Filter::DctDecode);
+    image.finish();
 
     let document = Document::new(pdf.finish(), None)?;
-    let found = inventory(&document, 0, &Default::default())?;
+    let found = inventory(&document, 0, &InterpreterSettings::default())?;
     let [first, second] = found.images.as_array::<2>().ok_or(Location::caller())?;
     assert_eq!(found.size, Size::new(200.0, 100.0));
     assert_eq!(found.declarations.len(), 3);
@@ -81,7 +73,7 @@ fn inventory_keeps_inherited_fonts_and_inline_image_on_the_rotated_crop() -> Res
     })?;
     pdf.catalog(ids.bump()).pages(tree);
     let document = Document::new(pdf.finish(), None)?;
-    let found = inventory(&document, 0, &Default::default())?;
+    let found = inventory(&document, 0, &InterpreterSettings::default())?;
     let mut fonts = found.fonts();
     let font = fonts.next().ok_or(Location::caller())?;
     assert_eq!(font.name.as_ref(), b"F1");
@@ -120,8 +112,8 @@ fn inventory_reports_declared_spot_plates_on_unpainted_resources() -> Result<(),
     })?;
     pdf.catalog(ids.bump()).pages(tree);
     let document = Document::new(pdf.finish(), None)?;
-    let found = inventory(&document, 0, &Default::default())?;
-    assert!(found.images.is_empty());
+    let found = inventory(&document, 0, &InterpreterSettings::default())?;
+    assert_eq!(found.images.len(), 0);
     let expected = [b"Brand Orange".as_slice(), b"Coating"].map(hayro_syntax::object::Name::new_unescaped);
     assert_eq!(found.spot_colorants(), expected.into());
     Ok(())
@@ -142,7 +134,7 @@ fn inventory_keeps_hidden_layer_declarations_separate_from_paint() -> Result<(),
     pdf.catalog(ids.bump()).pages(tree).pair(Name(b"OCProperties"), catalog_properties);
     pdf.image_xobject(image, &[100]).width(1).height(1).bits_per_component(8).color_space().device_gray();
     let document = Document::new(pdf.finish(), None)?;
-    let found = inventory(&document, 0, &Default::default())?;
+    let found = inventory(&document, 0, &InterpreterSettings::default())?;
     let [visible] = found.images.as_array::<1>().ok_or(Location::caller())?;
     assert_eq!(visible.bounds(), Rect::new(20.0, 60.0, 30.0, 70.0));
     let scope = found.declarations.first().ok_or(Location::caller())?;
@@ -154,6 +146,6 @@ fn inventory_keeps_hidden_layer_declarations_separate_from_paint() -> Result<(),
 #[test]
 fn inventory_returns_page_error_for_a_missing_page() -> Result<(), Failure> {
     let document = raw_pdf([b""])?;
-    assert_matches!(inventory(&document, 1, &Default::default()), Err(PdfError::Page { index: 1, count: 1 }));
+    assert_matches!(inventory(&document, 1, &InterpreterSettings::default()), Err(PdfError::Page { index: 1, count: 1 }));
     Ok(())
 }

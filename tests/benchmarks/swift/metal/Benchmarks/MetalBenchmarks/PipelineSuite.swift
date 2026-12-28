@@ -4,6 +4,8 @@ internal import Effects
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import Viewport
+internal import ViewportLayout
 internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -57,21 +59,29 @@ private struct Compiler: Sendable {
     }
 }
 
-private let chartPasses = ["chart_scaled_colors": "scale", "viewport_terrain_mapped": "terrain", "viewport_measured": "light", "viewport_toned": "tone"]
+private let chartPasses = ["chart_scaled_colors": "scale", "viewport_terrain_mapped": "terrain", "viewport_measured": "measure"]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal func registerPipelines() {
     registerMetalWorkload("Pipeline.passTimings", passes: chartPasses) { resolution async throws(RenderingError) in
         let (scaled, relief) = (try resolution.output(), try resolution.output())
-        let ramp = try defaultVisualizationRamp()
-        let scale = ColorScale(0...1, colors: ramp.stops).contoured(every: 0.1)
-        let lights = [try RasterVisualization.TerrainLight(toward: simd_normalize(SIMD3(0.5, 0.5, 1)))]
+        let colors = try defaultVisualizationRamp().stops
+        let (scale, slopes) = (ColorScale(0...1, colors: colors).contoured(every: 0.1), ColorScale(0...(.pi / 2), colors: colors))
+        let shade = SurfaceShade.hill([(toward: SIMD3(0.5, 0.5, 1), weight: 1)])
         let terrains = try resolution.textures(on: scaled.device, scalarR16Texture)
+        let (positions, normals) = (try resolution.output(.rgba32), try resolution.output())
+        let (slope, light) = (try resolution.output(.r32), try resolution.output(.r32))
+        let level = try levelPlane()
         try await prepareOnGPU(on: scaled.device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([scaled, relief] + terrains) }
         return Workload(measuringPasses: true) { step throws(RenderingError) in
-            try [scale.pass(terrains[cycling: step], into: scaled)]
-                + RasterVisualization.hillshade(terrains[cycling: step], into: relief, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
+            let ground = SurfaceTerrain(terrains[cycling: step], plane: level, cell: .one, rise: 2)
+            let surface = try SurfacePicture(points: .positions(positions), normals: normals, camera: ground.overhead())
+            return try [
+                scale.pass(terrains[cycling: step], into: scaled), .plan(ground.plan(writing: [.positions: positions, .normals: normals])),
+                .plan(surface.measured(.angle(from: SIMD3(0, 0, 1)), into: slope)), .plan(surface.measured(.light(shade.light), into: light)),
+                slopes.pass(slope, lit: (light, shade.levels), into: relief)
+            ]
         } answer: { _, read in
             let (scaled, relief) = (try await read(scaled), try await read(relief))
             return [

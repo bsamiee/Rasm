@@ -20,8 +20,7 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import Consume, FrameCapture, picture_hash
 from rasm.render.files.written import Written
-from rasm.render.formats.images import OutputFormat
-from rasm.render.paths.templates import Pathed
+from rasm.render.formats import OutputFormat
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -45,7 +44,7 @@ def exr_format(space: str | None = None, *, layered: bool = False) -> OutputForm
 def file_output(directory: Path, name: str, format_: OutputFormat) -> Mapping[str, Value]:
     """Scope Blender File Output to a literal directory and base name."""
     folder, stem = (os.fsdecode(bpy.path.template_escape(value)) for value in (os.fspath(directory), name))
-    return {Pathed.directory.path: folder, Pathed.file_name.path: stem, **format_.members("format")}
+    return {"directory": folder, "file_name": stem, **format_.members("format")}
 
 
 def save_render(scene: bpy.types.Scene, path: Path) -> Outcome[Path]:
@@ -132,4 +131,4 @@ def rewrite_exr(_scene: bpy.types.Scene, file: Written, _addon: Addon) -> Outcom
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["rewrite_exr", "save_canonical", "save_render"]
+__all__ = ()

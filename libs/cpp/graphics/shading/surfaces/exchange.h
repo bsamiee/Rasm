@@ -55,13 +55,27 @@ static inline float surface_elongation_stretch(const float narrow, const float e
 static inline float surface_roughness_spread(const float roughness, const float variance, const float coat, const float coat_roughness) {
     const float square = roughness * roughness;
     const float above = coat_roughness * coat_roughness;
-    return __builtin_powf(__builtin_fminf(square * square + variance + 2.0F * coat * above * above, 1.0F), 0.25F);
+    const float hidden = square * square + variance;
+    const float own = __builtin_powf(__builtin_fminf(hidden, 1.0F), 0.25F);
+    const float widened = __builtin_powf(__builtin_fminf(hidden + 2.0F * above * above, 1.0F), 0.25F);
+    return own + (widened - own) * coat;
+}
+
+static inline float surface_roughness_closer(const float own, const float seen, const float coat, const float above) {
+    const float cube = own * own * own;
+    const float widened = __builtin_powf(cube * own + above, 0.25F);
+    const float rise = 1.0F - coat + (widened > 0.0F ? coat * cube / (widened * widened * widened) : coat);
+    const float next = rise > 0.0F ? own - (own + (widened - own) * coat - seen) / rise : own;
+    return __builtin_fminf(__builtin_fmaxf(next, 0.0F), seen);
 }
 
 static inline float surface_roughness_gather(const float roughness, const float coat, const float coat_roughness) {
     const float square = roughness * roughness;
-    const float above = coat_roughness * coat_roughness;
-    return __builtin_powf(__builtin_fmaxf(square * square - 2.0F * coat * above * above, 0.0F), 0.25F);
+    const float above = 2.0F * (coat_roughness * coat_roughness) * (coat_roughness * coat_roughness);
+    const float full = __builtin_powf(__builtin_fmaxf(square * square - above, 0.0F), 0.25F);
+    const float second = surface_roughness_closer(surface_roughness_closer(full, roughness, coat, above), roughness, coat, above);
+    const float fourth = surface_roughness_closer(surface_roughness_closer(second, roughness, coat, above), roughness, coat, above);
+    return surface_roughness_closer(surface_roughness_closer(fourth, roughness, coat, above), roughness, coat, above);
 }
 
 static inline float surface_fuzz_sheen(const float roughness) { return __builtin_powf(roughness, 2.5F); }

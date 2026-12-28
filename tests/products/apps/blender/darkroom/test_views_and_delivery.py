@@ -13,6 +13,7 @@ from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import emission_plane, use_cycles
 from rasm.compositing.effects.inputs import entered
 from rasm.datablocks.operators import call_operator
+from rasm.render.capture.frames import source_file
 from rasm.render.execution.render import RenderCall
 from rasm.testing.outcomes import settled
 
@@ -34,7 +35,7 @@ def views_of(extension: Extension, addon: Addon, scene: bpy.types.Scene, cameras
 
 def test_a_grade_copied_again_keeps_the_three_views_corrected_since(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Twelve cameras share a lamp, and take a grade twice. Three of them were corrected between the copies and stay as they were."""
-    exposure = extension.module("effects.grade.exposure")
+    exposure = extension.module("rasm.compositing.effects.color.exposure")
     enter = extension.vendored(entered)
     lamp = bpy.data.objects.new("Evening", bpy.data.lights.new("Evening", "SUN"))
     camera_scene.collection.objects.link(lamp)
@@ -98,3 +99,24 @@ def test_each_view_shows_its_own_render_and_is_delivered_for_print_and_web(exten
         spec = file.spec()
         assert (file.file_format_name, spec.format.basetype, (spec.width, spec.height)) == {"Print": ("tiff", OpenImageIO.UINT16, (64, 48)), "Web": ("jpeg", OpenImageIO.UINT8, (32, 24))}[name]
         assert file.get_pixels(OpenImageIO.FLOAT)[..., :3] == pytest.approx(0.4614, abs=0.01), name
+
+
+def test_a_queued_render_is_delivered_and_one_started_by_a_script_is_not(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene, tmp_path: Path, render_output_directory: Path) -> None:
+    """The queue names the file a scene was copied from on the scene it renders. A render without that name writes no deliverable."""
+    views, delivery = extension.module("views"), extension.module("render.export").delivery
+    use_cycles(camera_scene, resolution=(8, 8))
+    camera_scene.frame_end = camera_scene.frame_start
+    source = tmp_path / "building.blend"
+    assert bpy.ops.wm.save_as_mainfile(filepath=str(source)) == {"FINISHED"}
+    settled(extension.module("catalog").effect_chain.render.rendered(addon, camera_scene, extension.vendored(RenderCall)()))
+    (stored,) = views.latest(addon, camera_scene).to_list()
+    finished = settled(views.picture(addon, stored).opened())
+    assert settled(call_operator(addon.name(bpy.types.Operator, delivery.starting.key), {})) == {"FINISHED"}
+
+    def delivered() -> set[tuple[str, str]]:
+        settled(settled(delivery.queued(addon, camera_scene, finished.config))(finished))
+        return {(path.parent.name, path.name) for path in render_output_directory.rglob("*") if path.is_file()}
+
+    assert delivered() == set()
+    settled(extension.vendored(source_file)(addon.manifest.id).write(camera_scene, str(source)))
+    assert delivered() == {("Print", "Camera.tif"), ("Web", "Camera.jpg")}

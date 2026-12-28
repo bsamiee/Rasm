@@ -180,7 +180,7 @@ private:
                 const auto held = registration_.lock();
                 const auto dispatch = [&](const Pipeline& live) {
                     auto bounds = box.transform([](const ON_BoundingBox& stated) static { return std::bit_cast<rhino_bounding_box>(stated); });
-                    return live.callbacks.ask(rhino_pipeline_stage{.pipeline = static_cast<CRhinoDisplayPipeline*>(this), .bounds = bounds ? &*bounds : nullptr, .stage = stage, .reserved = 0U})
+                    return live.callbacks.ask(rhino_pipeline_stage{.pipeline = this, .bounds = bounds ? &*bounds : nullptr, .stage = stage, .reserved = 0U})
                         .and_then([&] { return values::require(live.active(), values::Rhino_error::missing); })
                         .transform([&] { std::ranges::for_each(box, [&bounds](ON_BoundingBox& stated) { stated = std::bit_cast<ON_BoundingBox>(*bounds); }); });
                 };

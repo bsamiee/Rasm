@@ -45,7 +45,7 @@ public class CollectionViewBenchmarks : IDisposable {
             _materials = toSeq(Enumerable.Range(0, Materials)).Map(static Key (index) => new Key.Ordinal((uint)index)).Strict();
             Mount start = panel.Mount.Show(Library(), NodaTime.Duration.Zero).ThrowIfFail().Next;
             _start = start;
-            (Mount next, Dispatch output) = Redrawn().ThrowIfFail();
+            (Mount next, Dispatch output) = Shown();
             DigestValidator.Require(nameof(Redrawn), next.Spoken[MountedPanel.Pane].Flattened.Count is > 8 and < 400);
             _expected = MountedPanel.LayoutDigest((next, output));
         } catch {
@@ -55,12 +55,14 @@ public class CollectionViewBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public Fin<(Mount Next, Dispatch Dispatch)> Redrawn() => DigestValidator.Required(_start).Show(Library(), NodaTime.Duration.Zero);
+    public int Redrawn() => Shown().Next.Panes.Count;
+
+    private (Mount Next, Dispatch Dispatch) Shown() => DigestValidator.Required(_start).Show(Library(), NodaTime.Duration.Zero).ThrowIfFail();
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(nameof(Redrawn), _expected, MountedPanel.LayoutDigest(Redrawn().ThrowIfFail()));
+            DigestValidator.RequireEqual(nameof(Redrawn), _expected, MountedPanel.LayoutDigest(Shown()));
         } finally {
             Dispose();
         }

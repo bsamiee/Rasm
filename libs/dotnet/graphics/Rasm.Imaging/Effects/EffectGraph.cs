@@ -1,6 +1,14 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.IO.Hashing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
+using Rasm.Storage.Digests;
 
 namespace Rasm.Imaging.Effects;
 
@@ -75,19 +83,26 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     internal static Fin<EffectGraph> Stepped(EffectGraph initial, Seq<Effect> effects)
         => effects.Filter(static effect => effect.Runs)
-            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.DisplayReferred ? graph.Start.Depth : None }, graph.At)
+            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.DisplayReferred ? graph.Start.Depth : None, Key = graph.Named(effect) }, graph.At)
                 .Map(found => found.Map(step => graph with { Steps = graph.Steps.Add(step), Root = step.Mixed, Context = step.Context }).IfNone(graph) with { Applied = graph.Applied.Add(effect) }))
             .As()
             .Map(static graph => graph with { Through = StageOf(graph.Context) });
 
-    private Fin<(Picture Input, EffectContext Context)> At(int frame)
+    private Func<int, UInt128> Named(Effect reader) {
+        Lazy<UInt128> settled = new(() => (Applied + Seq(reader with { Mix = 1f, Exposure = 0f, Blend = BlendingMode.Normal, Where = Coverage.Whole }))
+            .Fold(Start.Settled(new XxHash128()).Optional(Start.Shot, static (digest, shot) => digest.Integer(BitConverter.DoubleToUInt64Bits(shot.Rate))), static (digest, effect) => digest.Integer(EffectChainJson.Digest(effect))).GetCurrentHashAsUInt128());
+        return frame => new XxHash128().Integer(settled.Value).Integer(frame).Integer(Start.Shot.Map(shot => shot.Key(frame)).IfNone(UInt128.Zero)).GetCurrentHashAsUInt128();
+    }
+
+    private Fin<(Picture Input, EffectContext Context)> At(int frame, Option<PixelExtent> size)
         => from shot in Start.Shot.ToFin(Fault.Of(ImagingReason.Missing, nameof(EffectContext.Shot)))
-           from opened in shot.Frame(frame)
+           from opened in shot.Frame(frame, size)
            let start = opened.Context with {
                Shot = Start.Shot,
                Images = Start.Images,
                Luts = Start.Luts,
                Clips = Start.Clips,
+               Depth = size.IsSome ? None : opened.Context.Depth,
                Time = Some(NodaTime.Duration.FromSeconds(frame / shot.Rate)),
                SourceColor = Some(opened.Context.SourceColor.IfNone((opened.Input, opened.Context.Encoding))),
            }
@@ -114,4 +129,49 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     private static Option<int> IndexOf<T>(Seq<T> items, Func<T, bool> match)
         => items.Map(static (item, index) => (Item: item, Index: index)).Find(entry => match(entry.Item)).Map(static entry => entry.Index);
+}
+
+public sealed record EffectLut(int Size = 33, [property: Range(-24f, 16f)] float Low = -10f, [property: Range(1f, 40f)] float Span = 20f)
+    : IDomains<EffectLut> {
+    public static Seq<DomainRule<EffectLut>> Domains { get; } = [
+        DomainRule.Of(static (EffectLut lut) => lut.Size, static lut => Scale.Count.Within(2d, lut.MaximumEdge)),
+        DomainRule.Of(static (EffectLut lut) => lut.Gamut, static _ => Gamut.Known),
+        DomainRule.Of(static (EffectLut lut) => lut.Transfer, static _ => Transfer.Known),
+        DomainRule.Of(static (EffectLut lut) => lut.Format, static _ => toSeq(LutFormat.Items).Filter(static format => format.WritesShapedLattice).Strict()),
+    ];
+
+    private Option<PixelExtent> Canvas { get; init; }
+
+    private double MaximumEdge => double.Floor(double.Cbrt(Canvas.Map(static canvas => canvas.Width * canvas.Height).IfNone(PixelExtent.MaximumPixels)));
+
+    public EffectLut BoundedBy(PixelExtent canvas) => this with { Canvas = canvas };
+
+    public Gamut Gamut { get; init; } = Gamut.StandardRgb;
+    public Transfer Transfer { get; init; } = new Transfer.Linear();
+    public LutFormat Format { get; init; } = LutFormat.Cube;
+
+    public ColorEncoding Target => new(Gamut, Transfer);
+
+    public LutSpace Space(Gamut working) => LutSpace.Of(working, LogCurve.Allocation(Low, Low + Span, float.Exp2(Low)));
+
+    public IO<ColorTransform> Baked(EffectGraph graph, IRenderer renderer)
+        => Space(graph.Start.Working).Baked(renderer, Size, graph.Colored, graph.Start.Working, Target);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class PixelFrameEffects {
+    extension(PixelFrame picture) {
+        public IO<PixelFrame> With(IRenderer renderer, params Seq<IEffect> effects) => picture.With(renderer, EffectCatalog.Standard.Chain(effects));
+
+        public IO<PixelFrame> With(IRenderer renderer, Fin<EffectChain> chain, Option<EffectContext> context = default) {
+            ColorEncoding stated = picture.Content.Encoding.IfNone(ColorEncoding.Srgb);
+            EffectContext start = context.IfNone(() => new EffectContext(picture.Extent, stated.Gamut, DisplayDevice.Srgb));
+            return from effects in IO.lift(chain)
+                   from graph in effects.Graph(new Picture.Point(Picture.Of(picture), stated.To(start.Encoding)), start, EffectFiles.Create())
+                   let ended = graph.Context.DisplayReferred && !start.DisplayReferred ? graph.Context.Encoding : stated
+                   from drawn in renderer.Rendered(graph.Root.Converted(graph.Context.Encoding, ended), picture)
+                   select drawn.As(drawn.Content.Encoded(Some(ended)));
+        }
+    }
 }

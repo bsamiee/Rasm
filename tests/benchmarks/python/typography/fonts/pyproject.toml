@@ -1,0 +1,15 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-bench-fonts"
+version = "0.1.0"
+
+dependencies = [
+    "fonttools",           # TrueType reads of constructed builds
+    "msgspec",
+    "pytest",
+    "rasm-fonts",
+    "rasm-records",
+    "rasm-testing[fonts]", # Probe fonts and benchmark passes
+    "uharfbuzz",           # Independent shaping oracle
+]

@@ -248,6 +248,13 @@ package final class AXObserverSession: Sendable {
             }
         }
 
+        private func retire(_ registrations: [(target: Target, generation: UUID)], on object: ObjectIdentifier, timeout: Duration?, startingAt start: ContinuousClock.Instant) async {
+            defer { registrations.forEach { discard($0.target, generation: $0.generation) } }
+            _ = try? await retirement.perform(
+                ignoringCircuit: true, call: .action, timeout: timeout, executor: queue, object: object, startingAt: start, preservingPartialReplies: true, mapping: { $0 }, observing: { $0 }
+            ) { [self] () throws(AccessibilityError) in registrations.forEach { _ = detach($0.target, generation: $0.generation) } }
+        }
+
         func release(_ id: UUID, timeout: Duration?, completion: @escaping @Sendable () -> Void) {
             let (handler, retired) = state.withLock { state in
                 let handler = state.handlers.removeValue(forKey: id)
@@ -257,30 +264,23 @@ package final class AXObserverSession: Sendable {
             let removals = withExtendedLifetime(handler) {
                 retired.map { target, registration in
                     registration.callback.cancel()
-                    return (target, registration.generation)
+                    return (target: target, generation: registration.generation)
                 }
             }
-            switch removals.isEmpty {
-            case true: completion()
-            case false:
-                let start = retirement.currentInstant()
-                let targets = Dictionary(grouping: removals) { ObjectIdentifier($0.0.element) }
-                Task.detached { [self] in
-                    defer {
-                        removals.forEach { discard($0.0, generation: $0.1) }
+            let retiring: Task<Void, Never>? =
+                switch removals.isEmpty {
+                case true: nil
+                case false:
+                    Task.detached { [self, start = retirement.currentInstant(), targets = Dictionary(grouping: removals, by: { ObjectIdentifier($0.target.element) })] in
+                        await withDiscardingTaskGroup { group in
+                            targets.forEach { object, registrations in group.addTask { await self.retire(registrations, on: object, timeout: timeout, startingAt: start) } }
+                        }
                         completion()
                     }
-                    _ = await targets.concurrentMap { [self] object, registrations in
-                        await Result { () async throws(AccessibilityError) in
-                            try await retirement.perform(
-                                ignoringCircuit: true, call: .action, timeout: timeout, executor: queue, object: object, startingAt: start,
-                                preservingPartialReplies: true, mapping: { $0 }, observing: { $0 }
-                            ) { () throws(AccessibilityError) in
-                                registrations.forEach { target, generation in _ = self.detach(target, generation: generation) }
-                            }
-                        }
-                    }
                 }
+            switch retiring {
+            case nil: completion()
+            case .some: ()
             }
         }
     }

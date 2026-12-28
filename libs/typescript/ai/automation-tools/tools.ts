@@ -111,13 +111,13 @@ const Rectangle = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Sch
 
 const ReportedPressure = DarwinHost.Pressure.mapFields(
     Struct.evolve({
-        memory: (memory) => memory.mapFields(Struct.evolve({ pressure: (level) => omitDefault(level, 'DISPATCH_MEMORYPRESSURE_NORMAL') })),
-        thermal: (level) => omitDefault(level, 'kOSThermalPressureLevelNominal'),
-        loadAdvisory: (levels) => omitDefault(levels.pipe(Schema.decodeTo(Schema.toType(levels), { decode: SchemaGetter.passthrough(), encode: SchemaGetter.transform(Record.filter((level) => level === 'kIOSystemLoadAdvisoryLevelBad')) })), {}),
+        memory: ({ schema }) => Schema.optionalKey(schema.mapFields(Struct.evolve({ pressure: (level) => omitDefault(level, 'DISPATCH_MEMORYPRESSURE_NORMAL') }))),
+        thermal: ({ schema }) => omitDefault(schema, 'kOSThermalPressureLevelNominal', { decode: 'absent' }),
+        loadAdvisory: ({ schema }) => omitDefault(schema.pipe(Schema.decodeTo(Schema.toType(schema), { decode: SchemaGetter.passthrough(), encode: SchemaGetter.transform(Record.filter((level) => level === 'kIOSystemLoadAdvisoryLevelBad')) })), {}, { decode: 'absent' }),
         lowPowerMode: (flag) => omitDefault(flag, false),
     }),
 );
-const hostState = { session: Schema.optionalKey(AutomationRpcs.LoginSession), pressure: Schema.optionalKey(AutomationError.Result(ReportedPressure)) };
+const hostState = { session: Schema.optionalKey(AutomationRpcs.LoginSession).annotate({ description: 'Reported session restrictions. An omitted session gives no assurance of availability.' }), pressure: Schema.optionalKey(AutomationError.Result(ReportedPressure)) };
 const ShownImage = Capture.Image.mapFields((fields) => ({ ...Struct.omit(fields, ['png']), image: Schema.optionalKey(Image).annotate({ description: 'Pixel coordinates in this image can be passed to space' }) }));
 
 const encodeOnly = SchemaGetter.forbidden<never, unknown>(() => 'Tool results are written, never read');
@@ -187,7 +187,7 @@ const applications = Tool.make('applications', {
     description: 'Lists running applications or describes one, opens one behind as target of later calls, or closes one or every one this handle opened',
     parameters: Schema.Struct({
         action: Schema.optionalKey(Schema.Literals(['list', 'open', 'close']).annotate({ description: 'list when absent' })),
-        application: Schema.optionalKey(Schema.String.annotate({ description: 'Name, bundle identifier, bundle path, or instance a result printed, which open targets without launching' })),
+        application: Schema.optionalKey(Schema.String.annotate({ description: 'Name, bundle identifier, bundle path, or printed instance ID. An ID targets only that process. If it exited, open fails unless new is true.' })),
         installed: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Names every installed application' })),
         documents: Schema.optionalKey(Schema.Array(ApplicationCatalog.Location).annotate({ description: 'Absolute paths or URLs to open, in their default application where none is named; list shows openers' })),
         arguments: Schema.optionalKey(Schema.Array(Schema.String).annotate({ description: 'Process arguments of a new instance' })),
@@ -210,7 +210,7 @@ const applications = Tool.make('applications', {
         target: Schema.optionalKey(Instance.fields.instance),
         applications: Schema.Struct({ ...Struct.pick(ApplicationCatalog.Application.fields, ['name', 'url', 'drivenBy']), instances: Schema.Array(ListedInstance.mapFields(Struct.omit(['url', 'name']))), opens: omitDefault(Schema.Array(Schema.URL), [], { decode: 'absent' }) }).pipe(Schema.Array, Schema.optionalKey),
         installed: Schema.optionalKey(Schema.Union([Schema.Natural, Schema.Array(Schema.String)])),
-        installation: Schema.optionalKey(ApplicationCatalog.Application),
+        installation: Schema.optionalKey(ApplicationCatalog.Application.mapFields(Struct.omit(['unreadable']))),
         openParameters: Schema.optionalKey(Installation.ScriptingDictionary.fields.command.value.fields.parameters),
         maps: omitDefault(Schema.Record(Schema.String, InterfaceMap.Coverage), {}, { decode: 'absent' }),
         instances: ListedInstance.pipe(Schema.Array, Schema.optionalKey),
@@ -252,7 +252,9 @@ const InspectParameters = Schema.Struct({
     query: Schema.Struct(Struct.omit(InterfaceQuery.fields, ['root', 'inspection', 'parameterized']))
         .annotate({ description: 'Select native elements within the root. Choose ordered descendants or application-provided search, then project attributes from the matches.' })
         .pipe(Schema.optionalKey),
-    parameterized: InterfaceQuery.Parameterized.annotate({ description: 'Read one typed Accessibility parameterized attribute. Use in to select its element, and inspection details to discover names.' }).pipe(Schema.optionalKey),
+    parameterized: InterfaceQuery.Parameterized.annotate({
+        description: 'Read one Accessibility attribute on the selected element. Discover names in inspection details. Text offsets and lengths count UTF-16 code units. For rangeForPosition, pass at inside the attribute in the same space as the optional hit test.',
+    }).pipe(Schema.optionalKey),
     inspection: Schema.optionalKey(
         InterfaceQuery.fields.inspection.schema.annotate({
             description:
@@ -274,7 +276,7 @@ const inspect = Tool.make('inspect', {
                 in: at !== undefined && Predicate.isObjectKeyword(container) && !InterfaceQuery.fields.root.schema.guards.window(container) && 'use a window number, path or window root with at',
                 query: query !== undefined && (inspection !== undefined || parameterized !== undefined) && 'choose query, inspection or parameterized',
                 parameterized: parameterized !== undefined && inspection !== undefined && 'choose parameterized or inspection',
-                space: at === undefined && space !== undefined && 'takes at',
+                space: space !== undefined && at === undefined && !InterfaceQuery.Parameterized.guards.rangeForPosition(parameterized) && 'takes at or rangeForPosition',
                 from: from !== undefined && (native || container === undefined) && 'requires a collection reference or path',
             });
         }),
@@ -312,7 +314,7 @@ const recoveries: readonly { readonly reasons: readonly Exclude<AutomationError[
     { reasons: ['alreadyRunning'], cause: 'Application runs already, and arguments or environment reach it only at launch', next: `${applications.name} open with new` },
 ];
 const act = Tool.make('act', {
-    description: 'Runs steps in the target application in order until a step fails, goes unanswered, or the application exits. Use at for an element action, pointer for a position or gesture, and text or key for typing or a shortcut.',
+    description: 'Runs target steps in order until failure, uncertainty without confirmation, or exit. Use at for a control, pointer for a gesture, text or key for typing. Read proof for the result, inputDelivery for event receipt and observationFailure for missing evidence.',
     parameters: Schema.Struct({
         steps: Schema.Array(Step).check(Schema.isMinLength(1)),
         through: Action.fields.through.annotate({ description: 'Last macOS route allowed for this call. Use window to allow targeted window input while excluding temporary focus.' }),
@@ -323,11 +325,12 @@ const act = Tool.make('act', {
     success: Schema.Struct({
         steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
         diagnosis: Action.Outcome.fields.diagnosis.schema.pipe(Schema.revealCodec, Schema.optionalKey),
-        ...Struct.pick(Action.Outcome.fields, ['state', 'pasteboardChange', 'released']),
+        ...Struct.pick(Action.Outcome.fields, ['state', 'pasteboardChange']),
+        released: omitDefault(Action.Outcome.fields.released, [], { decode: 'absent' }),
         written: Schema.URL.pipe(Schema.Array, Schema.optionalKey),
         pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
         frames: omitDefault(Schema.Array(ShownImage), [], { decode: 'absent' }),
-        unreadable: omitDefault(Schema.Array(AutomationError.Thrown).annotate({ description: 'Written files or key frames of a part of the run that could not be read, beside those that could' }), [], { decode: 'absent' }),
+        unreadable: omitDefault(Schema.Array(AutomationError.Thrown).annotate({ description: 'Failures reading written files, recorded frames or controls after the run' }), [], { decode: 'absent' }),
         movies: omitDefault(Schema.Array(Schema.URL), [], { decode: 'absent' }),
         recordingGaps: omitDefault(Schema.Array(Schema.Struct({ steps: Schema.Array(Schema.Natural), reason: Schema.Literals(['linkedSource', 'noSource', 'noFrames']) })), [], { decode: 'absent' }),
         events: omitDefault(Schema.Array(InstanceEvent.fields.change), []),
@@ -353,7 +356,7 @@ const executeScript = Tool.make('execute_script', {
 const diagnostics = Tool.make('diagnostics', {
     description: 'Reads newest log lines of this server, or of an application beside its crash and hang reports, samples, and unified log entries',
     parameters: Schema.Struct({
-        application: Schema.optionalKey(Schema.String.annotate({ description: 'This server when absent' })),
+        application: Schema.optionalKey(Schema.String.annotate({ description: 'Name or instance ID, including an exited process. Omit for this server.' })),
         since: Schema.optionalKey(AutomationRpcs.Diagnostics.payloadSchema.fields.since.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds back, at most to instance launch' }))),
         limit: Schema.optionalKey(AutomationRpcs.Diagnostics.payloadSchema.fields.limit.annotate({ description: 'Maximum entries of each kind' })),
         find: AutomationRpcs.Diagnostics.payloadSchema.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
@@ -363,13 +366,15 @@ const diagnostics = Tool.make('diagnostics', {
             reports: () => omitDefault(Schema.Array(Instance.CrashReport), []),
             samples: () => omitDefault(Schema.Array(Schema.URL), []),
             logs: (logs) => Schema.Array(logs.value.mapFields(Struct.evolve({ text: () => LogLine })).pipe(Schema.encodeKeys({ text: 'entry' }))),
-            unreadable: () => omitDefault(Schema.Array(AutomationError.Json), []),
+            unreadable: () => omitDefault(Schema.Array(AutomationError.Thrown), []),
         }),
     ),
     ...toolOptions,
 }).annotate(Tool.Readonly, true);
 
-class AutomationTools extends Toolkit.make(applications, view, inspect, clipboard, act, executeScript, diagnostics) {
+const toolkit: Toolkit.Toolkit<Toolkit.ToolsByName<[typeof applications, typeof view, typeof inspect, typeof clipboard, typeof act, typeof executeScript, typeof diagnostics]>> = Toolkit.make(applications, view, inspect, clipboard, act, executeScript, diagnostics);
+
+class AutomationTools extends toolkit {
     static readonly Limits = Context.Reference<{ readonly longestSide: number; readonly keyFrames: number; readonly rows: number; readonly logEntries: number }>('@rasm/automation-tools/tools/Limits', { defaultValue: () => ({ longestSide: 1568, keyFrames: 6, rows: 20, logEntries: 50 }) });
     static readonly recoveries = recoveries;
     static readonly isRectangle = isRectangle;

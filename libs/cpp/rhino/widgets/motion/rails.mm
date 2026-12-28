@@ -1,7 +1,5 @@
 #include "rails.hpp"
 
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -82,9 +80,9 @@ auto station_maps(const Reader& reader, const rhino_rail& rail) -> std::vector<R
 // --- [CURVES]
 
 auto curve_of(const Reader& reader, const rhino_rail& rail) -> std::shared_ptr<const ON_Curve> {
-    return rail.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_through(places_of(reader, rail.places), rail.degree, rail.path_flags)}
-                                   : reader.rows().geometries[rail.geometry].visit<std::shared_ptr<const ON_Curve>>(
-                                         Overloaded{[](const std::shared_ptr<const ON_Curve>& curve) static { return curve; }, [](const auto&) static { return nullptr; }});
+    return rail.path.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_through(places_of(reader, rail.path.places), rail.path)}
+                                        : reader.rows().geometries[rail.geometry].visit<std::shared_ptr<const ON_Curve>>(
+                                              Overloaded{[](const std::shared_ptr<const ON_Curve>& curve) static { return curve; }, [](const auto&) static { return nullptr; }});
 }
 
 // --- [TRACKS]
@@ -124,7 +122,7 @@ auto track_of(const Reader& reader [[clang::lifetimebound]], std::uint32_t index
                            .curve = std::move(curve),
                            .scale = {.range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)}, .curve = rail.curve},
                            .maps = station_maps(reader, rail),
-                           .by_length = magic_enum::enum_flags_test(rail.flags, rhino_rail_flags_by_length),
+                           .by_length = rail.by_length,
                            .closed = closed
                        }}
                      : std::nullopt;

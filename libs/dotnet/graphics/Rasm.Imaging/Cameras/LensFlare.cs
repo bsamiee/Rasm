@@ -84,10 +84,10 @@ public sealed record LensFlare(
     [property: Range(0, int.MaxValue)] int GhostCount = 7, float GhostFirst = 0.6f, float GhostLast = -1.4f, float GhostVariation = 0.72f,
     float GhostSoftness = 0.55f, [property: Usual(-0.3d, 0.3d)] float Fringe = 0.055f, int Seed = 0) : IEffect<LensFlare> {
     public static LensFlare Default { get; } = new();
-    public static LensFlare TriangleLens { get; } = Default with { Aperture = Iris.Create(3, 0.179d, 0.332d, 0d, 1d), Fringe = -0.1f };
-    public static LensFlare RingLens { get; } = Default with { Aperture = Iris.Create(6, 0d, 0.796d, 0.902d, 1d), Fringe = 0.189f };
-    public static LensFlare HexLens { get; } = Default with { Aperture = Iris.Create(6, 0d, 0d, 0.902d, 1d), Fringe = 0.052f };
-    public static LensFlare RoundLens { get; } = Default with { Aperture = Iris.Create(16, 0d, 1d, 0d, 1d), Fringe = 0.012f };
+    public static LensFlare TriangleLens { get; } = Default with { Aperture = new Iris { Blades = 3, Rotation = Angle.FromRadians(0.179d), Roundness = 0.332f }, Fringe = -0.1f };
+    public static LensFlare RingLens { get; } = Default with { Aperture = new Iris { Blades = 6, Roundness = 0.796f, Obstruction = 0.902f }, Fringe = 0.189f };
+    public static LensFlare HexLens { get; } = Default with { Aperture = new Iris { Blades = 6, Roundness = 0f, Obstruction = 0.902f }, Fringe = 0.052f };
+    public static LensFlare RoundLens { get; } = Default with { Aperture = Iris.Round with { Blades = 16 }, Fringe = 0.012f };
 
     public FlareSource Source { get; init; } = new FlareSource.Point(new Vector2(0.3f, 0.4f));
     public ColorRamp HotspotColors { get; init; } = Ramps.Between(

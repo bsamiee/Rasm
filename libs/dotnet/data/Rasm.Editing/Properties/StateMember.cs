@@ -7,10 +7,29 @@ using PolyType.Abstractions;
 using PolyType.ReflectionProvider;
 using PolyType.SourceGenModel;
 using Rasm.Editing.Quantities;
+using UnitsNet;
 
 namespace Rasm.Editing.Properties;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter)]
+public sealed class UnitAttribute(object unit) : Attribute {
+    public object Unit { get; } = unit;
+
+    internal UnitKey Key => (Enum)Unit;
+}
+
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter)]
+public sealed class UsualAttribute(double low, double high) : Attribute {
+    public double Low { get; } = low;
+    public double High { get; } = high;
+}
+
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter)]
+public sealed class StepAttribute(double size) : Attribute {
+    public double Size { get; } = size;
+}
 
 // --- [MEMBERS]
 
@@ -23,6 +42,7 @@ public abstract record StateMember {
     public Option<string> Help { get; init; }
     public bool Identifies { get; init; }
     public Option<(double Low, double High)> Range { get; internal init; }
+    [Description("Ends of the range that are themselves refused")] public (bool Low, bool High) Excluded { get; internal init; }
     public Option<(double Low, double High)> Usual { get; internal init; }
     public Option<double> Step { get; internal init; }
     public Option<UnitsNet.UnitKey> Unit { get; internal init; }
@@ -42,7 +62,7 @@ public abstract record StateMember {
 
     internal Option<Scale> Measured(Option<Notation> quantity)
         => (Unit.Map(Scale.Storing) || quantity.Map(Scale.Of) || (Measures ? Some(Scale.Free) : None))
-            .Map(scale => Range.Map(ends => scale.Within(ends.Low, ends.High)).IfNone(scale))
+            .Map(scale => Range.Map(ends => scale.Within(new Limit(ends.Low) { Excluded = Excluded.Low }, new Limit(ends.High) { Excluded = Excluded.High })).IfNone(scale))
             .Map(scale => Step.Map(step => scale with { Step = step }).IfNone(scale) with { Usual = Usual || scale.Usual });
 }
 
@@ -67,9 +87,10 @@ public sealed record StateMember<TOwner, T> : StateMember<TOwner> where TOwner :
         Help = StateShape.Stated<DescriptionAttribute>(attributes).Map(static held => held.Description);
         Range = StateShape.Stated<RangeAttribute>(attributes).Bind(static held => Try.lift(() => (
             Convert.ToDouble(held.Minimum, CultureInfo.InvariantCulture), Convert.ToDouble(held.Maximum, CultureInfo.InvariantCulture))).Run().ToOption());
+        Excluded = StateShape.Stated<RangeAttribute>(attributes).Map(static held => (held.MinimumIsExclusive, held.MaximumIsExclusive)).IfNone((false, false));
         Usual = StateShape.Stated<UsualAttribute>(attributes).Map(static held => (held.Low, held.High));
         Step = StateShape.Stated<StepAttribute>(attributes).Map(static held => held.Size);
-        Unit = StateShape.Stated<UnitAttribute>(attributes).Map(static held => held.Unit);
+        Unit = StateShape.Stated<UnitAttribute>(attributes).Map(static held => held.Key);
         Identifies = StateShape.Stated<KeyAttribute>(attributes).IsSome;
     }
 

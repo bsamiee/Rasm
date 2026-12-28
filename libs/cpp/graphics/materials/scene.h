@@ -9,7 +9,7 @@
 #include "graphics/scheduling/pace.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -34,15 +34,22 @@ ROWS(light_mask);
 
 ROWS(lamp_emitter);
 
-typedef struct material_light_rig {
+typedef struct SUBJECT(light) material_light_rig {
     metal_light_rows lights
-        MEANING("Lights with positions in units of size. The handles of their picture and profile hold MTLTextures, and masks is the place of their first one in the list below, counted from 0");
-    light_mask_rows masks MEANING("Windows, blinds and leaves the lights shine through, with places in units of size and MTLTextures in the handles of their pictures");
+        MEANING("Lights with positions in units of size. The handles of their picture and profile hold MTLTextures. Their own masks stay empty, as the masks below stand before them all");
+    light_mask_rows masks MEANING("Up to 8 windows, blinds, leaves and dark cards, with places in units of size and MTLTextures in the handles of their pictures. Each hides what lies behind it, "
+                                  "lights and surroundings alike, in shade and in "
+                                  "mirrors, and is itself not in the picture");
     lamp_emitter_rows emitters MEANING("Spectra the lights name by their place in this list, counted from 1");
-    void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, null for the backdrop");
+    void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, its middle row level, null for the backdrop");
     metal_studio backdrop MEANING("Surroundings without a panorama");
     metal_packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation from the scene to the panorama, all 0 for none");
     packed_float3 gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the radiance of the surroundings") USUAL(0.0F, 4.0F);
+    float sun PARAMETER(parameter_unit_one,
+        0.0F,
+        INFINITY,
+        "Factor on the sun of a panorama, which stands as a distant light and casts shadows. 1 keeps the light the file holds, 0 gives it the light a clear sky would for the height it stands at, as "
+        "most files cut it off") USUAL(0.0F, 4.0F);
     float size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Meters one unit of a light's position and size spans. 0 fits the rig to the scene it lights, around its middle");
     uint32_t side MEANING("Texels along each edge of the sampled map, a power of 2, 0 for 512");
     uint32_t filtered_side MEANING("Texels along each edge of its sharpest filtered level, a power of 2 of at least 32, 0 for 128");
@@ -50,7 +57,7 @@ typedef struct material_light_rig {
 
 // --- [SHAPES]
 
-typedef struct material_surface {
+typedef struct SUBJECT(light) material_surface {
     material_texel texel MEANING("Rows an array of baked rows leaves out, or the whole of an even surface");
     material_program* _Nullable program MEANING("Material the scene bakes over the extent, in place of given rows");
     const material_instance* _Nullable instance MEANING("Pictures and fields of this surface alone, null for those of the program");
@@ -63,7 +70,7 @@ typedef struct material_surface {
     uint32_t identity PARAMETER(parameter_unit_one, 0U, 0xFFFFFFFU, "Number the caller gives this material, which the identity plane shows");
 } material_surface;
 
-typedef struct material_shape {
+typedef struct SUBJECT(form) material_shape {
     const material_surface* surfaces MEANING("Material of each slot of a mesh, the last one for any slot past them. Every other form takes the first");
     size_t surface_count;
     material_form form;
@@ -95,7 +102,7 @@ typedef struct material_bounds {
 
 // --- [SHOTS]
 
-typedef struct material_view {
+typedef struct SUBJECT(form) material_view {
     packed_float3 toward PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Direction from the middle of the scene to the camera, of any length");
     packed_float3 up PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Direction that points up in the picture, all 0 for +z, or for +y where the camera looks along z");
     float distance PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Radii of the scene from its middle to the camera, which stays outside them. 0 for a picture without perspective") USUAL(1.5F, 10.0F);
@@ -176,7 +183,7 @@ PRESET material_sampling material_sampling_quick = {
         (material_library * library, const material_light_rig* _Nullable rig, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error), \
         MEANING("Null takes the usual rig, the first look the listing gives a rig, at the size of the scene. The lighting retains its textures and makes the levels of any that has one alone. A " \
                 "refusal names its place, as " \
-                "lights[2].masks")) \
+                "lights[2].picture")) \
     OPERATION(lighting_edit, \
         material_status, \
         (material_lighting * lighting, const material_light_rig* _Nullable rig, const material_error* _Nullable* _Nullable error), \
@@ -186,7 +193,8 @@ PRESET material_sampling material_sampling_quick = {
     OPERATION(lighting_environment_read, \
         metal_environment, \
         (const material_lighting* lighting, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered), \
-        MEANING("Maps of the surroundings, which live until an edit replaces them")) \
+        MEANING("Maps of the surroundings without the sun of a panorama, which live until an edit replaces them")) \
+    OPERATION(lighting_sun_read, metal_light, (const material_lighting* lighting), MEANING("Sun lifted out of the panorama, as it lights the scene. Dark where none stands out")) \
     OPERATION(lighting_destroy, void, (material_lighting* _Nullable lighting)) \
     OPERATION(scene_create, \
         material_status, \

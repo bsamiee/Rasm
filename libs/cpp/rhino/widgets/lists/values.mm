@@ -73,7 +73,9 @@ auto external_values(List& list, std::span<const rhino_value_sample> rows, bool 
     });
 }
 
-auto sample(List& list, const rhino_value_samples& input, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
+}
+
+auto set_samples(List& list, const rhino_value_samples& samples, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     return values::build_from(
         [&](rhino_value_sample_kind kind, std::span<const rhino_value_sample> rows) -> std::expected<bool, values::Rhino_error> {
             switch (kind) {
@@ -90,14 +92,12 @@ auto sample(List& list, const rhino_value_samples& input, Clock::time_point now)
             }
             __builtin_verbose_trap("drawing", "unrecognized value sample");
         },
-        values::enumerator_of(input.kind),
-        values::elements_of(input.rows, input.count))
+        values::enumerator_of(samples.kind),
+        values::elements_of(samples.rows, samples.count))
         .transform([&](bool updated) {
             const auto until = updated ? std::optional{Clock::after(now, list.rows->longest_transition)} : std::nullopt;
             std::ranges::for_each(until, [&list](Clock::time_point end) { changed(list, end); });
         });
-}
-
 }
 
 auto ease(List& list, std::uint32_t first, std::span<const double> values, const rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
@@ -172,14 +172,5 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
 auto restore(List& list) noexcept -> void { rest(list, &Value::initial); }
 
 auto restore(List& list, std::span<const std::uint32_t> components) noexcept -> void { rest(list, &Value::initial, components); }
-
-auto set_list_values(
-    const Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
-    -> std::expected<void, values::Rhino_error> {
-    return state.lists.copy(handle).and_then([&](const std::shared_ptr<List>& held_list) {
-        return sampled ? values::require(first == 0U && given.empty(), values::Rhino_error::invalid).and_then([&] { return sample(*held_list, *sampled, now); })
-                       : transition_of(transition).and_then([&](const rhino_transition& checked) { return ease(*held_list, first, given, checked, now); });
-    });
-}
 
 }

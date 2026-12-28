@@ -44,7 +44,10 @@ class CodeSignature extends Context.Service<CodeSignature>()('@rasm/darwin/code-
                           functions.mach_port_deallocate(task, right);
                       });
                       const token = new Uint32Array(TASK_AUDIT_TOKEN_COUNT);
-                      yield* checkMach(call(method, functions.task_info, target), () => functions.task_info(port, TASK_AUDIT_TOKEN, token, Uint32Array.of(TASK_AUDIT_TOKEN_COUNT)));
+                      const count = Uint32Array.of(TASK_AUDIT_TOKEN_COUNT);
+                      const called = call(method, functions.task_info, target);
+                      yield* checkMach(called, () => functions.task_info(port, TASK_AUDIT_TOKEN, token, count));
+                      yield* count[0] === token.length ? Effect.void : Effect.fail(Ffi.invalidError(called, `wrote ${count[0]} of ${token.length} audit words`));
                       const attributes = yield* Effect.fromResult(createValue({ [sdk.strings.SecCodeCopyGuestWithAttributes.kSecGuestAttributeAudit]: new Uint8Array(token.buffer) }, stack));
                       return yield* checkStatus(call(method, functions.SecCodeCopyGuestWithAttributes, target), ({ result }) => functions.SecCodeCopyGuestWithAttributes(null, attributes, 0, result));
                   }).pipe(

@@ -23,10 +23,7 @@ struct Scene_picture {
     metal::texture2d<float> light MEANING("Light of the seen picture with its smaller levels");
     metal::texture2d<float, metal::access::read> beyond MEANING("Depth of the seen picture");
 
-    static auto stored(const metal::texture2d<float, metal::access::read> depths, const float2 at) -> uint2 {
-        const uint2 extent = texture_extent(depths);
-        return metal::min(uint2(metal::saturate(at) * float2(extent)), extent - 1U);
-    }
+    static auto stored(const metal::texture2d<float, metal::access::read> depths, const float2 at) -> uint2 { return texel_under(at, texture_extent(depths)); }
 
     // --- [SURFACES]
 

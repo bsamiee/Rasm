@@ -16,7 +16,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
 from rasm.nodes.interfaces.items import DeclaredItems, Item, ItemCollection, NodeItems
 from rasm.nodes.interfaces.socket_types import StructureType
-from rasm.nodes.trees.sockets import socket_at
+from rasm.nodes.trees.links import socket_at
 from rasm.records.faults import combined, Outcome, typed
 from rasm.records.names import label
 

@@ -1,6 +1,6 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "overlays.h"
 
@@ -34,7 +34,7 @@ auto overlaid(const float4 color, const uint2 position, const uint2 extent, cons
     const auto hatched = [&] {
         const float2 wave(drawn.hatch_wave);
         const float place = metal::dot(point, wave) + drawn.hatch_phase - 0.5F * drawn.hatch_duty;
-        return shading::strip_coverage(place, metal::min(drawn.hatch_filter * metal::dot(metal::abs(wave), float2(1.0F)), longest_footprint), drawn.hatch_duty);
+        return strip_coverage(place, metal::min(drawn.hatch_filter * metal::dot(metal::abs(wave), float2(1.0F)), longest_footprint), drawn.hatch_duty);
     };
     const auto lined = [&](const float4 under) {
         const float nearest = metal::rint(safe_div(value - drawn.origin, drawn.spacing)) * drawn.spacing;
@@ -59,41 +59,5 @@ auto overlaid(const float4 color, const uint2 position, const uint2 extent, cons
 
 [[stitchable]] auto imaging_overlaid(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
     const imaging_overlay drawn = parameters_of<imaging_overlay>(step);
-    return overlaid(color, position, extent, drawn);
-}
-
-[[stitchable]] auto overlay(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
-    const Overlay held = parameters_of<Overlay>(step);
-    const imaging_overlay drawn{
-        .field = held.field,
-        .above = held.above,
-        .below = held.below,
-        .hatch = held.hatch,
-        .scale = held.hatch,
-        .alpha = metal_pixel_alpha_premultiplied,
-        .measure = held.reference > 0.0F ? imaging_measure_light : imaging_measure_red,
-        .light = {.rgb = held.luminance},
-        .reference = held.reference,
-        .detail = 0U,
-        .origin = held.origin,
-        .spacing = held.spacing,
-        .origin_width = held.origin_width,
-        .line_width = held.line_width,
-        .above_opacity = held.above_opacity,
-        .below_opacity = held.below_opacity,
-        .kept_from = held.kept_from,
-        .saturation = held.saturation,
-        .dim = held.dim,
-        .hatched_from = held.hatched_from,
-        .hatched_span = 0.0F,
-        .hatch_opacity = held.hatch_opacity,
-        .hatch_phase = held.hatch_phase,
-        .hatch_duty = held.hatch_duty,
-        .hatch_filter = held.hatch_filter,
-        .hatch_wave = held.hatch_wave,
-        .scale_low = 0.0F,
-        .scale_high = 0.0F,
-        .scale_opacity = 0.0F
-    };
     return overlaid(color, position, extent, drawn);
 }

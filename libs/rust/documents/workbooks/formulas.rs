@@ -15,6 +15,7 @@ use formualizer_eval::traits::{
 };
 use formualizer_parse::parser::{ReferenceType, TableReference};
 use formualizer_parse::{ASTNode, ASTNodeType, ParserDiagnostic, parse_diagnostic};
+use serde::{Deserialize as _, Deserializer, Serializer};
 
 use crate::FieldId;
 
@@ -74,15 +75,12 @@ impl Formula {
 }
 
 impl Compiled {
-    pub fn dependencies(&self) -> impl ExactSizeIterator<Item = FieldId> + '_ {
-        self.0.inputs.iter().map(|&(field, _)| field)
-    }
+    pub fn dependencies(&self) -> impl ExactSizeIterator<Item = FieldId> + '_ { self.0.inputs.iter().map(|&(field, _)| field) }
 
+    #[must_use]
     pub fn is_volatile(&self) -> bool { self.0.volatile }
 
-    pub fn evaluate(&self, read: impl FnMut(FieldId) -> LiteralValue) -> LiteralValue {
-        self.evaluate_with(&Evaluation::default(), read)
-    }
+    pub fn evaluate(&self, read: impl FnMut(FieldId) -> LiteralValue) -> LiteralValue { self.evaluate_with(&Evaluation::default(), read) }
 
     pub fn evaluate_with(&self, evaluation: &Evaluation, mut read: impl FnMut(FieldId) -> LiteralValue) -> LiteralValue {
         let env = self.0.inputs.iter().fold(LocalEnv::default(), |env, (field, names)| {
@@ -98,11 +96,7 @@ impl Compiled {
         let timezone = TimeZoneSpec::FixedOffsetSeconds(evaluation.instant.offset().local_minus_utc());
         let clock = FixedClock::new(evaluation.instant.to_utc(), timezone);
         let context = Context { evaluation, clock, functions: &self.0.functions };
-        Interpreter::new(&context, "")
-            .with_local_env(env)
-            .evaluate_ast(&self.0.ast)
-            .map_or_else(LiteralValue::Error, CalcValue::into_literal)
-            .finite_or_num_error()
+        Interpreter::new(&context, "").with_local_env(env).evaluate_ast(&self.0.ast).map_or_else(LiteralValue::Error, CalcValue::into_literal).finite_or_num_error()
     }
 }
 
@@ -121,14 +115,11 @@ impl Compiler {
         match &node.node_type {
             ASTNodeType::Reference { reference: ReferenceType::NamedRange(name), .. } => {
                 let is_local = locals.iter().rev().any(|local| local.eq_ignore_ascii_case(name));
-                match is_local {
-                    true => Ok(()),
-                    false => {
-                        let key = name.to_ascii_uppercase();
-                        let field = self.bindings.get(&key).ok_or_else(|| FormulaError::Unbound(name.clone()))?;
-                        self.inputs.entry(*field).or_default().insert(key);
-                        Ok(())
-                    }
+                if is_local { Ok(()) } else {
+                    let key = name.to_ascii_uppercase();
+                    let field = self.bindings.get(&key).ok_or_else(|| FormulaError::Unbound(name.clone()))?;
+                    self.inputs.entry(*field).or_default().insert(key);
+                    Ok(())
                 }
             }
             ASTNodeType::Reference { original, .. } => Err(FormulaError::Reference(original.clone())),
@@ -147,9 +138,7 @@ impl Compiler {
         }
     }
 
-    fn visit_function<'expr>(
-        &mut self, name: &str, args: &'expr [ASTNode], locals: &mut Vec<&'expr str>,
-    ) -> Result<(), FormulaError> {
+    fn visit_function<'expr>(&mut self, name: &str, args: &'expr [ASTNode], locals: &mut Vec<&'expr str>) -> Result<(), FormulaError> {
         let style = resolve_for_arity("", name, args.len()).and_then(|resolved| {
             self.volatile |= resolved.function.volatile();
             self.functions.entry(name.to_uppercase()).or_insert(resolved.function);
@@ -157,19 +146,17 @@ impl Compiler {
         });
         let mark = locals.len();
         let visited = match (style, args.split_last()) {
-            (Some(FunctionArgumentDependencyContract::LocalBindingPairs), Some((body, pairs))) => {
-                pairs
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .try_for_each(|[name, value]| {
-                        let name = binding(name)?;
-                        self.visit(value, locals)?;
-                        locals.push(name);
-                        Ok(())
-                    })
-                    .and_then(|()| self.visit(body, locals))
-            }
+            (Some(FunctionArgumentDependencyContract::LocalBindingPairs), Some((body, pairs))) => pairs
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .try_for_each(|[name, value]| {
+                    let name = binding(name)?;
+                    self.visit(value, locals)?;
+                    locals.push(name);
+                    Ok(())
+                })
+                .and_then(|()| self.visit(body, locals)),
             (Some(FunctionArgumentDependencyContract::LambdaParameters), Some((body, names))) => names
                 .iter()
                 .try_for_each(|name| {
@@ -199,29 +186,26 @@ pub struct Evaluation {
     pub instant: DateTime<FixedOffset>,
     pub seed: u64,
     pub epoch: u64,
-    #[serde(with = "date_system")]
+    #[serde(serialize_with = "serialize_date_system", deserialize_with = "deserialize_date_system")]
     pub date_system: DateSystem,
 }
 
 impl Default for Evaluation {
-    fn default() -> Self {
-        Self { instant: DateTime::UNIX_EPOCH.fixed_offset(), seed: 0, epoch: 0, date_system: DateSystem::Excel1900 }
-    }
+    fn default() -> Self { Self { instant: DateTime::UNIX_EPOCH.fixed_offset(), seed: 0, epoch: 0, date_system: DateSystem::Excel1900 } }
 }
 
-mod date_system {
-    use formualizer_common::DateSystem;
-    use serde::{Deserialize, Deserializer, Serializer};
+fn serialize_date_system<S>(system: &DateSystem, serializer: S) -> Result<S::Ok, S::Error>
+where S: Serializer {
+    serializer.collect_str(system)
+}
 
-    pub(super) fn serialize<S: Serializer>(system: &DateSystem, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(system)
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<DateSystem, D::Error> {
-        let system = String::deserialize(deserializer)?;
-        [DateSystem::Excel1900, DateSystem::Excel1904].into_iter().find(|value| value.to_string() == system)
-            .ok_or_else(|| serde::de::Error::custom(format_args!("unrecognized Excel date system {system}")))
-    }
+fn deserialize_date_system<'de, D>(deserializer: D) -> Result<DateSystem, D::Error>
+where D: Deserializer<'de> {
+    let system = String::deserialize(deserializer)?;
+    [DateSystem::Excel1900, DateSystem::Excel1904]
+        .into_iter()
+        .find(|value| value.to_string() == system)
+        .ok_or_else(|| serde::de::Error::custom(format_args!("unrecognized Excel date system {system}")))
 }
 
 struct Context<'record> {
@@ -257,11 +241,7 @@ impl ReferenceResolver for Context<'_> {
 }
 
 impl RangeResolver for Context<'_> {
-    fn resolve_range_reference(
-        &self, _: Option<&str>, _: Option<u32>, _: Option<u32>, _: Option<u32>, _: Option<u32>,
-    ) -> Result<Box<dyn Range>, ExcelError> {
-        Err(ExcelErrorKind::Ref.into())
-    }
+    fn resolve_range_reference(&self, _: Option<&str>, _: Option<u32>, _: Option<u32>, _: Option<u32>, _: Option<u32>) -> Result<Box<dyn Range>, ExcelError> { Err(ExcelErrorKind::Ref.into()) }
 }
 
 impl NamedRangeResolver for Context<'_> {

@@ -15,23 +15,26 @@
 #include <functional>
 #include <ranges>
 #include <string>
-#include <utility>
 #include <vector>
 
-#include "metal/image.hpp"
+#include "metal/operation.hpp"
 
 extern "C" {
 #include "graphics/viewport/model.h"
+#include "graphics/viewport/plans.h"
 #include "graphics/viewport/view.h"
 }
 
 namespace imaging {
 
+using test::metal::Operation_stage;
+using test::metal::Supplied;
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 namespace {
 
-constexpr NSUInteger side = 8U;
+constexpr std::uint32_t side = 8U;
 constexpr float pitch = 0.25F;
 constexpr float narrow = 0.06F;
 constexpr std::uint32_t cut_materials = 100U;
@@ -128,21 +131,15 @@ auto section_of(const Subject& subject) -> viewport_section {
     return section;
 }
 
-auto depth_state(const Image& image, MTLCompareFunction comparison) -> id<MTLDepthStencilState> {
-    const auto descriptor = [MTLDepthStencilDescriptor new];
-    descriptor.depthCompareFunction = comparison;
-    descriptor.depthWriteEnabled = YES;
-    return checked(test::metal::present([image.gpu.device() newDepthStencilStateWithDescriptor:descriptor], test::metal::Compute_failure::pipeline, "Cannot create a depth state"));
-}
-
-auto drawn(const Image& image, const Subject& subject, float mirror) -> std::vector<Seen> {
-    const auto uploaded = [&](auto rows) { return checked(image.gpu.upload(rows)); };
-    const auto positions = subject.bodies | std::views::transform([&](const Body& body) { return uploaded(body.corners(mirror)); }) | std::ranges::to<std::vector>();
-    const auto triangles = subject.bodies | std::views::transform([&](const Body& body) { return uploaded(body.triangles()); }) | std::ranges::to<std::vector>();
-    const auto bodies = std::views::indices(subject.bodies.size()) | std::views::transform([&](std::size_t at) {
-        const auto object = static_cast<std::uint32_t>(at) + 1U;
+auto drawn(const Subject& subject, float mirror) -> std::vector<Seen> {
+    const Operation_stage stage{side, side};
+    const auto each_body = [&](auto row) { return subject.bodies | std::views::transform(row) | std::ranges::to<std::vector>(); };
+    const auto corners = each_body([&](const Body& body) { return stage.buffer(body.corners(mirror)); });
+    const auto triangles = each_body([&](const Body& body) { return stage.buffer(body.triangles()); });
+    const auto sizes = each_body([](const Body& body) static { return static_cast<std::uint32_t>(body.triangles().size() / 3U); });
+    const auto bodies = std::views::indices(static_cast<std::uint32_t>(subject.bodies.size())) | std::views::transform([&](std::uint32_t at) {
         return viewport_body{
-            .positions = positions[at].gpuAddress,
+            .positions = corners[at].gpuAddress,
             .triangles = triangles[at].gpuAddress,
             .normals = 0,
             .slots = 0,
@@ -153,87 +150,59 @@ auto drawn(const Image& image, const Subject& subject, float mirror) -> std::vec
             .y = {.x = 0, .y = 1, .z = 0},
             .z = {.x = 0, .y = 0, .z = 1},
             .origin = {},
-            .object = object,
-            .material = object,
-            .cut_material = cut_materials + object,
+            .object = at + 1U,
+            .material = at + 1U,
+            .cut_material = cut_materials + at + 1U,
             .precedence = subject.bodies[at].precedence,
             .fill = subject.bodies[at].fill,
-            .count = 0
+            .count = sizes[at]
         };
     }) | std::ranges::to<std::vector>();
-    const auto target = [&](MTLPixelFormat format) { return checked(image.gpu.texture(image.extent, format, MTLTextureUsageRenderTarget)); };
-    const auto places = target(MTLPixelFormatRGBA32Float);
-    const auto normals = target(MTLPixelFormatRGBA32Float);
-    const auto identities = target(MTLPixelFormatRG32Uint);
-    const auto section = section_of(subject);
-    const auto stated = image.uniform(section);
-    const auto held = uploaded(bodies);
-    const auto nearer = depth_state(image, subject.perspective ? MTLCompareFunctionGreater : MTLCompareFunctionLess);
-    const auto placed = [&](test::metal::Render_draw draw) {
-        draw.vertex_buffers = {{.index = 0, .buffer = stated}, {.index = 1, .buffer = held}};
-        draw.fragment_buffers = draw.vertex_buffers;
-        draw.indirect_resources.append_range(positions);
-        draw.indirect_resources.append_range(triangles);
-        draw.constants = {{.index = viewport_section_constant_notched, .value = subject.notched}};
-        return draw;
+    const viewport_batch every{.first = 0, .count = static_cast<std::uint32_t>(bodies.size()), .triangles = std::ranges::max(sizes), .work = viewport_batch_flags_all};
+    const viewport_model model{.section = section_of(subject), .notched = subject.notched ? 1U : 0U, .bodies = every.count, .shown = nullptr, .batches = &every, .shown_count = 0U, .batch_count = 1U};
+    const auto places = stage.plane(stage.size);
+    const auto normals = stage.plane(stage.size);
+    MTLTextureDescriptor* const paired = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG32Uint width:side height:side mipmapped:NO];
+    paired.usage = MTLTextureUsageRenderTarget;
+    paired.storageMode = MTLStorageModeShared;
+    const id<MTLTexture> names = [stage.device newTextureWithDescriptor:paired];
+    std::vector<id<MTLResource>> reached(std::from_range, corners);
+    reached.append_range(triangles);
+    stage.run(viewport_model_plan,
+        model,
+        std::array{
+            Supplied{.role = viewport_surface_role_positions, .object = places},
+            Supplied{.role = viewport_surface_role_normals, .object = normals},
+            Supplied{.role = viewport_surface_role_identities, .object = names}
+        },
+        std::array{Supplied{.role = viewport_model_role_bodies, .object = stage.buffer(bodies)}},
+        reached);
+    const auto read = []<typename Texel>(id<MTLTexture> picture, const Texel&) static {
+        std::vector<Texel> texels(std::size_t{side} * side);
+        [picture getBytes:texels.data() bytesPerRow:side * sizeof(Texel) fromRegion:MTLRegionMake2D(0U, 0U, side, side) mipmapLevel:0U];
+        return texels;
     };
-    const auto counted = [&](std::size_t at) {
-        const auto corners = subject.bodies[at].triangles().size();
-        const auto planes = subject.planes.size();
-        return subject.bodies[at].fill == viewport_fill_solid
-                   ? placed({.vertex_entry = "viewport_section_count_vertex", .fragment_entry = "viewport_section_count", .vertex_count = corners, .base_instance = at})
-                   : placed(
-                         {.vertex_entry = "viewport_section_curve_vertex",
-                             .fragment_entry = "viewport_section_curve",
-                             .vertex_count = corners / 3U * viewport_section_curve_vertices,
-                             .instance_count = planes,
-                             .base_instance = at * planes});
-    };
-    const auto shown = [&](std::size_t at) {
-        return placed(
-            {.vertex_entry = "viewport_surface_vertex",
-                .fragment_entry = "viewport_surface_fragment",
-                .vertex_count = subject.bodies[at].triangles().size(),
-                .base_instance = at,
-                .depth_stencil_state = nearer});
-    };
-    std::vector<test::metal::Render_draw> draws{placed({.vertex_entry = "viewport_fullscreen_vertex", .fragment_entry = "viewport_section_open"})};
-    draws.append_range(std::views::indices(bodies.size()) | std::views::transform(counted));
-    draws.push_back(placed({.vertex_entry = "viewport_fullscreen_vertex", .fragment_entry = "viewport_section_fill", .depth_stencil_state = depth_state(image, MTLCompareFunctionAlways)}));
-    draws.append_range(std::views::indices(bodies.size()) | std::views::transform(shown));
-    const std::array<Step, 1> steps{test::metal::Render_pass{
-        .label = "section",
-        .colors = {{.texture = places}, {.texture = normals}, {.texture = identities}, {.texture = target(MTLPixelFormatRGBA32Uint)}},
-        .draws = std::move(draws),
-        .depth = test::metal::Depth_attachment{.texture = target(MTLPixelFormatDepth32Float), .clear = double{section.camera.depth.empty}}
-    }};
-    const auto reached = image.read(places, steps);
-    const auto facing = checked(image.gpu.read_texture<std::array<float, 4>>(normals));
-    const auto named = checked(image.gpu.read_texture<std::array<std::uint32_t, 2>>(identities));
     return std::views::zip_transform(
                [](const auto& place, const auto& normal, const auto& name) static { return Seen{.identity = viewport_identity_unpacked({name[0], name[1]}), .depth = -place[2], .facing = normal[2]}; },
-               reached,
-               facing,
-               named)
+               read(places, std::array<float, 4>{}),
+               read(normals, std::array<float, 4>{}),
+               read(names, std::array<std::uint32_t, 2>{}))
            | std::ranges::to<std::vector>();
 }
 
 auto check(const Subject& subject, float mirror) -> void {
-    with_image(side, side, [&](const Image& image) {
-        const auto seen = drawn(image, subject, mirror);
-        std::ranges::for_each(std::views::enumerate(seen), [&](const auto& row) {
-            const auto& [at, actual] = row;
-            const auto place = static_cast<NSUInteger>(at);
-            const float x = (static_cast<float>(place % side) + 0.5F - (static_cast<float>(side) / 2)) * subject.step();
-            const float y = ((static_cast<float>(side) / 2) - 0.5F - static_cast<float>(place / side)) * subject.step();
-            const auto expected = subject.expected(x, y);
-            CAPTURE(subject.name, mirror, x, y);
-            CHECK(actual.identity.object == expected.identity.object);
-            CHECK(actual.identity.material == expected.identity.material);
-            CHECK(actual.identity.cut == expected.identity.cut);
-            CHECK_THAT(actual.depth, Catch::Matchers::WithinAbs(expected.depth, 1e-5));
-            CHECK_THAT(actual.facing, Catch::Matchers::WithinAbs(expected.facing, 1e-5));
-        });
+    std::ranges::for_each(std::views::enumerate(drawn(subject, mirror)), [&](const auto& row) {
+        const auto& [at, actual] = row;
+        const auto place = static_cast<std::uint32_t>(at);
+        const float x = (static_cast<float>(place % side) + 0.5F - (static_cast<float>(side) / 2)) * subject.step();
+        const float y = ((static_cast<float>(side) / 2) - 0.5F - static_cast<float>(place / side)) * subject.step();
+        const auto expected = subject.expected(x, y);
+        CAPTURE(subject.name, mirror, x, y);
+        CHECK(actual.identity.object == expected.identity.object);
+        CHECK(actual.identity.material == expected.identity.material);
+        CHECK(actual.identity.cut == expected.identity.cut);
+        CHECK_THAT(actual.depth, Catch::Matchers::WithinAbs(expected.depth, 1e-5));
+        CHECK_THAT(actual.facing, Catch::Matchers::WithinAbs(expected.facing, 1e-5));
     });
 }
 

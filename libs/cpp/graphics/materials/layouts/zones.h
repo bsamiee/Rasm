@@ -5,21 +5,21 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/outlines.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_curve_corner {
+typedef struct SUBJECT(pattern) material_curve_corner {
     packed_float2 place PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Place of the corner in clear spans from the middle of the springing line, y up");
     float bulge PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Bulge of the side that leaves it: tangent of a quarter of its arc, 0 straight, above 0 to the right of the way the curve runs");
 } material_curve_corner;
 
 ROWS(material_curve_corner);
 
-typedef struct material_ring {
+typedef struct SUBJECT(pattern) material_ring {
     float crown PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness at the crown") USUAL(0.1F, 0.5F);
     float springing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness at the springing") USUAL(0.1F, 0.5F);
     float unit PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of a voussoir with its joint halfway through the ring, where no count is given") USUAL(0.05F, 0.3F);
@@ -36,7 +36,7 @@ typedef enum material_sliver : uint32_t {
     material_sliver_merged MEANING("Laid as one with the unit beside it")
 } material_sliver;
 
-typedef struct material_zone {
+typedef struct SUBJECT(pattern) material_zone {
     material_curve_corner_rows curve MEANING("Corners the edge runs through in turn");
     material_ring_rows rings MEANING("Rings on the curve, from the soffit out");
     packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of its springing line on the wall, y up");
@@ -75,26 +75,6 @@ struct Ring_place {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CURVES]
-
-static inline auto curve_side_turn(const float bulge) -> float { return 4.0F * metal::atan(bulge); }
-
-static inline auto curve_side_length(const float2 chord, const float bulge) -> float {
-    const float span = metal::length(chord);
-    return bulge != 0.0F ? span * (1.0F + bulge * bulge) * metal::atan(bulge) / bulge : span;
-}
-
-static inline auto curve_side_along(const Outline_side side, const float3 from, const float2 to, const Surface_location at) -> Dual<2> {
-    const float2 chord = to - from.xy;
-    const float bulge = from.z;
-    const float2 heading = safe_normalize(chord);
-    const auto arced = [&] {
-        const float2 middle(heading.y, -heading.x);
-        const float radius = metal::length(chord) * (1.0F + bulge * bulge) / (4.0F * bulge);
-        const float angle = metal::precise::atan2(wedge(middle, side.normal), metal::dot(middle, side.normal));
-        return with<&Dual<2>::value>(side.turning(at) * radius, 0.5F * curve_side_length(chord, bulge) + radius * angle);
-    };
-    return bulge != 0.0F ? arced() : plane_axis({at.point - float3(from.xy, 0.0F), at.dx, at.dy}, heading);
-}
 
 inline auto material_zone::placed(const Surface_location at) const -> Curve_place {
     struct Nearest {

@@ -67,7 +67,7 @@ internal static class EffectStack {
             => (effect switch {
                 Effect<SceneExposure> => stack.Base<SceneExposure>(),
                 Effect<WhiteBalance> => stack.Base<WhiteBalance>(),
-                Effect<ContrastGrade> => stack.Base<ContrastGrade>(),
+                Effect<PrimaryGrade> => stack.Base<PrimaryGrade>(),
                 Effect<ToneZones> => stack.Base<ToneZones>(),
                 _ => Option<Effect>.None,
             }).Exists(held => held.Id == effect.Id);

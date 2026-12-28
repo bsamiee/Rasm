@@ -13,7 +13,7 @@ from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
-from rasm.render.cameras import settings
+from rasm.render.cameras import views
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -64,7 +64,7 @@ def hold(addon: Addon, scene: bpy.types.Scene, key: Identifier, holds: Holds, *,
                 return Snapshot.capture(scene, selection, inactive=True).bind(written)
 
             scene_values = Ok(None) if key in previous else holds.held(scene).bind(changed)
-            return commit(scene_values.bind(lambda _: settings.required(holds.cameras, scene, addon.manifest.id, scope=rollback, report=addon.log.faults)), rollback, scope)
+            return commit(scene_values.bind(lambda _: views.required(holds.cameras, scene, addon.manifest.id, scope=rollback, report=addon.log.faults)), rollback, scope)
 
     return Ok(None) if holds == Holds() else holding(addon, scene).bind(lambda pair: applied(*pair))
 

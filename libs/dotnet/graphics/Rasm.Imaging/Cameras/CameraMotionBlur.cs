@@ -19,7 +19,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
 
     public static CameraMotionBlur Default { get; } = new();
 
-    public ShutterCurve Shutter { get; init; } = new(NodaTime.Duration.FromSeconds(1d / 48d));
+    public Shutter Shutter { get; init; } = Shutter.Cine;
 
     [Description("Time between this frame and the one before it")]
     public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(1d / 24d);
@@ -37,7 +37,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
     [Description("Camera travel in local meters when the render has no previous camera")]
     public Vector3 Travel { get; init; }
 
-    private bool Moving => (Shutter.Exposure != NodaTime.Duration.Zero || Shutter.Readout != Vector2.Zero) && Taps is not 1 && (float)MaximumRadius > 0f;
+    private bool Moving => (Shutter.Seconds != NodaTime.Duration.Zero || Shutter.Read > 0d) && Taps is not 1 && (float)MaximumRadius > 0f;
 
     public EffectNeeds Needs => Moving ? new() { Guides = [PlaneRole.Depth] } : EffectNeeds.None;
 

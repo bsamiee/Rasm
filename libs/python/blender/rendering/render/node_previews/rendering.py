@@ -22,16 +22,15 @@ from rasm.materials.overrides import Clay
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.groups.graphs import Graph
 from rasm.nodes.trees.editing import active_output, group_tree, new_node, set_group_tree, tree_of
-from rasm.nodes.trees.links import endpoints, new_link
+from rasm.nodes.trees.links import endpoints, new_link, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.nodes.trees.sockets import socket_at
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.render.capture.results import intermediate
+from rasm.render.capture.results import RENDERS
 from rasm.render.node_previews.targets import PreviewTarget, RenderKind
 from rasm.render.previews.compositor import Staging
-from rasm.render.previews.lighting import PreviewLighting
 from rasm.render.previews.readback import Readback
 from rasm.render.previews.scene import PreviewScene
+from rasm.render.previews.studio import PreviewLighting
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -67,7 +66,7 @@ def rendered(addon: Addon, preview: PreviewScene, target: PreviewTarget, size: i
     """Renders a geometry or field target through routed copies in the preview scene."""
 
     def sourced(scene: bpy.types.Scene) -> Outcome[Readback]:
-        with intermediate(addon, scene), ExitStack() as copies:
+        with RENDERS[addon].hidden(scene), ExitStack() as copies:
             base = Staging(source=scene, input=(size, size), world=world, sun=lighting.sun)
             match target.kind:
                 case RenderKind.GEOMETRY_CLAY:

@@ -1,7 +1,0 @@
-{
-    "material_fluorescence": {
-        "uranyl": { "source": "Emission of NIST SRM 2941a, peak 526 nm, borate glass. Absorption of 1.5% U3O8 in Thomas Webb glass, Calas 2022. Yield assumed", "color": [0.0, 3.61, 0.0], "yield": 0.3, "emission": 0.5355, "band": [0.414, 0.065], "absorption": 282.0, "reach": 0.003 },
-        "manganese": { "source": "Emission of NIST SRM 2940a, peak 616 nm, borate glass excited at 412 nm. Absorption and yield assumed", "color": [3.31, 0.83, 0.0], "yield": 0.2, "emission": 0.6338, "band": [0.412, 0.03], "absorption": 6.0, "reach": 0.003 },
-        "copper": { "source": "Emission of NIST SRM 2943, peak 445 nm, excited at 330 nm. Absorption and yield assumed", "color": [0.0, 0.59, 3.03], "yield": 0.3, "emission": 0.462, "band": [0.33, 0.06], "absorption": 60.0, "reach": 0.003 }
-    }
-}

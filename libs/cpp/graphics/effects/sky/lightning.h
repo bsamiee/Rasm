@@ -7,7 +7,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #else
 #include <stddef.h>
 
@@ -25,7 +25,7 @@ enum { effect_lightning_fork_limit = 63, effect_lightning_stroke_limit = 16 };
 extern "C" {
 #endif
 
-typedef struct effect_lightning_channel {
+typedef struct SUBJECT(form) effect_lightning_channel {
     float width PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of the bright core, for a way that states none") USUAL(0.02F, 2.0F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which that width differs along the way");
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of a fork over that of the channel it leaves");
@@ -38,7 +38,7 @@ typedef struct effect_lightning_channel {
     field_branch_bends bends MEANING("Bends of the way. A fork takes two halvings less");
 } effect_lightning_channel;
 
-typedef struct effect_lightning_flash {
+typedef struct SUBJECT(motion) effect_lightning_flash {
     uint32_t strokes PARAMETER(parameter_unit_one, 1, effect_lightning_stroke_limit, "Times it strikes down the same channel") USUAL(1, 6);
     float pause PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time from one stroke to the next") USUAL(0.02F, 0.4F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Spread of those times and of the light of each stroke, as an exponent. 0 repeats them alike") USUAL(0.0F, 1.0F);
@@ -51,7 +51,7 @@ typedef struct effect_lightning_flash {
         USUAL(0.2F, 1.0F);
 } effect_lightning_flash;
 
-typedef struct effect_lightning_gas {
+typedef struct SUBJECT(light) effect_lightning_gas {
     packed_float3 core TINT("Color of the core at the peak of a stroke");
     packed_float3 halo TINT("Color of the light around it");
     packed_float3 cooling TINT("Color of the channel as it cools");
@@ -78,7 +78,7 @@ static_assert(sizeof(effect_lightning_drawing) == 244U && alignof(effect_lightni
 
 #ifndef __METAL_VERSION__
 
-typedef struct effect_lightning {
+typedef struct SUBJECT(form) effect_lightning {
     const field_branch_station* _Nullable way MEANING("Places the bolt runs through, first the start and last the target. Two throw it at a target, those of a stroke run it along that stroke. It "
                                                       "strays between them, more the farther apart they lie");
     size_t way_count;
@@ -140,15 +140,15 @@ PRESET effect_lightning_gas effect_lightning_gas_xenon = {.core = {0.74F, 0.9F, 
 
 #ifndef __METAL_VERSION__
 
-[[gnu::nothrow]] MEANING("Grows a bolt along a way. Gives the rows it takes, and writes them where capacity holds that many") size_t
-    effect_lightning_grow(const effect_lightning_channel* _Nonnull channel, const field_branch_station* _Nullable way, size_t way_count, field_branch_station* _Nullable grown, size_t capacity);
+[[gnu::nothrow]] MEANING("Grows a bolt along a way. Gives the rows it takes, and writes them where capacity holds that many") size_t effect_lightning_grow(
+    const effect_lightning_channel* _Nonnull channel, const field_branch_station* _Nullable way, size_t way_count, field_branch_station* _Nullable grown, size_t capacity);
 
-[[gnu::nothrow]] MEANING(
-    "Writes all a shader needs to draw the bolt in one block, an effect_lightning_drawing with its tree and rows behind it. Gives the bytes it takes, 0 for a bolt without a way") size_t
-    effect_lightning_write(const effect_lightning* _Nonnull lightning, void* _Nullable block, size_t size);
+[[gnu::nothrow]]
+MEANING("Writes all a shader needs to draw the bolt in one block, an effect_lightning_drawing with its tree and rows behind it. Gives the bytes it takes, 0 for a bolt without a way") size_t
+effect_lightning_write(const effect_lightning* _Nonnull lightning, void* _Nullable block, size_t size);
 
 [[gnu::nothrow]] MEANING("Tubes that light a scene as the bolt does now, in as few or many as fit: the channel in even lengths, then its largest forks. Gives how many it wrote") size_t
-    effect_lightning_lamps_read(const effect_lightning* _Nonnull lightning, metal_light* _Nullable lamps, size_t capacity);
+effect_lightning_lamps_read(const effect_lightning* _Nonnull lightning, metal_light* _Nullable lamps, size_t capacity);
 
 [[gnu::nothrow]] size_t effect_lightning_plan(
     const effect_lightning* _Nonnull lightning, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 
 #include "exposure.h"
+#include "fronts.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/lobes.h"
@@ -52,7 +53,9 @@ template <typename Pictures>
     const Funnel_sample source = funneled(settings, at.uv, at.progress);
     const auto beside = [&](const float2 pixels) { return funneled(settings, at.beside(pixels).uv, at.progress).point - source.point; };
     const float held = framed(source.point, source.scale * at.extent / at.pixel) * (1.0F - left(scene.camera.dissolve, at.progress));
-    return shading::mixed(1.0F - held, [&] { return pictures.first(metal::saturate(source.point), {beside(float2(1.0F, 0.0F)), beside(float2(0.0F, 1.0F))}); }, [&] { return pictures.second(at.uv); });
+    const metal::float2x2 steps(beside(float2(1.0F, 0.0F)), beside(float2(0.0F, 1.0F)));
+    const Sheet_layer sheet = held > 0.0F ? sheet_layer(scene, at, metal::saturate(source.point), steps, {.opacity = held}, pictures) : Sheet_layer{};
+    return sheet.open() ? sheet.over(bared(scene, at, pictures.second(at.uv + sheet.beyond), 0.0F)) : sheet.color;
 }
 
 #endif

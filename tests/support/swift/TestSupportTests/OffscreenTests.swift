@@ -2,7 +2,6 @@ internal import AppKit
 internal import CustomDump
 internal import Fixtures
 internal import SwiftUI
-internal import Synchronization
 internal import TestSupport
 internal import Testing
 
@@ -28,22 +27,23 @@ struct OffscreenTests {
         expectNoDifference(rasters, [expected, expected])
     }
 
-    @MainActor @Test func aWindowTakesTitleAndInsetsAndStaysOffTheDesktop() async throws {
-        let insets = Mutex<EdgeInsets?>(nil)
-        let content = GeometryReader { geometry in Color.white.onChange(of: geometry.safeAreaInsets, initial: true) { _, found in insets.withLock { held in held = found } } }
+    @MainActor @Test(.timeLimit(.minutes(1))) func aWindowTakesTitleAndInsetsAndStaysOffTheDesktop() async throws {
+        let size = CGSize(width: 300, height: 200)
+        let (layouts, layout) = AsyncStream<Bool>.makeStream()
+        let content = GeometryReader { geometry in Color.white.onChange(of: geometry.size.width == size.width && geometry.safeAreaInsets.top > 0, initial: true) { _, ready in layout.yield(ready) } }
         try await Offscreen().withWindow(content.navigationTitle("Ledger"), size: CGSize(width: 240, height: 120)) { window in
-            window.setFrame(CGRect(x: 40, y: 40, width: 300, height: 200), display: true)
+            window.setFrame(CGRect(origin: CGPoint(x: 40, y: 40), size: size), display: true)
+            try #require(await layouts.contains(true), "The resized view never received the title bar inset")
+            window.layoutIfNeeded()
             #expect(window.title == "Ledger")
-            #expect(window.frame.size == CGSize(width: 300, height: 200))
+            #expect(window.frame.size == size)
             #expect(window.screen == nil)
             #expect(window.isKeyWindow == false)
             #expect(window.isMainWindow == false)
-            let found = insets.withLock(\.self)
-            let top = try #require(found, "The view was never laid out").top
-            #expect(top > 0, "The title bar covers the view and is no part of its safe area")
-            let picture = try Offscreen(scale: 1).raster(of: window)
+            let picture = try Offscreen(scale: 1).raster(of: #require(window.contentView))
             #expect(picture.width == 300)
             #expect(picture.height == 200)
+            #expect(picture[150, 100] == SIMD4(255, 255, 255, 255))
         }
     }
 }

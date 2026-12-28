@@ -3,13 +3,13 @@
 #include <Metal/Metal.h>
 #include <objc/objc.h>
 
+#include <array>
 #include <bitset>
 #include <chrono>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -37,9 +37,18 @@ inline constexpr auto texture_slots = 128UZ;
 
 // --- [COMPILED_PIPELINES]
 
+struct Slots {
+    std::bitset<buffer_slots> buffers{};
+    std::bitset<texture_slots> textures{};
+    std::bitset<buffer_slots> written_buffers{};
+    std::bitset<texture_slots> written_textures{};
+    bool scratch{};
+};
+
 struct Raster_state {
     id<MTLRenderPipelineState> pipeline;
     id<MTLDepthStencilState> depth;
+    MTLRenderPipelineReflection* _Nullable reflection{};
 };
 
 struct Pipeline_state : std::variant<id<MTLComputePipelineState>, Raster_state> {
@@ -58,43 +67,22 @@ public:
 
     auto timing(std::uint64_t workload) const -> std::shared_ptr<Timing> { return timings_->timing(workload); }
 
-    auto cost(std::uint64_t workload) const -> scheduling_cost { return timings_->cost(workload); }
-
-    auto uses_buffer(std::size_t slot) const -> bool { return buffers_[slot]; }
-
-    auto uses_texture(std::size_t slot) const -> bool { return textures_[slot]; }
-
-    auto writes_buffer(std::size_t slot) const -> bool { return written_buffers_[slot]; }
-
-    auto writes_texture(std::size_t slot) const -> bool { return written_textures_[slot]; }
-
-    auto needs_scratch() const -> bool { return needs_scratch_; }
+    auto slots(std::size_t stage) const -> const Slots& { return slots_[stage]; }
 
 private:
     Pipeline_state state_;
     std::optional<std::chrono::duration<double>> built_;
-    std::bitset<buffer_slots> written_buffers_{};
-    std::bitset<texture_slots> written_textures_{};
-    std::bitset<buffer_slots> buffers_{};
-    std::bitset<texture_slots> textures_{};
-    bool needs_scratch_{};
+    std::array<Slots, scheduling_stage_object + 1U> slots_;
     std::shared_ptr<Timings> timings_{std::make_shared<Timings>()};
 };
 
 class Pipelines {
 public:
-    static auto open(id<MTLDevice> device,
-        std::filesystem::path archives = {},
-        std::optional<std::uint64_t> layout = {},
-        std::function<std::chrono::steady_clock::time_point()> now = std::chrono::steady_clock::now) -> std::expected<std::unique_ptr<Pipelines>, Failure>;
+    static auto open(id<MTLDevice> device, std::filesystem::path archives, std::optional<std::uint64_t> layout) -> std::expected<std::unique_ptr<Pipelines>, Failure>;
 
     auto device() const -> id<MTLDevice>;
 
-    auto compiler() const -> id<MTL4Compiler> { return compiler_; }
-
     auto add(id<MTLLibrary> library) -> std::expected<void, Failure>;
-    auto add(NSURL* location) -> std::expected<void, Failure>;
-    auto add(std::span<const std::byte> library) -> std::expected<void, Failure>;
     auto library(const std::string& name) const -> id<MTLLibrary> _Nullable;
     auto known(const Kernel& kernel) const -> std::optional<const Pipeline&>;
     auto find(const Kernel& kernel) -> std::expected<std::reference_wrapper<const Pipeline>, Failure>;
@@ -111,26 +99,25 @@ private:
 
     struct Compilation;
 
-    Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout, std::function<std::chrono::steady_clock::time_point()> now);
+    Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout);
 
+    auto holder(const Kernel& kernel, const std::string& name) const -> std::expected<id<MTLLibrary>, Failure>;
     auto function(const Kernel& kernel, const Function& wanted, NSString* _Nullable specialized = nil) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
     auto stitched(const Kernel& kernel, const Chain& chain) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
     auto built(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled, std::predicate<const Compilation&, const Kernel&> auto enough) -> std::expected<void, Failure>;
+    auto describe_earlier(const Kernel& kernel, const Raster& raster) const -> std::expected<MTLRenderPipelineDescriptor*, Failure>;
     auto describe_raster(const Kernel& kernel, const Raster& raster, MTL4FunctionDescriptor* fragment, MTL4StaticLinkingDescriptor* _Nullable linking) const
         -> std::expected<MTL4PipelineDescriptor*, Failure>;
     auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4PipelineDescriptor*, Failure>;
     auto archived(const Kernel& kernel, MTL4PipelineDescriptor* descriptor) -> std::optional<Pipeline_state>;
-    auto renew_archives() -> void;
 
     id<MTL4Compiler> compiler_;
     std::filesystem::path folder_;
     std::vector<Archive> archives_;
     std::optional<std::uint64_t> layout_;
-    std::function<std::chrono::steady_clock::time_point()> now_;
     std::vector<id<MTLLibrary>> libraries_{};
     std::shared_ptr<Compilation> compilation_;
     std::set<std::filesystem::path> read_archives_{};
-    std::filesystem::path staged_archive_{};
     mutable std::mutex lock_{};
     std::mutex saving_{};
 };

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "graphics/imaging/color/luminance.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
@@ -164,7 +163,7 @@ typedef struct imaging_scope {
     uint32_t planes MEANING("Lanes counted, from the first on, at most 4. 1 for a map");
     imaging_scope_levels levels;
     metal_packed_float4x4 to_plane MEANING("Red, green, blue and 1 to a place on the plane, across and up from 0 to 1 after division by the last component");
-    uint32_t seed MEANING("Draw that rounds the weight of each pixel to whole counts, up or down by chance, so that the sum stays right");
+    uint32_t seed SEED("Draw that rounds the weight of each pixel to whole counts, up or down by chance, so that the sum stays right");
     Imaging_measured pixels MEANING("Pixels counted, what each plane counts of them and how often a pixel counts. A lane a pixel lacks leaves it out of that plane alone");
 } imaging_scope;
 

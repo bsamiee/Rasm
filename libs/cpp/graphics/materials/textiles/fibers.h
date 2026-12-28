@@ -16,7 +16,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_fiber {
+typedef struct SUBJECT(form) material_fiber {
     float diameter PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Diameter of a fiber, 0 for a solid strand, which keeps the surface it is laid on") USUAL(0.00001F, 0.00005F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness along a fiber: filament silk low, scaled wool high") USUAL(0.2F, 0.6F);
     float ior PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Refractive index") USUAL(1.46F, 1.64F);
@@ -178,7 +178,6 @@ static inline auto sample_fiber_course(
     const Fiber_course courses = distinct.value > 0.0F ? sample_fiber_bundles(fiber, fibers, tuft, footprint, end_face) : Fiber_course{};
     const Dual<2> octaves = min(log(max(breadth / fiber.diameter, 1.0F)) / metal::log(growth), float(most));
     const float power_share = 1.0F / metal::max(octaves.value, 1.0F);
-    const float share = power_share / (noise_deviation * noise_deviation);
     const Fiber_bundle broad = fold(Steps<most>(metal::ceil(octaves.value)), Fiber_bundle{}, [&](const uint octave, const Fiber_bundle held) {
         const float wide = metal::powr(growth, float(octave + 1U));
         const auto drawn = [&]() -> Fiber_bundle {
@@ -189,9 +188,9 @@ static inline auto sample_fiber_course(
             const Dual<2> noise = gradient_noise(fibers.key + octave)(at);
             const Dual<2> weight = saturate(octaves - float(octave)) * frequency_clamp(squeezed / (2.0F * wide));
             return {
-                held.rise + fiber.relief * size * weight * noise,
-                held.tone + metal::sqrt(share) * weight.value * noise.value,
-                held.rank + weight.value * weight.value * (power_share - share * noise.variance)
+                held.rise + weight * noise * (fiber.relief / noise_reach * size),
+                held.tone + metal::sqrt(power_share) * weight.value * noise.value,
+                held.rank + weight.value * weight.value * power_share * (1.0F - noise.variance)
             };
         };
         return squeezed.value < 2.0F * wide ? drawn() : held;

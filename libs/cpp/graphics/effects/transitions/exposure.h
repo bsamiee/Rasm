@@ -35,6 +35,8 @@ struct Transition_location {
 
     auto step() const -> float2 { return pixel * (side / metal::min(extent.x, extent.y)); }
 
+    auto steps() const -> metal::float2x2 { return metal::float2x2(float2(pixel.x / extent.x, 0.0F), float2(0.0F, pixel.y / extent.y)); }
+
     auto beside(const float2 pixels) const -> Transition_location { return with<&Transition_location::uv>(*this, uv + pixels * pixel / extent); }
 
     auto excursion() const -> float { return 4.0F * progress * (1.0F - progress); }
@@ -83,6 +85,12 @@ static inline auto exposed_reach(const effect_transition_timing& timing) -> floa
 
 static inline auto dimmed(const float4 color, const float amount) -> float4 { return float4(color.rgb * (1.0F - amount), color.a); }
 
+static inline auto backed(const float4 color, const float4 back) -> float4 { return float4(metal::mix(color.rgb, back.rgb * color.a, back.a), color.a); }
+
+static inline auto bared(const effect_transition_scene& scene, const Transition_location at, const float4 color, const float shade) -> float4 {
+    return dimmed(color, 1.0F - (1.0F - shade) * arrived(scene.camera.dissolve, at.progress, 1.0F));
+}
+
 static inline auto framed(const float2 uv, const float2 pixels) -> float {
     const float2 inside = metal::saturate(0.5F + metal::min(uv, 1.0F - uv) * pixels);
     return inside.x * inside.y;
@@ -91,11 +99,6 @@ static inline auto framed(const float2 uv, const float2 pixels) -> float {
 static inline auto short_side(const effect_transition_scene& scene) -> float { return scene.frame.side > 0.0F ? scene.frame.side : 1.0F; }
 
 static inline auto located(const effect_transition_scene& scene, const Transition_location at) -> Transition_location { return with<&Transition_location::side>(at, short_side(scene)); }
-
-template <typename Pictures>
-[[gnu::always_inline]] static inline auto dissolved(const Pictures& pictures, const float2 first, const float2 second, const float share) -> float4 {
-    return shading::mixed(share, [&] { return pictures.first(first); }, [&] { return pictures.second(second); });
-}
 
 // --- [LIGHT]
 
@@ -213,7 +216,8 @@ template <typename Geometry, typename Pictures>
 
 template <typename Geometry, typename Pictures>
 [[gnu::always_inline]] static inline auto transition_drawn(const effect_transition_scene& scene, const Geometry& geometry, const Transition_location at, const Pictures pictures) -> float4 {
-    const metal::float2x4 light = gathered(scene, geometry, Exposures<Geometry>::of(scene, located(scene, at)), pictures, 0);
+    const uint reads = uint(Geometry::visits) + (scene.front_count > 0U ? uint(effect_transition_scene::visits) : 0U);
+    const metal::float2x4 light = gathered(scene, geometry, Exposures<Geometry>::of(scene, located(scene, at), uint(effect_transition_limit_visits) / reads), pictures, 0);
     return light[0] / light[1];
 }
 

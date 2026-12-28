@@ -203,19 +203,11 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     public IO<Unit> Tell(Toast toast) => Stepped(held => Reshown(held.Notified(toast, _messages), held.State)).Map(static _ => unit);
 
-    public IO<SKImage> Picture(Option<Key> region, float scale, Option<SKImage> behind = default)
+    public IO<ViewRenderer> Renderer(Option<Key> region = default)
         => from appearance in _host.Appearance
            from held in IO.lift(() => Volatile.Read(ref _applied))
-           let mount = held.Mount
            from theme in IO.lift(() => (_declared.Theme(Theme.Of(appearance)) with { Motion = MotionLevel.None }).Solved(appearance))
-           let still = mount.Measured(mount.Stage, theme, Now).Next
-           let window = still.Stage.Detached(region)
-           let area = region.Bind(key => still.Stage.Regions.Find(item => item.Key == key)).Map(static item => item.Frame).IfNone(still.Stage.Bounds)
-           let panes = still.Panes.Filter(pane => still.Stage.Detached(pane.Region) == window && pane.Clip.IntersectsWith(area))
-           from picture in (Composition.Mounted(area.Size, panes, area.Location) with { Behind = behind })
-               .Image(new SKImageInfo(0, 0), scale)
-               .Ensuring(IO.lift(() => DisposeUnsharedOutlines(still.Laid, mount.Laid)))
-           select picture;
+           select new ViewRenderer(held.Mount.Measured(held.Mount.Stage, theme, Now).Next, region);
 
     public IO<Option<SKSize>> Preferred(Key pane, SKSize offered) => IO.lift(() => Volatile.Read(ref _applied).Mount.Preferred(pane, offered));
 

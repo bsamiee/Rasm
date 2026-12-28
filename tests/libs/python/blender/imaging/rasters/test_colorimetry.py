@@ -3,7 +3,6 @@
 import subprocess
 import sys
 
-import colour
 from expression import NOTHING
 from hypothesis import example, given, strategies
 import numpy
@@ -13,6 +12,7 @@ import pytest
 
 from rasm.rasters.color import colorimetry, processors
 from rasm.rasters.color.colorimetry import WhitePoint
+from rasm.rasters.color.colour_science import colour
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 

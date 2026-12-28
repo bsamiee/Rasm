@@ -17,7 +17,7 @@
         "reference": "Snow 02_Poly Haven",
         "formed": [
             { "stage": "material_snow", "base": "fresh", "age": 0.006, "dirt": [0.12, 0.14, 0.19] },
-            { "stage": "material_tracks", "base": "walkers", "strength": { "base": "snow", "firm": 0.13 }, "traffic": { "lanes": { "share": 0.12 } } }
+            { "stage": "material_tracks", "base": "walkers", "strength": { "base": "snow", "firm": 0.13 }, "lanes": { "share": 0.12 } }
         ]
     },
     { "name": "tire-marks", "reference": "Tire Marks On Single Lane Snow_11804_Poliigon", "width": 2.5, "formed": [{ "chain": "driven_snow" }] }

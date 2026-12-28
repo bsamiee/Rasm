@@ -52,6 +52,21 @@ struct Fans {
     auto of(std::uint32_t point) const [[clang::lifetimebound]] -> std::span<const std::uint32_t> { return std::span{corners}.subspan(starts[point], starts[point + 1U] - starts[point]); }
 };
 
+struct Entry {
+    std::uint32_t triangle;
+    std::uint32_t side;
+    Eigen::Vector3f weights;
+};
+
+struct Walk {
+    std::uint32_t triangle;
+    Eigen::Vector3f weights;
+    Eigen::Vector3f heading;
+    Eigen::Matrix<float, 3, 2> axes;
+    float left;
+    std::uint32_t crossings;
+};
+
 struct Disjoint_sets {
     std::vector<std::uint32_t> parents;
 
@@ -77,5 +92,31 @@ struct Disjoint_sets {
 auto connected(const Shape& shape) -> Topology;
 
 auto fanned(const Shape& shape) -> Fans;
+
+auto entered(const Shape& shape, const Entry& from) -> std::optional<Entry>;
+
+auto walked(const Shape& shape, const Walk& start) -> Walk;
+
+// --- [SIDES]
+
+template <int Rows>
+auto share_along(const Eigen::Vector<float, Rows>& start, const Eigen::Vector<float, Rows>& end, const Eigen::Vector<float, Rows>& point) -> float {
+    const Eigen::Vector<float, Rows> side = end - start;
+    const float length = side.squaredNorm();
+    return length > 0.0F ? std::clamp(side.dot(point - start) / length, 0.0F, 1.0F) : 0.0F;
+}
+
+inline auto on_side(std::uint32_t side, float share) -> Eigen::Vector3f { return (1.0F - share) * Eigen::Vector3f::Unit(side) + share * Eigen::Vector3f::Unit((side + 1U) % 3U); }
+
+template <int Rows>
+auto nearest_on_side(const Eigen::Matrix<float, Rows, 3>& corners, std::uint32_t side, const Eigen::Vector<float, Rows>& point) -> Eigen::Vector3f {
+    return on_side(side, share_along<Rows>(corners.col(side), corners.col((side + 1U) % 3U), point));
+}
+
+template <int Rows>
+auto nearest_on_rim(const Eigen::Matrix<float, Rows, 3>& corners, const Eigen::Vector<float, Rows>& point) -> Eigen::Vector3f {
+    const std::array sides{nearest_on_side<Rows>(corners, 0U, point), nearest_on_side<Rows>(corners, 1U, point), nearest_on_side<Rows>(corners, 2U, point)};
+    return *std::ranges::min_element(sides, {}, [&](const Eigen::Vector3f& weights) { return (corners * weights - point).squaredNorm(); });
+}
 
 }

@@ -104,19 +104,6 @@ template <typename Type>
     requires std::is_enum_v<Type>
 constexpr std::string_view ffi<Type> = ffi<std::underlying_type_t<Type>>;
 
-template <typename Type>
-constexpr auto ffi_arguments = std::array{ffi<Type>};
-
-template <typename Type>
-    requires std::is_class_v<Type>
-constexpr auto ffi_arguments<Type> = [] static {
-    const auto [... fields] = Type{};
-    static_assert((sizeof(Type) <= 16 && ((sizeof(fields) == 8 && std::integral<decltype(fields)>) && ...))
-                      || (sizeof...(fields) <= 4 && std::floating_point<decltype(fields...[0])> && (std::same_as<decltype(fields), decltype(fields...[0])> && ...)),
-        "AAPCS64 passes a struct field by field only when each field fills an integer register or the struct is a homogeneous floating-point aggregate");
-    return std::array{ffi<decltype(fields)>...};
-}();
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Type>
@@ -168,7 +155,7 @@ constexpr auto string = [](std::string_view, const auto& value) static { return 
 constexpr auto image = [](std::string_view, const auto& symbol) static { return image_of(std::bit_cast<std::uintptr_t>(&symbol)); };
 
 constexpr auto signature = []<typename Result, bool Nonthrowing, typename... Parameters>(const std::string_view name, Result (* /*type*/)(Parameters...) noexcept(Nonthrowing)) static {
-    return object(entry("arguments", std::format("[{:n}]", std::tuple_cat(ffi_arguments<Parameters>...))),
+    return object(entry("arguments", std::format("[{:n}]", std::tuple{ffi<Parameters>...})),
         entry("return", text(ffi<Result>)),
         entry("image", name.starts_with("darwin_") ? text("@rpath/libDarwinExports.dylib") : image_of(std::bit_cast<std::uintptr_t>(dlsym(RTLD_DEFAULT, std::string{name}.c_str())))),
         entry("symbol", text(name)));
@@ -873,6 +860,7 @@ auto main() -> int {
                 darwin_vision_text_start,
                 darwin_vision_request_copy_result,
                 darwin_vision_request_close,
+                darwin_notify_relay,
                 darwin_low_power_mode_read,
                 darwin_low_power_mode_observe,
                 darwin_low_power_mode_stop,

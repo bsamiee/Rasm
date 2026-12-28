@@ -8,9 +8,8 @@ import msgspec
 
 from rasm.materials.forming.fields import profile
 from rasm.materials.forming.processes import Amount, Direction, Formed, Layer, Length, number, Place, Share, Substance, SurfaceState
-from rasm.materials.surfaces.anisotropy import Orientation
-from rasm.materials.surfaces.closures import ThinFilm
-from rasm.materials.surfaces.fields import Coat, SurfaceFields
+from rasm.materials.surfaces.fields import SurfaceFields
+from rasm.materials.surfaces.normals import Orientation
 from rasm.nodes.expressions.textures import AmbientOcclusion, Bevel, Raycast, WhiteNoise
 from rasm.nodes.expressions.values import clamp, combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math
 from rasm.nodes.groups.functions import node_group
@@ -36,7 +35,7 @@ def soaked(color: Expr, filled: Expr, ior: Expr, /, liquid: Input[float] = 1.333
     return combine_color(kept(color["Red"]), kept(color["Green"]), kept(color["Blue"]))
 
 
-def filmed(held: SurfaceState, liquid_roughness: Input[float], texture: Input[float], /) -> tuple[Coat, Expr, Expr]:
+def filmed(held: SurfaceState, liquid_roughness: Input[float], texture: Input[float], /) -> tuple[Substance, Expr, Expr, Expr]:
     """Joins the clear layers of a surface with the water on it.
 
     Water fills the valleys of relief too fine to resolve before it stands above them. A mean film `f`
@@ -44,7 +43,7 @@ def filmed(held: SurfaceState, liquid_roughness: Input[float], texture: Input[fl
     volume at every level.
 
     Returns:
-        The coat, the share of the area it covers, and the share under water.
+        The coat as one substance, the share of the area it covers, the share under water and the height of its face.
     """
 
     def stacked(lower: tuple[Expr, Substance], layer: Layer, /) -> tuple[Expr, Substance]:
@@ -61,16 +60,7 @@ def filmed(held: SurfaceState, liquid_roughness: Input[float], texture: Input[fl
     wet = mix(partial, 1.0, math("SQRT", film * 2.0 / texture)) * (film > 0.0)
     weight = glazed + wet * (1.0 - glazed)
     top = Substance.of((1.0, 1.0, 1.0, 1.0), liquid_roughness, ior=1.333).over(glass, wet / weight)
-    coat = Coat(
-        weight=weight,
-        roughness=top.roughness,
-        ior=top.ior,
-        color=glass.color,
-        slope_variance=held.slope_variance * (1.0 - wet) ** 2.0,
-        height_m=mix(wet, held.coat_height, held.coat_height + mix(partial, film, (wet - 0.5) * texture)),
-        height_weight=1.0,
-    )
-    return coat, weight, wet
+    return msgspec.structs.replace(top, color=glass.color), weight, wet, mix(wet, held.coat_height, held.coat_height + mix(partial, film, (wet - 0.5) * texture))
 
 
 @node_group(bpy.types.ShaderNodeTree, members={"description": "Shades the surface the processes formed, wet where they left it wet", "color_tag": "OUTPUT", "default_group_node_width": 200})
@@ -88,35 +78,46 @@ def shade_surface(surface: Formed = None, /, *, arris: Length = 0.0, texture: Le
     dry = reduce(lambda lower, layer: layer.substance.over(lower, layer.opacity), held.layers, held.body)
     filled, uncovered = held.pores * held.moisture, held.bare
     color = soaked(dry.color, filled, dry.ior)
-    coat, coated, wet = filmed(held, liquid_roughness, texture)
+    coat, coated, wet, face = filmed(held, liquid_roughness, texture)
     strokes = vector_math("NORMALIZE", held.along * held.lay["X"] + held.upward * held.lay["Y"])
     reach = math("MAXIMUM", held.free_path["X"], math("MAXIMUM", held.free_path["Y"], held.free_path["Z"]))
     fields = SurfaceFields(
         base_color=color,
-        roughness=dry.roughness,
-        metalness=dry.metalness,
+        base_metalness=dry.metalness,
+        base_diffuse_roughness=dry.roughness * chalkiness * (1.0 - filled),
         specular_color=dry.edge_tint,
-        substrate_ior=dry.ior,
-        substrate_normal=Bevel(samples=8, radius=math("DIVIDE", arris, held.meters_per_unit)).node(),
-        diffuse_roughness=dry.roughness * chalkiness * (1.0 - filled),
-        height_m=held.height,
-        geometry_m=held.carried * (held.step > 0.0),
+        specular_roughness=dry.roughness,
+        specular_ior=dry.ior,
+        geometry_normal=Bevel(samples=8, radius=arris / held.meters_per_unit).node(),
+        subsurface_weight=held.scattering * uncovered,
+        subsurface_color=color,
+        subsurface_radius=reach,
+        subsurface_radius_scale=held.free_path / reach,
+        coat_weight=coated,
+        coat_color=coat.color,
+        coat_roughness=coat.roughness,
+        coat_ior=coat.ior,
+        thin_film_weight=uncovered * (held.thin_film_thickness > 0.0),
+        thin_film_thickness=held.thin_film_thickness * 1000000.0,
+        thin_film_ior=held.thin_film_ior,
+        height=held.height,
+        coat_height=face,
+        mesh_height=held.carried * (held.step > 0.0),
         slope_variance=held.slope_variance,
-        orientation=Orientation.from_tangent(strokes, held.anisotropy * uncovered),
-        film=ThinFilm(held.thin_film_thickness * 1000000.0, held.thin_film_ior, uncovered * (held.thin_film_thickness > 0.0)),
-        conductor=(held.refractive_index, held.extinction, (held.refractive_index["X"] > 0.0) * dry.metalness * uncovered * (1.0 - coated)),
-        coat=coat,
-        parameters={"Subsurface Weight": held.scattering * uncovered, "Subsurface Color": color, "Subsurface Radius Scale": held.free_path / reach},
-        lengths={"Subsurface Radius": reach},
-        element=WhiteNoise(noise_dimensions="4D").node(held.element, held.object),
+        coat_slope_variance=held.slope_variance * (1.0 - wet) ** 2.0,
+        specular_orientation=Orientation.from_tangent(strokes, held.anisotropy * uncovered),
+        conductor_ior=held.refractive_index,
+        conductor_extinction=held.extinction,
+        conductor_share=(held.refractive_index["X"] > 0.0) * dry.metalness * uncovered * (1.0 - coated),
         controls={
-            "edge_distance_m": held.edge_distance,
+            "element": WhiteNoise(noise_dimensions="4D").node(held.element, held.object),
+            "edge_distance": held.edge_distance,
             "hardness": held.hardness,
             "heat": held.heat,
             "age": held.age,
             "pores": held.pores,
             "moisture": held.moisture,
-            "water_m": held.water,
+            "water": held.water,
             "wetness": wet,
             "deposit": held.deposit,
         },
@@ -136,8 +137,8 @@ def surface_properties(surface: Formed = None, /, *, reach: Length = 0.02, seed:
         One output for each property.
     """
     held = SurfaceState.entered(surface)
-    distance = math("DIVIDE", reach, held.meters_per_unit)
-    marks = held.draw(seed, 97.0)
+    distance = reach / held.meters_per_unit
+    marks = held.draw(held.object + seed, 97.0)
     shown = held.visible
     return {
         "site": held.site,
@@ -183,7 +184,7 @@ def blend_surfaces(
     first, other = SurfaceState.entered(surface), SurfaceState.entered(second)
     leaning = clamp(first.hollow / depth, -1.0, 1.0) * hollows
     margin = math("MULTIPLY_ADD", softness, 0.5, 0.001)
-    reach = math("ADD", math("ABSOLUTE", hollows), margin) + 1.0
+    reach = math("ABSOLUTE", hollows) + margin + 1.0
     share = profile(leaning + mix(amount, reach * -1.0, reach), (margin * -1.0, margin))
     return first.joined(other, share).bundle
 
@@ -211,8 +212,8 @@ def surroundings(
     vectors = bpy.types.NodeSocketVector
     geometry = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Position", socket_type=vectors)
     normal = geometry.at("True Normal", vectors)
-    start, upward = geometry + normal * math("DIVIDE", 0.0005, meters_per_unit), vector_math("NORMALIZE", up)
-    length = math("DIVIDE", reach, meters_per_unit)
+    start, upward = geometry + normal * (0.0005 / meters_per_unit), vector_math("NORMALIZE", up)
+    length = reach / meters_per_unit
     eave, above = Raycast(length=length).sampled({attribute: bpy.types.NodeSocketFloat}, start, upward)
     toward = vector_math("NORMALIZE", upward - wind)
     ceiling, ground = Raycast(length=length).node(start, toward), Raycast(length=length).node(start, upward * -1.0)

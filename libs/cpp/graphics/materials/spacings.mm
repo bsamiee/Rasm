@@ -34,7 +34,7 @@
 #include "graphics/shading/fields/repeats.h"
 #include "library.hpp"
 #include "records.hpp"
-#include "stated_steps.h"
+#include "stage.h"
 
 using data::outcomes::each;
 using graphics::scheduling::contain;
@@ -336,12 +336,12 @@ auto spacing_rows(std::vector<Pattern_record> records, std::span<const std::span
 auto prepared(const Library& library, const Node& node, const Pattern_record& record) -> std::expected<Variant_buffers, Failure> {
     constexpr auto row = material_stated_steps_limit * sizeof(Pattern_steps);
     const auto& definition = *library.catalog->record(node.stage);
-    const auto steps = scheduling::buffer(library.device(), record.variants() * row, MTLResourceStorageModeShared);
+    const auto steps = scheduling::buffer(library.queue->memory(), record.variants() * row, MTLResourceStorageModeShared);
     return steps.and_then([&](id<MTLBuffer> found) {
         Variant_buffers made{.steps = found};
         const auto varied = [&](std::size_t variant) -> std::expected<void, Failure> {
             return with_made_lists(definition, record.written(node.made, variant), node.place).and_then([&](const Record_bytes& bytes) {
-                return uploaded(library.device(), bytes).transform([&](id<MTLBuffer> held) {
+                return uploaded(library.queue->memory(), bytes).transform([&](id<MTLBuffer> held) {
                     made.passes.push_back({
                         .kernel = {.name = record.kernel},
                         .grid = MTLSizeMake(1U, 1U, 1U),

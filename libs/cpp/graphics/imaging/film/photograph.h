@@ -58,7 +58,7 @@ typedef struct Film_passage {
     Film_wear wear;
 } Film_passage;
 
-typedef struct Film_photograph {
+typedef struct SUBJECT(tone) Film_photograph {
     Film_tables process;
     Film_gauge gauge;
     Film_exposure exposure;

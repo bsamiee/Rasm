@@ -71,13 +71,11 @@ extension ApplicationSession {
 
     private struct BatchRun {
         let entries: [(outcome: Result<ActionStep.StepOutcome, AutomationError>, opened: [CGWindowID])]
-        let shown: [CGWindowID]?
         let blockedBy: Int?
 
         func next(_ outcome: Result<ActionStep.StepOutcome, AutomationError>, popUps: (before: [CGWindowID], after: [CGWindowID])?, blocking: Bool, at offset: Int) -> Self {
-            let held = Set(shown ?? popUps?.before ?? [])
-            let opened = popUps?.after.filter { number in !held.contains(number) } ?? []
-            return Self(entries: entries + [(outcome, opened)], shown: popUps?.after ?? shown, blockedBy: blockedBy ?? (blocking ? offset : nil))
+            let opened = popUps.map { OrderedSet($0.after).subtracting($0.before).elements } ?? []
+            return Self(entries: entries + [(outcome, opened)], blockedBy: blockedBy ?? (blocking ? offset : nil))
         }
     }
 
@@ -206,7 +204,7 @@ extension ApplicationSession {
                 ? (at: Date.now, usage: Result { () throws(Errno) in try ResourceUsage(of: process) }, load: Result { () throws(HostError) in try SystemLoad() }) : nil
             let environment = ActionStep.InputEnvironment(policy: policy, clock: clock)
             let clipboard = await pasteboardReference.map(ElementReference.control)
-            let batch = await steps.enumerated().async.reduce(BatchRun(entries: [], shown: nil, blockedBy: nil)) { batch, indexed in
+            let batch = await steps.enumerated().async.reduce(BatchRun(entries: [], blockedBy: nil)) { batch, indexed in
                 let (outcome, popUps): (Result<ActionStep.StepOutcome, AutomationError>, (before: [CGWindowID], after: [CGWindowID])?) =
                     switch batch.blockedBy {
                     case let blocked?: (.success(ActionStep.StepOutcome(proof: .skipped, blockedBy: blocked)), nil)
@@ -309,24 +307,23 @@ extension ApplicationSession {
                 group.cancelAll()
                 let finished = await group.compactMap { run in
                     switch run {
-                    case .finished(let result, _): result
+                    case .finished(let result, let popUps): (outcome: result, popUps: popUps)
                     case .interrupted, nil: nil
                     }
                 }.first(where: { _ in true })
                 let ended: Result<ActionStep.StepOutcome, AutomationError> =
-                    switch (reason, finished) {
+                    switch (reason, finished?.outcome) {
                     case (.system(.noSuchProcess), .success(let outcome)):
-                        .success(outcome.with { observed in
-                            observed.proof = .exit
-                            observed.observationFailure = reason.adding([observed.observationFailure])
-                        })
-                    case (.system(.noSuchProcess), .failure(let failure)) where failure != .cancelled:
-                        .success(ActionStep.StepOutcome(proof: .exit, observationFailure: reason.adding([failure])))
+                        .success(
+                            outcome.with { observed in
+                                observed.proof = .exit
+                                observed.observationFailure = reason.adding([observed.observationFailure])
+                            })
+                    case (.system(.noSuchProcess), .failure(let failure)) where failure != .cancelled: .success(ActionStep.StepOutcome(proof: .exit, observationFailure: reason.adding([failure])))
                     case (.cancelled, let result?) where result[case: \.failure] != .cancelled: result
                     default: .failure(reason)
                     }
-                let shown = popUps()
-                return (ended, (shown, shown))
+                return (ended, finished?.popUps)
             case nil: return (.failure(.cancelled), nil)
             }
         }

@@ -25,7 +25,6 @@ Tags:
     - { Name: Color_planes_limit, EnumKind: CFClosedEnum }
     - { Name: Dither_tile, EnumKind: CFClosedEnum }
     - { Name: Palette_limit, EnumKind: CFClosedEnum }
-    - { Name: Code_curve_code, EnumKind: CFClosedEnum }
     - { Name: Threshold_code, EnumKind: CFClosedEnum }
     - { Name: Tone_curve_white, EnumKind: CFClosedEnum }
     - { Name: film_stock_code, EnumKind: CFClosedEnum }
@@ -42,20 +41,13 @@ Tags:
     - { Name: Video_wiring, EnumKind: CFClosedEnum }
     - { Name: Video_scan_mode, EnumKind: CFClosedEnum }
     - { Name: Video_drive, EnumKind: CFClosedEnum }
-    - { Name: Glyph_coloring_code, EnumKind: CFClosedEnum }
-    - { Name: imaging_glyph_role, EnumKind: CFClosedEnum }
-    - { Name: imaging_mosaic_arrangement, EnumKind: CFClosedEnum }
-    - { Name: imaging_mosaic_role, EnumKind: CFClosedEnum }
     - { Name: Gradient_kind_code, EnumKind: CFClosedEnum }
-    - { Name: Grid_pattern_code, EnumKind: CFClosedEnum }
+    - { Name: imaging_ornament_color, EnumKind: CFClosedEnum }
     - { Name: Bolt_limit, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_domain_code, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_limit, EnumKind: CFClosedEnum }
-    - { Name: Flame_limit, EnumKind: CFClosedEnum }
     - { Name: Transport_code, EnumKind: CFClosedEnum }
 Enumerators:
-    - { Name: sky_profile_threads, SwiftName: Sky_profile.threadCount }
-    - { Name: sky_coarse_stride, SwiftName: Sky_profile.coarseStride }
     - { Name: sort_view_run, SwiftName: Spans_parameters.viewRun }
     - { Name: sort_walk_taps, SwiftName: Spans_parameters.walkTaps }
     - { Name: hue_curve_kind_code_hue_hue, SwiftName: hueVsHue }
@@ -72,9 +64,9 @@ Enumerators:
     - { Name: jpeg_color_code_ratio411, SwiftName: yCbCr411 }
     - { Name: jpeg_color_code_ratio410, SwiftName: yCbCr410 }
     - { Name: lens_face_limit, SwiftName: Lens_prescription.maximumFaces }
-    - { Name: convolution_tap_limit, SwiftName: Convolution.tapLimit }
+    - { Name: imaging_defocus_detail_limit, SwiftName: imaging_defocus.detailLimit }
+    - { Name: convolution_tap_limit, SwiftName: imaging_correlation.tapLimit }
     - { Name: imaging_blur_most_reads, SwiftName: imaging_blur_frame.mostReads }
-    - { Name: defocus_reach_limit, SwiftName: Defocus_gather.reachLimit }
     - { Name: film_stock_code_vision3_500t, SwiftName: vision3Tungsten500 }
     - { Name: film_stock_code_vision3_250d, SwiftName: vision3Daylight250 }
     - { Name: film_stock_code_ektachrome_100d, SwiftName: ektachrome100 }
@@ -97,6 +89,7 @@ Globals:
     - { Name: hatch_layer_pen, SwiftName: Hatch_layer.pen }
     - { Name: hatch_layer_sketched, SwiftName: Hatch_layer.sketched }
     - { Name: hatch_layer_dotted, SwiftName: Hatch_layer.dotted }
+    - { Name: hatch_layer_cut, SwiftName: Hatch_layer.cut }
     - { Name: hatch_layer_engraved_between, SwiftName: Hatch_layer.engravedBetween }
     - { Name: hatch_layer_engraved_dots, SwiftName: Hatch_layer.engravedDots }
     - { Name: film_gauge_super35, SwiftName: Film_gauge.super35 }

@@ -27,7 +27,6 @@ from rasm.blender_host.bootstrap import Launch
 
 _REPOSITORY = "user_default"
 _INHERITED_LOCATIONS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"})
-_SHARE = "--blender-share"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -204,14 +203,15 @@ def run_pytest(
     with ExitStack() as scope:
         root = Path(scope.enter_context(TemporaryDirectory(prefix="blender-pytest-", ignore_cleanup_errors=True))).resolve()
         evidence = Path(mkdtemp(prefix="blender-evidence-")) if artifacts is None else artifacts.resolve()
-        evidence.mkdir(parents=True, exist_ok=True)
         passing = scope.enter_context(ExitStack())
         if artifacts is None:
             passing.callback(shutil.rmtree, evidence, ignore_errors=True)
-        shutil.rmtree(evidence / "workers", ignore_errors=True)
-        installed, log, ending = (evidence / file for file in ("install.log", "blender.log", "session-exit.json"))
-        for stale in (installed, log, ending):
-            stale.unlink(missing_ok=True)
+        collected, workers, installed, ending = (evidence / name for name in ("main", "workers", "install.log", "session-exit.json"))
+        for folder in (collected, workers):
+            shutil.rmtree(folder, ignore_errors=True)
+        collected.mkdir(parents=True)
+        for file in (installed, ending):
+            file.unlink(missing_ok=True)
 
         blender, template = str(Path(found).resolve()), root / "installed"
         host = Host(
@@ -226,14 +226,13 @@ def run_pytest(
             debug_cycles=debug_cycles,
             timeout=timeout,
         )
-        measured, windowed = (mode is not None and mode.measured), mode is RunMode.VIEWPORT
-        shared, profile = _SHARE in arguments, root / "main"
+        measured, windowed, profile = (mode is not None and mode.measured), mode is RunMode.VIEWPORT, root / "main"
         main = host.start(
             scope,
             profile,
             evidence,
             (*(_measuring(profile, evidence, windowed=windowed) if measured else _dividing(host, mode)), *arguments),
-            log=log if shared else None,
+            log=None,
             windowed=windowed,
             measured=measured,
             display=open_display(scope) if windowed else {},
@@ -243,9 +242,7 @@ def run_pytest(
             session = _ended(main.wait(limit if limit is None or measured else limit + 30), ending)
         except subprocess.TimeoutExpired:
             session = Session(exit_code=1, faults=(f"Blender was ended after {limit} s",))
-        if shared:
-            sys.stdout.write(log.read_text(encoding="utf-8", errors="replace"))
-        stack, errors = collect(profile, evidence)
+        stack, errors = collect(profile, collected)
         faults = (*session.faults, *filter(None, (stack,)), *errors)
         code = session.exit_code or int(bool(faults))
         if code:

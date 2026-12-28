@@ -1,16 +1,16 @@
 import { opSmoothUnion } from '@typegpu/sdf';
 import { d, std } from 'typegpu';
 import { ShaderInputs } from '#/shaders/inputs.gpu';
-import { Program } from '#/shaders/program.gpu';
+import { program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Blobs = Program.field({
+const Blobs = program({
     params: { count: 1, radius: 0.28, variation: 0, orbit: 0, blend: 0.001, speed: 0.2, wobble: 0, glow: 0.45, fill: 0.9, rim: 1, light: 126, shade: 1 },
     moves: ['speed'],
     quality: 0.8,
-    draw: (p, params) => {
+    field: (p, params) => {
         'use gpu';
         let far = d.f32(8);
         for (let blob = 0; blob < d.i32(params.count); blob += 1) {

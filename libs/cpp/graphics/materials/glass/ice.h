@@ -15,7 +15,7 @@ enum { material_ice_layers = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.3F) material_ice_bubbles {
+typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_ice_bubbles {
     material_attitude growth MEANING("Lie of the ice sheet, which grew square to itself past them");
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between the places gas rose at, 0 for none") USUAL(0.01F, 1.0F);
     float diameter PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Median breadth of a bubble") USUAL(0.0005F, 0.4F);
@@ -27,11 +27,11 @@ typedef struct ROLE(finish, 0.3F) material_ice_bubbles {
     float drift PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Farthest a bubble lies from the line of its train") USUAL(0.0F, 0.1F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of an outline over its radius, where bubbles ran together");
     float frosting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light the frost on a bubble's wall turns back, 0 for a clear one");
-    uint32_t seed MEANING("Draw of the places");
+    uint32_t seed SEED("Draw of the places");
     STAGE
 } material_ice_bubbles;
 
-typedef struct ROLE(finish, 0.05F) material_ice_tubes {
+typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_ice_tubes {
     uint32_t one_way PARAMETER(parameter_unit_one, 0, 1, "Front that moved through the piece one way at 1, or inward from every side of it at 0");
     material_attitude growth MEANING("Lie of a front that moved one way, square to itself");
     material_strands strands MEANING("Tubes of air drawn out behind the freezing front, along the way it moved");
@@ -41,30 +41,34 @@ typedef struct ROLE(finish, 0.05F) material_ice_tubes {
     STAGE
 } material_ice_tubes;
 
-typedef struct ROLE(wear, 0.3F) material_ice_candling {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_ice_candling {
     material_attitude growth MEANING("Lie of the ice sheet, its crystals grown square to it");
     float breadth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean breadth of a crystal across the way it grew") USUAL(0.005F, 0.1F);
     float disorder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Even crystals at 0 and strewn ones at 1");
     float parting PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width thaw opened between crystals, 0 for sound ice") USUAL(0.0001F, 0.003F);
     float groove PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of the groove along that opening") USUAL(0.0001F, 0.01F);
     float standing PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of the height a loosened crystal stands at") USUAL(0.0F, 0.01F);
-    float whitening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light the air between loosened crystals turns back");
-    uint32_t seed MEANING("Draw of the crystals");
+    float whitening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light frost at the mouth of an opening turns back, half of it the roughness of the walls below, clear air at 0");
+    uint32_t seed SEED("Draw of the crystals");
     STAGE
 } material_ice_candling;
 
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/fields/cellular.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float3 into_body(1.0F, 1.0F, -1.0F);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -78,7 +82,7 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
 [[gnu::always_inline]] static inline auto grown_past(const Surface_state held, const float3 along) -> Dual<2> {
     constexpr float3 inward(1.0F, -1.0F, -1.0F);
     const float3 half_extent(held.unit.half_extent);
-    return present(half_extent.xy) ? (held.unit.within * inward).along(along) + metal::dot(metal::abs(along.xy), half_extent.xy) : held.stock.along(along);
+    return present(half_extent.xy) ? (held.unit.within * inward).along(along) + metal::dot(metal::abs(along.xy), half_extent.xy) : (held.stock * into_body).along(along);
 }
 
 // --- [CAUGHT_GAS]
@@ -87,7 +91,7 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
     constexpr uint visits = 512U;
     constexpr uint lanes = 4U;
     constexpr float level = 0x1p-7F;
-    const Surface_location at = held.stock;
+    const Surface_location at = held.stock * into_body;
     const float body = held.surface.thickness;
     const auto risen = [&] {
         const float pixel = at.footprint();
@@ -173,26 +177,23 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
 // --- [THAW]
 
 [[gnu::always_inline]] inline auto material_ice_candling::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float level = 0x1p-7F;
+    constexpr float steepest = 0.999F;
     const auto loosened = [&] {
-        const Surface_location at = held.stock;
+        const Surface_location at = held.stock * into_body;
         const metal::float3x3 frame = growth_frame(growth);
         const Place<2, 2, true> place{{{{at.along(frame[0]) / breadth, at.along(frame[1]) / breadth}}}, metal::float2x2(1.0F), int2(0), branch(seed, held.element), 0U};
         const auto crystal = Cells<>{{}, disorder, 0.0F}(place);
-        const auto gap = crystal.nearest_wall().gap;
-        const float closing = -metal::dot(frame[0] * gap.slope.x + frame[1] * gap.slope.y, at.normal());
-        const float run = closing > level ? metal::max(gap.value, 0.0F) * breadth / closing : INFINITY;
-        const float slope = metal::sqrt(metal::max(1.0F - closing * closing, 0.0F)) / metal::max(closing, level);
-        const Embedded_body through = run < held.surface.thickness ? Embedded_body{}.behind(float3(1.0F), whitening * air_gap_reflectance(slope, held.surface.ior), run) : Embedded_body{};
-        const Surface_state deep = through.seen_in(held, uint(material_solid_constituent_inclusion));
-
         const uint key = crystal.identity();
-        const Dual<2> wall = crystal.border() * breadth;
+        const float2 parted_by = crystal.nearest_wall().gap.slope;
+        const float closing = metal::clamp(-metal::dot(frame[0] * parted_by.x + frame[1] * parted_by.y, at.normal()), -steepest, steepest);
+        const Dual<2> wall = crystal.border() * (breadth * metal::rsqrt(1.0F - closing * closing));
         const float seen = frequency_clamp(at.footprint() / breadth);
         const Dual<2> mouth = mix(Dual<2>(metal::min(2.0F * parting / breadth, 1.0F)), shape_coverage(wall - 0.5F * parting), seen);
         const Dual<2> relief = (standing * normal_quantile(unit_draws(key, 4U).x) - exp(-squared(wall / parting)) * groove) * seen;
-        const auto frosted = with<&metal_surface_properties::roughness>(beneath(deep.surface, float3(1.0F)), 1.0F);
-        return deep.replaced(frosted, mouth * whitening, held.constituent).with<&Surface_state::pieces>(held.pieces.parted(key, 0.0F)).raised(relief);
+        const auto frosted = with<&metal_surface_properties::roughness>(beneath(held.surface, float3(1.0F)), 1.0F);
+        return held.replaced(frosted, mouth * whitening, held.constituent)
+            .with<&Surface_state::pieces>(held.pieces.parted(key, 0.0F).cracked({wall, -metal::asin(closing), 0.5F * whitening}, held.surface.thickness))
+            .raised(relief);
     };
     return metal::min(breadth, parting) > 0.0F ? loosened() : held;
 }

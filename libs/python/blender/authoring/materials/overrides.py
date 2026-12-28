@@ -93,7 +93,7 @@ class LayerMaterial(msgspec.Struct, frozen=True, kw_only=True):
 
         with ExitStack() as rollback:
             held = self.ownership.acquire(namespace, made, scope=rollback) if into is None else Ok(into)
-            return commit(held.bind(lambda material: install_surface(material, shader, namespace, aovs=aovs, scope=rollback)), rollback, scope)
+            return commit(held.bind(lambda material: install_surface(material, {"surface": shader}, namespace, aovs=aovs, scope=rollback)), rollback, scope)
 
 
 class Clay(LayerMaterial, frozen=True, kw_only=True):
@@ -105,7 +105,7 @@ class Clay(LayerMaterial, frozen=True, kw_only=True):
 
     @override
     def nodes(self) -> tuple[Expr, tuple[Expr, ...]]:
-        return bsdf({"Base Color": (*self.color, 1.0), "Roughness": self.roughness}), ()
+        return bsdf({"base_color": (*self.color, 1.0), "specular_roughness": self.roughness}), ()
 
 
 class Emissive(LayerMaterial, frozen=True, kw_only=True):

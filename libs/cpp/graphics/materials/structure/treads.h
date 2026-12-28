@@ -5,16 +5,16 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_tread {
+typedef struct SUBJECT(relief) material_tread {
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of the gaps, 0 for a plain face") USUAL(0.001F, 0.04F);
     float draft PARAMETER(parameter_unit_meter, 0.00001F, 0.05F, "Width of the sloping side of a gap");
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between grooves that run along the face, 0 for none") USUAL(0.01F, 0.12F);
@@ -37,7 +37,7 @@ typedef struct material_tread {
 #endif
 } material_tread;
 
-typedef struct ROLE(finish, 0.2F) material_tread_face {
+typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_tread_face {
     material_tread tread MEANING("Grooves and bars of a tire, a sole or a mat. A second one turned across the first cuts its sipes, only as far as they reach below its grooves");
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the face rolls in");
     float bar_height PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Rise of the floor of a groove at a wear bar, which comes flush once the face is worn down to it, 0 for none") USUAL(0.0016F, 0.0032F);

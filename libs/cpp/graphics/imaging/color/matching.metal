@@ -16,21 +16,25 @@ constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::cl
 
 [[gnu::always_inline]] static inline auto part_at(const metal::texture2d<float> matte, const float2 uv) -> float { return metal::saturate(matte.sample(picture_uv, uv).r); }
 
-[[gnu::always_inline]] static inline auto matching_curve(threadgroup metal::atomic_uint (&counts)[match_bins],
-    threadgroup uint (&before)[match_bins],
-    threadgroup uint (&after)[match_bins],
-    const Worker worker,
-    const uint wave,
-    const metal::texture2d<float, metal::access::write> curve,
-    const metal::array<metal::texture2d<float>, 2> pictures,
-    const metal::array<metal::texture2d<float>, 2> mattes,
-    const metal::texture2d<float> changes,
-    const imaging_match_round settings) -> void {
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[kernel]] void imaging_match_curve(metal::texture2d<float, metal::access::write> curve [[texture(0)]],
+    const metal::array<metal::texture2d<float>, 2> pictures [[texture(1)]],
+    const metal::array<metal::texture2d<float>, 2> mattes [[texture(3)]],
+    metal::texture2d<float> changes [[texture(5)]],
+    constant imaging_match_round& round [[buffer(0)]],
+    const uint index [[thread_index_in_threadgroup]],
+    const uint stride [[threads_per_threadgroup]],
+    const uint wave [[simdgroup_index_in_threadgroup]]) {
+    threadgroup metal::atomic_uint counts[match_bins];
+    threadgroup uint before[match_bins];
+    threadgroup uint after[match_bins];
+    const Worker worker{index, stride};
     constexpr uint across = 96U;
     constexpr uint across_part = 256U;
     constexpr float whole = 255.0F;
-    const imaging_match_fit fit = settings.fit;
-    const float3 along = color_matching::direction(settings.round, fit.seed);
+    const imaging_match_fit fit = round.fit;
+    const float3 along = color_matching::direction(round.round, fit.seed);
     const auto counted = [&](threadgroup uint(&cumulative)[match_bins], const metal::texture2d<float> picture, const metal::texture2d<float> matte, const bool displaced) {
         const uint side = metal::is_null_texture(matte) ? across : across_part;
         cumulative_histogram(counts, cumulative, worker, wave, [&](const auto vote) {
@@ -54,55 +58,26 @@ constexpr metal::sampler picture_uv(metal::coord::normalized, metal::address::cl
     });
 }
 
-[[gnu::always_inline]] static inline auto matching_change(
-    const uint2 position, const uint side, const metal::texture2d<float> changes, const metal::texture2d<float> curve, const imaging_match_round settings) -> float3 {
-    const float3 root = float3(color_matching::Displacement_lattice::node(position, side)) / float(side - 1U);
-    const float3 held = metal::is_null_texture(changes) ? float3(0.0F) : changes.read(position).rgb;
-    const float3 along = color_matching::direction(settings.round, settings.fit.seed);
-    const float place = 0.5F + 0.5F * metal::dot(rgb_to_oklab(settings.fit.peak * root * root * root) + held, along) / settings.fit.span;
-    return held + curve.sample(picture_uv, float2(place, 0.5F)).r * along;
-}
-
-static inline auto smoothed_change(const uint2 position, const color_matching::Displacement_lattice changes) -> float3 {
-    const int last = int(changes.side) - 1;
-    const int3 node = int3(color_matching::Displacement_lattice::node(position, changes.side));
-    const auto pair = [&](const int3 step) { return changes.at(metal::min(node + step, last)) + changes.at(metal::max(node - step, 0)); };
-    return 0.5F * changes.at(node) + (pair(int3(1, 0, 0)) + pair(int3(0, 1, 0)) + pair(int3(0, 0, 1))) / 12.0F;
-}
-
-static inline auto round_of(const Color_match_round round) -> imaging_match_round {
-    return {{.rounds = 0U, .side = 0U, .smoothing = 0U, .seed = round.seed, .adaptation = round.adaptation, .span = round.span, .clipping = round.clipping, .peak = 1.0F}, round.round};
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-// --- [REGIONS]
-
-[[kernel]] void imaging_match_curve(metal::texture2d<float, metal::access::write> curve [[texture(0)]],
-    const metal::array<metal::texture2d<float>, 2> pictures [[texture(1)]],
-    const metal::array<metal::texture2d<float>, 2> mattes [[texture(3)]],
-    metal::texture2d<float> changes [[texture(5)]],
-    constant imaging_match_round& round [[buffer(0)]],
-    const uint index [[thread_index_in_threadgroup]],
-    const uint stride [[threads_per_threadgroup]],
-    const uint wave [[simdgroup_index_in_threadgroup]]) {
-    threadgroup metal::atomic_uint counts[match_bins];
-    threadgroup uint before[match_bins];
-    threadgroup uint after[match_bins];
-    matching_curve(counts, before, after, {index, stride}, wave, curve, pictures, mattes, changes, round);
-}
-
 [[kernel]] void imaging_match_changed(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> changes [[texture(1)]],
     metal::texture2d<float> curve [[texture(2)]],
     constant imaging_match_round& round [[buffer(0)]]) {
     const uint2 position = grid_position();
-    output.write(float4(matching_change(position, output.get_height(), changes, curve, round), 1.0F), position);
+    const uint side = output.get_height();
+    const float3 root = float3(color_matching::Displacement_lattice::node(position, side)) / float(side - 1U);
+    const float3 held = metal::is_null_texture(changes) ? float3(0.0F) : changes.read(position).rgb;
+    const float3 along = color_matching::direction(round.round, round.fit.seed);
+    const float place = 0.5F + 0.5F * metal::dot(rgb_to_oklab(round.fit.peak * root * root * root) + held, along) / round.fit.span;
+    output.write(float4(held + curve.sample(picture_uv, float2(place, 0.5F)).r * along, 1.0F), position);
 }
 
 [[kernel]] void imaging_match_smoothed(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> changes [[texture(1)]]) {
     const uint2 position = grid_position();
-    output.write(float4(smoothed_change(position, changes), 1.0F), position);
+    const color_matching::Displacement_lattice displacement(changes);
+    const int last = int(displacement.side) - 1;
+    const int3 node = int3(color_matching::Displacement_lattice::node(position, displacement.side));
+    const auto pair = [&](const int3 step) { return displacement.at(metal::min(node + step, last)) + displacement.at(metal::max(node - step, 0)); };
+    output.write(float4(0.5F * displacement.at(node) + (pair(int3(1, 0, 0)) + pair(int3(0, 1, 0)) + pair(int3(0, 0, 1))) / 12.0F, 1.0F), position);
 }
 
 [[kernel]] void imaging_match_anchored(device Imaging_color_move* const moves [[buffer(0)]],
@@ -151,52 +126,4 @@ static inline auto round_of(const Color_match_round round) -> imaging_match_roun
         });
     };
     output.write(color.a > 0.0F ? applied() : color, position);
-}
-
-// --- [ONE_REFERENCE]
-
-[[kernel]] void color_match_curve(metal::texture2d<float, metal::access::write> curve [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> source [[texture(1)]],
-    metal::texture2d<float, metal::access::sample> reference [[texture(2)]],
-    metal::texture2d<float, metal::access::sample> lattice [[texture(3)]],
-    constant Color_match_round& parameters [[buffer(0)]],
-    const uint index [[thread_index_in_threadgroup]],
-    const uint stride [[threads_per_threadgroup]],
-    const uint wave [[simdgroup_index_in_threadgroup]]) {
-    threadgroup metal::atomic_uint counts[match_bins];
-    threadgroup uint before[match_bins];
-    threadgroup uint after[match_bins];
-    matching_curve(counts, before, after, {index, stride}, wave, curve, {{source, reference}}, {}, parameters.round > 0U ? lattice : metal::texture2d<float>(), round_of(parameters));
-}
-
-[[kernel]] void color_match_displaced(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> lattice [[texture(1)]],
-    metal::texture2d<float, metal::access::sample> curve [[texture(2)]],
-    constant Color_match_round& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    output.write(float4(matching_change(position, output.get_height(), parameters.round > 0U ? lattice : metal::texture2d<float>(), curve, round_of(parameters)), 1.0F), position);
-}
-
-[[kernel]] void color_match_smoothed(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> lattice [[texture(1)]]) {
-    const uint2 position = grid_position();
-    output.write(float4(smoothed_change(position, lattice), 1.0F), position);
-}
-
-[[kernel]] void color_match_applied(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float, metal::access::sample> lattice [[texture(2)]],
-    metal::texture2d<float, metal::access::sample> protection [[texture(3)]],
-    constant Color_match& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float4 color = source.read(position);
-    const auto applied = [&] {
-        const float2 uv = shading::sample_position(position) / float2(texture_extent(source));
-        const float kept = metal::is_null_texture(protection) ? 0.0F : metal::saturate(protection.sample(picture_uv, uv).r);
-        return map_unpremultiplied(color, [&](const float3 rgb) {
-            const float3 change = (1.0F - kept) * color_matching::Displacement_lattice(lattice)(rgb);
-            const float3 lab = rgb_to_oklab(rgb);
-            return oklab_to_rgb(lab + color_matching::limited(lab, change, parameters));
-        });
-    };
-    output.write(color.a > 0.0F && parameters.strength > 0.0F ? applied() : color, position);
 }

@@ -25,7 +25,8 @@ typedef struct Lens_focus {
     float f_number PARAMETER(parameter_unit_one, 1.0e-4F, 1.0e+9F, "Focal length over the width of the opening") USUAL(1.2F, 22.0F);
     float sensor_height PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Height of the picture on the sensor") USUAL(0.005F, 0.056F);
     float distance PARAMETER(parameter_unit_meter, 1.0e-3F, 1.0e+9F, "Distance to what is sharp in the middle of the view") USUAL(0.3F, 100.0F);
-    packed_float2 tilt PARAMETER(parameter_unit_radian, -1.5F, 1.5F, "Turn of the lens toward the right and the top of the picture, which leans the plane that is sharp") USUAL(-0.14F, 0.14F);
+    packed_float2 tilt LANES("across", "up") PARAMETER(parameter_unit_radian, -1.5F, 1.5F, "Turn of the lens toward the right and the top of the picture, which leans the plane that is sharp")
+        USUAL(-0.14F, 0.14F);
     float curvature PARAMETER(parameter_unit_per_meter, -100.0F, 100.0F, "One over the distance by which the sharp surface comes closer toward a corner, below 0 where it falls away")
         USUAL(-0.5F, 0.5F);
 } Lens_focus;
@@ -250,7 +251,7 @@ static inline auto glass_passed(const Lens_glass glass, const float2 point, cons
 }
 
 struct Clear_glass {
-    auto operator()(const float2) const -> float4 { return float4(1.0F); }
+    auto operator()(const float2, const float) const -> float4 { return float4(1.0F); }
 };
 
 template <typename Glass>
@@ -276,10 +277,11 @@ template <typename Glass>
         const float4 covered = area * seen * seen;
         const float sign = metal::copysign(1.0F, side);
         const float aberration = pupil.aberration(side);
+        const float spacing = 1.0F / metal::max(seen.a, FLT_MIN);
         const float2 at = turn * (sign * offset);
         const auto middle = [&] {
             const float4 height = pupil_height(metal::sqrt(metal::min((1.0F - hole) / covered, 1.0F)), aberration);
-            return metal::max(safe_div(height * height - hole, float4(1.0F - hole), float4(1.0F)), 0.0F) * metal::select(float4(1.0F), glass(float2(0.0F)), covered > 1.0F);
+            return metal::max(safe_div(height * height - hole, float4(1.0F - hole), float4(1.0F)), 0.0F) * metal::select(float4(1.0F), glass(float2(0.0F), spacing), covered > 1.0F);
         };
         const auto around = [&](const float2 landed) __attribute__((always_inline)) {
             const float2 shape = outline(landed);
@@ -289,7 +291,7 @@ template <typename Glass>
             const float4 open = float4(color.rgb, metal::all(radii.rgb == radii.a) ? color.a : weights(shape, radii.a * channels.rgb, ramp).a);
             const auto gathered = [&]() __attribute__((always_inline)) {
                 const float4 clipped = pupil.barrel > 0.0F ? passed(landed, seen) : float4(1.0F);
-                return open * clipped * glass(landed * axes / metal::max(seen.a, FLT_MIN)) * spherical_density(safe_div(float4(shape.x), seen), aberration) / metal::max(covered, 1.0F);
+                return open * clipped * glass(landed * axes * spacing, spacing) * spherical_density(safe_div(float4(shape.x), seen), aberration) / metal::max(covered, 1.0F);
             };
             return metal::any(open > 0.0F) ? gathered() : open;
         };
@@ -304,11 +306,6 @@ template <typename Glass>
 
 [[gnu::always_inline]] static inline auto lens_opening(const Lens_pupil pupil, const float2 field) { return lens_opening(pupil, field, Clear_glass{}); }
 
-static inline auto highlight_weight(const float4 color, const float stops) -> float4 {
-    const float peak = metal::max3(color.r, color.g, color.b);
-    return float4(float3(metal::exp2(stops * metal::saturate(safe_div(peak, color.a, peak)))), 1.0F);
-}
-
 // --- [DISPERSION]
 
 template <uint Most = metal_spectral_most_wavelengths, typename Tap>
@@ -317,14 +314,6 @@ static inline auto dispersed_along(
     const float taps = metal::clamp(metal::ceil(2.0F * metal::length(reach) / metal::max(pixel, FLT_MIN)), 1.0F, metal::max(most, 1.0F));
     const float middle = 0.5F * (visible_light.shortest + visible_light.longest);
     return dispersed<Most>(uint(taps), [&](const float length) { return tap(position + reach * ((length - middle) / (visible_light.longest - middle))); }, gamut);
-}
-
-// --- [AVERAGES]
-
-template <typename Field>
-static inline auto box_average(const Field field, const float2 middle, const float2 extent) {
-    const auto node = [&](const float2 toward) { return field(middle + toward * (0.5F * metal::rsqrt(3.0F)) * extent); };
-    return 0.25F * (node(float2(-1.0F)) + node(float2(1.0F, -1.0F)) + node(float2(-1.0F, 1.0F)) + node(float2(1.0F)));
 }
 
 // --- [ILLUMINATION]

@@ -7,7 +7,7 @@ import pytest
 
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import data_library
-from rasm.textures.materialx.graph import graph_values
+from rasm.textures.materialx.networks import graph_values
 
 # --- [TESTS] ----------------------------------------------------------------------------
 

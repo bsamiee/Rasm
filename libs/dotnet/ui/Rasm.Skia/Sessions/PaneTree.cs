@@ -223,7 +223,7 @@ internal sealed record PaneTree {
 
     internal Option<SKRect> Visible(Seq<Key> path) => At(path).Map(static held => held.Place.Transform.MapRect(SKRect.Intersect(held.Frame, held.Place.Clip))).Filter(static shown => !shown.IsEmpty);
 
-    internal SKSize Preferred(SKSize offered) => Layouts.Preferred(Pass with { Prior = [] }, Layout, offered);
+    internal SKSize Preferred(SKSize offered) => Layouts.Preferred(Pass with { Prior = [] }, Layout, new SKSize(float.Max(Layout.MinimumWidth, offered.Width), offered.Height));
 
     internal Option<PlacedNode> FocusRing(Seq<Key> path) => At(path).Map(static held => held with { Style = held.Layout.Styled(StyleRole.FocusRing) });
 

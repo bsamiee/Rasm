@@ -123,6 +123,20 @@ TEST_CASE("A splice lies on the line between two frames and shows in both", "[gp
     });
 }
 
+TEST_CASE("A scratch cut at each pull of the film bends alike in every frame, and a free one runs on without repeating", "[gpu][film]") {
+    constexpr std::size_t side = 64;
+    with_image(side, side, [](const Image& image) static {
+        Film_marks scratch{.shape = film_mark_code_stroke, .width = 60.0F, .wander = 200.0F, .pace = 60.0F, .opacity = 3.0F, .interval = 1.0F};
+        const auto shown = [&](std::int32_t index) { return worn(image, frame_of(image, 20.0F, 1280.0F, index), scratch); };
+        const auto differ = [](const auto& pair) static { return std::abs(std::get<0>(pair)[1] - std::get<1>(pair)[1]) > 1e-2F; };
+        CHECK(std::ranges::none_of(std::views::zip(shown(5), shown(9)), differ));
+        scratch.interval = 0.0F;
+        const auto later = shown(9);
+        CHECK(std::ranges::any_of(later, [](const auto& seen) static { return seen[1] < 0.1F; }));
+        CHECK(std::ranges::any_of(std::views::zip(shown(5), later), differ));
+    });
+}
+
 TEST_CASE("An opaque line over half of a pixel lets half of its light through", "[gpu][film]") {
     with_image(8, 8, [](const Image& image) static {
         const Film_marks line{.shape = film_mark_code_stroke, .size = 1.0e+5F, .width = 50.0F, .opacity = 6.0F, .across = 50.0F};

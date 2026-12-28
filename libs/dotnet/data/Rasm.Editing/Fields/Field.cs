@@ -87,6 +87,10 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
     public Option<Func<TState, T, IO<Unit>>> Activated { get; init; }
     public Option<Func<TState, T, Edit<string>, IO<Unit>>> Renamed { get; init; }
     public Option<Func<TState, HashSet<Key>, IO<Unit>>> Viewed { get; init; }
+
+    [Description("Follows items a person carries out of the list, and answers whether they can land where the pointer is. Step comes as it moves, Commit where they are let go, Cancel when they are not")]
+    public Option<Func<TState, Seq<T>, Func<EditPhase, IO<bool>>>> Carried { get; init; }
+
     public bool Ordered { get; init; } = true;
     public bool Removable { get; init; } = true;
 
@@ -115,6 +119,8 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
             Activated = Lift(Activated),
             Renamed = Renamed.Map<Func<TOuter, T, Edit<string>, IO<Unit>>>(renamed => (outer, item, edit) => Owner(outer).Bind(state => renamed(state, item, edit))),
             Viewed = Lift(Viewed),
+            Carried = Carried.Map<Func<TOuter, Seq<T>, Func<EditPhase, IO<bool>>>>(carry => (outer, items) =>
+                scope.Read(outer).Map(state => carry(state, items)).IfNone(static () => static _ => IO.pure(false))),
             Selected = Selected.Map(field => field.Under(scope)),
             Added = Added.Map(command => command.Under(scope)),
             Ordered = Ordered,

@@ -46,7 +46,7 @@
             "shape": { "extent": [1000.0, 1000.0, 1000.0] },
             "force": [
                 {
-                    "field": { "stage": "field_noise", "domain": { "place": { "basis": "site" }, "wavelength": [0.1, 0.1, 0.1], "evolution": 2.0, "seed": { "seed": 1 } }, "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } },
+                    "field": { "stage": "field_noise", "place": { "basis": "site" }, "wavelength": [0.1, 0.1, 0.1], "evolution": 2.0, "seed": 1, "basis": "perlin", "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } },
                     "lane": "x",
                     "knots": [
                         [-4.0, -4.8],
@@ -55,7 +55,7 @@
                     "blend": "linear"
                 },
                 {
-                    "field": { "stage": "field_noise", "domain": { "place": { "basis": "site" }, "wavelength": [0.1, 0.1, 0.1], "evolution": 2.0, "seed": { "seed": 2 } }, "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } },
+                    "field": { "stage": "field_noise", "place": { "basis": "site" }, "wavelength": [0.1, 0.1, 0.1], "evolution": 2.0, "seed": 2, "basis": "perlin", "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } },
                     "lane": "x",
                     "knots": [
                         [-4.0, -4.8],
@@ -64,7 +64,7 @@
                     "blend": "linear"
                 },
                 {
-                    "field": { "stage": "field_noise", "domain": { "place": { "basis": "site" }, "wavelength": [0.1, 0.1, 0.1], "evolution": 2.0, "seed": { "seed": 3 } }, "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } },
+                    "field": { "stage": "field_noise", "place": { "basis": "site" }, "wavelength": [0.1, 0.1, 0.1], "evolution": 2.0, "seed": 3, "basis": "perlin", "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } },
                     "lane": "x",
                     "knots": [
                         [-4.0, -4.8],
@@ -81,7 +81,7 @@
             "source": "Eddies 5 cm wide that last two seconds and push water with 0.02 m/s2, an estimate",
             "force": [
                 {
-                    "field": { "stage": "field_noise", "domain": { "place": { "basis": "site" }, "wavelength": [0.05, 0.05, 0.05], "evolution": 0.5, "seed": { "seed": 1 } }, "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } },
+                    "field": { "stage": "field_noise", "place": { "basis": "site" }, "wavelength": [0.05, 0.05, 0.05], "evolution": 0.5, "seed": 1, "basis": "perlin", "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } },
                     "lane": "x",
                     "knots": [
                         [-4.0, -80.0],
@@ -90,7 +90,7 @@
                     "blend": "linear"
                 },
                 {
-                    "field": { "stage": "field_noise", "domain": { "place": { "basis": "site" }, "wavelength": [0.05, 0.05, 0.05], "evolution": 0.5, "seed": { "seed": 2 } }, "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } },
+                    "field": { "stage": "field_noise", "place": { "basis": "site" }, "wavelength": [0.05, 0.05, 0.05], "evolution": 0.5, "seed": 2, "basis": "perlin", "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } },
                     "lane": "x",
                     "knots": [
                         [-4.0, -80.0],
@@ -99,7 +99,7 @@
                     "blend": "linear"
                 },
                 {
-                    "field": { "stage": "field_noise", "domain": { "place": { "basis": "site" }, "wavelength": [0.05, 0.05, 0.05], "evolution": 0.5, "seed": { "seed": 3 } }, "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } },
+                    "field": { "stage": "field_noise", "place": { "basis": "site" }, "wavelength": [0.05, 0.05, 0.05], "evolution": 0.5, "seed": 3, "basis": "perlin", "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } },
                     "lane": "x",
                     "knots": [
                         [-4.0, -80.0],
@@ -114,7 +114,7 @@
         "restless_fire": {
             "synonyms": ["flickering fire", "patchy fire"],
             "source": "A hearth whose bed burns in patches 6 cm wide that last a third of a second, an estimate",
-            "fields": { "patches": { "stage": "field_noise", "domain": { "place": { "basis": "site" }, "wavelength": [0.06, 0.06, 0.06], "evolution": 3.0, "seed": { "seed": 4 } }, "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } } },
+            "fields": { "patches": { "stage": "field_noise", "place": { "basis": "site" }, "wavelength": [0.06, 0.06, 0.06], "evolution": 3.0, "seed": 4, "basis": "perlin", "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } } },
             "fluid": "air",
             "air": "air",
             "fuel": "wood",
@@ -123,7 +123,7 @@
         "patchy_fog": {
             "synonyms": ["wisps of fog", "broken fog"],
             "source": "Cold fog given in patches 10 cm wide that last a second, an estimate",
-            "fields": { "patches": { "stage": "field_noise", "domain": { "place": { "basis": "site" }, "wavelength": [0.1, 0.1, 0.1], "evolution": 1.0, "seed": { "seed": 5 } }, "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } } },
+            "fields": { "patches": { "stage": "field_noise", "place": { "basis": "site" }, "wavelength": [0.1, 0.1, 0.1], "evolution": 1.0, "seed": 5, "basis": "perlin", "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } } },
             "fluid": "air",
             "air": "air",
             "sources": [{ "base": "cold_fog", "shape": { "field": "patches", "lane": "y" } }]

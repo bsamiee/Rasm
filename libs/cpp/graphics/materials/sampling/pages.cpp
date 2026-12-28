@@ -80,6 +80,7 @@ Page_levels::Page_levels(const material_domain& domain) {
         .columns = 32U,
         .count = last.before + last.pages.x * last.pages.y,
         .bias = usual_bias,
+        .closing = {0.0F, 0.0F},
         .level = {}
     };
     std::ranges::copy(levels, std::begin(table.level));
@@ -109,6 +110,15 @@ auto Page_levels::covering(const Page& page, std::uint32_t level) const -> std::
     return std::views::indices(across.count() * down.count()) | std::views::transform([&](std::uint32_t index) {
         return Page{.object = page.object, .level = level, .x = across.first + index % across.count(), .y = down.first + index / across.count()};
     }) | std::ranges::to<std::vector>();
+}
+
+auto Page_levels::closing(const Page& page) const -> std::uint32_t {
+    const auto meets = [](std::uint32_t at, float texel, float size, float strip) static {
+        const auto first = (static_cast<float>(at) * material_page_side - material_page_border) * texel;
+        return strip > 0.0F && (first < strip || first + material_page_slot * texel > size);
+    };
+    const auto& texel = table.level[page.level].texel;
+    return static_cast<std::uint32_t>(meets(page.x, texel.x, table.size.x, table.closing.x)) | static_cast<std::uint32_t>(meets(page.y, texel.y, table.size.y, table.closing.y)) << 1U;
 }
 
 auto Page_levels::needed(std::span<const Page> seen, std::uint32_t bias) const -> std::set<Page> {

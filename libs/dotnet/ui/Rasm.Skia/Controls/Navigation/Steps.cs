@@ -26,7 +26,7 @@ public sealed record Steps(Seq<Destination> Destinations, Bound<Key> Current, IO
                 new Tabs(sequence.Map((step, index) => step with {
                     Enabled = step.Enabled && index <= reach,
                     Face = index < at && valid[index].IsSucc ? step.Face with { Progress = new Progress.Done() }
-                        : step.Face with { Note = None, Section = (index + 1).ToString(context.Format.Culture) },
+                        : step.Face with { Note = None, Section = context.Format.Culture.Figure(index + 1) },
                 }), Current) {
                     Ordered = false,
                     Removable = false,

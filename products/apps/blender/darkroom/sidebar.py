@@ -1,7 +1,7 @@
 """Darkroom's sidebar tab: every view, the picture on screen, its grade, and the files it is delivered as."""
 
 from collections.abc import Iterable
-from typing import Final, override
+from typing import Final, override, TYPE_CHECKING
 
 from bl_ui.properties_compositor import SCENE_PT_compositor_effects
 from bl_ui.space_image import IMAGE_HT_header
@@ -14,11 +14,9 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.forms import Form
-from rasm.addons.layout.items import Layout
-from rasm.addons.layout.properties import properties, Property
-from rasm.addons.layout.text import Label, Line
+from rasm.addons.layout.items import Label, Layout
+from rasm.addons.layout.properties import DataPath, properties, Property
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
@@ -36,21 +34,23 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.slots import RenderSlots
 from rasm.render.node_previews.controls import NodePreview
-from rasm.review.comparison import ComparisonLayout
+from rasm.review.comparison import ComparisonLayout, STRIP
 from rasm.review.history import HISTORY
+from rasm.review.instruments import Difference, difference
+from rasm.review.readings import cycle_loupe, PICTURE
+from rasm.review.viewer import hold_original, IMAGE_SPACE
 
 from .catalog import effect_chain
-from .color.looks import apply_film_stock, open_look, save_look
-from .effects.finish.instruments import Difference, difference
+from .looks.commands import apply_film_stock, open_look, save_look
 from .quick_grade import quick_grade
 from .render import queue
 from .render.export import delivery, single, slots
-from .review.comparison import STRIP
 from .review.image_editor import comparison, history, proof, scopes
 from .review.metering import meter
-from .review.scopes import cycle_loupe, PICTURE
-from .review.viewer import hold_original, IMAGE_SPACE
 from .views import copy_grade, HasViews, latest, views
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -98,15 +98,15 @@ class OwnsLight(Condition, frozen=True, kw_only=True, eq=False):
 # --- [READOUTS]
 
 
-def picture_status(addon: Addon, context: bpy.types.Context) -> Iterable[str | Line]:
+def picture_status(addon: Addon, context: bpy.types.Context) -> Iterable["str | tuple[str, rna_enums.IconItems]"]:
     """Shows the next step while there is no picture to work on."""
     match context.scene:
         case bpy.types.Scene() if bpy.app.is_job_running("RENDER"):
-            return ({"text": "Rendering", "icon": "TIME"},)
+            return (("Rendering", "TIME"),)
         case bpy.types.Scene(camera=None):
-            return ({"text": "Add a camera to render", "icon": "CAMERA_DATA"},)
+            return (("Add a camera to render", "CAMERA_DATA"),)
         case bpy.types.Scene(render_image=None) as scene if latest(addon, scene).is_none():
-            return ({"text": "Render the scene to begin", "icon": "IMAGE_DATA"},)
+            return (("Render the scene to begin", "IMAGE_DATA"),)
         case _:
             return ()
 
@@ -259,7 +259,7 @@ declarations: Final[tuple[Declaration, ...]] = (
             keymap,
             (
                 (Chord(type="D", alt=1, shift=1), show_darkroom),
-                *((Chord(type=key, alt=1, shift=1), placement) for key, placement in (("K", EFFECT_MENU.popup), ("R", OperatorCall(toggle_render_view))) if keymap != "Node Editor"),
+                *((Chord(type=key, alt=1, shift=1), placement) for key, placement in (("K", EFFECT_MENU), ("R", toggle_render_view)) if keymap != "Node Editor"),
             ),
         )
         for keymap in ("3D View", "Image", "Node Editor")

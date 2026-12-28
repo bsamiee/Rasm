@@ -1,5 +1,5 @@
 using Eto.Drawing;
-using Rasm.Geometry.Paths;
+using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;

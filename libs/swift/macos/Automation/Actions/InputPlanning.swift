@@ -221,21 +221,23 @@ extension ActionStep {
             case let meant?: await session.reference(of: meant.element.element).map { ref in (element: meant.element, resolution: StepOutcome.Resolved(ref: ref, effect: meant.effect)) }
             case nil: nil
             }
-        let pressed: PlannedStep? =
-            switch named {
-            case let named?:
-                try await ActionStep(.press(.press), on: .control(named.resolution.ref), from: from).plan(on: named.element, in: session, among: windowRecords, presented: false, policy: policy)
-            case nil: nil
-            }
-        let resolution: StepOutcome.Resolved? =
-            switch pressed?.plan {
-            case .proven, .answered, .uncertain, .pressing: named?.resolution
-            case .posting, .opening, nil: nil
-            }
+        let (pressed, resolution): (PlannedStep?, StepOutcome.Resolved?)
+        switch named {
+        case let named?:
+            let candidate = try await ActionStep(.press(.press), on: .control(named.resolution.ref), from: from).plan(
+                on: named.element, in: session, among: windowRecords, presented: false, policy: policy)
+            (pressed, resolution) =
+                switch candidate.plan {
+                case .proven, .answered, .uncertain, .pressing: (candidate, named.resolution)
+                case .posting: (candidate, nil)
+                case .opening: (nil, nil)
+                }
+        case nil: (pressed, resolution) = (nil, nil)
+        }
         let tried = reached.flatMap(\.tried)
         let planned: PlannedStep =
             switch (pressed, drawing) {
-            case (let pressed?, _) where pressed.plan.opening == nil:
+            case (let pressed?, _):
                 pressed.with { planned in
                     planned.window = pressed.window ?? window
                     planned.tried = tried + pressed.tried
@@ -251,9 +253,7 @@ extension ActionStep {
 }
 
 extension WindowRecord {
-    func serves(_ process: pid_t) -> Bool {
-        ownerPID == process || Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: ownerPID) }) == .success(process)
-    }
+    func serves(_ process: pid_t) -> Bool { ownerPID == process || Result(catching: { () throws(Errno) in try ProcessInstance.responsible(for: ownerPID) }) == .success(process) }
 
     func isHosted(in host: CGWindowID, among records: IdentifiedArrayOf<WindowRecord>, by process: pid_t) -> Bool {
         serves(process) && (id == host || parentID == host || records.projected(id, receiver: ownerPID, owner: process)?.id == host)

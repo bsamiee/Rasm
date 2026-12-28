@@ -50,9 +50,8 @@ extension ActionStep {
 
         // --- [INPUT]
 
-        var receiving: (host: CGWindowID, drawing: CGWindowID) {
+        private var receiving: (host: CGWindowID, drawing: CGWindowID) {
             get async throws(AutomationError) {
-                try requireInput()
                 let windows = try await AutomationError.catching { try await element.inputWindows(using: windowRecords) }
                 return switch windows.receiver ?? located {
                 case let drawing?: (windows.host ?? located ?? drawing, drawing)
@@ -61,15 +60,14 @@ extension ActionStep {
             }
         }
 
-        private func requireInput() throws(AutomationError) {
+        private func requireInput(after tried: [StepOutcome.Attempt]) throws(AutomationError) {
             switch routes.contains(.window) || routes.contains(.focused) {
             case true: ()
-            case false: throw .undelivered(routes: [])
+            case false: throw .undelivered(routes: tried)
             }
         }
 
         private func clickInput() async throws(AutomationError) -> Input<Sample> {
-            try requireInput()
             let revealed: Sample? =
                 switch (sample, accessible) {
                 case (let sample?, _): sample
@@ -93,18 +91,18 @@ extension ActionStep {
             }
         }
 
-        func click() async throws(AutomationError) -> ExecutionPlan {
+        private func click(after tried: [StepOutcome.Attempt] = []) async throws(AutomationError) -> PlannedStep {
+            try requireInput(after: tried)
             let input = try await clickInput()
-            return .posting(window: try await receiving.drawing, inputs: [input], readBack: .change)
+            return planned(.posting(window: try await receiving.drawing, inputs: [input], readBack: .change), tried)
         }
 
         func aim(_ typed: [Input<Sample>], readBack: ReadBack, tried: [StepOutcome.Attempt] = [], selection: Selection? = nil) async throws(AutomationError) -> PlannedStep {
+            try requireInput(after: tried)
             let windows = try await receiving
             switch read.role {
             case .window? where selection == nil:
-                let current = try await AutomationError.catching {
-                    try await session.applicationRoot.keyboardWindow(windows.host, among: windowRecords, by: session.instance.process.pid)
-                }
+                let current = try await AutomationError.catching { try await session.applicationRoot.keyboardWindow(windows.host, among: windowRecords, by: session.instance.process.pid) }
                 let input = ExecutionPlan.posting(window: current?.drawing ?? windows.drawing, inputs: typed, readBack: readBack)
                 return PlannedStep(window: windows.host, plan: input, tried: tried, needsPromotion: current?.drawing == nil)
             default: break
@@ -163,11 +161,11 @@ extension ActionStep {
                     }
                 }
                 throw .unmatched(SearchError(subject: "item", query: nil, candidates: names))
-            case (.press, _, _) where foreignWindow && read.role != .menuBarItem: return planned(try await click())
+            case (.press, _, _) where foreignWindow && read.role != .menuBarItem: return try await click()
             case (.showMenu, true, _): return planned(.opening(action: action))
             case (.press, true, _) where read.actions.contains(.press) && read.opensPopup: return planned(.opening(action: action))
             case (.press, true, _) where read.role == .row && !read.actions.contains(.press): return try await selectRow()
-            case (.press, false, _): return planned(try await click())
+            case (.press, false, _): return try await click()
             case (_, true, _): return try await perform(action)
             case (_, false, _): throw .undelivered(routes: [])
             }
@@ -196,7 +194,7 @@ extension ActionStep {
             }
             return switch (owner, selected) {
             case (let owner?, _): try await selectRow(using: owner, selected: selected)
-            case (nil, nil): planned(try await click())
+            case (nil, nil): try await click()
             case (nil, .some): throw .undelivered(routes: [])
             }
         }
@@ -227,11 +225,11 @@ extension ActionStep {
                     return .accepted
                 }
                 switch proof {
-                case .unchanged: return planned(.proven(proof))
+                case .unchanged: return planned(.proven(proof, route: nil))
                 default: attempts = []
                 }
             } catch where error.cause == .unansweredMayHaveRun { attempts = [.accessibility(.unansweredMayHaveRun)] } catch where error.unsupportedWrite && selected == nil {
-                return planned(try await click(), [.accessibility(AutomationError(error))])
+                return try await click(after: [.accessibility(AutomationError(error))])
             } catch { throw AutomationError(error) }
             do throws(AccessibilityError) {
                 let held = try await owner()
@@ -257,7 +255,7 @@ extension ActionStep {
             default:
                 do throws(AutomationError) { try await session.press(element, action: action) } catch where error[case: \.accessibility]?.code == .actionUnsupported && action == .press {
                     return try await pressAncestor(after: error)
-                } catch where error[case: \.accessibility]?.code == .actionUnsupported { return try await namedAction(after: action) } catch where error == .unansweredMayHaveRun {
+                } catch where error[case: \.accessibility]?.code == .actionUnsupported { return try await namedAction(action, after: error) } catch where error == .unansweredMayHaveRun {
                     return planned(.uncertain(.change))
                 }
                 do throws(AccessibilityError) {
@@ -280,18 +278,18 @@ extension ActionStep {
             let tried: [StepOutcome.Attempt] = [.accessibility(refusal)]
             switch ancestor {
             case let target?: return try await acknowledged(.press, on: target, after: tried)
-            case nil: return planned(try await click(), tried)
+            case nil: return try await click(after: tried)
             }
         }
 
-        private func acknowledged(_ action: NSAccessibility.Action, on target: Element, after tried: [StepOutcome.Attempt] = []) async throws(AutomationError) -> PlannedStep {
+        private func acknowledged(_ action: NSAccessibility.Action, on target: Element, after tried: [StepOutcome.Attempt]) async throws(AutomationError) -> PlannedStep {
             do throws(AutomationError) {
                 try await session.press(target, action: action)
                 return planned(.proven(.accepted), tried)
             } catch where error == .unansweredMayHaveRun { return planned(.uncertain(.change), tried) }
         }
 
-        private func namedAction(after requested: NSAccessibility.Action) async throws(AutomationError) -> PlannedStep {
+        private func namedAction(_ requested: NSAccessibility.Action, after refusal: AutomationError) async throws(AutomationError) -> PlannedStep {
             var request = ElementSnapshotRequest(attributes: [], details: [.actionDescriptions])
             request.excludingActionDescriptions = [requested]
             let metadata = try await AutomationError.catching { try await element.snapshot(request).metadata }
@@ -306,7 +304,7 @@ extension ActionStep {
             }
             return switch (matching.count, matching.first) {
             case (1, .raise?): throw .invalidStep(field: .action, rules: [.disallowedAction(.raise)])
-            case (1, let action?): try await acknowledged(action, on: element)
+            case (1, let action?): try await acknowledged(action, on: element, after: [.accessibility(refusal)])
             case (0, _): throw .unmatched(SearchError(subject: "action", reason: .missing, query: requested.rawValue, candidates: actions.map(\.rawValue)))
             case (_, _): throw .unmatched(SearchError(subject: "action", reason: .ambiguous, query: requested.rawValue, candidates: matching.map(\.rawValue)))
             }
@@ -329,7 +327,7 @@ extension ActionStep {
             switch value {
             case _ where !allowed.isEmpty && !allowed.contains(where: { option in option.states(value) }):
                 throw .unmatched(SearchError(subject: "value", query: value.description, candidates: allowed.map(\.description)))
-            case .bool(let goal) where content?.flag(attribute) == goal: return planned(.proven(.unchanged))
+            case .bool(let goal) where content?.flag(attribute) == goal: return planned(.proven(.unchanged, route: nil))
             case .bool: item = nil
             case _ where attribute == .selected: throw .invalidValue(target)
             default: item = target.text
@@ -395,7 +393,7 @@ extension ActionStep {
                     case .posting(let window, let inputs, _): .posting(window: window, inputs: inputs, readBack: expected)
                     case .pressing(let target, let action, _, let expectation): .pressing(element: target, action: action, readBack: expected, expectation: expectation)
                     case .uncertain: .uncertain(expected)
-                    case .proven(.unanswered): pressed.plan
+                    case .proven(.unanswered, _): pressed.plan
                     case .proven, .answered: .answered(expected)
                     case .opening: throw .readBack(shown)
                     }

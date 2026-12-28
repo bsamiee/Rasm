@@ -33,8 +33,8 @@ public sealed class TypesettingTests(RasterFixture raster) {
 
         int[] painted = await Fixtures.TogetherAsync([.. passwords.Select(password => fun(async () => {
             View.Text field = new([password]) { Style = mask };
-            Composition composition = raster.Composed(field, SKRect.Create(320f, 48f));
-            using SKImage image = await composition.Image(raster.Format, 2f).RunAsync(TestContext.Current.CancellationToken);
+            ViewRenderer still = raster.Still(field, SKRect.Create(320f, 48f));
+            using SKImage image = await still.Image(raster.Format, 2f).RunAsync(TestContext.Current.CancellationToken);
             using SKPixmap pixels = image.PeekPixels();
 
             return Enumerable.Range(0, image.Width)
@@ -58,9 +58,9 @@ public sealed class TypesettingTests(RasterFixture raster) {
         SolvedTheme plain = declared.Solved(host).ThrowIfFail();
         SKRect bounds = SKRect.Create(48f, 32f);
         SKImageInfo format = raster.Format;
-        using SKImage actual = raster.Composed(input, bounds, theme).Image(format, 2f).Run();
-        using SKImage reference = raster.Composed(input with { Spans = ["İ"] }, bounds, plain).Image(format, 2f).Run();
-        using SKImage undotted = raster.Composed(input with { Spans = ["I"] }, bounds, plain).Image(format, 2f).Run();
+        using SKImage actual = raster.Still(input, bounds, theme).Image(format, 2f).Run();
+        using SKImage reference = raster.Still(input with { Spans = ["İ"] }, bounds, plain).Image(format, 2f).Run();
+        using SKImage undotted = raster.Still(input with { Spans = ["I"] }, bounds, plain).Image(format, 2f).Run();
         using SKPixmap actualPixels = actual.PeekPixels();
         using SKPixmap expectedPixels = reference.PeekPixels();
         using SKPixmap undottedPixels = undotted.PeekPixels();

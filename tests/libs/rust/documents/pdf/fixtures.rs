@@ -64,7 +64,14 @@ pub(crate) fn base_options() -> Result<&'static Options, Failure> {
         typst_kit::fonts::embedded().for_each(|(font, _)| {
             database.load_font_source(Source::Binary(Arc::new(font.data().clone())));
         });
-        Ok(Options { application: Some(Arc::from("rasm-test")), metadata: Metadata::new().title("Test Document".to_owned()), created: Some(created), fonts: Some(Arc::new(database)), tolerance: TOLERANCE, .. })
+        Ok(Options {
+            application: Some(Arc::from("rasm-test")),
+            metadata: Metadata::new().title("Test Document".to_owned()),
+            created: Some(created),
+            fonts: Some(Arc::new(database)),
+            tolerance: TOLERANCE,
+            ..
+        })
     });
     OPTIONS.as_ref().map_err(|error| error.clone().into())
 }

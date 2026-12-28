@@ -71,9 +71,7 @@ public sealed class RasterFixture : IDisposable {
 
     // --- [CAPTURE]
 
-    internal Composition Composed(View view, SKRect bounds, SolvedTheme? theme = null) => Composed(Stage(bounds, theme).Show([Panel(view)], NodaTime.Duration.Zero).ThrowIfFail().Next);
-
-    internal static Composition Composed(Mount mount) => Composition.Mounted(mount.Stage.Bounds.Size, mount.Panes, mount.Stage.Bounds.Location);
+    internal ViewRenderer Still(View view, SKRect bounds, SolvedTheme? theme = null) => view.Renderer(theme ?? Solved, bounds.Size, Tier.Panel).ThrowIfFail();
 
     // --- [CLEANUP]
 

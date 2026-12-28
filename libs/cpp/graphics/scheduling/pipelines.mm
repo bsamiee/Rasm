@@ -64,6 +64,17 @@ auto archive_files(const std::filesystem::path& folder) -> std::vector<Archive_f
     return files;
 }
 
+auto values_of(std::span<const Constant> constants) -> MTLFunctionConstantValues* {
+    MTLFunctionConstantValues* const values = [MTLFunctionConstantValues new];
+    std::ranges::for_each(constants, [values](const Constant& constant) {
+        const bool flag = constant.value != 0U;
+        [values setConstantValue:(constant.type == scheduling_constant_type_bool ? static_cast<const void*>(&flag) : &constant.value)
+                            type:static_cast<MTLDataType>(constant.type)
+                         atIndex:constant.index];
+    });
+    return values;
+}
+
 // --- [BLENDING]
 
 auto factors_of(scheduling_blend blend) -> Factors {
@@ -115,19 +126,19 @@ auto topology_of(scheduling_primitive primitive) -> MTLPrimitiveTopologyClass {
 
 // --- [DEPTH_TESTS]
 
-auto completed(id<MTLRenderPipelineState> compiled, const Kernel& kernel) -> std::expected<Pipeline_state, Failure> {
+auto completed(id<MTLRenderPipelineState> compiled, MTLRenderPipelineReflection* _Nullable reflection, const Kernel& kernel) -> std::expected<Pipeline_state, Failure> {
     MTLDepthStencilDescriptor* const tested = [MTLDepthStencilDescriptor new];
     tested.depthCompareFunction = static_cast<MTLCompareFunction>(kernel.raster->comparison);
     tested.depthWriteEnabled = kernel.raster->deepens;
     return required<id<MTLDepthStencilState>>([compiled.device newDepthStencilStateWithDescriptor:tested], nil, "no depth test", Cause::out_of_memory).transform([&](id<MTLDepthStencilState> depth) {
-        return Pipeline_state{Raster_state{.pipeline = compiled, .depth = depth}};
+        return Pipeline_state{Raster_state{.pipeline = compiled, .depth = depth, .reflection = reflection}};
     });
 }
 
-// --- [FUNCTIONS]
-
-auto Function::specialized() const -> std::string {
-    return std::ranges::fold_left(constants, name, [](const std::string& held, const Constant& constant) static { return std::format("{}_{}_{:x}", held, constant.index, constant.value); });
+auto reflected(const Pipeline_state& state) -> bool {
+    return state.visit<bool>(data::outcomes::Overloaded{
+        [](id<MTLComputePipelineState> dispatched) static { return dispatched.reflection != nil; }, [](const Raster_state& drawn) static { return drawn.reflection != nil; }
+    });
 }
 
 // --- [STAND_INS]
@@ -170,10 +181,6 @@ struct Pipelines::Compilation {
     bool unsaved{};
 
     auto settle(const Kernel& kernel, std::expected<Pipeline_state, Failure> made, std::optional<std::chrono::duration<double>> built = {}) -> void {
-        const auto reflected = [&](const Pipeline_state& state) {
-            return state.visit<bool>(
-                data::outcomes::Overloaded{[](id<MTLComputePipelineState> dispatched) static { return dispatched.reflection != nil; }, [](const Raster_state&) static { return true; }});
-        };
         const auto checked = std::move(made).and_then([&](Pipeline_state state) -> std::expected<Pipeline_state, Failure> {
             return reflected(state) ? std::expected<Pipeline_state, Failure>{std::move(state)} : failure(Cause::unsupported, std::format("no binding reflection for '{}'", kernel.name));
         });
@@ -199,6 +206,10 @@ struct Pipelines::Compilation {
 
 // --- [KERNELS]
 
+auto Function::specialized() const -> std::string {
+    return std::ranges::fold_left(constants, name, [](const std::string& held, const Constant& constant) static { return std::format("{}_{}_{:x}", held, constant.index, constant.value); });
+}
+
 auto Kernel::operator<(const Kernel& other) const -> bool {
     const auto key = [](const Kernel& kernel) static {
         return std::tuple<const std::string&, const std::vector<Constant>&, const std::vector<std::string>&, const std::optional<Chain>&, const std::optional<Raster>&, const void*>{
@@ -210,34 +221,46 @@ auto Kernel::operator<(const Kernel& other) const -> bool {
 
 // --- [BINDING_REFLECTION]
 
-Pipeline::Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<double>> built)
-    : state_{std::move(compiled)}, built_{built} {
-    NSArray<id<MTLBinding>>* const bindings = state_.visit<NSArray<id<MTLBinding>>*>(
-        data::outcomes::Overloaded{[](id<MTLComputePipelineState> dispatched) static { return dispatched.reflection.bindings; }, [](const Raster_state&) static { return @[]; }});
-    [bindings enumerateObjectsUsingBlock:[this](id<MTLBinding> binding, NSUInteger, BOOL*) {
+namespace {
+
+auto slots_of(NSArray<id<MTLBinding>>* _Nullable bindings) -> Slots {
+    Slots slots{};
+    [bindings enumerateObjectsUsingBlock:[&slots](id<MTLBinding> binding, NSUInteger, BOOL*) {
         const bool written = binding.used && binding.access != MTLBindingAccessReadOnly;
         const bool image = binding.type == MTLBindingTypeTexture;
         const bool acceleration = binding.type == MTLBindingTypeInstanceAccelerationStructure || binding.type == MTLBindingTypePrimitiveAccelerationStructure;
         const bool memory = binding.type == MTLBindingTypeBuffer || binding.type == MTLBindingTypeTensor || acceleration;
         const auto count = image ? std::max<std::size_t>(static_cast<id<MTLTextureBinding>>(binding).arrayLength, 1U) : 0U;
         std::ranges::for_each(std::views::indices(count), [&](std::size_t offset) {
-            written_textures_.set(binding.index + offset, written);
-            textures_.set(binding.index + offset, binding.used);
+            slots.written_textures.set(binding.index + offset, written);
+            slots.textures.set(binding.index + offset, binding.used);
         });
-        written_buffers_ |= std::bitset<buffer_slots>{memory && written ? 1UZ : 0UZ} << binding.index;
-        buffers_ |= std::bitset<buffer_slots>{memory && binding.used ? 1UZ : 0UZ} << binding.index;
-        needs_scratch_ = needs_scratch_ || (binding.used && binding.type == MTLBindingTypeThreadgroupMemory);
+        slots.written_buffers |= std::bitset<buffer_slots>{memory && written ? 1UZ : 0UZ} << binding.index;
+        slots.buffers |= std::bitset<buffer_slots>{memory && binding.used ? 1UZ : 0UZ} << binding.index;
+        slots.scratch = slots.scratch || (binding.used && binding.type == MTLBindingTypeThreadgroupMemory);
     }];
+    return slots;
 }
+
+}
+
+Pipeline::Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<double>> built)
+    : state_{std::move(compiled)},
+      built_{built},
+      slots_{state_.visit<std::array<Slots, scheduling_stage_object + 1U>>(data::outcomes::Overloaded{
+          [](id<MTLComputePipelineState> dispatched) static { return std::array{slots_of(dispatched.reflection.bindings), Slots{}, Slots{}}; },
+          [](const Raster_state& drawn) static {
+              MTLRenderPipelineReflection* const stages = drawn.reflection;
+              return std::array{slots_of(stages.fragmentBindings), slots_of([stages.vertexBindings arrayByAddingObjectsFromArray:stages.meshBindings]), slots_of(stages.objectBindings)};
+          }
+      })} {}
 
 // --- [LIFECYCLE]
 
-Pipelines::Pipelines(
-    id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout, std::function<std::chrono::steady_clock::time_point()> now)
-    : compiler_{compiler}, folder_{std::move(folder)}, archives_{std::move(archives)}, layout_{layout}, now_{std::move(now)}, compilation_{std::make_shared<Compilation>()} {}
+Pipelines::Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout)
+    : compiler_{compiler}, folder_{std::move(folder)}, archives_{std::move(archives)}, layout_{layout}, compilation_{std::make_shared<Compilation>()} {}
 
-auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::optional<std::uint64_t> layout, std::function<std::chrono::steady_clock::time_point()> now)
-    -> std::expected<std::unique_ptr<Pipelines>, Failure> {
+auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::optional<std::uint64_t> layout) -> std::expected<std::unique_ptr<Pipelines>, Failure> {
     const auto opened = [&] {
         device.shouldMaximizeConcurrentCompilation = YES;
         MTL4PipelineDataSetSerializerDescriptor* const captured = [MTL4PipelineDataSetSerializerDescriptor new];
@@ -252,72 +275,59 @@ auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::
         NSError* error = nil;
         const auto made = [device newCompilerWithDescriptor:descriptor error:&error];
         return required<id<MTL4Compiler>>(made, error, "no Metal 4 compiler").transform([&](id<MTL4Compiler> compiler) {
-            return std::unique_ptr<Pipelines>{new Pipelines{compiler, std::move(archives), std::move(stored), layout, std::move(now)}};
+            return std::unique_ptr<Pipelines>{new Pipelines{compiler, std::move(archives), std::move(stored), layout}};
         });
     };
     return [device supportsFamily:MTLGPUFamilyMetal4] ? opened() : failure(Cause::unsupported, std::format("{} runs no Metal 4 commands", text(device.name)));
 }
 
-auto Pipelines::renew_archives() -> void {
+auto Pipelines::save() -> void {
+    const std::unique_lock saving{saving_};
     const auto read = [&] {
         const std::unique_lock held{lock_};
         return std::exchange(read_archives_, {});
     }();
+    const bool wanted = [&] {
+        const std::unique_lock compiling{compilation_->lock};
+        return !folder_.empty() && std::exchange(compilation_->unsaved, false);
+    }();
+    const auto name = std::string{text([NSUUID UUID].UUIDString)};
+    const auto kept = folder_ / (name + std::string{archive_suffix});
+    const auto staged = folder_ / (name + ".new");
+    const auto trim = [&] {
+        const auto previous = [&](const Archive_file& file) {
+            uuid_t identifier{};
+            return file.path != kept && uuid_parse(file.path.stem().c_str(), std::data(identifier)) == 0;
+        };
+        std::ranges::for_each(archive_files(folder_) | std::views::filter(previous) | std::views::drop(archive_limit - 1U), [](const Archive_file& file) static {
+            std::error_code ignored{};
+            std::filesystem::remove(file.path, ignored);
+        });
+    };
+    const auto write = [&] -> std::expected<void, Failure> {
+        std::error_code refused{};
+        std::filesystem::create_directories(folder_, refused);
+        NSError* error = nil;
+        const auto published = [&] {
+            std::filesystem::rename(staged, kept, refused);
+            return !refused;
+        };
+        const bool written = !refused && [compiler_.pipelineDataSetSerializer serializeAsArchiveAndFlushToURL:file_url(staged) error:&error] && published();
+        const auto failed = [&] {
+            std::error_code ignored{};
+            std::filesystem::remove(staged, ignored);
+            const std::unique_lock compiling{compilation_->lock};
+            compilation_->unsaved = true;
+            return failure(error, std::format("compiled pipelines were not stored in {}. {}", folder_.string(), refused.message()));
+        };
+        return written ? std::expected<void, Failure>{} : failed();
+    };
     std::ranges::for_each(read, [now = std::filesystem::file_time_type::clock::now()](const std::filesystem::path& path) {
         std::error_code ignored{};
         std::filesystem::last_write_time(path, now, ignored);
     });
-}
-
-auto Pipelines::save() -> void {
-    const std::unique_lock held{saving_};
-    const auto taken = [&] {
-        const std::unique_lock compiling{compilation_->lock};
-        return std::exchange(compilation_->unsaved, false);
-    };
-    const auto publish = [&] -> std::optional<Failure> {
-        const auto kept = std::filesystem::path{staged_archive_}.replace_extension();
-        std::error_code refused{};
-        std::filesystem::rename(staged_archive_, kept, refused);
-        const auto trim = [&] {
-            staged_archive_.clear();
-            const auto previous = [&](const Archive_file& file) {
-                uuid_t identifier{};
-                return file.path != kept && uuid_parse(file.path.stem().c_str(), std::data(identifier)) == 0;
-            };
-            std::ranges::for_each(archive_files(folder_) | std::views::filter(previous) | std::views::drop(archive_limit - 1U), [](const Archive_file& file) static {
-                std::error_code ignored{};
-                std::filesystem::remove(file.path, ignored);
-            });
-            return std::nullopt;
-        };
-        return refused ? std::optional{Failure{.cause = Cause::failed, .message = std::format("cannot publish {}: {}", kept.string(), refused.message())}} : trim();
-    };
-    const auto write = [&] -> std::optional<Failure> {
-        auto staged = folder_ / std::format("{}{}.new", text([NSUUID UUID].UUIDString), archive_suffix);
-        std::error_code refused{};
-        std::filesystem::create_directories(folder_, refused);
-        NSError* error = nil;
-        const bool written = !refused && [compiler_.pipelineDataSetSerializer serializeAsArchiveAndFlushToURL:file_url(staged) error:&error];
-        const auto failed = [&] {
-            std::error_code ignored{};
-            std::filesystem::remove(staged, ignored);
-            {
-                const std::unique_lock compiling{compilation_->lock};
-                compilation_->unsaved = true;
-            }
-            const auto reason = refused ? std::format(": {}", refused.message()) : std::string{};
-            return std::optional{failure(error, std::format("compiled pipelines were not stored in {}{}", folder_.string(), reason)).error()};
-        };
-        const auto flushed = [&] {
-            staged_archive_ = std::move(staged);
-            return publish();
-        };
-        return written ? flushed() : failed();
-    };
-    renew_archives();
-    const auto pending = staged_archive_.empty() ? std::nullopt : publish();
-    const auto refusal = !pending && !folder_.empty() && taken() ? write() : pending;
+    const auto outcome = wanted ? write().transform(trim) : std::expected<void, Failure>{};
+    const auto refusal = outcome ? std::nullopt : std::optional{outcome.error()};
     std::ranges::for_each(refusal, [](const Failure& cause) static { os_log_error(OS_LOG_DEFAULT, "%{public}s", cause.message.c_str()); });
 }
 
@@ -332,18 +342,6 @@ auto Pipelines::add(id<MTLLibrary> library) -> std::expected<void, Failure> {
     return matching_layout ? std::expected<void, Failure>{} : failure(Cause::unsupported, "the shader library was built from other layout headers than this program");
 }
 
-auto Pipelines::add(NSURL* location) -> std::expected<void, Failure> {
-    NSError* error = nil;
-    const auto made = [compiler_.device newLibraryWithURL:location error:&error];
-    return required<id<MTLLibrary>>(made, error, text(location.path), Cause::missing).and_then([this](id<MTLLibrary> library) { return add(library); });
-}
-
-auto Pipelines::add(std::span<const std::byte> library) -> std::expected<void, Failure> {
-    NSError* error = nil;
-    const auto made = [compiler_.device newLibraryWithData:dispatch_data_create(library.data(), library.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT) error:&error];
-    return required<id<MTLLibrary>>(made, error, "a shader library held in memory", Cause::missing).and_then([this](id<MTLLibrary> found) { return add(found); });
-}
-
 auto Pipelines::library(const std::string& name) const -> id<MTLLibrary> _Nullable {
     const std::unique_lock held{lock_};
     NSString* const wanted = @(name.c_str());
@@ -351,30 +349,26 @@ auto Pipelines::library(const std::string& name) const -> id<MTLLibrary> _Nullab
     return found != libraries_.end() ? *found : nil;
 }
 
+auto Pipelines::holder(const Kernel& kernel, const std::string& name) const -> std::expected<id<MTLLibrary>, Failure> {
+    const bool own = [kernel.library.functionNames containsObject:string_of(name)];
+    return required<id<MTLLibrary>>(own ? kernel.library : library(name), nil, std::format("no shader library holds '{}'", name), Cause::missing);
+}
+
 auto Pipelines::function(const Kernel& kernel, const Function& wanted, NSString* _Nullable specialized) const -> std::expected<MTL4FunctionDescriptor*, Failure> {
     const auto& [name, constants] = wanted;
-    const bool own = [kernel.library.functionNames containsObject:string_of(name)];
-    return required<id<MTLLibrary>>(own ? kernel.library : library(name), nil, std::format("no shader library holds '{}'", name), Cause::missing)
-        .transform([&](id<MTLLibrary> holder) -> MTL4FunctionDescriptor* {
-            MTL4LibraryFunctionDescriptor* const found = [MTL4LibraryFunctionDescriptor new];
-            found.name = string_of(name);
-            found.library = holder;
-            const auto specialize = [&] {
-                MTLFunctionConstantValues* const values = [MTLFunctionConstantValues new];
-                std::ranges::for_each(constants, [values](const Constant& constant) {
-                    const bool flag = constant.value != 0U;
-                    [values setConstantValue:(constant.type == scheduling_constant_type_bool ? static_cast<const void*>(&flag) : &constant.value)
-                                        type:static_cast<MTLDataType>(constant.type)
-                                     atIndex:constant.index];
-                });
-                MTL4SpecializedFunctionDescriptor* const made = [MTL4SpecializedFunctionDescriptor new];
-                made.functionDescriptor = found;
-                made.specializedName = specialized;
-                made.constantValues = values;
-                return made;
-            };
-            return constants.empty() ? found : specialize();
-        });
+    return holder(kernel, name).transform([&](id<MTLLibrary> held) -> MTL4FunctionDescriptor* {
+        MTL4LibraryFunctionDescriptor* const found = [MTL4LibraryFunctionDescriptor new];
+        found.name = string_of(name);
+        found.library = held;
+        const auto specialize = [&] {
+            MTL4SpecializedFunctionDescriptor* const made = [MTL4SpecializedFunctionDescriptor new];
+            made.functionDescriptor = found;
+            made.specializedName = specialized;
+            made.constantValues = values_of(constants);
+            return made;
+        };
+        return constants.empty() ? found : specialize();
+    });
 }
 
 auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std::expected<MTL4FunctionDescriptor*, Failure> {
@@ -444,17 +438,19 @@ auto Pipelines::archived(const Kernel& kernel, MTL4PipelineDescriptor* descripto
     };
 
     const auto dispatched = [&](id<MTL4Archive> stored) {
-        return filled([stored newComputePipelineStateWithDescriptor:static_cast<MTL4ComputePipelineDescriptor*>(descriptor) error:nil]).and_then([](id<MTLComputePipelineState> state) static {
-            return state.reflection != nil ? std::optional<Pipeline_state>{state} : std::nullopt;
+        return filled([stored newComputePipelineStateWithDescriptor:static_cast<MTL4ComputePipelineDescriptor*>(descriptor) error:nil]).transform([](id<MTLComputePipelineState> state) static {
+            return Pipeline_state{state};
         });
     };
     const auto drawn = [&](id<MTL4Archive> stored) {
         return filled([stored newRenderPipelineStateWithDescriptor:descriptor error:nil]).and_then([&](id<MTLRenderPipelineState> state) {
-            return completed(state, kernel).transform([](Pipeline_state held) static { return std::optional{std::move(held)}; }).value_or(std::nullopt);
+            return completed(state, state.reflection, kernel).transform([](Pipeline_state held) static { return std::optional{std::move(held)}; }).value_or(std::nullopt);
         });
     };
     const auto lookup = [&](const Archive& archive) {
-        return (kernel.raster ? drawn(archive.stored) : dispatched(archive.stored)).transform([&](Pipeline_state state) { return Hit{.state = std::move(state), .path = archive.path}; });
+        return (kernel.raster ? drawn(archive.stored) : dispatched(archive.stored)).and_then([&](Pipeline_state state) {
+            return reflected(state) ? std::optional{Hit{.state = std::move(state), .path = archive.path}} : std::nullopt;
+        });
     };
     auto hits = archives_ | std::views::transform(lookup) | std::views::join;
     const auto first = hits.begin();
@@ -476,19 +472,24 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
         return first;
     };
     const auto start = [&](const Kernel& kernel) {
+        const std::shared_ptr<Compilation> results{compilation};
+        const Kernel named{kernel};
+        const auto began = std::chrono::steady_clock::now();
+        const auto subject = std::format("pipeline '{}'", kernel.name);
+        const auto settled = ^(id<MTLRenderPipelineState> _Nullable made, MTLRenderPipelineReflection* _Nullable reflection, NSError* _Nullable error) {
+            results->settle(named,
+                required<id<MTLRenderPipelineState>>(made, error, subject).and_then([&](id<MTLRenderPipelineState> state) { return completed(state, reflection, named); }),
+                std::chrono::steady_clock::now() - began);
+        };
         const auto build = [&](MTL4PipelineDescriptor* descriptor) {
             const auto stored = archived(kernel, descriptor);
-            const std::shared_ptr<Compilation> results{compilation};
-            const Kernel named{kernel};
-            const auto now = now_;
-            const auto began = now();
-            const auto subject = std::format("pipeline '{}'", kernel.name);
             const auto dispatched = ^(id<MTLComputePipelineState> _Nullable made, NSError* _Nullable error) {
-                results->settle(
-                    named, required<id<MTLComputePipelineState>>(made, error, subject).transform([](id<MTLComputePipelineState> state) static { return Pipeline_state{state}; }), now() - began);
+                results->settle(named,
+                    required<id<MTLComputePipelineState>>(made, error, subject).transform([](id<MTLComputePipelineState> state) static { return Pipeline_state{state}; }),
+                    std::chrono::steady_clock::now() - began);
             };
             const auto drawn = ^(id<MTLRenderPipelineState> _Nullable made, NSError* _Nullable error) {
-                results->settle(named, required<id<MTLRenderPipelineState>>(made, error, subject).and_then([&](id<MTLRenderPipelineState> state) { return completed(state, named); }), now() - began);
+                settled(made, made.reflection, error);
             };
             const auto compile = [&] {
                 kernel.raster ? void([compiler_ newRenderPipelineStateWithDescriptor:descriptor compilerTaskOptions:nil completionHandler:drawn])
@@ -496,7 +497,11 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
             };
             stored ? compilation->settle(kernel, *stored) : compile();
         };
-        const auto described = describe_pipeline(kernel).transform(build);
+        const auto build_earlier = [&](MTLRenderPipelineDescriptor* descriptor) {
+            [device() newRenderPipelineStateWithDescriptor:descriptor options:MTLPipelineOptionBindingInfo completionHandler:settled];
+        };
+        const bool earlier = kernel.raster && kernel.raster->earlier;
+        const auto described = earlier ? describe_earlier(kernel, *kernel.raster).transform(build_earlier) : describe_pipeline(kernel).transform(build);
         const auto refusal = described ? std::nullopt : std::optional{described.error()};
         std::ranges::for_each(refusal, [&](const Failure& cause) { compilation->settle(kernel, std::unexpected{cause}); });
     };
@@ -531,32 +536,63 @@ auto Pipelines::prepare(std::span<const Kernel> kernels, std::optional<const std
     return built(kernels, cancelled, [](const Compilation&, const Kernel&) static { return false; });
 }
 
+auto Pipelines::describe_earlier(const Kernel& kernel, const Raster& raster) const -> std::expected<MTLRenderPipelineDescriptor*, Failure> {
+    const auto found = [&](const std::string& name) {
+        return holder(kernel, name).and_then([&](id<MTLLibrary> held) {
+            NSError* error = nil;
+            const id<MTLFunction> made = [held newFunctionWithName:string_of(name) constantValues:values_of(kernel.constants) error:&error];
+            return required<id<MTLFunction>>(made, error, std::format("function '{}'", name));
+        });
+    };
+    return valid({{.holds = kernel.reachable.empty() && !kernel.chain && raster.primitive != scheduling_primitive_mesh,
+                     .cause = Cause::unsupported,
+                     .reason = "an open Metal 3 pass takes draws of whole functions, none of them linked or a mesh"}})
+        .and_then([&] { return data::outcomes::traverse(std::array{raster.vertex, kernel.name}, found); })
+        .transform([&](const std::vector<id<MTLFunction>>& functions) {
+            const auto [depth, stencil] = *raster.earlier;
+            MTLRenderPipelineDescriptor* const descriptor = [MTLRenderPipelineDescriptor new];
+            descriptor.label = string_of(kernel.name);
+            descriptor.vertexFunction = functions.front();
+            descriptor.fragmentFunction = functions.back();
+            descriptor.inputPrimitiveTopology = topology_of(raster.primitive);
+            descriptor.rasterSampleCount = raster.samples;
+            descriptor.depthAttachmentPixelFormat = depth;
+            descriptor.stencilAttachmentPixelFormat = stencil;
+            std::ranges::for_each(std::views::enumerate(raster.targets), [&](const auto& row) {
+                const auto& [index, target] = row;
+                MTLRenderPipelineColorAttachmentDescriptor* const color = descriptor.colorAttachments[static_cast<NSUInteger>(index)];
+                color.pixelFormat = target.format;
+                color.writeMask = target.written ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
+            });
+            return descriptor;
+        });
+}
+
 auto Pipelines::describe_raster(const Kernel& kernel, const Raster& raster, MTL4FunctionDescriptor* fragment, MTL4StaticLinkingDescriptor* _Nullable linking) const
     -> std::expected<MTL4PipelineDescriptor*, Failure> {
     const auto stage = [&](const std::string& name) { return function(kernel, {.name = name, .constants = kernel.constants}); };
-    const auto drawn = [&](MTL4FunctionDescriptor* vertex) -> MTL4PipelineDescriptor* {
-        MTL4RenderPipelineDescriptor* const descriptor = [MTL4RenderPipelineDescriptor new];
-        descriptor.vertexFunctionDescriptor = vertex;
-        descriptor.inputPrimitiveTopology = topology_of(raster.primitive);
+    const auto stated = [&](auto* descriptor) -> MTL4PipelineDescriptor* {
+        descriptor.rasterSampleCount = raster.samples;
         descriptor.fragmentFunctionDescriptor = fragment;
         descriptor.fragmentStaticLinkingDescriptor = linking;
         state_targets(descriptor.colorAttachments, raster.targets);
         return descriptor;
     };
+    const auto drawn = [&](MTL4FunctionDescriptor* vertex) -> std::expected<MTL4PipelineDescriptor*, Failure> {
+        MTL4RenderPipelineDescriptor* const descriptor = [MTL4RenderPipelineDescriptor new];
+        descriptor.vertexFunctionDescriptor = vertex;
+        descriptor.inputPrimitiveTopology = topology_of(raster.primitive);
+        return stated(descriptor);
+    };
     const auto meshed = [&](MTL4FunctionDescriptor* mesh) {
         MTL4MeshRenderPipelineDescriptor* const descriptor = [MTL4MeshRenderPipelineDescriptor new];
         descriptor.meshFunctionDescriptor = mesh;
-        descriptor.fragmentFunctionDescriptor = fragment;
-        descriptor.fragmentStaticLinkingDescriptor = linking;
-        state_targets(descriptor.colorAttachments, raster.targets);
         const auto object = raster.object.empty() ? std::nullopt : std::optional{raster.object};
         return data::outcomes::each(object, [&](const std::string& name) {
             return stage(name).transform([&](MTL4FunctionDescriptor* found) { descriptor.objectFunctionDescriptor = found; });
-        }).transform([&] -> MTL4PipelineDescriptor* { return descriptor; });
+        }).transform([&] { return stated(descriptor); });
     };
-    return stage(raster.vertex).and_then([&](MTL4FunctionDescriptor* vertex) {
-        return raster.primitive == scheduling_primitive_mesh ? meshed(vertex) : std::expected<MTL4PipelineDescriptor*, Failure>{drawn(vertex)};
-    });
+    return stage(raster.vertex).and_then([&](MTL4FunctionDescriptor* vertex) { return raster.primitive == scheduling_primitive_mesh ? meshed(vertex) : drawn(vertex); });
 }
 
 auto Pipelines::describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4PipelineDescriptor*, Failure> {

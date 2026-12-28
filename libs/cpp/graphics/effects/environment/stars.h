@@ -11,18 +11,18 @@
 
 enum { star_instrument_edges = 16, star_instrument_vanes = 12, star_instrument_samples = 32, star_instrument_rings = 512 };
 
-typedef struct star_instrument {
-    packed_float3 wavelength PARAMETER("m", 0.0F, 1.0F, "Middle of the red, green and blue bands") USUAL(4e-7F, 7e-7F);
-    float bandwidth PARAMETER("1", 0.0F, 1.0F, "Width of a band over its middle");
-    float aperture PARAMETER("m", 0.0F, 100.0F, "Diameter of the pupil, from corner to corner when it has edges");
-    float obstruction PARAMETER("1", 0.0F, 1.0F, "Diameter of the central obstruction over the pupil's");
-    float edge_angle PARAMETER("rad", -3.1415927F, 3.1415927F, "Turn of its first corner");
-    float vane_width PARAMETER("m", 0.0F, 10.0F, "Thickness of the vanes holding the obstruction");
-    float vane_angle PARAMETER("rad", -3.1415927F, 3.1415927F, "Turn of the first vane");
-    float field PARAMETER("rad", 0.0F, 1.0F, "Half width of the sky the spread covers");
-    uint32_t edges PARAMETER("1", 0, star_instrument_edges, "Edges of the pupil, 0 for a round one");
-    uint32_t vanes PARAMETER("1", 0, star_instrument_vanes, "Vanes from the obstruction to the rim, evenly turned. Each makes two spikes at a right angle to it");
-    uint32_t samples PARAMETER("1", 1, star_instrument_samples, "Points averaged over each texel, along a side");
+typedef struct SUBJECT(light) star_instrument {
+    packed_float3 wavelength PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Middle of the red, green and blue bands") USUAL(4e-7F, 7e-7F);
+    float bandwidth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of a band over its middle");
+    float aperture PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Diameter of the pupil, from corner to corner when it has edges");
+    float obstruction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Diameter of the central obstruction over the pupil's");
+    float edge_angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of its first corner");
+    float vane_width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness of the vanes holding the obstruction");
+    float vane_angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the first vane");
+    float field PARAMETER(parameter_unit_radian, 0.0F, 1.0F, "Half width of the sky the spread covers");
+    uint32_t edges PARAMETER(parameter_unit_one, 0, star_instrument_edges, "Edges of the pupil, 0 for a round one");
+    uint32_t vanes PARAMETER(parameter_unit_one, 0, star_instrument_vanes, "Vanes from the obstruction to the rim, evenly turned. Each makes two spikes at a right angle to it");
+    uint32_t samples PARAMETER(parameter_unit_one, 1, star_instrument_samples, "Points averaged over each texel, along a side");
 } star_instrument;
 
 static_assert(sizeof(star_instrument) == 52U && alignof(star_instrument) == 4U);

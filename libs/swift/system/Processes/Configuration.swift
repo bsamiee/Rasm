@@ -33,27 +33,21 @@ extension Configuration {
     ) async throws(ProcessError) -> Value {
         try ProcessError.checkCancellation()
         let end = Deferred<Void, Never>()
-        var stopped = true
-        let read = try await execute(input: .none, output: .sequence, error: .string(limit: max(0, errorLimit)), accepting: accepts, stopped: { stopped }) { execution in
+        return try await execute(input: .none, output: .sequence, error: .string(limit: max(0, errorLimit)), accepting: accepts, end: end) { execution async throws(ProcessError) in
             let lines = execution.standardOutput.strings(separatedBy: separator, bufferingPolicy: .maxLineLength(max(0, maxLineBytes)))
             let exhausted = AsyncThrowingStream<String, any Error> {
                 end.resolve()
                 return nil
             }
-            return await Result { () async throws(ProcessError) in
-                let value = try await body(chain(lines, exhausted).mapError(ProcessError.init(classifying:)))
-                stopped = !end.isResolved
-                return value
-            }
-        }
-        return try read.closureResult.get()
+            return try await body(chain(lines, exhausted).mapError(ProcessError.init(classifying:)))
+        }.closureResult
     }
 
     @discardableResult public func run<Input: InputProtocol, Value: Sendable>(
         input: Input, output _: SequenceOutput = .sequence, error _: SequenceOutput = .sequence, accepting accepts: (TerminationStatus) -> Bool = { status in status.isSuccess },
-        body: ((execution: Execution<Input, FileDescriptorOutput, FileDescriptorOutput>, standardOutput: ThrowingStream<Data, Errno>, standardError: ThrowingStream<Data, Errno>)) async throws(ProcessError)
-            -> Value
-    ) async throws(ProcessError) -> ExecutionResult<Value, FileDescriptorOutput, FileDescriptorOutput> {
+        body: ((execution: Execution<Input, FileDescriptorOutput, FileDescriptorOutput>, standardOutput: ThrowingStream<Data, Errno>, standardError: ThrowingStream<Data, Errno>))
+            async throws(ProcessError) -> Value
+    ) async throws(ProcessError) -> (processIdentifier: ProcessIdentifier, terminationStatus: TerminationStatus, standardOutput: Void, standardError: Void, closureResult: Value) {
         try ProcessError.checkCancellation()
         let output = try OutputPipe()
         let error = try OutputPipe()
@@ -66,37 +60,46 @@ extension Configuration {
     @discardableResult public func run<Input: InputProtocol, Output: OutputProtocol, ErrorOutput: ErrorOutputProtocol, Value: Sendable>(
         input: Input, output: Output, error: ErrorOutput, accepting accepts: (TerminationStatus) -> Bool = { status in status.isSuccess },
         body: (Execution<Input, Output, ErrorOutput>) async throws(ProcessError) -> Value
-    ) async throws(ProcessError) -> ExecutionResult<Value, Output, ErrorOutput> {
+    ) async throws(ProcessError) -> (
+        processIdentifier: ProcessIdentifier, terminationStatus: TerminationStatus, standardOutput: Output.OutputType, standardError: ErrorOutput.OutputType, closureResult: Value
+    ) {
         try ProcessError.checkCancellation()
         return try await execute(input: input, output: output, error: error, accepting: accepts, body: body)
     }
 
     private func execute<Input: InputProtocol, Output: OutputProtocol, ErrorOutput: ErrorOutputProtocol, Value: Sendable>(
-        input: Input, output: Output, error: ErrorOutput, accepting accepts: (TerminationStatus) -> Bool, stopped: (() -> Bool)? = nil, pipes: [ChunkReader] = [],
+        input: Input, output: Output, error: ErrorOutput, accepting accepts: (TerminationStatus) -> Bool, end: Deferred<Void, Never>? = nil, pipes: [ChunkReader] = [],
         body: (Execution<Input, Output, ErrorOutput>) async throws(ProcessError) -> Value
-    ) async throws(ProcessError) -> ExecutionResult<Value, Output, ErrorOutput> {
-        var accepted: Bool?
+    ) async throws(ProcessError) -> (
+        processIdentifier: ProcessIdentifier, terminationStatus: TerminationStatus, standardOutput: Output.OutputType, standardError: ErrorOutput.OutputType, closureResult: Value
+    ) {
         let outcome = await Result { () async throws(ProcessError) in
             try await ProcessError.catching {
                 try await Subprocess.run(self, input: input, output: output, error: error) { execution in
                     let group = platformOptions.processGroupID.map { $0 == 0 } ?? platformOptions.createSession
                     let watch = TerminationStatus.observe(execution.processIdentifier, group: group, finishing: pipes)
-                    defer { watch?.end() }
+                    defer { await watch?.end() }
                     let result = await Result { () async throws(ProcessError) in try await body(execution) }
                     await withTaskCancellationShield { await pipes.async.forEach { pipe in await pipe.close() } }
-                    let interrupted = switch result {
-                    case .success: stopped?() == true
-                    case .failure: true
+                    let interrupted =
+                        switch result {
+                        case .success: end?.isResolved == false
+                        case .failure: true
+                        }
+                    let finished = await Result {
+                        try await execution.finish(using: platformOptions.teardownSequence, stopped: interrupted, streaming: end == nil, group: watch?.group, accepting: accepts)
                     }
-                    accepted = try await execution.finish(using: platformOptions.teardownSequence, stopped: interrupted, streaming: stopped == nil, group: watch?.group, accepting: accepts)
-                    return try result.get()
+                    return (result, finished)
                 }
             }
         }
         try ProcessError.checkCancellation()
         let result = try outcome.get()
+        let (read, finished) = result.closureResult
+        let value = try read.get()
+        let accepted = try ProcessError.catching { try finished.get() }
         switch result.terminationStatus {
-        case let status where stopped?() == true || (accepted ?? accepts(status)): return result
+        case let status where end?.isResolved == false || (accepted ?? accepts(status)): return (result.processIdentifier, status, result.standardOutput, result.standardError, value)
         case let status:
             let diagnostics = result.standardError as? String ?? (result.standardError as? any Sequence<UInt8>).map { bytes in String(decoding: Array(bytes), as: UTF8.self) }
             throw .exit(executable, status, standardError: diagnostics ?? "")
@@ -105,26 +108,31 @@ extension Configuration {
 }
 
 extension Execution {
+    package func killRemainingProcessGroup() throws(SubprocessError) {
+        do throws(SubprocessError) { try send(signal: .kill, toProcessGroup: true) } catch {
+            switch error.underlyingError {
+            case .noSuchProcess: ()
+            case .notPermitted where ProcessInstance.groupHasExited(processIdentifier.value): ()
+            default: throw error
+            }
+        }
+    }
+
     fileprivate func finish(
         using teardown: [TeardownStep], stopped: Bool, streaming: Bool, group: Deferred<TerminationStatus, Errno>?, accepting accepts: (TerminationStatus) -> Bool
     ) async throws(any Swift::Error) -> Bool? {
         let openStream = group != nil && streaming && (Output.self == SequenceOutput.self || Error.self == SequenceOutput.self)
         let stopping = try !Task.isCancelled && (stopped || openStream) && TerminationStatus.pending(for: processIdentifier) == nil
-        switch stopping {
-        case true: await self.teardown(using: teardown)
-        case false: try await (self as? Execution<CustomWriteInput, Output, Error>)?.standardInputWriter.finish()
-        }
+        let (ending, writing): (Self?, Execution<CustomWriteInput, Output, Error>?) = stopping ? (self, nil) : (nil, self as? Execution<CustomWriteInput, Output, Error>)
+        await ending?.teardown(using: teardown)
+        try await writing?.standardInputWriter.finish()
         switch group {
         case nil: return nil
         case let exit?:
             let status = try await withTaskCancellationShield { try await (exit.outcome() ?? .failure(.canceled)).get() }
             let accepted = !stopped && !Task.isCancelled && accepts(status)
-            switch stopping || !accepted {
-            case false: return true
-            case true:
-                do throws(SubprocessError) { try send(signal: .kill, toProcessGroup: true) } catch where error.underlyingError == .noSuchProcess {}
-                return accepted
-            }
+            try (accepted ? ending : self)?.killRemainingProcessGroup()
+            return accepted
         }
     }
 }
@@ -135,8 +143,9 @@ private struct OutputPipe: ~Copyable {
 
     init() throws(ProcessError) {
         let ends = try ProcessError.catching { try FileDescriptor.pipe(options: .closeOnExec) }
-        writer = OwnedFileDescriptor(ends.writeEnd)
+        let writer = OwnedFileDescriptor(ends.writeEnd)
         reader = try ProcessError.catching { try ChunkReader(pipe: OwnedFileDescriptor(ends.readEnd)) }
+        self.writer = writer
     }
 
     consuming func destination() -> FileDescriptorOutput { .fileDescriptor(writer.relinquish(), closeAfterSpawningProcess: true) }

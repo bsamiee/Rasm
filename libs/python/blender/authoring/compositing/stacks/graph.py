@@ -14,7 +14,7 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.camera_inputs import FRAME, FRAME_ASPECT, FRAME_SCALE
+from rasm.compositing.effects.graph_inputs import FRAME, FRAME_ASPECT, FRAME_SCALE
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.effects.registration import SceneEffects
@@ -36,10 +36,8 @@ from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
-from rasm.render.files.nodes import FileItem, FileItems
-from rasm.render.files.render_layers import OutputPorts, render_layer
-from rasm.render.formats.images import OutputFormat
-from rasm.render.paths.templates import Pathed
+from rasm.render.files.nodes import FileItem, FileItems, OutputPorts, render_layer
+from rasm.render.formats import OutputFormat
 from rasm.render.view_layers.passes import lobe_group, PassFlags
 from rasm.render_jobs.outputs import Output
 
@@ -215,7 +213,7 @@ def planned(
             return msgspec.structs.replace(built, graph=msgspec.structs.replace(built.graph, nodes={**frames, **nodes}))
 
         def exported(output: OutputFormat) -> Outcome[NodeGroup]:
-            members: Mapping[str, Value] = {Pathed.directory.path: bpy.app.tempdir, Pathed.file_name.path: stack_file(uid), **output.members("format")}
+            members: Mapping[str, Value] = {"directory": bpy.app.tempdir, "file_name": stack_file(uid), **output.members("format")}
             parts = {str(index): part for index, part in enumerate(filed)}
             file_node = Expr(
                 kind=bpy.types.CompositorNodeOutputFile,

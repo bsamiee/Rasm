@@ -202,6 +202,12 @@ auto Draw::same_triangles(const Draw& other) const -> bool {
 
 auto Draw::to_piece() const -> ON_Xform { return to_document * ON_Xform::TranslationTransformation(piece->origin - ON_3dPoint::Origin); }
 
+auto Draw::buffers() const -> std::vector<id<MTLResource>> {
+    std::vector<id<MTLResource>> held{piece->vertices, piece->corners, coordinates};
+    std::erase(held, nil);
+    return held;
+}
+
 // --- [SIGHTS]
 
 auto Sight::of(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass, std::shared_ptr<const std::vector<Surface>> surfaces, Pieces& pieces) -> std::expected<Sight, values::Rhino_error> {
@@ -288,18 +294,6 @@ auto Sight::records() const -> Records {
         return held;
     };
     return std::ranges::fold_left(draws, Counted{.records = {}, .triangles = 0U}, add).records;
-}
-
-auto Sight::allocations() const -> std::vector<id<MTLAllocation>> {
-    auto found = draws
-                 | std::views::transform([](const Draw& draw) static { return std::array<id<MTLAllocation>, 3>{draw.piece->vertices, draw.piece->corners, draw.coordinates}; })
-                 | std::ranges::to<std::vector>();
-    auto held = found | std::views::join | std::views::filter([](id<MTLAllocation> allocation) static { return allocation != nil; }) | std::ranges::to<std::vector>();
-    const auto address = [](id<MTLAllocation> allocation) static { return std::bit_cast<std::uintptr_t>((__bridge const void*)allocation); };
-    std::ranges::sort(held, {}, address);
-    const auto repeated = std::ranges::unique(held);
-    held.erase(repeated.begin(), repeated.end());
-    return held;
 }
 
 }

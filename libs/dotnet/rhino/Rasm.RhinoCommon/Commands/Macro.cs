@@ -1,16 +1,20 @@
 using System.Globalization;
 using System.Text;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Storage.Files;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Input;
 using Rhino.Input.Custom;
+using Rhino.NodeInCode;
 using Rhino.Runtime;
 using Rhino.UI;
 using SuperLinq;
@@ -28,26 +32,14 @@ public sealed partial class MacroEntry {
     public string Prefix { get; }
 }
 
-public enum CommandPending {
-    Queued,
-    Chained,
-    Paused,
-    Unknown,
-    NotBegun,
-    Running,
-}
-
 [ValueObject<string>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [ValidationError<Fault<RhinoReason>>]
-public sealed partial class ScriptWord {
+internal sealed partial class ScriptWord {
     public static ScriptWord Yes { get; } = new(nameof(Yes));
     public static ScriptWord No { get; } = new(nameof(No));
     public static ScriptWord None { get; } = new(nameof(None));
-    public static ScriptWord Enter { get; } = new(nameof(Enter));
-    public static ScriptWord Pause { get; } = new(nameof(Pause));
-    public static ScriptWord MultiPause { get; } = new(nameof(MultiPause));
 
     public static Fin<ScriptWord> Validated(string value) => TryCreate(value, out ScriptWord? word, out Fault<RhinoReason>? fault) ? word : fault;
 
@@ -61,7 +53,7 @@ public sealed partial class ScriptWord {
 
     // --- [OPTIONS]
 
-    public static Fin<LocalizeStringPair> OptionName(string english)
+    internal static Fin<LocalizeStringPair> OptionName(string english)
         => Paired(english, HostUtils.RunningInRhino ? LocalText.Option(english).Local : english, isValue: false);
 
     internal static Fin<LocalizeStringPair> OptionName<TState>(Property<TState> property) where TState : notnull => OptionName(Named(property));
@@ -93,28 +85,44 @@ public sealed partial class ScriptWord {
         };
 }
 
-public readonly union ScriptValue(ScriptWord, string, double, Point3d) {
-    public override string ToString() => Text.IfFail(static error => error.Message);
+internal sealed record BaseQuantity(double Value);
 
-    internal Fin<string> Text
+internal readonly union ScriptValue(ScriptWord, string, double, Point3d, BaseQuantity) {
+    public override string ToString() => Text().IfFail(static error => error.Message);
+
+    internal Fin<string> Text(Option<Notation> notation = default)
         => this switch {
             ScriptWord word => $"_{word}",
             string text => Calls.Quoted($"{text}"),
-            double number => Fault.Unless(double.IsFinite(number), RhinoReason.OutOfRange, number).Map(_ => number.ToString(CultureInfo.InvariantCulture)),
+            double number => Numeral(number),
+            BaseQuantity { Value: var value } => notation.Match(
+                Some: held => held switch {
+                    Notation.Spatial { Power: 1 } => Numeral(value).Map(static text => $"{text}m"),
+                    Notation.Spatial => Numeral(value),
+                    Notation.Number or Notation.Angle or Notation.Time or Notation.Physical => Numeral(held.Shown(value, default)),
+                },
+                None: () => Numeral(value)),
             Point3d point => Fault.Unless(point.IsValid, RhinoReason.OutOfRange, point)
                 .Map(_ => string.Create(CultureInfo.InvariantCulture, $"w{point.X},{point.Y},{point.Z}")),
             null => Fault.Of(RhinoReason.Missing, nameof(ScriptValue)),
         };
 
-    public static ScriptValue Of<T>(T value) where T : notnull
+    private static Fin<string> Numeral(double number) => Fault.Unless(double.IsFinite(number), RhinoReason.OutOfRange, number).Map(_ => number.ToString(CultureInfo.InvariantCulture));
+
+    // --- [ENCODING]
+
+    internal static ScriptValue Of<T>(T value) where T : notnull
         => ((value, StateShape.Of<T>()) switch {
             (bool flag, StateShape.Value) => Some<ScriptValue>(flag ? ScriptWord.Yes : ScriptWord.No),
+            (Point3d point, _) => Some<ScriptValue>(point),
             (_, StateShape.Maybe { Inner: var inner }) => Some(inner.Read(new MaybeValue(value))),
             (_, StateShape.Choice { Items: var items }) => items.Find(item => Equals(item.Item, value)).Bind(static item => Worded(item.Identifier)),
-            (_, StateShape.Cases cases) => cases.Unmarshal(value).Bind(row => cases.Variants.At(row.Index)).Bind(static held => Worded(held.Identifier)),
+            (_, StateShape.Cases) => Worded(value.GetType().Name),
             (_, StateShape.Value) => Domain.Number(value).Map<ScriptValue>(static number => number),
             (_, StateShape.Record or StateShape.Sequence or StateShape.Mapping) => Option<ScriptValue>.None,
         }).IfNone(() => string.Create(CultureInfo.InvariantCulture, $"{value}"));
+
+    internal ScriptValue Based => this is double number ? new BaseQuantity(number) : this;
 
     internal Option<string> Word => this is ScriptWord word ? Some<string>(word) : None;
 
@@ -128,29 +136,68 @@ public readonly union ScriptValue(ScriptWord, string, double, Point3d) {
                 _ => ScriptWord.None,
             };
     }
+
+    // --- [DECODING]
+
+    internal Fin<Option<T>> Decoded<T>(Domain<T> domain, Option<T> current, string option) where T : notnull {
+        Notation notation = domain.EffectiveScale.Notation;
+        Fault<RhinoReason> refused = Fault.Of(RhinoReason.Invalid, (option, this));
+        return (PromptOptions.Offered(domain).Strict(), this, domain) switch {
+            ( { IsEmpty: false } items, _, _) => Offered(items, this is BaseQuantity { Value: var based } ? based : this).ToFin(refused).Map(static item => Some(item)),
+            (_, string path, Domain<T>.File { Rules: var rules }) => Fits(rules, option, path).Map(_ => Typed<T>(path)),
+            (_, BaseQuantity { Value: var based }, _) => domain.Decoded(current, based).Map(static made => Some(made)),
+            (_, double, _) when notation is Notation.Spatial => Option<T>.None,
+            (_, double number, _) => domain.Decoded(current, notation.Based(number, default)).Map(static made => Some(made)),
+            (_, string text, _) when Typed<T>(text) is { IsSome: true } held => held,
+            (_, Point3d point, _) when Typed<T>(point) is { IsSome: true } held => held,
+            _ when typeof(T) == typeof(string) || Domain.Numbered(current, 0d).IsSome => refused,
+            _ => Option<T>.None,
+        };
+    }
+
+    private static Option<T> Offered<T>(Seq<T> items, ScriptValue value) where T : notnull => items.Find(item => Of(item).Equals(value));
+
+    private static Option<T> Typed<T>(object value) => value is T held ? Some(held) : None;
+
+    internal static Fin<Unit> Fits(FileRules rules, string option, string path)
+        => Fault.Unless(
+            rules.Choice == FileChoice.Folder || rules.Kinds.IsEmpty || (Path.GetExtension(path).TrimStart('.') is { Length: > 0 } extension
+                && rules.Kinds.Bind(static kind => kind.Extensions).Exists(allowed => StringComparer.OrdinalIgnoreCase.Equals(allowed.TrimStart('.'), extension))),
+            RhinoReason.Invalid, (option, path));
 }
 
-public sealed record MacroStep(Option<string> Option, ScriptValue Value) {
+public sealed record MacroStep {
+    public static MacroStep Enter { get; } = Word(nameof(Enter));
+    public static MacroStep Pause { get; } = Word(nameof(Pause));
+    public static MacroStep MultiPause { get; } = Word(nameof(MultiPause));
+
+    internal Option<string> Option { get; }
+    internal ScriptValue Value { get; }
+
+    private MacroStep(Option<string> option, ScriptValue value) => (Option, Value) = (option, value);
+
     internal Fin<string> Text
         => Option.Match(
-            Some: name => (ScriptWord.Token(name), Value.Text).Apply(static (option, value) => $"_{option}={value}").As(),
-            None: () => Value.Text);
+            Some: name => (ScriptWord.Token(name), Value.Text()).Apply(static (option, value) => $"_{option}={value}").As(),
+            None: () => Value.Text());
+
+    public static MacroStep Word(string name) => new(None, ScriptWord.Create(name));
+
+    public static MacroStep Of<T>(T value) where T : notnull => new(None, ScriptValue.Of(value));
+
+    public static MacroStep Of<T>(string option, T value) where T : notnull => new(option, ScriptValue.Of(value));
 
     public static MacroStep Of<TState, T>(Property<TState, T> property, T value) where TState : notnull where T : notnull
-        => new(ScriptWord.Option(property), ScriptValue.Of(value));
-
-    public static implicit operator MacroStep(ScriptWord word) => new(None, word);
+        => new(ScriptWord.Option(property), ScriptValue.Of(value).Based);
 
     public static implicit operator MacroStep(string text) => new(None, text);
 
     public static implicit operator MacroStep(double number) => new(None, number);
 
     public static implicit operator MacroStep(Point3d point) => new(None, point);
-
-    public static implicit operator MacroStep(ScriptValue value) => new(None, value);
 }
 
-public sealed record Macro(string Command, Seq<MacroStep> Steps) {
+public sealed record Macro(string Command, Seq<MacroStep> Steps = default) {
     public MacroEntry Entry { get; init; } = MacroEntry.Cancelling;
     public bool Scripted { get; init; }
     public Option<Macro> Then { get; init; }
@@ -161,8 +208,10 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps) {
     public Fin<string> Text => Chain.Traverse(static macro => macro.Phrase).As().Map(static phrases => string.Join(' ', phrases));
 
     private Fin<string> Phrase
-        => (Definition.Traverse(command => command.Accepts(Steps)).As(), ScriptWord.Token(Command), Steps.Traverse(static step => step.Text).As())
-            .Apply((_, command, steps) => string.Join(' ', (Entry.Prefix + (Scripted ? "_-" : "_") + command).Cons(steps))).As();
+        => (ScriptWord.Token(Command), Definition.Match(
+                Some: command => command.Written(Steps),
+                None: () => Steps.Traverse(static step => step.Text).As()))
+            .Apply((command, steps) => string.Join(' ', (Entry.Prefix + (Scripted ? "_-" : "_") + command).Cons(steps))).As();
 
     public static Macro Of(CommandDefinition command, params Seq<MacroStep> steps) => new(command.EnglishName, steps) { Definition = command };
 
@@ -192,23 +241,42 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps) {
            select free;
 }
 
-public sealed record Assignment<TState>(
-    Property<TState> Property,
-    MacroStep Step,
-    string Effect,
-    Func<TState, Fin<TState>> Apply,
-    Func<TState, bool> Holds) where TState : notnull;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Assignment {
-    extension<TState, T>(Property<TState, T> property) where TState : notnull where T : notnull {
-        public Assignment<TState> To(T value)
-            => new(
-                property,
-                MacroStep.Of(property, value),
-                value is true ? property.Help.IfNone(property.Name) : $"{property.Name}: {Item.Named(unit, value).Name}",
-                state => property.Written(state, value),
-                state => property.Read(state) == Some(value));
+public static class Scripts {
+    public static IO<T> Python<T>(RhinoDoc doc, HashMap<string, object?> variables, Func<PythonScript, IO<T>> call)
+        => (from open in CommandInvocation.OpenDocument(doc, includeHeadless: true)
+            from named in IO.lift(variables.Keys.ToSeq().Traverse(static name => Fault.Unless(!string.IsNullOrWhiteSpace(name), RhinoReason.Unqualified, name)).As())
+            from engine in Calls.Of(PythonScript.Create)
+            from result in (IO.lift(() => {
+                engine.SetupScriptContext(open);
+                variables.Iter(engine.SetVariable);
+            }) >> IO.lift(() => call(engine)).Flatten())
+                | @catch(static error => error.IsExceptional && !error.Is(Errors.Cancelled),
+                    error => IO.fail<T>(Fault.Of(RhinoReason.Raised, engine.GetStackTraceFromException(error.ToException()), inner: error)))
+            select result).OnMainThread;
+
+    public static IO<Unit> RunFile(RhinoDoc doc, FilePath path)
+        => new Macro("ScriptEditor", [MacroStep.Word("Run"), path.To()]) { Entry = MacroEntry.Input, Scripted = true }.Run(doc);
+
+    extension(ComponentFunctionInfo node) {
+        public IO<(Seq<(string Name, Option<object> Value)> Outputs, Seq<string> Warnings)> Evaluated(Seq<Option<object>> inputs, bool keepTree = false)
+            => IO.lift(() =>
+                from fitted in Fault.Unless(inputs.Count <= node.InputNames.Count, RhinoReason.OutOfRange, (node.ComponentGuid, inputs.Count, node.InputNames.Count))
+                from arguments in toSeq(node.InputNames).Map((name, index) => (Name: name, Index: index, Value: inputs.At(index).Flatten()))
+                    .Traverse(input => Fault.Unless(input.Value.IsSome || node.InputsOptional.ElementAtOrDefault(input.Index),
+                        RhinoReason.Missing, (node.ComponentGuid, input.Name), input.Index).Map(_ => input.Value)).As()
+                from results in Results(node, arguments, keepTree)
+                select results);
+    }
+
+    private static Fin<(Seq<(string Name, Option<object> Value)> Outputs, Seq<string> Warnings)> Results(ComponentFunctionInfo node, Seq<Option<object>> arguments, bool keepTree) {
+        object?[]? values = node.Evaluate(arguments.Map(static argument => argument.ValueUnsafe()).ToArray(), keepTree, out string[]? messages);
+        Seq<string> warnings = Conversions.Rows(messages).Filter(static warning => !string.IsNullOrWhiteSpace(warning)).Strict();
+        return from outputs in Optional(values).ToFin(warnings.IsEmpty
+                   ? Fault.Of(RhinoReason.Declined, node.ComponentGuid)
+                   : Fault.Of(RhinoReason.Declined, node.ComponentGuid, inner: Error.Many(warnings.Map(Error.New))))
+               from count in Fault.Unless(outputs.Length == node.OutputNames.Count, RhinoReason.Mismatched, (node.ComponentGuid, outputs.Length, node.OutputNames.Count))
+               select (toSeq(node.OutputNames.Zip(outputs, static (name, value) => (Name: name, Value: Optional(value)))).Strict(), warnings);
     }
 }

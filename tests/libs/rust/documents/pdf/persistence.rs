@@ -1,5 +1,5 @@
-use core::assert_matches;
 use core::panic::Location;
+use core::{assert_matches, ptr};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -87,28 +87,34 @@ fn incremental_save_without_changes_keeps_unencrypted_document_bytes() -> Result
 #[case::encrypted(true, true)]
 fn revisions_link_exact_offsets_and_discard_uncommitted_changes(#[case] compressed: bool, #[case] encrypted: bool) -> Result<(), Failure> {
     let original = raw_pdf([b"0 g 10 10 20 20 re f"])?;
-    let source = match compressed {
-        false => original,
-        true => {
+    let source = compressed
+        .then(|| {
             let encryption = encrypted.then(|| EncryptionConfig::new("reader", "owner").with_algorithm(EncryptionAlgorithm::Aes256));
             let bytes = original.save(SaveOptions { encryption, object_streams: true, ..SaveOptions::full_rewrite() })?;
-            Document::new(bytes, encrypted.then(|| SecretString::from("reader")).as_ref())?
-        }
-    };
+            Document::new(bytes, encrypted.then(|| SecretString::from("reader")).as_ref())
+        })
+        .transpose()?
+        .unwrap_or(original);
     let (first, info) = source.revise(|prior, delta| {
         let id = delta.try_add_object(dictionary! { "Title" => text_string("first draft") })?;
         assert!(id.0 > prior.max_id);
         delta.trailer.set("Info", id);
         Ok(id)
     })?;
-    let (unchanged, ()) = first.revise(|prior, delta| Ok(delta.set_object(info, prior.get_object(info)?.clone())))?;
-    assert!(std::ptr::eq(unchanged.bytes(), first.bytes()));
+    let (unchanged, ()) = first.revise(|prior, delta| {
+        delta.set_object(info, prior.get_object(info)?.clone());
+        Ok(())
+    })?;
+    assert!(ptr::eq(unchanged.bytes(), first.bytes()));
     let rejected = unchanged.revise(|_, delta| {
         delta.set_object(info, text_string("rejected"));
         Err::<(), _>(PdfError::Group(info))
     });
     assert_matches!(rejected, Err(PdfError::Group(id)) if id == info);
-    let (second, ()) = first.revise(|_, delta| Ok(delta.set_object(info, dictionary! { "Title" => text_string("final draft") })))?;
+    let (second, ()) = first.revise(|_, delta| {
+        delta.set_object(info, dictionary! { "Title" => text_string("final draft") });
+        Ok(())
+    })?;
     assert!(first.bytes().starts_with(source.bytes()));
     assert!(second.bytes().starts_with(first.bytes()));
     assert_eq!(second.structure()?.revision_count(), source.structure()?.revision_count() + 2);
@@ -122,9 +128,9 @@ fn revisions_link_exact_offsets_and_discard_uncommitted_changes(#[case] compress
 #[test]
 fn readers_share_the_original_allocation_and_a_failed_edit_leaves_it_untouched() -> Result<(), Failure> {
     let bytes = Arc::new(sample_doc()?.bytes().to_vec());
-    let source = Document::new(Arc::clone(&bytes), None)?;
+    let source = Document::new(bytes.clone(), None)?;
     let other = source.clone();
-    assert!(std::ptr::eq(source.bytes(), bytes.as_slice()));
+    assert!(ptr::eq(source.bytes(), bytes.as_slice()));
     assert!(Arc::ptr_eq(&other.engine()?.source_bytes()?, &bytes));
     let failed = source.edit(|editor| {
         editor.set_title("discard me");
@@ -133,6 +139,9 @@ fn readers_share_the_original_allocation_and_a_failed_edit_leaves_it_untouched()
     assert_matches!(failed, Err(PdfError::Engine(pdf_oxide::Error::InvalidOperation(_))));
     assert_eq!(other.bytes(), bytes.as_slice());
     assert!(Arc::ptr_eq(&source.engine()?.source_bytes()?, &bytes));
+    let mapped = Document::from_data(bytes.clone().into(), None)?;
+    assert!(ptr::eq(mapped.bytes(), bytes.as_slice()));
+    assert!(Arc::ptr_eq(&mapped.engine()?.source_bytes()?, &mapped.engine()?.source_bytes()?));
     Ok(())
 }
 
@@ -149,7 +158,7 @@ fn compressed_object_streams_reopen_with_both_native_readers() -> Result<(), Fai
     let source = sample_doc()?;
     let encryption = Some(EncryptionConfig::new("read", "write").with_algorithm(EncryptionAlgorithm::Aes256));
     let bytes = Arc::new(source.save(SaveOptions { encryption, object_streams: true, ..SaveOptions::full_rewrite() })?);
-    let packed = Document::new(Arc::clone(&bytes), Some(&SecretString::from("read")))?;
+    let packed = Document::new(bytes.clone(), Some(&SecretString::from("read")))?;
     let reader = packed.engine()?;
     assert!(reader.is_encrypted());
     assert!(Arc::ptr_eq(&reader.source_bytes()?, &bytes));

@@ -151,7 +151,8 @@ auto client_hit(const CRhinoViewport& shown, rhino_screen_point client) -> std::
 
 }
 
-extern "C" rhino_status rhino_depth_read(void* pipeline, int32_t frame_height, rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest) noexcept {
+extern "C" rhino_status rhino_depth_read(
+    CRhinoDisplayPipeline* pipeline, int32_t frame_height, rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest) noexcept {
     return values::boundary(
         [=](CRhinoDisplayPipeline& target) {
             return values::require_main_thread().and_then([&] {
@@ -160,14 +161,11 @@ extern "C" rhino_status rhino_depth_read(void* pipeline, int32_t frame_height, r
                     values::elements_of(pixels, count));
             });
         },
-        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
+        borrowed(pipeline));
 }
 
-extern "C" rhino_status rhino_depth_client_read(void* viewport, rhino_screen_point client, rhino_depth_hit* hit) noexcept {
-    return values::boundary(
-        borrowed(hit),
-        [client](const CRhinoViewport& shown) { return values::require_main_thread().and_then([&] { return client_hit(shown, client); }); },
-        borrowed(static_cast<const CRhinoViewport*>(viewport)));
+extern "C" rhino_status rhino_depth_client_read(const CRhinoViewport* viewport, rhino_screen_point client, rhino_depth_hit* hit) noexcept {
+    return values::boundary(borrowed(hit), [client](const CRhinoViewport& shown) { return values::require_main_thread().and_then([&] { return client_hit(shown, client); }); }, borrowed(viewport));
 }
 
 // --- [SNAPSHOTS]
@@ -386,7 +384,7 @@ auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -
 
 auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool { return seen(pipeline, std::views::single(place)).front(); }
 
-extern "C" rhino_status rhino_visible_points_read(void* pipeline, const rhino_point* points, bool* visible, size_t count) noexcept {
+extern "C" rhino_status rhino_visible_points_read(CRhinoDisplayPipeline* pipeline, const rhino_point* points, bool* visible, size_t count) noexcept {
     return values::boundary(
         [=](CRhinoDisplayPipeline& target) {
             return values::require_main_thread().and_then([&] {
@@ -395,7 +393,7 @@ extern "C" rhino_status rhino_visible_points_read(void* pipeline, const rhino_po
                     values::elements_of(visible, count));
             });
         },
-        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
+        borrowed(pipeline));
 }
 
 }

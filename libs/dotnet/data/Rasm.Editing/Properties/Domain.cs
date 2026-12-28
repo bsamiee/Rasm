@@ -96,7 +96,7 @@ public closed record Domain<T> where T : notnull {
                             ? Some(Try.lift(() => Typed(Convert.ChangeType(parsed, typeof(T), culture))).Run().MapFail(error => Fault.Of(EditingReason.Range, text, inner: error)))
                             : None,
                         static (notation, culture, value) => string.Concat(
-                            notation.Signed && Convert.ToDecimal(value, culture) > 0m ? culture.NumberFormat.PositiveSign : "", Convert.ToString(value, culture), notation.Suffix)))
+                            notation.Signed && Convert.ToDecimal(value, culture) > 0m ? culture.NumberFormat.PositiveSign : "", culture.WithDigits(string.Create(culture, $"{value}")), notation.Suffix)))
                     : None,
             },
         var quantity when quantity.IsAssignableTo(typeof(IQuantity))
@@ -161,9 +161,10 @@ public closed record Domain<T> where T : notnull {
                 (_, string text) => text,
                 (_, Unicolour color) => color.Hex,
                 (StateShape.Maybe { Inner: var inner }, _) => inner.Read(new Present(this, value, format)),
+                (StateShape.Value { Notation.IsSome: true }, IFormattable measured) => format.Culture.Figure(measured),
                 (StateShape.Value or StateShape.Choice, IFormattable text) => text.ToString(format: null, format.Culture),
                 (StateShape.Value { Key.IsSome: true }, _) => string.Create(format.Culture, $"{value}"),
-                _ => Option<string>.None,
+                (StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping, _) => Option<string>.None,
             };
     }
 

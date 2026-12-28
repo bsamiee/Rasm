@@ -47,9 +47,7 @@ struct Active_edit {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto set_list_values(
-    const Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
-    -> std::expected<void, values::Rhino_error>;
+auto set_samples(List& list, const rhino_value_samples& samples, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 auto ease(List& list, std::uint32_t first, std::span<const double> values, const rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 

@@ -28,7 +28,7 @@ typedef enum __attribute__((flag_enum)) shading_reversing_flags : uint32_t {
     shading_reversing_flags_up MEANING("The second step") = 1U << 3U
 } shading_reversing_flags;
 
-typedef struct shading_symmetry {
+typedef struct SUBJECT(pattern) shading_symmetry {
     uint32_t turns PARAMETER(
         parameter_unit_one, 1, shading_symmetry_turns, "Turns about the origin that bring the pattern onto itself: 1, 2, 3, 4 or 6 where it repeats across a plane, any number in a rosette");
     uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 where a reflection brings it onto itself too");
@@ -50,7 +50,7 @@ template <int N>
 struct Border_place;
 #endif
 
-typedef struct shading_border {
+typedef struct SUBJECT(pattern) shading_border {
     packed_float2 half_extent PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Half the width and height of the outer edge. An outline with equal sides takes the first, from the middle to a side")
         SUBJECT(pattern);
     float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Breadth of the border, inward from its outer edge") SUBJECT(pattern);

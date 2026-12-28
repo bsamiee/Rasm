@@ -1,31 +1,34 @@
+#![feature(never_type)]
+
 // --- [MODULES] -------------------------------------------------------------------------
 
 mod application;
-mod live;
-mod sync;
 mod arrow;
-mod pivot;
+mod delimited;
+mod editing;
 mod errors;
 mod evaluation;
 mod fixtures;
 mod formulas;
 mod grid;
-mod printing;
-mod traversal;
-mod transactions;
-mod reading;
-mod register;
-mod roundtrip;
-mod relations;
-mod sequences;
-mod projection;
-mod views;
-mod delimited;
-mod editing;
+mod live;
 mod ods;
 mod outputs;
+mod pivot;
 mod preservation;
+mod printing;
+mod projection;
+mod reading;
+mod recalculation;
+mod register;
+mod relations;
+mod roundtrip;
+mod sequences;
 mod stream;
+mod sync;
 mod tables;
+mod transactions;
+mod traversal;
 mod values;
+mod views;
 mod writing;

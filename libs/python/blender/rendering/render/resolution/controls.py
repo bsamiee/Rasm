@@ -8,7 +8,7 @@ from expression import option
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.addons.layout.text import Label
+from rasm.addons.layout.items import Label
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.menus import Append
 from rasm.addons.operators.operator import Call, Operator

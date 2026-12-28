@@ -7,7 +7,7 @@ from itertools import chain
 import math
 from typing import Annotated, Final, Self
 
-from expression import Error, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -17,7 +17,6 @@ from scipy.interpolate import make_interp_spline
 from scipy.linalg import block_diag
 
 from rasm.rasters.color.colorimetry import coordinates
-from rasm.rasters.color.identifiers import interop_space, named_space
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import applied
 from rasm.records.faults import combined, Fault, Outcome, Reason
@@ -296,6 +295,37 @@ def matching(config: PyOpenColorIO.Config, working: WorkingSpace | str, tristimu
     return rgb(config, working, tristimulus).bind(normalized)
 
 
+def interop_space(config: PyOpenColorIO.Config, identifier: str, /) -> Option[PyOpenColorIO.ColorSpace]:
+    """Resolves a declared Color Interop ID using the preferred OCIO alias or a unique matching space."""
+    standard = identifier.removeprefix("blender:")
+    identities = {identifier, standard, f"blender:{standard}"} if ":" not in standard else {identifier}
+
+    def declared() -> Option[PyOpenColorIO.ColorSpace]:
+        matches = tuple(space for space in config.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL) if space.getInteropID() in identities)
+        match tuple(space for space in matches if space.getInteropID() == identifier) or matches:
+            case (unique,):
+                return Some(unique)
+            case _:
+                return NOTHING
+
+    match identifier:
+        case "" | "NONE":
+            return NOTHING
+        case _:
+            return (
+                option
+                .of_optional(config.getColorSpace(identifier))
+                .filter(lambda space: space.getInteropID() in identities)
+                .or_else_with(lambda: option.of_optional(config.getColorSpace(standard)).filter(lambda space: space.getInteropID() in identities))
+                .or_else_with(declared)
+            )
+
+
+def named_space(config: PyOpenColorIO.Config, name: str, /, *, interop_id: str | None = None) -> Option[PyOpenColorIO.ColorSpace]:
+    """Resolves a native OCIO name, alias or role, falling back to an explicit interoperability ID."""
+    return option.of_optional(config.getColorSpace(name)).or_else_with(lambda: interop_space(config, name if interop_id is None else interop_id))
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
@@ -311,10 +341,12 @@ __all__ = [
     "converted",
     "curve_transform",
     "hdr",
+    "interop_space",
     "lin_to_log",
     "luma",
     "matching",
     "matrix",
+    "named_space",
     "optimized_group",
     "pq",
     "processor",

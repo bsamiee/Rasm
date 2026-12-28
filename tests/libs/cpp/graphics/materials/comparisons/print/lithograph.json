@@ -3,20 +3,9 @@
         "name": "macaque-crayon",
         "medium": "print",
         "families": ["crayon lithograph", "stone lithograph"],
-        "source": "No published measurement was found. Values of the plate, the ink and the press are estimates within the range of each control",
         "formed": [
             { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.16 },
-            { "stage": "print_process", "base": "engraving" },
-            {
-                "stage": "print_plates",
-                "base": "engraving",
-                "0": {
-                    "ink": "ink_carbon_black",
-                    "screen": { "ruling": 130, "angle": 0, "relief": 0, "tool": 0, "lattice": { "columns": 36, "aspect": 1 }, "grain": { "base": "screen_grain_stochastic", "dot": 4.5, "spacing": 1.6, "elongation": 1.3 } },
-                    "press": { "film": 1.5e-6, "bite": 0, "spread": 8e-6, "raggedness": 1.8e-5, "roughness": 0.8, "starvation": 0.03 }
-                }
-            },
-            { "stage": "paper_sheet", "size": [0.21, 0.29] }
+            { "stage": "print", "base": "crayon_lithograph", "sheet": { "paper": { "size": [0.21, 0.29] } } }
         ]
     }
 ]

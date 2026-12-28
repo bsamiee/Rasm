@@ -11,9 +11,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -37,7 +36,7 @@ typedef enum material_solid_constituent : uint32_t {
     material_solid_constituent_count
 } material_solid_constituent;
 
-typedef struct material_figure {
+typedef struct SUBJECT(light) material_figure {
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width and length of one cut, 0 wide for none and 0 long for one that runs on without end") USUAL(0.0F, 0.03F);
     float depth PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Rise of a crest above its seams, negative for hollows that meet in ridges") USUAL(-0.002F, 0.002F);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction across the cuts");
@@ -51,18 +50,18 @@ typedef struct material_figure {
 #endif
 } material_figure;
 
-typedef struct ROLE(finish, 0.2F) material_face {
+typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_face {
     material_figure figures MEANING("Cuts of a roller, a hammer, an acid or a blast, added to each other")[material_solid_figures];
     material_roughness swell MEANING("Waves left where the face set, stretched the way it was drawn");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness between the cuts");
-    uint32_t seed MEANING("Draw of the face");
+    uint32_t seed SEED("Draw of the face");
     STAGE
 #ifdef __METAL_VERSION__
     auto operator()(const Surface_location at, const uint field) const -> Dual<2>;
 #endif
 } material_face;
 
-typedef struct ROLE(finish, 0.2F) material_zoning {
+typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_zoning {
     material_layering layers MEANING("Layers the body grew or was poured in");
     material_dispersion content MEANING("How the second substance gathers in layers, clouds, veils and strained places");
     material_constituent second MEANING("Substance dispersed in the body, or the body once it holds air");
@@ -70,7 +69,7 @@ typedef struct ROLE(finish, 0.2F) material_zoning {
     float skin PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth grown before the first of it came");
     float onset PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance over which it came");
     float closing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thickness where growth from both faces met, 0 for growth from the near face alone");
-    uint32_t seed MEANING("Draw of the clouds");
+    uint32_t seed SEED("Draw of the clouds");
 #ifdef __METAL_VERSION__
     auto active(const float thickness) const -> bool { return share > 0.0F && thickness > 0.0F && second.stated(); }
 
@@ -79,7 +78,7 @@ typedef struct ROLE(finish, 0.2F) material_zoning {
     STAGE
 } material_zoning;
 
-typedef struct ROLE(finish, 0.1F) material_inclusions {
+typedef struct ROLE(finish, 0.1F) SUBJECT(light) material_inclusions {
     packed_float3 color COLOR("Color of a solid, linear Rec.709");
     float matter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it that is matter, 0 for gas");
     float content PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of the volume they take") USUAL(0.0F, 0.02F);
@@ -93,11 +92,11 @@ typedef struct ROLE(finish, 0.1F) material_inclusions {
     float clustering PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Spread of the logarithm of the content between rich and poor places");
     float cluster PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a rich place");
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of an outline over its radius");
-    uint32_t seed MEANING("Draw of the melt");
+    uint32_t seed SEED("Draw of the melt");
     STAGE
 } material_inclusions;
 
-typedef struct ROLE(finish, 0.2F) material_clefts {
+typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_clefts {
     material_fractures cracks;
     float depth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth the cracks reach below the face, 0 for none, a set that states its own depth ending there where it is less");
     float air PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a crack that stayed open and turns light back");
@@ -114,14 +113,14 @@ typedef struct ROLE(finish, 0.2F) material_clefts {
     STAGE
 } material_clefts;
 
-typedef struct ROLE(finish, 0.5F) material_backing {
+typedef struct ROLE(finish, 0.5F) SUBJECT(form) material_backing {
     packed_float3 color COLOR("Color of what lies in a clear body or against its far face, as a gnat in amber, water under ice or paint behind glass, linear Rec.709");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light through the body that lands on it, 0 leaving the body clear to see through");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth it lies at below the near face, 0 against the far one") USUAL(0.0F, 0.05F);
     STAGE
 } material_backing;
 
-typedef struct ROLE(substance, 0.2F) material_solid {
+typedef struct ROLE(substance, 0.2F) SUBJECT(light) material_solid {
     material_constituent matrix;
     metal_colorant_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
     material_zoning zoning;
@@ -296,8 +295,8 @@ inline auto material_clefts::over(const Surface_state held, const material_const
         const Fracture_frame frame = framed(cracks, held, reach);
         const float3 pole = -held.stock.normal();
         const Fractured sound{.edge = INFINITY, .stock = held.stock, .gathering = frame.gathering, .gap = frame.gap};
-        const auto veiled = [&](const Fracture_approach near, const auto resolved, const float radius, const Veiled before) {
-            const Fractured found = opened(cracks, frame, near, resolved, radius, before.face);
+        const auto veiled = [&](const Fracture_approach near, const float radius, const Veiled before) {
+            const Fractured found = opened(cracks, frame, near, radius, before.face);
             const Fractured face = before.face.joined(found, radius);
             const float facing = -metal::dot(found.normal, pole);
             const float run = (found.edge.value + found.opening.value) / metal::max(facing, FLT_EPSILON);
@@ -324,10 +323,7 @@ inline auto material_clefts::over(const Surface_state held, const material_const
         return Veiled{displaced(cracks, frame, all.piece, all.state.face), all.state.seen, all.state.cut};
     };
     const Veiled split = active ? cracked() : Veiled{.face = {.stock = held.stock}};
-    const bool parts = active && cracks.network.divides() && !cracks.filling.healed();
-    const auto broken = [&](const Surface_wall wall) { return with<&Surface_wall::roughness>(wall, roughness); };
-    const Surface_pieces opened_up = active && !cracks.filling.healed() ? held.pieces.cracked(broken(split.face.nearest), metal::min(depth, split.face.deep)) : held.pieces;
-    const Surface_pieces pieces = parts ? opened_up.parted(with<&Surface_piece::depth, &Surface_piece::wall>(split.face.shape, depth, broken(split.face.shape.wall))) : opened_up;
+    const Surface_pieces pieces = active ? parted_by(cracks, held.pieces, split.face, depth, roughness) : held.pieces;
     const Surface_state body = older(held.with<&Surface_state::stock, &Surface_state::pieces>(split.face.stock, pieces));
     const auto exposed = [&] {
         const auto& filling = cracks.filling;
@@ -367,7 +363,7 @@ inline auto material_solid::formed(const Surface_state held, const Dual<2> relie
     const material_constituent medium = zoning.active(whole) ? zoning.dispersed(held, stirred, whole) : stirred.solved();
     const auto through = [&] {
         const float3 passed = metal::exp(-whole * medium.extinction());
-        const auto sheet = shading::Sheet::clear(float3(normal_reflectance(medium.ior)), passed);
+        const auto sheet = shading::Sheet::clear(float3(surface_index_reflect(medium.ior)), passed);
         const float returned = luminance(sheet.transmitted * passed);
         return returned / (1.0F + returned);
     };

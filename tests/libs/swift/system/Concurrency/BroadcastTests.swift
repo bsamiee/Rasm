@@ -4,12 +4,14 @@ internal import CustomDump
 internal import Dispatch
 internal import MemberwiseInit
 internal import Synchronization
+internal import TestSupport
 internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-@MemberwiseInit(.fileprivate) private final class Snapshot: Sendable {
-    fileprivate let release: @Sendable () -> Void
+@MemberwiseInit final class Snapshot: Sendable {
+    let value: Int
+    let release: @Sendable () -> Void
 
     deinit { release() }
 }
@@ -22,12 +24,38 @@ internal import Testing
         let first = broadcast.stream()
         broadcast.yield(1)
         let second = broadcast.stream(initial: [10])
-        broadcast.yield(2)
+        let bounded = broadcast.stream(bufferingNewest: 2)
+        let deliver = broadcast.enqueue([2, 3])
+        broadcast.yield(4)
+        broadcast.enqueue([5])?()
         broadcast.finish()
-        broadcast.yield(3)
-        #expect(await Array(first) == [1, 2])
-        #expect(await Array(second) == [10, 2])
+        deliver?()
+        broadcast.yield(6)
+        #expect(await Array(first) == [1, 2, 3, 4, 5])
+        #expect(await Array(second) == [10, 2, 3, 4, 5])
+        let received = await Array(bounded)
+        expectNoDifference(received.map(\.element), [4, 5])
+        expectNoDifference(received.map(\.missed), [2, 0])
         #expect(await Array(broadcast.stream(initial: [20])) == [20])
+    }
+
+    @Test(arguments: [(1, [3], [2]), (2, [2, 3], [1, 0])]) func cancellationBeforeResumptionLeavesTheGapForTheNextReader(capacity: Int, elements: [Int], gaps: [Int]) async {
+        let broadcast = Broadcast<Int>()
+        let events = broadcast.stream(bufferingNewest: capacity)
+        let executor = ManualExecutor()
+        let waiting = Task(executorPreference: executor) {
+            var iterator = events.makeAsyncIterator()
+            return await iterator.next(isolation: nil)?.element
+        }
+        executor.runUntilIdle()
+        [1, 2, 3].forEach(broadcast.yield)
+        broadcast.finish()
+        waiting.cancel()
+        executor.release()
+        #expect(await waiting.value == nil)
+        let remaining = await Array(events)
+        expectNoDifference(remaining.map(\.element), elements)
+        expectNoDifference(remaining.map(\.missed), gaps)
     }
 
     // --- [SOURCES]
@@ -155,19 +183,26 @@ internal import Testing
         let broadcast = Broadcast<Snapshot>()
         let (answers, answer) = AsyncStream<Bool>.makeStream()
         var stream: AsyncStream<Snapshot>? = broadcast.stream()
-        broadcast.yield(Snapshot { answer.yield(broadcast.hasSubscribers) })
+        broadcast.yield(Snapshot(value: 1) { answer.yield(broadcast.hasSubscribers) })
         extendLifetime(stream)
         stream = nil
         #expect(await answers.first { _ in true } == false)
     }
 
-    @Test func anElementDroppedFromAFullBufferCanReachTheBroadcastAsItGoes() async {
+    @Test func anElementDroppedFromAFullBufferCanPublishWithoutOvertakingItsReplacement() async {
         let broadcast = Broadcast<Snapshot>()
         let seen = Mutex<[Bool]>([])
         let stream = broadcast.stream(bufferingPolicy: .bufferingNewest(1))
-        (0..<2).forEach { _ in broadcast.yield(Snapshot { seen.withLock { answers in answers.append(broadcast.hasSubscribers) } }) }
+        broadcast.yield(
+            Snapshot(value: 1) {
+                seen.withLock { answers in answers.append(broadcast.hasSubscribers) }
+                broadcast.yield(Snapshot(value: 3) {})
+            })
+        let all = broadcast.stream()
+        broadcast.yield(Snapshot(value: 2) {})
         expectNoDifference(seen.withLock(\.self), [true])
         broadcast.finish()
-        #expect(await stream.reduce(0) { count, _ in count + 1 } == 1)
+        #expect(await Array(stream.map(\.value)) == [3])
+        #expect(await Array(all.map(\.value)) == [2, 3])
     }
 }

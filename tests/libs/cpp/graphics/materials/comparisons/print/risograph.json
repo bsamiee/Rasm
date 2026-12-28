@@ -3,12 +3,37 @@
         "name": "parrots",
         "medium": "print",
         "families": ["riso", "stencil duplicator"],
-        "missing": "Tracks of the feed roller, whose turn of 11 cm no close view holds in memory",
         "formed": [
             { "stage": "picture", "file": "pictures/parrots.jpg", "width": 0.24 },
-            { "stage": "print_process", "base": "risograph" },
-            { "stage": "print_plates", "base": "risograph", "0": { "press": { "feed": { "lift": 0 } } }, "1": { "press": { "feed": { "lift": 0 } } }, "2": { "press": { "feed": { "lift": 0 } } } },
-            { "stage": "paper_sheet", "size": [0.297, 0.21] }
+            { "stage": "print", "base": "risograph", "sheet": { "paper": { "size": [0.297, 0.21] } } }
+        ]
+    },
+    {
+        "name": "parrots-pinned",
+        "medium": "print",
+        "families": ["riso", "stencil duplicator"],
+        "source": "A poster in two colors, folded twice and pinned by its corners. Folds and pins are choices",
+        "formed": [
+            { "stage": "picture", "file": "pictures/parrots.jpg", "width": 0.38 },
+            {
+                "stage": "print",
+                "base": "risograph",
+                "plates": [{ "name": "fluorescent_pink" }, { "name": "blue" }],
+                "sheet": {
+                    "paper": { "size": [0.42, 0.297] },
+                    "folds": [
+                        { "from": [0.0, -0.15], "to": [0.0, 0.15], "angle": 0.3, "radius": 2e-4, "wear": 0.3, "band": 8e-4, "crossing": "turning" },
+                        { "from": [-0.21, 0.0], "to": [0.21, 0.0], "angle": -0.25, "radius": 2e-4, "wear": 0.35, "band": 9e-4, "crossing": "turning" }
+                    ],
+                    "waves": ["swells"],
+                    "fasteners": [
+                        { "base": "pin", "center": [-0.2, -0.139] },
+                        { "base": "pin", "center": [0.2, -0.139] },
+                        { "base": "pin", "center": [-0.2, 0.139] },
+                        { "base": "pin", "center": [0.2, 0.139] }
+                    ]
+                }
+            }
         ]
     }
 ]

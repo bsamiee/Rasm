@@ -8,7 +8,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.3F) material_filling {
+typedef struct ROLE(finish, 0.3F) SUBJECT(joints) material_filling {
     material_constituent filler MEANING("Resin, cement, lime, wax or putty pressed into the open pores, and into cuts where grooves asks for it, and wiped level");
     material_patches place MEANING("Pores it reached, all of them at a share of 1, the rest left open where it missed or fell out");
     float sinking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the depth of a pore it sank below the face as it dried") USUAL(0.0F, 0.5F);
@@ -18,7 +18,7 @@ typedef struct ROLE(finish, 0.3F) material_filling {
     STAGE
 } material_filling;
 
-typedef struct ROLE(finish, 0.3F) material_oiling {
+typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_oiling {
     packed_float3 tint COLOR("Color light keeps on one pass through the oil in a body of half its volume, linear Rec.709");
     float ior PARAMETER(
         parameter_unit_one, 1.0F, 2.0F, "Index of refraction of what fills the pores, which deepens a body as they stop scattering light. 1 for a water stain or fumes that leave air in them")
@@ -33,7 +33,7 @@ typedef struct ROLE(finish, 0.3F) material_oiling {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/gaussian_field.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/properties.h"

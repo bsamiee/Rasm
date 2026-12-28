@@ -34,24 +34,18 @@ public struct Field: Hashable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension field_cells: FieldRecord {}
 extension field_combination: FieldRecord {}
-extension field_gabor: FieldRecord {}
-extension field_magic: FieldRecord {}
 extension field_noise: FieldRecord {}
+extension field_ornament: FieldRecord {}
 extension field_picture: FieldRecord {}
 extension field_pressing: FieldRecord {}
 extension field_ramp: FieldRecord {}
 extension field_scatter: FieldRecord {}
 extension field_shape: FieldRecord {}
-extension field_shard: FieldRecord {}
 extension field_stroke: FieldRecord {}
 extension field_time: FieldRecord {}
 extension field_touches: FieldRecord {}
 extension field_value: FieldRecord {}
-extension field_voronoi: FieldRecord {}
-extension field_wave: FieldRecord {}
-extension field_white: FieldRecord {}
 
 // --- [SOURCES]
 

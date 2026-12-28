@@ -1,12 +1,10 @@
-using System.Collections.Generic;
 using System.Drawing;
 using System.Numerics;
-using System.Runtime.InteropServices;
-using System.Text.Json.Nodes;
+using MaterialStudio.Editing;
 using MaterialStudio.Surfaces;
 using NetTopologySuite.Geometries;
+using Rasm.Drafting;
 using Rasm.Drafting.Linework;
-using Rasm.Drafting.Scales;
 using Rasm.Drafting.Sheets;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -16,8 +14,8 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
-using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
@@ -26,7 +24,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.StockDialogs;
+using Rasm.Skia.Panels;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino.DocObjects;
@@ -60,16 +58,33 @@ internal sealed record SampleLayout(SheetBounds Field, bool Aged) {
         => Field with { Bottom = Foot.Top + s_gap + (Aged ? Leading + Side + s_gap : UnitsNet.Length.Zero) + s_gap * 2, Top = Field.Top - s_heading };
 }
 
-internal sealed record AgedDesign(MaterialDesign Design, Seq<(string Place, double Years)> Controls) {
-    internal double Now => Controls.Map(static control => control.Years).Max(0d);
+internal sealed record PrinterChoice(string Printer) {
+    public int Copies { get; init; } = 1;
+}
 
-    internal static AgedDesign Of(MaterialDesign design)
-        => new(design, design.Steps.Bind(static step => toSeq(step.Stage.Parameters)
-            .Filter(static parameter => parameter.Unit is parameter_unit.year && parameter.Path.Split('.')[^1] is nameof(material_growth.age) or nameof(material_fading.years))
-            .Choose(parameter => step.Lanes(parameter).Map(lanes => ($"{step.Place}.{parameter.Path}", lanes[0])))).Strict());
+internal sealed record AgedDesign(MaterialDesign Design, Seq<(string Place, Seq<double> Years)> Controls) {
+    private const string Clock = "years";
+
+    internal double Now => Controls.Bind(static control => control.Years).Max(0d);
+
+    internal static AgedDesign Of(MaterialDesign design) {
+        return new(design, (design.Step(Clock).Bind(static step => Read(step, nameof(field_value.value))).ToSeq() + design.Steps.Bind(step => {
+            Seq<string> driven = design.Fields.Bind(field => step.Following(field.Key)).Strict();
+            return Aging(step.Stage).Filter(path => !driven.Exists(held => string.Equals(held, path, StringComparison.Ordinal))).Choose(path => Read(step, path));
+        })).Strict());
+
+        static Option<(string Place, Seq<double> Years)> Read(MaterialStep step, string path) => step.Lanes(path).Map(lanes => ($"{step.Key}.{path}", lanes));
+    }
+
+    private static Seq<string> Aging(MaterialRecord record)
+        => record.Parameters.Bind(static parameter => parameter switch {
+            MaterialParameter.Number { Unit: parameter_unit.year, Name: nameof(material_growth.age) or nameof(material_fading.years) } => Seq(parameter.Name),
+            MaterialParameter.Part part => MaterialListing.Current.Record(part.Record).ToSeq().Bind(Aging).Map(path => $"{part.Name}.{path}"),
+            MaterialParameter.Valued or MaterialParameter.Rows or MaterialParameter.Picture or MaterialParameter.Guide or MaterialParameter.Response => Seq<string>(),
+        });
 
     internal Fin<MaterialDesign> After(double years)
-        => +Controls.FoldM(Design, (held, control) => held.Edit(control.Place, JsonValue.Create(double.Max(0d, control.Years + years - Now))));
+        => Design.Edit([.. Controls.Map(control => MaterialEdit.Set(control.Place, control.Years.Map(held => double.Max(0d, held + years - Now)).Strict()))]);
 }
 
 internal sealed record JointSection(UnitsNet.Length Width, Seq<(double Across, double Height)> Points) {
@@ -101,11 +116,11 @@ internal sealed record JointSection(UnitsNet.Length Width, Seq<(double Across, d
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class SampleSheet {
-    private const int Finest = 4_096;
-    private const int Widest = 6_144;
+    private const int Widest = 4_096;
+    private const uint Samples = 256u;
 
-    private static readonly Seq<UnitsNet.Length> s_metric = toSeq([10, 50, 100, 500, 1_000, 5_000]).Map(static step => UnitsNet.Length.FromMillimeters(step)).Strict();
-    private static readonly Seq<UnitsNet.Length> s_imperial = toSeq([1, 6, 12, 60, 120]).Map(static step => UnitsNet.Length.FromInches(step)).Strict();
+    private static readonly Seq<UnitsNet.Length> s_metric = Seq(10, 50, 100, 500, 1_000, 5_000).Map(static step => UnitsNet.Length.FromMillimeters(step)).Strict();
+    private static readonly Seq<UnitsNet.Length> s_imperial = Seq(1, 6, 12, 60, 120).Map(static step => UnitsNet.Length.FromInches(step)).Strict();
 
     private static UnitsNet.Length Thin { get; } = LineGroup.Group035.Width(LineWeight.Narrow).Width;
 
@@ -137,28 +152,62 @@ internal static class SampleSheet {
         },
         Row.Run<StudioState>("Save Sample Sheet…", static state => MaterialFiles.Formed(state, finish => Saved(state, finish))) with {
             Help = "A PDF with the material at the print scale over a ruler, three ages, the joint in section, the mix, counts and sources. Print it at actual size.",
+        },
+        Row.Run<StudioState>("Print Sample Sheet…", static state => MaterialFiles.Formed(state, finish => Chosen(state, finish))) with {
+            Shown = static _ => OperatingSystem.IsMacOS(),
+            Help = "The same sheet on the smallest paper of a printer that holds it, at actual size.",
         }) { Name = "Print", Shown = static state => state.Finish.IsSome };
 
     private static string Named(StudioState state, DrawingScale scale) => DeliverySettings.Series(state.Units).Notation(scale).IfNone(scale.ToString);
 
     // --- [SHEET]
 
-    private static IO<Unit> Saved(StudioState state, MaterialFinish finish)
-        => (from file in MaterialFiles.Ask(state.Document, FileChoice.Save, "Save Sample Sheet", ".pdf")
-            from stem in IO.lift(NamePart.From(Path.GetFileNameWithoutExtension(file.To())))
-            from design in DesignMaterial.Resolve(finish.Design, state.Document)
-            let sheet = state.Bench.Delivery.Paper.Sheet(state.Bench.Delivery.Orientation)
-            from marks in Marks(state, finish with { Design = design }, sheet)
-            from saved in Captures.Save(state.Document,
-                new CaptureOutput.Pdf(IterableNE.singleton<PdfSource>(new PdfSource.Blank(sheet, state.Bench.Delivery.Density, marks)), new PageText()),
-                new CaptureDestination.Files(new FileOutput(new OutputFolder.Absolute(file.Folder), new Stem.Literal(stem), FileWriteMode.Overwrite)))
-            from shown in FileViewer.Reveal(saved.Map(static row => row.Path).Strict())
-            select shown).Bracket();
+    private static Sheet Asked(DeliverySettings asked) => new(asked.Paper, asked.Orientation);
+
+    private static IO<PdfSource> Drawn(StudioState state, MaterialFinish finish, PagePrint print)
+        => from design in DesignMaterial.Resolve(finish.Design, state.Document)
+           from marks in Marks(state, finish with { Design = design }, Asked(state.Bench.Delivery))
+           select (PdfSource)new PdfSource.Blank(print, marks);
+
+    private static IO<Unit> Saved(StudioState state, MaterialFinish finish) {
+        Sheet sheet = Asked(state.Bench.Delivery);
+        return (from file in MaterialFiles.Ask(state.Document, FileChoice.Save, "Save Sample Sheet", ".pdf")
+                from stem in IO.lift(NamePart.From(Path.GetFileNameWithoutExtension(file.To())))
+                from print in IO.lift(PagePrint.Validated(sheet.Extent, PrintPaper.Of(sheet), DrawingScale.Full, state.Bench.Delivery.Density))
+                from page in Drawn(state, finish, print)
+                from saved in Captures.Save(state.Document, new CaptureOutput.Pdf(IterableNE.singleton(page), new PageText()),
+                    new CaptureDestination.Files(new FileOutput(new OutputFolder.Absolute(file.Folder), new Stem.Literal(stem), FileWriteMode.Overwrite)))
+                from shown in FileViewer.Reveal(saved.Map(static row => row.Path).Strict())
+                select shown).Bracket();
+    }
+
+    // --- [PRINTER]
+
+    private static IO<Unit> Chosen(StudioState state, MaterialFinish finish)
+        => from names in Printers.Names
+           from first in IO.lift(names.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Printers))))
+           from sent in StudioPanel.Interface.Ask(state.Document, new Question<PrinterChoice>("Print Sample Sheet", new PrinterChoice(first), new Group<PrinterChoice>(
+               Row.Of(Property.Of(static (PrinterChoice choice) => choice.Printer) with { Domain = _ => new Domain<string>.Offered(names) }) with { Name = "Printer" },
+               Row.Of(Property.Of(static (PrinterChoice choice) => choice.Copies) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(0d)) }) with { Name = "Copies" })) {
+               Accept = "Print",
+           }, choice => Sent(state, finish, choice))
+           select sent;
+
+    private static IO<Unit> Sent(StudioState state, MaterialFinish finish, PrinterChoice choice) {
+        Sheet sheet = Asked(state.Bench.Delivery);
+        return (from forms in Printers.Forms(choice.Printer)
+                from actual in IO.lift(ScaleSeries.Validated([DrawingScale.Full], static _ => None))
+                from print in IO.lift(PagePrint.Fitted(sheet.Extent, sheet.DrawingSpace, forms.Choose(form => form.Turned(sheet.Extent)).Strict(), actual, state.Bench.Delivery.Density)
+                    .ToFin(Fault.Of(RhinoReason.Missing, $"{choice.Printer}, {sheet.Size.Name}")))
+                from page in Drawn(state, finish, print)
+                from printed in Printers.Print(state.Document, IterableNE.singleton(page), new PageText(), choice.Printer, choice.Copies)
+                select printed).Bracket();
+    }
 
     private static IO<Seq<PageMark>> Marks(StudioState state, MaterialFinish finish, Sheet sheet) {
         DeliverySettings asked = state.Bench.Delivery;
         AgedDesign aged = AgedDesign.Of(finish.Design);
-        SampleLayout layout = new(sheet.Field.Inset(UnitsNet.Length.FromMillimeters(5)), !aged.Controls.IsEmpty);
+        SampleLayout layout = new(sheet.DrawingSpace.Inset(UnitsNet.Length.FromMillimeters(5)), !aged.Controls.IsEmpty);
         Seq<double> years = Seq(0d, asked.Oldest / 3d, asked.Oldest);
         return from read in +(LaidUnits.Read(state.Document, finish, UnitsNet.Length.FromMillimeters(0.5)).Map(static read => Some(read))
                    | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<(LaidUnits Laid, MaterialMaps Maps)>.None)))
@@ -194,19 +243,13 @@ internal static class SampleSheet {
     // --- [PICTURES]
 
     private static IO<PageMark> Picture(MaterialFinish finish, MaterialDesign design, DeliverySettings asked, SheetBounds at) {
-        UnitsNet.Length side = UnitsNet.UnitMath.Max(at.Width, at.Height);
-        double density = double.Min(asked.Density, Widest / side.Inches.ToDouble());
-        int pixels = Dots(side);
-        uint texels = (uint)int.Min(3 * pixels / 2, Finest);
-        return from library in IO.lift(design.Library)
-               from light in MaterialBake.InBackground(library.Pictured(design, pixels, MaterialLibrary.QuickSheet with {
-                   views = material_view_flags.macro,
-                   size = (float)(asked.Printed.ToModel(side).Meters.ToDouble() / finish.Scale),
-                   close_up = 1f,
-                   texels = texels,
-                   cells = uint.Min(texels, Finest / 2),
-               }))
-               from shown in IO.lift(() => Cropped(light, Dots(at.Width), Dots(at.Height)).Bind(static picture => picture.Straight.Converted(ColorEncoding.Srgb)))
+        double density = double.Min(asked.Density, Widest / UnitsNet.UnitMath.Max(at.Width, at.Height).Inches.ToDouble());
+        UnitsNet.Length width = asked.Printed.ToModel(at.Width) / Quantities.Exact(finish.Scale);
+        return from extent in IO.lift(PixelExtent.Validated(Dots(at.Width), Dots(at.Height)))
+               from forming in IO.lift(static () => DesignMaterial.Forming)
+               from drawn in forming.Picture(design, new DesignPicture(width, extent) { Orthographic = true, Margin = 0.05f, Samples = Some(Samples) })
+               from light in IO.lift(drawn.ToFin(Errors.Cancelled))
+               from shown in IO.lift(() => light.Straight.Converted(ColorEncoding.Srgb))
                from stream in use(static () => new MemoryStream())
                from written in MaterialBake.InBackground(new ImageFile.Png(shown, OutputDepth.UInt8, Alpha: false).Write(FileMetadata.Empty, stream))
                from bitmap in use(() => new Bitmap(new MemoryStream(stream.ToArray())))
@@ -214,10 +257,6 @@ internal static class SampleSheet {
 
         int Dots(UnitsNet.Length length) => int.Max(1, (int)double.Round(length.Inches.ToDouble() * density));
     }
-
-    private static Fin<PixelFrame> Cropped(PixelFrame whole, int width, int height)
-        => PixelExtent.Validated(int.Min(width, whole.Size.Width), int.Min(height, whole.Size.Height)).Map(size => new PixelFrame(default, size, size, whole.Content, block =>
-            whole.View.Span.Slice((whole.Size.Height - size.Height) / 2, (whole.Size.Width - size.Width) / 2, size.Height, size.Width).CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));
 
     // --- [RULER]
 
@@ -294,28 +333,19 @@ internal static class SampleSheet {
         return [
             $"Units of {state.Units.Format(laid.Width * Quantities.Exact(unit.Width))} by {state.Units.Format(laid.Width * Quantities.Exact(unit.Height))}, joints of {state.Units.Format(laid.Joint)}",
             string.Create(LocalText.Culture, $"{perArea:N1} units to a square meter"),
-            .. walls.IsEmpty ? Seq<string>() : [string.Create(LocalText.Culture, $"This wall: {area:N2} m², {whole:N0} whole units and {cut:N0} cut")],
+            .. walls.IsEmpty ? Seq<string>() : [string.Create(LocalText.Culture, $"This wall: {area:N2} m², about {whole:N0} whole units and {cut:N0} cut")],
             .. mix.Map(lot => walls.IsEmpty
                 ? string.Create(LocalText.Culture, $"{lot.Name}: {lot.Share:P0} of the mix, {lot.Share * perArea:N1} to a square meter")
                 : string.Create(LocalText.Culture, $"{lot.Name}: {lot.Share:P0} of the mix, about {lot.Share * (whole + cut):N0} on this wall")),
         ];
     }
 
-    private static Seq<(string Name, double Share)> Mix(MaterialDesign design) {
-        Seq<(string Name, double Weight)> lots = design.Steps.Bind(static step => toSeq(step.Stage.Parameters)
-            .Filter(static parameter => parameter.Path.Contains($"{nameof(material_kiln.lots)}[", StringComparison.Ordinal) && parameter.Path.EndsWith($".{nameof(material_firing_lot.weight)}", StringComparison.Ordinal))
-            .Choose(parameter => step.Lanes(parameter).Filter(static lanes => lanes[0] > 0d).Map(lanes => (Place: parameter.Path[..parameter.Path.LastIndexOf('.')], Weight: lanes[0])))
-            .Map((lot, index) => (Optional(step.Names.GetValueOrDefault(lot.Place)).Map(MaterialForm.Titled).IfNone(string.Create(LocalText.Culture, $"Lot {index + 1}")), lot.Weight))).Strict();
-        double whole = lots.Sum(static lot => lot.Weight);
-        return lots.Count > 1 ? lots.Map(lot => (lot.Name, lot.Weight / whole)).Strict() : [];
-    }
+    private static Seq<(string Name, double Share)> Mix(MaterialDesign design)
+        => Blend.Of(design).Bind(blend => blend.Lots.Weights(design).ToSeq().Bind(shares => blend.Names.Zip(shares.Rows, static (name, share) => (name.Title, share.Part))))
+            .Filter(static lot => lot.Part is > 0d and < 1d).Strict();
 
     private static Seq<string> Sources(MaterialDesign design)
-        => design.Steps.Bind(step => (Stage: Some(step.Stage), step.Base).Cons(toSeq(step.Stage.Parts)
-                .Map(part => (MaterialListing.Current.Stage(part.Part), design.Base($"{step.Place}.{part.Path}")))))
-            .Choose(static row => from stage in row.Item1
-                                  from name in row.Item2
-                                  let source = stage.Preset(name).Bind(static preset => preset.Source)
-                                  select source.Map(held => $"{MaterialForm.Titled(name)}: {held}").IfNone(MaterialForm.Titled(name)))
-            .Distinct().Strict();
+        => design.Steps.Bind(static step => step.Entries.Choose(static entry => entry.Base.Map(preset => entry.Source.Match(
+            Some: source => $"{preset.Replace('_', ' ')}: {source}",
+            None: () => preset.Replace('_', ' '))))).Distinct().Strict();
 }

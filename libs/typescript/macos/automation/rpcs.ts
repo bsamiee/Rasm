@@ -19,6 +19,7 @@ const released = Schema.optionalKey(AutomationError.Json);
 const Milliseconds = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
 const LaunchEvent = Schema.TaggedUnion({ launched: { instance, identifier: Schema.String, created: Schema.Boolean, replacedOnDisk: Schema.Boolean }, state: { state: Instance.State }, activated: { activation: AutomationError.Result(Instance.ActivationState) }, opened: { reply: AppleEventValue }, failed: { failure: AutomationError.Json } });
 const LoginSession = Schema.Struct({ ...Struct.Record(['onConsole', 'locked', 'asleep'], Schema.Boolean), secureInput: Schema.optionalKey(Schema.Struct({ frontmostWhenEnabled: Schema.optionalKey(Schema.Int) })) });
+const StepOutcome = Action.StepOutcome.mapFields(({ tried, popUps, disturbed, ...fields }) => ({ ...fields, tried: tried.schema.to, popUps: popUps.schema.to, disturbed: disturbed.schema.to }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -39,7 +40,7 @@ const Diagnostics = request(
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 class AutomationRpcs extends RpcGroup.make(
-    Rpc.make('subscribe', { success: Schema.Json, stream: true }),
+    Rpc.make('subscribe', { success: Schema.Json, error: AutomationError.Thrown, stream: true }),
     request('installations', { name: Schema.String }, Installation.Listing),
     request('installation', { url: Schema.URL }, Installation),
     request('installationsOpening', { document: Schema.URL }, Schema.Struct({ ...Installation.Listing.fields, default: Schema.optionalKey(Schema.URL) })),
@@ -52,7 +53,7 @@ class AutomationRpcs extends RpcGroup.make(
     request('interface', { instance, scope: InterfaceTree.Scope, known: Schema.optionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), containers: Schema.Array(InterfaceElement.Locator), labels: Schema.Array(Schema.String) })) }, InterfaceTree),
     request('query', { instance, query: InterfaceQuery }, InterfaceQuery.Results),
     request('intern', { instance, locators: Schema.Array(InterfaceElement.Locator) }, Schema.Array(InterfaceElement.Ref)),
-    request('act', Action.fields, Action.Outcome),
+    request('act', Action.fields, Action.Outcome.mapFields((fields) => ({ ...fields, outcomes: Schema.Array(AutomationError.Result(StepOutcome)) }))),
     request('execute', { instance, command: Schema.optionalKey(AppleEventValue.EventCode), arguments: AppleEventValue.Arguments.pipe(Schema.withConstructorDefault(Effect.succeed({}))), within: Schema.optionalKey(Milliseconds) }, Schema.Struct({ reply: AppleEventValue, written: Action.WrittenFiles, released })),
     request('capture', { instance, ...Capture.fields }, Capture.Outcome),
     request('screen', Struct.pick(Capture.fields, ['longestSide']), Capture.Outcome),

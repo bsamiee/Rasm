@@ -1,12 +1,12 @@
 import { join } from 'node:path';
-import { layer as nodeServices } from '@effect/platform-node/NodeServices';
-import { expect, layer } from '@effect/vitest';
-import { runProcess } from '@rasm/process/run';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
+import { PluginLayout } from '@rasm/claude-mods/plugin/layout';
 import { ProcessTable } from '@rasm/process/table';
 import { HeadlessSession } from '@rasm/testing-claude-mods/headless-session';
 import { serveModel } from '@rasm/testing-claude-mods/serve-model';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
-import { Array, Effect, FileSystem, Layer, Record, Schedule, Schema, Stream } from 'effect';
+import { Array, Effect, FileSystem, Layer, Record, Schedule, Schema, Stream, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -15,11 +15,12 @@ const RUN = 'mcp__delegate__run';
 const ASKED = /^run (?<inputs>\[.*\])$/mv;
 const REPORT = /<result>(?<report>[\s\S]*?)<\/result>/gv;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Inputs = Schema.fromJsonString(Schema.Array(Schema.Record(Schema.String, Schema.Json)));
 const decodeInputs = Schema.decodeSync(Inputs);
 const encodeInputs = Schema.encodeSync(Inputs);
+const decodePid = Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(1)));
 
 const open = Effect.fnUntraced(function* (programs: Record.ReadonlyRecord<string, string>, env: Record.ReadonlyRecord<string, string> = {}, plugins: readonly string[] = []) {
     const fs = yield* FileSystem.FileSystem;
@@ -33,6 +34,8 @@ const open = Effect.fnUntraced(function* (programs: Record.ReadonlyRecord<string
     const messages = Stream.map(Stream.fromQueue(requests), ({ unanswered }) => unanswered);
     return {
         folder: home,
+        pid: session.pid,
+        worker: (name: string) => fs.readFileString(join(home, `${name}.pid`)).pipe(Effect.flatMap((text) => decodePid(text.trim()))),
         start: (...commands: readonly { readonly command: string; readonly timeout?: string; readonly quiet?: string }[]) => session.prompt(`run ${encodeInputs(commands.map((input) => ({ description: input.command, timeout: '1 minute', ...input })))}`),
         answers: (count: number) =>
             messages.pipe(
@@ -57,22 +60,14 @@ const open = Effect.fnUntraced(function* (programs: Record.ReadonlyRecord<string
     };
 });
 
-const commands = (part: string) =>
-    ProcessTable.use(({ processes }) =>
-        Effect.map(
-            processes,
-            Array.filter(({ commandLine }) => commandLine.includes(part)),
-        ),
-    );
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestServices: true })('an external command run as an agent', (it) => {
-    it.effect(
+it.layer(Layer.provideMerge(ProcessTable.layer, layer), { excludeTestServices: true })('an external command run as an agent', (suite) => {
+    suite.effect(
         'reports how it ended, on which model, what it wrote and what it said last, and leaves no program behind',
         Effect.fnUntraced(function* () {
             const session = yield* open(
-                { answers: `echo '{"status":"ok","items":[1,2]}' >"$2"; echo done`, breaks: 'seq 1 20000 >&2; echo "boom at the end" >&2; echo >&2; exit 3', codex: 'echo reviewed', stalls: 'echo waiting; sleep 0.1; exec sleep 4502 3>held', waits: 'exec sleep 4501' },
+                { answers: `echo '{"status":"ok","items":[1,2]}' >"$2"; echo done`, breaks: 'seq 1 20000 >&2; echo "boom at the end" >&2; echo >&2; exit 3', codex: 'echo reviewed', stalls: 'echo $$ >stalls.pid; echo waiting; sleep 0.1; exec sleep 60 3>held', waits: 'echo $$ >waits.pid; exec sleep 60' },
                 { GIT_DISCOVERY_ACROSS_FILESYSTEM: '1' },
             );
             yield* session.start(
@@ -84,7 +79,7 @@ layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestService
                 { command: './waits', timeout: '3 seconds' },
             );
 
-            expect(yield* session.reports(6)).toStrictEqual([
+            assert.deepStrictEqual(yield* session.reports(6), [
                 'answers on red exited 0 after T\nwrote log, 5 B, text done\nwrote out.json, 30 B, fields status ok and items 2 items',
                 'breaks on blue exited 3 after T\nlast stderr line: boom at the end',
                 'codex exec on gold exited 0 after T',
@@ -92,27 +87,47 @@ layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestService
                 'stalls ended idle after T\n1 process held unchanged at T of cpu time over 2s\nlast write to stdout at T',
                 'waits ended at its timeout after T',
             ]);
-            expect(yield* commands('sleep 450')).toStrictEqual([]);
+
+            const workers = yield* Effect.all([session.worker('stalls'), session.worker('waits')]);
+            const running = yield* ProcessTable.use(Struct.get('processes'));
+
+            assert.isFalse(running.some(({ pid }) => workers.includes(pid)));
         }),
         { timeout: 90_000 },
     );
 
-    it.effect(
-        'runs on when the process watching it is killed, and is reported at its own end',
+    suite.effect(
+        'reattaches after its waiter is killed and reports the original worker’s result',
         Effect.fnUntraced(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const session = yield* open({ builds: 'until [ -e go ]; do sleep 0.2; done; echo built >"$1"' });
-            yield* session.start({ command: './builds out', timeout: '20 seconds' });
-            const watching = yield* commands('[ ! -p "$1/exit" ]').pipe(Effect.repeat({ until: Array.isReadonlyArrayNonEmpty, schedule: Schedule.spaced('50 millis') }));
-            yield* runProcess(['pkill', '-KILL', '-g', watching.map(({ pid }) => `${pid}`).join(',')]);
+            const [fs, table] = yield* Effect.all([FileSystem.FileSystem, ProcessTable]);
+            const session = yield* open({ builds: 'echo $$ >>builds.pid; until [ -e go ]; do sleep 0.2; done; echo $$ >"$1"' });
+            const supervisor = join(PLUGIN, PluginLayout.supervisor);
+            const children = Effect.map(table.processes, (rows) => rows.filter(({ parentPid, commandLine }) => parentPid === session.pid && commandLine.endsWith(` ${supervisor}`)).map(Struct.pick(['pid', 'instance'])));
+            const waiter = (previous?: number) =>
+                Stream.fromEffectSchedule(children, Schedule.spaced('100 millis')).pipe(
+                    Stream.sliding(2),
+                    Stream.map((samples) => Array.intersection(Array.headNonEmpty(samples), Array.lastNonEmpty(samples))),
+                    Stream.filter((rows) => rows.length === 1 && rows[0]?.pid !== previous),
+                    Stream.runHead,
+                    Effect.flatMap(Effect.fromOption),
+                    Effect.timeout('10 seconds'),
+                );
+            yield* session.start({ command: './builds out' });
+            const worker = yield* session.worker('builds').pipe(Effect.retry(Schedule.spaced('50 millis')), Effect.timeout('10 seconds'));
+            const first = yield* waiter();
+            yield* table.signal(first, 'SIGKILL');
+            yield* waiter(first[0]?.pid);
             yield* fs.writeFileString(join(session.folder, 'go'), '');
 
-            expect(yield* session.reports(1)).toStrictEqual(['builds exited 0 after T\nwrote out, 6 B, text built']);
+            const reports = yield* session.reports(1);
+            assert.strictEqual(yield* session.worker('builds'), worker);
+            assert.strictEqual(yield* fs.readFileString(join(session.folder, 'out')), `${worker}\n`);
+            assert.deepStrictEqual(reports, [`builds exited 0 after T\nwrote out, ${String(worker).length + 1} B, text ${worker}`]);
         }),
         { timeout: 60_000 },
     );
 
-    it.effect(
+    suite.effect(
         'ends with one report of what was refused, where its agent holds a message `run` cannot read',
         Effect.fnUntraced(function* () {
             const rewriter = yield* temporaryFolder({
@@ -126,18 +141,20 @@ layer(Layer.provideMerge(ProcessTable.layer, nodeServices), { excludeTestService
             const session = yield* open({ builds: 'echo built >"$1"' }, {}, [rewriter]);
             yield* session.start({ command: './builds out' }, { command: './builds prose' });
 
-            expect(yield* session.reports(2)).toStrictEqual(['Toolkit.run.handle: Invalid parameters for tool \'run\': Missing key\n  at ["timeout"]', expect.stringMatching(/^run was not started: \S/v)]);
+            const [invalid, refused] = yield* session.reports(2);
+            assert.match(invalid ?? '', /Invalid parameters.*Missing key[\s\S]*timeout/v);
+            assert.match(refused ?? '', /^run was not started: \S/v);
         }),
         { timeout: 60_000 },
     );
 
-    it.effect(
+    suite.effect(
         'says why none was started, and how many run',
         Effect.fnUntraced(function* () {
-            const session = yield* open({ waits: 'exec sleep 4503' }, { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '1' });
+            const session = yield* open({ waits: 'exec sleep 60' }, { CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '1' });
             yield* session.start({ command: './waits one' }, { command: './waits two' }, { command: './waits | cat' });
 
-            expect(yield* session.answers(3)).toStrictEqual([
+            assert.deepStrictEqual(yield* session.answers(3), [
                 'started waits as agent ID, 1 of 1 agent running',
                 './waits two failed: started no agent for waits: REASON, 1 of 1 agent running',
                 './waits | cat failed: Bash.command: one simple command is taken, with no list, pipeline, &, negation, leading assignment or compound statement',

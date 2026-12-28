@@ -284,8 +284,6 @@ class MTL4CommandBuffer final : public NSObject {};
 
 class MTL4ComputeCommandEncoder final : public NSObject {};
 
-class MTL4Compiler final : public NSObject {};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto MTLSizeMake(NSUInteger width, NSUInteger height, NSUInteger depth) -> MTLSize { return {width, height, depth}; }

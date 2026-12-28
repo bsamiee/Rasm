@@ -592,19 +592,18 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
         return new(Layouts.Arrange(pass, root, pane, view, Layouts.Preferred(pass, Layouts.Built(pass, root, Seq(pane), view, None, Some(offered)), offered)), Fonts, now);
     }
 
-    internal Seq<MountedPane> Mounted(HashSet<LiveState> active, Option<Focus> focus, Pointers pointers, Option<TextSession> entering, NodaTime.Duration now)
+    internal Seq<PresentedPane> Presented(HashSet<LiveState> active, Option<Focus> focus, Pointers pointers, Option<TextSession> entering, NodaTime.Duration now)
         => (Panes.Map(static pane => (pane.Frame, pane.Tree, pane.Content.Captured, Closing: false))
             + Closing.Values.ToSeq().Map(static pane => (pane.Frame, pane.Tree, pane.Captured, Closing: true)))
-            .Map(pane => Mounted(pane.Frame, pane.Tree, pane.Captured, pane.Closing, active, focus, pointers, entering, now)).Strict();
+            .Map(pane => Presented(pane.Frame, pane.Tree, pane.Captured, pane.Closing, active, focus, pointers, entering, now)).Strict();
 
-    private MountedPane Mounted(PaneFrame frame, PaneTree tree, bool captured, bool closing, HashSet<LiveState> active,
+    private PresentedPane Presented(PaneFrame frame, PaneTree tree, bool captured, bool closing, HashSet<LiveState> active,
         Option<Focus> focus, Pointers pointers, Option<TextSession> entering, NodaTime.Duration now) {
         PaneTree shown = Map.Sampled.Find(frame.Pane).IfNone(tree);
         Tween tween = Tweens.Pane(frame.Pane, new Tween(frame.Frame, Fraction.MaxValue), now);
         (Seq<Seq<Key>> kept, float rest) = Resting(frame.Pane, now);
         Seq<PlacedNode> held = kept.Choose(shown.At).Strict();
-        return new MountedPane(frame.Pane, frame.Plane, SKRect.Create(tween.Frame.Location, frame.Frame.Size), tween.Frame,
-            (float)tween.Alpha * (held.IsEmpty ? rest : 1f),
+        return new PresentedPane(frame.Pane, frame.Plane, SKRect.Create(tween.Frame.Location, frame.Frame.Size),
             new Painting(shown.Layout, Fonts, now) {
                 PlacementIndex = shown.Places,
                 Shifts = shown.Shifts,
@@ -622,6 +621,8 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
                 Entering = entering.Filter(session => session.Pane == shown.Pane),
             }) {
             Region = frame.Region,
+            Clip = tween.Frame,
+            Opacity = (float)tween.Alpha * (held.IsEmpty ? rest : 1f),
             Backdrops = held.IsEmpty ? shown.Backdrops : shown.Backdrops.Map(shape => shape with { Opacity = rest }).Strict(),
             Captured = captured,
         };

@@ -1,0 +1,65 @@
+{
+    "chains": {
+        "eyelet_lace": {
+            "synonyms": ["broderie anglaise"],
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_drawn_cloth", "stitching": "eyelet" },
+                { "stage": "material_weave", "base": "poplin" },
+                { "stage": "material_stamping", "base": "eyelet" },
+                { "stage": "material_stitching", "base": "eyelet" }
+            ]
+        },
+        "couched_gold": {
+            "synonyms": ["goldwork"],
+            "width": 0.06,
+            "stages": [
+                { "stage": "material_weave", "base": "satin" },
+                { "stage": "material_laid_work", "base": "gold_ground" },
+                { "stage": "material_stitching", "base": "brick_ties" }
+            ]
+        },
+        "crewel_work": {
+            "synonyms": ["chain stitch embroidery"],
+            "width": 0.09,
+            "stages": [
+                { "stage": "material_drawn_cloth", "stitching": "chain_scroll" },
+                { "stage": "material_weave", "base": "linen" },
+                { "stage": "material_stitching", "base": "chain_scroll" }
+            ]
+        },
+        "sashiko": {
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_drawn_cloth", "stitching": "sashiko_waves" },
+                { "stage": "material_weave", "base": "linen" },
+                { "stage": "material_stitching", "base": "sashiko_waves" }
+            ]
+        },
+        "quilted_poplin": {
+            "synonyms": ["quilt"],
+            "width": 0.15,
+            "stages": [
+                { "stage": "material_weave", "base": "poplin" },
+                { "stage": "material_stitching", "base": "diamond" }
+            ]
+        },
+        "sequined_satin": {
+            "synonyms": ["flip sequins"],
+            "width": 0.06,
+            "stages": [
+                { "stage": "material_weave", "base": "satin" },
+                { "stage": "material_folding", "base": "crumpled" },
+                { "stage": "material_beadwork", "base": "brushed_sequins" }
+            ]
+        },
+        "cotton_macrame": {
+            "synonyms": ["macrame"],
+            "width": 0.12,
+            "stages": [
+                { "stage": "material_netting", "base": "macrame" },
+                { "stage": "material_hairs", "base": "cotton" }
+            ]
+        }
+    }
+}

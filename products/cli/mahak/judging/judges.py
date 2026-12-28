@@ -195,7 +195,7 @@ class Client(FieldEnum):
 
 
 class Judge(msgspec.Struct, frozen=True):
-    """One voice of a panel: a model this product asks itself, called by the name of that model, or anyone else by a name of their own, who gets the questions in a folder."""
+    """One judge of a panel: a model this product asks itself, called by the name of that model, or anyone else by a name of their own, who gets the questions in a folder."""
 
     name: str
     model: str

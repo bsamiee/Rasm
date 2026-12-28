@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using CommunityToolkit.HighPerformance;
 using Rasm.RhinoCommon.Display.Drawing;
@@ -51,6 +52,10 @@ public closed record DepthSource {
         public DepthComparison Comparison { get; init; }
         public DepthFacing Facing { get; init; }
         public bool IncludeIds { get; init; } = true;
+
+        [Description("Which triangle of a mesh each pixel shows, counted through its faces with two for a quad")]
+        public bool IncludeTriangles { get; init; }
+
         public Option<int> Workers { get; init; }
         public int BandsPerWorker { get; init; } = 4;
 
@@ -63,7 +68,10 @@ public closed record DepthSource {
                from rendered in Rendered(this with { Objects = staged }, projection, area)
                let registration = new DepthRegistration(DepthProducer.Scene, DepthCoordinates.CameraDistance, Size, area) { Projection = Some<DepthProjection>(project) }
                select DepthReading.Computed(registration, new ReadOnlyMemory2D<double>(rendered.Depths, area.Height, area.Width), project,
-                   Optional(rendered.Ids).Map(ids => new ReadOnlyMemory2D<uint>(ids, area.Height, area.Width)));
+                   Grid(rendered.Ids, area), Grid(rendered.Triangles, area));
+
+        private static Option<ReadOnlyMemory2D<uint>> Grid(uint[]? values, Rectangle area)
+            => Optional(values).Map(held => new ReadOnlyMemory2D<uint>(held, area.Height, area.Width));
 
         private static IO<DepthObject> Detached(DepthObject entry)
             => entry.Geometry.IsDocumentControlled
@@ -173,29 +181,31 @@ public closed record DepthSource {
             }
         }, computed, projection);
 
-    private static unsafe IO<(double[] Depths, uint[]? Ids)> Rendered(Computed computed, ViewportInfo projection, Rectangle area)
+    private static unsafe IO<(double[] Depths, uint[]? Ids, uint[]? Triangles)> Rendered(Computed computed, ViewportInfo projection, Rectangle area)
         => Scopes.Acquired(IO.liftAsync(environment => Task.Run(() => Created(computed, projection), environment.Token))
                 .Bind(static created => IO.lift(created)),
             static scene => IO.lift(() => HostNative.rhino_depth_scene_destroy((rhino_depth_scene*)scene)))
             .Bind(scene => IO.liftAsync(environment => Task.Run(() => {
-                Fin<(double[] Depths, uint[]? Ids)> sampled = Native.Cancelable(stop => Sampled(scene, computed, area, stop), environment.Token);
+                Fin<(double[] Depths, uint[]? Ids, uint[]? Triangles)> sampled = Native.Cancelable(stop => Sampled(scene, computed, area, stop), environment.Token);
                 environment.Token.ThrowIfCancellationRequested();
                 return sampled;
             }, environment.Token)).Bind(static sampled => IO.lift(sampled)))
             .Bracket();
 
-    private static unsafe Fin<(double[] Depths, uint[]? Ids)> Sampled(nint scene, Computed computed, Rectangle area, rhino_cancellation stop) {
+    private static unsafe Fin<(double[] Depths, uint[]? Ids, uint[]? Triangles)> Sampled(nint scene, Computed computed, Rectangle area, rhino_cancellation stop) {
         double[] depths = GC.AllocateUninitializedArray<double>(area.Width * area.Height);
         uint[]? ids = computed.IncludeIds ? GC.AllocateUninitializedArray<uint>(depths.Length) : null;
+        uint[]? triangles = computed.IncludeTriangles ? GC.AllocateUninitializedArray<uint>(depths.Length) : null;
         return Native.Value<Unit>(area, _ => {
             fixed (double* depth = depths)
-            fixed (uint* hits = ids) {
+            fixed (uint* hits = ids)
+            fixed (uint* faces = triangles) {
                 rhino_depth_request request = new() {
-                    area = area, comparison = (rhino_depth_comparison)computed.Comparison, facing = (rhino_depth_facing)computed.Facing, depths = depth, ids = hits,
+                    area = area, comparison = (rhino_depth_comparison)computed.Comparison, facing = (rhino_depth_facing)computed.Facing, depths = depth, ids = hits, triangles = faces,
                     count = (nuint)depths.Length, cancellation = stop, workers = (uint)computed.Workers.IfNone(0), bands_per_worker = (uint)computed.BandsPerWorker,
                 };
                 return HostNative.rhino_depth_scene_sample((rhino_depth_scene*)scene, &request);
             }
-        }).Map(_ => (Depths: depths, Ids: ids));
+        }).Map(_ => (Depths: depths, Ids: ids, Triangles: triangles));
     }
 }

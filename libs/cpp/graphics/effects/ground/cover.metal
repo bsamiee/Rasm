@@ -5,7 +5,6 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/weather.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -102,7 +101,7 @@ struct Patch_batch {
     const uint selected = partition_point(0U, frame.plants - 1U, [&](const uint index) { return draw.w >= plants[index].share; });
     const constant effect_ground_plant& plant = plants[selected];
     const float gathered =
-        cover.clump > 0.0F && cover.clustering > 0.0F ? metal::mix(1.0F, metal::smoothstep(-0.56F, 0.35F, gradient_noise(plane / cover.clump, branch(cover.seed, 1U))), cover.clustering) : 1.0F;
+        cover.clump > 0.0F && cover.clustering > 0.0F ? metal::mix(1.0F, metal::smoothstep(-0.56F, 0.35F, perlin_noise(plane / cover.clump, branch(cover.seed, 1U))), cover.clustering) : 1.0F;
     const float share = gathered * (metal::is_null_texture(density) ? 1.0F : metal::saturate(density.sample(linear, uv, metal::level(0.0F)).r));
     const auto distant = [&](const float distance) { return metal::smoothstep(0.25F * cover.distance, cover.distance, distance); };
     const auto standing = [&](const float away) { return lane < frame.blades && draw.x < share * (1.0F - cover.thinning * away); };
@@ -130,11 +129,12 @@ struct Patch_batch {
 
         constexpr float stated_wind = 10.0F;
         constexpr float yielding = 0.35F;
-        const shading_weather_wind wind = cover.weather.wind;
-        const float3 blown = wind(float3(root.x, 0.7F * height, root.z), frame.moment) * (plant.flexibility / stated_wind);
+        const effect_storm_wind wind = frame.wind;
+        const float3 blown = wind(float3(root.x, 0.7F * height, root.z)) * (plant.flexibility / stated_wind);
         const float3 along_ground = blown - metal::dot(blown, axis) * axis;
         const float pushed = metal::length(along_ground);
-        const float flutter = 1.0F + 0.1F * metal::sinpi(2.0F * metal::fract(frame.moment * metal::rsqrt(height) * metal::mix(0.5F, 0.9F, second.x) + second.y));
+        const float turns = metal::round(float(effect_ground_cover_cycle) * metal::rsqrt(height) * metal::mix(0.5F, 0.9F, second.x));
+        const float flutter = 1.0F + 0.1F * metal::sinpi(2.0F * metal::fract(turns * frame.moment / float(effect_ground_cover_cycle) + second.y));
         const float burden = plant.yielding * frame.load * metal::mix(0.6F, 1.4F, second.z);
         const float3 bend = height * (along_ground * (flutter / (1.0F + yielding * pushed)) + metal::cross(across, axis) * (metal::mix(plant.lean.x, plant.lean.y, draw.x) + burden));
         const float droop = metal::min(plant.droop * metal::length(bend), metal::saturate(plant.most_droop + 0.5F * burden) * height);
@@ -167,7 +167,8 @@ struct Patch_batch {
     });
 }
 
-[[fragment]] auto effect_ground_cover_lit(const Blade_point in [[stage_in]], constant effect_ground_cover_frame& frame [[buffer(0)]]) -> float4 {
+[[fragment]] auto effect_ground_cover_lit(
+    const Blade_point in [[stage_in]], metal::texture2d<float, metal::access::read> sunlight [[texture(0)]], constant effect_ground_cover_frame& frame [[buffer(0)]]) -> float4 {
     constexpr float darkened = 0.7F;
     constexpr float mirrored = 0.02F;
     constexpr float sharpness = 48.0F;
@@ -176,13 +177,14 @@ struct Patch_batch {
     const float3 toward = metal::normalize(float3(frame.eye) - in.point);
     const float3 turned = metal::normalize(float3(in.normal));
     const float3 normal = metal::dot(turned, toward) < 0.0F ? -turned : turned;
-    const auto lit = [&](const float3 facing) { return metal::max(metal::dot(facing, sun), 0.0F) * float3(light.sun) + (0.5F + 0.5F * facing.y) * float3(light.sky); };
+    const float3 sunny = float3(light.sun) * metal::saturate(read_or(sunlight, uint2(in.position.xy), float4(1.0F)).r);
+    const auto lit = [&](const float3 facing) { return metal::max(metal::dot(facing, sun), 0.0F) * sunny + (0.5F + 0.5F * facing.y) * float3(light.sky); };
     const float3 color = float3(in.color) * metal::mix(1.0F, darkened, frame.wet);
     const float open = float(in.open_and_gloss.x);
     const float shine = metal::max(metal::dot(normal, metal::normalize(sun + toward)), 0.0F);
     const float gloss = metal::max(float(in.open_and_gloss.y), mirrored * frame.wet) * (sharpness + 8.0F) / 8.0F * metal::powr(shine, sharpness);
-    const float3 grown = color * (lit(normal) + float3(in.passed) * lit(-normal)) + gloss * float3(light.sun) * metal::max(metal::dot(normal, sun), 0.0F);
+    const float3 grown = color * (lit(normal) + float3(in.passed) * lit(-normal)) + gloss * sunny * metal::max(metal::dot(normal, sun), 0.0F);
     const float snowy = frame.snowed * metal::saturate(1.5F * metal::abs(normal.y)) * open;
-    const float3 seen = snowy > 0.0F ? metal::mix(grown, float3(frame.cover.weather.snow.color) * lit(normal.y < 0.0F ? -normal : normal), snowy) : grown;
+    const float3 seen = snowy > 0.0F ? metal::mix(grown, float3(frame.snow) * lit(normal.y < 0.0F ? -normal : normal), snowy) : grown;
     return float4(open * seen, 1.0F);
 }

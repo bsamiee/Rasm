@@ -18,9 +18,9 @@
 #include <string_view>
 #include <utility>
 
-#include "attachments.h"
-#include "attachments.hpp"
 #include "data/outcomes/borrowed.hpp"
+#include "hosts.h"
+#include "hosts.hpp"
 #include "interactions.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -724,7 +724,7 @@ auto Overlay::list_of(rhino_handle list) const -> std::shared_ptr<List> {
 
 namespace {
 
-auto binding_of(const rhino_overlay& overlay) -> std::expected<Binding, values::Rhino_error> {
+auto binding_of(const rhino_user_interface_object& overlay) -> std::expected<Binding, values::Rhino_error> {
     const auto id = std::bit_cast<ON_UUID>(overlay.viewport);
     return values::build_from([&overlay](unsigned int document, unsigned int bound) { return Binding{.owner = std::bit_cast<ON_UUID>(overlay.owner), .document = document, .viewport = bound}; },
         overlay.document == CRhinoDoc::NullRuntimeSerialNumber
@@ -754,18 +754,18 @@ auto attach_overlay(Scene& display, Overlays& shown, const Binding& binding, con
 }
 
 Attachment::Attachment(const std::shared_ptr<List>& list, std::shared_ptr<Overlay> overlay, rhino_handle host)
-    : Host{list->handle}, overlay_{std::move(overlay)}, host_{host} {
+    : Host{std::vector{list->handle}}, overlay_{std::move(overlay)}, host_{host} {
     overlay_->attach(list, host_);
 }
 
 Attachment::~Attachment() noexcept {
-    values::contain([this] { overlay_->detach(list(), host_, overlay_->last_at); });
+    values::contain([this] { overlay_->detach(lists().front(), host_, overlay_->last_at); });
 }
 
 auto Attachment::attached(const CRhinoViewport& viewport) const -> bool { return overlay_->binding.shows(viewport); }
 
 auto Attachment::shows(const CRhinoViewport& viewport) const -> bool {
-    const auto current = overlay_->list_of(list());
+    const auto current = overlay_->list_of(lists().front());
     return current && overlay_->shows(viewport) && !waits(*overlay_, *current, viewport);
 }
 
@@ -807,7 +807,7 @@ auto Attachment::redefined(Clock::time_point now) -> void {
             });
         };
         const auto departure_from = [&](const Part_reference& focused) {
-            const bool lost = focused.at.list == list() && !owner.entry && !std::ranges::any_of(owner.part_of(focused), live);
+            const bool lost = focused.at.list == lists().front() && !owner.entry && !std::ranges::any_of(owner.part_of(focused), live);
             const auto document = borrowed(CRhinoDoc::FromRuntimeSerialNumber(owner.focus_document));
             return lost ? std::optional{Departure{.document = document, .opener = document.and_then(opener_in)}} : std::nullopt;
         };
@@ -823,7 +823,7 @@ auto Attachment::redefined(Clock::time_point now) -> void {
     });
 }
 
-auto add_ui_object(Scene& display, Overlays& overlays, rhino_handle list, const rhino_overlay& overlay, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error> {
+auto add_ui_object(Scene& display, Overlays& overlays, rhino_handle list, const rhino_user_interface_object& overlay, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error> {
     return values::build_from(
         [&](const std::shared_ptr<List>& found, const Binding& binding) { return attach_overlay(display, overlays, binding, found, now); }, display.lists.copy(list), binding_of(overlay));
 }

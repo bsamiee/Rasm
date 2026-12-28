@@ -1,33 +1,42 @@
 internal import Effects
-@unsafe @preconcurrency internal import Metal
-internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private struct Backdrop: Sendable {
-    let name: String
-    let tags: [String: String]
-    let frames: [any BackgroundEffect]
-
-    init<Drawn: BackgroundEffect>(_ variant: String? = nil, _ make: (_ phase: Float) -> Drawn) {
-        (name, tags, frames) = (encodeName(Drawn.self), variant.map { name in ["variant": name] } ?? [:], [make(0), make(1)])
-    }
+private func shows(light: ClosedRange<Float> = 0.01...2, detail: ClosedRange<Float> = 1e-4...1) -> @Sendable (_ source: Picture, _ output: Picture) -> [Claim] {
+    { _, output in [Claim("light", output.light, in: light), Claim("detail against light", output.detail / output.light, in: detail)] }
 }
 
-private let backdrops = [
-    Backdrop { phase in
-        let drift = SIMD2<Float>(0.05, -0.04) * (1 + phase)
-        return PointGradient(
+private let drift = SIMD2<Float>(0.05, -0.04)
+
+private let scenes = [
+    EffectCase(
+        PointGradient(
             points: [
                 .init(position: SIMD2(0.2, 0.25), color: .blue, drift: drift), .init(position: SIMD2(0.8, 0.3), color: .purple, drift: -drift),
                 .init(position: SIMD2(0.5, 0.8), color: .orange, drift: SIMD2(drift.y, drift.x))
             ], speed: 0.4)
-    }, Backdrop("girih") { phase in Ornament(strap: .girih.with { strap in strap.contact += 0.2 * phase }) }, Backdrop { phase in StudioSweep(horizon: 0.5 + 0.1 * phase) },
-    Backdrop { phase in Aurora(altitude: 0.6 + 0.1 * phase) }, Backdrop { phase in Silk(angle: .degrees(22 + 20 * Double(phase))) }, Backdrop { phase in LightThreads(spread: 0.4 + 0.1 * phase) },
-    Backdrop("hexPulse") { phase in
-        Ornament.hexPulse.with { ornament in ornament.pulses = [.init(origin: SIMD2(0.5, 0.5), time: 0), .init(origin: SIMD2(0.3 + 0.2 * phase, 0.7), time: 0.2, strength: 0.8)] }
-    }, Backdrop("truchet") { phase in Ornament.truchet.with { ornament in ornament.strap.phase = phase } }, Backdrop("foldedColor") { phase in Silk.foldedColor.with { silk in silk.scale = 8 + phase } }, Backdrop { phase in LayeredRidges(sunHeight: 0.45 + 0.2 * phase) }
+    ) { _, output in
+        let (width, height) = (output.texels.width, output.texels.height)
+        let hue = { (x: Int, y: Int) in output[x, y].x / output[x, y].z }
+        return shows(light: 0.25...0.6, detail: 1e-4...0.2)(output, output) + [
+            Claim("red over blue beside the blue point", hue(0, 0), in: 0...0.4), Claim("red over blue beside the orange point", hue(width / 2, height - 1), in: 2...20)
+        ]
+    },
+    EffectCase([Float(0.5), 0.6].map { horizon in StudioSweep(horizon: horizon) }) { _, output in
+        let (top, bottom) = (output[0, 0].rgb.luminance, output[0, output.texels.height - 1].rgb.luminance)
+        return shows(light: 0.25...0.8, detail: 1e-4...0.2)(output, output) + [Claim("light of the floor against the wall", bottom / top, in: 1.5...5)]
+    }, EffectCase(Aurora(), answer: shows()), EffectCase(Silk(), ["preset": "silk"], answer: shows()),
+    EffectCase(Silk.foldedColor.with { silk in silk.scale = 9 }, ["preset": "foldedColor"], answer: shows()), EffectCase(LightThreads(), answer: shows()), EffectCase(LayeredRidges(), answer: shows())
+]
+
+private let ornaments = [
+    EffectCase([Float(0), 0.2].map { turn in Ornament(strap: .girih.with { strap in strap.contact += turn }) }, ["preset": "girih"], answer: shows(detail: 1e-3...1)),
+    EffectCase(Ornament.truchet, ["preset": "truchet"], answer: shows(detail: 1e-3...1)),
+    EffectCase(
+        Ornament.hexPulse.with { ornament in ornament.pulses = [.init(origin: SIMD2(0.5, 0.5), time: 0), .init(origin: SIMD2(0.3, 0.7), time: 0.2, strength: 0.8)] }, ["preset": "hexPulse"],
+        answer: shows(light: 1e-3...2, detail: 1e-3...1))
 ]
 
 private let patterns = [
@@ -44,17 +53,4 @@ private let grids = gridPatterns.map { name, pattern in EffectCase(PatternGrid(p
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal func registerBackgrounds() {
-    registerEffects(patterns + grids)
-
-    backdrops.forEach { backdrop in
-        registerMetalWorkload(backdrop.name, tags: backdrop.tags) { resolution async throws(RenderingError) in
-            let output = try resolution.output()
-            return Workload(into: output) { step, graph throws(RenderingError) in
-                try backdrop.frames[cycling: step].encode(to: output, into: &graph, context: EffectContext(time: Double(step % 2) * 0.75 + 0.5))
-            } answer: { _, picture in
-                [Claim("light", picture.light, in: 1e-4...4), Claim("detail against light", picture.detail / picture.light, in: 1e-6...1)]
-            }
-        }
-    }
-}
+internal func registerBackgrounds() { registerEffects(scenes + ornaments + patterns + grids) }

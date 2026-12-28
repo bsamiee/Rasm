@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Metal;
 using Rasm.ClangSharp;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.Metal.Commands;
 
@@ -67,10 +68,10 @@ public sealed unsafe class MaterialSampler : IDisposable {
                 material_domain over = planned;
                 material_environment around = domain.Surroundings.Parameters(pins);
                 material_sampler* made = null;
-                material_status status = MaterialLibrary.Table->sampler_create(form, instance, &over, &around, memory, pace.Parameters, &made, error);
+                material_status status = MetalMaterials.Interface->sampler_create(form, instance, &over, &around, memory, pace.Parameters, &made, error);
                 GC.KeepAlive(domain);
                 return (status, (nint)made);
-            }, static address => MaterialLibrary.Table->sampler_destroy((material_sampler*)address)).Map(static session => new MaterialSampler(session));
+            }, static address => MetalMaterials.Interface->sampler_destroy((material_sampler*)address)).Map(static session => new MaterialSampler(session));
         });
 
     [Description("Stops what is running and lets go of what was prepared")]
@@ -86,7 +87,7 @@ public sealed unsafe class MaterialSampler : IDisposable {
         => _session.Edited(design, instance, (address, program, owner, error) => {
             using PinnedMemory pins = new();
             material_environment* around = (material_environment*)surroundings.Map(stated => (nint)pins.Of<material_environment>(new[] { stated.Parameters(pins) })).IfNone(0);
-            material_status status = MaterialLibrary.Table->sampler_edit((material_sampler*)address, program, owner, around, error);
+            material_status status = MetalMaterials.Interface->sampler_edit((material_sampler*)address, program, owner, around, error);
             GC.KeepAlive(surroundings);
             return status;
         }, always: surroundings.IsSome);
@@ -119,7 +120,7 @@ public sealed unsafe class MaterialSampler : IDisposable {
             material_plane* first = pins.Of<material_plane>(planes.Map(plane => plane.Parameters(pins)).ToArray());
             material_measure measure;
             material_texel mean;
-            material_status status = MaterialLibrary.Table->sampler_write((material_sampler*)address, &stated, first, (nuint)planes.Count,
+            material_status status = MetalMaterials.Interface->sampler_write((material_sampler*)address, &stated, first, (nuint)planes.Count,
                 MaterialSurroundings.Pointer(rows.Map(static held => held.Texture)), rows.Map(static held => held.Mask).IfNone(0ul), parts, cancelled, share, &measure, &mean, error);
             GC.KeepAlive((points, planes, rows));
             return (status, *share < 1d ? Option<(material_measure Measure, material_texel Mean)>.None : Some((measure, mean)));
@@ -129,7 +130,7 @@ public sealed unsafe class MaterialSampler : IDisposable {
     public IO<Seq<PreparedStep>> Prepared
         => _session.InTurn(IO.lift(() => _session.Read(address => {
             material_sampled_stage* first = null;
-            nuint count = MaterialLibrary.Table->sampler_stages_read((material_sampler*)address, &first);
+            nuint count = MetalMaterials.Interface->sampler_stages_read((material_sampler*)address, &first);
             Seq<MaterialStep> steps = Design.Steps;
             return toSeq(new ReadOnlySpan<material_sampled_stage>(first, checked((int)count)).ToArray()).Map(row => new PreparedStep(
                 row.node < (uint)steps.Count ? Some(steps[(int)row.node]) : None, row.sampling, row.pitch > 0f ? Some(UnitsNet.Length.FromMeters(row.pitch)) : None)).Strict();

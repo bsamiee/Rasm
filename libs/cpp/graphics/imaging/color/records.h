@@ -112,9 +112,4 @@ template <auto& Only, typename Answers = Step_numbers>
     const auto with = [&](const auto call, const auto arguments) __attribute__((always_inline)) { return with_arguments(step, answers, place, call, arguments); };
     return stepped<Only>(color, site, with, Only);
 }
-
-template <auto& First, auto& Second, auto&... Rest>
-[[gnu::always_inline]] inline auto run(const float4 color, const Step_site site, const device uchar* const step) -> float4 {
-    return run<Second, Rest...>(run<First>(color, site, step), site, next_record(step));
-}
 #endif

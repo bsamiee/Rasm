@@ -11,7 +11,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Night_sight {
+typedef struct SUBJECT(tone) Night_sight {
     float candela PARAMETER(parameter_unit_one, 1.0e-6F, 1.0e+5F, "Luminance light 1 of the picture stands for, in candela for each square meter") USUAL(0.01F, 100.0F);
     float rods_alone PARAMETER(parameter_unit_one, 1.0e-6F, 1.0F, "Luminance below which the eye sees by its rods alone, without color") USUAL(0.005F, 0.01F);
     float cones_alone PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Luminance above which it sees by its cones alone, as by day") USUAL(3.0F, 6.0F);

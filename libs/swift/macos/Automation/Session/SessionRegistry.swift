@@ -107,10 +107,10 @@ public actor SessionRegistry {
                     switch (inventoried.state.running, followed.state.running) {
                     case (let counted?, let activity?):
                         .init(
-                            state: .running(.init(
-                                status: activity.status, active: activity.active, windows: activity.windows, usage: activity.usage, statusItems: counted.statusItems,
-                                statusItemFailure: counted.statusItemFailure, windowFailure: counted.windowFailure, inputFailure: counted.inputFailure)),
-                            language: followed.language)
+                            state: .running(
+                                .init(
+                                    status: activity.status, active: activity.active, windows: activity.windows, usage: activity.usage, statusItems: counted.statusItems,
+                                    statusItemFailure: counted.statusItemFailure, windowFailure: counted.windowFailure, inputFailure: counted.inputFailure)), language: followed.language)
                     case (nil, _), (_, nil): followed
                     }
                 }
@@ -166,27 +166,22 @@ public actor SessionRegistry {
         }
 
         mutating func list(
-            _ connection: Result<ServerConnection, AutomationError>, observing registration: Result<ServerConnection.Notifications, AutomationError>,
-            changes: AsyncStream<Void>.Continuation, recounting: Bool = false, matching: (NSRunningApplication) -> Bool
+            _ connection: Result<ServerConnection, AutomationError>, observing registration: Result<ServerConnection.Notifications, AutomationError>, changes: AsyncStream<Void>.Continuation,
+            recounting: Bool = false, matching: (NSRunningApplication) -> Bool
         ) async {
-            listed = await Result { () async throws(AutomationError) in
-                let instances = try await AutomationError.catching {
-                    try await RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) }
-                }
-                let records = connection.flatMap { server in
-                    Result { () throws(AutomationError) in try AutomationError.catching { try server.windows(reading: [.spaces, .title]) } }
-                }
-                let watch = records[case: \.success].flatMap { catalog in
-                    registration[case: \.success].map { events in
-                        Result { () throws(AutomationError) in
-                            try AutomationError.catching { try events.watch(Set(catalog.ids)) }
-                        }
-                    }
-                }
-                let windowFailure = AutomationError([records[case: \.failure], registration[case: \.failure], watch?[case: \.failure], watchFailure])
+            do throws(AutomationError) {
+                let instances = try await AutomationError.catching { try await RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) } }
+                let windowFailure: AutomationError?
                 let statusItemAvailability: AutomationError?
-                switch (connection, records) {
-                case (.success(let server), .success(let catalog)):
+                do throws(AutomationError) {
+                    let server = try connection.get()
+                    let catalog = try AutomationError.catching { try server.windows(reading: [.spaces, .title]) }
+                    let subscription: AutomationError?
+                    do throws(AutomationError) {
+                        let events = try registration.get()
+                        try AutomationError.catching { try events.watch(Set(catalog.ids)) }
+                        subscription = nil
+                    } catch { subscription = error }
                     let bars = catalog.menuBarWindows
                     switch bars {
                     case menuBarWindows where !recounting && counts != nil: ()
@@ -194,36 +189,41 @@ public actor SessionRegistry {
                         menuBarWindows = bars
                         await recount(using: server, changes: changes)
                     }
-                    let owned = Dictionary(grouping: try InstanceState.Window.listed(in: server, among: catalog), by: \.owner)
+                    let owned = Dictionary(grouping: try InstanceState.Window.listed(in: server, among: catalog)) { $0.owner }
                     windows = Dictionary(uniqueKeysWithValues: instances.compactMap { instance in owned[instance.process.pid].map { (instance.process, $0) } })
                     statusItemAvailability = counts?.failure
-                case (_, .failure(let failure)):
-                    let live = Set(instances.map(\.process))
+                    windowFailure = AutomationError([subscription, watchFailure])
+                } catch {
+                    let live = Set(instances.map { $0.process })
                     windows = windows.filter { process, _ in live.contains(process) }
-                    statusItemAvailability = failure
-                case (.failure(let failure), .success): statusItemAvailability = failure
+                    statusItemAvailability = error
+                    windowFailure =
+                        switch registration {
+                        case .success: AutomationError([error, watchFailure])
+                        case .failure(let failure): AutomationError([error, failure, watchFailure])
+                        }
                 }
-                let read = instances.map { instance in (instance, input(of: instance.process)) }
+                let read = instances.map { instance in (instance, input(of: instance.process)) }.filter { $0.0.isAlive }
                 inputs = Dictionary(uniqueKeysWithValues: read.map { instance, input in (instance.process, input) })
-                return OrderedDictionary(
-                    uniqueKeys: instances,
+                let present = OrderedDictionary(
+                    uniqueKeys: read.map { $0.0 },
                     values: read.map { instance, input -> InstanceState in
                         let observed = counts?.observed[instance.process]
                         let statusItems: Result<Int, AutomationError>? = observed.map(Result.success) ?? statusItemAvailability.map(Result.failure) ?? counts.map { _ in .success(0) }
-                        let status: InstanceState.Activity.Status =
+                        let (status, inputFailure): (InstanceState.Activity.Status, AutomationError?) =
                             switch input.isPending {
-                            case .success(true): .init(stall: .windowServer, thread: Result { () throws(Errno) in try MainThread(of: instance.process).state })
-                            case .success(false), .failure: .init(ready: instance.isFinishedLaunching)
+                            case .success(true): (.init(stall: .windowServer, thread: Result { () throws(Errno) in try MainThread(of: instance.process).state }), nil)
+                            case .success(false): (.init(ready: instance.isFinishedLaunching), nil)
+                            case .failure(let failure): (.init(ready: instance.isFinishedLaunching), failure)
                             }
-                        return .running(.init(
-                            status: status, active: instance.isActive, windows: windows[instance.process] ?? [], usage: nil, statusItems: statusItems,
-                            statusItemFailure: observed.flatMap { _ in statusItemAvailability }, windowFailure: windowFailure, inputFailure: input.isPending[case: \.failure]))
+                        return .running(
+                            .init(
+                                status: status, active: instance.isActive, windows: windows[instance.process] ?? [], usage: nil, statusItems: statusItems,
+                                statusItemFailure: observed.flatMap { _ in statusItemAvailability }, windowFailure: windowFailure, inputFailure: inputFailure))
                     })
-            }
-            switch listed {
-            case .success(let present): watched.removeAll { instance, tracked in tracked.state.exited != nil && present[instance] == nil }
-            case .failure: ()
-            }
+                listed = .success(present)
+                watched.removeAll { instance, tracked in tracked.state.exited != nil && present[instance] == nil }
+            } catch { listed = .failure(error) }
         }
 
         mutating func recordWatchFailure(_ failure: AutomationError) { watchFailure = failure }
@@ -355,10 +355,7 @@ public actor SessionRegistry {
         switch selected {
         case let process?:
             let app = try instance(process, matching: { $0 == installation.identifier })
-            switch installation.runs(app.application) {
-            case true: return try await AutomationError.catching { try await dictionaries.dictionary(of: app, prompting: prompting, by: deadline) }
-            case false: throw .absent
-            }
+            return try await AutomationError.catching { try await dictionaries.dictionary(of: app, in: installation, prompting: prompting, by: deadline) }
         case nil where prompting: throw .event(.invalidData)
         case nil: return try await AutomationError.catching { try await dictionaries.dictionary(of: installation, by: deadline) }
         }
@@ -381,18 +378,17 @@ public actor SessionRegistry {
 
     nonisolated func withSession<Value>(
         for process: ProcessInstance, matching: (String?) -> Bool, retaining: Bool = false, _ body: (ApplicationSession) async throws(AutomationError) -> Value
-    ) async throws(AutomationError) -> Value {
-        try await withSession(for: instance(process, matching: matching), retaining: retaining, body)
-    }
+    ) async throws(AutomationError) -> Value { try await withSession(for: instance(process, matching: matching), retaining: retaining, body) }
 
     private nonisolated func withSession<Value>(
         for app: RunningApplication, retaining: Bool, _ body: (ApplicationSession) async throws(AutomationError) -> Value
     ) async throws(AutomationError) -> Value {
         let owner = Owner.borrower(UUID())
-        let owners: Set<Owner> = switch retaining {
-        case true: [.retained, owner]
-        case false: [owner]
-        }
+        let owners: Set<Owner> =
+            switch retaining {
+            case true: [.retained, owner]
+            case false: [owner]
+            }
         let session = try await attach(app, for: owners)
         defer { await detach(app.process, owner: owner, matching: session) }
         try AutomationError.checkCancellation()
@@ -533,26 +529,22 @@ public actor SessionRegistry {
         }
         let origin: (writes: (CrashReport) -> Bool, source: Result<LogEntry.Source, AutomationError>) =
             switch (running, application) {
-            case (let running?, _):
-                ({ report in (report.launched != nil || report.date <= now) && report.isWritten(by: running.process) }, .success(.process(running.process)))
+            case (let running?, _): ({ report in (report.launched != nil || report.date <= now) && report.isWritten(by: running.process) }, .success(.process(running.process)))
             case (nil, let application?):
                 switch try AutomationError.catching({ try Installation(at: application.url) }) {
                 case let installation where !matching(installation.identifier): throw .outsideClaim
                 case let installation:
                     switch (Bundle(url: installation.url), selected) {
-                    case (let bundle?, let process?):
-                        ({ report in report.launched != nil && report.isWritten(by: process) && report.isWritten(by: bundle) }, .failure(.system(.noSuchProcess)))
-                    case (let bundle?, nil):
-                        ({ report in report.isWritten(by: bundle) }, bundle.executableURL.map { .success(.executable($0)) } ?? .failure(.absent))
+                    case (let bundle?, let process?): ({ report in report.launched != nil && report.isWritten(by: process) && report.isWritten(by: bundle) }, .failure(.system(.noSuchProcess)))
+                    case (let bundle?, nil): ({ report in report.isWritten(by: bundle) }, bundle.executableURL.map { .success(.executable($0)) } ?? .failure(.absent))
                     case (nil, _): ({ _ in false }, .failure(.absent))
                     }
                 }
             case (nil, nil):
                 ({ report in report.isWritten(by: Bundle.main) }, Result { () throws(AutomationError) -> LogEntry.Source in try .process(AutomationError.catching { try ProcessInstance.current() }) })
             }
-        let earliest = [since.map { since in now.addingTimeInterval(-(since / .seconds(1))) }, selected?.startDate].compactMap(\.self).max()
-        let floor = earliest ?? .distantPast
-        let reports = CrashReport.reports(since: floor, limit: limit, where: origin.writes)
+        let floor = max(since.map { now.addingTimeInterval(-($0 / .seconds(1))) } ?? .distantPast, selected?.startDate ?? .distantPast)
+        let reports = CrashReport.reports(since: floor, limit: limit) { report in report.date >= floor && origin.writes(report) }
         let sampled = selected.map { process in Result { () throws(FileError) in try process.samples(since: floor) } } ?? .success([])
         let logs = LogLine.newest(in: folders, since: floor, limit: limit) { line in find.map { text in line.text.localizedCaseInsensitiveContains(text) } ?? true }
         let unified: EncodedResult<[LogEntry]> =
@@ -581,7 +573,12 @@ public actor SessionRegistry {
             try await CrashReport.written(since: .now).forEach { found in
                 switch found {
                 case .success(let report):
-                    let reached = await held?.values.map(\.session).filter { report.isWritten(by: $0.instance.process) } ?? []
+                    let now = Date.now
+                    let reached =
+                        await held?.values.map(\.session).filter { session in
+                            let process = session.instance.process
+                            return report.isWritten(by: process) && (report.launched != nil || report.date <= now && Result(catching: process.presence) == .success(.living))
+                        } ?? []
                     await withDiscardingTaskGroup { group in reached.forEach { session in group.addTask { await session.emit(.reported(report: report)) } } }
                 case .failure(let failure): logger.warning("Diagnostic report could not be read", error: failure)
                 }

@@ -4,9 +4,12 @@ using System.Drawing;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -17,6 +20,19 @@ using UnitsNet;
 namespace Rasm.Imaging.Filters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public closed record PointSpread {
+    public sealed record Veiling(double DegreesPerPixel) : PointSpread;
+    public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working, float SpectralSpread = 1f) : PointSpread;
+    public sealed record Bokeh(Iris Iris, double Fringe, Vector4 Radii) : PointSpread;
+
+    public Fin<Picture> Convolved(Picture light, PixelExtent frame, WrapMode border)
+        => (this switch {
+            Veiling or Diffraction => PixelExtent.Validated(2 * frame.Width - 1, 2 * frame.Height - 1),
+            Bokeh bokeh => ImageFilter.TapsWithin(float.Abs(TensorPrimitives.MaxMagnitude([bokeh.Radii.X, bokeh.Radii.Y, bokeh.Radii.Z, bokeh.Radii.W])) * bokeh.Iris.Reach)
+                .Bind(static side => PixelExtent.Validated(side, side)),
+        }).Map(Picture (spread) => new Picture.Convolved(light, new Picture.Generated(spread, new ProceduralField.Spread(this)), border));
+}
 
 public closed record ImageFilter {
     public sealed record Gaussian(double SigmaX, double SigmaY, WrapMode Border) : ImageFilter {
@@ -38,7 +54,6 @@ public closed record ImageFilter {
     public sealed record Correlation(int Width, int Height, ImmutableArray<float> Weights, WrapMode Border) : ImageFilter;
     public sealed record Box(int Width, int Height) : ImageFilter;
     public sealed record Integral(bool Squares) : ImageFilter;
-    public sealed record Slopes(float Reach = 1f) : ImageFilter;
     public sealed record AdaptiveSharpen(float Amount, float Radius, float Onset, float Ceiling, Gamut Working) : ImageFilter;
     public sealed record Dilate(int Width, int Height, ImmutableArray<float> Probe) : ImageFilter;
     public sealed record Crop(Rectangle Region) : ImageFilter;
@@ -46,7 +61,6 @@ public closed record ImageFilter {
     public sealed record Residual(Picture Reference, Picture Estimate) : ImageFilter;
     public sealed record Transpose : ImageFilter;
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;
-    public sealed record RowMinimum : ImageFilter;
     public sealed record NormalScores : ImageFilter;
     public sealed record Bloom(int Levels, float Core = 1f, float Falloff = 0f) : ImageFilter {
         internal const int InitialOutlierSuppressionLevels = 1;
@@ -83,6 +97,8 @@ public closed record ImageFilter {
     public sealed record FilmGate(Imaging.Film.FilmGate Gate, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
         public Point Origin { get; init; }
     }
+    [Description("A picture as the film that sticks and burns at a time of its shot. Light passes it, 1 where no film is left, with the share of film in alpha")]
+    public sealed record Burned(FilmBurn Burn, NodaTime.Duration Time, HashSeed Strip) : ImageFilter;
     public sealed record Captured(SensorCapture Camera, HashSeed Frame, Gamut Working) : ImageFilter {
         [Description("Size of the whole picture and the first pixel of this part in it")]
         public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
@@ -124,7 +140,9 @@ public closed record ImageFilter {
     public sealed record Repair(Picture Holes, HoleFilling Filling) : ImageFilter;
     public sealed record FringeRemoval(float Radius, float Contrast, float Amount, float Hue, float HueWidth, Gamut Working) : ImageFilter;
     public sealed record FlickerRemoval(Picture Levels, Picture Steady, float Amount, float Limit) : ImageFilter;
-    public sealed record Foreground(Picture Matte, float Smoothness = 0.005f, float EdgeWeight = 0.1f, int Sweeps = 3) : ImageFilter;
+    public sealed record Foreground(Picture Matte, float Smoothness = 0.005f, float EdgeWeight = 0.1f, int Sweeps = 3) : ImageFilter {
+        public ForegroundPart Part { get; init; } = ForegroundPart.Cutout;
+    }
     public sealed record KuwaharaSectors(
         VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, float Impasto, Option<KuwaharaFinish> Finish = default) : ImageFilter {
         [Description("Taps across the longest sector, one where nothing blurs")]
@@ -152,10 +170,16 @@ public closed record ImageFilter {
     public sealed record Hatched(Seq<Hatch_layer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
         [Description("Direction of the hand")] public Angle Hand { get; init; } = Angle.FromDegrees(45d);
         [Description("Share in which strokes turn along the form")][Range(0f, 1f)] public float Following { get; init; } = 1f;
-        [Description("Pixels over which the form is averaged")] public double Smoothing { get; init; } = 1.5d;
-        [Description("Normals, positions, drawn strokes or other pictures rows follow together, in place of the picture itself")] public Seq<(Structure_source Kind, Picture Picture)> Guides { get; init; }
-        [Description("Share in which widths are set so that all layers lay as much ink as the picture is dark")][Range(0f, 1f)] public float Toning { get; init; }
+        [Description("Directions the rows follow, as Printing.Form measures them from strokes, surfaces, normals and pictures. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
+        [Description("Pixels over which the form of the picture is averaged")] public double Smoothing { get; init; } = 1.5d;
+        [Description("Share in which widths are set so that all layers together leave as much ink as the picture is dark")][Range(0f, 1f)] public float Toning { get; init; }
         [Description("Relief that moves the rows, and the pixels they move for its full slope")] public Option<(Hatch_relief Kind, Picture Picture, float Bend)> Relief { get; init; }
+        [Description("Near side of every outline in red and its far side in green, both on a drawn line. No row passes")] public Option<Picture> Outlines { get; init; }
+        [Description("Form the rows of each of the first eleven layers follow in place of the shared one, then its share of the tone in red and of its widths in green")]
+        public Seq<(Option<Picture> Form, Option<Picture> Area)> Grounds { get; init; }
+        [Description("Vectors that carry the rows of the frame before, how they read, and the seconds since that frame. Without them every frame is laid anew")]
+        public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
+        [Description("Share of its distance a row can stray as it moves with the picture before it is laid again")][Range(0f, 1f)] public float Slack { get; init; } = 0.5f;
         public uint Seed { get; init; }
     }
     public sealed record Stippled(int Dots, float LeastRadius, float GreatestRadius, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
@@ -251,9 +275,44 @@ public closed record DefectBounds {
 }
 
 [SmartEnum]
+public sealed partial class ForegroundPart {
+    [Description("The subject under its matte, over nothing")] public static readonly ForegroundPart Cutout = new();
+    [Description("Colors of the subject everywhere, without what lay behind it")] public static readonly ForegroundPart Subject = new();
+    [Description("Colors of what lay behind the subject")] public static readonly ForegroundPart Backdrop = new();
+}
+
+[SmartEnum]
 public sealed partial class ExtremumShape {
     public static readonly ExtremumShape Row = new();
     public static readonly ExtremumShape Column = new();
     public static readonly ExtremumShape Square = new();
     public static readonly ExtremumShape Octagon = new();
+}
+
+public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter> {
+    public static GuidedFilter Default { get; } = new();
+    public static Seq<DomainRule<GuidedFilter>> Domains { get; } = [DomainRule.Of(static (GuidedFilter state) => state.Guide, static _ => EffectFiles.Picture)];
+
+    [Description("Reference for edges. Uses this picture when empty.")]
+    public Option<string> Guide { get; init; }
+
+    public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(16d));
+
+    [Description("Pixels a side that share one average. Follows the radius when empty")]
+    public Option<int> Downsample { get; init; }
+    [Range(float.Epsilon, 1f)] public float EdgeTolerance { get; init; } = 0.04f;
+    [Description("Weight of a step in color beside a step in light. At 0 two colors of equal light run together")]
+    [Range(0f, 4f)] public float Color { get; init; } = 1f;
+
+    public EffectNeeds Needs => new() { Images = Guide.ToSeq() };
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Radius.Pixels(context.Canvas) switch {
+            < 0.5d => Option<EffectResult>.None,
+            var pixels =>
+                from imported in Guide.Traverse(context.Image).As()
+                let guide = imported.Map(frame => Picture.Of(frame, context.Encoding)).IfNone(input)
+                let radius = int.CreateSaturating(double.Round(pixels, MidpointRounding.AwayFromZero))
+                select Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.Guided(guide, radius, EdgeTolerance, context.Working) { Downsample = Downsample, Color = Color })),
+        };
 }

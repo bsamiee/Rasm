@@ -1,8 +1,8 @@
 using System.ComponentModel;
-using System.Numerics;
 using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Imaging.Shading;
 
 namespace Rasm.Metal.Simulation;
@@ -128,7 +128,7 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
 }
 
 public abstract unsafe class SimulationSolver : IDisposable {
-    private protected delegate scheduling_status FieldCall(nint solver, simulation_frame* frame, field_volume* volume, void** error);
+    private protected delegate scheduling_status FieldCall(nint solver, simulation_frame* frame, field_picture* volume, void** error);
 
     private readonly Lock _gate = new();
     private readonly NativeResource _state;
@@ -151,14 +151,17 @@ public abstract unsafe class SimulationSolver : IDisposable {
 
     private protected Option<T> Shared<T>(Func<nint, nint> read) where T : class, INativeObject => Read(state => Optional(Runtime.GetINativeObject<T>(read(state), owns: false)));
 
-    private protected IO<SolvedVolume> Solved<TQuantity>(SimulationFrame frame, TQuantity quantity, Vector3 origin, FieldCall call) where TQuantity : struct, Enum
+    private protected IO<SolvedVolume> Solved<TQuantity>(SimulationFrame frame, TQuantity quantity, FieldCall call) where TQuantity : struct, Enum
         => IO.lift(() => frame.Read(instant => Read(solver => {
-            field_volume found = default;
-            field_volume* volume = &found;
+            field_picture found = default;
+            field_picture* volume = &found;
             return SimulationLibrary.Called(error => call(solver, (simulation_frame*)instant, volume, error), quantity)
-                .Bind(_ => Optional(Runtime.GetINativeObject<IMTLTexture>((nint)volume->volume.texture, owns: false)).ToFin(Fault.Of(MetalReason.Missing, quantity)))
-                .Map(texture => new SolvedVolume(texture, *volume with { place = volume->place with { origin = origin } }, frame));
+                .Bind(_ => Held((nint)volume->picture.texture, quantity)).Map(texture => new SolvedVolume(texture, *volume, frame));
         })));
+
+    [Description("Texture a frame owns")]
+    private protected static Fin<IMTLTexture> Held(nint texture, object subject)
+        => Optional(Runtime.GetINativeObject<IMTLTexture>(texture, owns: false)).ToFin(Fault.Of(MetalReason.Missing, subject));
 
     public void Dispose() => _state.Dispose();
 }

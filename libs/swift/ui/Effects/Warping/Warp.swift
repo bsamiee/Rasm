@@ -109,44 +109,48 @@ public struct Warp: DrawnEffect {
             time: Float(frame.context.time))
     }
 
-    private func reach(of sampling: Warp_sampling, over moments: Data, extent: SIMD2<Float>) -> SIMD2<Float> {
-        var strongest = sampling
-        strongest.share = max(abs(Float(share.value)), abs(Float(share.value * share.least)))
+    private func reach(of sampling: Warp_sampling, over moments: AuthoredRecord, extent: SIMD2<Float>) -> SIMD2<Float> {
         let whole = Warp_box(low: .zero, high: extent)
-        return withUnsafePointer(to: strongest) { sampling in
-            moments.withUnsafeBytes { bytes in unsafe bytes.baseAddress.map { base in unsafe imaging_warp_reach(sampling, base, bytes.count, extent, whole).farthest } ?? .zero }
+        var chains = moments.bytes
+        chains.count = RecordArena.aligned(chains.count)
+        let farthest = withUnsafePointer(to: sampling) { sampling in
+            chains.withUnsafeBytes { bytes in unsafe imaging_warp_reach(sampling, bytes.baseAddress.unsafelyUnwrapped, bytes.count, extent, whole).farthest }
         }
+        return simd_min(farthest, extent)
     }
 
-    private func pictures(of maps: [(step: any WarpStep, map: WarpMap)]) -> [WarpMap.Picture] {
-        let followed = ([share] + maps.map(\.step.share)).compactMap(\.modulation).filter(\.readsPicture).map(WarpMap.Picture.coverage)
-        let read = followed + maps.compactMap(\.map.picture)
-        return read.enumerated().filter { index, picture in read.firstIndex(of: picture) == index }.map(\.element)
-    }
-
-    public func draw(in frame: EffectFrame) -> EffectDraw {
+    private func drawn<Failure: Error>(in frame: EffectFrame, _ amount: (Varying) throws(Failure) -> EffectAmount) throws(Failure) -> EffectDraw {
         let extent = frame.bounds.size.extent
-        let sampling = sampled(in: frame)
+        var sampling = sampled(in: frame)
+        let (value, following) = try amount(share).control
+        sampling.share = Float(following == nil ? value : share.value)
         let moments = moments(in: frame, of: sampling)
-        let payload = moments.reduce(into: Data()) { payload, maps in
-            let chain = maps.reduce(into: Data()) { chain, entry in chain.append(entry.map.step(share: entry.step.share, border: entry.step.border, at: frame.context.time)) }
-            payload.append(Data(elements: [metal_step_header(stride: UInt32(MemoryLayout<metal_step_header>.stride + chain.count), reserved: (0, 0, 0))]) + chain)
-        }
         let maps = Array(moments.joined())
-        let images = pictures(of: maps).map { picture in picture.image(in: frame.bounds.size) }
         let fits = moments.allSatisfy { maps in maps.count <= Int(warp_most_maps) } && maps.allSatisfy { entry in entry.map.rows <= Int(warp_most_rows) }
+        let chains = try moments.map { maps throws(Failure) in
+            AuthoredRecord.step(try maps.map { entry throws(Failure) in try entry.map.step(share: entry.step.share, border: entry.step.border, amount) })
+        }
+        let joined = chains.dropFirst().reduce(chains[0]) { chain, next in chain.followed(by: next) }
+        let record = AuthoredRecord(
+            effect_warp(sampling: sampling, numbers: content == .numbers ? 1 : 0, reserved: 0), following.map { following in [.varying(\.sampling.share, following: following.read(at: .element))] } ?? [])
         return maps.isEmpty
             ? .unchanged
             : EffectDraw(
-                WarpFunction.warp, effect_warp(share: share.record(at: frame.context.time), sampling: sampling, numbers: content == .numbers ? 1 : 0, reserved: 0), payload: payload, images: images,
-                reach: simd_min(reach(of: sampling, over: payload, extent: extent), extent), reads: maps.compactMap(\.map.texture), inlineFailure: fits ? nil : .textureInputs)
+                WarpFunction.warp, authored: record.followed(by: joined), images: maps.map { entry in entry.map.image }, reach: CGSize(reach(of: sampling, over: joined, extent: extent)),
+                reads: maps.compactMap { entry in entry.map.texture }, inlineFailure: fits ? nil : .textureInputs)
     }
+
+    public func draw(in frame: EffectFrame) -> EffectDraw { drawn(in: frame) { share in share.amount(in: frame) } }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         var laid = self
         laid.steps = try steps.enumerated().map { index, step throws(RenderingError) in try step.laid(over: source, session: textures.session.instance(index), into: &graph) }
-        try laid.draw(in: frame).encode(source: source, destination: textures.destination, in: frame, into: &graph, image: textures.image, limit: textures.limit)
+        let draw = try laid.drawn(in: frame) { share throws(RenderingError) in
+            let picture = share.follows?.readsPicture == true ? textures.picture : nil
+            return share.amount(in: frame, drawn: try picture.map { picture throws(RenderingError) in try Coverage.Raster(picture).amount(for: share.follows) })
+        }
+        try draw.encode(source: source, destination: textures.destination, in: frame, into: &graph, image: textures.image, limit: textures.limit)
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -173,10 +177,22 @@ extension WarpStep {
 
 extension EffectDraw {
     internal init(_ function: WarpFunction, _ record: some BitwiseCopyable, payload: Data = Data(), images: [Image?] = [], reach: SIMD2<Float>, reads: [any MTLTexture] = [], inlineFailure: InlinePass.Requirement? = nil) {
-        self.init(function, record, payload: payload, images: images, reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)), reads: reads, inlineFailure: inlineFailure)
+        self.init(function, record, payload: payload, images: images, reach: CGSize(reach), reads: reads, inlineFailure: inlineFailure)
     }
 }
 
-extension CGSize { internal var extent: SIMD2<Float> { SIMD2(Float(width), Float(height)) } }
+extension CGSize {
+    internal var extent: SIMD2<Float> { SIMD2(Float(width), Float(height)) }
+
+    internal init(_ extent: SIMD2<Float>) { self.init(width: CGFloat(extent.x), height: CGFloat(extent.y)) }
+}
+
+extension Following {
+    fileprivate func read(at reach: field_reach) -> Self {
+        var copy = self
+        copy.reach = reach
+        return copy
+    }
+}
 
 extension UnitPoint { internal var vector: SIMD2<Float> { SIMD2(Float(x), Float(y)) } }

@@ -62,9 +62,7 @@ struct RowInsertion {
 impl RowInsertion {
     fn move_row(self, row: u32) -> u32 { row + self.count * u32::from(row > self.after) }
 
-    fn move_reference(self, reference: RelativeCoord) -> Result<RelativeCoord, Refusal> {
-        with_row(reference, self.move_row(reference.row()))
-    }
+    fn move_reference(self, reference: RelativeCoord) -> Result<RelativeCoord, Refusal> { with_row(reference, self.move_row(reference.row())) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -78,7 +76,7 @@ where D: CellType + DataType {
         },
         refusal,
     };
-    let (index, bounds, definition) = match target {
+    let (index, replaced, definition) = match target {
         Target::Area { sheet, bounds } => (sheet, Dimensions::new(bounds.start, bounds.end), None),
         Target::Name { name, sheet } => {
             let (index, bounds, definition) = named_area(book, name, sheet).map_err(refused)?;
@@ -86,18 +84,17 @@ where D: CellType + DataType {
         }
     };
     (index < book.sheet_count()).ok_or_else(|| refused(Refusal::Sheet))?;
-    let Dimensions { start: (top, left), end: (last_row, right) } = bounds;
+    let Dimensions { start: (top, left), end: (last_row, right) } = replaced;
     Coord::try_new(last_row, right).map_err(|_| refused(Refusal::Area))?;
     (block.width() <= (right - left + 1) as usize).ok_or_else(|| refused(Refusal::Width))?;
     let bottom = top.saturating_add(block.height().saturating_sub(1).saturating_cast()).max(last_row);
     (Coord::try_new(bottom, right).is_ok() && (definition.is_some() || bottom == last_row)).ok_or_else(|| refused(Refusal::Height))?;
-    let replaced = bounds;
     let bounds = Dimensions { end: (bottom, right), ..replaced };
     let growth = bottom - last_row;
     let insertion = RowInsertion { after: last_row, count: growth };
 
-    let epoch = book.date1904().then(|| ExcelDateTime::from_ymd(1904, 1, 1)).transpose()
-        .map_err(|source| WorkbooksError::Write { cell: (top, left), source })?.map_or_default(|epoch| epoch.to_excel());
+    let epoch =
+        book.date1904().then(|| ExcelDateTime::from_ymd(1904, 1, 1)).transpose().map_err(|source| WorkbooksError::Write { cell: (top, left), source })?.map_or_default(|epoch| epoch.to_excel());
     let replacement = values(block, bounds.start)
         .map(|placed| {
             let (at, value) = placed?;
@@ -105,75 +102,83 @@ where D: CellType + DataType {
         })
         .collect::<Result<Vec<_>, _>>()?;
 
-    let sheet = book.sheet_mut(index)?;
-    merged_areas(sheet).try_for_each(|mut area| {
+    let original = book.sheet_mut(index)?;
+    merged_areas(original).try_for_each(|mut area| {
         area.start.0 = insertion.move_row(area.start.0);
         area.end.0 = insertion.move_row(area.end.0);
         let starts = bounds.contains(area.start.0, area.start.1);
         let first = replacement.partition_point(|&(at, _)| at.0 < area.start.0);
-        let safe = !overlap(bounds, area) || starts && !replacement[first..].iter().take_while(|&&(at, _)| at.0 <= area.end.0)
-            .any(|&(at, _)| at != area.start && area.contains(at.0, at.1));
+        let safe = !overlap(bounds, area) || starts && !replacement[first..].iter().take_while(|&&(at, _)| at.0 <= area.end.0).any(|&(at, _)| at != area.start && area.contains(at.0, at.1));
         safe.then_some(()).ok_or_else(|| refused(Refusal::Merged(area)))
     })?;
-    let formula_shifts = sheet.collection_to_hashmap().iter()
+    let formula_shifts = original
+        .collection_to_hashmap()
+        .iter()
         .filter_map(|(&(row, column), cell)| cell.formula_obj().map(|formula| ((row - 1, column - 1), formula)))
         .map(|(at, formula)| FormulaShift::prepare(at, formula, replaced, insertion))
         .filter_map(Result::transpose)
-        .collect::<Result<Vec<_>, _>>().map_err(refused)?;
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(refused)?;
 
-    definition.filter(|_| bottom > last_row).map(|Definition { holder, ordinal, references }| {
-        let sheet = book.sheet_mut(index)?;
-        let first_new_row = last_row + 2;
-        let last_occupied = iter::once(sheet.highest_row())
-            .chain(sheet.row_dimensions_to_hashmap().keys().copied())
-            .chain(sheet.tables().iter().map(|table| table.area().1.row_num()))
-            .chain(sheet.row_breaks().break_list().iter().map(|page_break| page_break.id().saturating_add(1)))
-            .chain(merged_areas(sheet).map(|area| area.end.0 + 1))
-            .max().unwrap_or_default();
-        (last_occupied < first_new_row || Coord::try_new(last_occupied.saturating_add(growth).saturating_sub(1), right).is_ok()).ok_or_else(|| refused(Refusal::Height))?;
-        let [first, last] = references;
-        let (start, end) = match first.row().cmp(&last.row()) {
-            cmp::Ordering::Greater => (with_row(first, bottom).map_err(refused)?, last),
-            _ => (first, with_row(last, bottom).map_err(refused)?),
-        };
-        let sheet_name = sheet.name().to_owned();
-        insert_rows(book, (index, &sheet_name), (first_new_row, growth))?;
+    definition
+        .filter(|_| bottom > last_row)
+        .map(|Definition { holder, ordinal, references }| {
+            let before_insertion = book.sheet_mut(index)?;
+            let first_new_row = last_row + 2;
+            let last_occupied = iter::once(before_insertion.highest_row())
+                .chain(before_insertion.row_dimensions_to_hashmap().keys().copied())
+                .chain(before_insertion.tables().iter().map(|table| table.area().1.row_num()))
+                .chain(before_insertion.row_breaks().break_list().iter().map(|page_break| page_break.id().saturating_add(1)))
+                .chain(merged_areas(before_insertion).map(|area| area.end.0 + 1))
+                .max()
+                .unwrap_or_default();
+            (last_occupied < first_new_row || Coord::try_new(last_occupied.saturating_add(growth).saturating_sub(1), right).is_ok()).ok_or_else(|| refused(Refusal::Height))?;
+            let [first, last] = references;
+            let (start, end) = match first.row().cmp(&last.row()) {
+                cmp::Ordering::Greater => (with_row(first, bottom).map_err(refused)?, last),
+                _ => (first, with_row(last, bottom).map_err(refused)?),
+            };
+            let sheet_name = before_insertion.name().to_owned();
+            insert_rows(book, (index, &sheet_name), (first_new_row, growth))?;
 
-        let definitions = match holder {
-            Some(owner) => book.sheet_mut(owner)?.defined_names_mut(),
-            None => book.defined_names_mut(),
-        };
-        let defined = &mut definitions[ordinal];
-        let before = mem::take(defined);
-        defined.set_name(before.name()).add_address(join_address(&sheet_name, &format!("{start}:{end}"))).set_hidden(before.hidden());
-        before.has_local_sheet_id().then(|| defined.set_local_sheet_id(before.local_sheet_id()));
+            let definitions = match holder {
+                Some(owner) => book.sheet_mut(owner)?.defined_names_mut(),
+                None => book.defined_names_mut(),
+            };
+            let defined = &mut definitions[ordinal];
+            let before = mem::take(defined);
+            defined.set_name(before.name()).add_address(join_address(&sheet_name, &format!("{start}:{end}"))).set_hidden(before.hidden());
+            before.has_local_sheet_id().then(|| defined.set_local_sheet_id(before.local_sheet_id()));
 
-        let sheet = book.sheet_mut(index)?;
-        shift_metadata(sheet, first_new_row, growth);
-        formula_shifts.into_iter().for_each(|shift| shift.apply(sheet));
-        let line = sheet.row_dimension(top + 1).cloned();
-        let styles = sheet.collection_by_row(top + 1).into_iter()
-            .filter_map(|cell| {
-                let column = cell.coordinate().col_num();
-                (left + 1..=right + 1).contains(&column).then(|| (column, cell.style().clone()))
-            })
-            .collect::<Vec<_>>();
-        (first_new_row..=bottom + 1).for_each(|row| {
-            line.as_ref().into_iter().for_each(|source| {
-                let target = sheet.row_dimension_mut(row);
-                target.set_style(source.style().clone());
-                source.custom_height().then(|| _ = target.set_height(source.height()));
+            let expanded = book.sheet_mut(index)?;
+            shift_metadata(expanded, first_new_row, growth);
+            formula_shifts.into_iter().for_each(|shift| shift.apply(expanded));
+            let line = expanded.row_dimension(top + 1).cloned();
+            let styles = expanded
+                .collection_by_row(top + 1)
+                .into_iter()
+                .filter_map(|cell| {
+                    let column = cell.coordinate().col_num();
+                    (left + 1..=right + 1).contains(&column).then(|| (column, cell.style().clone()))
+                })
+                .collect::<Vec<_>>();
+            (first_new_row..=bottom + 1).for_each(|row| {
+                line.as_ref().into_iter().for_each(|source| {
+                    let dimension = expanded.row_dimension_mut(row);
+                    dimension.set_style(source.style().clone());
+                    source.custom_height().then(|| _ = dimension.set_height(source.height()));
+                });
+                styles.iter().for_each(|(column, style)| _ = expanded.cell_mut((*column, row)).set_style(style.clone()));
             });
-            styles.iter().for_each(|(column, style)| _ = sheet.cell_mut((*column, row)).set_style(style.clone()));
-        });
-        Ok::<_, WorkbooksError>(())
-    }).transpose()?;
+            Ok::<_, WorkbooksError>(())
+        })
+        .transpose()?;
 
     let sheet = book.sheet_mut(index)?;
     clear(sheet, bounds);
     replacement.into_iter().for_each(|((row, column), (value, format))| {
         let cell = sheet.cell_mut((column + 1, row + 1)).set_cell_value(value);
-        format.filter(|_| cell.style().number_format().is_none_or(|format| format.format_code() == NumberingFormat::FORMAT_GENERAL)).into_iter().for_each(|id| {
+        format.filter(|_| cell.style().number_format().is_none_or(|existing| existing.format_code() == NumberingFormat::FORMAT_GENERAL)).into_iter().for_each(|id| {
             cell.style_mut().number_format_mut().set_number_format_id(id);
         });
     });
@@ -214,13 +219,13 @@ fn named_area(book: &Workbook, name: &str, context: Option<usize>) -> Result<(us
     let tokens = TokenStream::new(&formula).map_err(|_| Refusal::Area)?;
     let [token] = tokens.spans.as_slice() else { return Err(Refusal::Area) };
     (token.token_type == TokenType::Operand && token.subtype == TokenSubType::Range).then_some(()).ok_or(Refusal::Area)?;
-    let (sheet, address) = split_address(tokens.get(0).ok_or(Refusal::Area)?.value);
+    let (qualifier, address) = split_address(tokens.get(0).ok_or(Refusal::Area)?.value);
     let references = endpoints(address).map_err(|_| Refusal::Area)?;
-    let index = match sheet {
+    let index = match qualifier {
         "" => local.filter(|index| *index < sheets.len()).ok_or(Refusal::Sheet),
-        name => {
-            let name = name.replace("''", "'");
-            let mut matching = sheets.iter().enumerate().filter(|(_, sheet)| same_name(sheet.name(), &name));
+        _ => {
+            let sheet_name = qualifier.replace("''", "'");
+            let mut matching = sheets.iter().enumerate().filter(|(_, sheet)| same_name(sheet.name(), &sheet_name));
             let (index, _) = matching.next().ok_or(Refusal::Sheet)?;
             matching.next().is_none().then_some(index).ok_or(Refusal::Ambiguous)
         }
@@ -266,8 +271,8 @@ fn editable_value(value: Value<'_>, epoch: f64) -> Result<(CellValue, Option<u32
     Ok((cell, format))
 }
 
-fn clear(sheet: &mut Worksheet, bounds: Dimensions) {
-    let [start @ (top, left), end @ (bottom, right)] = [bounds.start, bounds.end].map(|(row, column)| (row + 1, column + 1));
+fn clear(sheet: &mut Worksheet, area: Dimensions) {
+    let [start @ (top, left), end @ (bottom, right)] = [area.start, area.end].map(|(row, column)| (row + 1, column + 1));
     let bounds = Dimensions { start, end };
     let cells = sheet.collection_to_hashmap_mut();
     match bounds.len().cmp(&cells.len().saturating_cast::<u64>()) {
@@ -278,8 +283,8 @@ fn clear(sheet: &mut Worksheet, bounds: Dimensions) {
     }
 }
 
-fn overlap(a: Dimensions, b: Dimensions) -> bool {
-    a.start.0 <= b.end.0 && b.start.0 <= a.end.0 && a.start.1 <= b.end.1 && b.start.1 <= a.end.1
+const fn overlap(left: Dimensions, right: Dimensions) -> bool {
+    left.start.0 <= right.end.0 && right.start.0 <= left.end.0 && left.start.1 <= right.end.1 && right.start.1 <= left.end.1
 }
 
 fn merged_areas(sheet: &Worksheet) -> impl Iterator<Item = Dimensions> + '_ {
@@ -309,15 +314,9 @@ impl FormulaShift {
                 let complete = contains(area.start) && contains(area.end);
                 let split = insertion.count > 0 && area.start.0 <= insertion.after && insertion.after < area.end.0;
                 ((!protected || complete) && !split).then_some(()).ok_or(Refusal::FormulaArea(area))?;
-                match insertion.move_row(area.end.0) == area.end.0 {
-                    true => None,
-                    false => {
-                        let (start, end) = (insertion.move_reference(start)?, insertion.move_reference(end)?);
-                        Some(match reference.contains(':') {
-                            true => format!("{start}:{end}"),
-                            false => start.to_string(),
-                        })
-                    }
+                if insertion.move_row(area.end.0) == area.end.0 { None } else {
+                    let (start, end) = (insertion.move_reference(start)?, insertion.move_reference(end)?);
+                    Some(if reference.contains(':') { format!("{start}:{end}") } else { start.to_string() })
                 }
             }
         };
@@ -368,24 +367,29 @@ fn shift_metadata(sheet: &mut Worksheet, first_new_row: u32, rows: u32) {
     });
 }
 
-fn insert_rows(book: &mut Workbook, (sheet, name): (usize, &str), (first, count): (u32, u32)) -> Result<(), umya_spreadsheet::XlsxError> {
+fn insert_rows(book: &mut Workbook, (sheet, name): (usize, &str), (first, growth): (u32, u32)) -> Result<(), umya_spreadsheet::XlsxError> {
     book.read_sheet_collection()?;
     let mut names = mem::take(book.defined_names_mut());
     let global = names.len();
     let worksheets = book.sheet_collection_mut()?;
-    let other_sheets = worksheets.iter_mut().enumerate().filter(|(index, _)| *index != sheet).map(|(index, worksheet)| {
-        let local = worksheet.defined_names_mut();
-        let count = local.len();
-        names.append(local);
-        (index, count)
-    }).collect::<Vec<_>>();
+    let other_sheets = worksheets
+        .iter_mut()
+        .enumerate()
+        .filter(|(index, _)| *index != sheet)
+        .map(|(index, worksheet)| {
+            let local = worksheet.defined_names_mut();
+            let count = local.len();
+            names.append(local);
+            (index, count)
+        })
+        .collect::<Vec<_>>();
     let home = worksheets[sheet].defined_names_mut();
     let keep = home.len();
     home.append(&mut names);
-    let inserted = book.insert_new_row(name, first, count);
-    let mut names = book.sheet_mut(sheet)?.defined_names_mut().split_off(keep).into_iter();
-    book.defined_names_mut().extend(names.by_ref().take(global));
-    let worksheets = book.sheet_collection_mut()?;
-    other_sheets.into_iter().for_each(|(index, count)| worksheets[index].defined_names_mut().extend(names.by_ref().take(count)));
+    let inserted = book.insert_new_row(name, first, growth);
+    let mut shifted = book.sheet_mut(sheet)?.defined_names_mut().split_off(keep).into_iter();
+    book.defined_names_mut().extend(shifted.by_ref().take(global));
+    let owners = book.sheet_collection_mut()?;
+    other_sheets.into_iter().for_each(|(index, count)| owners[index].defined_names_mut().extend(shifted.by_ref().take(count)));
     inserted
 }

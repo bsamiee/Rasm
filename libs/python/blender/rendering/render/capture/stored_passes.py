@@ -4,6 +4,7 @@ from collections.abc import Callable, Collection, Iterable
 from contextlib import ExitStack
 from functools import partial
 from itertools import chain
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Final
@@ -21,6 +22,7 @@ from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.writes import write
+from rasm.rasters.color.processors import color_space
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
@@ -29,11 +31,13 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.files import make_folder, remove_file
 from rasm.records.hashes import content_hash, file_hash
 from rasm.render.cameras.views import render_views
-from rasm.render.capture.passes import capture_passes
-from rasm.render.execution.render import rendered_as, rendered_scenes
+from rasm.render.capture.files import exr_format
+from rasm.render.capture.slots import private_slot
+from rasm.render.execution.render import framed_region, render, RenderCall, rendered_as, rendered_scenes
 from rasm.render.execution.replay import COLOR_PASS, EnginePass, LayerPasses, MOTION_PASS, ScenePasses, stored_layers, StoredTile, Tile
 from rasm.render.resolution.regions import Framing
-from rasm.render.view_layers.selection import used
+from rasm.render.view_layers.passes import enable_passes, PassRequest
+from rasm.render.view_layers.selection import layer_of, rendered_layers
 from rasm.render_jobs.queues.inventory import tile_regions
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -97,7 +101,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
         return accumulated(map(kept, rendered_scenes(scene))).map(lambda _: None)
 
     def remove(self, frame: int, /) -> Outcome[None]:
-        """Removes what is stored of a frame of every scene, once nothing reads it any more."""
+        """Removes what is stored of a frame of every scene, tiles of another size included, once nothing reads it any more."""
         return accumulated(remove_file(path) for path in self.folder.glob(f"*/{frame}_*.exr")).map(lambda _: None)
 
     # --- [TILES]
@@ -106,7 +110,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
         framing = Framing.of(scene.render)
         (_, tall), window = framing.bounds
         left, bottom, width, height = window.xbegin, tall - window.yend, window.width, window.height
-        reach = max(self.overlap, DENOISER_REACH if any(_denoises(scene, layer) and _cycles(layer, "use_pass_shadow_catcher") for layer in used(scene)) else 0)
+        reach = max(self.overlap, DENOISER_REACH if any(_denoises(scene, layer) and _cycles(layer, "use_pass_shadow_catcher") for layer in rendered_layers(scene)) else 0)
 
         def grown(x: int, y: int, across: int, up: int) -> tuple[int, int, int, int]:
             west, south = max(x - reach, 0), max(y - reach, 0)
@@ -117,7 +121,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
 
     def _stored(self, scene: bpy.types.Scene, frame: int, index: int, region: _Region, /) -> Outcome[StoredTile]:
         sample = SceneFrame(frame, scene.frame_subframe if frame == scene.frame_current else 0.0)
-        folder, stem = self.folder / content_hash(str, scene.name).hex(), f"{frame + sample.subframe if sample.subframe else frame}_{index}"
+        folder, stem = self.folder / content_hash(str, scene.name).hex(), f"{frame + sample.subframe if sample.subframe else frame}_{self.tile or 0}_{index}"
         names, (width, height) = _layer_names(scene), region.rendered[2:]
 
         def whole(path: Path) -> Outcome[Multilayer]:
@@ -157,7 +161,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
 
             return _staged(folder, made_in)
 
-        found = next((answer.value for path in sorted(folder.glob(f"{stem}-*.exr")) if intact(path) and isinstance(answer := whole(path), Ok)), None)
+        found = next((answer.ok for path in sorted(folder.glob(f"{stem}-*.exr")) if intact(path) and isinstance(answer := whole(path), Ok)), None)
         return (rendered() if found is None else Ok(found)).map(region.stored)
 
 
@@ -165,7 +169,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _layer_names(scene: bpy.types.Scene, /) -> tuple[str, ...]:
-    return tuple(layer.name for layer in used(scene))
+    return tuple(layer.name for layer in rendered_layers(scene))
 
 
 def _border(pixels: tuple[int, int, int, int], size: tuple[int, int], /) -> Rectangle:
@@ -193,7 +197,7 @@ def _joins(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /) -> bool:
 
 def _keep_noisy(scope: ExitStack, scene: bpy.types.Scene, /) -> Outcome[None]:
     noisy = {"cycles.use_denoising": False, "cycles.denoising_store_passes": True}
-    return accumulated(write(layer, noisy, scope=scope) for layer in used(scene) if _joins(scene, layer)).map(lambda _: None)
+    return accumulated(write(layer, noisy, scope=scope) for layer in rendered_layers(scene) if _joins(scene, layer)).map(lambda _: None)
 
 
 def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...], /) -> Outcome[ScenePasses]:
@@ -224,7 +228,7 @@ def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...],
 
         return accumulated(map(cleaned, views)).map(replaced)
 
-    return accumulated(map(finished, used(scene))).map(dict[str, LayerPasses])
+    return accumulated(map(finished, rendered_layers(scene))).map(dict[str, LayerPasses])
 
 
 def _as_noisy(tile: Tile, /) -> Tile:
@@ -269,6 +273,67 @@ def _denoise(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, held: LayerPass
         return call_operator(bpy.ops.cycles.denoise_animation, {"input_filepath": str(path), "output_filepath": str(done)}, override=override).map(lambda _: done)
 
     return written.bind(cleaned)
+
+
+def capture_passes(
+    scene: bpy.types.Scene,
+    sample: SceneFrame,
+    path: Path,
+    config: PyOpenColorIO.Config,
+    /,
+    *,
+    layers: tuple[str, ...] | None = None,
+    passes: frozenset[str] = frozenset(),
+    region: Rectangle | None = None,
+) -> Outcome[Path]:
+    """Renders a frame of a scene alone, without its effects, sequencer or own output, into a 32-bit multilayer EXR.
+
+    Args:
+        scene: Scene to render, back at its own frame afterwards.
+        sample: Frame and share of the way to the next.
+        path: File to write.
+        config: Color definitions, whose scene-linear space the file is in.
+        layers: View layers to render, `None` for those in use.
+        passes: Data paths of the passes to turn on for each layer beside those already on, such as `use_pass_z`.
+        region: Part of the frame the file holds alone, `None` for what the scene renders.
+
+    Returns:
+        The path, or the faults of a layer, a setting or the render.
+    """
+    settings = scene.render
+
+    def captured(chosen: tuple[bpy.types.ViewLayer, ...], space: PyOpenColorIO.ColorSpace) -> Outcome[Path]:
+        with ExitStack() as scope:
+            SceneFrame.preserve(scope, scene)
+            alone = write(
+                settings,
+                {
+                    "use_compositing": False,
+                    "use_sequencer": False,
+                    "use_render_cache": False,
+                    "use_file_extension": False,
+                    "use_stamp": False,
+                    "use_stamp_frame": True,
+                    "use_stamp_scene": True,
+                    "filepath": os.fsdecode(bpy.path.template_escape(os.fspath(path))),
+                },
+                scope=scope,
+            )
+            sample.apply(scene)
+            requests = tuple(PassRequest(layer=held.name, passes=passes | {"use_pass_combined"}) for held in chosen)
+            call = RenderCall(write=True, layers=tuple(held.name for held in chosen))
+            return (
+                alone
+                .bind(lambda _: private_slot(scope, scene))
+                .bind(lambda _: enable_passes(scene, requests, scope=scope))
+                .bind(lambda _: Ok(None) if region is None else framed_region(scope, settings, region, crop=True))
+                .bind(lambda _: scope.enter_context(exr_format(space.getName(), layered=True).held(settings.image_settings)))
+                .bind(lambda _: render(scene, call, namespace=__name__))
+                .bind(lambda files: Ok(path) if files else Error(Fault.of(Reason.FAILED, scene, path, member="a file of the render")))
+            )
+
+    chosen = Ok(rendered_layers(scene)) if layers is None else accumulated(layer_of(scene, name) for name in layers)
+    return chosen.bind(lambda held: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).bind(lambda space: captured(held, space)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

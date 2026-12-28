@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Arches.Commands;
+using Arches.Placement;
 using Arches.Viewport.Drawing;
 using Arches.Walls;
 using BitFaster.Caching;
@@ -10,7 +10,6 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
-using Rasm.Geometry.Statics;
 using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
@@ -188,7 +187,7 @@ internal static class ArchMenu {
             bool selected = current.Family == family;
             WidgetStyle style = Lettered(selected ? GuideDrawing.Active : s_quiet, note, selected);
             Option<Seq<ArchState>> available = family == current.Type.Family ? Some(targets) : Proposed(family.Types[0]).ToOption();
-            return (Tile: Choice(new Key.Named(family.Key).Under(ArchParameters.Family.Key), 2d * pad + WidthOf(theme, family.Title, style), family.Title, family.Forms,
+            return (Tile: Choice(new Key.Named(family.Key).Under(ArchParameters.Family.Key), 2d * pad + WidthOf(theme, family.Title, style), family.Title, ArchesPlugIn.Listed(family),
                 state.Press(ArchParameters.Family, _ => family), style, selected) with {
                 Caption = available.Map<Readout>(next => Caption(next[0])),
             }, Proposal: available);
@@ -320,16 +319,16 @@ internal static class ArchMenu {
                 Run(WallOpening.For(state.Document, current.Owner, restore: cut)), _ => GuideDrawing.Plan(current.Arch)),
             Action(new Key.Named(ArchEditing.Stones.EnglishName), keep ? "Copy stones" : "Split stones",
                 keep ? "Make numbered stone solids and keep the arches that cut the wall" : "Make each stone a solid, numbered from the left foot", split,
-                Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.DeleteInput, value: false), ScriptWord.Enter) with { Scripted = true })
+                Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.DeleteInput, value: false), MacroStep.Enter) with { Scripted = true })
                     .Run(state.Document, fromMenu: true) : Menu(ArchEditing.Stones)),
                 _ => Monoid.combine(state.Targets.Map(static held => s_numbers.GetValue(held.Arch, Numbered)))),
             current.Arch.Row.Rail.IsSome
                 ? Action(new Key.Named(ArchEditing.Straight), "Straighten row", "Lay the bays on a straight baseline", None,
                     state.Press("Straighten row", held => held.Arch.Rowed(held.Arch.Row with { Rail = None }).Map(held.With)), static _ => Widget.Empty)
                 : Action(new Key.Named(ArchEditing.AlongCurve), "Along curve", "Set a guide curve for the bays", None,
-                    Run(Menu(ArchPlacement.Definition, ScriptWord.Create(nameof(ArchEditing.Edit)), ScriptWord.Create(ArchEditing.AlongCurve))), static _ => Widget.Empty),
+                    Run(Menu(ArchPlacement.Definition, MacroStep.Word(nameof(ArchEditing.Edit)), MacroStep.Word(ArchEditing.AlongCurve))), static _ => Widget.Empty),
             Action(new Key.Named(nameof(ArchEditing.Edit)), "Edit values", "Enter dimensions, change one arch of a row or set a curve for the bays", None,
-                Run(Menu(ArchPlacement.Definition, ScriptWord.Create(nameof(ArchEditing.Edit)))), static _ => Widget.Empty),
+                Run(Menu(ArchPlacement.Definition, MacroStep.Word(nameof(ArchEditing.Edit)))), static _ => Widget.Empty),
         ];
         return [
             Change(ArchParameters.Ring, stone ? "Line only" : "Add stones", stone ? "Take the stones away" : "Lay stones on this line", None, Stones),
@@ -346,12 +345,7 @@ internal static class ArchMenu {
             Ink = Some<WidgetPaint>(GuideDrawing.Ink), Fill = WidgetStyleSheet.Tint(GuideDrawing.Ground, 0.91d),
             FontSize = Some<Scalar>(11d), Inset = new Vector2d(4d, 2d), Reveal = WidgetReveal.Always,
         };
-        Seq<Option<Point3d>> positions = arch.Stood.Bind(bay => bay.Section.ToSeq().Bind(section => {
-            Seq<Complex>[] faces = [.. section.FacesTo(bay.Floor)];
-            return ArchEditing.StoneOrder(section, toSeq(faces))
-                .Map(index => Load.Region(faces[index], 1d).Map(load => bay.At(load.At)).ToOption());
-        }));
-        return new Widget(positions.Map((position, index) => position.Map(point => new WidgetPart(
-            new Primitive.Label((index + 1).ToString(CultureInfo.CurrentCulture), point)) { Style = label, Role = WidgetRole.Measure })).Somes().ToSeq().Strict());
+        return new Widget(arch.Stood.Bind(ArchStone.Shown).Map((stone, index) => new WidgetPart(
+            new Primitive.Label((index + 1).ToString(CultureInfo.CurrentCulture), stone.Bay.At(stone.Unit.Middle))) { Style = label, Role = WidgetRole.Measure }).Strict());
     }
 }

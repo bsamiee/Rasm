@@ -18,6 +18,8 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+enum { material_stated_steps_limit = 8 };
+
 enum { material_shape_scales = 4, material_shape_octaves = 2 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -124,6 +126,8 @@ struct Surface_surroundings {
     float finest;
     metal::array<Differential, 2> runoff;
     Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it");
+    Differential level MEANING("Height of the surface a stage lies on with its relief evened out, valid only while a film that flows over it runs"){};
+    float spanned MEANING("Meters of relief that height evens out, 0 where nobody asked") = 0.0F;
     uint region;
     MATERIAL_PROPERTIES(NOTHING, AROUND_MEMBER, NOTHING)
 
@@ -134,6 +138,11 @@ struct Surface_surroundings {
         const float2 turned = bearing(heading);
         const float2 tilted = bearing(lean);
         return up * tilted.x + (right * turned.x + metal::cross(up, right) * turned.y) * tilted.y;
+    }
+
+    [[gnu::always_inline]] auto settled(const Dual<2> depth, const float3 grains) const -> Surface_surroundings {
+        const Dual<2> whole = loose + depth;
+        return with<&Surface_surroundings::loose, &Surface_surroundings::matter>(*this, whole, metal::mix(matter, grains, metal::saturate(safe_div(depth.value, whole.value))));
     }
 
     auto shape(const float reach) const -> Surface_shape {

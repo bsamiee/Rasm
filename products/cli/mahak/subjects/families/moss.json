@@ -8,15 +8,7 @@
             { "stage": "material_litter", "base": "reindeer_lichen" }
         ]
     },
-    {
-        "name": "forest-carpet",
-        "reference": "Moss Forest Ground_Textures",
-        "width": 1.0,
-        "formed": [
-            { "stage": "material_bed", "base": "trodden_clay" },
-            { "stage": "material_litter", "base": "moss_shoots" }
-        ]
-    },
+    { "name": "forest-carpet", "reference": "Moss Forest Ground_Textures", "width": 1.0, "formed": [{ "chain": "trodden_clay" }, { "stage": "material_litter", "base": "moss_shoots" }] },
     {
         "name": "cobblestone",
         "reference": "Mossy Cobblestone Ground_11445_Poliigon",
@@ -54,7 +46,7 @@
         "reference": "Mossy Concrete Wall_12393_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_concrete", "base": "steel_formed" },
+            { "chain": "steel_formed_concrete_wall" },
             { "stage": "material_growth", "base": "algae", "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } },
             { "stage": "material_growth", "base": "moss", "matter": { "fresh": { "color": [0.13, 0.12, 0.03] }, "aged": { "color": [0.07, 0.062, 0.025] } } }
         ]
@@ -64,7 +56,7 @@
         "reference": "Mossy Grassy Field Ground_12588_Poliigon",
         "width": 24.0,
         "formed": [
-            { "stage": "material_bed", "base": "trodden_clay" },
+            { "chain": "trodden_clay" },
             { "stage": "material_litter", "base": "straw", "debris": { "straw": { "color": [[0, [0.2, 0.17, 0.07]]], "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } },
             { "stage": "material_litter", "base": "sparse_grass", "leaves": { "blade": { "fading": 0.5, "dying": 0.35, "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } }
         ]

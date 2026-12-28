@@ -20,7 +20,7 @@ enum { effect_sky_most_fogs = 8, effect_sky_most_fog_samples = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct effect_sky_fog {
+typedef struct SUBJECT(light) effect_sky_fog {
     imaging_density_transfer paint MEANING("Color by thickness, and the glow around the sun. An extinction below 0 and a full share of the light behind lay it over a picture like a veil");
     metal_varying_parameters density MEANING("Factor on the extinction over the picture");
     metal_varying_parameters cover MEANING("Share of the fog over the ground");

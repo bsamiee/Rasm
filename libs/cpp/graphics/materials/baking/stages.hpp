@@ -47,10 +47,8 @@ struct Surface_cut {
 };
 
 struct Stage_points {
-    std::string kernel;
-    std::vector<id<MTLTexture> _Nullable> textures{};
-    std::vector<scheduling::Argument> arguments{};
-    std::vector<scheduling::Argument> around{};
+    std::vector<scheduling::Argument> arguments;
+    std::uint32_t closing;
 };
 
 struct Stages {
@@ -66,6 +64,7 @@ struct Stages {
     std::optional<Placement_maps> placement{};
     std::optional<Stage_points> points{};
     std::uint32_t side{};
+    std::uint32_t parts{1U};
     bool keeping{};
 
     auto open(std::shared_ptr<const Program> stated) -> void;
@@ -75,6 +74,8 @@ struct Stages {
     auto formings() const -> std::span<const Forming_plan> { return plans_; }
 
     auto dispatches_of(const Forming_plan& plan, const Forming_step& step) const -> std::vector<Dispatch>;
+
+    auto at_points(scheduling::Pass pass) const -> scheduling::Pass;
 
     auto tile_texels() const -> std::size_t { return std::size_t{side} * side; }
 
@@ -121,6 +122,7 @@ private:
     bool losing_{};
     bool sampled_{};
     std::vector<float> sunk_{};
+    std::vector<float> spans_{};
     id<MTLBuffer> _Nullable depths_{};
     std::unordered_map<std::string, id<MTLBuffer>> scratch_{};
     std::vector<Surface_cut> kept_{};

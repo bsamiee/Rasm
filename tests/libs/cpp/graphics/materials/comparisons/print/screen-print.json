@@ -5,8 +5,7 @@
         "families": ["silkscreen", "serigraph"],
         "formed": [
             { "stage": "picture", "file": "pictures/parrots.jpg", "width": 0.24 },
-            { "stage": "print_process", "base": "screen_print" },
-            { "stage": "paper_sheet", "size": [0.3, 0.22] }
+            { "stage": "print", "base": "screen_print", "sheet": { "paper": { "size": [0.3, 0.22] } } }
         ]
     },
     {
@@ -15,8 +14,7 @@
         "families": ["silkscreen", "serigraph"],
         "formed": [
             { "stage": "picture", "file": "pictures/parrots.jpg", "width": 0.24 },
-            { "stage": "print_process", "base": "screen_print_on_dark" },
-            { "stage": "paper_sheet", "size": [0.3, 0.22] }
+            { "stage": "print", "base": "screen_print_on_dark", "sheet": { "paper": { "size": [0.3, 0.22] } } }
         ]
     }
 ]

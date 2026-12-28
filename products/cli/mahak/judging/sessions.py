@@ -338,7 +338,7 @@ def rubric(medium: Medium, /) -> str:
 
 def diagnosis(comparison: Comparison, judgment: Judgment, /) -> Session[Diagnosis] | None:
     """Shows a judge the most severe of its own marks at full size beside the reference, once its blind answers are in, and nothing to one that marked nothing."""
-    opposite = {own.file: other for own, other in comparison.matched}
+    opposite = {own.file: other for own, other in comparison.matching.pairs}
 
     def placed(nth: int, mark: Difference, /) -> tuple[Mapping[str, Frame], Difference]:
         defect, name = mark.defect, f"{Side.CANDIDATE}-{nth}.webp"

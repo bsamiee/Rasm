@@ -35,9 +35,9 @@ Files of the .NET workspace and the change each owns:
 |  [25]   | `products/apps/rhino/Directory.Build.{props,targets}`      | Plug-ins: `.rhp`, publishable, macOS, toolbar imports, Yak folder          |
 |  [26]   | `products/developer/roslyn/taraz/Directory.Build.*`        | Roslyn props, packability, linked engine, rule pages, package folders      |
 |  [27]   | `tests/Directory.Build.{props,targets}`                    | Kind from name, Rhino host from folder, runner packages, launch, Verify    |
-|  [28]   | `tests/benchmarks/dotnet/Directory.Build.props`            | BenchmarkDotNet references, portable PDBs, generated-project settings      |
+|  [28]   | `tests/benchmarks/dotnet/Directory.Build.props`            | Portable PDBs, settings of projects BenchmarkDotNet generates              |
 |  [29]   | `tests/products/apps/rhino/Directory.Build.props`          | `SupportedPlatforms` of plug-in suites                                     |
-|  [30]   | `tests/support/dotnet/Harness.props`                       | References every suite shares, harness of the host a project names         |
+|  [30]   | `tests/support/dotnet/Harness.props`                       | Shared references, fixtures and entry points, harness of a named host      |
 |  [31]   | `tests/support/dotnet/RhinoHost/*.targets`                 | Suites inside Rhino, beside an installed Rhino, or on its assemblies alone |
 |  [32]   | `tests/support/dotnet/MacOSHost/MacOSHost.{props,targets}` | App harness on macOS, unhosted library on other SDK hosts                  |
 |  [33]   | `libs/dotnet/rhino/*/buildTransitive/`                     | Plug-in layout, icons, Yak manifest, Grasshopper shell, analyzer settings  |
@@ -379,21 +379,38 @@ Projects under `tests/` state their references and the host they run in. Names, 
 - `*.Tests` projects are test applications (`Exe`, `IsTestApplication`, `IsTestProject`), `*.Benchmarks` projects are `Exe`, others are libraries
 - Projects in a folder named `rhino` run in Rhino. `TestHost` or `BenchHost` names another host, and an empty `<TestHost />` none
 - `*.Pure.Tests` projects there read Rhino's assemblies without starting it, as do suites that set `RhinoRuntimeAssetsOnly`
-- `Harness.props` references `Rasm.Testing` for suites and `LanguageExt.Core` for suites and benchmarks. Suites compiling with Roslyn get neither
+- `Harness.props` references `LanguageExt.Core` and `Rasm.Testing` for suites and registers `Fixtures`. Suites compiling with Roslyn get none of them
+- `Harness.props` references `LanguageExt.Core`, BenchmarkDotNet and `Rasm.Benchmarking` for benchmarks and compiles their entry point
 - `BeforeMicrosoftNETSdkTargets` loads `Harness.props` after the project body, so harnesses read what a project states before the SDK does
 - `tests/Directory.Build.targets` adds xUnit and the hang dump and crash dump extensions
 - Suites and benchmarks outside a host application start through `dotnet exec`, as a Linux app host's system loader loads a Nix runtime on NixOS alone
 - MSBuild copies `tests/testconfig.json` beside each test assembly as `$(AssemblyName).testconfig.json`, so direct launches match `dotnet test`
-- Suites fail on skips, warnings, or fewer than one test. Crashes and hangs write a dump, and the run prints its path
+- Suites fail on skips, warnings, or fewer than one test, which includes a filter that matches nothing
+- Crashes and hangs write a dump, and the run prints its path
+- Hosted suites have `test-host` and no `test`. Name both targets in a `run-many`, as `test` alone skips hosted suites and succeeds
 - `test` and `test-host` seed xUnit from the task hash, `explore` prints a fresh seed uncached, and `--seed=<n>` on `test` replays it
 - Each run stages reports privately, then the SDK's per-module results replace `.artifacts/dotnet/test/<project path>/<configuration>`
 - `tests/support/dotnet/Rasm.Testing` owns test scope and assertions, and `Rasm.Benchmarking` owns benchmark execution and profiles
 - `Rasm.Testing.Containers` owns image pins and shared server fixtures, and its cases hand out connection strings, buckets, and clients
-- Suites referencing a plug-in set `ReferenceOutputAssembly="false"`, `Private="false"`, and `OutputItemType="RhinoPlugIn"`
-- `ResolvePlugInBody="true"` on a plug-in `ProjectReference` references the plug-in's body assembly in place of its `.rhp`
-- That reference copies the body's native package assets for the suite's runtime identifier beside it
+- Suites reference their plug-in as any other project. The Rhino harness finds it under `products/apps/rhino` and passes its `.rhp` to the host
+- Suites compile against the plug-in's body assembly, and its native package assets are copied beside the suite
 
-Register `Fixtures` as an xunit assembly fixture and take resources inside the test body. `TakeAsync` registers result-aware settlement and `OwnAsync` registers async disposal. The test scope settles resources in reverse registration order and attempts every settlement after cancellation or failure. Use `Expect.FailedReason` for an expected reason and `Expect.Close` for a numerical tolerance with its units and norm chosen by the case. Build image expectations from an independent sample function through `PixelSamples` so the implementation under test cannot generate its own oracle.
+Subjects, what their projects state, and what a case opens:
+
+| [INDEX] | [SUBJECT]                | [STATED]                               | [CASE_OPENS]                          | [TARGET]                |
+| :-----: | :----------------------- | :------------------------------------- | :------------------------------------ | :---------------------- |
+|  [01]   | Library any system runs  | Nothing further                        | Subject                               | `test`                  |
+|  [02]   | Library macOS alone runs | `SupportedPlatforms` `macOS`           | Subject                               | `test`                  |
+|  [03]   | Metal                    | `TestHost` or `BenchHost` `metal`      | `MTLDevice.SystemDefault`             | `test-host`             |
+|  [04]   | AppKit                   | `TestHost` `appkit`                    | `DispatchQueue.MainQueue`             | `test-host`             |
+|  [05]   | Rhino                    | Folder `rhino`                         | `RhinoHost.RunAsync`, with `Headless` | `test-host -c headless` |
+|  [06]   | Grasshopper 2            | Folder `rhino`, package `Grasshopper2` | `RhinoHost.RunAsync`, with `Inert`    | `test-host -c headless` |
+
+- `RhinoHost.Headless` opens a document for its body, and `GrasshopperHost.Inert` a Grasshopper document in the state `Inert`
+- Rhino benchmarks open both in `[GlobalSetup]` through `RhinoBenchHost.OpenSession`, after `GrasshopperHost.Loaded` for Grasshopper
+- Suites naming `Grasshopper2` get `Rasm.Grasshopper`, and Grasshopper 2 loads before their first case
+
+Take `Fixtures` in the constructor of a test class and open resources inside the test body. `TakeAsync` registers result-aware settlement and `OwnAsync` registers async disposal. The test scope settles resources in reverse registration order and attempts every settlement after cancellation or failure. Use `Expect.FailedReason` for an expected reason and `Expect.Close` for a numerical tolerance with its units and norm chosen by the case. Build image expectations from an independent sample function through `PixelSamples` so the implementation under test cannot generate its own oracle.
 
 Rhino host harness:
 - `RhinoHost.targets` runs suites and benchmarks inside Rhino and references the library its sources open sessions with
@@ -431,7 +448,7 @@ Rhino host harness:
 
 Other hosts and benchmarks:
 - Metal suites and benchmarks set `TestHost` or `BenchHost` to `metal`. Eto suites use `TestHost` `appkit`
-- Eto suite sets `wpf` on Windows, where `WpfHost` runs the Eto WPF application on its own STA thread
+- `TestHost` `wpf` builds a WPF application. Eto suites set it on Windows, where `WpfHost` runs the application on its own STA thread
 - `MacOSHost.props` builds a macOS app on the matching SDK host. Other hosts build a library that compiles no source
 - That library references its projects for build order alone, which keeps the project graph the same on every system
 - Hosts other than Rhino commit the lock of the macOS app, and restores on other systems write theirs in `obj`
@@ -439,7 +456,6 @@ Other hosts and benchmarks:
 - `MacOSHost.targets` places the test configuration beside the managed assembly inside the app bundle
 - `MacOSHost.targets` drops the xUnit check for a .NET app host, as the Apple SDK supplies the bundle launcher
 - Benchmarks sit at `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj`
-- Benchmark folder props add `BenchmarkDotNet`, `BenchmarkDotNet.Annotations` and `Rasm.Benchmarking` to each benchmark project
 - BenchmarkDotNet writes `<benchmark>/.bdn/<id>/gen.csproj`, which the folder props release from lock files
 
 ## [07]-[PUBLISHING]
@@ -525,14 +541,16 @@ Upgrade:
 3. Update [Instances.cs](../plugins/shared/rhino/skills/host/scripts/Instances.cs) from nuget.org and build it to refresh its independent lock
 
 Add a suite:
-1. Create `tests/<source path>/<Name>.Tests.csproj` with a `Description`, its subject and the packages and projects its sources name
-2. For a Metal or AppKit host, set `TestHost`. Suites in a `rhino` folder run in Rhino, and their solution entry takes `Type="Rhino Tests"`
-3. Add it to `Workspace.slnx` and write its lock as for a library
+1. Create `tests/libs/dotnet/<category>/<Assembly>/<Assembly>.Tests.csproj`, or `tests/products/<path>/<Name>.Tests.csproj` for a product
+2. Give it a `Description`, its subject, the packages and projects its sources name, and what `[06]-[TESTING]` lists for its host
+3. Add it to `Workspace.slnx`, with `Type="Rhino Tests"` for a suite in Rhino, and write its lock as for a library
+4. Write the lock of a Metal or AppKit suite on a Mac (`run-on darwin nx restore <project>`), as other systems cannot restore the macOS app
 
 Add a benchmark suite:
 1. Create `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj` with a `Description`, the measured project and what its sources name
 2. For a Metal host, set `BenchHost`. Benchmarks under `rhino/` run in Rhino, and their solution entry takes `Type="Rhino Benchmarks"`
-3. Add it to `Workspace.slnx`, write its lock, and name the change turning each class red in `docs/benchmarks/csharp.md`
+3. Add it to `Workspace.slnx`, write its lock as for a suite, and name the change turning each class red in `docs/benchmarks/csharp.md`
+4. Run `nx bench <project> -c proxy` until `main` holds the project, as a comparison fails where the merge base lacks it
 
 ## [09]-[TRAPS]
 

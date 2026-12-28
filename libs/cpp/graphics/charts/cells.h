@@ -10,8 +10,7 @@
 #include "graphics/shading/value_scale.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/textures.h"
 #else
 #include "graphics/scheduling/plan.h"
@@ -53,7 +52,7 @@ typedef struct chart_lattice {
     chart_cell cell;
 } chart_lattice;
 
-typedef struct chart_isolines {
+typedef struct SUBJECT(form) chart_isolines {
     float origin MEANING("Value of a heavy line");
     float interval PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rise from one line to the next, in decades on a logarithmic scale. 0 for no lines");
     float every PARAMETER(parameter_unit_one, 1.0F, INFINITY, "Lines from one heavy line to the next") USUAL(4.0F, 10.0F);
@@ -61,7 +60,7 @@ typedef struct chart_isolines {
     packed_float4 ink MEANING("Straight linear color");
 } chart_isolines;
 
-typedef struct chart_scaled {
+typedef struct SUBJECT(form) chart_scaled {
     chart_frame frame;
     chart_lattice lattice;
     value_scale scale;
@@ -83,7 +82,7 @@ typedef struct chart_scaled {
     hatch_family hatch;
 } chart_scaled;
 
-typedef struct chart_cells {
+typedef struct SUBJECT(form) chart_cells {
     chart_column values MEANING("Numbers of the cells, row after row");
     uint32_t columns PARAMETER(parameter_unit_one, 1U, 0xFFFFFFFFU, "Cells in a row");
     uint32_t left MEANING("Column of the picture that takes the first cell, so a new column of a ring lands at its place");
@@ -114,7 +113,7 @@ typedef struct chart_bin {
     uint32_t most;
 } chart_bin;
 
-typedef struct chart_binning {
+typedef struct SUBJECT(form) chart_binning {
     chart_lattice lattice;
     chart_column across;
     chart_column up;
@@ -124,7 +123,7 @@ typedef struct chart_binning {
     chart_statistic statistic MEANING("What the picture of the cells holds");
 } chart_binning;
 
-typedef struct chart_crowding {
+typedef struct SUBJECT(form) chart_crowding {
     packed_float2 handover PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rows in a cell at which marks begin to give way to it, and at which they are gone. Marks stay where both are 0");
     float thinning PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Opacity a mark divides by for each neighbor in its cell") USUAL(0.0F, 1.0F);
 } chart_crowding;
@@ -142,9 +141,8 @@ static_assert(sizeof(chart_crowding) == 12U && alignof(chart_crowding) == 4U);
 
 // --- [CELLS]
 
-MEANING("Column and row of the cell nearest a place, where a cell is 1 across and 1 up")
-
-static inline packed_float2 chart_lattice_cell(const chart_lattice lattice, const float across, const float up) {
+MEANING("Column and row of the cell nearest a place, where a cell is 1 across and 1 up") static inline packed_float2 chart_lattice_cell(
+    const chart_lattice lattice, const float across, const float up) {
     const float squeezed = 0.75F;
     const float below = SCALAR(floor)(up - 0.5F);
     const float above = below + 1.0F;
@@ -161,9 +159,8 @@ static inline packed_float2 chart_lattice_cell(const chart_lattice lattice, cons
     return lattice.cell == chart_cell_rectangular ? square : lower_nearer ? lower : upper;
 }
 
-MEANING("Number of the cell a pair of values falls into, counted row after row. 0xFFFFFFFF beside all cells")
-
-static inline uint32_t chart_lattice_index(const chart_lattice lattice, const float across, const float up) {
+MEANING("Number of the cell a pair of values falls into, counted row after row. 0xFFFFFFFF beside all cells") static inline uint32_t chart_lattice_index(
+    const chart_lattice lattice, const float across, const float up) {
     const float columns = (float)lattice.columns;
     const float rows = (float)lattice.rows;
     const packed_float2 cell = chart_lattice_cell(lattice, columns * value_scale_share(lattice.across, across), rows * value_scale_share(lattice.up, up));
@@ -173,9 +170,7 @@ static inline uint32_t chart_lattice_index(const chart_lattice lattice, const fl
     return inside ? row * lattice.columns + column : 0xFFFFFFFFU;
 }
 
-MEANING("Share by which a cell of so many rows stands in for its marks")
-
-static inline float chart_handover_share(const chart_crowding crowding, const float rows) {
+MEANING("Share by which a cell of so many rows stands in for its marks") static inline float chart_handover_share(const chart_crowding crowding, const float rows) {
     const float start = crowding.handover.x;
     const float width = crowding.handover.y - start;
     const float share = width > 0.0F ? value_scale_clipped((rows - start) / width) : rows > start ? 1.0F : 0.0F;
@@ -186,9 +181,7 @@ static inline float chart_handover_share(const chart_crowding crowding, const fl
 
 // --- [LATTICES]
 
-MEANING("Bytes the bins of all cells take, with their categories")
-
-static inline size_t chart_bins_size(const chart_binning binning) {
+MEANING("Bytes the bins of all cells take, with their categories") static inline size_t chart_bins_size(const chart_binning binning) {
     const size_t cells = binning.lattice.columns * (size_t)binning.lattice.rows;
     return cells * (sizeof(chart_bin) + binning.categories * sizeof(uint32_t));
 }
@@ -198,9 +191,8 @@ typedef struct chart_run {
     uint32_t count;
 } chart_run;
 
-MEANING("A picture stretched over a page, its first row at the top, colored without lines, gaps or relief")
-
-static inline chart_scaled chart_scaled_over(const value_scale scale, const uint32_t columns, const uint32_t rows, const float width, const float height) {
+MEANING("A picture stretched over a page, its first row at the top, colored without lines, gaps or relief") static inline chart_scaled chart_scaled_over(
+    const value_scale scale, const uint32_t columns, const uint32_t rows, const float width, const float height) {
     const value_scale across = value_scale_between(0.0F, (float)columns);
     const value_scale up = value_scale_between(0.0F, (float)rows);
     const chart_scaled scaled = {
@@ -215,9 +207,8 @@ static inline chart_scaled chart_scaled_over(const value_scale scale, const uint
 }
 
 MEANING("Cells of about a wanted size along one scale, so many of which repeat together. That many divide a power of 2, so their edges stay at the same values while the chart pans, and "
-        "when its origin moves by such a power")
-
-static inline chart_run chart_run_over(const value_scale scale, const float extent, const float size, const float together) {
+        "when its origin moves by such a power") static inline chart_run
+chart_run_over(const value_scale scale, const float extent, const float size, const float together) {
     const float low = value_scale_coordinate(scale, scale.lowest);
     const float high = value_scale_coordinate(scale, scale.highest);
     const float span = __builtin_fabsf(high - low);
@@ -233,9 +224,8 @@ static inline chart_run chart_run_over(const value_scale scale, const float exte
     return run;
 }
 
-MEANING("Cells laid over the whole of a rectangular frame, each about so many pixels wide")
-
-static inline chart_lattice chart_lattice_over(const chart_frame frame, const float size, const chart_cell cell) {
+MEANING("Cells laid over the whole of a rectangular frame, each about so many pixels wide") static inline chart_lattice chart_lattice_over(
+    const chart_frame frame, const float size, const chart_cell cell) {
     const float together = cell == chart_cell_hexagonal ? 2.0F : 1.0F;
     const chart_run across = chart_run_over(frame.across, frame.extent.x, size, together);
     const chart_run up = chart_run_over(frame.up, frame.extent.y, cell == chart_cell_hexagonal ? 0.8660254F * size : size, together);
@@ -255,8 +245,8 @@ typedef struct chart_scaled_drawing {
 
 static_assert(sizeof(chart_scaled_drawing) == sizeof(chart_scaled) + 24U && alignof(chart_scaled_drawing) == 8U);
 
-[[gnu::nothrow]] MEANING("Passes that color a picture of values on its scale") size_t
-    chart_scaled_plan(const chart_scaled_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that color a picture of values on its scale") size_t chart_scaled_plan(
+    const chart_scaled_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 typedef struct chart_bins_drawing {
     chart_binning binning;
@@ -269,8 +259,8 @@ typedef struct chart_bins_drawing {
 
 static_assert(sizeof(chart_bins_drawing) == 344U && alignof(chart_bins_drawing) == 8U);
 
-[[gnu::nothrow]] MEANING("Passes that sort rows into cells and state what each holds. The columns stay where they are, so the caller keeps their memory on the GPU") size_t
-    chart_bins_plan(const chart_bins_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that sort rows into cells and state what each holds. The columns stay where they are, so the caller keeps their memory on the GPU") size_t chart_bins_plan(
+    const chart_bins_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
@@ -362,7 +352,7 @@ static inline auto isoline_ink(const chart_isolines lines, const value_scale sca
     const float rise = value_scale_coordinate(scale, value) - value_scale_coordinate(scale, lines.origin);
     const auto drawn = [&](const float interval, const float width) {
         const float open = 1.0F - metal::smoothstep(crowded.x, crowded.y, steep / interval);
-        const float away = shading::periodic_distance(rise / interval) * interval / steep;
+        const float away = periodic_distance(rise / interval) * interval / steep;
         return open > 0.0F && width > 0.0F ? open * Shape_contour{away - 0.5F * width, slope / steep, width}.area() : 0.0F;
     };
     return lines.interval > 0.0F && steep > 0.0F ? metal::max(drawn(lines.interval, lines.widths.x), drawn(lines.interval * lines.every, lines.widths.y)) : 0.0F;

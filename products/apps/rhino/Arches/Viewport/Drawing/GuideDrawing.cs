@@ -79,7 +79,7 @@ internal static class GuideDrawing {
             (mark.Whole ? Seq(1d) : Seq(1d, -1d)).Map(side => Sided(arch, mark, side))));
         Widget struck = traced
             ? TracedProfile(arch, s_struck)
-            : Monoid.combine(strokes.Map(stroke => Arced(arch, stroke, stroke.Enclosing ? Ink : paint(stroke.Arc.Center))));
+            : Monoid.combine(strokes.Map(stroke => stroke.Straight ? Snapped(arch, stroke) : Arced(arch, stroke, stroke.Enclosing ? Ink : paint(stroke.Arc.Center))));
         Widget bridge = crown.Map(segment =>
             (Widget)Trace(new Primitive.Path(arch.At(segment.From), arch.At(segment.To)), s_struck)).IfNone(Widget.Empty);
         return marks + struck + bridge;
@@ -118,9 +118,32 @@ internal static class GuideDrawing {
         };
 
         Widget Caption(ScalarPoint at, Option<double> length = default)
-            => mark.Caption.Filter(_ => side > 0d).Map(text => (Widget)Label(
+            => mark.Subject.Filter(_ => side > 0d).Map(Said).Map(text => (Widget)Label(
                 length.Map(held => Readout.Of($"{text} {Readout.Length(held * arch.Length)}")).IfNone(text), at, LabelPlace.Beside)).IfNone(Widget.Empty);
     }
+
+    private static string Said(MarkSubject subject)
+        => subject switch {
+            MarkSubject.CenterDepth => "Center below the springing",
+            MarkSubject.CenterInside => "Inside",
+            MarkSubject.CenterOutside => "Outside",
+            MarkSubject.Chain => "Chain",
+            MarkSubject.CommonCircle => "Centers on one circle",
+            MarkSubject.Difference => "Difference",
+            MarkSubject.EquilateralTriangle => "Equilateral",
+            MarkSubject.Focus => "Focus",
+            MarkSubject.HalfDiagonal => "Half the diagonal of the span",
+            MarkSubject.JointAim => "Every joint aims here",
+            MarkSubject.MiddleOfSide => "Halfway up the triangle",
+            MarkSubject.Pin => "Pin",
+            MarkSubject.Return => "Returns",
+            MarkSubject.ReturnMidway => "Turns halfway",
+            MarkSubject.Reversal => "Turns over",
+            MarkSubject.RightTriangle => "Sides of 3, 4 and 5",
+            MarkSubject.Seat => "Crown seats here",
+            MarkSubject.String => "String",
+            MarkSubject.TwiceRise => "Twice the rise",
+        };
 
     private static Widget Measured(Arch arch, Mark.Measure mark, WidgetStyle style, double side, Complex direction, double length) {
         WidgetPart start = WidgetPart.Anchored(arch.At(Reflect(mark.From, side)));
@@ -134,7 +157,7 @@ internal static class GuideDrawing {
         WidgetPart spine = Traces(style, [new Primitive.Path(At(mark.From), At(mark.To)),
             .. Seq(mark.From, mark.To).Map<Primitive>(end => new Primitive.Path(At(end, -4d), At(end, 4d)))]);
         return start + spine
-            + (side > 0d ? Label(mark.Caption.Map(text => Readout.Of($"{text} {Readout.Length(length * arch.Length)}"))
+            + (side > 0d ? Label(mark.Subject.Map(Said).Map(text => Readout.Of($"{text} {Readout.Length(length * arch.Length)}"))
                 .IfNone(() => Readout.Length(length * arch.Length)),
                 At((mark.From + mark.To) / 2d), LabelPlace.Beside) : Widget.Empty);
     }
@@ -151,6 +174,12 @@ internal static class GuideDrawing {
             + (side > 0d ? Label(
                 Readout.Angle(double.Abs(to - from)),
                 ScalarPoint.Polar(plane, 1.75d * radius, (from + to) / 2d), LabelPlace.Beside) : Widget.Empty);
+    }
+
+    private static Widget Snapped(Arch arch, CompassStroke stroke) {
+        WidgetStyle style = stroke.Enclosing ? s_enclosing : s_struck;
+        return Monoid.combine(Seq(1d, -1d).Map(side => (Widget)Trace(new Primitive.Path(arch.At(Reflect(stroke.Arc.Start, side)), arch.At(Reflect(stroke.Arc.End, side))),
+            side > 0d ? style : style with { Opacity = Some(0.5d * style.Opacity.IfNone(1d)) })));
     }
 
     private static Widget Arced(Arch arch, CompassStroke stroke, ColorBinding paint) {

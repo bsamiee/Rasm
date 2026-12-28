@@ -49,6 +49,8 @@ auto carried(const imaging_hatching_work& work, std::span<const Hatch_layer> lay
 
 auto ruled(const imaging_hatching_work& work, const Hatch_layer& layer) -> Stripes {
     const auto& light = work.hatching.luminance;
+    const float ground = layer.tool == hatch_tool_knife ? 0.0F : 1.0F;
+    const float toward = 1.0F - (2.0F * ground);
     return {
         .spacing = layer.spacing,
         .pitch = layer.pitch,
@@ -59,8 +61,8 @@ auto ruled(const imaging_hatching_work& work, const Hatch_layer& layer) -> Strip
         .crowding = layer.crowding,
         .middle = 0.5F,
         .reach = 4.0F,
-        .tone = {-light.x, -light.y, -light.z, 0.0F},
-        .ground = 1.0F,
+        .tone = {toward * light.x, toward * light.y, toward * light.z, 0.0F},
+        .ground = ground,
         .slack = work.slack,
         .interval = work.interval,
         .level = 0U
@@ -89,7 +91,7 @@ auto planned(const imaging_hatching_work& work, const scheduling_request& reques
             const auto rows = ruled(work, layers[index]);
             const auto own = ground(index, 0U);
             const auto directions = own != Resource::none ? own : shared;
-            const auto pairs = imaging_hatching_role_rows + (2U * index);
+            const auto pairs = imaging_hatching_role_grounds + (2U * (hatch_most_grounds + index));
             const bool crowds = rows.crowding.x != 0.0F || rows.crowding.y != 0.0F;
             const Stripe_frame frame{.outlines = outlines, .motion = motion, .field = work.motion, .pairs = Stripe_pairs{.stripes = pairs, .waves = pairs + 1U}};
             return follows || crowds ? stripes(plan, rows, Stripe_grid::over(request.width, request.height, rows), follows ? directions : Resource::none, crowds ? picture : Resource::none, frame)

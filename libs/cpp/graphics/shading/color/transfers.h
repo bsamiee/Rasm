@@ -84,30 +84,15 @@ PRESET shading_transfer shading_transfer_acescc = {
     .law = shading_transfer_law_logarithmic,
     .below = shading_transfer_below_clipped,
     .greatest = 65504.0F,
-    .exponent = {0.0F, 0.0F, 0.0F},
-    .offset = {0.0F, 0.0F, 0.0F},
-    .logarithm =
-        {.log2_slope = {1.0F / 17.52F, 1.0F / 17.52F, 1.0F / 17.52F},
-            .log_side_offset = {9.72F / 17.52F, 9.72F / 17.52F, 9.72F / 17.52F},
-            .linear_side_slope = {1.0F, 1.0F, 1.0F},
-            .linear_side_offset = {0.0F, 0.0F, 0.0F},
-            .has_camera = 0U,
-            .linear_side_break = {0.0F, 0.0F, 0.0F},
-            .linear_slope = {0.0F, 0.0F, 0.0F}},
+    .logarithm = {.log2_slope = {1.0F / 17.52F, 1.0F / 17.52F, 1.0F / 17.52F}, .log_side_offset = {9.72F / 17.52F, 9.72F / 17.52F, 9.72F / 17.52F}, .linear_side_slope = {1.0F, 1.0F, 1.0F}},
     .segment = shading_transfer_segment_logarithmic,
     .joint = 0x1p-15F,
-    .lower =
-        {.log2_slope = {1.0F / 17.52F, 1.0F / 17.52F, 1.0F / 17.52F},
-            .log_side_offset = {9.72F / 17.52F, 9.72F / 17.52F, 9.72F / 17.52F},
-            .linear_side_slope = {0.5F, 0.5F, 0.5F},
-            .linear_side_offset = {0x1p-16F, 0x1p-16F, 0x1p-16F},
-            .has_camera = 0U,
-            .linear_side_break = {0.0F, 0.0F, 0.0F},
-            .linear_slope = {0.0F, 0.0F, 0.0F}},
-    .power = {0.0F, 0.0F, 0.0F},
-    .range = {.white = 0.0F, .peak = 0.0F},
-    .black = 0.0F,
-    .luminance = {0.0F, 0.0F, 0.0F}
+    .lower = {
+        .log2_slope = {1.0F / 17.52F, 1.0F / 17.52F, 1.0F / 17.52F},
+        .log_side_offset = {9.72F / 17.52F, 9.72F / 17.52F, 9.72F / 17.52F},
+        .linear_side_slope = {0.5F, 0.5F, 0.5F},
+        .linear_side_offset = {0x1p-16F, 0x1p-16F, 0x1p-16F}
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

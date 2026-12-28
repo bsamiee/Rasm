@@ -216,9 +216,9 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
                 {{definitions}}
             }
             """, "T:Hosts.First|T:Hosts.Second", kind: "PlugIn");
-        Assert.Equal(shell is null ? ["SHELL010"] : [], diagnostics.Select(static diagnostic => diagnostic.Id));
+        Assert.Equal(shell is null ? ["SHELL010"] : [], diagnostics.Select(static diagnostic => diagnostic.Id), StringComparer.Ordinal);
         Assert.Equal(shell is null ? [] : [shell], output.GetTypeByMetadataName("PlugInEntry")?.GetMembers().OfType<IMethodSymbol>()
-            .Where(static method => method.MethodKind is MethodKind.Ordinary).Select(static method => method.Name) ?? []);
+            .Where(static method => method.MethodKind is MethodKind.Ordinary).Select(static method => method.Name) ?? [], StringComparer.Ordinal);
     }
 
     public static TheoryData<string, string, string?, string> InvalidBindings

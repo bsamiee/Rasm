@@ -44,7 +44,7 @@ class Heard[T: Response](msgspec.Struct, frozen=True, kw_only=True):
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class Seat:
+class Panelist:
     """A judge at work in one run, with the questions it takes at once across every comparison and what its service refused for good."""
 
     judge: Judge
@@ -84,29 +84,29 @@ class Seat:
 class Panel(msgspec.Struct, frozen=True, dict=True):
     """The judges of a command, across every comparison."""
 
-    seats: tuple[Seat, ...]
+    members: tuple[Panelist, ...]
 
     @classmethod
     def of(cls, names: Iterable[str], /, *, at_once: int = 4) -> Outcome[Self]:
-        """Seats the judges named, and nobody where none is. Two models under one name are refused, as they would share a folder."""
+        """Gathers the judges named, and nobody where none is. Two models under one name are refused, as they would share a folder."""
 
-        def seated(judges: tuple[Judge, ...], /) -> Outcome[Self]:
+        def composed(judges: tuple[Judge, ...], /) -> Outcome[Self]:
             distinct = tuple(dict.fromkeys(judges))
             twice = next((judge.name for at, judge in enumerate(distinct) if judge.name in {other.name for other in distinct[:at]}), None)
-            seats = cls(tuple(Seat(judge, anyio.CapacityLimiter(1 if judge.client is None else at_once)) for judge in distinct))
-            return Ok(seats) if twice is None else Error(Fault.of(Reason.INVALID, twice, "Two judges go by this name, so give one of them another"))
+            panel = cls(tuple(Panelist(judge, anyio.CapacityLimiter(1 if judge.client is None else at_once)) for judge in distinct))
+            return Ok(panel) if twice is None else Error(Fault.of(Reason.INVALID, twice, "Two judges go by this name, so give one of them another"))
 
-        return accumulated(map(Judge.of, names)).bind(seated)
+        return accumulated(map(Judge.of, names)).bind(composed)
 
     @cached_property
-    def voices(self) -> int:
-        """How many of its judges are models of their own, as two names on one model count as one."""
-        return len({seat.judge.model.casefold() for seat in self.seats})
+    def independent(self) -> int:
+        """How many of its judges are independent, as two names on one model count as one."""
+        return len({member.judge.model.casefold() for member in self.members})
 
     def planned(self, comparison: Comparison, /) -> Mapping[str, Usage]:
         """Counts the blind questions each judge has no answer to yet, with their pictures."""
         blind = Questions.of(comparison).blind
-        return {seat.judge.name: _cost(session.pictures for session in blind if not seat.answers(comparison, session.identity(*seat.asked)).path.is_file()) for seat in self.seats}
+        return {member.judge.name: _cost(session.pictures for session in blind if not member.answers(comparison, session.identity(*member.asked)).path.is_file()) for member in self.members}
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -127,18 +127,18 @@ async def consulted(comparison: Comparison, panel: Panel, /) -> tuple[Judgment, 
     Returns:
         One judgment for each judge, in the order of the panel, and none for a comparison its own evidence voids. A judge that failed says why, one that has not answered yet says where its questions lie, and neither stops the others.
     """
-    if comparison.faults or not panel.seats:
+    if comparison.faults or not panel.members:
         return ()
     questions = Questions.of(comparison)
     match await to_thread.run_sync(drawn, comparison, questions.blind, Path(comparison.home) / "pictures"):
         case Error(faults):
             refusals = tuple(fault.message for fault in faults)
-            return tuple(Judgment(judge=seat.judge.name, asked=seat.judge.model, model=seat.judge.model, lacking=len(questions.blind), refusals=refusals) for seat in panel.seats)
+            return tuple(Judgment(judge=member.judge.name, asked=member.judge.model, model=member.judge.model, lacking=len(questions.blind), refusals=refusals) for member in panel.members)
         case _:
-            return await gathered(*(_heard(comparison, questions, seat) for seat in panel.seats))
+            return await gathered(*(_heard(comparison, questions, member) for member in panel.members))
 
 
-async def _heard(comparison: Comparison, questions: Questions, seat: Seat, /) -> Judgment:
+async def _heard(comparison: Comparison, questions: Questions, member: Panelist, /) -> Judgment:
     """Asks what a judge sees, wants and grades, each question by itself, and names the sides only once all of it is answered.
 
     A judge asked over a service also sees at full size what it pointed at. One who answers by hand gets every blind
@@ -147,10 +147,10 @@ async def _heard(comparison: Comparison, questions: Questions, seat: Seat, /) ->
     Returns:
         All it has answered so far, and what it still lacks.
     """
-    named = await _asked(comparison, seat, questions.recognitions)
+    named = await _asked(comparison, member, questions.recognitions)
     spots = dict(held.session.pointed(comparison, held.answer) for held in named if held.answer is not None)
-    compared = await _asked(comparison, seat, tuple(questions.preferences.values()))
-    rated = await _asked(comparison, seat, (*questions.assessments, *(questions.again or ())[1:], *(closer(comparison, spots) if seat.judge.client is not None else ())))
+    compared = await _asked(comparison, member, tuple(questions.preferences.values()))
+    rated = await _asked(comparison, member, (*questions.assessments, *(questions.again or ())[1:], *(closer(comparison, spots) if member.judge.client is not None else ())))
 
     asked = (*named, *compared, *rated)
     replies = tuple(held.reply for held in asked if held.reply is not None)
@@ -167,9 +167,9 @@ async def _heard(comparison: Comparison, questions: Questions, seat: Seat, /) ->
         )
 
     judgment = Judgment(
-        judge=seat.judge.name,
-        asked=seat.judge.model,
-        model=" and ".join(models) or seat.judge.model,
+        judge=member.judge.name,
+        asked=member.judge.model,
+        model=" and ".join(models) or member.judge.model,
         recognitions=spots,
         preferences={file: held.answer for file, held in zip(questions.preferences, compared, strict=True) if held.answer is not None},
         ratings=given(Side.CANDIDATE),
@@ -179,17 +179,17 @@ async def _heard(comparison: Comparison, questions: Questions, seat: Seat, /) ->
         lacking=len(unanswered),
     )
     if unanswered or comparison.anchor is not None:
-        return await _left(comparison, seat, unanswered, judgment)
+        return await _left(comparison, member, unanswered, judgment)
     match diagnosis(comparison, judgment):
         case None:
-            return await _left(comparison, seat, (), judgment)
+            return await _left(comparison, member, (), judgment)
         case session:
-            (seen,) = await _asked(comparison, seat, (session,))
+            (seen,) = await _asked(comparison, member, (session,))
     if seen.answer is None or seen.reply is None:
-        return await _left(comparison, seat, (seen,), judgment)
+        return await _left(comparison, member, (seen,), judgment)
     differences = tuple(msgspec.structs.replace(held, defect=session.traced(comparison, held.defect)) for held in seen.answer.differences)
     revealed = msgspec.structs.replace(judgment, diagnosis=msgspec.structs.replace(seen.answer, differences=differences), usage=judgment.usage + seen.reply.usage)
-    return await _left(comparison, seat, (), revealed)
+    return await _left(comparison, member, (), revealed)
 
 
 def _moves(questions: Questions, rated: tuple[Heard[Assessment], ...], /) -> Iterator[float]:
@@ -207,14 +207,14 @@ def _moves(questions: Questions, rated: tuple[Heard[Assessment], ...], /) -> Ite
             return
 
 
-async def _left(comparison: Comparison, seat: Seat, unanswered: tuple[Heard[Recognition] | Heard[Preference] | Heard[Assessment] | Heard[Diagnosis], ...], judgment: Judgment, /) -> Judgment:
+async def _left(comparison: Comparison, member: Panelist, unanswered: tuple[Heard[Recognition] | Heard[Preference] | Heard[Assessment] | Heard[Diagnosis], ...], judgment: Judgment, /) -> Judgment:
     """Says why questions have no answer, and leaves them in the folder of a judge that is asked no other way."""
     refusals = tuple(dict.fromkeys(held.refused for held in unanswered if held.refused))
-    if seat.judge.client is not None:
+    if member.judge.client is not None:
         return msgspec.structs.replace(judgment, refusals=refusals)
-    questionnaire, pictures = seat.questionnaire(comparison), Path(comparison.home) / "pictures"
+    questionnaire, pictures = member.questionnaire(comparison), Path(comparison.home) / "pictures"
     sheets = {
-        session.room(session.identity(*seat.asked)): Sheet(
+        session.room(session.identity(*member.asked)): Sheet(
             question=Question(
                 matter=session.matter,
                 text=session.question,
@@ -229,7 +229,7 @@ async def _left(comparison: Comparison, seat: Seat, unanswered: tuple[Heard[Reco
         for held in unanswered
         for session in (held.session,)
     }
-    async with seat.limiter:
+    async with member.limiter:
         match await to_thread.run_sync(questionnaire.left, sheets):
             case Error(faults):
                 return msgspec.structs.replace(judgment, refusals=(*refusals, *(fault.message for fault in faults)))
@@ -237,20 +237,20 @@ async def _left(comparison: Comparison, seat: Seat, unanswered: tuple[Heard[Reco
                 return msgspec.structs.replace(judgment, refusals=refusals, folder=str(questionnaire.folder) if sheets else "")
 
 
-async def _asked[T: Response](comparison: Comparison, seat: Seat, sessions: tuple[Session[T], ...], /) -> tuple[Heard[T], ...]:
+async def _asked[T: Response](comparison: Comparison, member: Panelist, sessions: tuple[Session[T], ...], /) -> tuple[Heard[T], ...]:
     """Puts questions side by side, each by itself, those among them whose pictures the study lacks after drawing them."""
     pictures = Path(comparison.home) / "pictures"
     match await to_thread.run_sync(drawn, comparison, sessions, pictures):
         case Error(faults):
             return tuple(Heard(session=session, refused="; ".join(fault.message for fault in faults)) for session in sessions)
         case _:
-            return await gathered(*(_answered(comparison, seat, session, pictures) for session in sessions))
+            return await gathered(*(_answered(comparison, member, session, pictures) for session in sessions))
 
 
-async def _answered[T: Response](comparison: Comparison, seat: Seat, session: Session[T], pictures: Path, /) -> Heard[T]:
+async def _answered[T: Response](comparison: Comparison, member: Panelist, session: Session[T], pictures: Path, /) -> Heard[T]:
     """Reads the answer this study already holds, else asks the service of the judge or looks into its folder, and keeps an answer that fits its question."""
-    identity = session.identity(*seat.asked)
-    record, decoder = seat.answers(comparison, identity), msgspec.json.Decoder(session.form)
+    identity = session.identity(*member.asked)
+    record, decoder = member.answers(comparison, identity), msgspec.json.Decoder(session.form)
 
     def read(reply: Reply, subject: object, /) -> Outcome[Heard[T]]:
         answer = catch(decoder.decode, exception=msgspec.DecodeError)(reply.answer).map_error(partial(Fault.of, Reason.INVALID, subject))
@@ -263,10 +263,10 @@ async def _answered[T: Response](comparison: Comparison, seat: Seat, session: Se
 
     def by_hand() -> Outcome[Option[tuple[Reply, object]]]:
         return (
-            seat
+            member
             .questionnaire(comparison)
             .given(session.room(identity))
-            .map(lambda held: held.map(lambda row: (Reply(seat.judge.model, row[1].copy(), Usage(questions=1, pictures=len(session.pictures))), row[0])))
+            .map(lambda held: held.map(lambda row: (Reply(member.judge.model, row[1].copy(), Usage(questions=1, pictures=len(session.pictures))), row[0])))
         )
 
     def settled(found: Option[tuple[Reply, object]], /) -> Outcome[Heard[T]]:
@@ -281,8 +281,8 @@ async def _answered[T: Response](comparison: Comparison, seat: Seat, session: Se
             outcome: Outcome[Heard[T]] = refused
         case Ok(Some(held)):
             outcome = read(held.reply, record.path)
-        case _ if seat.judge.client is None:
+        case _ if member.judge.client is None:
             outcome = (await to_thread.run_sync(by_hand)).bind(settled)
         case _:
-            outcome = (await seat.replied(session.question, session.files(pictures), session.schema)).bind(lambda reply: settled(Some((reply, seat.judge.name))))
+            outcome = (await member.replied(session.question, session.files(pictures), session.schema)).bind(lambda reply: settled(Some((reply, member.judge.name))))
     return outcome.default_with(lambda faults: Heard(session=session, refused="; ".join(fault.message for fault in faults)))

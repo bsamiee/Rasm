@@ -125,54 +125,19 @@ public struct GlyphOutline: Hashable, Sendable {
     public func render(glyph index: Int, into target: any MTLTexture, style: GlyphFieldStyle) throws(RenderingError) -> Pass {
         try RenderingError.require((0..<glyphCount).contains(index), .parameters)
         let crop = SIMD4(Float((index % columns) * tile.x), Float((index / columns) * tile.y), Float(tile.x), Float(tile.y))
-        let (look, record, items) = try style.uniforms(crop: crop, reach: distanceRange)
+        let (record, items) = try style.uniforms(crop: crop, reach: distanceRange)
         return EffectLibrary.pass(
-            "glyph_shade", textures: [target, texture], buffers: [record, .buffer(try target.device.buffer(copying: items.span, label: "GlyphStyleItems"))], constants: [1: .uint32(look.rawValue)])
+            "glyph_shade", textures: [target, texture], buffers: [record, .buffer(try target.device.buffer(copying: items.span, label: "GlyphStyleItems"))])
     }
 }
 
 public enum GlyphFieldStyle: Sendable {
-    @MemberwiseInit(.public) public struct NeonResponse: Equatable, Sendable {
-        public var coreGain: Float = 1.35
-        public var gasGain: Float = 1.15
-        public var bloomGain: Float = 0.72
-        public var bloomAtBreak: Float = 0.55
-        public var gasFalloff: Float = 2
-        public var gasOpacity: Float = 0.85
-        public var luminousOpacity: Float = 1.15
-        public var haloShoulder: Float = 0.8
-    }
-
-    @MemberwiseInit(.public) public struct InkResponse: Equatable, Sendable {
-        public var settledDeposit: Float = 0.65
-        public var paperGrain: Float = 0.35
-        public var centerDepletion: Float = 0.2
-        public var bleedShare: Float = 0.45
-    }
-
-    public struct TubeBreak: Sendable {
-        public let center: SIMD2<Float>
-        public let radius: Float
-
-        public init(normalizedCenter: SIMD2<Float>, radius: Float) {
-            center = normalizedCenter
-            self.radius = max(radius, 0)
-        }
-    }
-
     case finish(
         fill: SIMD4<Float>, weight: Float = 0, outline: SIMD4<Float> = .zero, outlineWidth: Float = 0, glow: SIMD4<Float> = .zero, glowRadius: Float = 0, shadow: SIMD4<Float> = .zero,
         shadowOffset: SIMD2<Float> = .zero, shadowFeather: Float = 0, bevel: Float = 0, relief: Float = 0, light: SIMD2<Float> = SIMD2(0, -1), lighting: MaterialLighting? = nil, profile: [Float] = [])
     case extrude(
         face: SIMD4<Float>, wall: SIMD4<Float>, displacement: SIMD2<Float>, bevel: Float, light: SIMD2<Float>, relief: Float = 0.5, steps: UInt16 = 64, lighting: MaterialLighting? = nil,
         profile: [Float] = [])
-    case neon(
-        core: SIMD4<Float>, gas: SIMD4<Float>, bloom: SIMD4<Float>, wall: SIMD4<Float>, radius: Float, bloomRadius: Float, wallRadius: Float, wallOffset: SIMD2<Float>, power: Float,
-        flicker: Float = 0, time: Float = 0, seed: UInt32 = 0, breaks: [TubeBreak] = [], coreShare: Float = 0.65, haloFalloff: Float = 3, flickerRate: Float = 24, wallLight: Float = 0.4675,
-        response: NeonResponse = NeonResponse())
-    case ink(
-        tint: SIMD4<Float>, spread: Float, strokeWidth: Float, fiberScale: Float, fiberStretch: SIMD2<Float> = SIMD2(1, 3), density: Float = 0.85, paperHeight: Float = 0.5, seed: UInt32 = 0,
-        response: InkResponse = InkResponse())
 
     private static func solid(lighting: MaterialLighting?, light: SIMD2<Float>, profile: [Float]) throws(RenderingError) -> (room: shader_illumination, items: Data) {
         try RenderingError.require(profile.count <= Int(shader_most_bevel_heights), .capacity(profile.count, limit: Int(shader_most_bevel_heights)))
@@ -183,9 +148,8 @@ public enum GlyphFieldStyle: Sendable {
         return (room, lamps + Data(elements: profile) + Data(elements: [Float.zero]))
     }
 
-    fileprivate func uniforms(crop: SIMD4<Float>, reach: Float) throws(RenderingError) -> (look: shader_glyph_look, record: Pass.Argument, items: Data) {
+    fileprivate func uniforms(crop: SIMD4<Float>, reach: Float) throws(RenderingError) -> (record: Pass.Argument, items: Data) {
         let extent = { (value: Float) in min(max(value, 0), reach) }
-        let unit = RasterVisualization.unit
         var tile = shader_glyph_tile(crop: crop, weight: 0)
         switch self {
         case .finish(let fill, let weight, let outline, let stroke, let glow, let halo, let shadow, let offset, let feather, let bevel, let relief, let light, let lighting, let profile):
@@ -198,7 +162,7 @@ public enum GlyphFieldStyle: Sendable {
             (record.outline_width, record.shadow_feather) = (extent(stroke), extent(feather))
             (record.bevel, record.height) = (extent(bevel), relief * extent(bevel))
             (record.refractive_index, record.steps, record.profile) = (1.5, 1, UInt32(profile.count))
-            return (.solid, .value(record), items)
+            return (.value(record), items)
         case .extrude(let face, let wall, let distance, let bevel, let light, let relief, let steps, let lighting, let profile):
             try RenderingError.require(UInt32(steps) <= shader_most_extrusion_steps, .capacity(Int(steps), limit: Int(shader_most_extrusion_steps)))
             let (room, items) = try Self.solid(lighting: lighting, light: light, profile: profile)
@@ -208,38 +172,7 @@ public enum GlyphFieldStyle: Sendable {
             (record.bevel, record.height) = (extent(bevel), relief * extent(bevel))
             (record.refractive_index, record.occlusion) = (1.5, 0.38)
             (record.steps, record.profile) = (UInt32(max(1, steps)), UInt32(profile.count))
-            return (.solid, .value(record), items)
-        case .neon(
-            let core, let gas, let bloom, let wall, let radius, let halo, let wallRadius, let offset, let power, let flicker, let time, let seed, let breaks, let share, let falloff, let rate,
-            let bounce, let response):
-            let cuts = breaks.filter { gap in gap.center.x.isFinite && gap.center.y.isFinite && gap.radius.isFinite }.map { gap in
-                shader_tube_break(center: gap.center, radius: gap.radius, reserved: 0)
-            }
-            try RenderingError.require(cuts.count <= Int(shader_most_tube_breaks), .capacity(cuts.count, limit: Int(shader_most_tube_breaks)))
-            let turns = Double(time) * Double(max(0, rate))
-            let period = Double(Int(UInt16.max) + 1)
-            let (fall, shoulder) = (falloff.isFinite ? max(0, falloff) : 0, unit(response.haloShoulder))
-            var record = shader_glyph_neon()
-            (record.core, record.gas, record.bloom, record.wall) = (core, gas, bloom, wall)
-            (record.wall_offset, record.tile) = (offset, tile)
-            record.bloom_halo = shader_glyph_halo(radius: extent(halo), falloff: fall, shoulder: shoulder)
-            record.wall_halo = shader_glyph_halo(radius: extent(wallRadius), falloff: fall, shoulder: shoulder)
-            (record.radius, record.power, record.flicker) = (extent(radius), max(0, power), unit(flicker))
-            record.turns = turns.isFinite ? Float(turns.truncatingRemainder(dividingBy: period)) : 0
-            (record.core_share, record.core_gain) = (unit(share), max(0, response.coreGain))
-            (record.gas_gain, record.gas_falloff, record.gas_opacity) = (max(0, response.gasGain), max(0, response.gasFalloff), unit(response.gasOpacity))
-            (record.bloom_gain, record.bloom_at_break) = (max(0, response.bloomGain), unit(response.bloomAtBreak))
-            (record.wall_light, record.luminous_opacity) = (unit(bounce), max(0, response.luminousOpacity))
-            (record.breaks, record.seed) = (UInt32(cuts.count), seed)
-            return (.neon, .value(record), Data(elements: cuts))
-        case .ink(let tint, let spread, let stroke, let scale, let stretch, let density, let paper, let seed, let response):
-            var record = shader_glyph_ink()
-            (record.color, record.fiber_stretch, record.tile) = (tint, stretch, tile)
-            (record.fiber_scale, record.spread, record.stroke_width) = (max(0.125, scale), extent(spread), max(0, stroke))
-            (record.bleed_share, record.density, record.paper_height) = (max(0, response.bleedShare), unit(density), unit(paper))
-            (record.settled_deposit, record.paper_grain) = (unit(response.settledDeposit), max(0, response.paperGrain))
-            (record.center_depletion, record.seed) = (max(0, response.centerDepletion), seed)
-            return (.ink, .value(record), Data(elements: [UInt32.zero]))
+            return (.value(record), items)
         }
     }
 }

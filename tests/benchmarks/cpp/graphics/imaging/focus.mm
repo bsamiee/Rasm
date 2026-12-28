@@ -22,8 +22,8 @@
 
 extern "C" {
 #include "graphics/imaging/camera/defocus.h"
-#include "graphics/imaging/camera/motion_plan.h"
-#include "graphics/imaging/camera/point_spread.h"
+#include "graphics/imaging/camera/diffraction.h"
+#include "graphics/imaging/camera/motion_blur.h"
 }
 
 namespace bench::imaging {
@@ -34,6 +34,8 @@ namespace {
 
 constexpr std::array<std::int64_t, 2> blur_limits{2, 8};
 constexpr std::array<std::int64_t, 2> exposure_taps{16, 64};
+constexpr std::array watch_sizes{Extent{.width = 3840U, .height = 2160U}, Extent{.width = 7680U, .height = 4320U}};
+constexpr std::array<std::int64_t, 3> highlight_details{0, 32, 64};
 constexpr std::array star_sizes{Extent{.width = 129U, .height = 129U}, Extent{.width = 513U, .height = 513U}};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -91,6 +93,46 @@ auto hand_over_ground(const benchmark::State& state) -> Work {
 
 auto wall_in_focus(const benchmark::State& state) -> Work {
     return defocused(extent_of(state), 0.01F * static_cast<float>(state.range(2)), [](std::uint32_t, std::uint32_t) static { return 2.0F; });
+}
+
+auto watchmaker(const benchmark::State& state) -> Work {
+    const Extent extent = extent_of(state);
+    const auto place = [extent](std::uint32_t x, std::uint32_t y) {
+        return std::array{(static_cast<float>(x) - 0.5F * static_cast<float>(extent.width)) / static_cast<float>(extent.height), static_cast<float>(y) / static_cast<float>(extent.height) - 0.5F};
+    };
+    const auto lit = [place](std::uint32_t x, std::uint32_t y) {
+        const auto [across, down] = place(x, y);
+        return std::hypot(across - 0.55F, down + 0.3F) < 0.002F;
+    };
+    return {
+        .planner = graphics::scheduling::planner_of(imaging_defocus_plan),
+        .record = std::make_shared<const imaging_defocus_shot>(imaging_defocus_shot{
+            .fields = nullptr,
+            .defocus =
+                {.lens = {.pupil = {.iris = {.blades = 9, .roundness = 0.3F, .squeeze = 1.0F, .circumradius = imaging_iris_circumradius(9, 0.3F)}, .barrel = 0.2F}},
+                    .glass = {.rings = 9.0F, .ring_depth = 0.2F, .closing = 1.0F, .dust = 0.04F, .speck = 0.03F, .seed = default_seed(0U)},
+                    .strength = {1.0F, 1.0F},
+                    .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
+                    .limit = 0.1F,
+                    .detail = 6.0F,
+                    .highlight_detail = static_cast<float>(state.range(2)),
+                    .border = metal_wrap_mode_code_clamp}
+        }),
+        .picture = imaging_defocus_role_picture,
+        .given =
+            {{.role = imaging_defocus_role_scene, .texel = [lit](std::uint32_t x, std::uint32_t y) { return lit(x, y) ? texel_of(512.0F, 400.0F, 300.0F) : texel_of(0.18F, 0.18F, 0.18F); }},
+                {.role = imaging_defocus_role_radius,
+                    .texel =
+                        [place, extent](std::uint32_t x, std::uint32_t y) {
+                            const auto [across, down] = place(x, y);
+                            const bool tweezers = std::abs(across + 0.4F * down) < 0.03F;
+                            const bool dial = std::hypot(across, down) < 0.35F;
+                            return texel_of(tweezers ? -40.0F : dial ? 0.0F : 0.08F * static_cast<float>(extent.height), 0.0F, 0.0F);
+                        }}},
+        .holds = [](std::span<const Texel> texels) static {
+            return std::ranges::all_of(texels, [](const Texel& texel) static { return std::isfinite(static_cast<float>(texel.lanes[1])) && texel.lanes[1] >= _Float16{0}; });
+        }
+    };
 }
 
 auto starred(float dust) {
@@ -169,6 +211,7 @@ auto register_focus(const std::expected<std::shared_ptr<Bench_context>, std::str
     const Parameter limits{.name = "limit", .values = blur_limits};
     sized(register_plan("imaging/defocus/hand_over_ground", hand_over_ground), resolutions, limits);
     sized(register_plan("imaging/defocus/in_focus", wall_in_focus), resolutions, limits);
+    sized(register_plan("imaging/defocus/watchmaker", watchmaker), watch_sizes, Parameter{.name = "highlight_detail", .values = highlight_details});
     const Parameter taps{.name = "taps", .values = exposure_taps};
     sized(register_plan("imaging/motion_blur/walkers", walkers), resolutions, taps);
     sized(register_plan("imaging/motion_blur/panned", panned), resolutions, taps);

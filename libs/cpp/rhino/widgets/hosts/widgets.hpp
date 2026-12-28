@@ -6,7 +6,7 @@
 #include <memory>
 #include <set>
 
-#include "attachments.h"
+#include "hosts.h"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/widgets/lists/scenes.hpp"
@@ -15,6 +15,7 @@ namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Grips;
 struct Object_binding;
 struct Held_part;
 

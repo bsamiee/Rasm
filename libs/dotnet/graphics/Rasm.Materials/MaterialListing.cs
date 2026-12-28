@@ -226,7 +226,7 @@ public sealed record MaterialPreset {
     [Description("Other names of the trade, in any language")]
     public Seq<string> Synonyms { get; init; }
 
-    [Description("How it looks at its own width")]
+    [Description("How it looks at its own width. A finish or wear has the colors it brings, and none where it only shows what lies under it")]
     public Option<Appearance> Appearance { get; init; }
 
     [JsonIgnore]
@@ -312,8 +312,23 @@ public sealed record MaterialListing {
     }
 
     private sealed record Looks {
+        [Description("Difference under which a measured picture holds two colors as one")]
+        private const float Alike = 0.03f;
+
+        [Description("Linear Rec.709 of what lies under each finish and wear")]
+        public ImmutableArray<double> Ground { get; init; } = [];
+
         public ImmutableDictionary<string, ImmutableDictionary<string, Look>> Stages { get; init; } = [];
         public ImmutableDictionary<string, Look> Chains { get; init; } = [];
+
+        [Description("Colors a finish or wear has of its own, none for one that shows the ground alone, as a clear glaze does")]
+        internal Option<Appearance> Own(Option<material_role> role, Appearance look)
+            => (Ground, role.Exists(static held => held is material_role.finish or material_role.wear)) switch {
+                ([_, _, _], true) when Palette.Of(MaterialParameter.Color.From(toArray(Ground))).Colors[0].Oklab is var under
+                    => Palette.Of(look.Palette.Colors.Filter(color => ShadingTypes.shading_oklab_difference(color.Oklab, under) >= Alike)
+                        .Map(static color => (color.Color, (double)color.Share))).ToOption().Map(palette => look with { Palette = palette }),
+                _ => look,
+            };
     }
 
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerOptions.Strict) {
@@ -359,10 +374,10 @@ public sealed record MaterialListing {
         => this with {
             Records = Records.Map(record => Optional(looks.Stages.GetValueOrDefault(record.Name)).Map(held => record with {
                 Presets = record.Presets.Map(preset => Optional(held.GetValueOrDefault(preset.Name))
-                    .Map(look => preset with { Appearance = look.Appearance, Picture = look.Shown }).IfNone(preset)).Strict(),
+                    .Map(look => preset with { Appearance = looks.Own(record.Role, look.Appearance), Picture = look.Shown }).IfNone(preset)).Strict(),
             }).IfNone(record)).Strict(),
             Chains = Chains.ToImmutableDictionary(static chain => chain.Key, chain => Optional(looks.Chains.GetValueOrDefault(chain.Key))
-                .Map(look => chain.Value with { Appearance = look.Appearance, Picture = look.Shown }).IfNone(chain.Value)),
+                .Map(look => chain.Value with { Appearance = looks.Own(chain.Value.Role, look.Appearance), Picture = look.Shown }).IfNone(chain.Value)),
         };
 
     private static byte[] Embedded() {

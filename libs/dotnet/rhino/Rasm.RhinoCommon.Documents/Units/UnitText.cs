@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
-using Rasm.Drafting.Scales;
+using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Input;

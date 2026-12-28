@@ -108,12 +108,13 @@ internal import Synchronization
         _ trigger: Trigger, sharing: Sharing = .shared, menu: MenuPolicy = .menusTakePrecedence, repeats: RepeatPolicy = .oncePerPress, handler: @escaping @MainActor @Sendable (Phase) -> Void
     ) throws(KeyboardError) {
         (self.trigger, self.sharing, self.menu, self.repeats, self.handler) = (trigger, sharing, menu, repeats, handler)
+        let changes = trigger.followsLayout ? KeyboardLayout.inputSourceNotifications : nil
         placement =
             switch trigger.shortcut {
             case let shortcut?: .listening(try listen(to: shortcut))
             case nil: .unmapped
             }
-        layoutChanges = trigger.followsLayout ? Task { [weak self] in await KeyboardLayout.inputSourceNotifications.forEach { _ in self?.follow(trigger.shortcut) } } : nil
+        layoutChanges = changes.map { notifications in Task { [weak self] in await notifications.forEach { _ in self?.follow(trigger.shortcut) } } }
     }
 
     isolated deinit { cancel() }

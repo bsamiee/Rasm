@@ -9,6 +9,12 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record EdgeConnection : IOperation<(BoundaryCurve First, BoundaryCurve Second), Shapes<Brep>> {
+    public static EdgeConnection Join { get; } = new Plain(nameof(Join));
+
+    private sealed record Plain(string Name) : EdgeConnection {
+        public override string ToString() => Name;
+    }
+
     public sealed record Blend : EdgeConnection {
         public bool SameHeight { get; init; }
         public bool Refine { get; init; }
@@ -42,8 +48,6 @@ public closed record EdgeConnection : IOperation<(BoundaryCurve First, BoundaryC
     public sealed record Connect : EdgeConnection {
         public Option<(Point3d First, Point3d Second)> Picks { get; init; }
     }
-
-    public sealed record Join : EdgeConnection;
 
     public IO<Shapes<Brep>> Run(Conditions conditions, (BoundaryCurve First, BoundaryCurve Second) subject) {
         (double tolerance, double angle) = (conditions.Tolerances.Absolute, conditions.Tolerances.Angle);
@@ -92,7 +96,7 @@ public closed record EdgeConnection : IOperation<(BoundaryCurve First, BoundaryC
                         Brep.ExtendBrepFacesToConnect(edges.First.Face, edges.First.Edge.EdgeIndex, edges.Second.Face, edges.Second.Edge.EdgeIndex, tolerance, angle, out Brep first, out Brep second),
                         [first, second])), this)
                 select Shapes<Brep>.Corresponding(pair),
-            Join =>
+            Plain =>
                 from edges in both
                 from joined in Calls.Of(() => Brep.CreateFromJoinedEdges(
                     edges.First.Edge.Brep, edges.First.Edge.EdgeIndex, edges.Second.Edge.Brep, edges.Second.Edge.EdgeIndex, tolerance))

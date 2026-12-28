@@ -206,8 +206,8 @@ struct SwitcherThumbnailDemand: Equatable {
 
     private func capture(covering source: SwitcherThumbnail.Source) async -> (@Sendable (SwitcherThumbnail) async -> Outcome)? {
         _ = await listing?.capture.value
-        guard !Task.isCancelled else { return nil }
         switch (listing, demand) {
+        case _ where Task.isCancelled: return nil
         case (let known?, _) where known.sources.contains(source): return await known.capture.value
         case (_, let demand?):
             let list = demand.list
@@ -248,10 +248,10 @@ extension CaptureService {
             let source = request.source
             let captured = await Result { () async throws(WindowServerError) in
                 let frame = try await captureWindow(source.id.rawValue, options: CaptureOptions(scale: source.scale, longestSide: request.longestSide), catalog: catalog, ownerPID: source.ownerPID)
-                guard let live = try connection.window(id: source.id.rawValue, reading: []), live.ownerPID == source.ownerPID, source.process?.hasExited != true,
-                    source.ownerConnection == nil || live.ownerConnection == source.ownerConnection
-                else { throw WindowServerError.noSuchProcess }
-                return frame
+                return switch try connection.window(id: source.id.rawValue, reading: []) {
+                case let live? where live.ownerPID == source.ownerPID && source.process?.hasExited != true && (source.ownerConnection == nil || live.ownerConnection == source.ownerConnection): frame
+                default: throw WindowServerError.noSuchProcess
+                }
             }
             return switch captured {
             case .success(let frame) where request.accepts(frame.image, bounds: frame.bounds, children: frame.children): .captured(frame.image)

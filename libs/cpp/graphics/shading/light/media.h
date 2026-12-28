@@ -27,15 +27,15 @@ extern "C" {
 
 // --- [PHASE_PARAMETERS]
 
-typedef struct metal_phase_lobe {
-    float asymmetry PARAMETER("1", -1.0F, 1.0F, "Lean of the lobe. 1 is forward, 0 even, -1 back toward the light") USUAL(-0.5F, 0.98F);
-    float alpha PARAMETER("1", 0.0F, INFINITY, "Weight of the squared cosine. 0 is Henyey-Greenstein, 1 with no asymmetry is Rayleigh") USUAL(0.0F, 50.0F);
+typedef struct SUBJECT(light) metal_phase_lobe {
+    float asymmetry PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Lean of the lobe. 1 is forward, 0 even, -1 back toward the light") USUAL(-0.5F, 0.98F);
+    float alpha PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Weight of the squared cosine. 0 is Henyey-Greenstein, 1 with no asymmetry is Rayleigh") USUAL(0.0F, 50.0F);
 } metal_phase_lobe;
 
-typedef struct metal_phase_parameters {
+typedef struct SUBJECT(light) metal_phase_parameters {
     metal_phase_lobe first;
     metal_phase_lobe second;
-    float share PARAMETER("1", 0.0F, 1.0F, "Light the second lobe scatters");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the second lobe scatters");
 #ifdef __METAL_VERSION__
     auto operator()(const float cosine) const -> float;
     auto asymmetry() const -> float;
@@ -53,41 +53,41 @@ typedef enum __attribute__((enum_extensibility(closed))) metal_medium_code : uin
     metal_medium_code_smoke
 } metal_medium_code;
 
-typedef struct metal_medium_coefficients {
-    packed_float3 absorption PARAMETER("1/m", 0.0F, INFINITY, "Light turned to heat along each meter");
-    packed_float3 scattering PARAMETER("1/m", 0.0F, INFINITY, "Light sent another way along each meter");
+typedef struct SUBJECT(light) metal_medium_coefficients {
+    packed_float3 absorption PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Light turned to heat along each meter");
+    packed_float3 scattering PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Light sent another way along each meter");
 } metal_medium_coefficients;
 
-typedef struct metal_medium_tint {
-    packed_float3 color PARAMETER("1", 0.0F, 1.0F, "Share of white light left at the depth");
-    float depth PARAMETER("m", 0.0F, INFINITY, "Distance at which light reaches the color");
-    packed_float3 albedo PARAMETER("1", 0.0F, 1.0F, "Share of removed light that scatters") USUAL(0.0F, 1.0F);
+typedef struct SUBJECT(light) metal_medium_tint {
+    packed_float3 color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of white light left at the depth");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance at which light reaches the color");
+    packed_float3 albedo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of removed light that scatters") USUAL(0.0F, 1.0F);
 } metal_medium_tint;
 
-typedef struct metal_medium_free_path {
-    packed_float3 length PARAMETER("m", 0.0F, INFINITY, "Mean distance light travels between two events");
-    packed_float3 albedo PARAMETER("1", 0.0F, 1.0F, "Share of events that scatter") USUAL(0.9F, 1.0F);
+typedef struct SUBJECT(light) metal_medium_free_path {
+    packed_float3 length PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Mean distance light travels between two events");
+    packed_float3 albedo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of events that scatter") USUAL(0.9F, 1.0F);
 } metal_medium_free_path;
 
-typedef struct metal_medium_droplets {
-    float diameter PARAMETER("m", 0.0F, 50.0e-6F, "Width of a drop") USUAL(2.0e-6F, 30.0e-6F);
-    float content PARAMETER("kg/m³", 0.0F, INFINITY, "Liquid held by a cubic meter of air. 0.05e-3 in fog, 0.3e-3 in cumulus") USUAL(0.01e-3F, 3.0e-3F);
-    float liquid_density PARAMETER("kg/m³", 0.0F, INFINITY, "Mass of the liquid. 1000 for water");
-    float liquid_ior PARAMETER("1", 1.0F, 2.0F, "Index of the liquid. 1.333 for water");
-    packed_float3 liquid_absorption PARAMETER("1/m", 0.0F, INFINITY, "Absorption inside the liquid");
+typedef struct SUBJECT(light) metal_medium_droplets {
+    float diameter PARAMETER(parameter_unit_meter, 0.0F, 50.0e-6F, "Width of a drop") USUAL(2.0e-6F, 30.0e-6F);
+    float content PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, INFINITY, "Liquid held by a cubic meter of air. 0.05e-3 in fog, 0.3e-3 in cumulus") USUAL(0.01e-3F, 3.0e-3F);
+    float liquid_density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, INFINITY, "Mass of the liquid. 1000 for water");
+    float liquid_ior PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Index of the liquid. 1.333 for water");
+    packed_float3 liquid_absorption PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Absorption inside the liquid");
 } metal_medium_droplets;
 
-typedef struct metal_medium_smoke {
+typedef struct SUBJECT(light) metal_medium_smoke {
     float extinction PARAMETER(parameter_unit_square_meter_per_kilogram, 0.0F, 50000.0F, "Light at 0.55 um that one kilogram takes away. The density then counts kilograms in a cubic meter")
         USUAL(1000.0F, 10000.0F);
     float exponent PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Power of wavelength by which that falls. 1 for fine soot, which looks brown against the light, 0 for large drops");
     packed_float3 albedo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it sent on. 0.2 for soot and near 1 for steam and the smoke of oil") USUAL(0.1F, 1.0F);
 } metal_medium_smoke;
 
-typedef struct metal_medium_parameters {
+typedef struct SUBJECT(light) metal_medium_parameters {
     metal_medium_code code;
     metal_phase_parameters phase MEANING("Directions the medium scatters into. Droplets derive theirs from the diameter");
-    packed_float3 emission PARAMETER("W/(m³ sr)", 0.0F, INFINITY, "Light the medium gives off along each meter");
+    packed_float3 emission PARAMETER(parameter_unit_watt_per_cubic_meter_steradian, 0.0F, INFINITY, "Light the medium gives off along each meter");
 
     union {
         metal_medium_coefficients coefficients;

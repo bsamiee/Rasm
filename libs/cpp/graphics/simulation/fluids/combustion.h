@@ -15,7 +15,7 @@ constexpr constant float stefan_boltzmann = 5.670374e-8F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct simulation_fuel {
+typedef struct SUBJECT(light) simulation_fuel {
     float heat PARAMETER(parameter_unit_joule_per_kilogram, 0.0F, __FLT_MAX__, "Heat one kilogram of fuel releases") USUAL(1e7F, 1.2e8F);
     float heat_capacity PARAMETER(parameter_unit_joule_per_kilogram_kelvin, 1.0F, __FLT_MAX__, "Heat that warms one kilogram of hot gas by one kelvin") USUAL(1000.0F, 1500.0F);
     float oxygen PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Mass of oxygen one mass of fuel burns with") USUAL(1.0F, 8.0F);

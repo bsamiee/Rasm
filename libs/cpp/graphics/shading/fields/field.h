@@ -5,27 +5,90 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/location.h"
+#else
+#include <stddef.h>
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { field_places = 4, field_steps_limit = 32, field_controls_limit = 256, field_alignment = 16, field_form_constant = 41, field_rows_limit = 1U << 16U };
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [LISTS]
+
+#ifdef __METAL_VERSION__
+#define ROWS_OF(record) const device record*
+#else
+#define ROWS_OF(record) const record* _Nullable
+#endif
+
+#define ROWS(record) \
+    typedef struct SLOT(rows) record##_rows { \
+        ROWS_OF(record) first; \
+        uint32_t count; \
+        uint32_t offset; \
+    } record##_rows
+
+// --- [CHAINS]
+
+typedef enum __attribute__((enum_extensibility(closed))) field_chain_form : uint32_t {
+    field_chain_form_any MEANING("Fields of every kind, each reading results of those before it"),
+    field_chain_form_none MEANING("Nothing varies"),
+    field_chain_form_mask MEANING("One picture whose value every control takes along a straight line, so that one read answers them all")
+} field_chain_form;
+
+typedef struct field_chain_header {
+    uint32_t bytes MEANING("Length of the chain, this header included");
+    uint32_t steps MEANING("Steps after this header, each reading results of those before it");
+    uint32_t pictures MEANING("Picture slots its steps read, counted from 1");
+    field_chain_form form MEANING("What a kernel built for this chain alone has to hold");
+} field_chain_header;
+
+typedef enum __attribute__((flag_enum)) field_step_flags : uint8_t {
+    field_step_flags_none = 0U,
+    field_step_flags_linked MEANING("The first two fields it reads vary with one source, so what a pixel hides of them is shared") = 1U << 0U,
+    field_step_flags_placed MEANING("Its result, or one it reads, follows where the point lies in the work or its stock, so it is read again where a loss moves them") = 1U << 1U
+} field_step_flags;
+
+typedef struct field_step {
+    uint32_t stride MEANING("Bytes from this step to the next");
+    uint16_t type MEANING("Place of its record in the list of types the evaluator is given");
+    uint8_t place MEANING("Live place its result takes, field_places where no later step reads it");
+    field_step_flags flags;
+    uint16_t own MEANING("Controls of its own record that follow results held in live places");
+    uint16_t followers MEANING("Controls of the caller's record that follow its result");
+    uint32_t result MEANING("Place of its result among those the caller reads, counted from 1, 0 where controls alone read it");
+} field_step;
+
+static_assert(sizeof(field_chain_header) == 16U && alignof(field_chain_header) == 4U);
+static_assert(sizeof(field_step) == 16U && alignof(field_step) == 4U && __builtin_offsetof(field_step, flags) == 7U && __builtin_offsetof(field_step, own) == 8U);
 
 #ifdef __METAL_VERSION__
 
 // --- [SITES]
 
-struct Field_site {
-    float3 point;
-    float3 dx;
-    float3 dy;
+struct Field_site : Surface_location {
     float time;
     float shutter;
-    float3 period MEANING("Length after which its place repeats along each axis, 0 for never");
 
-    explicit Field_site(const Surface_location at, const float now = 0.0F, const float open = 0.0F, const float3 whole = 0.0F)
-        : point(at.point), dx(at.dx), dy(at.dy), time(now), shutter(open), period(whole) {}
+    explicit Field_site(const Surface_location at, const float now = 0.0F, const float open = 0.0F)
+        : Surface_location(at), time(now), shutter(open) {}
 
-    auto location() const -> Surface_location { return {point, dx, dy}; }
+    auto location() const -> Surface_location { return *this; }
+
+    MEANING("Length after which its place repeats along each of its own axes, 0 where no side of the tile runs along one") auto period() const -> float3 {
+        const auto alone = [](const float3 side) {
+            constexpr float straight = 0x1p-12F;
+            const float3 size = metal::abs(side);
+            const float whole = metal::max3(size.x, size.y, size.z);
+            const bool along = size.x + size.y + size.z - whole <= straight * whole;
+            return metal::select(float3(0.0F), size, size == whole && bool3(along));
+        };
+        return metal::max(alone(sides[0]), alone(sides[1]));
+    }
 };
 
 #endif
@@ -61,7 +124,19 @@ typedef enum __attribute__((enum_extensibility(closed))) field_lane : uint32_t {
     field_lane_luminance MEANING("Rec.709 luminance of the first three")
 } field_lane;
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+
+// --- [ROWS]
+
+typedef struct field_made {
+    size_t bytes MEANING("Length of the rows");
+    uint32_t reason MEANING("Why they cannot be made, by the enum its package states, 0 where they can");
+    uint32_t entry MEANING("Entry of the author's list the reason concerns");
+    uint32_t part MEANING("Side, corner or member of that entry");
+    uint32_t reserved;
+} field_made;
+
+#else
 
 struct Field_sample {
     float4 value = 0.0F;
@@ -113,7 +188,8 @@ inline auto field_placement::operator()(const Field_site at) const -> Field_site
     const auto turned = [&] {
         const float4 attitude = attitude_of(turn);
         const float4 back(-attitude.xyz, attitude.w);
-        return with<&Field_site::point, &Field_site::dx, &Field_site::dy, &Field_site::period>(moved, rotated(back, moved.point), rotated(back, moved.dx), rotated(back, moved.dy), float3(0.0F));
+        const metal::float3x3 axes(rotated(back, float3(1.0F, 0.0F, 0.0F)), rotated(back, float3(0.0F, 1.0F, 0.0F)), rotated(back, float3(0.0F, 0.0F, 1.0F)));
+        return Field_site(axes * moved.location(), at.time, at.shutter);
     };
     return metal::any(float3(turn) != 0.0F) ? turned() : moved;
 }
@@ -124,6 +200,54 @@ static inline auto beyond_slope(const Dual<2> whole) -> Dual<2> { return with<&D
 
 static inline auto beyond_slope(const Field_sample whole) -> Field_sample {
     return with<&Field_sample::variance>(whole, metal::fdim(whole.variance, (whole.slope[0] * whole.slope[0] + whole.slope[1] * whole.slope[1]) / 12.0F));
+}
+
+// --- [LISTS]
+
+template <auto Name, typename Rows, typename Share, typename Rank>
+static inline auto row_drawn(const Rows rows, const Share share_of, const Rank rank) -> uint {
+    struct Nearest {
+        float wait;
+        uint index;
+    };
+
+    const auto sooner = [&](const uint index, const Nearest held) {
+        const float share = share_of(index);
+        const float wait = -metal::log(rank(rows.first[index].*Name)) / share;
+        return share > 0.0F && wait < held.wait ? Nearest{wait, index} : held;
+    };
+    return fold(Steps<field_rows_limit>(rows.count), Nearest{INFINITY, 0U}, sooner).index;
+}
+
+template <auto Share, auto Name, typename Rows, typename Rank>
+static inline auto row_drawn(const Rows rows, const Rank rank) -> uint {
+    return row_drawn<Name>(rows, [&](const uint index) { return float(rows.first[index].*Share); }, rank);
+}
+
+template <typename Rows>
+static inline auto row_at(const Rows rows, const uint entry) {
+    const auto found = [&] { return rows.first[entry - 1U]; };
+    return entry - 1U < rows.count ? found() : decltype(found()){};
+}
+
+template <auto Name, typename Rows>
+static inline auto row_named(const Rows rows, const uint name) -> uint {
+    const Steps<field_rows_limit> entries(rows.count);
+    return fold(entries, 0U, [](const uint, const uint held) { return held + 1U; }, [&](const uint held) { return rows.first[held].*Name != name; });
+}
+
+// --- [CHAINS]
+
+template <uint Most, typename State, typename Step>
+[[gnu::always_inline]] static inline auto fold_chain(const device uchar* const first, const uint count, const State start, const Step step) -> State {
+    struct Walk {
+        const device uchar* record;
+        State state;
+    };
+
+    return fold(Steps<Most>(count), Walk{first, start}, [&](const uint, const Walk held) __attribute__((always_inline)) {
+        return Walk{next_record(held.record), step(held.record, held.state)};
+    }).state;
 }
 
 #endif

@@ -9,12 +9,10 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.image_editor.viewers import image_editors
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
 from rasm.addons.layout.items import Layout
-from rasm.addons.layout.properties import Property
+from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
@@ -23,6 +21,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import EditorArea
+from rasm.addons.screens.image_editor import image_editors
 from rasm.compositing.shared_effects import EffectCopy, SharedEffects
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, context_member
@@ -30,11 +29,9 @@ from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.delivery.deliverables import FinishedPicture
 from rasm.render.paths.templates import ScenePaths
-from rasm.render.sets.cameras import camera_sets
-from rasm.render.sets.contents import render_set_share_contents
-from rasm.render.sets.copies import render_set_remove
+from rasm.render.sets.commands import camera_sets, render_set_remove, render_set_share_contents
+from rasm.render.sets.controls import RenderSet
 from rasm.render.sets.members import Members
-from rasm.render.sets.sets import RenderSet
 from rasm.render_jobs.outputs import Fields, NumberKey, TextKey
 from rasm.review.history import HISTORY
 from rasm.review.stored_renders import StoredRender
@@ -238,7 +235,7 @@ views: Final = Panel(
                 active=DataPath(bpy.types.Window, "scene"),
                 cells=(draw_state, Property(DataPath(RenderSet.scenes, "rendered"), text="")),
                 side=(Button(set_up_views, text="", icon="ADD"), Button(queue.sets.commands[render_set_remove], text=""), Button(queue.sets.commands[render_set_share_contents], text="")),
-                where=lambda addon, context, _ui, scene: listed(addon, context).map(lambda scenes: scene in scenes),
+                where=lambda addon, context, _ui, scenes: listed(addon, context).map(lambda shown: map(frozenset(shown).__contains__, scenes)),
                 rows=4,
             ),
             visible=HasViews(),

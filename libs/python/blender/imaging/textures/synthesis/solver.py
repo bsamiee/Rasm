@@ -1,6 +1,6 @@
 """Texture synthesis from exemplars: patches laid, cut and slid until a target of known size is covered with the least visible seams."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from functools import cache
 from itertools import chain, starmap
 import math
@@ -17,11 +17,11 @@ from scipy.stats import rankdata
 from rasm.rasters.sampling.noise import rng, Seed
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive, Unit
-from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.hashes import content_hash
+from rasm.records.progress import portion
 from rasm.textures.materials.listing import Plane, Transform
-from rasm.textures.synthesis.exemplars import Exemplar, Features
+from rasm.textures.synthesis.exemplars import Exemplar, Features, Grid, Placement
 from rasm.textures.synthesis.matching import Candidates, Fit, spacing, Surroundings
-from rasm.textures.synthesis.placements import Grid, Placement
 from rasm.textures.synthesis.plans import PatchPlan
 from rasm.textures.synthesis.seams import cut_window, Patchwork, Seams
 
@@ -80,7 +80,6 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
     uses: NDArray[numpy.float32]
     sources: tuple[tuple[int, int], ...]
     patches: list[_Patch]
-    pinned: list[int]
     bias: tuple[float, ...]
     generator: numpy.random.Generator
     reuse: float
@@ -207,20 +206,14 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
         change = float(after.sum(dtype=numpy.float64) - kept.sum(dtype=numpy.float64)) + float(lean[taken].sum()) + self.reuse * scale * (float(added.sum()) - float(lost.sum()))
         return _Trial(_Patch(fit, origin, shape, datum), taken.reshape(shape), values, aside, change)
 
-    def hold(self, orientation: int, placement: Placement, mask: NDArray[numpy.bool], pitch: float, period: tuple[float, float], rise: float, /) -> bool:
-        """Lays a given patch over a mask and keeps it. Answers whether its exemplar covers the mask."""
+    def hold(self, orientation: int, placement: Placement, texels: NDArray[numpy.bool], pitch: float, period: tuple[float, float], rise: float, /) -> bool:
+        """Lays a given patch over texels and keeps it there. Answers whether its exemplar covers them."""
         way = self.candidates.orientations[orientation]
-        whole = numpy.zeros(self.owners.shape, numpy.bool)
-        whole[: mask.shape[0], : mask.shape[1]] = mask
-        whole &= self.active & ~self.held
-        rows, columns = whole.nonzero()
-        (top, height), (left, width) = _arc(rows, len(whole)), _arc(columns, whole.shape[1])
-        origin, shape = (top, left), (height, width)
-        size = numpy.asarray(self.sources[way.source][::-1]) / 2.0
-        corner = placement.located(numpy.asarray([origin[0]]), numpy.asarray([origin[1]]), pitch, period)[::-1, 0] + 0.5
-        column, row = numpy.rint(numpy.linalg.inv(placement.jacobian) @ (corner - size) + numpy.asarray(way.shape[::-1]) / 2.0 - 0.5).astype(int).tolist()
-        self.patches.append(_Patch(Fit(orientation, row, column), origin, shape, placement.datum * rise))
-        self.pinned.append(orientation)
+        column, row = (int(length / pitch) for length in placement.at)
+        under = placement.located(numpy.asarray([row]), numpy.asarray([column]), pitch, period)[::-1, 0] + 0.5 - numpy.asarray(self.sources[way.source][::-1]) / 2.0
+        across, down = numpy.rint(numpy.linalg.inv(placement.jacobian) @ under + numpy.asarray(way.shape[::-1]) / 2.0 - 0.5).astype(int).tolist()
+        self.patches.append(_Patch(Fit(orientation, down, across), (row, column), (1, 1), placement.datum * rise))
+        rows, columns = (texels & self.active).nonzero()
         patch = numpy.full(len(rows), len(self.patches) - 1, numpy.int32)
         values, usable = self.under(patch, rows, columns)
         self.owners[rows, columns], self.values[rows, columns], self.held[rows, columns] = patch, values, True
@@ -262,8 +255,8 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
         self.laid(best)
         return True
 
-    def fill(self, shape: tuple[int, int], overlap: float, going: Callable[[float], bool], /) -> bool:
-        """Covers the target outward from what it already holds. Answers whether it was let finish."""
+    def fill(self, shape: tuple[int, int], overlap: float, /) -> Generator[float]:
+        """Covers the target outward from what it already holds, yielding the share done."""
         size = numpy.asarray(self.owners.shape)
         counts = numpy.ceil(size / numpy.maximum(1.0, numpy.asarray(shape) * (1.0 - overlap))).astype(int)
         cells = (numpy.indices(tuple(counts)).reshape(2, -1).T * size // counts + self.generator.integers(size)) % size
@@ -272,16 +265,14 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
         order = numpy.argsort(numpy.square(numpy.minimum(apart, size - apart)).sum(axis=2).min(axis=1))
         for step, cell in enumerate(cells[order].tolist()):
             self.covered((cell[0], cell[1]), shape)
-            if not going((step + 1) / len(cells)):
-                return False
+            yield (step + 1) / len(cells)
         for _ in range(4 * len(cells)):
             bare = numpy.argwhere(self.active & (self.owners < 0))
             if not len(bare) or not self.covered((int(bare[0, 0]) - shape[0] // 2, int(bare[0, 1]) - shape[1] // 2), shape):
                 break
-        return True
 
-    def improve(self, shape: tuple[int, int], moves: int, going: Callable[[float], bool], /) -> bool:
-        """Replaces what lies around the most visible seams, in windows of three sizes, wherever that lowers the total. Answers whether it was let finish."""
+    def improve(self, shape: tuple[int, int], moves: int, /) -> Generator[float]:
+        """Replaces what lies around the most visible seams, in windows of three sizes, wherever that lowers the total, yielding the share done."""
         rows, columns = self.owners.shape
         patience = numpy.ones((rows, columns), numpy.float32)
         near = (max(3, shape[0] // 3), max(3, shape[1] // 3))
@@ -300,9 +291,7 @@ class _Canvas(msgspec.Struct, frozen=True, eq=False):
             better = self.covered(origin, (height, width), core & free)
             seen, idle = (self.visible(), 0) if better else (seen, idle + 1)
             patience[self.texels((int(row) - near[0] // 2, int(column) - near[1] // 2), near)] *= 0.5
-            if not going((move + 1) / moves):
-                return False
-        return True
+            yield (move + 1) / moves
 
 
 class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
@@ -335,73 +324,65 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
     seed: Seed = 0
 
     def solve(
-        self,
-        exemplars: Sequence[Exemplar],
-        /,
-        *,
-        guide: Guide | None = None,
-        held: Sequence[tuple[Placement, NDArray[numpy.bool]]] = (),
-        covered: NDArray[numpy.bool] | None = None,
-        progress: Callable[[float], bool] = lambda _: True,
-    ) -> Outcome[PatchPlan]:
+        self, exemplars: Sequence[Exemplar], /, *, guide: Guide | None = None, held: tuple[PatchPlan, NDArray[numpy.bool]] | None = None, covered: NDArray[numpy.bool] | None = None
+    ) -> Generator[float, None, Outcome[PatchPlan]]:
         """Chooses patches for the whole target, or for the part of it in `covered`.
 
-        `held` patches stay where they are laid, each over its own mask. `progress` is told the share
-        done and answers whether to go on. Masks and painted planes stretch over the target.
+        `held` is an earlier plan, or patches an author placed, with a mask of what stays as it shows
+        it. Its exemplars come first in the same order. Masks and painted planes stretch over the target.
 
         Returns:
-            Plan that carries any property over the target, or a fault for an exemplar of unknown size, a target its usable texels cannot cover, or a stop.
+            Plan that carries any property over the target, or a fault for an exemplar of unknown size, an earlier plan of another extent, or a target its usable texels cannot cover.
+
+        Yields:
+            Share done. Closing the generator stops the work.
         """
         sources = tuple(exemplars)
-        if not sources:
-            return Error(Fault.of(Reason.ABSENT, Synthesis, member="exemplar"))
         unsized = tuple(index for index, item in enumerate(sources) if item.pitch <= 0.0)
-        if unsized:
-            return Error(Fault.of(Reason.ABSENT, Exemplar, unsized, member="width or pitch"))
+        if unsized or not sources:
+            return Error(Fault.of(Reason.ABSENT, Exemplar, unsized, member="width or pitch") if unsized else Fault.of(Reason.ABSENT, Synthesis, member="exemplar"))
         pitch = self.pitch or min(item.pitch for item in sources)
         longest = max(max(item.maps.extent) * item.pitch for item in sources) / pitch
         halvings = next(level for level in range(32) if longest / 2**level <= 384.0 or (min(self.size) / pitch / 2 ** (level + 1) < 96.0 and longest / 2**level <= 1024.0))
         coarse = pitch * 2**halvings
+        prepared = Features.of(sources, coarse, self.weights).bind(lambda features: completed(features.grid(item, coarse) for item in sources).map(lambda grids: (features, grids)))
+        if isinstance(prepared, Error):
+            return prepared
+        features, grids = prepared.ok
+        yield 0.0
 
-        def solved(features: Features, grids: tuple[Grid, ...], /) -> Outcome[PatchPlan]:
-            alike, repeats = zip(*map(spacing, grids), strict=True)
-            least = numpy.min([grid.usable.shape for grid in grids], axis=0)
-            asked = numpy.asarray(self.size[::-1]) / coarse
-            steps = [next((repeat[axis] for repeat in repeats if repeat[axis] is not None), None) if self.whole and self.periodic[axis] else None for axis in (0, 1)]
-            inner = numpy.asarray([max(1, round(max(1, round(length / step)) * step if step is not None else length)) for length, step in zip(asked.tolist(), steps, strict=True)])
-            measured = numpy.clip(4.0 * numpy.median(alike, axis=0), numpy.maximum(24, least / 6.0), numpy.maximum(24, least / 2.5)) if self.patch is None else numpy.asarray(self.patch[::-1]) / coarse
-            rows, columns = numpy.minimum(numpy.maximum(3, numpy.rint(measured)), numpy.minimum(least, numpy.maximum(3, inner * 0.75))).astype(int).tolist()
-            size = tuple(int(extent if wraps else extent + math.ceil(1.6 * edge)) for extent, wraps, edge in zip(inner, self.periodic, (rows, columns), strict=True))
-            period = (size[1] * coarse, size[0] * coarse)
-            target = numpy.s_[0 : int(inner[0]), 0 : int(inner[1])]
-            stream = content_hash(Synthesis)
-            active = numpy.zeros(size, numpy.bool)
-            active[target] = True if covered is None else _stretched(covered, active[target].shape)
-            return _guided(sources, grids, guide, coarse, (rows, columns), active[target].shape).bind(
-                lambda guides: self._covered(sources, features, grids, guides, tuple(held), active, target, (rows, columns), pitch, halvings, period, stream, progress)
-            )
+        # --- [EXTENT]
 
-        return Features.of(sources, coarse, self.weights).bind(lambda features: completed(features.grid(item, coarse) for item in sources).bind(lambda grids: solved(features, grids)))
+        alike, repeats = zip(*map(spacing, grids), strict=True)
+        least = numpy.min([grid.usable.shape for grid in grids], axis=0)
+        steps = [next((repeat[axis] for repeat in repeats if repeat[axis] is not None), None) if self.whole and self.periodic[axis] else None for axis in (0, 1)]
+        inner = [max(1, round(max(1, round(length / coarse / step)) * step if step is not None else length / coarse)) for length, step in zip(self.size[::-1], steps, strict=True)]
+        measured = numpy.clip(4.0 * numpy.median(alike, axis=0), numpy.maximum(24, least / 6.0), numpy.maximum(24, least / 2.5)) if self.patch is None else numpy.asarray(self.patch[::-1]) / coarse
+        height, width = numpy.minimum(numpy.maximum(3, numpy.rint(measured)), numpy.minimum(least, numpy.maximum(3, numpy.multiply(inner, 0.75)))).astype(int).tolist()
+        patch = (height, width)
+        rows, columns = (extent if wraps else extent + math.ceil(1.6 * edge) for extent, wraps, edge in zip(inner, self.periodic, patch, strict=True))
+        period = (columns * coarse, rows * coarse)
+        down, across = (extent * 2**halvings if wraps else min(extent * 2**halvings, round(length / pitch)) for extent, wraps, length in zip(inner, self.periodic, self.size[::-1], strict=True))
+        if held is not None and not numpy.allclose(held[0].period, period):
+            return Error(Fault.of(Reason.OUTSIDE, Synthesis, held[0].period, member=f"an earlier plan of the period {period}"))
+        earlier = None if held is None else (msgspec.structs.replace(held[0], owners=_stretched(held[0].owners, (down, across)), pitch=pitch), _stretched(held[1], (down, across)))
+        shown = numpy.full((down, across), -1, numpy.int32) if earlier is None else numpy.where(earlier[1], earlier[0].owners, -1).astype(numpy.int32)
+        numbers, renumbered = numpy.unique(shown, return_inverse=True)
+        shown = (renumbered.reshape(shown.shape) - int(numbers[0] < 0)).astype(numpy.int32)
+        fixed = tuple(earlier[0].placements[number] for number in numbers[numbers >= 0].tolist()) if earlier is not None else ()
 
-    def _covered(
-        self,
-        sources: tuple[Exemplar, ...],
-        features: Features,
-        grids: tuple[Grid, ...],
-        guides: "_Guides",
-        held: tuple[tuple[Placement, NDArray[numpy.bool]], ...],
-        active: NDArray[numpy.bool],
-        target: "tuple[slice[int, int, None], slice[int, int, None]]",
-        patch: tuple[int, int],
-        pitch: float,
-        halvings: int,
-        period: tuple[float, float],
-        stream: ContentHash,
-        progress: Callable[[float], bool],
-        /,
-    ) -> Outcome[PatchPlan]:
-        size = active.shape
-        coarse = pitch * 2**halvings
+        def placed(level: int, /) -> NDArray[numpy.int32]:
+            """Held patch of each texel of the whole target at a coarser level, -1 where none is."""
+            size = (inner[0] * 2 ** (halvings - level), inner[1] * 2 ** (halvings - level))
+            return numpy.pad(_stretched(shown, size), [(0, extent * 2 ** (halvings - level) - used) for extent, used in zip((rows, columns), size, strict=True)], constant_values=-1)
+
+        # --- [COVERING]
+
+        steered = _guided(sources, grids, guide or Guide(), coarse, patch, (inner[0], inner[1]))
+        if isinstance(steered, Error):
+            return steered
+        guides = steered.ok
+        yield 0.0
         every = tuple(math.tau * step / 24 for step in range(24)) if guides.turned else (0.0,)
         turns = [
             tuple(
@@ -411,77 +392,70 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
             )
             for index, item in enumerate(sources)
         ]
-        candidates = Candidates.of(grids, guides.shown, turns, [placement for placement, _ in held], axes=2 if guides.turned else 0, relief=features.relief)
-        heaviest = max(item.weight for item in sources)
+        candidates = Candidates.of(grids, guides.shown, turns, fixed, axes=2 if guides.turned else 0, relief=features.relief)
+        yield 0.0
+        active = numpy.pad(numpy.ones(inner, numpy.bool) if covered is None else _stretched(covered, (inner[0], inner[1])), ((0, rows - inner[0]), (0, columns - inner[1])))
+        heaviest = max(1e-9, *(item.weight for item in sources))
         canvas = _Canvas(
             candidates=candidates,
-            owners=numpy.full(size, -1, numpy.int32),
-            values=numpy.zeros((*size, candidates.values.shape[1]), numpy.float32),
-            aside=numpy.zeros(size, numpy.float32),
+            owners=numpy.full((rows, columns), -1, numpy.int32),
+            values=numpy.zeros((rows, columns, candidates.values.shape[1]), numpy.float32),
+            aside=numpy.zeros((rows, columns), numpy.float32),
             active=active,
-            held=numpy.zeros(size, numpy.bool),
-            wanted=_padded(guides.wanted, size),
-            painted=_padded(guides.painted, size),
+            held=numpy.zeros((rows, columns), numpy.bool),
+            wanted=numpy.pad(guides.wanted, ((0, rows - inner[0]), (0, columns - inner[1]), (0, 0))),
+            painted=numpy.pad(guides.painted, ((0, rows - inner[0]), (0, columns - inner[1]), (0, 0))),
             uses=numpy.zeros(sum(grid.usable.size for grid in grids), numpy.float32),
             sources=tuple((grid.usable.shape[0], grid.usable.shape[1]) for grid in grids),
             patches=[],
-            pinned=[],
-            bias=tuple(-0.2 * math.log(max(item.weight, 1e-9) / heaviest) if heaviest > 0.0 else 0.0 for item in sources),
-            generator=rng(stream, self.seed),
+            bias=tuple(-0.2 * math.log(max(item.weight, 1e-9) / heaviest) for item in sources),
+            generator=rng(content_hash(Synthesis), self.seed),
             reuse=self.reuse,
             guidance=guides.strength,
         )
-        masks = [_stretched(mask, active[target].shape) for _, mask in held]
-        for number, ((placement, _), mask) in enumerate(zip(held, masks, strict=True)):
-            if mask.any() and not canvas.hold(candidates.searched + number, placement, mask, coarse, period, float(features.basis[0, 0]) if features.relief else 0.0):
-                return Error(Fault.of(Reason.UNMET, Synthesis, placement, member="usable texels under a held patch"))
-        moves = round(self.effort * active.sum() / math.prod(patch) / (1.0 - self.overlap) ** 2)
-        going = canvas.fill(patch, self.overlap, lambda share: progress(0.3 * share)) and canvas.improve(patch, moves, lambda share: progress(0.3 + 0.4 * share))
-        if not going:
-            return Error(Fault.of(Reason.FAILED, Synthesis, "Its caller stopped it"))
-        if bare := int((active & (canvas.owners < 0)).sum()):
-            return Error(Fault.of(Reason.UNMET, Synthesis, bare, member="usable exemplar texels for the whole target"))
+        unit = float(features.basis[0, 0]) if features.relief else 0.0
+        stays = placed(halvings)
+        bare = tuple(placement for number, placement in enumerate(fixed) if not canvas.hold(candidates.searched + number, placement, stays == number, coarse, period, unit))
+        if bare:
+            return Error(Fault.of(Reason.UNMET, Synthesis, bare, member="usable texels under a held patch"))
+        yield from portion(canvas.fill(patch, self.overlap), start=0.0, share=0.3)
+        yield from portion(canvas.improve(patch, round(self.effort * active.sum() / math.prod(patch) / (1.0 - self.overlap) ** 2)), start=0.3, share=0.4)
+        if missing := int((active & (canvas.owners < 0)).sum()):
+            return Error(Fault.of(Reason.UNMET, Synthesis, missing, member="usable exemplar texels for the whole target"))
 
-        kept, owners = numpy.unique(canvas.owners, return_inverse=True)
-        kept, owners = kept[kept >= 0], owners.astype(numpy.int32) - int((kept < 0).any())
-        placements = tuple(held[patch][0] if patch < len(canvas.pinned) else canvas.placed(patch, coarse) for patch in kept.tolist())
-        fixed = frozenset(range(sum(patch < len(canvas.pinned) for patch in kept.tolist())))
-        work = Patchwork(grids, placements, coarse, period)
+        # --- [REFINING]
 
-        def refined(state: tuple[Patchwork, NDArray[numpy.int32]], level: int, /) -> Outcome[tuple[Patchwork, NDArray[numpy.int32]]]:
-            before, coarser = state
-            finer = pitch * 2**level
-            owners = coarser.repeat(2, axis=0).repeat(2, axis=1)
-            still = numpy.zeros(owners.shape, numpy.bool)
-            for _, mask in held:
-                still[: target[0].stop * 2 ** (halvings - level), : target[1].stop * 2 ** (halvings - level)] |= _stretched(
-                    mask, (target[0].stop * 2 ** (halvings - level), target[1].stop * 2 ** (halvings - level))
-                )
-
-            def slid(grids: tuple[Grid, ...], /) -> tuple[Patchwork, NDArray[numpy.int32]]:
-                work = Patchwork(grids, before.placements, finer, period).aligned(owners, fixed, canvas.generator, relief=features.relief)
-                return work, work.traced(owners, still, relief=features.relief)
-
-            return completed(features.grid(item, finer) for item in sources).map(slid)
-
-        found: Outcome[tuple[Patchwork, NDArray[numpy.int32]]] = Ok((work, owners))
-        for step, level in enumerate(range(halvings - 1, -1, -1)):
-            found = found.bind(lambda state, level=level: refined(state, level))
-            if not progress(0.7 + 0.3 * (step + 1) / halvings):
-                return Error(Fault.of(Reason.FAILED, Synthesis, "Its caller stopped it"))
-
-        def planned(work: Patchwork, owners: NDArray[numpy.int32], /) -> PatchPlan:
-            raised = work.raised(owners, fixed) / float(features.basis[0, 0]) if features.relief and self.leveled else numpy.zeros(len(placements))
-            laid = tuple(msgspec.structs.replace(placement, datum=placement.datum + float(rise)) for placement, rise in zip(work.placements, raised, strict=True))
-            across, down = (
-                extent * 2**halvings if wraps else min(extent * 2**halvings, round(length / pitch))
-                for extent, wraps, length in zip((target[1].stop, target[0].stop), self.periodic[::-1], self.size, strict=True)
+        used = numpy.unique(canvas.owners[canvas.owners >= len(fixed)])
+        owners = numpy.where(canvas.owners < len(fixed), canvas.owners, len(fixed) + numpy.searchsorted(used, canvas.owners)).astype(numpy.int32)
+        still = frozenset(range(len(fixed)))
+        work = Patchwork(grids, (*fixed, *(canvas.placed(number, coarse) for number in used.tolist())), coarse, period)
+        for level in range(halvings - 1, -1, -1):
+            finer: list[Grid] = []
+            begun = 0.7 + 0.3 * (halvings - 1 - level) / halvings
+            for item in sources:
+                sampled = features.grid(item, pitch * 2**level)
+                if isinstance(sampled, Error):
+                    return sampled
+                finer.append(sampled.ok)
+                yield begun
+            stays = placed(level)
+            owners = numpy.where(stays >= 0, stays, owners.repeat(2, axis=0).repeat(2, axis=1))
+            sharper = Patchwork(tuple(finer), work.placements, pitch * 2**level, period)
+            work = yield from portion(sharper.aligned(owners, still, canvas.generator, relief=features.relief), start=begun, share=0.15 / halvings)
+            owners = yield from portion(work.traced(owners, stays >= 0, relief=features.relief), start=begun + 0.15 / halvings, share=0.15 / halvings)
+        raised = work.raised(owners, still) / unit if features.relief and self.leveled else numpy.zeros(len(work.placements))
+        return Ok(
+            PatchPlan(
+                exemplars=sources,
+                placements=tuple(msgspec.structs.replace(placement, datum=placement.datum + float(rise)) for placement, rise in zip(work.placements, raised, strict=True)),
+                owners=owners[:down, :across],
+                pitch=pitch,
+                period=period,
+                reach=max(patch) * coarse / 2.0 if self.leveled else 0.0,
+                feather=self.feather,
+                held=earlier,
             )
-            return PatchPlan(
-                exemplars=sources, placements=laid, owners=owners[:down, :across], pitch=pitch, period=period, reach=max(patch) * coarse / 2.0 if self.leveled else 0.0, feather=self.feather
-            )
-
-        return found.map(lambda state: planned(*state))
+        )
 
 
 class _Guides(msgspec.Struct, frozen=True, eq=False):
@@ -497,66 +471,59 @@ class _Guides(msgspec.Struct, frozen=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _guided(sources: tuple[Exemplar, ...], grids: tuple[Grid, ...], guide: Guide | None, pitch: float, patch: tuple[int, int], shape: tuple[int, int], /) -> Outcome[_Guides]:
-    """Lays a guide over the coarse target beside the same measures of each exemplar."""
-    blank = numpy.zeros((*shape, 0), numpy.float32)
-    empty = _Guides(blank, blank, tuple(numpy.zeros((*grid.usable.shape, 0), numpy.float32) for grid in grids), turned=False, strength=0.0)
-    if guide is None:
-        return Ok(empty)
-    tensors = [_grain(grid, min(patch) / 6.0) for grid in grids]
-    told: list[tuple[Plane, Plane, tuple[Plane, ...]]] = []
+def _guided(sources: tuple[Exemplar, ...], grids: tuple[Grid, ...], guide: Guide, pitch: float, patch: tuple[int, int], shape: tuple[int, int], /) -> Outcome[_Guides]:
+    """Lays a guide over the coarse target beside the same measures of each exemplar, each spread as far as a compared feature is."""
+
+    def asked(sought: Plane, shown: Outcome[tuple[Plane, ...]], /) -> Outcome[tuple[Plane, Plane, tuple[Plane, ...]]]:
+        def spread(planes: tuple[Plane, ...], /) -> tuple[Plane, Plane, tuple[Plane, ...]]:
+            unit = numpy.maximum(numpy.concatenate([plane.reshape(-1, sought.shape[2]) for plane in planes]).std(axis=0), 1e-6)
+            return sought / unit, numpy.isfinite(sought).astype(numpy.float32), tuple(plane / unit for plane in planes)
+
+        return shown.map(spread)
+
+    def property_asked(name: str, plane: Plane, /) -> Outcome[tuple[Plane, Plane, tuple[Plane, ...]]]:
+        held, sought = tuple(item.plane(name) for item in sources), _stretched(plane, shape)
+        if sources[0].maps.listing.channels[name].transform is not Transform.IDENTITY:
+            return asked(sought, completed(item.grid(values, pitch).map(lambda grid: grid.values) for item, values in zip(sources, held, strict=True)))
+        painted = numpy.isfinite(sought).all(axis=2)
+        labels = numpy.unique(sought[painted], axis=0)
+        if missing := [label.tolist() for label in labels if not any((values == label).all(axis=2).any() for values in held)]:
+            return Error(Fault.of(Reason.ABSENT, Exemplar, missing, member=name))
+        borne = [numpy.stack([(values == label).all(axis=2) for label in labels], axis=2).astype(numpy.float32) for values in (sought, *held)]
+        borne[0][~painted] = numpy.nan
+        return asked(borne[0], completed(item.grid(values, pitch).map(lambda grid: grid.values) for item, values in zip(sources, borne[1:], strict=True)))
+
+    def ranked(planes: tuple[Plane, ...], /) -> tuple[Plane, ...]:
+        wide = [gaussian_filter(plane[..., 0], min(patch) / 4.0, mode="nearest") for plane in planes]
+        ranks = (rankdata(numpy.concatenate([plane.ravel() for plane in wide])) - 0.5) / sum(plane.size for plane in wide)
+        parts = numpy.split(ranks, numpy.cumsum([plane.size for plane in wide])[:-1])
+        return tuple(part.reshape(*plane.shape, 1) for part, plane in zip(parts, wide, strict=True))
+
+    grain = [_grain(grid, min(patch) / 6.0) for grid in grids]
+    told: list[Outcome[tuple[Plane, Plane, tuple[Plane, ...]]]] = []
     if guide.direction is not None:
         vectors = _stretched(guide.direction, shape)
-        length = numpy.hypot(vectors[..., 0], vectors[..., 1])
         angle = 2.0 * numpy.arctan2(-vectors[..., 1], vectors[..., 0])
-        told.append((numpy.stack((numpy.cos(angle), numpy.sin(angle)), axis=2), numpy.stack((length, length), axis=2), tuple(moment for moment, _ in tensors)))
+        told.append(Ok((numpy.stack((numpy.cos(angle), numpy.sin(angle)), axis=2), numpy.linalg.norm(vectors, axis=2, keepdims=True).repeat(2, axis=2), tuple(moment for moment, _ in grain))))
     if guide.amount is not None:
         amounts = completed(
-            Ok(energy[..., None]) if item.amount is None else item.grid(item.amount[..., None], pitch).map(lambda grid: grid.values) for item, (_, energy) in zip(sources, tensors, strict=True)
+            Ok(detail[..., None]) if item.amount is None else item.grid(item.amount[..., None], pitch).map(lambda grid: grid.values) for item, (_, detail) in zip(sources, grain, strict=True)
         )
-        match amounts:
-            case Error():
-                return amounts
-            case Ok(planes):
-                wide = [gaussian_filter(plane[..., 0], min(patch) / 4.0, mode="nearest") for plane in planes]
-                ranks = (rankdata(numpy.concatenate([plane.ravel() for plane in wide])) - 0.5) / sum(plane.size for plane in wide)
-                parts = numpy.split(ranks, numpy.cumsum([plane.size for plane in wide])[:-1])
-                share = _stretched(guide.amount, shape)[..., None]
-                told.append((share, numpy.isfinite(share).astype(numpy.float32), tuple(part.reshape(*plane.shape, 1) for part, plane in zip(parts, wide, strict=True))))
-    for name, plane in guide.wanted.items():
-        held = tuple(item.plane(name) for item in sources)
-        sought = _stretched(plane, shape)
-        painted = numpy.isfinite(sought).all(axis=2, keepdims=True)
-        if sources[0].maps.listing.channels[name].transform is Transform.IDENTITY:
-            labels = numpy.unique(sought[painted[..., 0]], axis=0)
-            if missing := [label.tolist() for label in labels if not any((item == label).all(axis=2).any() for item in held)]:
-                return Error(Fault.of(Reason.ABSENT, Exemplar, missing, member=name))
-            aims = numpy.stack([(sought == label).all(axis=2) for label in labels], axis=2)
-            shown = completed(
-                item.grid(numpy.stack([(values == label).all(axis=2) for label in labels], axis=2).astype(numpy.float32), pitch).map(lambda grid: grid.values)
-                for item, values in zip(sources, held, strict=True)
-            )
-        else:
-            spread = max(float(numpy.std(numpy.concatenate([values[::8, ::8].reshape(-1, values.shape[2]) for values in held]))), 1e-6)
-            aims, painted = sought / spread, numpy.repeat(painted, sought.shape[2], axis=2)
-            shown = completed(item.grid(values, pitch).map(lambda grid: grid.values / spread) for item, values in zip(sources, held, strict=True))
-        match shown:
-            case Error():
-                return shown
-            case Ok(planes):
-                told.append((aims, numpy.broadcast_to(painted, aims.shape), planes))
-    if not told:
-        return Ok(empty)
-    wanted, painted, shown = zip(*told, strict=True)
-    return Ok(
-        _Guides(
+        told.append(asked(_stretched(guide.amount, shape)[..., None], amounts.map(ranked)))
+    told.extend(starmap(property_asked, guide.wanted.items()))
+    blank = (numpy.zeros((*shape, 0), numpy.float32), numpy.zeros((*shape, 0), numpy.float32), tuple(numpy.zeros((*grid.usable.shape, 0), numpy.float32) for grid in grids))
+
+    def joined(rows: tuple[tuple[Plane, Plane, tuple[Plane, ...]], ...], /) -> _Guides:
+        wanted, painted, shown = zip(*rows, strict=True)
+        return _Guides(
             numpy.nan_to_num(numpy.concatenate(wanted, axis=2)).astype(numpy.float32),
             numpy.concatenate(painted, axis=2).astype(numpy.float32),
             tuple(numpy.concatenate(planes, axis=2).astype(numpy.float32) for planes in zip(*shown, strict=True)),
             turned=guide.direction is not None,
             strength=guide.strength,
         )
-    )
+
+    return completed((Ok(blank), *told)).map(joined)
 
 
 def _grain(grid: Grid, spread: float, /) -> tuple[Plane, Plane]:
@@ -571,21 +538,9 @@ def _grain(grid: Grid, spread: float, /) -> tuple[Plane, Plane]:
     return moment / numpy.maximum(length, max(float(numpy.quantile(length, 0.9)), 1e-6)), numpy.sqrt(energy)
 
 
-def _stretched[V: (numpy.bool, numpy.float32)](plane: NDArray[V], shape: tuple[int, int], /) -> NDArray[V]:
+def _stretched[V: (numpy.bool, numpy.float32, numpy.int32)](plane: NDArray[V], shape: tuple[int, int], /) -> NDArray[V]:
     down, across = (((numpy.arange(count) + 0.5) * size / count).astype(numpy.intp) for count, size in zip(shape, plane.shape[:2], strict=True))
     return plane[down[:, None], across]
-
-
-def _padded(plane: Plane, size: tuple[int, int], /) -> Plane:
-    return numpy.pad(plane, ((0, size[0] - plane.shape[0]), (0, size[1] - plane.shape[1]), (0, 0)))
-
-
-def _arc(taken: NDArray[numpy.intp], extent: int, /) -> tuple[int, int]:
-    """First place and length of the shortest stretch of a ring that holds every place taken."""
-    places = numpy.unique(taken)
-    gaps = numpy.diff(places, append=places[0] + extent)
-    widest = int(gaps.argmax())
-    return int(places[(widest + 1) % len(places)]), extent - int(gaps[widest]) + 1
 
 
 @cache

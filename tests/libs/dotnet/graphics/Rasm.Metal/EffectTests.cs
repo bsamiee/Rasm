@@ -71,12 +71,13 @@ public sealed class EffectTests {
     [InlineData("# ")]
     public void ALightCellTakesTheCharacterWithMostInkAndADarkOneTheLeast(string characters) {
         PixelExtent extent = PixelExtent.Validated(64, 32).ThrowIfFail();
-        GlyphCells typed = GlyphCells.Default with {
+        GlyphPage typed = GlyphPage.Default with {
             Characters = characters,
             Size = ShortSideLength.Of(16d, extent).ThrowIfFail(),
             Coloring = GlyphColoring.Text,
             Text = new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d),
-            Background = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d),
+            Paper = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d),
+            Covering = 1f,
         };
 
         Vector4[] page = Drawn(PixelSamples.Create(extent.Width, extent.Height, static p => p.X < 32 ? Vector4.UnitW : Vector4.One), extent, typed);
@@ -93,7 +94,7 @@ public sealed class EffectTests {
         const float HalfSignal = 0.21404114f;
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p.X >= 32 || p.X % 2 is 1 ? Vector4.One : Vector4.UnitW);
 
-        Vector4[] shown = Drawn(pixels, extent, CodecDamage.Default with { Generations = 0, Coded = Some(ScanLines.Create(4)) });
+        Vector4[] shown = Drawn(pixels, extent, CodecStream.Default with { Saves = 0, Coded = Some(ScanLines.Create(4)) });
 
         Assert.All(shown.Where(static (_, index) => index % 64 < 24), static pixel => Assert.Equal(HalfSignal, pixel.X, 0.002f));
         Assert.All(shown.Where(static (_, index) => index % 64 >= 40), static pixel => Assert.Equal(1f, pixel.X, 0.002f));

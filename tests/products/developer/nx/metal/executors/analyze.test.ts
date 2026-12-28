@@ -1,3 +1,5 @@
+import { globSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import metal from '@rasm/nx-metal';
 import { analyzeExecutor } from '@rasm/nx-metal/executors/analyze/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -140,17 +142,19 @@ struct Record { uint count; uint inner; };
         .replace('COLUMNS', columns),
 });
 
-const it = Workspace.it.extend('analyzing', ({ workspace, scratch }) => {
-    workspace.install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json'));
-    vi.stubEnv('XDG_CACHE_HOME', scratch('store-'));
-    return async (files: Readonly<Record<string, string>>, ...paths: readonly string[]) => {
-        const graph = await workspace
-            .write({ 'package.json': Formatter.formatJson({ name: 'shaders' }), '.config/metal.cfg': '-ffp-contract=off\n', 'shaders/kernel.metal': '#include <metal_stdlib>\n[[kernel]] void fill(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = 1.0F; }\n', ...files })
-            .graph(metal, { checks: ['shaders/**/*.metal'], ...('CMakePresets.json' in files && { cmakePreset: 'shaders' }) });
-        const { success, result } = await workspace.execute(analyzeExecutor, { graph, project: 'shaders', target: 'check--metal' }, { __unparsed__: paths });
-        return { success, printed: result.terminalOutput };
-    };
-});
+const it = Workspace.it
+    .extend('store', ({ scratch }) => scratch('store-'))
+    .extend('analyzing', ({ workspace, store }) => {
+        workspace.install(import.meta.resolve('@rasm/nx-metal/package.json'), import.meta.resolve('@rasm/nx/package.json'));
+        vi.stubEnv('XDG_CACHE_HOME', store);
+        return async (files: Readonly<Record<string, string>>, ...paths: readonly string[]) => {
+            const graph = await workspace
+                .write({ 'package.json': Formatter.formatJson({ name: 'shaders' }), '.config/metal.cfg': '-ffp-contract=off\n', 'shaders/kernel.metal': '#include <metal_stdlib>\n[[kernel]] void fill(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = 1.0F; }\n', ...files })
+                .graph(metal, { checks: ['shaders/**/*.metal'], ...('CMakePresets.json' in files && { cmakePreset: 'shaders' }) });
+            const { success, result } = await workspace.execute(analyzeExecutor, { graph, project: 'shaders', target: 'check--metal' }, { __unparsed__: paths });
+            return { success, printed: result.terminalOutput };
+        };
+    });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -188,13 +192,23 @@ describe('analyze executor', () => {
         expect(printed).toContain('Shaders 2/2, header contexts 0. Compiled 1, unchanged 1');
     });
 
-    it('compiles once for two runs at once, and again for no content it has seen', async ({ analyzing }) => {
+    it('shares a concurrent compile and reuses the original shader after an edit', async ({ analyzing, store }) => {
+        const cached = () => new Set(globSync(['*/blobs/*', '**/*.json'], { cwd: store }).map((file) => statSync(join(store, file), { bigint: true }).ino));
         const runs = await Promise.all([analyzing({}), analyzing({})]);
-        await analyzing({ 'shaders/kernel.metal': '#include <metal_stdlib>\n' });
-        const returned = await analyzing({});
+        const original = cached();
 
+        expect(runs.every(({ success }) => success)).toBe(true);
         expect(runs.filter(({ printed }) => printed.includes('Compiled 1'))).toHaveLength(1);
-        expect(returned.printed).toContain('Compiled 0, unchanged 1');
+
+        const edited = await analyzing({ 'shaders/kernel.metal': RECURSIVE });
+        const revisions = cached();
+
+        expect(edited.success).toBe(false);
+        expect(revisions.isSupersetOf(original)).toBe(true);
+        expect(revisions.size).toBeGreaterThan(original.size);
+
+        await expect(analyzing({})).resolves.toMatchObject({ success: true });
+        expect(cached()).toStrictEqual(revisions);
     });
 
     it.for([

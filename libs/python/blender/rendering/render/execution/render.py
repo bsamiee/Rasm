@@ -27,7 +27,7 @@ from rasm.records.iterables import reachable
 from rasm.render.execution.replay import engined, LayerPasses, PassSource, replaying, ScenePasses
 from rasm.render.files.written import movie_files, native_files, node_files, Written
 from rasm.render.resolution.regions import Framing, RenderRegion
-from rasm.render.view_layers.selection import layer_of, used
+from rasm.render.view_layers.selection import layer_of, rendered_layers
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -132,7 +132,7 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
 
     def expected() -> Outcome[tuple[Written, ...]]:
         animation = span is not None
-        native = native_files(scene, animation=animation) if (settings.save_output and not settings.is_movie_format if animation else call.write) else Ok(())
+        native = native_files(scene, animation=animation) if (settings.save_output and not settings.is_movie_format if animation else call.write is True) else Ok(())
         return combined(native, node_files(scene, namespace, animation=animation)).map(lambda own, routed: tuple({file.path: file for file in (*own, *routed)}.values()))
 
     def begun() -> Outcome[None]:
@@ -155,7 +155,7 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
 
     def operated() -> Outcome[tuple[Written, ...]]:
         ranged = {} if span is None else {"animation": True, "frame_start": span[0], "frame_end": span[-1]}
-        done = call_operator(bpy.ops.render.render, {**ranged, "write_still": span is None and bool(call.write)})
+        done = call_operator(bpy.ops.render.render, {**ranged, "write_still": span is None and call.write is True})
         movies = movie_files(scene) if span is not None and settings.save_output and settings.is_movie_format else Ok(())
         return combined(done, movies).bind(lambda _, movie: Error((faults[0], *faults[1:])) if faults else Ok((*files, *movie)))
 
@@ -212,7 +212,7 @@ def render_scope(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[Outco
 
         def chosen(_: object) -> Outcome[tuple[bpy.types.ViewLayer, ...]]:
             alone = bpy.context.view_layer if settings.use_single_layer else None
-            return accumulated(layer_of(scene, name) for name in call.layers) if call.layers is not None else Ok(used(scene) if alone is None else (alone,))
+            return accumulated(layer_of(scene, name) for name in call.layers) if call.layers is not None else Ok(rendered_layers(scene) if alone is None else (alone,))
 
         yield completed(values.apply(owner, scope=scope).required(owner) for owner, values in call.values).bind(chosen).bind(layered).bind(held)
 
@@ -257,4 +257,4 @@ def rendered_as(scope: ExitStack, source: bpy.types.Scene, scene: bpy.types.Scen
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FrameFinished", "RenderCall", "render", "render_scope", "rendering"]
+__all__ = ["FrameFinished", "RenderCall", "render", "render_scope"]

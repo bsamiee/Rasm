@@ -1,0 +1,8 @@
+{
+    "imaging_diffraction": {
+        "needles": { "title": "Needles", "source": "A lamp through ten straight blades at f/11, its size computed for 2,000 rows on a sensor 24 mm high", "iris": "needles", "glass": "clear", "radius": 0.6, "dispersion": 1 },
+        "rays": { "base": "needles", "title": "Soft rays", "source": "Nine rounded blades, estimated", "iris": "rays" },
+        "dusty": { "base": "needles", "title": "Streaks of dust", "source": "Dust on the front glass at a small stop, estimated", "glass": "dusty" },
+        "colorless": { "base": "needles", "title": "Colorless star", "source": "A drawn star, no lens", "radius": 4, "dispersion": 0 }
+    }
+}

@@ -2,13 +2,18 @@
     {
         "name": "polyhaven-asphalt-02",
         "reference": "Asphalt 02_Poly Haven",
-        "formed": [{ "stage": "material_bed", "base": "cracked_asphalt", "cracks": { "network": { "spacing": 1.3, "length": 3.0, "share": 0.5, "aperture": 0.012 }, "filling": { "body": { "color": [0.02, 0.02, 0.018] } } }, "fines": { "body": { "color": [0.116, 0.11, 0.098] } } }]
+        "formed": [
+            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.116, 0.11, 0.098] } } },
+            { "stage": "material_abrasion", "base": "weathered_binder" },
+            { "stage": "material_fractures", "base": "load_cracks", "network": { "spacing": 1.3, "length": 3.0, "share": 0.5, "aperture": 0.012 }, "filling": { "body": { "color": [0.02, 0.02, 0.018] } } }
+        ]
     },
     {
         "name": "polyhaven-asphalt-pit-lane",
         "reference": "Asphalt Pit Lane_Poly Haven",
         "formed": [
-            { "stage": "material_bed", "base": "worn_asphalt", "fines": { "body": { "color": [0.108, 0.1, 0.088] } }, "stones": { "exposure": { "recess": 0.0007 }, "aggregate": { "parts": { "granite": { "kind": { "body": { "color": [0.12, 0.085, 0.055] }, "figure": { "color": [0.19, 0.14, 0.095] } } } } } } },
+            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.108, 0.1, 0.088] } }, "stones": { "exposure": { "recess": 0.0007 }, "aggregate": { "parts": { "granite": { "kind": { "body": { "color": [0.12, 0.085, 0.055] }, "figure": { "color": [0.19, 0.14, 0.095] } } } } } } },
+            { "stage": "material_abrasion", "base": "weathered_binder" },
             { "stage": "material_abrasion", "base": "driven" }
         ]
     },
@@ -18,12 +23,9 @@
         "reference": "Damaged Cracked Asphalt Road_12079_Poliigon",
         "width": 2.5,
         "formed": [
-            {
-                "stage": "material_bed",
-                "base": "cracked_asphalt",
-                "cracks": { "network": { "attitude": { "strike": 0.0 }, "spacing": 0.13, "length": 1.8, "share": 0.95, "aperture": 0.02, "aperture_spread": 1.0, "finest": 0.34 }, "filling": { "body": { "color": [0.36, 0.32, 0.28] }, "margin": { "color": [0.3, 0.27, 0.24] } } },
-                "fines": { "body": { "color": [0.105, 0.098, 0.088] } }
-            },
+            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.105, 0.098, 0.088] } } },
+            { "stage": "material_abrasion", "base": "weathered_binder" },
+            { "stage": "material_fractures", "base": "load_cracks", "network": { "attitude": { "strike": 0.0 }, "spacing": 0.13, "length": 1.8, "share": 0.95, "aperture": 0.02, "aperture_spread": 1.0, "finest": 0.34 }, "filling": { "body": { "color": [0.36, 0.32, 0.28] }, "margin": { "color": [0.3, 0.27, 0.24] } } },
             { "stage": "material_abrasion", "base": "driven" }
         ]
     },
@@ -31,18 +33,15 @@
         "name": "mossy-coarse",
         "reference": "Mossy Coarse Aggregate Asphalt_11674_Poliigon",
         "width": 2.5,
-        "formed": [
-            { "stage": "material_bed", "base": "worn_asphalt" },
-            { "stage": "material_growth", "base": "moss", "matter": { "fresh": { "color": [0.085, 0.09, 0.012] }, "aged": { "color": [0.04, 0.045, 0.012] } } },
-            { "stage": "material_litter", "base": "needles", "debris": { "needle": { "heap": { "share": 0.12 } } } }
-        ]
+        "formed": [{ "chain": "worn_asphalt" }, { "stage": "material_growth", "base": "moss", "matter": { "fresh": { "color": [0.085, 0.09, 0.012] }, "aged": { "color": [0.04, 0.045, 0.012] } } }, { "stage": "material_litter", "base": "needles", "debris": { "needle": { "heap": { "share": 0.12 } } } }]
     },
     {
         "name": "worn-cracked",
         "reference": "Worn Cracked Asphalt_12140_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "worn_asphalt", "fines": { "body": { "color": [0.165, 0.146, 0.123] } }, "stones": { "aggregate": { "packing": { "volume": 0.55 } } } },
+            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.165, 0.146, 0.123] } }, "stones": { "aggregate": { "packing": { "volume": 0.55 } } } },
+            { "stage": "material_abrasion", "base": "weathered_binder" },
             { "stage": "material_rind", "base": "bitumen", "tint": [0.28, 0.29, 0.31] },
             { "stage": "material_fractures", "base": "hairlines" }
         ]

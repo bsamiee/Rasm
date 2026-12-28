@@ -17,6 +17,7 @@ enum { effect_fire_most_bands = 4, effect_fire_temperatures = 512, effect_flame_
 
 PRESET float effect_flame_root_swing = 0.3F;
 PRESET float effect_flame_sheet_reach = 3.0F;
+PRESET float effect_flame_sheet_spent = 16.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -119,9 +120,8 @@ struct Burning_sheet {
 
 static inline auto sheet_crossed(const float2 depths) -> float {
     constexpr float level = 1.0e-2F;
-    constexpr float spent = 16.0F;
-    const float2 passed = metal::precise::tanh(metal::clamp(depths, -spent, spent));
-    const float middle = metal::precise::tanh(metal::clamp(0.5F * (depths.x + depths.y), -spent, spent));
+    const float2 passed = metal::precise::tanh(metal::clamp(depths, -effect_flame_sheet_spent, effect_flame_sheet_spent));
+    const float middle = metal::precise::tanh(metal::clamp(0.5F * (depths.x + depths.y), -effect_flame_sheet_spent, effect_flame_sheet_spent));
     const float apart = depths.y - depths.x;
     return metal::abs(apart) > level ? (passed.y - passed.x) / apart : 1.0F - middle * middle;
 }
@@ -145,8 +145,8 @@ static inline auto sheet_crossed(const float2 depths) -> float {
     };
     const auto burned = [&] {
         const uint field = seeded(flame.seed);
-        const auto folds = fbm(branch(field, 0U), flame.octaves);
-        const auto wind = gradient_noise(branch(field, 1U));
+        const auto folds = perlin_noise(branch(field, 0U), flame.octaves);
+        const auto wind = perlin_noise(branch(field, 1U));
         const auto fuel = [&](const float3 at) {
             const float rise = risen(at);
             const float2 across = aside(at);
@@ -157,7 +157,8 @@ static inline auto sheet_crossed(const float2 depths) -> float {
             return still(rise) - metal::length_squared(moved / radius) + swing(rise) * folded;
         };
         const float2 fuels = float2(fuel(from), fuel(to)) / sheet;
-        const float density = flame.sheet / sheet * sheet_crossed(fuels);
+        const auto level = [&](const float spread) { return 1.0F + metal::precise::tanh(metal::clamp((still(middle) + swing(middle)) / spread, -effect_flame_sheet_spent, effect_flame_sheet_spent)); };
+        const float density = flame.sheet / sheet * safe_div(level(flame.sheet), level(sheet), 1.0F) * sheet_crossed(fuels);
         const float2 heat = (0.5F + 0.5F * metal::precise::tanh(fuels)) * (1.0F - flame.cooling * metal::saturate(float2(risen(from), risen(to))));
         const float sooted = flame.clear > 0.0F ? metal::smoothstep(0.0F, flame.clear, middle) : 1.0F;
         return Burning_sheet{flame.soot * sooted * density, flame.burning * density, metal::mix(float2(air), float2(flame.temperature), heat)};

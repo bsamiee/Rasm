@@ -18,19 +18,19 @@
 #include <utility>
 #include <vector>
 
-#include "chain.h"
 #include "control.h"
 #include "evaluation.h"
 #include "field.h"
-#include "figures.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "noise.h"
+#include "ornament.h"
 #include "pictures.h"
 #include "preparation.h"
-#include "pressing.h"
 #include "scatter.h"
 #include "section.h"
+#include "shapes.h"
 #include "values.h"
 
 #pragma clang assume_nonnull begin
@@ -144,8 +144,18 @@ constexpr std::array touches_members{
 };
 constexpr std::array pressing_members{member(field_member_kind_rows, offsetof(field_pressing, corners), sizeof(field_section_corner)), member(field_member_kind_field, offsetof(field_pressing, path))};
 constexpr std::array shape_members{member(field_member_kind_rows, offsetof(field_shape, figures), sizeof(field_figure)), member(field_member_kind_basis, offsetof(field_shape, place.basis))};
+constexpr std::array noise_members{member(field_member_kind_field, offsetof(field_noise, clock)), member(field_member_kind_basis, offsetof(field_noise, place.basis))};
 constexpr std::array scatter_members{member(field_member_kind_field, offsetof(field_scatter, clock)), member(field_member_kind_basis, offsetof(field_scatter, place.basis))};
 constexpr std::array stroke_members{member(field_member_kind_made, offsetof(field_stroke, waypoints), sizeof(field_waypoint))};
+constexpr std::array ornament_members{
+    member(field_member_kind_authored, offsetof(field_ornament, design.corners), sizeof(shading_ornament_corner)),
+    member(field_member_kind_authored, offsetof(field_ornament, design.tiles), sizeof(shading_ornament_tile)),
+    member(field_member_kind_authored, offsetof(field_ornament, design.joins), sizeof(shading_ornament_join)),
+    member(field_member_kind_authored, offsetof(field_ornament, design.arcs), sizeof(shading_ornament_arc)),
+    member(field_member_kind_authored, offsetof(field_ornament, design.choices), sizeof(shading_ornament_choice)),
+    member(field_member_kind_made, offsetof(field_ornament, made), sizeof(shading_ornament_rows)),
+    member(field_member_kind_basis, offsetof(field_ornament, place.basis))
+};
 
 auto farthest(packed_float2 extent) -> float { return extent.x > 0.0F && extent.y > 0.0F ? std::hypot(extent.x, extent.y) : std::numeric_limits<float>::infinity(); }
 
@@ -219,14 +229,31 @@ constexpr std::array kinds{
             };
         }
     },
-    field_type{.name = "field_scatter", .size = sizeof(field_scatter), .members = scatter_members.data(), .member_count = scatter_members.size(), .moving = [](const void* record) -> std::uint32_t {
-                   const auto scatter = loaded<field_scatter>(record);
-                   const auto& elements = scatter.elements;
-                   const auto& rate = elements.attitude.rate;
-                   const bool tumbling = rate.x != 0.0F || rate.y != 0.0F || rate.z != 0.0F;
-                   const bool wandering = elements.wander != 0.0F && elements.wander_rate != 0.0F;
-                   return tumbling || wandering || elements.lifetime > 0.0F || scatter.drift.x != 0.0F || scatter.drift.y != 0.0F ? 1U : 0U;
-               }}
+    field_type{
+        .name = "field_noise",
+        .size = sizeof(field_noise),
+        .members = noise_members.data(),
+        .member_count = noise_members.size(),
+        .moving = [](const void* record) -> std::uint32_t {
+            const auto noise = loaded<field_noise>(record);
+            return noise.evolution != 0.0F || noise.drift.x != 0.0F || noise.drift.y != 0.0F || noise.drift.z != 0.0F ? 1U : 0U;
+        }
+    },
+    field_type{
+        .name = "field_scatter",
+        .size = sizeof(field_scatter),
+        .members = scatter_members.data(),
+        .member_count = scatter_members.size(),
+        .moving = [](const void* record) -> std::uint32_t {
+            const auto scatter = loaded<field_scatter>(record);
+            const auto& elements = scatter.elements;
+            const auto& rate = elements.attitude.rate;
+            const bool tumbling = rate.x != 0.0F || rate.y != 0.0F || rate.z != 0.0F;
+            const bool wandering = elements.wander != 0.0F && elements.wander_rate != 0.0F;
+            return tumbling || wandering || elements.lifetime > 0.0F || scatter.drift.x != 0.0F || scatter.drift.y != 0.0F ? 1U : 0U;
+        }
+    },
+    field_type{.name = "field_ornament", .size = sizeof(field_ornament), .members = ornament_members.data(), .member_count = ornament_members.size(), .made = field_ornament_made}
 };
 
 static_assert(kinds.size() + 1U == field_kind_added);

@@ -189,12 +189,11 @@ def gpu_backend() -> str:
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    """Take what the launcher states about a session, and the share of a suite this one runs."""
+    """Take what the launcher states about a session."""
     group = parser.getgroup("blender")
     group.addoption("--blender-artifacts", type=Path, required=True, help="Folder this session writes its results to.")
     group.addoption("--blender-gpu", action="store_true", help="Run the cases that take the GPU.")
     group.addoption("--blender-mode", type=RunMode, choices=tuple(RunMode), help="Run the cases that take a window or those that take none.")
-    group.addoption("--blender-share", nargs=2, type=int, default=(0, 1), metavar=("INDEX", "COUNT"), help="Run every COUNT-th test file from INDEX on, for a suite divided among sessions.")
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -206,13 +205,11 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Keep the cases of this session's files that take a window where it has one and the GPU where it may."""
-    index, count = config.getoption("--blender-share")
+    """Keep the cases that take a window where the session has one and the GPU where it may."""
     mode, gpu_allowed = config.getoption("--blender-mode"), config.getoption("--blender-gpu")
-    files = {path: at % count == index for at, path in enumerate(sorted({item.path for item in items}))}
 
     def runs(item: pytest.Item) -> bool:
-        return files[item.path] and (mode is None or mode.windowed is ("window" in takes(item))) and (gpu_allowed or "gpu_backend" not in takes(item))
+        return (mode is None or mode.windowed is ("window" in takes(item))) and (gpu_allowed or "gpu_backend" not in takes(item))
 
     kept = {item: runs(item) for item in items}
     config.hook.pytest_deselected(items=[item for item, keep in kept.items() if not keep])
@@ -250,12 +247,10 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
 
 @pytest.hookimpl(trylast=True)
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """Record how the session ended, a share of several that holds no case ending well."""
+    """Record how the session ended."""
     config = session.config
-    if exitstatus == pytest.ExitCode.NO_TESTS_COLLECTED and config.getoption("--blender-share")[1] > 1:
-        session.exitstatus = pytest.ExitCode.OK
     ending = {
-        "exit_code": int(session.exitstatus),
+        "exit_code": int(exitstatus),
         "faults": config.stash.get(FAULTS, ()),
         "blender_version": bpy.app.version_string,
         "blender_build_hash": bpy.app.build_hash.decode("ascii"),

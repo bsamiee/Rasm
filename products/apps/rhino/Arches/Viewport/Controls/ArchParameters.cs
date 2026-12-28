@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Linq.Expressions;
-using Arches.Commands;
 using Arches.Placement;
 using Arches.Viewport.Inspection;
 using MathNet.Numerics;
@@ -78,7 +77,7 @@ internal static class ArchParameters {
         internal Scale ToScale() {
             return Scale.Length.Within(At(range.Low), At(range.High)) with {
                 Signed = true,
-                Landmarks = range.Proportions.Map(static mark => new Landmark(mark.Rise, mark.Name)).Strict(),
+                Landmarks = toSeq(range.Proportions.DistinctBy(static name => name.Rise)).Map(static name => new Landmark(name.Rise, name.Title)).Strict(),
             };
 
             static Limit At(RiseLimit limit) => limit.Refusal.Map(reason => Limit.Of(limit.Rise, reason)).IfNone(limit.Rise);
@@ -269,7 +268,7 @@ internal static class ArchParameters {
 
     public static Property<ArchState, double> Depth { get; } = Length(
         Stone(static ring => ring.Depth) with { Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, depth) => state.Arch.Deepened(depth).Bind(state.Fitted)) },
-        static state => Scale.Length.Within(Limit.Of(0.05 * state.Metre, ArchReason.DepthClosed), s_maximumDistance) with {
+        static state => Scale.Length.Within(Limit.Of(Thinnest(state) + (state.Stone.Rings - 1d) * state.Stone.Step, ArchReason.DepthClosed), s_maximumDistance) with {
             Signed = true,
             Landmarks = Shared(state, "depth", static other => other.Ring.Map(static ring => ring.Depth).IfNone(0d))
                 + state.Arch.Wall.Map(static wall => new Landmark(wall.Depth, "Wall thickness")).ToSeq(),
@@ -280,7 +279,7 @@ internal static class ArchParameters {
         static state => Stones(state, state.Stone));
 
     private static Scale Stones(ArchState state, ArchRing ring) {
-        double fits = double.Floor(Around(state) / double.Max(0.05 * state.Metre, 2.5 * ring.Joint));
+        double fits = double.Floor(Around(state) / double.Max(Thinnest(state), 2.5 * ring.Joint));
         return (ring.Keystone
             ? Scale.Count.Within(Limit.Of(3d, MasonryReason.KeystoneAlone),
                 Limit.Of(double.Clamp(2d * double.Floor((fits - 1d) / 2d) + 1d, 3d, ArchRing.MaximumStones), MasonryReason.StonesThin)) with { Step = 2d }
@@ -290,6 +289,26 @@ internal static class ArchParameters {
     public static Property<ArchState, double> Joint { get; } = Length(
         Stone(static ring => ring.Joint),
         static state => Scale.Length.Within(0d, Limit.Of(Around(state) / (2.5 * state.Stone.Count), MasonryReason.JointsWide)));
+
+    // --- [RINGS]
+
+    private static double Thinnest(ArchState state) => 0.05 * state.Metre;
+
+    public static Property<ArchState, int> Rings { get; } = Ruled(Stone(static ring => ring.Rings), static state => {
+        ArchRing ring = state.Stone;
+        double thick = double.Max(1d, double.Floor((ring.Crown + ring.Joint) / (Thinnest(state) + ring.Joint)));
+        double deep = ring.Step > 0d ? 1d + double.Max(0d, double.Floor((ring.Depth - Thinnest(state)) / ring.Step)) : double.PositiveInfinity;
+        return Scale.Count.Within(1d, deep < thick ? Limit.Of(deep, ArchReason.OrdersDeep) : Limit.Of(thick, MasonryReason.RingsThin));
+    });
+
+    public static Property<ArchState, double> RingStep { get; } = Length(
+        Stone(static ring => ring.Step) with { Key = new Key.Named(nameof(RingStep)), Help = "How far each ring stands back behind the one outside it" },
+        static state => Scale.Length.Within(0d, Limit.Of(double.Max(0d, state.Stone.Depth - Thinnest(state)) / int.Max(1, state.Stone.Rings - 1), ArchReason.OrdersDeep)));
+
+    public static Property<ArchState, bool> WholeBricks { get; } = Stone(static ring => ring.Rough) with {
+        Key = new Key.Named(nameof(WholeBricks)),
+        Help = "Leave the wedge to the joints and cut no brick",
+    };
 
     public static Domain<double>.Measured Skewback { get; } = new(
         Scale.Angle.Within(Limit.Of(double.Pi / 4d, MasonryReason.AbutmentFlat), Limit.Of(17d * double.Pi / 36d, MasonryReason.AbutmentSteep)) with {

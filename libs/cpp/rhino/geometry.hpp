@@ -246,8 +246,8 @@ auto modify(std::unique_ptr<Geometry> geometry, Modify modification) -> std::exp
     });
 }
 
-inline auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, Rhino_error> {
-    return data::outcomes::traverse(geometry, [](const ON_Geometry* element) static { return as<ON_Light>(element); });
+inline auto light_list_of(std::span<const ON_Light* _Nonnull const> lights) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, Rhino_error> {
+    return data::outcomes::traverse(lights, [](const ON_Light* light) static { return present(light, Rhino_error::invalid); });
 }
 
 template <typename Row, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>

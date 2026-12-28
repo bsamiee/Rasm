@@ -10,6 +10,7 @@
 #include <variant>
 #include <vector>
 
+#include "pixels.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 
@@ -74,5 +75,9 @@ private:
     std::uint64_t look_{};
     ankerl::unordered_dense::map<unsigned int, Held> held_{};
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline constexpr auto packed = [](const auto& at) static { return packed_float3{.x = static_cast<float>(at.x), .y = static_cast<float>(at.y), .z = static_cast<float>(at.z)}; };
 
 }

@@ -19,7 +19,7 @@ struct Glyph_parts {
     float2 shown;
 
     explicit Glyph_parts(const imaging_glyph_page page)
-        : side(metal::clamp(page.areas, 1U, uint(imaging_glyph_areas))), shown(float2(page.cell) / metal::max(page.cell.x, page.cell.y)) {}
+        : side(metal::clamp(page.areas, 1U, uint(imaging_glyph_areas))), shown(float2(page.aspect, 1.0F) / metal::max(page.aspect, 1.0F)) {}
 
     auto count() const -> uint { return side * side; }
 
@@ -53,76 +53,6 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-[[kernel]] void glyph_inks(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]]) {
-    const uint2 position = grid_position();
-    const uint2 cell = uint2(position.x % means.get_width(), position.x / means.get_width());
-    const float ink = means.read(cell).a;
-    output.write(float4(metal::isnan(ink) ? -INFINITY : ink, float2(cell), 1.0F), position);
-}
-
-[[kernel]] void glyph_alignment(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]], constant Glyph_alignment& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const int2 cell = int2(position);
-    const auto level = [&](const int2 at) { return metal::dot(float3(parameters.luminance), unpremultiply(clamped(means, cell + at)).rgb); };
-    const float2 gradient = float2(level(int2(1, 0)) - level(int2(-1, 0)), level(int2(0, 1)) - level(int2(0, -1)));
-    const float2 cardinal = float2(gradient.y, -gradient.x);
-    const float2 tangent = cardinal.x < 0.0F ? -cardinal : cardinal;
-    const float angle = metal::any(gradient != 0.0F) ? metal::precise::atan2(tangent.y, tangent.x) * parameters.follow : 0.0F;
-    output.write(float4(bearing(angle), 0.0F, 1.0F), position);
-}
-
-[[kernel]] void glyph_tiles(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    metal::texture2d<float, metal::access::read> atlas [[texture(2)]],
-    metal::texture2d<float, metal::access::read> means [[texture(3)]],
-    metal::texture2d<float, metal::access::read> ranks [[texture(4)]],
-    metal::texture2d<float, metal::access::read> colors [[texture(5)]],
-    constant Glyph_tiles& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const uint2 pixels = texture_extent(output);
-    const uint2 center = (2U * position + 1U) * texture_extent(means);
-    const uint2 cell = center / (2U * pixels);
-    const uint field = seeded(parameters.seed);
-    const int4 key = int4(int2(cell), 0, 0);
-    const float4 gray = unit_draws(key, branch(field, 0U));
-    const float3 mean = unpremultiply(means.read(cell)).rgb;
-    const float level = metal::saturate(metal::saturate(metal::dot(float3(parameters.luminance), mean)) + parameters.jitter * (gray.x - 0.5F));
-    const uint2 glyph = uint2(ranks.read(uint2(metal::min(uint(level * float(ranks.get_width())), ranks.get_width() - 1U), 0U)).yz);
-    const float2 cell_size = float2(pixels) / float2(texture_extent(means));
-    const float pitch = metal::max(cell_size.x, cell_size.y);
-    const float2 within = (float2(center % (2U * pixels)) / float2(2U * pixels) - 0.5F) * cell_size / pitch;
-    const float2 rotation = metal::is_null_texture(parameters.alignment) ? float2(1.0F, 0.0F) : parameters.alignment.read(cell).xy;
-    const metal::float2x2 frame(rotation * float2(1.0F, -1.0F), rotation.yx);
-    const float side = float(parameters.side);
-    const float2 local = (frame * within + 0.5F) * side;
-    const auto cover = [&](const float2 tap) { return metal::all(tap >= 0.0F && tap < side) ? glyph_sampled(atlas, glyph, parameters.side, tap) : 0.0F; };
-    const float stretch = side / pitch;
-    const auto filtered = [&] {
-        const float separation = metal::saturate(stretch - 1.0F) * stretch / (2.0F * metal::sqrt(3.0F));
-        const float2 across = frame[0] * separation;
-        const float2 down = frame[1] * separation;
-        return 0.25F * (cover(local - across - down) + cover(local + across - down) + cover(local - across + down) + cover(local + across + down));
-    };
-    const float glyph_coverage = stretch > 1.0F ? filtered() : cover(local);
-    const auto text = [&]() -> float3 {
-        switch (parameters.coloring) {
-        case glyph_coloring_code_input:
-            return mean;
-        case glyph_coloring_code_text:
-            return colors.read(uint2(0U)).rgb;
-        case glyph_coloring_code_per_cell:
-            return metal::mix(float3(gray.y), unit_draws(key, branch(field, 1U)).xyz, parameters.saturation);
-        }
-    };
-    const float4 source = input.read(position);
-    const float4 under = colors.read(uint2(1U, 0U));
-    const float4 over = colors.read(uint2(0U));
-    const float3 background = metal::mix(unpremultiply(source).rgb, under.rgb, under.a);
-    const float3 printed = metal::mix(background, text(), glyph_coverage * over.a);
-    output.write(source.a == 0.0F ? source : associated(float4(printed, source.a)), position);
-}
 
 // --- [CHARACTERS]
 
@@ -188,8 +118,7 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     const imaging_glyph_page page = settings;
     const Glyph_parts parts(page);
     const float3 luminance(page.luminance);
-    const float4 text(page.text);
-    const float4 paper(page.paper);
+    const float3 text(page.text);
     const uint field = seeded(page.seed);
     const int4 key = int4(int2(cell), 0, 0);
     const float4 gray = unit_draws(key, branch(field, 0U));
@@ -215,8 +144,8 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
         return held + colors[part];
     });
     const float3 mean = unpremultiply(sum).rgb;
-    const float beneath = metal::mix(0.5F, metal::dot(luminance, paper.rgb), paper.a);
-    const bool darkens = page.coloring == glyph_coloring_code_text && metal::dot(luminance, text.rgb) < beneath;
+    const float beneath = metal::mix(0.5F, metal::dot(luminance, float3(page.paper)), page.covering);
+    const bool darkens = page.coloring == glyph_coloring_code_text && metal::dot(luminance, text) < beneath;
     const auto toned = [&](const float level) { return darkens ? 1.0F - metal::saturate(level) : metal::saturate(level); };
     const float tone = toned(metal::dot(luminance, mean));
     const float level = metal::saturate(tone + page.jitter * (gray.x - 0.5F));
@@ -264,13 +193,13 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
         case glyph_coloring_code_input:
             return mean;
         case glyph_coloring_code_text:
-            return text.rgb;
+            return text;
         case glyph_coloring_code_per_cell:
             return metal::mix(float3(gray.y), unit_draws(key, branch(field, 1U)).xyz, page.saturation);
         }
     };
     choices.write(float4(float(best.glyph), heading, 1.0F), cell);
-    inks.write(float4(colored(), text.a), cell);
+    inks.write(float4(colored(), page.inking), cell);
 }
 
 [[kernel]] void imaging_glyph_tiles(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -280,7 +209,7 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     metal::texture2d<float, metal::access::read> inks [[texture(4)]],
     constant imaging_glyph_page& page [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const uint2 pixels(page.width, page.height);
+    const uint2 pixels(page.whole.x, page.whole.y);
     const uint2 cells = texture_extent(choices);
     const float4 source = picture.read(position);
     const auto printed = [&] {
@@ -305,8 +234,7 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
             return 0.25F * (cover(local - across - down) + cover(local + across - down) + cover(local - across + down) + cover(local + across + down));
         };
         const float4 ink = inks.read(cell);
-        const float4 paper = page.paper;
-        const float3 beneath = metal::mix(unpremultiply(source).rgb, paper.rgb, paper.a);
+        const float3 beneath = metal::mix(unpremultiply(source).rgb, float3(page.paper), page.covering);
         return associated(float4(metal::mix(beneath, ink.rgb, ink.a * (stretch > 1.0F ? filtered() : cover(local))), source.a));
     };
     output.write(source.a > 0.0F ? printed() : source, position);

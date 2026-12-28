@@ -35,7 +35,7 @@ namespace Darkroom.Grading;
 
 internal static class GradePanel {
     internal static Property<Workspace, float> Contrast { get; } =
-        LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade state) => state.Amount));
+        LightPoint.Base<PrimaryGrade, float>(Effect.Setting(static (PrimaryGrade state) => state.Contrast));
 
     private static readonly Limits s_graph = new(new StyleLength { Controls = 2f }, new StyleLength { Controls = 3f });
 
@@ -90,9 +90,9 @@ internal static class GradePanel {
                     Tone(LightPoint.Base<ToneZones, float>(Effect.Setting(static (ToneZones grade) => grade.Zones.Shadows.Master))
                         with { Name = Wording.Write(culture, "Picture.Shadows") }),
                     Tone(LightPoint.Tint with { Name = Wording.Write(culture, "Picture.Tint") }),
-                    Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Pivot))),
-                    Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Vibrance))),
-                    Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Saturation))),
+                    Tone(LightPoint.Base<PrimaryGrade, float>(Effect.Setting(static (PrimaryGrade grade) => grade.Pivot))),
+                    Tone(LightPoint.Base<PrimaryGrade, float>(Effect.Setting(static (PrimaryGrade grade) => grade.Vibrance))),
+                    Tone(LightPoint.Base<PrimaryGrade, float>(Effect.Setting(static (PrimaryGrade grade) => grade.Saturation))),
                 ]) { Key = new Key.Named("Tone"), Name = Wording.Write(culture, "Picture.ToneSettings"), Folded = true },
             ])],
         };
@@ -115,7 +115,7 @@ internal static class GradePanel {
             .. listed.IsEmpty ? [] : Seq(Tool("Layers", Wording.Write(culture, "Picture.Layers"), "Layers.NoPicture", new PictureTool.Layers())),
             (PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = add }).Button(form.State, LabelPresentation.IconOnly),
         ], listed.IsEmpty ? [] : [EffectRows.Films(form.State, new Arrangement.List(), Some(Detail)).Button(form.State).Stretched(PhysicalAxis.Horizontal)],
-            summary: listed.Count.ToString(culture));
+            summary: culture.Figure(listed.Count));
         View Detail(Effect effect) {
             Option<DifferenceReach> reach = workspace.Picture.Reaches.Find(effect.Id);
             Key film = EffectRows.FilmKey(effect);
@@ -123,7 +123,7 @@ internal static class GradePanel {
             Seq<PlaneRole> missing = EffectRows.MissingGuides(workspace, effect);
             bool available = workspace.Picture.Frame.IsSome && missing.IsEmpty;
             bool comparable = available && !workspace.Walking;
-            bool emphasized = near || effect.Kind.Scale == EffectScale.Fine;
+            bool emphasized = near || effect.Kind.Fine;
             Option<string> formation = EffectLayers.Formation(effect, culture);
             string note = Wording.FilmCaption(effect, reach, emphasized, culture);
             Seq<View> plate = workspace.Picture.Frame.Filter(_ => available && formation.IsNone).Map<View>(frame => new EffectPlate(

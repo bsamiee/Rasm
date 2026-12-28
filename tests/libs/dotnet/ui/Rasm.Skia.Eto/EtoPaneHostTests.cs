@@ -109,7 +109,7 @@ public sealed class EtoPaneHostTests {
         TaskCompletionSource replaced = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<SKColor> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
         static bool Shows(InterfaceSession<Sequence> session, SKColor color) {
-            using SKImage drawn = session.Picture(None, 1f).Run();
+            using SKImage drawn = session.Renderer().Bind(static still => still.Image()).Run();
             using SKPixmap pixels = drawn.PeekPixels();
             return Enumerable.Range(0, drawn.Height).Any(y => Enumerable.Range(0, drawn.Width)
                 .Select(x => pixels.GetPixelColor(x, y))

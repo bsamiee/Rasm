@@ -31,9 +31,9 @@ public sealed record MaterialX : MaterialFormat {
         => from composition in Composed(maps, "")
            from rows in FidelityTable.OpenPbr.Of(maps)
            select rows.Map(row => (row.Rule.Fidelity, composition.Carries(row.Property)) switch {
+               (_, true) when Profile.Joins && TextureProfile.Haze.Contains(row.Property) => row with { Rule = TextureProfile.OneHighlight(row.Rule.As) },
                (Interchange.Fidelity.Dropped, _) => row,
                (_, false) => row with { Rule = new FidelityRule(Interchange.Fidelity.Dropped) { Reason = $"The {Profile.Name} packing has no channel for this" } },
-               _ when Profile.Joins && TextureProfile.Haze.Contains(row.Property) => row with { Rule = TextureProfile.OneHighlight(row.Rule.As) },
                _ => row,
            }).Strict();
 
@@ -68,7 +68,7 @@ public sealed record MaterialX : MaterialFormat {
             metal_surface_properties surface = texel.surface;
             float metal = surface.conductor[3];
             Vector4 reflecting = new(surface.conductor.AsVector3() * (Merged ? surface.conductor_weight : 1f), 1f);
-            Vector4 matte = surface.@base.AsVector4();
+            Vector4 matte = new(surface.@base.AsVector3() * (Joined ? surface.Returned : Vector3.One), surface.@base[3]);
             Vector4 body = metal switch {
                 <= 0f => matte,
                 >= 1f => reflecting,
@@ -84,7 +84,7 @@ public sealed record MaterialX : MaterialFormat {
             Vector4 light = White.Map(white => Dimmed(surface.emission.AsVector4(), white)).IfNone(surface.emission.AsVector4());
             return texel with {
                 surface = surface with {
-                    @base = Split ? surface.@base : body.AsVector128(),
+                    @base = (Split ? matte : body).AsVector128(),
                     conductor = Split ? surface.conductor : (body with { W = metal }).AsVector128(),
                     conductor_weight = Split ? surface.conductor_weight : 1f,
                     specular = Split ? surface.specular : gloss.AsVector128(),
@@ -161,6 +161,7 @@ public sealed record MaterialX : MaterialFormat {
         }.ToFrozenDictionary(static fold => fold.Property);
 
         private static readonly FrozenDictionary<material_property, Fold> s_joined = s_folds.Values.Where(static fold => !TextureProfile.Haze.Contains(fold.Property)).Select(static fold => fold.Property switch {
+            material_property.@base => fold with { Reads = fold.Reads + Seq(material_property.haze, material_property.haze_within), Adds = fold.Adds.Add(material_property.haze_within) },
             material_property.specular_roughness => Around(fold, material_property.joined_roughness),
             material_property.anisotropy => Around(fold, material_property.joined_direction),
             _ => fold,
@@ -402,7 +403,8 @@ public sealed record MaterialX : MaterialFormat {
         private static MaterialExpression Tinted(string name, Option<MaterialExpression> own, MaterialExpression tint)
             => own.Match(Some: held => Apply("ND_multiply_color3", $"haze_{name}", held, tint), None: () => tint);
 
-        private string Statement => JsonSerializer.Serialize(MaterialExr.Fields(_maps, _maps.Values.Omitted([]).Filter(static row => !FidelityTable.OpenPbr.States(row.Channel.Property)))
+        private string Statement => JsonSerializer.Serialize(MaterialExr.Fields(_maps, _maps.Values.Omitted([]).Filter(row => !FidelityTable.OpenPbr.States(row.Channel.Property)
+            && !(_folding.Joined && TextureProfile.Haze.Contains(row.Channel.Property))))
             .ToSeq().ToImmutableSortedDictionary(static row => row.Key, static row => row.Value, StringComparer.Ordinal), JsonSerializerOptions.Strict);
 
         internal Seq<(string Name, BlobSource Source)> Images

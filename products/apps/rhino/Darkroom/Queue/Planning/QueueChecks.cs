@@ -1,18 +1,22 @@
+using System.Runtime.CompilerServices;
 using Darkroom.Grading;
-using Darkroom.Queue.Frames;
+using Darkroom.Looks;
 using Darkroom.Queue.Runs;
 using Rasm.Editing;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Skia.Sessions;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -98,8 +102,18 @@ internal static class QueueChecks {
                    from run in GradeEffect.Definition.Run(Some(doc), row.Grade)
                    from drawable in run.Drawable(extent)
                    select Seq<RenderFinding>(), Refused)
-               select findings + drawn;
+               from read in row.Grade.Needs.Shot && row.Entry.Series.IsSome ? QueuePlan.Recover(Unrendered(row), Refused) : IO.pure(Seq<RenderFinding>())
+               select findings + drawn + read;
     }
+
+    private static IO<Seq<RenderFinding>> Unrendered(QueuePlan.PlannedView row)
+        => KeptFrames.Index(row.Entry.Id).Map(kept => {
+            Seq<int> planned = row.Job.Frames.Choose(static moment => moment.Number).Map(static number => number.To()).Strict();
+            HashSet<int> held = toHashSet(planned + kept.Map(static print => print.Moment.To()));
+            Seq<int> absent = toSeq(Range(0, planned.Max(0))).Filter(number => !held.Contains(number)).Strict();
+            return (absent.Head, absent.Last).Apply((first, last) => new RenderFinding(
+                CheckGrade.Caution, Fault.Of(FinishingReason.Unrendered, (row.Entry.Label, first + 1, last + 1))) { Job = Some(row.Index) }).As().ToSeq();
+        });
 
     private static Seq<RenderCheck> Except(Seq<RenderCheck> checks, Seq<RenderCheck> without) => checks.Filter(check => !without.Exists(held => held == check));
 
@@ -241,4 +255,61 @@ internal static class QueueChecks {
                use(() => new FileStream(path, new FileStreamOptions { Mode = FileMode.Open, Access = FileAccess.Read, Options = FileOptions.Asynchronous }))
                    .Bind(input => IO.liftAsync(env => input.CopyToAsync(written, env.Token).ToUnit())).Bracket(), FileWriteMode.CreateNew)
            select copied;
+}
+
+internal static class QueueInspection {
+    private sealed record Reading(ViewSet Views, QueueTarget Target, QueueSettings Settings, bool OtherBusy, RenderFindings Findings, long Bytes);
+    private sealed record Observation(bool Visible = false, long Revision = 0, Option<Reading> Measured = default) {
+        internal Observation Invalidated => this with { Revision = Revision + 1, Measured = None };
+    }
+
+    private static readonly ConditionalWeakTable<RhinoDoc, Atom<Observation>> s_readings = [];
+    private static readonly Atom<(uint Serial, long Revision)> s_changed = Atom((0u, 0L));
+
+    internal static HostEvent<uint> Changed { get; } = (ViewList.Marks + Contents.Changes.Marks() + ContentEvent.Family.Of<ContentEvent.EnvironmentChosen>().Marks()
+        + DocumentEvents.BlocksChanged.Marks() + DocumentEvents.MaterialsChanged.Marks()
+        + DocumentEvents.PropertiesChanged.Marks() + DocumentEvents.Saved.Marks()).Choose(serial =>
+            Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Map(doc => {
+                _ = Of(doc).Swap(static state => state.Invalidated);
+                return serial;
+            })) + HostEvent.Of(s_changed).Choose(static mark => Some(mark.Serial));
+
+    private static Atom<Observation> Of(RhinoDoc doc) => s_readings.GetValue(doc, static _ => Atom(new Observation()));
+
+    internal static IO<bool> Visible(RhinoDoc doc) => Of(doc).ValueIO.Map(static state => state.Visible);
+
+    internal static IO<Unit> Observe(RhinoDoc doc, ShownInterface<Workspace> panel) {
+        Atom<Observation> cache = Of(doc);
+        static bool Demanded(SessionState state) => !state.Hidden && state.Layout.Tool == PanelInterface.Views
+            && state.Layout.Panel != PanelState.Closed && state.Layout.Panel != PanelState.Collapsed;
+
+        IO<Unit> Update(SessionState state)
+            => cache.ValueIO.Bind(prior => when(prior.Visible != Demanded(state),
+                cache.SwapIO(current => current.Invalidated with { Visible = Demanded(state) }).Map(unit) >> Signal(doc)).As());
+
+        return HostEvent.Of(panel.Session.Changed).Distinct(static _ => unit, Demanded).Within(Update)
+            >> HostEvent.Of(LookLibrary.Of(doc).Changed).PerTurn().Within(_ => cache.ValueIO.Bind(state => state.Visible ? Refresh(doc) : unitIO))
+            >> panel.Session.Shown.Bind(Update);
+    }
+
+    internal static IO<Unit> Refresh(RhinoDoc doc)
+        => Of(doc).SwapIO(static state => state.Invalidated).Map(unit) >> Signal(doc);
+
+    private static IO<Unit> Signal(RhinoDoc doc)
+        => s_changed.SwapIO(mark => (doc.RuntimeSerialNumber, mark.Revision + 1)).Map(unit);
+
+    internal static IO<(RenderFindings Findings, long RequiredBytes)> Measure(RhinoDoc doc, ViewSet views, QueueTarget target, QueueSettings settings, bool otherBusy) {
+        Atom<Observation> rows = Of(doc);
+        return from prior in rows.ValueIO
+               from measured in prior.Measured.Filter(held => held.Views == views && held.Target == target && held.Settings == settings && held.OtherBusy == otherBusy)
+                   .Match(Some: IO.pure, None: () =>
+                       (from plan in QueuePlan.Inspect(doc, views, settings)
+                        from found in QueueChecks.Measured(plan, views, target, settings, otherBusy ? Seq(RenderCheck.RhinoIdle) : [])
+                        select new Reading(views, target, settings, otherBusy, found.Findings, found.RequiredBytes))
+                       | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => IO.pure(new Reading(views, target, settings, otherBusy,
+                           new RenderFindings([new RenderFinding(CheckGrade.Refusal, error) { Job = error.FoldM(leaf => leaf is Fault<FinishingReason> fault ? fault.Index.ToSeq() : Seq<int>()).As().Head }]), 0L))))
+               from stored in rows.SwapMaybeIO(current => Conversions.Present(
+                   current.Revision == prior.Revision && current.Measured != Some(measured), current with { Measured = Some(measured) }))
+               select (measured.Findings, measured.Bytes);
+    }
 }

@@ -2,10 +2,9 @@
 
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "layers.h"

@@ -14,9 +14,9 @@
 #include "graphics/materials/structure/impressions.h"
 #include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/weathering/liquids.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -26,7 +26,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_strip {
+typedef struct SUBJECT(form) material_strip {
     packed_float2 place PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of the strip");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction it runs in");
     float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of the strip, 0 for a sheet over the whole face") USUAL(0.012F, 0.05F);
@@ -39,7 +39,7 @@ typedef struct material_strip {
 #endif
 } material_strip;
 
-typedef struct material_lapping {
+typedef struct SUBJECT(joints) material_lapping {
     float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of the web a load is wound in, 0 for a sheet without laps") USUAL(0.1F, 0.75F);
     float advance PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance each turn climbs over the one before") USUAL(0.05F, 0.4F);
     float lean PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction a turn runs in");
@@ -51,7 +51,7 @@ typedef struct material_lapping {
 #endif
 } material_lapping;
 
-typedef struct ROLE(finish, 0.1F) material_sheeting {
+typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_sheeting {
     material_constituent body MEANING("Plastic, resin or paper of the sheet");
     material_strip strip;
     material_interlacing scrim MEANING("Threads or tapes woven between its skins. Those along a strip stand past its torn ends");
@@ -138,7 +138,7 @@ inline auto material_lapping::wound(const Surface_location at, const Pattern_per
 // --- [SHEETING]
 
 static inline auto stacked_index(const float ior, const float sheets) -> float {
-    const float face = normal_reflectance(ior);
+    const float face = surface_index_reflect(ior);
     const float returned = metal::sqrt(sheets * face / (1.0F + (sheets - 1.0F) * face));
     return (1.0F + returned) / (1.0F - returned);
 }

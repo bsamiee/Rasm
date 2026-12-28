@@ -4,6 +4,7 @@ using MathNet.Numerics;
 using NodaTime;
 using NodaTime.Text;
 using NodaTime.TimeZones;
+using Rasm.Editing;
 using Rasm.Editing.Quantities;
 using UnitsNet.Units;
 
@@ -202,7 +203,7 @@ internal sealed class ScaleTicks(Axis axis, Scale scale) {
                 ? Reference is 1d
                     ? Above(radix).ToString(format.Culture) + string.Concat(int.CreateSaturating(power).ToString(CultureInfo.InvariantCulture)
                         .Select(static digit => digit is '-' ? '⁻' : "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit - '0']))
-                    : int.CreateSaturating(power).ToString("+0;-0;0", format.Culture)
+                    : format.Culture.Figure(int.CreateSaturating(power), "+0;-0;0")
                 : None;
     }
 }
@@ -298,12 +299,12 @@ internal sealed class CalendarTicks(Axis.Time axis) {
             PeriodUnits.Months => format.Culture.DateTimeFormat.YearMonthPattern,
             _ => "uuuu",
         }, format.Culture);
-        return value => float.IsFinite(value) ? Label(Moment(axis.Constrained(value)).InZone(axis.Zone)) : value.ToString(format.Culture);
+        return value => float.IsFinite(value) ? Label(Moment(axis.Constrained(value)).InZone(axis.Zone)) : format.Culture.Figure(value);
 
         string Label(ZonedDateTime at) {
             string label = pattern.Format(at.LocalDateTime);
-            return units is PeriodUnits.Milliseconds or PeriodUnits.Seconds or PeriodUnits.Minutes or PeriodUnits.Hours
-                && axis.Zone.MapLocal(at.LocalDateTime).Count is 2 ? string.Create(format.Culture, $"{label} {at.Offset}") : label;
+            return format.Culture.WithDigits(units is PeriodUnits.Milliseconds or PeriodUnits.Seconds or PeriodUnits.Minutes or PeriodUnits.Hours
+                && axis.Zone.MapLocal(at.LocalDateTime).Count is 2 ? string.Create(format.Culture, $"{label} {at.Offset}") : label);
         }
     }
 }

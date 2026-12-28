@@ -35,11 +35,14 @@ file sealed class ProcessEnd(Action<Unit> ended) : IDisposable {
     public void Dispose() => ended(unit);
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class RhinoProcess {
+public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersion, bool IsHeadless, bool IsBatchMode, bool IsUnattended) {
     private const string PackageDirectoriesVariable = "RHINO_PACKAGE_DIRS";
     private static readonly Atom<bool> s_initialized = Atom(value: false);
+
+    public static IO<Option<RhinoProcess>> Current
+        => IO.lift(static () => HostUtils.RunningInRhino
+            ? Some(new RhinoProcess(RhinoApp.Version, RhinoApp.ExeVersion, RhinoApp.SdkVersion, RhinoApp.IsRunningHeadless, RhinoApp.IsRunningBatchMode, RhinoApp.IsRunningUnattended))
+            : None);
 
     // --- [LIFETIME]
 

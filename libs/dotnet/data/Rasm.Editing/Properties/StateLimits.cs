@@ -37,6 +37,7 @@ public static class StateLimits {
             StateShape.Maybe { Inner: var inner } => inner.Read(new Within<T>(value, domain.Measure)),
             StateShape.Sequence { Element: var element } => element.Read(new Within<T>(value, domain.Measure)),
             StateShape.Record or StateShape.Cases => Refusals(value),
-            StateShape.Value or StateShape.Choice or StateShape.Mapping => domain is Domain<T>.Measured or Domain<T>.Text ? domain.Nearest(value).Refusal.ToSeq() : [],
+            StateShape.Value or StateShape.Choice or StateShape.Mapping => (domain is Domain<T>.Measured or Domain<T>.Text ? domain.Nearest(value).Refusal
+                : Domain<T>.Number(value).Filter(double.IsNaN).Map<Error>(number => Fault.Of(EditingReason.Range, number))).ToSeq(),
         };
 }

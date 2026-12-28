@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import ConcurrencyExtras
+public import Imaging
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import Synchronization

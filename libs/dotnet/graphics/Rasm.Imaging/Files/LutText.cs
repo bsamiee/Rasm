@@ -12,7 +12,7 @@ namespace Rasm.Imaging.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed partial class LutFormat {
+internal static class LutText {
     private static readonly SearchValues<char> s_breaks = SearchValues.Create("\r\n");
 
     // --- [NUMBERS]
@@ -31,12 +31,12 @@ public sealed partial class LutFormat {
 
     internal static Option<Vector3> Triple(string text) => Numbers(text).Bind(static values => values is [var r, var g, var b] ? Some(new Vector3(r, g, b)) : None);
 
-    private static Option<int> Edged(string text) => Numbers(text).Bind(static held => Sized(held, 1));
+    internal static Option<int> Edged(string text) => Numbers(text).Bind(static held => LutFormat.Sized(held, 1));
 
-    private static Func<string, Option<Unit>> Worded(string expected)
+    internal static Func<string, Option<Unit>> Worded(string expected)
         => text => string.Equals(string.Join(' ', text.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries)), expected, StringComparison.OrdinalIgnoreCase) ? Some(unit) : None;
 
-    private static Option<(Vector3 Low, Vector3 High)> Interval(string text) => Numbers(text).Bind(static values => values is [var low, var high] ? Some((new Vector3(low), new Vector3(high))) : None);
+    internal static Option<(Vector3 Low, Vector3 High)> Interval(string text) => Numbers(text).Bind(static values => values is [var low, var high] ? Some((new Vector3(low), new Vector3(high))) : None);
 
     private static unsafe void Parsed(ReadOnlySpan<char> text, ReadOnlySpan<System.Range> tokens, Span<float> values) {
         fixed (char* start = text)
@@ -53,7 +53,7 @@ public sealed partial class LutFormat {
 
     // --- [ROWS]
 
-    private sealed record Scan(ReadOnlyMemory<char> Text, System.Range[] Rows, HashMap<string, System.Range> Keywords) {
+    internal sealed record Scan(ReadOnlyMemory<char> Text, System.Range[] Rows, HashMap<string, System.Range> Keywords) {
         public static Fin<Scan> Of(ReadOnlyMemory<char> text, Seq<string> keywords, bool commented = false) {
             System.Range[] split = new System.Range[text.Span.CountAny(s_breaks) + 1];
             ArraySegment<System.Range> lines = new(split, 0, text.Span.SplitAny(split, "\r\n", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));

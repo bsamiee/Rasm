@@ -1,7 +1,7 @@
-use core::assert_matches;
 use core::num::NonZero;
+use core::sync::atomic::{AtomicUsize, Ordering};
+use core::{assert_matches, iter};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use approx::assert_abs_diff_eq;
 use color::{AlphaColor, OpaqueColor, Srgb};
@@ -13,7 +13,7 @@ use moxcms::{ColorProfile, Layout, RenderingIntent, TransformOptions};
 use pdf_writer::{Name, Pdf, Ref};
 use pixel_diff::{DiffOptions, PixelRect};
 use rasm_pdf::proofs::overlay::{Overlay, Registration, overlay};
-use rasm_pdf::proofs::{Appearance, Comparison, Raster, Renderer, Simulation, SvgRenderer, difference_tiles, differences, svg};
+use rasm_pdf::proofs::{Appearance, Comparison, Raster, Renderer, Simulation, SvgRenderer, difference_tiles, differences};
 use rasm_pdf::{Document, PdfError, Subject};
 use rstest::rstest;
 
@@ -44,7 +44,7 @@ fn render_tiles_match_whole_page_including_boundary_pixels(#[case] tile: u16) ->
 fn render_screen_background_and_resolution_are_physical() -> Result<(), Failure> {
     let doc = raw_pdf([b"0 1 0 rg 20 20 160 60 re f"])?;
     let bg = AlphaColor::<Srgb>::new([0.0, 0.0, 1.0, 1.0]);
-    let options = Raster { appearance: Appearance::Screen { background: bg }, ..raster(144.0)? };
+    let options = Raster { appearance: Appearance { background: bg, .. }, ..raster(144.0)? };
     let mut renderer = Renderer::new(&doc, &options)?;
     let screen = renderer.render(0, Some(Rect::new(0.0, 0.0, 200.0, 100.0)))?;
     assert_eq!(screen.pixels_to_page * Point::ORIGIN, Point::ORIGIN);
@@ -70,7 +70,12 @@ fn render_press_proof_agrees_with_icc_engine_on_known_rgb_samples() -> Result<()
     let mut expected = [0; 12];
     to_press.transform(&samples, &mut inks)?;
     to_screen.transform(&inks, &mut expected)?;
-    let press = Renderer::new(&doc, &Raster { appearance: Appearance::Press { intent, rendering: RenderingIntent::RelativeColorimetric }, ..raster(72.0)? })?.render(0, None)?.image;
+    let press = Renderer::new(&doc, &Raster {
+        appearance: Appearance { simulation: Some(Simulation { profile: intent.profile, rendering: RenderingIntent::RelativeColorimetric, .. }), .. },
+        ..raster(72.0)?
+    })?
+    .render(0, None)?
+    .image;
     assert_eq!(press.dimensions(), (200, 100));
     assert_eq!([press.get_pixel(5, 5).0, press.get_pixel(40, 50).0, press.get_pixel(140, 50).0].as_flattened(), &expected);
     assert_ne!(expected, samples);
@@ -95,7 +100,7 @@ fn profiled_output_converts_embedded_icc_colors_and_preserves_coverage(#[case] s
     writer.catalog(ids.bump()).pages(tree);
     let document = Document::new(writer.finish(), None)?;
     let background = AlphaColor::TRANSPARENT;
-    let baseline = Raster { appearance: Appearance::Screen { background }, ..raster(72.0)? };
+    let baseline = Raster { appearance: Appearance { background, .. }, ..raster(72.0)? };
     let screen = Renderer::new(&document, &baseline)?.render(0, None)?;
     let mut samples = [30, 90, 150].map(|x| screen.image.get_pixel(x, 50).0);
     assert_ne!(samples[0], samples[1]);
@@ -104,23 +109,20 @@ fn profiled_output_converts_embedded_icc_colors_and_preserves_coverage(#[case] s
     let display = Arc::new(ColorProfile::new_display_p3());
     let rendering = RenderingIntent::Perceptual;
     let viewing = RenderingIntent::AbsoluteColorimetric;
-    let simulation = simulate.then(|| cmyk_intent().map(|intent| Simulation { profile: Arc::clone(&intent.profile), rendering, viewing })).transpose()?;
+    let simulation = simulate.then(|| cmyk_intent().map(|intent| Simulation { profile: intent.profile, rendering, viewing })).transpose()?;
     let mut expected = [[0; 4]; 3];
     let options = |rendering_intent| TransformOptions { rendering_intent, ..TransformOptions::default() };
     match &simulation {
         Some(press) => {
             let mut device = [[0; 4]; 3];
-            source.create_transform_8bit(Layout::Rgba, &press.profile, Layout::Rgba, options(rendering))?
-                .transform(samples.as_flattened(), device.as_flattened_mut())?;
-            press.profile.create_transform_8bit(Layout::Rgba, &display, Layout::Rgba, options(viewing))?
-                .transform(device.as_flattened(), expected.as_flattened_mut())?;
+            source.create_transform_8bit(Layout::Rgba, &press.profile, Layout::Rgba, options(rendering))?.transform(samples.as_flattened(), device.as_flattened_mut())?;
+            press.profile.create_transform_8bit(Layout::Rgba, &display, Layout::Rgba, options(viewing))?.transform(device.as_flattened(), expected.as_flattened_mut())?;
         }
-        None => source.create_transform_8bit(Layout::Rgba, &display, Layout::Rgba, options(RenderingIntent::RelativeColorimetric))?
-            .transform(samples.as_flattened(), expected.as_flattened_mut())?,
+        None => source.create_transform_8bit(Layout::Rgba, &display, Layout::Rgba, options(RenderingIntent::RelativeColorimetric))?.transform(samples.as_flattened(), expected.as_flattened_mut())?,
     }
-    samples.iter_mut().zip(expected).for_each(|(sample, target)| sample[..3].copy_from_slice(&target[..3]));
-    let options = Raster { appearance: Appearance::Profiled { background, display: Some(display), simulation }, ..baseline };
-    let profiled = Renderer::new(&document, &options)?.render(0, None)?;
+    iter::zip(&mut samples, expected).for_each(|(sample, target)| sample[..3].copy_from_slice(&target[..3]));
+    let profiled_settings = Raster { appearance: Appearance { background, display: Some(display), simulation }, ..baseline };
+    let profiled = Renderer::new(&document, &profiled_settings)?.render(0, None)?;
     assert_eq!(profiled.image.color_space().primaries, CicpColorPrimaries::Unspecified);
     assert_eq!([30, 90, 150].map(|x| profiled.image.get_pixel(x, 50).0), samples);
     assert_eq!(profiled.image.get_pixel(5, 5).0, [0; 4]);
@@ -169,9 +171,9 @@ fn tiles_locate_every_sample_in_fractional_rotated_crop() -> Result<(), Failure>
     let tiles = renderer.tiles(0, area)?.collect::<Result<Vec<_>, _>>()?;
     let panned = renderer.tiles(0, Some(Rect::new(6.0, 9.5, 92.0, 61.0)))?.collect::<Result<Vec<_>, _>>()?;
     assert_eq!(tiles.len(), 20);
-    assert_eq!(tiles.iter().map(|tile| (&tile.image, tile.pixels_to_page)).collect::<Vec<_>>(), panned.iter().map(|tile| (&tile.image, tile.pixels_to_page)).collect::<Vec<_>>());
+    assert_eq!(tiles.iter().map(|sample| (&sample.image, sample.pixels_to_page)).collect::<Vec<_>>(), panned.iter().map(|sample| (&sample.image, sample.pixels_to_page)).collect::<Vec<_>>());
     assert_eq!(tiles[0].pixels_to_page * Point::ORIGIN, Point::ORIGIN);
-    tiles.iter().zip((0..4).flat_map(|row| (0..5).map(move |column| [column, row]))).for_each(|(raster, grid)| {
+    iter::zip(&tiles, (0..4).flat_map(|row| (0..5).map(move |column| [column, row]))).for_each(|(raster, grid)| {
         let [left, top] = grid.map(|cell| cell * u32::from(tile.get()));
         assert_eq!(raster.pixels_to_page * Point::ORIGIN, Point::new(f64::from(left) / 2.0, f64::from(top) / 2.0));
         raster.image.enumerate_pixels().for_each(|(x, y, sample)| {
@@ -181,9 +183,8 @@ fn tiles_locate_every_sample_in_fractional_rotated_crop() -> Result<(), Failure>
     });
 
     let background = AlphaColor::<Srgb>::new([0.0, 1.0, 0.0, 0.25]);
-    let svg = svg(&document, 0, background, &Default::default())?;
-    assert_eq!(SvgRenderer::new(&document, Default::default()).render(0, background)?, svg);
-    let svg = roxmltree::Document::parse(&svg)?;
+    let markup = SvgRenderer::new(&document, InterpreterSettings::default()).render(0, background)?;
+    let svg = roxmltree::Document::parse(&markup)?;
     let root = svg.root_element();
     assert_eq!(root.attribute("viewBox"), Some("0 0 68 135"));
     assert_eq!(root.attribute("width"), Some("136pt"));
@@ -206,11 +207,11 @@ fn adjacent_viewport_tiles_replay_one_interpretation() -> Result<(), Failure> {
     })?;
     writer.catalog(ids.bump()).pages(tree);
     let document = Document::new(writer.finish(), None)?;
-    let options = Raster { appearance: Appearance::Screen { background: AlphaColor::TRANSPARENT }, ..raster(72.0)? };
+    let options = Raster { appearance: Appearance { background: AlphaColor::TRANSPARENT, .. }, ..raster(72.0)? };
     let whole = Renderer::new(&document, &options)?.render(0, None)?;
     let interpretations = Arc::new(AtomicUsize::default());
     let warning_sink = {
-        let interpretations = Arc::clone(&interpretations);
+        let interpretations = interpretations.clone();
         Arc::new(move |warning| {
             matches!(warning, InterpreterWarning::UnresolvedAnnotationAppearance).then(|| interpretations.fetch_add(1, Ordering::Relaxed));
         })
@@ -220,9 +221,11 @@ fn adjacent_viewport_tiles_replay_one_interpretation() -> Result<(), Failure> {
     let mut renderer = Renderer::new(&document, &config)?;
     let tiles = renderer.tiles(0, Some(Rect::new(0.0, 40.0, 80.0, 80.0)))?.collect::<Result<Vec<_>, _>>()?;
     assert_eq!(tiles.len(), 2);
+    let shifted = renderer.tiles(0, Some(Rect::new(40.0, 40.0, 80.0, 80.0)))?.next().ok_or(core::panic::Location::caller())??;
+    assert_eq!((&shifted.image, shifted.pixels_to_page), (&tiles[1].image, tiles[1].pixels_to_page));
     assert_eq!(interpretations.load(Ordering::Relaxed), 1);
-    tiles.iter().zip([0, 40]).for_each(|(tile, left)| {
-        let mismatch = tile.image.enumerate_pixels().find(|(x, y, got)| *got != whole.image.get_pixel(*x + left, *y + 40));
+    iter::zip(&tiles, [0, 40]).for_each(|(tile, left)| {
+        let mismatch = tile.image.enumerate_pixels().find_map(|(x, y, pixel)| (pixel != whole.image.get_pixel(x + left, y + 40)).then_some((x, y)));
         assert_eq!(mismatch, None);
     });
     Ok(())
@@ -273,7 +276,7 @@ fn masked_differences_map_changed_pixels_from_unequal_sheets_to_points() -> Resu
     assert_eq!(result.pixels.diff_pixels, 400);
     assert_eq!(result.regions().collect::<Vec<_>>(), [Rect::new(227.0, 38.0, 237.0, 48.0)]);
     assert_eq!(result.page_regions().next().map(|pages| pages.map(|corners| corners[0])), Some([Point::new(227.0, 38.0), Point::new(230.0, 40.0)]));
-    assert!(result.pixels.diff_image.is_some());
+    assert_matches!(result.pixels.diff_image, Some(_));
     assert_matches!(results.next(), Some(Err(PdfError::Refused(errors))) if errors.len().get() == 2);
     Ok(())
 }
@@ -291,8 +294,8 @@ fn overlay_tints_raster_ink_while_leaving_white_samples_unpainted() -> Result<()
     writer.catalog(ids.bump()).pages(tree);
     let before = Document::new(writer.finish(), None)?;
     let after = raw_pdf([b""])?;
-    let tinted = overlay([&before, &after], [Registration { pages: [0; 2], .. }], Overlay::Tinted([OpaqueColor::new([1., 0., 0.]), OpaqueColor::new([0., 0., 1.])]))?;
-    let options = Raster { appearance: Appearance::Screen { background: AlphaColor::new([0.0; 4]) }, ..raster(72.0)? };
+    let tinted = overlay([&before, &after], [Registration { pages: [0; 2], .. }], Overlay::Tinted([OpaqueColor::new([1.0, 0.0, 0.0]), OpaqueColor::new([0.0, 0.0, 1.0])]))?;
+    let options = Raster { appearance: Appearance { background: AlphaColor::TRANSPARENT, .. }, ..raster(72.0)? };
     let proof = Renderer::new(&tinted, &options)?.render(0, None)?.image;
     assert_eq!(proof.get_pixel(55, 40).0, [255, 0, 0, 255]);
     let gray_tinted = proof.get_pixel(75, 40).0;
@@ -312,12 +315,17 @@ fn similarity_respects_ignored_pixels_and_locates_failed_page_pairs() -> Result<
     let raster = raster(72.0)?;
     let options = DiffOptions { compute_ssim: true, ..DiffOptions::default() };
     let region = [Rect::new(10.0, 50.0, 50.0, 90.0), Rect::new(50.0, 10.0, 90.0, 50.0)];
-    let mut results = differences([&source, &source], [
-        Comparison { registration: Registration { pages: [0, 0], .. }, .. },
-        Comparison { registration: Registration { pages: [0, 1], .. }, .. },
-        Comparison { registration: Registration { pages: [0, 1], .. }, ignored: &region },
-        Comparison { registration: Registration { pages: [4, 5], .. }, .. },
-    ], &raster, &options)?;
+    let mut results = differences(
+        [&source, &source],
+        [
+            Comparison { registration: Registration { pages: [0, 0], .. }, .. },
+            Comparison { registration: Registration { pages: [0, 1], .. }, .. },
+            Comparison { registration: Registration { pages: [0, 1], .. }, ignored: &region },
+            Comparison { registration: Registration { pages: [4, 5], .. }, .. },
+        ],
+        &raster,
+        &options,
+    )?;
     let same = results.next().ok_or(core::panic::Location::caller())??.pixels;
     let shifted = results.next().ok_or(core::panic::Location::caller())??.pixels;
     let ignored = results.next().ok_or(core::panic::Location::caller())??.pixels;
@@ -336,12 +344,9 @@ fn similarity_respects_ignored_pixels_and_locates_failed_page_pairs() -> Result<
 fn streamed_comparison_preserves_masked_pixel_counts_and_image_across_tile_edges() -> Result<(), Failure> {
     let before = raw_pdf([b"0 g 53 48 m 99 48 l 53 83 l h f"])?;
     let after = raw_pdf([b"0 g 53.5 48 m 99.5 48 l 53.5 83 l h f 72 30 14 17 re f"])?;
-    let raster = Raster { tile: NonZero::new(23).ok_or(core::panic::Location::caller())?, ..raster(72.0)? };
+    let raster = Raster { tile: const { NonZero::new(23).unwrap() }, ..raster(72.0)? };
     let options = DiffOptions { threshold: 0.0, emit_diff_image: true, ignore_regions: vec![PixelRect::new(19, 10, 13, 21)], ..DiffOptions::default() };
-    let comparison = Comparison {
-        registration: Registration { pages: [0; 2], area: Some(Rect::new(44.5, 13.75, 102.25, 69.5)), .. },
-        ignored: &[Rect::new(61.0, 31.0, 83.0, 43.0)],
-    };
+    let comparison = Comparison { registration: Registration { pages: [0; 2], area: Some(Rect::new(44.5, 13.75, 102.25, 69.5)), .. }, ignored: &[Rect::new(61.0, 31.0, 83.0, 43.0)] };
     let whole = differences([&before, &after], [comparison], &raster, &options)?.next().ok_or(core::panic::Location::caller())??;
     let image = whole.pixels.diff_image.as_ref().ok_or(core::panic::Location::caller())?;
     let tiles = difference_tiles([&before, &after], [comparison], &raster, &options)?.collect::<Result<Vec<_>, _>>()?;
@@ -369,15 +374,11 @@ fn streamed_comparison_preserves_masked_pixel_counts_and_image_across_tile_edges
 fn comparison_stream_reports_local_similarity_and_pulls_pairs_on_demand() -> Result<(), Failure> {
     let before = raw_pdf([b""])?;
     let after = raw_pdf([b"0 g 0 90 10 10 re f 20 90 10 10 re f"])?;
-    let raster = Raster { tile: NonZero::new(10).ok_or(core::panic::Location::caller())?, ..raster(72.0)? };
+    let raster = Raster { tile: const { NonZero::new(10).unwrap() }, ..raster(72.0)? };
     let options = DiffOptions { compute_ssim: true, ..DiffOptions::default() };
-    let comparison = Comparison {
-        registration: Registration { pages: [0; 2], area: Some(Rect::new(0.0, 0.0, 30.0, 10.0)), .. },
-        ignored: &[Rect::new(0.0, 0.0, 10.0, 10.0)],
-    };
+    let comparison = Comparison { registration: Registration { pages: [0; 2], area: Some(Rect::new(0.0, 0.0, 30.0, 10.0)), .. }, ignored: &[Rect::new(0.0, 0.0, 10.0, 10.0)] };
     let pulled = core::cell::Cell::new(0);
-    let requests = [comparison, Comparison { registration: Registration { pages: [8, 9], ..comparison.registration }, ..comparison }]
-        .into_iter().inspect(|_| pulled.set(pulled.get() + 1));
+    let requests = [comparison, Comparison { registration: Registration { pages: [8, 9], ..comparison.registration }, ..comparison }].into_iter().inspect(|_| pulled.set(pulled.get() + 1));
     let mut stream = difference_tiles([&before, &after], requests, &raster, &options)?;
     assert_eq!(pulled.get(), 0);
     let scores = stream.by_ref().take(3).map(|result| result.map(|(_, tile)| tile.pixels.ssim)).collect::<Result<Vec<_>, _>>()?;

@@ -1,12 +1,5 @@
 using System.ComponentModel;
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using System.Numerics.Tensors;
-using System.Runtime.InteropServices;
-using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Buffers;
-using Metal;
-using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using UnitsNet;
 
@@ -40,7 +33,7 @@ public sealed record SimulationDomain([property: Description("Extent of the box 
 
     internal simulation_domain Record {
         get {
-            simulation_domain record = new() { size = Size };
+            simulation_domain record = new() { origin = Origin, size = Size };
             (record.lower[0], record.lower[1], record.lower[2]) = Lower.Records;
             (record.upper[0], record.upper[1], record.upper[2]) = Upper.Records;
             return record;
@@ -48,56 +41,20 @@ public sealed record SimulationDomain([property: Description("Extent of the box 
     }
 }
 
-public closed record FieldSource {
-    [Description("Texture with a depth of its own, laid across the box")]
-    public sealed record Volume(IMTLTexture Texture) : FieldSource {
-        [Description("Whether the texture is written again after the frame it serves. Its frames are then solved once, and a time that needs them again is refused")]
-        public bool Rewritten { get; init; }
-    }
-
-    [Description("Flat picture laid across the box, its top toward the end of the second axis and alike along the third")]
-    public sealed record Picture(Rasm.Imaging.Picture Image) : FieldSource;
-
-    internal bool Passing => this is Volume { Rewritten: true };
-
-    internal IO<IMTLTexture> Bound(MetalRenderer renderer)
-        => this switch {
-            Volume { Texture: var texture } => IO.lift(Fault.Unless(texture.TextureType is MTLTextureType.k3D, MetalReason.Invalid, texture.TextureType).Map(_ => texture)),
-            Picture { Image: var image } => renderer.Rendered(image).Bind(frame => IO.lift(() => Uploaded(renderer.Device, frame))),
-        };
-
-    private static unsafe Fin<IMTLTexture> Uploaded(IMTLDevice device, PixelFrame frame) {
-        (int width, int height) = (frame.Extent.Width, frame.Extent.Height);
-        int stride = checked(4 * width);
-        using MTLTextureDescriptor shape = new() {
-            TextureType = MTLTextureType.k3D, PixelFormat = MTLPixelFormat.RGBA16Float, Width = (nuint)width, Height = (nuint)height, Depth = 1,
-            StorageMode = MTLStorageMode.Shared, Usage = MTLTextureUsage.ShaderRead,
-        };
-        return Optional(device.CreateTexture(shape)).ToFin(Fault.Of(MetalReason.OutOfMemory, frame.Extent)).Map(texture => {
-            using MemoryOwner<Half> texels = MemoryOwner<Half>.Allocate(checked(stride * height));
-            Memory2D<Half> rows = texels.Memory.AsMemory2D(height, stride);
-            _ = toSeq(Range(0, height)).Iter(row => TensorPrimitives.ConvertToHalf(
-                MemoryMarshal.Cast<Vector4, float>(frame.View.Span.GetRowSpan(row)), rows.Span.GetRowSpan(height - 1 - row)));
-            nuint bytes = (nuint)stride * (nuint)sizeof(Half);
-            fixed (Half* start = texels.Span)
-                texture.ReplaceRegion(MTLRegion.Create3D(0, 0, 0, (nint)width, height, 1), 0, 0, (nint)start, bytes, bytes * (nuint)height);
-            return texture;
-        });
-    }
-}
-
 public enum ShapeMeasure {
-    [Description("Signed meters to a surface, negative inside")] Distance = (int)simulation_shape_kind.distance,
-    [Description("Share of each place the shape covers, in the first channel")] Coverage = (int)simulation_shape_kind.coverage,
-    [Description("Coverage in the fourth channel, and color multiplied by it in the others")] Colors = (int)simulation_shape_kind.picture,
+    [Description("Share of each place that is there, from 0 to 1")] Coverage = (int)simulation_shape_measure.coverage,
+    [Description("Signed meters to a surface, negative inside")] Distance = (int)simulation_shape_measure.distance,
 }
 
 public closed record SimulationShape {
     [Description("Box with rounded edges. Rounding of half the extent on every axis gives a ball")]
     public sealed record Solid(UnitsNet.Length Rounding = default) : SimulationShape;
 
-    [Description("Drawn mask, moving picture, sculpted volume or an earlier result")]
-    public sealed record Filled(FieldSource Field, ShapeMeasure Measure = ShapeMeasure.Coverage) : SimulationShape;
+    [Description("What a field cuts out of the box: a drawn mask, a moving picture, a sculpted volume or an earlier result")]
+    public sealed record Filled(SimulationField Field, ShapeMeasure Measure = ShapeMeasure.Coverage) : SimulationShape {
+        [Description("Alpha takes the painted part of a picture")]
+        public FieldChannel Channel { get; init; }
+    }
 
     [Description("Middle of the shape in the scene, in meters")]
     public Vector3 Center { get; init; }
@@ -110,21 +67,16 @@ public closed record SimulationShape {
 
     public static Solid Ball(Vector3 center, UnitsNet.Length radius) => new(radius) { Center = center, Extent = new Vector3((float)radius.Meters) };
 
-    internal bool Passing => this is Filled { Field.Passing: true };
+    internal Option<SimulationField> Field => this is Filled { Field: var field } ? Some(field) : None;
 
-    internal IO<BoundShape> Bound(MetalRenderer renderer, Vector3 origin) {
-        simulation_shape placed = new() { center = Center - origin, extent = Extent, turn = Turn };
+    internal simulation_shape Record(BoundFields fields) {
+        simulation_shape placed = new() { center = Center, extent = Extent, turn = Turn };
         return this switch {
-            Solid { Rounding: var rounding } => IO.pure(new BoundShape(placed with { kind = simulation_shape_kind.solid, radius = (float)rounding.Meters }, None)),
-            Filled { Field: var field, Measure: var measure } => field.Bound(renderer).Map(texture => new BoundShape(placed with {
-                field = new metal_table_texture_3d { handle = (ulong)(nint)texture.Handle },
-                kind = (simulation_shape_kind)measure,
-            }, Some(texture))),
+            Solid { Rounding: var rounding } => placed with { radius = (float)rounding.Meters },
+            Filled filled => placed with { field = fields.Number(filled.Field), lane = (field_lane)filled.Channel, measure = (simulation_shape_measure)filled.Measure },
         };
     }
 }
-
-internal readonly record struct BoundShape(simulation_shape Record, Option<IMTLTexture> Field);
 
 [Description("Skin that warms or cools what touches it")]
 public sealed record BodyHeat(Temperature Skin, [property: Description("How quickly matter beside it takes that temperature")] Frequency Rate);
@@ -132,20 +84,26 @@ public sealed record BodyHeat(Temperature Skin, [property: Description("How quic
 [Description("Something that stands in a flow of air, water or grains and moves it")]
 public sealed record SimulationBody(SimulationShape Shape) {
     [Description("Travel in meters a second")]
-    public Vector3 Velocity { get; init; }
+    public Followed<Vector3> Velocity { get; init; } = Vector3.Zero;
 
     [Description("Turning rate about its middle in radians a second, along the axis of the turn")]
     public Vector3 Spin { get; init; }
 
     [Description("Share of its speed a flow keeps on the way through the thinnest side, as through a screen or a tree. 0 for a wall")]
-    [Range(0d, 1d)] public float Openness { get; init; }
+    public Followed<float> Openness { get; init; } = 0f;
 
     [Description("Omit for a body that gives and takes no heat")]
     public Option<BodyHeat> Heat { get; init; }
 
-    internal IO<(simulation_body Record, Option<IMTLTexture> Field)> Bound(MetalRenderer renderer, Vector3 origin)
-        => Shape.Bound(renderer, origin).Map(shape => (new simulation_body {
-            shape = shape.Record, velocity = Velocity, spin = Spin, openness = Openness,
+    private StatedNumber Travel => Velocity.Stated(FollowedNumbers.Place<simulation_body>(nameof(simulation_body.velocity)), 3u, static way => new Vector4(way, 0f));
+
+    private StatedNumber Gaps => Openness.Stated(FollowedNumbers.Place<simulation_body>(nameof(simulation_body.openness)), 1u, static share => new Vector4(share));
+
+    internal Seq<FollowedNumber> Follows => Travel.Follows + Gaps.Follows;
+
+    internal simulation_body Record(BoundFields fields)
+        => new() {
+            shape = Shape.Record(fields), velocity = Travel.Value.AsVector3(), spin = Spin, openness = Gaps.Value.X,
             temperature = Heat.Map(static heat => (float)heat.Skin.Kelvins).IfNone(0f), warming = Heat.Map(static heat => (float)heat.Rate.PerSecond).IfNone(0f),
-        }, shape.Field));
+        };
 }

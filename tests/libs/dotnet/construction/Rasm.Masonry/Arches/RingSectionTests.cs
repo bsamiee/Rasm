@@ -65,7 +65,7 @@ public sealed class RingSectionTests {
         => Gen.Int[2, 40].Select(Gen.Int[1, 40], Gen.OneOf(0d, 0.004d)).Sample(static (count, percent, joint) => {
             double outer = 0.5 + percent / 100d;
             RingSection section = new(ArchShape.First(ArchType.Semicircular), new ArchRing(outer - 0.5, 0.2) { Count = count, Joint = joint });
-            Seq<MasonryUnit> units = section.Units();
+            Seq<MasonryUnit> units = section.Units(1e-7);
             Assert.Equal(count, units.Count);
             Assert.Equal(count, units.Map(static unit => unit.Element).Distinct().Count);
             Assert.All(units, (unit, stone) => {
@@ -81,7 +81,7 @@ public sealed class RingSectionTests {
     public void ABrickAcrossTheBackOfARingKeepsTheClayOutsideOneWallJoint() {
         RingSection section = new(ArchShape.First(ArchType.Semicircular), new ArchRing(0.1, 0.2));
         const double Reach = 0.5 + 0.1 + 0.01;
-        ArcPolygon cut = Assert.Single(ArcPolygon.Rectangle(0d, 0d, 1d, 1d).Difference(section.Opening(0.01), 1e-7));
+        ArcPolygon cut = Assert.Single(ArcPolygon.Rectangle(0d, 0d, 1d, 1d).Difference(section.Opening(0.01, 1e-7), 1e-7));
         Assert.Equal(1d - double.Pi * Reach * Reach / 4d, cut.Area, 1e-9);
         ArcVertex sawn = Assert.Single(cut.Shell, static corner => corner.IsCut);
         Expect.Close(new Complex(0d, Reach), sawn.Position, 1e-9);
@@ -94,7 +94,7 @@ public sealed class RingSectionTests {
     public void AnOuterRingTakesMoreVoussoirsOfTheSameWidthAndWholeBricksLeaveTheirWedgeToTheJoint(bool rough) {
         const double Joint = 0.004;
         const double Thick = (0.2 - Joint) / 2d;
-        Seq<MasonryUnit> units = new RingSection(ArchShape.First(ArchType.Semicircular), new ArchRing(0.2, 0.2) { Count = 13, Joint = Joint, Rings = 2, Rough = rough, Step = 0.05 }).Units();
+        Seq<MasonryUnit> units = new RingSection(ArchShape.First(ArchType.Semicircular), new ArchRing(0.2, 0.2) { Count = 13, Joint = Joint, Rings = 2, Rough = rough, Step = 0.05 }).Units(1e-7);
         Assert.All(Seq((Ring: 0, Radius: 0.5, Count: 13), (Ring: 1, Radius: 0.5 + Thick + Joint, Count: 16)), row => {
             Seq<MasonryUnit> ring = units.Filter(unit => unit.Address.Course == row.Ring).Strict();
             Assert.Equal(row.Count, ring.Count);
@@ -106,5 +106,17 @@ public sealed class RingSectionTests {
                 Assert.Equal((row.Ring - 1) * 0.05, unit.Kind.Projection, 1e-12);
             });
         });
+    }
+
+    [Fact]
+    public void AStiltedRingIsNumberedUpItsLeftJambOverTheArchAndDownTheRight() {
+        RingSection section = new(ArchShape.First(ArchType.Semicircular), new ArchRing(0.1, 0.2) { Count = 5, Joint = 0.01 });
+        Seq<MasonryUnit> units = section.Units(1e-7, floor: -0.6);
+        int rows = (units.Count - 5) / 2;
+
+        Assert.Equal((toSeq(Range(-rows, rows)).Map(static row => new UnitAddress(-1, row)) + toSeq(Range(-2, 5)).Map(static place => new UnitAddress(place, 0))
+            + toSeq(Range(-rows, rows)).Rev().Map(static row => new UnitAddress(1, row))).Strict(), units.Map(static unit => unit.Address));
+        Assert.All(units, static unit => Assert.Equal(unit.Kind == UnitKind.Jamb, unit.Face.Bounds.Max.Y <= 0d));
+        Assert.Equal(0.06 - (2d * rows - 1d) * 0.0005, units.Take(rows).Sum(static unit => unit.Face.Area), 1e-9);
     }
 }

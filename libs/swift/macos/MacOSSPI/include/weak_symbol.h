@@ -12,13 +12,12 @@
 
 #define SPI_WEAK_VALUE(type, name, symbol, fallback) \
     [[gnu::nothrow]] static inline type name(void) { \
-        [[clang::weak_import]] extern type const symbol; \
-        return &symbol != nullptr ? symbol : fallback; \
+        [[clang::weak_import]] extern type const name##_import __asm__("_" #symbol); \
+        return &name##_import != nullptr ? name##_import : (fallback); \
     }
 
 #define SPI_WEAK_OBJECT(type, name, symbol, fallback) \
     [[gnu::nothrow]] static inline type name(void) { \
-        [[clang::weak_import]] extern type _Nullable const symbol; \
-        type _Nullable const value = &symbol != nullptr ? symbol : nil; \
-        return value != nil ? value : fallback; \
+        [[clang::weak_import]] extern type _Nullable const name##_import __asm__("_" #symbol); \
+        return &name##_import != nullptr && name##_import != nil ? name##_import : (fallback); \
     }

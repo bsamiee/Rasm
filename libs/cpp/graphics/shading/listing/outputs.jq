@@ -22,7 +22,7 @@ def member($book; $record): .key as $name | .value as $member | $member.scalar a
         input: ($member.input | if . == null then null else {unit, code: $book.codes[.unit], least: (.least | measured("float32")), most: (.most | measured("float32"))} | present end),
         when: $member.when, enumeration: $member.enumeration, flags: $member.flags, cases: ($member.cases | if . == null then null else stated_cases end),
         counts: $member.counts, share: $member.share, seed: $member.seed, per_piece: $member.per_piece, supplied: $member.supplied,
-        subject: $member.subject, meaning: (if $member.meaning == "" then null else $member.meaning end)
+        subject: ($member.subject // (if $member.kind == "color" then "color" elif $member.seed then "variation" else null end)), meaning: (if $member.meaning == "" then null else $member.meaning end)
     } | present;
 
 def facts($read): ($read | .digest = $ARGS.named.interface | .claims = (reduce ($ARGS.named.documents[] | .path as $path | .content | to_entries[] | select(.key | IN(claimed[])) | {key, path: $path, value}) as $claim ({}; .[$claim.key] += [$claim]))) as $book
@@ -39,7 +39,7 @@ def facts($read): ($read | .digest = $ARGS.named.interface | .claims = (reduce (
         enumerations: ([$book.fields | to_entries[] | .value[] | .enumeration // empty] | unique | map(. as $name | $book.enumerations[$name] | {
             name: $name, title: ($name | sub("^[a-z]+_"; "") | titled), meaning: .notes.meaning[0], family: ($book.homes[$name] | family($book)), flags: (if .flags then true else null end),
             cases: (.cases | stated_cases)} | present))
-    } + (($ARGS.named.exports | split(" ")) as $exports | if $exports == [] then {} else interface($book; $exports; []; []) end) + extended($book);
+    } + (($ARGS.named.exports | split(" ")) as $exports | if $exports == [] then {} else interface($book; $exports; [$book.enumerations.field_kind.cases[]?.name | "field_\(.)"]; ["field_kind"]) end) + extended($book);
 
 # --- [SCHEMA]
 
@@ -97,17 +97,55 @@ def literal($member): if $member.kind == "choice" then .[0] as $value | first($m
 
 def braced: if type == "string" then . elif . == null then "{}" elif type == "array" then "{\(map(braced) | join(", "))}" else "{\(to_entries | map(".\(.key) = \(.value | braced)") | join(", "))}" end;
 
-def declared($book; $record; $symbol): def steps: [scan("\\w+|\\[\\d+\\]") | if startswith("[") then .[1:-1] | tonumber else . end];
-    def member($path): reduce ($path[] | strings) as $step ({part: $record}; $book.fields[.part][$step]);
-    if (.follows // .responses // .pictures) != null then refused($symbol; "follows a field or holds a picture, which no constant states") else . end
-    | [.rows // {} | to_entries[] | (.key | steps) as $path | "\($symbol)_\(.key | gsub("\\W+"; "_"))" as $name | member($path).part as $part | [.value | to_entries[] | .key as $index | .value | declared($book; $part; "\($name)_\($index)")]
-        | {$path, text: "{\($name), \(length)}", before: [.[].before[], "PRESET \($part) \($name)[] = {\(map(.text) | join(", "))};"]}] as $lists
-    | {before: [$lists[].before[]], text: (reduce (.values | to_entries[]) as $value (null; ($value.key | steps) as $path | member($path) as $member
-        | setpath($path; $value.value | if type == "array" then literal($member) elif .counted then [.counted | range(0; length; $member.lanes) as $first | .[$first:$first + $member.lanes] | literal($member)] else .constant end))
-        | reduce $lists[] as $list (.; setpath($list.path; $list.text)) | braced)};
+def steps: [scan("\\w+|\\[\\d+\\]") | if startswith("[") then .[1:-1] | tonumber else . end];
 
-def constants: (.symbolic = true) as $book
-    | looks($book; .record as $record | .name | IN($book.chosen[$record][]?); .record as $record | "\($record | ascii_downcase)_\(.name)" as $symbol | preset | declared($book; $record; $symbol) + {$record, $symbol}) | "PRESET \(.record) \(.symbol) = \(.text);" as $constant | if .before == [] then $constant else "#ifndef __METAL_VERSION__", .before[], $constant, "#endif" end;
+def reached($book; $record): reduce (.[] | strings) as $step ({part: $record}; $book.fields[.part][$step]);
+
+def entries($member): [.counted | range(0; length; $member.lanes) as $first | .[$first:$first + $member.lanes]];
+
+def in_order($book; $record): if type != "object" then . else . as $held | [$book.fields[$record] | to_entries[] | select($held[.key] != null) | .value.part as $part
+    | {key, value: ($held[.key] | if type == "array" then map(in_order($book; $part)) else in_order($book; $part) end)}] | from_entries end;
+
+def declared($book; $record; $symbol): [.rows // {} | to_entries[] | (.key | steps) as $path | "\($symbol)_\(.key | gsub("\\W+"; "_"))" as $name | ($path | reached($book; $record).part) as $part
+        | [.value | to_entries[] | .key as $index | .value | declared($book; $part; "\($name)_\($index)")]
+        | {$path, text: "{\($name), \(length)}", before: [.[].before[], "PRESET \($part) \($name)[] = {\(map(.text) | join(", "))};"]}] as $lists
+    | {before: [$lists[].before[]], text: (reduce (.values | to_entries[]) as $value (null; ($value.key | steps) as $path | ($path | reached($book; $record)) as $member
+        | setpath($path; $value.value | if type == "array" then literal($member) elif .counted then [entries($member)[] | literal($member)] else .constant end))
+        | reduce $lists[] as $list (.; setpath($list.path; $list.text)) | in_order($book; $record) | braced)};
+
+def shipped(made): (.symbolic = true) as $book | looks($book; .record as $record | .name | IN($book.chosen[$record][]?);
+    .record as $record | "\($record | ascii_downcase)_\(.name)" as $symbol | preset | if [.. | objects | .follows?, .responses?, .pictures? | select(. != null)] == [] then . + {$book, $record, $symbol} | made
+        else "\($symbol) follows a field or holds a picture, so no constant states it\n" | stderr | empty end);
+
+def constants: [shipped(.symbol as $symbol | declared(.book; .record; $symbol) + {record, symbol, name, title, source})]
+    | (.[] | "PRESET \(.record) \(.symbol) = \(.text);" as $constant | if .before == [] then $constant else "#ifndef __METAL_VERSION__", .before[], $constant, "#endif" end),
+      "#define \($ARGS.named.package | gsub("\\W+"; "_") | ascii_upcase)_PRESETS(APPLY) \(map("\\\n    APPLY(\(.record), \(.name), \(.title | tojson), \(.source | if . == null then "nullptr" else tojson end), \(.symbol))") | join(" "))";
+
+# --- [SWIFT]
+
+def swift_literal($book; $member): if $member.kind == "choice" then "chosen(\(.[0]) as \({uint32: "UInt32", int32: "Int32", uint16: "UInt16", uint8: "UInt8"}[$member.scalar]))"
+    elif $member.lanes == 1 then .[0] | tojson
+    else ([$book.records[$member.type].fields[]?.name]) as $names | "\($member.type)(\([to_entries[] | (if $names == [] then "" else "\($names[.key]): " end) + (.value | tojson)] | join(", ")))" end;
+
+def pointing($records): . as $type | any($records[$type].fields[]?; .pointer > 0 or (.type | pointing($records)));
+
+def marked($book): if pointing($book.records) then "unsafe " else "" end;
+
+def swift_value($book; $record): ($record | marked($book)) as $mark | "{\n    var value = \($mark)\($record)()\n    \([
+        (.values | to_entries[] | (.key | steps) as $path | ($path | reached($book; $record)) as $member | (["value"] + $path | join(".")) as $at
+            | if .value | type == "array" then "\($mark)\($at) = \(.value | swift_literal($book; $member))"
+              elif .value.counted then .value | entries($member) | to_entries[] | "\($mark)\($at).\(.key) = \(.value | swift_literal($book; $member))"
+              else "\($mark)\($at) = \(.value.constant)" end),
+        (.rows // {} | to_entries[] | (.key | steps) as $path | ($path | reached($book; $record).part) as $part
+            | "unsafe \(["value"] + $path | join(".")) = .init(first: kept([\(.value | map(swift_value($book; $part)) | join(", "))]), count: \(.value | length), offset: 0)")
+    ] | join("\n    "))\n    return \($mark)value\n}()";
+
+def swift: ($ARGS.named.modules | split(" ") | "public import \(.[0])", "internal import \(.[1:][])"),
+    "\nprivate func chosen<Raw, Choice>(_ raw: Raw) -> Choice { unsafe unsafeBitCast(raw, to: Choice.self) }",
+    "\nprivate func kept<Row>(_ rows: [Row]) -> UnsafePointer<Row> {\n    let held = UnsafeMutablePointer<Row>.allocate(capacity: rows.count)\n    unsafe held.initialize(from: rows, count: rows.count)\n    return unsafe UnsafePointer(held)\n}",
+    ([shipped({record, title, source, name: (.name | gsub("_(?<letter>[a-z])"; .letter | ascii_upcase)), mark: (.record as $record | .book as $book | $record | marked($book)), value: swift_value(.book; .record)})] | group_by(.record)[] | "\nextension \(.[0].record) {",
+        (.[0].mark as $mark | (if $mark == "" then "public" else "public nonisolated(unsafe)" end) as $access | (.[] | "    \($access) static let `\(.name)`: \(.record) = \(.value | gsub("\n"; "\n    "))"),
+        "    \($access) static let presets: [(name: String, title: String, source: String?, value: \(.[0].record))] = \($mark)[\n        \(map("(\(.name | tojson), \(.title | tojson), \(.source | tojson | if . == "null" then "nil" else . end), `\(.name)`)") | join(",\n        "))\n    ]"), "}");
 
 # --- [MEASURED]
 
@@ -116,18 +154,9 @@ def filled: if type == "object" and has("measured") then input | if type == "num
 def dense: .values |= with_entries(if .value | type == "object" then .value |= .counted[:.count * .lanes] else select(any(.value[]; . != 0)) end) | if .rows then .rows |= map_values(map(dense)) else . end
     | if .follows then .follows |= map_values(.field |= dense) else . end;
 
-def flat: (.records | INDEX(.name)) as $records
-    | def known: (.supplied | not) and (.kind | IN("number", "color", "choice", "entry", "surface", "word"));
-      def control: {scalar, lanes, path, offset, color: (.kind == "color"), meaning: (.meaning // ""), unit: (.unit // 0), code: (.code // "1")}
-          + (if .kind == "choice" then {least: (.cases | map(.value) | min), most: (.cases | map(.value) | max), enumeration, cases: (.cases | map({name, value}))} else {least, most, usual_least, usual_most} | with_entries(select(.value != null)) end);
-      def stated: .name as $name | [walk($records; $name; ""; 0)] as $rows | {
-          name, size, parameters: [$rows[] | select(known) | control], parts: [$rows[] | select(.kind == "part") | {path, offset, part}],
-          presets: [.presets // [] | .[] | {name, source, names, values: (.values | with_entries(select(.key as $path | any($rows[]; .path == $path and known))))} | with_entries(select(.value != null))]
-      } + (if .role then {role, width, surfaces} else {} end);
-      . + {stages: [.records[] | select(.role) | stated], parts: [.records[] | select(.role | not) | stated]};
-
-def measured: filled | del(.state) | .records[].presets[] |= dense | if .channels then flat else . end;
+def measured: filled | del(.state) | .records[].presets[] |= dense;
 
 # --- [ENTRY_POINTS] ----------------------------------------------------------------------
 
-$ARGS.named.output as $output | if $output == "measured" then measured else book($ARGS.named; $output != "constants" and joined) as $book | if $output == "schema" then $book | schema elif $output == "constants" then $book | constants else facts($book) end end
+$ARGS.named.output as $output | if $output == "measured" then measured else book($ARGS.named; IN($output; "facts", "schema") and joined) as $book
+    | if $output == "schema" then $book | schema elif $output == "constants" then $book | constants elif $output == "swift" then $book | swift else facts($book) end end

@@ -5,15 +5,17 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
-#include <Eigen/LU>
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -28,10 +30,8 @@
 #include "data/outcomes/traversal.hpp"
 #include "graphics/shading/primitives.h"
 #include "lines.hpp"
-#include "refinement.hpp"
 #include "scene.hpp"
 #include "topology.hpp"
-#include "walks.hpp"
 
 namespace geometry::meshes {
 
@@ -231,6 +231,7 @@ struct Drainage {
 
 private:
     auto channel_end(std::uint32_t body, std::uint32_t edge, bool lower) const -> std::uint32_t;
+    auto channel_slot(std::uint32_t body, std::uint32_t edge, const Eigen::Vector3f& place) const -> std::uint32_t;
 
     auto channel_back(std::uint32_t body, std::uint32_t edge) const -> bool { return facet(body, shape(body).edges().edges[edge].faces[0]).back; }
 
@@ -310,12 +311,17 @@ auto Drainage::channel_end(std::uint32_t body, std::uint32_t edge, bool lower) c
     return ends[falls == lower ? 1U : 0U];
 }
 
+auto Drainage::channel_slot(std::uint32_t body, std::uint32_t edge, const Eigen::Vector3f& place) const -> std::uint32_t {
+    const auto& points = shape(body).points;
+    const auto count = rows(courses[body].channels[edge]);
+    const float share = share_along<3>(points[channel_end(body, edge, false)], points[channel_end(body, edge, true)], place);
+    return std::min(static_cast<std::uint32_t>(share * static_cast<float>(count)), count - 1U) + 1U;
+}
+
 // --- [LAYING]
 
 auto Drainage::onward(std::uint32_t body, std::uint32_t corner, float share) const -> std::optional<Entry> {
-    const auto side = corner % 3U;
-    const Eigen::Vector3f weights = (1.0F - share) * Eigen::Vector3f::Unit(side) + share * Eigen::Vector3f::Unit((side + 1U) % 3U);
-    return entered(shape(body), shape(body).edges(), {.triangle = corner / 3U, .side = side, .weights = weights});
+    return entered(shape(body), {.triangle = corner / 3U, .side = corner % 3U, .weights = on_side(corner % 3U, share)});
 }
 
 auto Drainage::valley(std::uint32_t body, std::uint32_t corner) const -> bool {
@@ -395,22 +401,21 @@ auto Drainage::lay() -> void {
     std::vector<std::uint8_t> levels(counts.size());
     const auto wet_bodies =
         std::views::indices(static_cast<std::uint32_t>(scene->bodies.size())) | std::views::filter([&](std::uint32_t body) { return !scene->bodies[body].shelters; }) | std::ranges::to<std::vector>();
-    std::ranges::for_each(wet_bodies, [&](std::uint32_t body) {
-        each(shape(body).triangles.size(), sites_per_task, [&](std::size_t triangle) {
-            const auto held = facet(body, static_cast<std::uint32_t>(triangle));
-            counts[courses[body].first_facet + triangle] = held.area > 0.0F ? held.columns * std::max(held.level_rows, 1U) : 0U;
-            levels[courses[body].first_facet + triangle] = held.area > 0.0F && held.level() ? 1U : 0U;
-        });
+    const auto each_face = [&](const std::invocable<std::uint32_t, std::uint32_t> auto& visit) {
+        std::ranges::for_each(
+            wet_bodies, [&](std::uint32_t body) { each(shape(body).triangles.size(), sites_per_task, [&](std::size_t face) { std::invoke(visit, body, static_cast<std::uint32_t>(face)); }); });
+    };
+    each_face([&](std::uint32_t body, std::uint32_t face) {
+        const auto held = facet(body, face);
+        counts[courses[body].first_facet + face] = held.area > 0.0F ? held.columns * std::max(held.level_rows, 1U) : 0U;
+        levels[courses[body].first_facet + face] = held.area > 0.0F && held.level() ? 1U : 0U;
     });
     first_strip.assign(counts.size(), 0U);
     std::exclusive_scan(counts.begin(), counts.end(), first_strip.begin(), 0U);
     strips.resize(first_strip.back());
-    std::ranges::for_each(wet_bodies, [&](std::uint32_t body) {
-        each(shape(body).triangles.size(), sites_per_task, [&](std::size_t triangle) {
-            const auto face = static_cast<std::uint32_t>(triangle);
-            std::ranges::for_each(
-                std::views::indices(counts[courses[body].first_facet + face]), [&](std::uint32_t index) { strips[first_of(body, face) + index] = {.body = body, .face = face, .index = index}; });
-        });
+    each_face([&](std::uint32_t body, std::uint32_t face) {
+        std::ranges::for_each(
+            std::views::indices(counts[courses[body].first_facet + face]), [&](std::uint32_t index) { strips[first_of(body, face) + index] = {.body = body, .face = face, .index = index}; });
     });
     std::vector<std::uint32_t> lengths(strips.size());
     each(strips.size(), sites_per_task, [&](std::size_t strip) {
@@ -430,17 +435,18 @@ auto Drainage::lay() -> void {
             strips.push_back({.body = body, .face = edge, .index = absent});
             lengths.push_back(counted((shape(body).points[ends[1]] - shape(body).points[ends[0]]).norm(), step()));
         };
-        const auto next = [&](std::uint32_t edge) -> std::optional<std::uint32_t> {
-            dig(edge);
+        const auto next = [&](std::uint32_t edge) {
             const auto point = channel_end(body, edge, true);
             const auto along = steepest_face(body, point, channel_back(body, edge)) ? std::nullopt : steepest_side(body, point);
-            return along.transform([&](const Turn_at_point& held) { return edges.sides[held.corner / 3U][held.side]; }).and_then([&](std::uint32_t other) {
-                return course.channels[other] == absent ? std::optional{other} : std::nullopt;
+            const auto onto = along.transform([&](const Turn_at_point& held) { return edges.sides[held.corner / 3U][held.side]; }).and_then([&](std::uint32_t other) {
+                return other != edge && course.channels[other] == absent ? std::optional{other} : std::nullopt;
             });
+            std::ranges::for_each(onto, [&](std::uint32_t) { dig(edge); });
+            return onto;
         };
         std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(valleys.size()))
                                   | std::views::filter([&](std::uint32_t corner) { return valleys[corner] != 0U && course.channels[edges.sides[corner / 3U][corner % 3U]] == absent; }),
-            [&](std::uint32_t corner) { data::outcomes::iterate(edges.sides[corner / 3U][corner % 3U], next); });
+            [&](std::uint32_t corner) { dig(data::outcomes::iterate(edges.sides[corner / 3U][corner % 3U], next)); });
     });
     first_slot.assign(strips.size() + 1UZ, 0U);
     std::transform_inclusive_scan(lengths.begin(), lengths.end(), std::ranges::next(first_slot.begin()), std::plus{}, [](std::uint32_t rows) static { return rows + 1U; });
@@ -497,9 +503,7 @@ auto Drainage::released(const Passing& at) const -> std::vector<Transfer> {
     const float length = (at.to - at.from) * (places.col((side + 1U) % 3U) - places.col(side)).norm();
     const auto count = static_cast<std::uint32_t>(std::clamp(std::ceil(length / step()), 1.0F, most_drips));
     const auto drip = [&](std::uint32_t index) {
-        const float share = std::lerp(at.from, at.to, (static_cast<float>(index) + 0.5F) / static_cast<float>(count));
-        const Eigen::Vector3f weights = (1.0F - share) * Eigen::Vector3f::Unit(side) + share * Eigen::Vector3f::Unit((side + 1U) % 3U);
-        return dropped(at.body, at.corner / 3U, weights, at.back);
+        return dropped(at.body, at.corner / 3U, on_side(side, std::lerp(at.from, at.to, (static_cast<float>(index) + 0.5F) / static_cast<float>(count))), at.back);
     };
     return std::views::indices(count) | std::views::transform(drip) | std::views::join | std::views::transform([&](const Transfer& held) {
         return Transfer{.strip = held.strip, .slot = held.slot, .share = held.share / static_cast<float>(count), .lands = held.lands};
@@ -516,13 +520,8 @@ auto Drainage::crossed(const Passing& at) const -> std::vector<Transfer> {
     };
     const auto along = [&](std::uint32_t edge) {
         const auto strip = courses[at.body].channels[edge];
-        const auto carried = [&] {
-            const Eigen::Vector3f place = held.corners(at.corner / 3U) * ((1.0F - middle) * Eigen::Vector3f::Unit(side) + middle * Eigen::Vector3f::Unit((side + 1U) % 3U));
-            const float reached = (place - held.points[channel_end(at.body, edge, false)]).norm() / length(at.corner / 3U, side);
-            const auto row = std::min(static_cast<std::uint32_t>(reached * static_cast<float>(rows(strip))), rows(strip) - 1U);
-            return std::vector{Transfer{.strip = strip, .slot = row + 1U, .share = 1.0F, .lands = false}};
-        };
-        return strip != absent ? carried() : std::vector<Transfer>{};
+        return strip != absent ? std::vector{Transfer{.strip = strip, .slot = channel_slot(at.body, edge, held.corners(at.corner / 3U) * on_side(side, middle)), .share = 1.0F, .lands = false}}
+                               : std::vector<Transfer>{};
     };
     const auto over = [&](const Entry& entry) {
         const auto next = facet(at.body, entry.triangle);
@@ -561,7 +560,7 @@ auto Drainage::from_level(const Strip& strip, const Facet& held) const -> std::v
     const auto& [lines, corners, regions] = courses[strip.body].exits;
     const Eigen::Vector3f place = cell(held, strip, 0U, Eigen::Vector2f::Constant(0.5F));
     const auto region = regions[strip.face];
-    Nearest found{.segment = 0U, .share = 0.0F, .distance = std::numeric_limits<float>::infinity(), .outside = std::numeric_limits<float>::infinity()};
+    Nearest found;
     const auto closer = [&](const Nearest& next, float radius) {
         auto candidate = next;
         candidate.distance = lines->segments[next.segment].line == region ? next.distance : std::numeric_limits<float>::infinity();
@@ -638,7 +637,7 @@ auto Drainage::shine(const Drainage* _Nullable before, const Progress& progress)
     const auto changed = before != nullptr ? moved(*before->scene, *scene) : std::vector<Eigen::AlignedBox3f>{};
     const auto matches = std::views::indices(before != nullptr ? scene->bodies.size() : 0UZ) | std::views::transform([&](std::size_t body) {
         const auto& now = scene->bodies[body];
-        const auto same = [&](const Placed& then) { return then.shape == now.shape && !then.shelters && (then.turn - now.turn).isZero(0.0F) && (then.origin - now.origin).isZero(0.0F); };
+        const auto same = [&](const Placed& then) { return !then.shelters && then.stands_as(now); };
         return static_cast<std::uint32_t>(std::ranges::distance(before->scene->bodies.begin(), std::ranges::find_if(before->scene->bodies, same)));
     }) | std::ranges::to<std::vector>();
     const auto shaded = [&](const Eigen::Vector3f& place) {
@@ -700,22 +699,21 @@ auto Drainage::settle() -> void {
         std::ranges::for_each(out_of(strip) | std::views::filter([&](const Transfer& next) { return falls(strip, next); }),
             [&](const Transfer& next) { std::atomic_ref{waiting[next.strip]}.fetch_add(1U, std::memory_order_relaxed); });
     });
-    std::vector<std::uint32_t> order;
-    order.reserve(strips.size());
+    auto order = std::views::indices(static_cast<std::uint32_t>(strips.size())) | std::views::filter([&](std::uint32_t strip) { return waiting[strip] == 0U; }) | std::ranges::to<std::vector>();
     std::vector<std::size_t> waves{0UZ};
-    const auto next_wave = [&](const std::vector<std::uint32_t>& wave) -> std::optional<std::vector<std::uint32_t>> {
-        order.append_range(wave);
-        waves.push_back(order.size());
+    const auto next_wave = [&](std::size_t last) -> std::optional<std::size_t> {
+        const auto first = waves.back();
         oneapi::tbb::enumerable_thread_specific<std::vector<std::uint32_t>> ready;
-        each(wave.size(), strips_per_task, [&](std::size_t place) {
-            const auto freed = [&](const Transfer& next) { return falls(wave[place], next) && std::atomic_ref{waiting[next.strip]}.fetch_sub(1U, std::memory_order_acq_rel) == 1U; };
-            std::ranges::for_each(out_of(wave[place]), [&](const Transfer& next) { ready.local().append_range(std::views::single(next.strip) | std::views::take(freed(next) ? 1 : 0)); });
+        each(last - first, strips_per_task, [&](std::size_t place) {
+            const auto strip = order[first + place];
+            const auto freed = [&](const Transfer& next) { return falls(strip, next) && std::atomic_ref{waiting[next.strip]}.fetch_sub(1U, std::memory_order_acq_rel) == 1U; };
+            std::ranges::for_each(out_of(strip), [&](const Transfer& next) { ready.local().append_range(std::views::single(next.strip) | std::views::take(freed(next) ? 1 : 0)); });
         });
-        auto found = ready | std::views::join | std::ranges::to<std::vector>();
-        return found.empty() ? std::nullopt : std::optional{std::move(found)};
+        order.append_range(ready | std::views::join);
+        waves.append_range(std::views::single(last) | std::views::take(order.size() > last ? 1 : 0));
+        return order.size() > last ? std::optional{order.size()} : std::nullopt;
     };
-    data::outcomes::iterate(
-        std::views::indices(static_cast<std::uint32_t>(strips.size())) | std::views::filter([&](std::uint32_t strip) { return waiting[strip] == 0U; }) | std::ranges::to<std::vector>(), next_wave);
+    waves.push_back(data::outcomes::iterate(order.size(), next_wave));
 
     std::vector<std::int64_t> amounts(first_slot.back());
     std::vector<std::int64_t> landed(first_slot.back());
@@ -727,7 +725,27 @@ auto Drainage::settle() -> void {
         std::atomic_ref{amounts[slot]}.fetch_add(std::llround(next.lands ? share * static_cast<double>(kept()) : share), std::memory_order_relaxed);
         std::atomic_ref{landed[slot]}.fetch_add(next.lands ? std::llround(share) : 0LL, std::memory_order_relaxed);
     };
-    const auto run = [&](std::uint32_t strip, float length, double width, double area) {
+    const auto run = [&](std::uint32_t strip) {
+        struct Bed {
+            float length;
+            double width;
+            double area;
+        };
+
+        const auto& own = strips[strip];
+        const auto on_face = [&] {
+            const auto held = facet(own.body, own.face);
+            return Bed{
+                .length = held.level() ? step() : held.length(held.center(own.index)),
+                .width = static_cast<double>(held.level() ? step() : held.width / static_cast<float>(held.columns)),
+                .area = static_cast<double>(cell_area(held, strip))
+            };
+        };
+        const auto in_channel = [&] {
+            const auto& ends = shape(own.body).edges().edges[own.face].ends;
+            return Bed{.length = (shape(own.body).points[ends[1]] - shape(own.body).points[ends[0]]).norm(), .width = 1.0, .area = 0.0};
+        };
+        const auto [length, width, area] = own.channel() ? in_channel() : on_face();
         const auto amount = [&](std::uint32_t slot) { return static_cast<double>(amounts[first_slot[strip] + slot]) / fixed_unit; };
         const double half = std::exp(-0.5 * static_cast<double>(rain.absorption * length) / static_cast<double>(rows(strip)));
         passed[strip] = amount(0U);
@@ -739,17 +757,6 @@ auto Drainage::settle() -> void {
         });
         std::ranges::for_each(out_of(strip) | std::views::filter([&](const Transfer& next) { return falls(strip, next); }), [&](const Transfer& next) { pour(next, passed[strip]); });
     };
-    const auto run_face = [&](std::uint32_t strip) {
-        const auto held = facet(strips[strip].body, strips[strip].face);
-        run(strip,
-            held.level() ? step() : held.length(held.center(strips[strip].index)),
-            static_cast<double>(held.level() ? step() : held.width / static_cast<float>(held.columns)),
-            static_cast<double>(cell_area(held, strip)));
-    };
-    const auto run_channel = [&](std::uint32_t strip) {
-        const auto& ends = shape(strips[strip].body).edges().edges[strips[strip].face].ends;
-        run(strip, (shape(strips[strip].body).points[ends[1]] - shape(strips[strip].body).points[ends[0]]).norm(), 1.0, 0.0);
-    };
     const auto returns = std::views::indices(static_cast<std::uint32_t>(strips.size())) | std::views::transform([&](std::uint32_t strip) {
         return out_of(strip) | std::views::filter([&falls, strip](const Transfer& next) { return !falls(strip, next); }) | std::views::transform([strip](const Transfer& next) {
             return Returned{.from = strip, .transfer = next};
@@ -759,12 +766,8 @@ auto Drainage::settle() -> void {
         std::ranges::fill(amounts, 0);
         std::ranges::fill(landed, 0);
         std::ranges::for_each(returns, [&](const Returned& held) { pour(held.transfer, passed[held.from]); });
-        std::ranges::for_each(std::views::indices(waves.size() - 1UZ), [&](std::size_t wave) {
-            each(waves[wave + 1UZ] - waves[wave], strips_per_task, [&](std::size_t place) {
-                const auto strip = order[waves[wave] + place];
-                strip < laid() ? run_face(strip) : run_channel(strip);
-            });
-        });
+        std::ranges::for_each(
+            std::views::indices(waves.size() - 1UZ), [&](std::size_t wave) { each(waves[wave + 1UZ] - waves[wave], strips_per_task, [&](std::size_t place) { run(order[waves[wave] + place]); }); });
     });
 
     arriving = sky;
@@ -909,11 +912,9 @@ auto Drainage::at(std::uint32_t body, std::uint32_t triangle, const Eigen::Vecto
         const float height = 2.0F * own.area / (places.col((side + 1U) % 3U) - places.col(side)).norm();
         const float near = strip != absent ? std::max(0.0F, 1.0F - weights[(side + 2U) % 3U] * height / spacing) / spacing : 0.0F;
         const auto carried = [&] {
-            const Eigen::Vector3f start = held.points[channel_end(body, edges.sides[triangle][side], false)];
-            const Eigen::Vector3f fall = held.points[channel_end(body, edges.sides[triangle][side], true)] - start;
-            const float share = std::clamp((places * weights - start).dot(fall) / fall.squaredNorm(), 0.0F, 1.0F);
-            const auto row = std::min(static_cast<std::uint32_t>(share * static_cast<float>(rows(strip))), rows(strip) - 1U);
-            return Flow{.run = (near * runoff[first_slot[strip] + 1U + row]) * fall.normalized(), .arriving = 0.0F};
+            const auto edge = edges.sides[triangle][side];
+            const Eigen::Vector3f fall = held.points[channel_end(body, edge, true)] - held.points[channel_end(body, edge, false)];
+            return Flow{.run = (near * runoff[first_slot[strip] + channel_slot(body, edge, places * weights)]) * fall.normalized(), .arriving = 0.0F};
         };
         return near > 0.0F ? carried() : Flow{};
     };
@@ -947,18 +948,12 @@ namespace {
 
 // --- [DRAINING]
 
-auto same_rain(const mesh_rain& a, const mesh_rain& b) -> bool {
-    const auto lanes = [](const mesh_rain& rain) static {
-        return Eigen::Vector<float, 12>{rain.up.x, rain.up.y, rain.up.z, rain.fall.x, rain.fall.y, rain.fall.z, rain.gusts, rain.spacing, rain.cling, rain.absorption, rain.splash, rain.rebound};
-    };
-    return (lanes(a) - lanes(b)).isZero(0.0F);
-}
-
 auto drained(const std::shared_ptr<const Scene>& scene, const mesh_rain& rain, const Drainage* _Nullable before, const Progress& progress)
     -> std::expected<std::shared_ptr<const Drainage>, mesh_status> {
     constexpr auto least_spacing = 2.0e-3;
     constexpr auto most_cells = 0x1p22;
-    const auto* const known = before != nullptr && same_rain(before->rain, rain) ? before : nullptr;
+    const auto lanes = [](const mesh_rain& held) static { return std::bit_cast<std::array<std::uint32_t, sizeof(mesh_rain) / sizeof(std::uint32_t)>>(held); };
+    const auto* const known = before != nullptr && lanes(before->rain) == lanes(rain) ? before : nullptr;
     const double area = std::ranges::fold_left(scene->bodies | std::views::filter([](const Placed& body) static { return !body.shelters; }), 0.0, [](double sum, const Placed& body) static {
         return sum + std::ranges::fold_left(body.shape->edges().areas, 0.0, [](double held, float next) static { return held + static_cast<double>(next); });
     });
@@ -985,16 +980,15 @@ auto drained(const std::shared_ptr<const Scene>& scene, const mesh_rain& rain, c
     return status == mesh_status_done ? std::expected<std::shared_ptr<const Drainage>, mesh_status>{finish()} : std::unexpected{status};
 }
 
-auto on_raster(const Flow& flow, const Shape& shape, std::uint32_t triangle, const Eigen::Vector3f& weights) -> packed_float2 {
+auto on_raster(const Flow& flow, const Shape& shape, std::uint32_t triangle, const Eigen::Vector3f& weights) -> std::array<float, 2> {
     const Eigen::Vector3f lanes = shape.texture_axes(triangle, shape.normal(triangle, weights)) * flow.run;
-    return {.x = lanes.x(), .y = -lanes.y()};
+    return {lanes.x(), -lanes.y()};
 }
 
 auto changed(const mesh_atlas& atlas, const Drainage& before, const Drainage& after, std::uint32_t body) -> std::vector<mesh_window> {
     const auto& now = after.scene->bodies[body];
     const auto& then = before.scene->bodies[body];
-    const bool alike = std::abs(before.spacing - after.spacing) <= 0.0F && (now.turn - then.turn).isZero(0.0F) && (now.origin - then.origin).isZero(0.0F) && now.shelters == then.shelters;
-    const auto& cells = atlas.reached();
+    const bool alike = std::abs(before.spacing - after.spacing) <= 0.0F && now.stands_as(then) && now.shelters == then.shelters;
     const float reach = 2.5F * after.rain.rebound;
     std::vector<Source> thrown;
     std::ranges::set_symmetric_difference(before.sources, after.sources, std::back_inserter(thrown));
@@ -1004,12 +998,8 @@ auto changed(const mesh_atlas& atlas, const Drainage& before, const Drainage& af
         const float radius = 0.5F * cell.bounds.sizes().norm() + reach + size;
         return std::ranges::any_of(thrown, [&](const Source& source) { return (voxel_center(source.key, size) - center).norm() < radius; });
     };
-    std::vector<std::uint8_t> found(cells.size());
-    each(cells.size(), 1UZ, [&](std::size_t index) {
-        const auto wetter = [&](std::uint32_t triangle) { return after.differs(before, body, triangle); };
-        found[index] = cells[index] && !now.shelters && (!alike || std::ranges::any_of(atlas.drawn.of(index), wetter) || beside(*cells[index])) ? 1U : 0U;
-    });
-    return atlas.windows(std::views::indices(cells.size()) | std::views::filter([&](std::size_t index) { return found[index] != 0U; }) | std::ranges::to<std::vector>());
+    const auto wetter = [&](std::uint32_t triangle) { return after.differs(before, body, triangle); };
+    return atlas.windows([&](std::size_t index, const Cell_reach& cell) { return !now.shelters && (!alike || std::ranges::any_of(atlas.drawn.of(index), wetter) || beside(cell)); });
 }
 
 auto valid(const mesh_rain& rain) -> bool {
@@ -1050,7 +1040,7 @@ extern "C" mesh_status mesh_drainage_measure(
     return geometry::meshes::boundary([&] {
         const auto& water = *drainage->held;
         const auto rows = elements(sites, count);
-        const auto flows = wanted(runoff, count);
+        const auto flows = wanted<2>(runoff, count);
         const auto depths = wanted(arriving, count);
         const auto thrown = wanted(splash, count);
         const auto read = [&](std::size_t index) {
@@ -1059,7 +1049,7 @@ extern "C" mesh_status mesh_drainage_measure(
             const auto flow = point.transform([&](const geometry::meshes::Surface_point& at) { return water.at(site.body, at.triangle, at.weights); });
             put(flows, index, [&] {
                 return point.transform([&](const geometry::meshes::Surface_point& at) { return geometry::meshes::on_raster(*flow, *at.body.get().shape, at.triangle, at.weights); })
-                    .value_or(packed_float2{});
+                    .value_or(std::array<float, 2>{});
             });
             put(depths, index, [&] { return flow.transform([](const geometry::meshes::Flow& held) static { return held.arriving; }).value_or(1.0F); });
             put(thrown, index, [&] { return point.transform([&](const geometry::meshes::Surface_point& at) { return water.splashed(at); }).value_or(0.0F); });
@@ -1082,7 +1072,7 @@ extern "C" mesh_status mesh_atlas_drainage_measure(const mesh_atlas* atlas,
     return geometry::meshes::boundary([&] {
         const auto& water = *drainage->held;
         const auto count = std::size_t{window->width} * window->height;
-        const auto flows = wanted(runoff, count);
+        const auto flows = wanted<2>(runoff, count);
         const auto depths = wanted(arriving, count);
         const auto thrown = wanted(splash, count);
         const auto cells = atlas->cells(*window);
@@ -1103,7 +1093,7 @@ extern "C" mesh_status mesh_atlas_drainage_measure(const mesh_atlas* atlas,
                 const auto weights = geometry::meshes::weights_of(site);
                 const bool shown = patch.regions[texel] != 0U;
                 const auto flow = shown && (!flows.empty() || !depths.empty()) ? water.at(body, site.triangle, weights) : geometry::meshes::Flow{.arriving = 1.0F};
-                put(flows, place, [&] { return shown ? geometry::meshes::on_raster(flow, *atlas->shape, site.triangle, weights) : packed_float2{}; });
+                put(flows, place, [&] { return shown ? geometry::meshes::on_raster(flow, *atlas->shape, site.triangle, weights) : std::array<float, 2>{}; });
                 put(depths, place, [&] { return flow.arriving; });
                 put(thrown, place, [&] { return splashed[texel][0]; });
             });

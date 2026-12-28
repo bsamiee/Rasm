@@ -27,10 +27,7 @@ namespace graphics::scheduling {
 
 struct Memory {
     id<MTLDevice> device;
-    scheduling_memory host;
-
-    Memory(id<MTLDevice> gpu, scheduling_memory caller = {})
-        : device{gpu}, host{caller} {}
+    scheduling_memory host{};
 
     auto room(std::uint64_t bytes) const -> std::uint64_t;
 };
@@ -74,8 +71,7 @@ auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions options
 auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure>;
 
 struct Storing {
-    id<MTLDevice> device;
-    scheduling_memory host{};
+    Memory memory;
     std::expected<void, Failure> outcome{};
 
     template <std::invocable Make>
@@ -87,17 +83,17 @@ struct Storing {
     }
 
     auto image(const Shape& shape) -> id<MTLTexture> {
-        return kept([&] { return texture({device, host}, shape); });
+        return kept([&] { return texture(memory, shape); });
     }
 
     template <typename Item>
     auto room(std::size_t count, MTLResourceOptions options = MTLResourceStorageModePrivate) -> id<MTLBuffer> {
-        return kept([&] { return buffer({device, host}, std::saturating_mul(std::max(count, 1UZ), sizeof(Item)), options); });
+        return kept([&] { return buffer(memory, std::saturating_mul(std::max(count, 1UZ), sizeof(Item)), options); });
     }
 
     template <std::ranges::contiguous_range Items>
     auto copy(const Items& items) -> id<MTLBuffer> {
-        return std::ranges::empty(items) ? room<std::ranges::range_value_t<Items>>(0U, MTLResourceStorageModeShared) : kept([&] { return buffer({device, host}, std::as_bytes(std::span{items})); });
+        return std::ranges::empty(items) ? room<std::ranges::range_value_t<Items>>(0U, MTLResourceStorageModeShared) : kept([&] { return buffer(memory, std::as_bytes(std::span{items})); });
     }
 };
 

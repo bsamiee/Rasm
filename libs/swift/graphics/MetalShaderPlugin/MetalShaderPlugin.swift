@@ -157,7 +157,7 @@ extension URL {
         let generatedSources = module?.pluginGeneratedSources ?? []
         let declaredShaders = try declared.map(\.url).filter(\.isMetalSource).filter { url throws(ShaderPluginError) in try url.isRegularFile }
         let generatedShaders = generatedSources.filter(\.isMetalSource)
-        let importedMetal = try target.recursiveTargetDependencies.compactMap(\.sourceModule).filter { module throws(ShaderPluginError) in try !module.isNative && module.holdsShaderLibrary() }
+        let importedMetal = try target.recursiveTargetDependencies.compactMap(\.sourceModule).filter { !$0.isNative }.filter { module throws(ShaderPluginError) in try module.holdsShaderLibrary() }
         let inherited = importedMetal.flatMap(\.directTargets).filter(\.isNative)
         let provided = Set(inherited.lazy.map(\.id))
         let linked = target.directTargets.filter { $0.isNative && !provided.contains($0.id) }

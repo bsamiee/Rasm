@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using MathNet.Numerics;
 using Rasm.Editing.Values;
 using UnitsNet;
@@ -8,6 +9,9 @@ namespace Rasm.Editing.Quantities;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public readonly record struct Limit(double At, Option<Error> Refusal = default) {
+    [Description("Whether the limit itself is refused, as 0 is for a width that divides")]
+    public bool Excluded { get; init; }
+
     public static Limit Of<TReason>(double at, TReason reason) where TReason : IFaultReason => new(at, Fault.Of(reason, subject: null));
 
     public static implicit operator Limit(double at) => new(at);
@@ -123,8 +127,8 @@ public sealed record Scale(Notation Notation) {
 
     private Option<Limit> Passed(double value)
         => (Wraps: Turn.IsSome, Size: Sized(value)) switch {
-            (false, var size) when !(size >= Low) && !Near(size, Low) => Low,
-            (false, var size) when size > High && !Near(size, High) => High,
+            (false, var size) when (Low.Excluded ? !(size > Low) : !(size >= Low) && !Near(size, Low)) => Low,
+            (false, var size) when (High.Excluded ? size >= High : size > High && !Near(size, High)) => High,
             _ => None,
         };
 

@@ -11,9 +11,10 @@
     },
     "material_broken_face": {
         "paper": { "source": "Scans of worn folds in a black-faced sheet at 1200 dpi: bare 0.05 to 0.11 when fresh and 0.56 to 0.69 when worn. Tufts of 0.3 to 0.8 mm judged by eye", "core": [0.86, 0.85, 0.82], "baring": 0.95, "whitening": 0.12, "roughness": 0.9, "tuft": 0.0005, "nap": 3e-5 },
+        "handled_paper": { "source": "Color and dose estimated", "base": "paper", "grime": [0.6, 0.46, 0.3], "gathered": 0.6 },
         "kraft": { "core": [0.52, 0.36, 0.22], "baring": 0.6, "whitening": 0.25, "roughness": 0.88, "tuft": 0.0007, "nap": 4e-5 },
         "foil": { "baring": 0.0, "roughness": 0.22, "tuft": 0.0001 },
-        "film": { "core": [0.9, 0.9, 0.9], "baring": 0.0, "whitening": 2.0, "roughness": 0.35, "tuft": 0.0001 },
+        "film": { "core": [0.9, 0.9, 0.9], "baring": 0.0, "whitening": 1.1, "roughness": 0.35, "tuft": 0.0001 },
         "cloth": { "core": [0.72, 0.68, 0.6], "baring": 0.3, "roughness": 0.85, "tuft": 0.0005, "nap": 2e-5 }
     },
     "material_split": { "gash": { "source": "One fold of the same scans, open to 2.7 mm. Its length of 20 mm judged by eye, and both up to 1.5 times longer if the scan is 786 dpi", "width": 0.0027, "length": 0.02, "share": 0.12 } },
@@ -83,6 +84,7 @@
             "pressing": 0.75,
             "seed": 1
         },
+        "old_letter": { "source": "Wear and grime estimated", "base": "worn_letter", "face": "handled_paper", "seed": 9 },
         "road_map": {
             "source": "Panels of 100 by 135 mm. Face lost within 1.3 mm of a crossing against 6 to 13 mm away: 0.96 to 0.56, 0.84 to 0.18, 0.61 to 0.24, from the scans of worn folds",
             "folds": [

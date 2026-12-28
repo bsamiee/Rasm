@@ -46,6 +46,9 @@ public sealed record RenderedView(IRenderedFrame Frame, RhinoDoc Document, Camer
     public Option<CameraView> PreviousCamera { get; init; }
     public Option<Rectangle> Window { get; init; }
 
+    [Description("Reads the shot the picture is a frame of")]
+    public IO<Option<FrameSequence>> Shot { get; init; } = IO.pure(Option<FrameSequence>.None);
+
     internal static IO<RenderedView> Of(RhinoDoc doc, RenderJob job, RenderSession session)
         => from camera in session.Camera
            from previous in IO.lift(job.PreviousCamera.Traverse(view => session.Reframe(view, camera)).As())

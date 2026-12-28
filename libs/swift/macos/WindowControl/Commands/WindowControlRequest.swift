@@ -188,7 +188,7 @@ extension WindowTarget {
             switch (parts?.1.lowercased(), parts?.2, parts?.3) {
             case ("focused", nil, nil), ("", nil, nil): .focused
             case ("frontmost", nil, nil): .frontmost
-            case ("window", let id?, nil): WindowSnapshot.ID(String(id)).map { id in .window(id: id) }
+            case ("window", let id?, nil): WindowSnapshot.ID(String(id)).map { .window(id: $0) } ?? UUID(uuidString: String(id)).map { .instance(id: $0) }
             case ("app", let bundleID?, nil) where !bundleID.isEmpty: .application(bundleID: String(bundleID))
             case ("cursor", let x?, let y?): finite(x).flatMap { x in finite(y).map { y in .underCursor(point: CGPoint(x: x, y: y)) } }
             default: nil

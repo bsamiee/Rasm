@@ -138,16 +138,20 @@ struct Numbering {
     std::function<bool(const Source&)> even;
 };
 
+struct Object_member {
+    std::string_view name;
+    std::function<std::expected<void, Refusal>(const glz::generic&, const std::string&)> read;
+};
+
 struct Decoder {
     std::reference_wrapper<const Catalog> catalog;
     std::string inserted{};
     bool fields_only{};
+    bool listed{};
 
     auto step(Step& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal>;
 
     auto steps(std::vector<Step>& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal>;
-
-    auto record(Record& held, const glz::generic& value, const std::string& place, const Record* _Nullable standing) const -> std::expected<void, Refusal>;
 };
 
 struct Importer {
@@ -175,11 +179,15 @@ auto offered(std::string_view wanted, std::vector<std::string> names) -> std::st
 
 inline auto accepted() -> std::expected<void, Refusal> { return {}; }
 
-// --- [LISTS]
+// --- [OBJECTS]
 
 auto shown(const glz::generic& value) -> std::string;
 
 auto is_name(std::string_view text) -> bool;
+
+auto write_text(std::string& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal>;
+
+auto read_object(const glz::generic::object_t& stated, const std::string& place, std::string_view whole, const std::vector<Object_member>& known) -> std::expected<void, Refusal>;
 
 auto keys_of(const auto& rows) -> std::vector<std::string> { return rows | std::views::keys | std::ranges::to<std::vector<std::string>>(); }
 
@@ -221,8 +229,6 @@ auto blank(const Definition& definition) -> Record;
 
 auto node_of(const Catalog& catalog, const Record& record, const std::string& place, const Numbering& numbering) -> std::expected<Node, Refusal>;
 
-auto rows_of(std::span<const Record> rows, const std::string& place, const Numbering& numbering) -> std::expected<Record_bytes, Refusal>;
-
 auto json_of(const Step& step) -> glz::generic;
 
 auto json_of(const field_control& control, const Source& source) -> glz::generic;
@@ -235,7 +241,13 @@ auto each_step(Step& step, const std::function<void(Step&)>& visit) -> void;
 
 auto each_source(Step& step, const std::function<void(Source&)>& visit) -> void;
 
-auto each_name(Record& record, const std::function<void(const material_parameter&, Control&)>& visit) -> void;
+auto each_value(Record& record, const std::function<void(const std::string&, const material_parameter&, Value&)>& visit) -> void;
+
+auto each_pair(
+    Record& held, const Record& other, const std::string& place, const std::function<std::expected<void, Refusal>(const std::string&, const material_parameter&, Value&, const Value&)>& visit)
+    -> std::expected<void, Refusal>;
+
+auto each_control(Record& record, const std::function<void(const std::string&, const material_parameter&, Control&)>& visit) -> void;
 
 // --- [BOUNDARY]
 

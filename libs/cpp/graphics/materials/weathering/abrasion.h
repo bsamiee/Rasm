@@ -2,13 +2,13 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/tool_marks.h"
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_abrasive {
+typedef struct SUBJECT(age) material_abrasive {
     material_tool_marks tool MEANING("Stone, pad, brush, blast, water, acid, foot or wheel. Water and acid state no grit and bare each mineral as it broke");
     float tearing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the borders between grains it tears open, half as deep as its grit is wide") USUAL(0.0F, 0.3F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the broken skin in its scratches, a mirror staying between scratches too shallow to scatter light") USUAL(0.3F, 0.7F);
@@ -18,7 +18,7 @@ typedef struct material_abrasive {
 
 ROWS(material_abrasive);
 
-typedef struct ROLE(wear, 0.5F) material_abrasion {
+typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_abrasion {
     material_abrasive_rows passes MEANING("Grinding stones, pads, brushes, blasts, acid, feet and wheels in the order they met the face");
     float load PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Share of every pass this place took, as a stroke, a picture or a path of traffic drives it") USUAL(0.0F, 2.0F);
     float years PARAMETER(
@@ -36,7 +36,7 @@ typedef struct ROLE(wear, 0.5F) material_abrasion {
     WEAR
 } material_abrasion;
 
-typedef struct ROLE(wear, 0.1F) material_scratches {
+typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_scratches {
     material_strands strokes;
     material_lay lay MEANING("Way the strokes run over the face");
     packed_float3 splinters COLOR("Color of crushed matter left in a stroke, linear Rec.709");
@@ -57,7 +57,6 @@ static_assert(sizeof(material_abrasion) == 32U && alignof(material_abrasion) == 
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/numerics/dual.h"

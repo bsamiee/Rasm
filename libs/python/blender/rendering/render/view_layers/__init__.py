@@ -1,1 +1,1 @@
-"""View layers, pass selection, Freestyle and Cryptomatte."""
+"""View layers, pass selection, Freestyle, Line Art and Cryptomatte."""

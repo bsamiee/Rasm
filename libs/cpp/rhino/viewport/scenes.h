@@ -46,6 +46,7 @@ typedef struct rhino_depth_request {
     rhino_depth_facing facing;
     double* depths;
     uint32_t* _Nullable ids;
+    uint32_t* _Nullable triangles;
     size_t count;
     rhino_cancellation cancellation;
     uint32_t workers;

@@ -133,21 +133,22 @@ describe('targets of a package a workspace scheme builds', () => {
             configuration: 'asan',
             buildArguments: ['Fixture-Package-Fixture-asan.xctestproducts', '-testPlan', 'Fixture', '-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'],
             testArguments: ['Fixture-Package-Fixture-asan.xctestproducts', '-testPlan', 'Fixture', '-default-test-execution-time-allowance', '600'],
-            results: ['dist/results/Fixture-Package-Fixture-asan.xcresult'],
+            results: ['dist/results/Fixture-Package-Fixture-asan'],
         },
         {
             configuration: 'tsan',
             buildArguments: ['Fixture-Package-Fixture-tsan.xctestproducts', '-testPlan', 'Fixture', '-enableThreadSanitizer', 'YES'],
             testArguments: ['Fixture-Package-Fixture-tsan.xctestproducts', '-testPlan', 'Fixture', '-default-test-execution-time-allowance', '600'],
-            results: ['dist/results/Fixture-Package-Fixture-tsan.xcresult'],
+            results: ['dist/results/Fixture-Package-Fixture-tsan'],
         },
-        { configuration: 'performance', buildArguments: ['Fixture-Package-Performance.xctestproducts', '-testPlan', 'Performance'], testArguments: ['Fixture-Package-Performance.xctestproducts', '-testPlan', 'Performance'], results: ['dist/results/Fixture-Package-Performance.xcresult'] },
-    ])('tests the $configuration configuration through its own plan and sanitizers from the products its instrumentation built into its own result bundle, giving an instrumented test more time than the plan does', async ({ configuration, buildArguments, testArguments, results }, { planned: { graph, workspace } }) => {
-        const options = await workspace.targetOptions(runExecutor.options, { graph, project: 'Fixture-Package', target: 'test', configuration });
+        { configuration: 'performance', buildArguments: ['Fixture-Package-Performance.xctestproducts', '-testPlan', 'Performance'], testArguments: ['Fixture-Package-Performance.xctestproducts', '-testPlan', 'Performance'], results: ['dist/results/Fixture-Package-Performance'] },
+    ])('builds and runs $configuration with matching products, selection and a dedicated result directory', async ({ configuration, buildArguments, testArguments, results }, { planned: { graph, workspace } }) => {
+        const task = { graph, project: 'Fixture-Package', target: 'test', configuration };
+        const options = await workspace.targetOptions(runExecutor.options, task);
 
         const [products, plans] = [options.commands, options.checks ?? []].map((rows) => rows.map((words) => words.slice(words.indexOf('-testProductsPath') + 1).map((word, index) => (index === 0 ? basename(word) : word))));
 
-        expect({ products, plans, results: options.results }).toStrictEqual({ products: [buildArguments], plans: [testArguments], results });
+        expect({ products, plans, results: options.results, outputs: Workspace.outputs(task) }).toStrictEqual({ products: [buildArguments], plans: [testArguments], results, outputs: results });
     });
 });
 

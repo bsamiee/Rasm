@@ -6,8 +6,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/stage.h"
 #include "graphics/materials/texel.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -22,7 +22,7 @@ enum { material_strand_directions = 96, material_strand_visits = 160, material_s
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_strands {
+typedef struct SUBJECT(pattern) material_strands {
     float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Median length of a strand") USUAL(0.001F, 0.3F);
     float length_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Halvings and doublings the lengths reach either side of the median");
     float width PARAMETER(parameter_unit_meter, 0.000001F, 1.0F, "Median width of a strand, shoulders included") USUAL(0.00001F, 0.001F);
@@ -54,7 +54,7 @@ typedef struct material_strands {
     float effaced PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a strand lost where a deeper or higher one crosses it, 0 piling both up and 1 leaving the deeper alone, as a later cut does");
     float stiffness PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "How far a strand bridges those it lies on, showing none of their shape at 1 as straw does, and following it at 0 as a cut or wet pulp does");
-    uint32_t seed MEANING("Draw of the field");
+    uint32_t seed SEED("Draw of the field");
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return metal::min3(density, width, length) > 0.0F; }
 
@@ -304,9 +304,8 @@ static inline auto empty_strands() -> Strand_sample { return {}; }
 
 static inline auto hidden(const float3 slopes) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, metal::float2x2(slopes.x, slopes.z, slopes.z, slopes.y)}; }
 
-MEANING("Widens each highlight by the slopes in meters hidden under it, the coat by all of them and the body where it is bare")
-
-[[gnu::always_inline]] static inline auto widened(const metal_surface_properties surface, const metal::float2x2 slopes) -> metal_surface_properties {
+MEANING("Widens each highlight by the slopes in meters hidden under it, the coat by all of them and the body where it is bare") [[gnu::always_inline]] static inline auto widened(
+    const metal_surface_properties surface, const metal::float2x2 slopes) -> metal_surface_properties {
     const float power = slopes[0].x + slopes[1].y;
     const float2 leaning(slopes[0].x - slopes[1].y, slopes[0].y + slopes[1].x);
     const auto resolved = [&](const float roughness, const float2 moment, const float met) {
@@ -566,7 +565,7 @@ template <uint Visits, typename Sample, typename Finish>
     const bool looped = circled || repeat > 0.0F;
     const bool2 repeats = guide.repeats();
     const bool tiled = metal::any(repeats);
-    const metal::float2x2 sides = guide.sides();
+    const metal::float2x2 sides = tile_sides(guide.tile);
     const metal::float2x2 places = inverted(sides);
     const auto copy_of = [&](const float2 point) { return metal::select(float2(0.0F), metal::floor(places * point), repeats); };
     constexpr float finest = 0x1p-6F;
@@ -804,7 +803,7 @@ template <uint Visits, typename Sample, typename Finish>
 
 template <uint Visits, typename Sample, typename Finish>
 [[gnu::always_inline]] inline auto material_strands::gathered(const Strand_guide guide, const Finish finish) const -> Sample {
-    const metal::float2x2 sides = guide.sides();
+    const metal::float2x2 sides = tile_sides(guide.tile);
     const float2 widths = metal::select(float2(INFINITY), float2(metal::length(sides[0]), metal::length(sides[1])), guide.repeats());
     const auto cut = with<&material_strands::length>(*this, metal::min(length, metal::min(widths.x, widths.y) * metal::exp2(-length_spread)));
     const auto held = [&]() __attribute__((always_inline)) { return pitch > 0.0F ? paced<Sample>(guide, finish) : cut.template strewn<Visits, Sample>(guide, finish); };

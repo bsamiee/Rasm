@@ -211,15 +211,17 @@ auto check(const Rows&, const rhino_label_place& place) -> std::expected<void, v
 
 auto check(const Rows&, const rhino_rail_map& map) -> std::expected<void, values::Rhino_error> { return check(map.curve); }
 
+auto check(const Rows& rows, const rhino_curve& curve) -> std::expected<void, values::Rhino_error> {
+    return values::all(within(rows.scalars.size(), curve.places, coordinates), values::flag_set_of(curve.flags));
+}
+
 auto check(const Rows& rows, const rhino_rail& rail) -> std::expected<void, values::Rhino_error> {
-    return values::all(
-        within(rows.scalars.size(), rail.places, coordinates), values::flag_set_of(rail.flags), values::flag_set_of(rail.path_flags), within(rows.rail_maps.size(), rail.mappings), check(rail.curve))
-        .and_then([&rows, &rail] {
-            return rail.places.count != 0U ? values::require(rail.places.count >= pair * coordinates && rail.degree >= 1, values::Rhino_error::invalid)
-                                           : within(rows.geometries.size(), rail.geometry).and_then([&rows, &rail] {
-                                                 return values::require(as<ON_Curve>(rows.geometries[rail.geometry]).has_value(), values::Rhino_error::mismatched);
-                                             });
-        });
+    return values::all(check(rows, rail.path), within(rows.rail_maps.size(), rail.mappings), check(rail.curve)).and_then([&rows, &rail] {
+        return rail.path.places.count != 0U ? values::require(rail.path.places.count >= pair * coordinates && rail.path.degree >= 1, values::Rhino_error::invalid)
+                                            : within(rows.geometries.size(), rail.geometry).and_then([&rows, &rail] {
+                                                  return values::require(as<ON_Curve>(rows.geometries[rail.geometry]).has_value(), values::Rhino_error::mismatched);
+                                              });
+    });
 }
 
 auto check(const Rows& rows, const rhino_motion& motion) -> std::expected<void, values::Rhino_error> {
@@ -281,13 +283,13 @@ auto check(const Rows& rows, const rhino_input& input) -> std::expected<void, va
 auto check(const Rows& rows, const rhino_path& path) -> std::expected<void, values::Rhino_error> {
     const std::size_t scalars = rows.scalars.size();
     const bool sampled = path.samples.count != 0U;
-    return values::all(within(scalars, path.places, coordinates),
+    return values::all(check(rows, path.curve),
         within(scalars, path.samples),
         either(scalars, path.spans, pair * pair),
         from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(path.start_arrow),
         from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(path.end_arrow),
-        values::flag_set_of(path.flags),
-        values::require(path.degree >= 1 && (sampled ? path.places.count == 0U && path.samples.count >= pair && path.spans.count == pair * pair : path.places.count >= pair * coordinates),
+        values::require(
+            path.curve.degree >= 1 && (sampled ? path.curve.places.count == 0U && path.samples.count >= pair && path.spans.count == pair * pair : path.curve.places.count >= pair * coordinates),
             values::Rhino_error::invalid));
 }
 
@@ -321,8 +323,7 @@ auto check(const Rows& rows, const rhino_label& label) -> std::expected<void, va
         either(rows.scalars.size(), label.along, coordinates),
         either(rows.rails.size(), label.rail, 1U),
         within(rows.label_places.size(), label.places),
-        values::require(label.places.count != 0U && !std::isnan(label.most), values::Rhino_error::invalid),
-        values::flag_set_of(label.flags));
+        values::require(label.places.count != 0U && !std::isnan(label.most), values::Rhino_error::invalid));
 }
 
 auto check(const Rows& rows, const rhino_geometry_primitive& geometry) -> std::expected<void, values::Rhino_error> {

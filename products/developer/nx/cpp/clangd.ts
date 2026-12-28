@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { ProcessInheritance } from '@rasm/process/inheritance';
+import { inheritProcess } from '@rasm/process/inheritance';
 import { runProcess } from '@rasm/process/run';
 import { Array, type Cause, Clock, Duration, Effect, FileSystem, Match, MutableRef, Option, Pool, Predicate, Pull, Queue, Schema, ScopedCache, Stream, String, Struct, UndefinedOr } from 'effect';
 import { ChildProcess } from 'effect/process';
@@ -109,7 +109,7 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
             stderr: 'ignore',
             extendEnv: true,
             forceKillAfter: '100 millis',
-        }).pipe(Effect.provide(ProcessInheritance.layer()));
+        }).pipe(Effect.provide(inheritProcess()));
         yield* Effect.addFinalizer(() => Queue.end(inbox));
         const published = yield* handle.stdout.pipe(
             Stream.mapAccum(() => Buffer.alloc(0), frames),

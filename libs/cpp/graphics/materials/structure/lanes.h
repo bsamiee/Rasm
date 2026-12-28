@@ -20,7 +20,7 @@ enum { material_track_lanes = 128 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_lanes {
+typedef struct SUBJECT(pattern) material_lanes {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between ways a wheel or a walker could take, 0 for ground nobody crossed") USUAL(0.03F, 4.0F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those ways that were taken");
     float gauge PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the two wheels of an axle or the two feet of a walk, 0 for a single line") USUAL(0.0F, 1.9F);
@@ -38,7 +38,7 @@ typedef struct material_lanes {
 #endif
 } material_lanes;
 
-typedef struct ROLE(field, 1.0F) material_wheel_paths {
+typedef struct ROLE(field, 1.0F) SUBJECT(pattern) material_wheel_paths {
     material_lanes lanes;
     float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Breadth of a wheel") USUAL(0.15F, 0.7F);
     uint32_t surface SURFACE("Surface they run over, whose tile they come round with");
@@ -104,8 +104,8 @@ inline auto material_lanes::passing(const Surface_location at, const float width
     const bool followed_on = reach > 0.0F;
     const float breadth = metal::sqrt(2.0F * ((followed_on ? 0.0F : wander * wander) + width * width / 12.0F));
     const auto trafficked = [&] {
-        const Lane_place way = placed(at, spacing, period);
-        const Lane_place place = followed_on ? way : with<&Lane_place::stray>(way, 0.0F);
+        const Lane_place drawn = placed(at, spacing, period);
+        const Lane_place place = followed_on ? drawn : with<&Lane_place::stray>(drawn, 0.0F);
         const Dual<2> near = place.seen(farthest * breadth + 0.5F * gauge);
         const Dual<2> busy = followed(place, farthest * breadth, Dual<2>(), [&](const Dual<2>& held, const Track_lane way) {
             const Dual<2> beside = gauge > 0.0F ? abs(way.across) - 0.5F * gauge : way.across;

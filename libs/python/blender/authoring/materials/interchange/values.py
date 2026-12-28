@@ -31,7 +31,7 @@ import PyOpenColorIO
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.management import working_space
+from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.nodes import COMPOSITES, CONTENTS, fractal, Operation, OPERATIONS, Port
@@ -40,17 +40,15 @@ from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import bump, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture, MATERIALX_ADDRESS
-from rasm.materials.weathering.attributes import geometry_attribute
+from rasm.materials.weathering.events import geometry_attribute
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 from rasm.nodes.settings.images import FileImage
-from rasm.rasters.color.identifiers import named_space
-from rasm.rasters.color.processors import REC709_SCENE, space_processor
+from rasm.rasters.color.processors import named_space, REC709_SCENE, space_processor
 from rasm.records.faults import Fault, Faults
 from rasm.records.hashes import content_hash
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import length_units, resolved_filename, search_path
-from rasm.textures.materialx.graph import component_count, component_index, graph_values, selected_output, unwrap
-from rasm.textures.materialx.networks import Network, Operand
+from rasm.textures.materialx.networks import component_count, component_index, graph_values, Network, Operand, selected_output, unwrap
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

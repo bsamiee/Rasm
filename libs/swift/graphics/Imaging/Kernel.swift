@@ -67,11 +67,6 @@ package enum ImageGPU {
         try RenderingError.requireDisjoint(inputs + tables, from: target)
     }
 
-    static func requireWork(_ samples: Int, into target: any MTLTexture, limit: Int = dispatchWorkLimit) throws(RenderingError) {
-        let work = samples.multipliedReportingOverflow(by: target.width * target.height * target.arrayLength)
-        try RenderingError.require(!work.overflow && work.partialValue <= limit, .capacity(work.partialValue, limit: limit))
-    }
-
     // --- [KERNELS]
 
     static func pass<Record: ShaderRecord & BitwiseCopyable>(

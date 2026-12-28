@@ -69,7 +69,12 @@ extension ActionStep {
         case .press, .set, .copy, .input: ()
         }
         return switch (action, target) {
-        case (.press(let name), let target?) where target.bound != nil && (from ?? .accessibility) == .accessibility: try await session.invoke(name, on: target).with { $0.route = .accessibility }
+        case (.press(let name), let target?) where target.bound != nil && allowed.contains(.accessibility):
+            switch await Result(catching: { () async throws(AutomationError) in try await session.invoke(name, on: target) }) {
+            case .success(let outcome): outcome.with { $0.route = .accessibility }
+            case .failure(.unansweredMayHaveRun): StepOutcome(proof: .unanswered, route: .accessibility, tried: [.accessibility(.unansweredMayHaveRun)])
+            case .failure(let failure): throw failure
+            }
         case (.arrange(let arrangement, let motion), let target?):
             try await session.applyArrangement(arrangement, at: target, among: windowRecords, motion: motion, policy: environment.policy, clock: environment.clock)
         case (.set(let value), let target?) where target == clipboard:
@@ -144,11 +149,8 @@ extension ActionStep {
             ?? false
         let targetContainer = await session.container(of: prepared.aimed) ?? initialContainer
         let receiver = ApplicationSession.ActionTarget(window: (foreign ? prepared.landing?.host : nil) ?? prepared.planned.window, control: prepared.aimed, container: targetContainer, placed: placed)
-        let pictured = await session.pictured(prepared.aimed, in: receiver.window).map(ElementReference.control)
-        return try await Delivery(
-            step: self, session: session, target: receiver, pictured: prepared.aimed?.bound.map(ElementReference.bound) ?? pictured, foreign: foreign, windowRecords: windowRecords,
-            environment: environment
-        ).outcome(of: prepared, scroll: scroll?.area, amid: changes)
+        return try await Delivery(step: self, session: session, target: receiver, foreign: foreign, windowRecords: windowRecords, environment: environment).outcome(
+            of: prepared, scroll: scroll?.area, amid: changes)
     }
 
     func targeting(
@@ -159,9 +161,9 @@ extension ActionStep {
         let firstPlan = await Result { () async throws(AutomationError) in try await session.plan(self, on: target, among: windowRecords, presented: false, policy: environment.policy) }
         switch firstPlan {
         case .success(let read):
-            switch read.plan.opening {
-            case let action?: opening = (action, false)
-            case nil: return PreparedStep(planned: read, aimed: target)
+            switch read.plan {
+            case .opening(let action): opening = (action, false)
+            default: return PreparedStep(planned: read, aimed: target)
             }
         case .failure(.disabled) where await session.isUnopenedMenuItem(target): opening = (nil, true)
         case .failure(let failure): throw failure
@@ -187,7 +189,7 @@ extension ActionStep {
         let shown: Int? = keeping ? presented.value.shown : nil
         let planned: PlannedStep =
             switch (shown, presented.activation) {
-            case (.some, nil): PlannedStep(window: presented.value.plan.window, plan: .proven(.unchanged))
+            case (.some, nil): PlannedStep(window: presented.value.plan.window, plan: .proven(.unchanged, route: nil))
             default: presented.value.plan
             }
         return PreparedStep(planned: planned, activation: presented.activation, openedContainer: shown, unrestored: presented.restored, aimed: target)
@@ -227,7 +229,7 @@ extension ActionStep.Planner {
         let steps = (0..<policy.stepLimit).async.reductions((value: start, stop: Result<ActionStep.PlannedStep, AutomationError>?.none)) { state, index in
             let direction: NSAccessibility.Action
             switch state.value {
-            case let value where AttributeScalar.number(value).states(.number(goal), within: increment): return (value, .success(planned(.proven(.value))))
+            case let value where AttributeScalar.number(value).states(.number(goal), within: increment): return (value, .success(planned(.proven(.value, route: index == 0 ? nil : .accessibility))))
             case ..<goal: direction = .increment
             default: direction = .decrement
             }
@@ -296,7 +298,8 @@ extension ActionStep.Planner {
         let observed = await Result { () async throws(AccessibilityError) in try await element.access(priority: .high) { raw throws(AccessibilityError) in try element.currentSelection(on: raw) } }
         switch (observed, text) {
         case (.failure(let error), _): return planned(.proven(.unanswered), observationFailure: AutomationError(error))
-        case (.success((let selected, let position)), _) where selected != sought || expected.map({ position?.range != $0 }) == true: return planned(.proven(.unanswered), observationFailure: unmatched)
+        case (.success((let selected, let position)), _) where selected != sought || expected.map({ position?.range != $0 }) == true:
+            return planned(.proven(.unanswered), observationFailure: unmatched)
         case (.success, nil): return planned(.proven(.value))
         case (.success((_, let position?)), let inserted?):
             let span = NSRange(position.range)

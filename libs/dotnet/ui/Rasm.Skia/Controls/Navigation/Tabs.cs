@@ -18,6 +18,14 @@ namespace Rasm.Skia.Controls.Navigation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public sealed record Destination(Key Key, Item<Key> Face) {
+    public Destination(Key key, Item<Key> face, Func<View> content) : this(key, face) => Content = Some(content);
+
+    public Option<Func<View>> Content { get; init; }
+    public Seq<View> Actions { get; init; }
+    public bool Enabled { get; init; } = true;
+}
+
 public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : View.Component {
     public Option<Func<Option<Key>, IO<Unit>>> Hovered { get; init; }
     public Option<Func<Key, IO<Unit>>> Activated { get; init; }

@@ -21,9 +21,7 @@ pub struct SvgRenderer<'document> {
 
 impl<'document> SvgRenderer<'document> {
     #[must_use]
-    pub fn new(document: &'document Document, interpreter: InterpreterSettings) -> Self {
-        Self { document, interpreter, cache: RenderCache::new() }
-    }
+    pub fn new(document: &'document Document, interpreter: InterpreterSettings) -> Self { Self { document, interpreter, cache: RenderCache::new() } }
 
     pub fn render(&self, index: usize, background: AlphaColor<Srgb>) -> Result<String, PdfError> {
         let page = self.document.page(index)?;
@@ -34,23 +32,21 @@ impl<'document> SvgRenderer<'document> {
         let root = xml.document_element(document)?;
         attrs(&mut xml, root, [("width", format!("{width}pt")), ("height", format!("{height}pt"))]);
         let (color, alpha) = background.split();
-        (alpha > 0.0).then(|| {
-            let name = xml.add_name_ns("rect", xml.namespace_for_name(xml.get_element_name(root)));
-            let backdrop = xml.new_element(name);
-            attrs(&mut xml, backdrop, [("width", "100%".to_owned()), ("height", "100%".to_owned()), ("fill", format!("{:x}", color.to_rgba8())), ("fill-opacity", alpha.to_string())]);
-            xml.prepend(root, backdrop)
-        }).transpose()?;
+        (alpha > 0.0)
+            .then(|| {
+                let name = xml.add_name_ns("rect", xml.namespace_for_name(xml.get_element_name(root)));
+                let backdrop = xml.new_element(name);
+                attrs(&mut xml, backdrop, [("width", "100%".to_owned()), ("height", "100%".to_owned()), ("fill", format!("{:x}", color.to_rgba8())), ("fill-opacity", alpha.to_string())]);
+                xml.prepend(root, backdrop)
+            })
+            .transpose()?;
         xml.to_string(document).map_err(PdfError::from)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn svg(document: &Document, index: usize, background: AlphaColor<Srgb>, interpreter: &InterpreterSettings) -> Result<String, PdfError> {
-    SvgRenderer::new(document, interpreter.clone()).render(index, background)
-}
-
-fn attrs<const N: usize>(xml: &mut Xot, node: Node, attributes: [(&str, String); N]) {
+fn attrs(xml: &mut Xot, node: Node, attributes: impl IntoIterator<Item = (&'static str, String)>) {
     attributes.into_iter().for_each(|(name, value)| {
         let name = xml.add_name(name);
         xml.set_attribute(node, name, value);

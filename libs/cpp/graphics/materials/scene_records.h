@@ -15,7 +15,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_path_steps = 16, material_stored_paths = 1U << 19U, material_shaded_lamps = 3 };
+enum { material_path_steps = 16, material_stored_paths = 1U << 19U, material_shaded_lamps = 3, material_sky_sectors = 8, material_sky_rows = 512, material_sun_rings = 96 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,6 +26,28 @@ typedef struct metal_layered_texture {
     uint64_t handle;
 } metal_layered_texture;
 #endif
+
+// --- [SURROUNDINGS]
+
+typedef struct material_sky_cell {
+    packed_float3 toward MEANING("Direction of its brightest place in the panorama");
+    float brightest MEANING("Luminance there");
+    float level MEANING("Light it sends down on level ground, as luminance");
+    float share MEANING("Part of the sky over that ground it covers");
+} material_sky_cell;
+
+typedef struct material_sun_ring {
+    packed_float3 radiance MEANING("Mean at this distance from the brightest place above the horizon");
+    float brightness MEANING("Luminance of that mean");
+    packed_float3 lean MEANING("Mean direction off that place, weighed by luminance");
+    packed_float3 toward MEANING("Direction of that place in the panorama");
+} material_sun_ring;
+
+typedef struct material_sky_patch {
+    packed_float3 toward;
+    float radius MEANING("Angle around that direction the map takes from the patch, 0 for none");
+    packed_float3 radiance;
+} material_sky_patch;
 
 // --- [SHAPES]
 
@@ -150,10 +172,12 @@ typedef struct material_path_view {
     uint32_t row MEANING("First row of the strip whose paths are stored");
     uint32_t round MEANING("Dispatches this sample already took");
     uint32_t rounds MEANING("Dispatches the sample may take");
-    uint32_t reserved;
+    uint32_t mask_count;
     uint64_t formed MEANING("Bit of every row formed at the pixels of this picture, 0 to read all from the maps");
+    DEVICE_POINTER(light_mask) masks MEANING("Masks of the rig, which hide the surroundings behind them");
 } material_path_view;
 
+static_assert(sizeof(material_sky_cell) == 24U && sizeof(material_sun_ring) == 40U && sizeof(material_sky_patch) == 28U);
 static_assert(sizeof(material_relief) == 52U && alignof(material_relief) == 4U);
 static_assert(sizeof(material_vertex) == 44U && alignof(material_vertex) == 4U);
 static_assert(sizeof(material_part) == sizeof(material_texel) + 80U && alignof(material_part) == 16U);
@@ -162,7 +186,7 @@ static_assert(sizeof(material_shape_instance) == 120U && alignof(material_shape_
 static_assert(sizeof(material_tables) == 16U && alignof(material_tables) == 8U);
 static_assert(sizeof(material_triangles) == 64U && alignof(material_triangles) == 8U);
 static_assert(sizeof(material_path) == 136U && alignof(material_path) == 4U);
-static_assert(sizeof(material_path_view) == 416U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 48U);
+static_assert(sizeof(material_path_view) == 424U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 48U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }

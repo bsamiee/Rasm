@@ -34,6 +34,8 @@ void* emulation_group_memory(const void* key, size_t size);
 
 [[noreturn]] void emulation_lane_absent(const char* function, uint32_t lane);
 
+void emulation_rows_dispatch(uint32_t count, uint32_t workers, void (*form)(const void* kernel, uint32_t row), const void* kernel);
+
 [[nodiscard]] bool emulation_groups_dispatch(uint32_t groups,
     uint32_t most,
     uint32_t lanes,

@@ -6,14 +6,6 @@
 
 namespace {
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto is_open(const Grid_cells openness, const uint3 cell) -> bool { return metal::is_null_texture(openness) || openness.read(cell).w > 0.5F; }
-
-static inline auto pictured(const Grid_field picture, const Grid grid, const int3 cell, const float otherwise) -> float {
-    return metal::is_null_texture(picture) ? otherwise : picture.sample(grid_linear, grid.coordinate(float3(cell) + 0.5F)).r;
-}
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Wave_field {
@@ -26,7 +18,7 @@ struct Wave_field {
     auto beside(const int3 step) const -> float2 {
         const int3 at = grid.around(cell + step);
         const auto stiffness = [&] {
-            const float share = metal::saturate(pictured(shares, grid, at, 1.0F));
+            const float share = metal::saturate(pictured(shares, grid, float3(at) + 0.5F, float4(1.0F)).x);
             return share * share;
         };
         return grid.holds(at) && is_open(openness, uint3(at)) ? float2(state.read(uint3(at)).x, stiffness()) : float2(0.0F);
@@ -111,7 +103,7 @@ struct Wave_field {
 [[kernel]] void simulation_wave_raise(
     Grid_output output [[texture(0)]], const Grid_field raised [[texture(1)]], const Grid_cells openness [[texture(2)]], constant simulation_wave_step& step [[buffer(0)]]) {
     const uint3 index = grid_index();
-    const float height = is_open(openness, index) ? pictured(raised, Grid::of(step.domain, output), int3(index), 0.0F) : 0.0F;
+    const float height = is_open(openness, index) ? pictured(raised, Grid::of(step.domain, output), float3(index) + 0.5F, float4(0.0F)).x : 0.0F;
     output.write(float4(height, 0.0F, 0.0F, 0.0F), index);
 }
 
@@ -123,7 +115,7 @@ struct Wave_field {
     constant simulation_wave_step& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const Wave_field field{Grid::of(step.domain, state), state, openness, speeds, int3(index)};
-    const float driven = pictured(forcing, field.grid, field.cell, 0.0F);
+    const float driven = pictured(forcing, field.grid, float3(field.cell) + 0.5F, float4(0.0F)).x;
     output.write(float4(field.advanced(step.speed, step.damping, step.absorption, driven, step.interval), 0.0F, 0.0F), index);
 }
 

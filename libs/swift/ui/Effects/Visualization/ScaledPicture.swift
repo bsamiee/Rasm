@@ -33,8 +33,6 @@ extension chart_column {
         return unsafe changed
     }
 
-    func pass(_ ramp: VisualizationRamp) -> Pass { unsafe pass(ramp.knots) }
-
     func pass(_ colors: [field_knot], blend: field_blend = .linear) -> Pass {
         var drawn = unsafe record
         unsafe drawn.colors = field_response(of: colors, blend: blend)

@@ -5,7 +5,7 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/sources.h"
@@ -43,6 +43,8 @@ using shading::Lamps;
 using shading::layered;
 using shading::Light_sample;
 using shading::Lit_surface;
+using shading::Masked_room;
+using shading::Masks;
 using shading::Medium;
 using shading::Microfacets;
 using shading::Mirror_lobe;
@@ -549,6 +551,10 @@ struct Scene {
 
     auto lamps() const -> Lamps<> { return {lights, metal::min(view->light_count, uint(metal_most_lamps))}; }
 
+    auto open(const float3 point, const Light_sample sky) const -> Light_sample {
+        return with<&Light_sample::passed>(sky, Masks{view->masks, view->mask_count}.passed(point, float3(0.0F), sky.direction));
+    }
+
     auto gained(const material_path path, const Seen_light light) const -> material_path {
         const float high = peak(light.radiance);
         const Seen_light kept = path.bounce > 0U && high > view->brightest ? light * float3(view->brightest / high) : light;
@@ -586,13 +592,14 @@ struct Scene {
         const float3 direction(path.direction);
         const float3 scattered_at = float3(path.origin) - path.crossed * direction;
         const float2 interval(path.crossed, path.crossed + distance);
-        const float3 shone = viewed ? float3(0.0F) : lamps().balanced(scattered_at, direction, interval, path.density, path.strength, carried);
-        const auto open = [&] {
-            const Light_sample sky = Environment{view->environment}.found(scattered_at, direction);
+        const float3 shone = lamps().balanced(scattered_at, direction, interval, path.density, path.strength, viewed, carried);
+        const auto surrounded = [&] {
+            const Light_sample found = Environment{view->environment}.found(scattered_at, direction);
+            const Light_sample sky = viewed ? found : open(scattered_at, found);
             const float weight = viewed || has_state(path, material_path_state_scattered) ? 1.0F : safe_div(path.density, path.density + sky.density);
-            return weight * sky.radiance * carried(distance);
+            return weight * sky.radiance * sky.passed * carried(distance);
         };
-        return distance < INFINITY ? shone : shone + open();
+        return distance < INFINITY ? shone : shone + surrounded();
     }
 
     // --- [BODIES]
@@ -677,7 +684,7 @@ struct Scene {
     auto left(const thread Scattering_response<Response>& lit, const material_path path, const thread Shading_point& at, const float3 toward, const float distance, const metal::float3x4 random) const
         -> material_path {
         const Lamps<>::Choice lamp = lamps().sample(at.patch.point, float3(random[1].zw, random[2].w));
-        const Light_sample sky = Environment{view->environment}.sample(at.patch.point, random[1].xy);
+        const Light_sample sky = open(at.patch.point, Environment{view->environment}.sample(at.patch.point, random[1].xy));
         const Lit_sample above{sky, {sky.radiance, {}}};
         const Lit_sample shining{lamp.light, lamps().lamp_seen(lamp.lamp)};
         const Seen_light direct = illuminated(lit, at, path, toward, above, shining);
@@ -833,12 +840,17 @@ auto first_light(constant material_path_view& view, constant metal_light* lights
     const bool opens = view.round == 0U;
     const auto lit = [&] {
         const uint before = view.round * material_shaded_lamps;
-        const Environment room{opens ? view.environment : with<&metal_environment::gain>(view.environment, float3(0.0F))};
+        const Environment sky{opens ? view.environment : with<&metal_environment::gain>(view.environment, float3(0.0F))};
+        const Masked_room room{sky, Masks{view.masks, opens ? view.mask_count : 0U}, at.patch.point};
         const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view.light_count, before)}, at.patch.point};
         const Lit_surface seen = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
         return seen.lit(around, -ray.direction, view.exterior_ior, view.white_luminance) * float3(opacity);
     };
-    const float3 behind = opens && opacity < 1.0F ? Environment{view.environment}.radiance(ray.direction) : float3(0.0F);
+    const auto beyond = [&] {
+        const float3 shone = Lamps<>{lights, view.light_count}.balanced(ray.origin, ray.direction, float2(0.0F, INFINITY), INFINITY, 0.0F, true, [](const float) { return float3(1.0F); });
+        return Environment{view.environment}.radiance(ray.direction) + shone;
+    };
+    const float3 behind = opens && opacity < 1.0F ? beyond() : float3(0.0F);
     const Seen_light open{(1.0F - opacity) * behind, float3(0.0F)};
     return opacity > 0.0F ? open + lit() : open;
 }
@@ -960,6 +972,17 @@ auto sample_chart(const material_relief relief, const metal::texture2d<float, me
 
 // --- [ENVIRONMENT]
 
+auto panorama_direction(const float2 at) -> float3 {
+    const float height = (0.5F - at.y) * M_PI_F;
+    return float3(metal::cos(height) * bearing((0.5F - at.x) * math_tau), metal::sin(height));
+}
+
+auto panorama_radiance(const metal::texture2d<float, metal::access::sample> panorama, const float3 direction, const float breadth) -> float3 {
+    constexpr metal::sampler around(metal::filter::linear, metal::mip_filter::linear, metal::s_address::repeat, metal::t_address::clamp_to_edge);
+    const float2 at(0.5F - metal::precise::atan2(direction.y, direction.x) / math_tau, 0.5F - metal::asin(metal::clamp(direction.z, -1.0F, 1.0F)) * M_1_PI_F);
+    return panorama.sample(around, at, metal::level(metal::max(metal::log2(breadth * float(panorama.get_height()) * M_1_PI_F), 0.0F))).rgb;
+}
+
 template <typename Radiance>
 auto integrate_environment_texel(const uint2 texel, const float2 size, const Radiance radiance) -> float4 {
     constexpr float center_weight = map_taps * map_taps / (map_reach * map_reach);
@@ -1045,17 +1068,63 @@ auto integrate_environment_texel(const uint2 texel, const float2 size, const Rad
 
 // --- [MAPS]
 
-[[kernel]] void material_environment_map(
-    metal::texture2d<float, metal::access::write> map [[texture(0)]], const metal::texture2d<float, metal::access::sample> panorama [[texture(1)]], constant metal_studio& studio [[buffer(0)]]) {
-    constexpr metal::sampler around(metal::filter::linear, metal::s_address::repeat, metal::t_address::clamp_to_edge);
+[[kernel]] void material_sky_search(const metal::texture2d<float, metal::access::sample> panorama [[texture(0)]], device material_sky_cell* cells [[buffer(0)]], constant uint& level [[buffer(1)]]) {
+    struct Reading {
+        float brightest;
+        uint column;
+        float sum;
+    };
+
+    constexpr uint widest = 16384U;
+    const uint2 cell = grid_position();
+    const uint2 size(panorama.get_width(level), panorama.get_height(level));
+    const uint first = cell.x * size.x / material_sky_sectors;
+    const uint count = (cell.x + 1U) * size.x / material_sky_sectors - first;
+    const auto toward = [&](const uint column) { return panorama_direction((float2(column, cell.y) + 0.5F) / float2(size)); };
+    const Reading read = fold(Steps<widest>(count), Reading{0.0F, first, 0.0F}, [&](const uint step, const Reading held) {
+        const float light = luminance(panorama.read(uint2(first + step, cell.y), level).rgb);
+        return Reading{metal::max(light, held.brightest), light > held.brightest ? first + step : held.column, held.sum + light};
+    });
+    const float3 brightest = toward(read.column);
+    const float share = metal::max(brightest.z, 0.0F) * metal::length(brightest.xy) * 2.0F * M_PI_F / float(size.x * size.y);
+    cells[cell.y * material_sky_sectors + cell.x] = {brightest, read.brightest, M_PI_F * share * read.sum, share * float(count)};
+}
+
+[[kernel]] void material_sun_measure(const metal::texture2d<float, metal::access::sample> panorama [[texture(0)]],
+    const device material_sky_cell* cells [[buffer(0)]],
+    constant uint& count [[buffer(1)]],
+    constant float& breadth [[buffer(2)]],
+    device material_sun_ring* rings [[buffer(3)]]) {
+    struct Ring {
+        float3 radiance;
+        float3 lean;
+    };
+
+    constexpr uint spokes = 64U;
+    constexpr uint most_cells = 1U << 16U;
+    const uint ring = grid_position().x;
+    const uint brightest = fold(Steps<most_cells>(count), 0U, [&](const uint at, const uint held) { return cells[at].toward.z > 0.0F && cells[at].brightest > cells[held].brightest ? at : held; });
+    const float3 toward(cells[brightest].toward);
+    const metal::float3x3 frame = basis(toward);
+    const float angle = (float(ring) + 0.5F) * breadth;
+    const Ring sum = fold(Steps<spokes>(), Ring{float3(0.0F), float3(0.0F)}, [&](const uint spoke, const Ring held) {
+        const float3 aside = frame * float3(bearing(math_tau * (float(spoke) + 0.5F * float(ring % 2U)) / float(spokes)), 0.0F);
+        const float3 light = panorama_radiance(panorama, metal::sin(angle) * aside + metal::cos(angle) * toward, breadth);
+        return Ring{held.radiance + light, held.lean + luminance(light) * aside};
+    });
+    const float3 mean = sum.radiance / float(spokes);
+    rings[ring] = {packed_float3(mean), luminance(mean), packed_float3(sum.lean / float(spokes)), packed_float3(toward)};
+}
+
+[[kernel]] void material_environment_map(metal::texture2d<float, metal::access::write> map [[texture(0)]],
+    const metal::texture2d<float, metal::access::sample> panorama [[texture(1)]],
+    constant metal_studio& studio [[buffer(0)]],
+    constant material_sky_patch& patch [[buffer(1)]]) {
     const float tap = metal::sqrt(4.0F * M_PI_F) * map_reach / float(map_taps * map.get_width());
-    const auto seen = [&, studio = studio](const float3 direction) {
-        const float2 at(0.5F - metal::precise::atan2(direction.y, direction.x) / math_tau, 0.5F - metal::asin(metal::clamp(direction.z, -1.0F, 1.0F)) * M_1_PI_F);
-        const auto sample_panorama = [&] {
-            const float level = metal::max(metal::log2(tap * float(panorama.get_height()) * M_1_PI_F), 0.0F);
-            return panorama.sample(around, at, metal::level(level)).rgb;
-        };
-        return metal::is_null_texture(panorama) ? studio_radiance(studio, direction) : sample_panorama();
+    const float rim = metal::cos(metal::min(patch.radius + 2.0F * tap, M_PI_F));
+    const auto seen = [&, studio = studio, patch = patch](const float3 direction) {
+        const bool patched = patch.radius > 0.0F && metal::dot(direction, float3(patch.toward)) > rim;
+        return metal::is_null_texture(panorama) ? studio_radiance(studio, direction) : patched ? float3(patch.radiance) : panorama_radiance(panorama, direction, tap);
     };
     const uint2 texel = grid_position();
     map.write(integrate_environment_texel(texel, float2(texture_extent(map)), seen), texel);

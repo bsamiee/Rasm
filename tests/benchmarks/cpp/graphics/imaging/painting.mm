@@ -17,6 +17,7 @@
 
 extern "C" {
 #include "graphics/imaging/painting/glyphs.h"
+#include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/painting/mosaics.h"
 }
 
@@ -27,7 +28,8 @@ namespace {
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr imaging_mosaic_setting lamplit{
-    .grout = {0.3F, 0.28F, 0.25F, 1.0F},
+    .grout = {.x = 0.3F, .y = 0.28F, .z = 0.25F},
+    .covering = 1.0F,
     .joint = 0.001F,
     .crown = -0.3F,
     .bevel = 0.001F,
@@ -50,13 +52,26 @@ auto inked(std::span<const Texel> texels) -> bool {
     return std::ranges::all_of(texels, [](const Texel& texel) static { return std::ranges::all_of(texel.lanes, [](_Float16 lane) static { return std::isfinite(float{lane}); }); });
 }
 
-auto laid(const imaging_mosaic_work& work) {
+auto laid(const imaging_mosaic& work) {
     return [work](const benchmark::State&) -> Work {
         return {
             .planner = graphics::scheduling::planner_of(imaging_mosaic_plan),
-            .record = std::make_shared<const imaging_mosaic_work>(work),
+            .record = std::make_shared<const imaging_mosaic>(work),
             .picture = imaging_mosaic_role_shown,
             .given = {{.role = imaging_mosaic_role_picture, .texel = shaded}},
+            .holds = inked
+        };
+    };
+}
+
+auto brushed(float radius) {
+    return [radius](const benchmark::State&) -> Work {
+        return {
+            .planner = graphics::scheduling::planner_of(imaging_kuwahara_plan),
+            .record = std::make_shared<const imaging_kuwahara>(
+                imaging_kuwahara{.radius = radius, .least = 0.0F, .sharpness = 8.0F, .eccentricity = 1.0F, .uniformity = 0.002F, .hold = 0.0F, .faintest = 0.0F, .strongest = 0.0F, .labeled = 0U}),
+            .picture = imaging_kuwahara_role_finished,
+            .given = {{.role = imaging_kuwahara_role_picture, .texel = shaded}},
             .holds = inked
         };
     };
@@ -68,12 +83,14 @@ auto typeset(std::uint32_t count) {
         return {
             .planner = graphics::scheduling::planner_of(imaging_glyph_plan),
             .record = std::make_shared<const imaging_glyph_page>(imaging_glyph_page{
-                .text = {1.0F, 1.0F, 1.0F, 1.0F},
-                .paper = {0.0F, 0.0F, 0.0F, 0.65F},
+                .text = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+                .inking = 1.0F,
+                .covering = 0.65F,
                 .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F},
                 .coloring = glyph_coloring_code_input,
                 .shaping = 1.0F,
-                .cell = {0.0075F, 0.0075F},
+                .size = 0.0075F,
+                .aspect = 1.0F,
                 .side = side,
                 .count = count,
                 .areas = imaging_glyph_areas
@@ -97,14 +114,15 @@ auto typeset(std::uint32_t count) {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_painting(const std::expected<std::shared_ptr<Bench_context>, std::string>&) -> void {
-    constexpr packed_float2 piece{0.011F, 0.011F};
-    constexpr Stripes shrinking{.stagger = 0.5F, .following = 1.0F, .crowding = {1.0F, 1.0F}, .middle = 0.1F, .reach = 10.0F, .tone = {0.3F, 0.0F, 0.0F, 0.0F}, .ground = 0.1F};
+    constexpr auto size = 0.011F;
+    constexpr imaging_mosaic_rows shrinking{.stagger = 0.5F, .following = 1.0F, .finest = 10.0F, .crowding = {1.0F, 1.0F}, .ground = 0.1F};
     const auto add = [](const std::string& name, auto stated) { sized(register_plan(name, std::move(stated)), resolutions); };
-    add("imaging/painting/mosaic", laid({.arrangement = imaging_mosaic_arrangement_lattice, .piece = piece, .cuts = {.scatter = 1.0F, .exponent = 2.0F}, .setting = lamplit}));
+    add("imaging/painting/mosaic", laid({.arrangement = imaging_mosaic_arrangement_lattice, .size = size, .proportion = 1.0F, .cuts = {.scatter = 1.0F, .exponent = 2.0F}, .setting = lamplit}));
     add("imaging/painting/tesserae",
         laid(
             {.arrangement = imaging_mosaic_arrangement_rows,
-                .piece = piece,
+                .size = size,
+                .proportion = 1.0F,
                 .rows = shrinking,
                 .smoothing = 0.004F,
                 .contrast = 0.1F,
@@ -112,6 +130,8 @@ auto register_painting(const std::expected<std::shared_ptr<Bench_context>, std::
                 .fitting = {.settled = 1.0F, .fitted = 0.5F, .slack = 0.15F},
                 .setting = lamplit}));
     add("imaging/painting/glyph_page", typeset(6000U));
+    add("imaging/painting/kuwahara/fine", brushed(0.004F));
+    add("imaging/painting/kuwahara/broad", brushed(0.012F));
 }
 
 }

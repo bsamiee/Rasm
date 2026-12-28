@@ -10,6 +10,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging.Warping;
 using Rasm.Traversals;
 
@@ -117,8 +118,8 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
             float row = pitch * Pixels.Width / Size.X;
             float scale = float.Min(1f, TexelsToARow / row);
             PixelExtent grid = PixelExtent.Validated(int.Max(1, (int)float.Ceiling(Pixels.Width * scale)), int.Max(1, (int)float.Ceiling(Pixels.Height * scale))).ThrowIfFail();
-            return new Picture.Generated(grid, new Printing.Form(Strokes, Positions.Map(held => (Structure_source.positions, Fitted(held))).ToSeq()
-                + (Normals.ToSeq() + Seq(Picture)).Map(held => (Structure_source.picture, Fitted(held))), 0.5f * row * scale));
+            return new Picture.Generated(grid, new Printing.Form(Strokes, Positions.Map(held => (Kind: Structure_source.positions, Picture: Fitted(held))).ToSeq()
+                + (Normals.ToSeq() + Seq(Picture)).Map(held => (Kind: Structure_source.picture, Picture: Fitted(held))), 0.5f * row * scale));
 
             Picture Fitted(Picture guide) => grid == Pixels ? guide : new Picture.Filtered(guide, new ImageFilter.Scale(grid, Sampling.Lanczos));
         });

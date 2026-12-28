@@ -1,6 +1,7 @@
 """Numbers beside the judges, or before anybody judges: how far the textures of a made thing stand from those of the real one, and which way."""
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
+import copy
 import math
 from pathlib import Path
 from typing import Final, override
@@ -14,7 +15,7 @@ from rasm.mahak.comparisons.pictures import displayed
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.matching import crops
+from rasm.mahak.views.matching import crops, cut_alike
 from rasm.mahak.views.shots import Channel
 from rasm.rasters.analysis import texture
 from rasm.rasters.analysis.texture import Measure, relative_differences, Texture
@@ -22,10 +23,6 @@ from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.records.faults import completed, Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
-
-SMALLEST: Final = 64
-SQUARES: Final = 4
-
 
 READINGS: Final[Mapping[Measure, tuple[Callable[[Texture], float], str, str]]] = {
     Measure.PALETTE: (lambda held: held.chroma_spread, "another palette", "another palette"),
@@ -108,18 +105,18 @@ def measured(comparison: Comparison, /) -> Comparison:
     Returns:
         Comparison with how far the candidate stands from the reference in each measure, over what tells the reference's own crops apart, which way it lies, and what the candidate's crops hold themselves. Crops that cannot be measured keep nobody from judging, and are named among what is left out.
     """
-    cropped = {msgspec.structs.replace(own, crop=0).track for own, _ in comparison.matched if own.crop}
+    cropped = {own.uncut for own, _ in comparison.matching.pairs if own.crop}
     pairs = tuple(
         cut
-        for pair in comparison.matched
+        for pair in comparison.matching.pairs
         if comparison.medium is Medium.MATERIAL
         and not comparison.faults
-        and (pair[0].crop or pair[0].track not in cropped)
+        and (pair[0].crop or pair[0].uncut not in cropped)
         and pair[0].channel is None
         and pair[0].pitch is not None
         and pair[0].light in {None, Light.OVERCAST, Light.SUN}
-        for cut in ((pair,) if pair[0].crop else _squares(pair, comparison.seed))
-        if min(frame.resolution or 0 for frame in cut) >= SMALLEST
+        for cut in ((pair,) if pair[0].crop else cut_alike(pair, crops(pair[0].columns, pair[0].rows, 4, comparison.seed)))
+        if min(frame.resolution for frame in cut) >= 64
     )
 
     def held(frame: Frame, /) -> Outcome[Texture]:
@@ -135,7 +132,7 @@ def measured(comparison: Comparison, /) -> Comparison:
         made, real = textures[::2], textures[1::2]
         kept = {"fine detail": (own.sharpness for own in made), "tone range": (own.tone_range for own in made), "hue spread": (own.chroma_spread for own in made)}
         apart = {measure: value for measure, value in relative_differences(made, real).items() if math.isfinite(value)}
-        return msgspec.structs.replace(
+        return copy.replace(
             comparison,
             measures={str(measure): value for measure, value in apart.items()},
             readings={str(measure): reading for measure in apart if (reading := read(measure, made, real))},
@@ -146,7 +143,7 @@ def measured(comparison: Comparison, /) -> Comparison:
         found = completed(held(frame) for pair in pairs for frame in pair).map(compared) if pairs else Ok(comparison)
     except (OSError, ValueError) as error:
         found = Error(Fault.of(Reason.UNREADABLE, "a crop to measure", error))
-    return found.default_with(lambda faults: msgspec.structs.replace(comparison, omitted=(*comparison.omitted, *(f"measures: {fault.message}" for fault in faults))))
+    return found.default_with(lambda faults: copy.replace(comparison, omitted=(*comparison.omitted, *(f"measures: {fault.message}" for fault in faults))))
 
 
 def read(measure: Measure, made: tuple[Texture, ...], real: tuple[Texture, ...], /) -> str:
@@ -156,13 +153,6 @@ def read(measure: Measure, made: tuple[Texture, ...], real: tuple[Texture, ...],
     return more if own > other else less if own <= other else ""
 
 
-def _squares(pair: tuple[Frame, Frame], seed: int, /) -> Iterator[tuple[Frame, Frame]]:
-    """Cuts a picture a judge sees whole into squares at the same places of both sides, as two of one side show how far it differs from itself."""
-    own, other = pair
-    for x, y, size in crops(own.columns, own.rows, SQUARES, seed):
-        yield own.cut((x, y, size, size), (size, size)), other.cut((x, y, size, size), (size, size))
-
-
 def _told(channel: texture.Channel | None, statistic: Callable[[texture.Channel], float], /) -> float:
     """One number of a map, nothing measured where a crop has none."""
-    return math.nan if channel is None else float(statistic(channel))
+    return math.nan if channel is None else statistic(channel)

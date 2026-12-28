@@ -4,8 +4,8 @@
 #include "graphics/materials/structure/strands.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
@@ -15,7 +15,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.1F) material_embedded_fibers {
+typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_embedded_fibers {
     material_strands strands MEANING("Straw, chaff, hair or bast in a mix, their density the mean number lying at its face");
     packed_float3 color COLOR("Color of a fresh fiber, linear Rec.709");
     packed_float3 aged COLOR("Color sun, rain or fire turned it, linear Rec.709");

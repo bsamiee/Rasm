@@ -3,8 +3,9 @@
 #ifdef __METAL_VERSION__
 
 #include "exposure.h"
+#include "fronts.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
 #include "scene.h"
 
@@ -23,7 +24,7 @@ template <typename Pictures>
     const float2 widths = extent / meters;
     const float2 uv = 0.5F + (metal::saturate(local / extent) - 0.5F) * widths / metal::max(widths.x, widths.y);
     const auto shown = [&] {
-        const float4 picture = dissolved(pictures, uv, uv, arrived(scene.camera.dissolve, at.progress, at.progress));
+        const float4 picture = crossed(scene, at, uv, uv, at.steps() * (1.0F / metal::max(widths.x, widths.y)), arrived(scene.camera.dissolve, at.progress, at.progress), pictures);
         return source_over(shade * picture.a, picture * filled);
     };
     return filled > 0.0F || shade.a > 0.0F ? shown() : float4(0.0F);

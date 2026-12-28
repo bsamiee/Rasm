@@ -381,11 +381,7 @@ extension Control.Label.Source { fileprivate static let named: [NSAccessibility.
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension KeyChord {
-    fileprivate static let menuKeys: [Key.Special] = Key.Special.allCases.filter { special in special.codes.glyph != nil && special != .capsLock }
-
-    fileprivate static let menuModifiers: [(mask: AXMenuItemModifiers, modifier: Modifier)] = [(.shift, .shift), (.option, .option), (.control, .control), (.function, .function)]
-}
+extension KeyChord { fileprivate static let menuModifiers: [(mask: AXMenuItemModifiers, modifier: Modifier)] = [(.shift, .shift), (.option, .option), (.control, .control), (.function, .function)] }
 
 extension Control {
     func replacingContent(with value: AttributeValue<Int>? = nil, characters: Int? = nil) -> Self {
@@ -495,16 +491,21 @@ extension ElementSnapshot {
     }
 
     var shortcut: KeyChord? {
-        let mask = AXMenuItemModifiers(rawValue: UInt32(clamping: values[.menuItemCmdModifiers]?.integer ?? 0))
-        let typed: Key? = text(.menuItemCmdChar).flatMap { text in text.count == 1 ? text.first : nil }.map(Key.init(_:))
+        let code = values[.menuItemCmdVirtualKey]?.integer.flatMap { CGKeyCode(exactly: $0) }
+        let glyph = values[.menuItemCmdGlyph]?.integer.flatMap { Key.Special.glyphs[$0] }
         let key: Key? =
-            typed
-            ?? values[.menuItemCmdVirtualKey]?.integer.map { (code: Int) -> Key in
-                let glyph: Key.Special? = values[.menuItemCmdGlyph]?.integer.flatMap { glyph in Key.Special.glyphs[glyph] }.flatMap { special in KeyChord.menuKeys.contains(special) ? special : nil }
-                return (glyph ?? KeyChord.menuKeys.first { special in special.codes.key == CGKeyCode(clamping: code) }).map(Key.special) ?? .code(CGKeyCode(clamping: code))
+            switch (code, glyph) {
+            case (let code?, _) where Key.keypad.contains(code): .code(code)
+            case (_, let special?) where special != .capsLock: .special(special)
+            default:
+                text(.menuItemCmdChar).flatMap { text in text.count == 1 ? text.first : nil }.map(Key.init(_:))
+                    ?? code.flatMap { code in code == Key.unmappedCode ? nil : Key.Special.byCode[code].map(Key.special) ?? .code(code) }
             }
-        let modifiers: [Modifier] = (mask.contains(.noCommand) ? [] : [.command]) + KeyChord.menuModifiers.filter { entry in mask.contains(entry.mask) }.map(\.modifier)
-        return key.map { key in KeyChord(key, Set(modifiers)) }
+        return key.map { key in
+            let mask = AXMenuItemModifiers(rawValue: UInt32(clamping: values[.menuItemCmdModifiers]?.integer ?? 0))
+            let modifiers: [Modifier] = (mask.contains(.noCommand) ? [] : [.command]) + KeyChord.menuModifiers.filter { entry in mask.contains(entry.mask) }.map(\.modifier)
+            return KeyChord(key, Set(modifiers))
+        }
     }
 
     func scroll(in held: [ID: Self]) -> Control.Scroll? {

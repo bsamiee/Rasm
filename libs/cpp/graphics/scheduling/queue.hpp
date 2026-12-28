@@ -24,6 +24,7 @@
 #include <variant>
 #include <vector>
 
+#include "commands.h"
 #include "outcome.hpp"
 #include "pace.h"
 #include "plan.h"
@@ -79,6 +80,8 @@ struct Raster {
     scheduling_primitive primitive{scheduling_primitive_triangle};
     scheduling_comparison comparison{scheduling_comparison_always};
     bool deepens{};
+    std::size_t samples{1U};
+    std::optional<std::array<MTLPixelFormat, 2>> earlier{};
 
     auto operator<=>(const Raster&) const = default;
 };
@@ -136,7 +139,7 @@ struct Pass {
 };
 
 struct Target {
-    id<MTLTexture> texture;
+    id<MTLTexture> _Nullable texture;
     std::size_t level{};
     std::size_t plane{};
     bool cleared{};
@@ -149,21 +152,14 @@ struct Stage_arguments {
 };
 
 struct Draw {
-    Kernel kernel;
-    MTLSize grid{};
-    MTLSize origin{};
-    std::array<Stage_arguments, scheduling_stage_object + 1U> stages{};
-    std::vector<id<MTLAllocation>> reached{};
-    std::vector<id<MTLAllocation>> written{};
-    std::optional<MTLSize> group{};
-    std::vector<Group_memory> memory{};
-    double weight{1.0};
-    std::optional<Range> counted{};
+    Pass pass;
+    std::array<Stage_arguments, scheduling_stage_object> stages{};
 };
 
 struct Drawing {
     std::vector<Target> colors{};
     std::optional<Target> depth{};
+    MTLSize size{};
     std::vector<Draw> draws{};
 
     auto continues(const Drawing& later) const -> bool;
@@ -243,26 +239,24 @@ struct Submission {
 
 class Schedule {
 public:
-    class Recorder;
-
-    explicit Schedule(Recorder& recorder [[clang::lifetimebound]])
-        : recorder_{recorder} {}
-
+    Schedule() = default;
     Schedule(Schedule&&) = delete;
+    virtual ~Schedule();
 
-    auto run(std::span<const Pass> passes, Portion portion = {}) -> std::expected<void, Failure>;
-    auto run(std::span<const Step> steps, Portion portion = {}) -> std::expected<void, Failure>;
+    virtual auto run(std::span<const Pass> passes, Portion portion = {}) -> std::expected<void, Failure> = 0;
+    virtual auto run(std::span<const Step> steps, Portion portion = {}) -> std::expected<void, Failure> = 0;
+    virtual auto wait() -> std::expected<void, Failure> = 0;
 
     auto run(const Step& step, Portion portion = {}) -> std::expected<void, Failure> { return run(std::span{&step, 1UZ}, portion); }
 
     auto copy(id<MTLTexture> from, id<MTLTexture> into) -> std::expected<void, Failure> { return run(Copy{.from = from, .into = into}); }
 
     auto fill(Range range, std::uint8_t value = 0U) -> std::expected<void, Failure> { return run(Fill{.range = range, .value = value}); }
+};
 
-    auto wait() -> std::expected<void, Failure>;
-
-private:
-    Recorder& recorder_;
+struct Lent {
+    std::expected<void, Failure> outcome{};
+    id<NSObject> _Nullable retained{};
 };
 
 struct Built {
@@ -279,8 +273,6 @@ public:
     static auto open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure>;
 
     auto device() const -> id<MTLDevice>;
-
-    auto compiler() const -> id<MTL4Compiler>;
 
     auto memory() const -> Memory;
 
@@ -312,7 +304,7 @@ public:
         return perform(kept, submission).and_then([&] { return *std::move(recorded); });
     }
 
-    auto encode(std::span<const Step> steps, id<NSObject> commands, scheduling_pace pace = {}) const -> std::expected<id<NSObject> _Nullable, Failure>;
+    auto encode(std::span<const Step> steps, scheduling_commands& commands, std::shared_ptr<const void> backing = {}) const -> Lent;
 
 private:
     auto perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure>;

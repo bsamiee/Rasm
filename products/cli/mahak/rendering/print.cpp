@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -10,7 +9,6 @@
 #include <format>
 #include <fstream>
 #include <functional>
-#include <initializer_list>
 #include <ios>
 #include <iterator>
 #include <memory>
@@ -18,23 +16,25 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"
+#include "graphics/emulation/groups.h"
 #include "graphics/emulation/image.hpp"
+#include "graphics/emulation/kernel.hpp"
 #include "graphics/emulation/plans.hpp"
 #include "graphics/emulation/raster.hpp"
-#include "graphics/emulation/rows.h"
 #include "graphics/emulation/surface.h"
 #include "graphics/imaging/print/proof.h"
-#include "graphics/materials/texel.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 
 using data::outcomes::each;
+using data::outcomes::traverse;
+using graphics::emulation::Bindings;
 using graphics::emulation::Image;
 using graphics::emulation::Image_scalar;
 using graphics::emulation::Raster;
@@ -46,58 +46,28 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [JOB]
+// --- [DESIGN]
 
 struct Picture {
     print_role role;
     const char* file;
-    std::uint32_t columns{1U};
-    std::uint32_t rows{1U};
+    std::uint32_t columns;
+    std::uint32_t rows;
 };
 
-struct Job {
+struct Sheet {
+    const Print_proof* proof;
     std::vector<Picture> pictures{};
-    Print_process print_process{};
-    std::vector<Print_plate> print_plates{};
-    Print_head print_head{};
-    Viewing_lamp viewing_lamp{};
-    Paper_sheet paper_sheet{paper_sheet_flat};
-    std::vector<Sheet_crease> paper_folds{};
-    std::vector<Paper_curl> paper_curls{};
-    std::vector<Paper_rip> paper_rips{};
-    std::vector<packed_float2> paper_points{};
-    std::vector<Paper_fastener> paper_fasteners{};
-    std::uint32_t rounds{6U};
-
-    auto headed() const -> bool { return print_head.marks.resolution.x > 0.0F; }
-
-    auto proof() const [[clang::lifetimebound]] -> Print_proof {
-        const auto size = pictures.empty() ? Picture{} : pictures.front();
-        return {
-            .process = print_process,
-            .plates = print_plates.data(),
-            .plate_count = print_plates.size(),
-            .columns = size.columns,
-            .rows = size.rows,
-            .rounds = rounds,
-            .head = headed() ? &print_head : nullptr,
-            .lamp = viewing_lamp,
-            .sheet = paper_sheet,
-            .folds = paper_folds.data(),
-            .fold_count = paper_folds.size(),
-            .curls = paper_curls.data(),
-            .curl_count = paper_curls.size(),
-            .rips = paper_rips.data(),
-            .rip_count = paper_rips.size(),
-            .points = paper_points.data(),
-            .point_count = paper_points.size(),
-            .fasteners = paper_fasteners.data(),
-            .fastener_count = paper_fasteners.size()
-        };
-    }
+    packed_float2 size{};
+    packed_float2 place{};
+    std::uint32_t impression{};
+    std::size_t beneath{};
+    std::size_t back{};
 };
 
-// --- [IMAGES]
+#include "job.h"
+
+// --- [PLANES]
 
 struct Images {
     std::deque<Raster> rasters{};
@@ -109,51 +79,28 @@ struct Images {
         return image;
     }
 
-    auto holds(std::uint32_t role) const -> bool { return std::ranges::contains(supplied, role, &Supplied::role); }
-
     auto operator[](std::uint32_t role) const -> const Image& { return *std::ranges::find(supplied, role, &Supplied::role)->image; }
 };
 
-struct Sheet_planes {
-    const Image& reflectance;
-    const Image& surface;
-    const Image& specular;
-    const Image& transmission;
-    float caliper;
-    float hanging;
+struct Window {
+    packed_float2 center;
+    float texel;
+    std::uint32_t columns;
+    std::uint32_t rows;
 };
 
-// --- [VALUES] --------------------------------------------------------------------------
+struct Handed {
+    print_role made;
+    print_role read;
+};
 
-constexpr auto lane_count = std::size_t{material_property_joined_direction} + sizeof(packed_float4) / sizeof(float);
+struct Neighbor {
+    std::size_t sheet;
+    Window window;
+    std::vector<Handed> planes;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [DESIGN]
-
-template <typename Member>
-    requires(!std::is_array_v<Member>)
-auto state(Member& member, const std::type_identity_t<Member>& value) -> void {
-    member = value;
-}
-
-template <typename Lane, std::size_t Count>
-auto state(Lane (&member)[Count], const std::type_identity_t<Lane[Count]>& lanes) -> void {
-    std::ranges::copy(lanes, member);
-}
-
-template <typename Row, std::size_t Count>
-auto state(std::vector<Row>& rows, const Row (&preset)[Count]) -> void {
-    rows.assign_range(preset);
-}
-
-template <typename Row>
-auto row(std::vector<Row>& rows, std::size_t index) -> Row& {
-    rows.resize(std::max(rows.size(), index + 1U));
-    return rows[index];
-}
-
-#include "job.h"
 
 // --- [FILES]
 
@@ -192,12 +139,11 @@ auto planned(const Print_proof& proof, const scheduling_request& request) -> std
 }
 
 template <typename Form>
-auto printed(const Print_proof& proof, scheduling_request request, const Images& given, Form form) -> std::expected<Images, std::string> {
-    request.held = bits(given.supplied | std::views::transform(&Supplied::role));
+auto printed(const Print_proof& proof, scheduling_request request, Images images, Form form) -> std::expected<Images, std::string> {
+    request.held = bits(images.supplied | std::views::transform(&Supplied::role));
     return planned(proof, request).and_then([&](const std::vector<std::byte>& storage) {
         const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
-        Images images{.supplied = given.supplied};
-        const auto asked = [&](const scheduling_resource& resource) { return resource.source == scheduling_source_caller && !given.holds(resource.role); };
+        const auto asked = [&](const scheduling_resource& resource) { return resource.source == scheduling_source_caller && !std::ranges::contains(images.supplied, resource.role, &Supplied::role); };
         std::ranges::for_each(
             listed(plan.resources, plan.resource_count) | std::views::filter(asked), [&](const scheduling_resource& resource) { images.make(resource.role, graphics::emulation::shape_of(resource)); });
         return std::invoke(form, plan, images).transform([&] { return std::move(images); });
@@ -206,76 +152,62 @@ auto printed(const Print_proof& proof, scheduling_request request, const Images&
 
 auto run(const scheduling_plan& plan, const Images& images) -> std::expected<void, std::string> { return graphics::emulation::run(plan, images.supplied); }
 
-auto tables_of(const Job& job, const Images& pictures, const std::filesystem::path& folder) -> std::expected<Images, std::string> {
-    constexpr std::array<std::uint32_t, 3> roles{print_role_films, print_role_separations, print_role_thresholds};
-    const auto wanted = std::span{roles}.first(job.headed() ? 2U : 3U);
+// --- [SHEETS]
+
+auto proof_of(std::size_t at) -> Print_proof {
+    const auto& sheet = sheets[at];
+    const auto face = std::ranges::find(sheets, at + 1U, &Sheet::back);
+    auto proof = *sheet.proof;
+    proof.columns = sheet.pictures.empty() ? 1U : sheet.pictures.front().columns;
+    proof.rows = sheet.pictures.empty() ? 1U : sheet.pictures.front().rows;
+    proof.process.size = sheet.size;
+    proof.process.place = sheet.place;
+    proof.process.stock = face != std::ranges::end(sheets) ? face->proof->process.stock : proof.process.stock;
+    std::ranges::for_each(
+        std::array{&proof.process.paper, &proof.process.registration, &proof.process.press, &proof.sheet.paper.seed}, [&](metal_seed_parameters* seed) { seed->draw += sheet.impression; });
+    return proof;
+}
+
+auto tables_of(std::size_t at, const std::filesystem::path& folder) -> std::expected<Images, std::string> {
+    constexpr std::array roles{print_role_separations, print_role_thresholds};
+    const auto proof = proof_of(at);
+    const auto wanted = std::span{roles}.first(proof.head.marks.resolution.x > 0.0F ? 1U : 2U);
+    Images pictures{};
+    const auto load = [&](const Picture& picture) -> std::expected<void, std::string> {
+        const auto& image = pictures.make(picture.role, {.scalar = Image_scalar::float16, .width = picture.columns, .height = picture.rows});
+        return read(folder / picture.file, image) ? std::expected<void, std::string>{}
+                                                  : std::unexpected{std::format("{} holds less than {} by {} pixels", picture.file, picture.columns, picture.rows)};
+    };
     const auto kept = [&](const scheduling_plan& plan, const Images& images) {
-        const auto own = images.supplied | std::views::drop(std::ssize(pictures.supplied));
-        const auto file = [&folder](const Supplied& table) { return folder / std::format("{}.table", table.role); };
-        const bool ready = std::ranges::all_of(own, [&](const Supplied& table) { return read(file(table), *table.image); });
-        return ready ? std::expected<void, std::string>{} : run(plan, images).transform([&] { std::ranges::for_each(own, [&](const Supplied& table) { write(file(table), *table.image); }); });
+        auto tables = images.supplied | std::views::filter([&](const Supplied& table) { return std::ranges::contains(wanted, table.role); });
+        const auto file = [&](const Supplied& table) { return folder / std::format("{}-{}.table", at, table.role); };
+        const bool ready = std::ranges::all_of(tables, [&](const Supplied& table) { return read(file(table), *table.image); });
+        return ready ? std::expected<void, std::string>{} : run(plan, images).transform([&] { std::ranges::for_each(tables, [&](const Supplied& table) { write(file(table), *table.image); }); });
     };
-    return printed(job.proof(), {.width = 1U, .height = 1U, .wanted = bits(wanted)}, pictures, kept);
+    return each(sheets[at].pictures, load).and_then([&] { return printed(proof, {.width = 1U, .height = 1U, .wanted = bits(wanted)}, std::move(pictures), kept); });
 }
 
-// --- [TEXELS]
-
-auto pixel(const Image& image, std::size_t index) -> packed_float4 {
-    const auto* const first = image.level->first;
-    return image.scalar == Image_scalar::float16 ? __builtin_convertvector(static_cast<const simd_packed_half4*>(first)[index], packed_float4) : static_cast<const packed_float4*>(first)[index];
-}
-
-auto texel_at(const Sheet_planes& planes, std::size_t index) -> material_texel {
-    const auto reciprocal = [](float value) static { return value > 0.0F ? 1.0F / value : 0.0F; };
-    const auto largest = [](packed_float4 color) static { return std::max({color.x, color.y, color.z}); };
-    const auto weighed = [](packed_float4 color, float weight) static {
-        color.w = weight;
-        return color;
+auto formed(std::span<const Images> given, std::size_t at, const Window& window, std::uint64_t wanted) -> std::expected<Images, std::string> {
+    const auto& sheet = sheets[at];
+    const Window behind{.center = {-window.center.x, window.center.y}, .texel = window.texel, .columns = window.columns, .rows = window.rows};
+    const std::array neighbors{
+        Neighbor{.sheet = sheet.beneath, .window = window, .planes = {{print_role_reflectance, print_role_beneath}, {print_role_surface, print_role_beneath_relief}}},
+        Neighbor{.sheet = sheet.back, .window = behind, .planes = {{print_role_passed, print_role_back}}}
     };
-    const auto share = [](packed_float4 color) static { return __builtin_elementwise_min(__builtin_elementwise_max(color, packed_float4{}), packed_float4{} + 1.0F); };
-    const auto reflectance = pixel(planes.reflectance, index);
-    const auto shape = pixel(planes.surface, index);
-    const auto specular = pixel(planes.specular, index);
-    const auto transmission = pixel(planes.transmission, index);
-    auto texel = material_texel_unformed();
-    auto& surface = texel.surface;
-    const float metal = std::clamp(transmission.w, 0.0F, 1.0F);
-    const float bare = (surface.ior - 1.0F) / (surface.ior + 1.0F);
-    const auto returned = share(reflectance * reciprocal(1.0F - metal));
-    const auto passed = share(transmission * planes.hanging);
-    const float back = largest(returned);
-    const float through = largest(passed);
-    const float whole = std::min(back + through, 1.0F);
-    surface.base = weighed(returned * (whole * reciprocal(back)), 1.0F);
-    surface.subsurface = weighed(passed * (whole * reciprocal(through)), through * reciprocal(back + through));
-    surface.subsurface_radius.w = 1.0F;
-    surface.conductor = weighed((specular - (1.0F - metal) * bare * bare) * reciprocal(metal), metal);
-    surface.roughness = specular.w;
-    surface.opacity = reflectance.w;
-    surface.thin_wall = 1.0F;
-    surface.thickness = planes.caliper;
-    texel.height = shape.x - planes.caliper;
-    texel.slope = packed_float2{shape.y, shape.z};
-    texel.coat_height = texel.height;
-    texel.coat_slope = texel.slope;
-    return texel;
-}
-
-auto lanes_of(const material_texel& texel) -> std::array<float, lane_count> {
-    const auto& surface = texel.surface;
-    const auto color = surface_color(surface.base, surface.conductor, surface.conductor_weight);
-    const auto normal = material_slope_normal(texel.slope);
-    std::array<float, lane_count> lanes{};
-    const auto lay = [&lanes](std::uint32_t property, std::initializer_list<float> values) { std::ranges::copy(values, std::next(lanes.begin(), property)); };
-    std::ranges::copy(std::bit_cast<std::array<float, sizeof(material_texel) / sizeof(float)>>(texel), lanes.begin());
-    lay(material_property_color, {color.x, color.y, color.z, surface.opacity});
-    lay(material_property_geometry_normal, {normal.x, normal.y, normal.z});
-    lay(material_property_geometry_coat_normal, {normal.x, normal.y, normal.z});
-    lay(material_property_resolved_roughness, {surface.roughness});
-    lay(material_property_joined_roughness, {surface.roughness});
-    lay(material_property_coat_resolved_roughness, {surface.coat_roughness});
-    lay(material_property_haze_resolved_roughness, {surface.haze_roughness});
-    return lanes;
+    std::deque<Images> lent{};
+    Images images{.supplied = given[at].supplied};
+    const auto lend = [&](const Neighbor& neighbor) {
+        return formed(given, neighbor.sheet - 1U, neighbor.window, bits(neighbor.planes | std::views::transform(&Handed::made))).transform([&](Images made) {
+            const auto& held = lent.emplace_back(std::move(made));
+            std::ranges::transform(neighbor.planes, std::back_inserter(images.supplied), [&](const Handed& plane) { return Supplied{.role = plane.read, .image = &held[plane.made]}; });
+        });
+    };
+    auto proof = proof_of(at);
+    proof.process.texel_size = window.texel;
+    proof.process.center = window.center;
+    return each(neighbors | std::views::filter([](const Neighbor& neighbor) static { return neighbor.sheet > 0U; }), lend).and_then([&] {
+        return printed(proof, {.width = window.columns, .height = window.rows, .wanted = wanted}, std::move(images), run);
+    });
 }
 
 // --- [ANSWERS]
@@ -298,67 +230,41 @@ auto answered(std::span<char> reason, Work work) noexcept -> std::uint32_t try {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 struct surface {
-    Job job{};
-    Images pictures{};
-    Images tables{};
+    std::vector<Images> given;
 };
 
 extern "C" auto surface_open(const char* folder, surface** opened, char* reason, std::size_t capacity) -> std::uint32_t {
     return answered({reason, capacity}, [&] {
-        const std::filesystem::path place{folder};
-        auto held = std::make_unique<surface>();
-        stated(held->job);
-        const auto load = [&](const Picture& picture) -> std::expected<void, std::string> {
-            const auto& image = held->pictures.make(picture.role, {.scalar = Image_scalar::float16, .width = picture.columns, .height = picture.rows});
-            return read(place / picture.file, image) ? std::expected<void, std::string>{}
-                                                     : std::unexpected{std::format("the {} holds less than {} by {} pixels", picture.file, picture.columns, picture.rows)};
-        };
-        return each(held->job.pictures, load).and_then([&] { return tables_of(held->job, held->pictures, place); }).transform([&](Images tables) {
-            held->tables = std::move(tables);
-            *opened = held.release();
+        return traverse(std::views::indices(std::size(sheets)), [&](std::size_t at) { return tables_of(at, folder); }).transform([&](std::vector<Images> given) {
+            *opened = std::make_unique<surface>(std::move(given)).release();
         });
     });
 }
 
 extern "C" auto surface_form(const surface* held, const surface_window* window, const std::uint32_t* lanes, std::uint32_t count, float* values, char* reason, std::size_t capacity) -> std::uint32_t {
-    constexpr std::array<std::uint32_t, 4> wanted{print_role_reflectance, print_role_surface, print_role_specular, print_role_transmission};
+    constexpr std::array<std::uint32_t, 4> planes{print_role_reflectance, print_role_surface, print_role_specular, print_role_transmission};
     return answered({reason, capacity}, [&] {
-        auto proof = held->job.proof();
-        const auto middle = [window](double first, std::uint32_t texels, float length) { return static_cast<float>(first + 0.5 * (texels * window->texel - double{length})); };
-        proof.process.texel_size = static_cast<float>(window->texel);
-        proof.process.center = packed_float2{middle(window->x, window->columns, proof.sheet.size.x), middle(window->y, window->rows, proof.sheet.size.y)};
-        return printed(proof, {.width = window->columns, .height = window->rows, .wanted = bits(wanted)}, held->tables, run).transform([&](const Images& images) {
-            struct Rows {
-                Sheet_planes planes;
-                std::uint32_t columns;
-                std::span<const std::uint32_t> lanes;
-                float* values;
+        const auto top = std::size(sheets) - 1U;
+        const auto& proof = *sheets[top].proof;
+        const auto& paper = proof.sheet.paper;
+        const auto middle = [window](double first, std::uint32_t texels, float length) { return static_cast<float>(first + (0.5 * ((texels * window->texel) - double{length}))); };
+        const Window shown{
+            .center = {middle(window->x, window->columns, paper.size.x), middle(window->y, window->rows, paper.size.y)},
+            .texel = static_cast<float>(window->texel),
+            .columns = window->columns,
+            .rows = window->rows
+        };
+        return formed(held->given, top, shown, bits(planes)).and_then([&](const Images& images) -> std::expected<void, std::string> {
+            float caliper = proof.process.stock.weight / proof.process.stock.density;
+            float hanging = 1.0F - paper.contact;
+            std::vector asked(std::from_range, listed(lanes, count));
+            const Bindings bindings{
+                .textures = {&images[planes[0]], &images[planes[1]], &images[planes[2]], &images[planes[3]]},
+                .buffers = {&caliper, &hanging, &count, asked.data(), values},
+                .grid = {window->columns, window->rows, 1U}
             };
-
-            const Rows rows{
-                .planes =
-                    {.reflectance = images[print_role_reflectance],
-                        .surface = images[print_role_surface],
-                        .specular = images[print_role_specular],
-                        .transmission = images[print_role_transmission],
-                        .caliper = proof.process.stock.weight / proof.process.stock.density,
-                        .hanging = 1.0F - proof.sheet.contact},
-                .columns = window->columns,
-                .lanes = {lanes, count},
-                .values = values
-            };
-            emulation_rows_dispatch(
-                window->rows,
-                0U,
-                [](const void* shared, std::uint32_t row) static {
-                    const auto& [planes, columns, asked, texels] = *static_cast<const Rows*>(shared);
-                    std::ranges::for_each(std::views::indices(std::size_t{columns}), [&](std::size_t column) {
-                        const auto index = std::size_t{row} * columns + column;
-                        const auto texel = lanes_of(texel_at(planes, index));
-                        std::ranges::transform(asked, texels + index * asked.size(), [&](std::uint32_t lane) { return texel[lane]; });
-                    });
-                },
-                &rows);
+            return graphics::emulation::dispatch(*graphics::emulation::kernel_named("print_texels"), bindings) ? std::expected<void, std::string>{}
+                                                                                                               : std::unexpected{std::string{"the texels of the print were not read"}};
         });
     });
 }

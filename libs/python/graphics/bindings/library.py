@@ -51,7 +51,7 @@ class NativeLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
     """Functions of a loaded library, which stays loaded while this or a handle it gave lives.
 
     - `files`: Code it computes with, the library first
-    - `failure`: Reads the error a call left, from the function, the name of its status and the pointer it filled
+    - `failure`: Reads the error a call left, from the function, the name of its status and the pointer it filled. The status it gives decides the reason of the fault
     - `pool`: Drains what a call leaves to the object runtime of its host
     """
 
@@ -131,7 +131,7 @@ class NativeLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
             if error and (release := self._release(last.type)) is not None:
                 release(error)
         reasons: Mapping[str, StrEnum] = {**Reason.__members__, **NativeReason.__members__}
-        return Error(Fault.of(reasons.get(status.upper(), Reason.FAILED), subject, failure))
+        return Error(Fault.of(reasons.get(failure.status.upper(), Reason.FAILED), subject, failure, member=failure.control))
 
     def create(self, name: str, subject: object, /, *arguments: object) -> Outcome[Handle]:
         """Calls a function that gives a new object before its error, released once nothing refers to the handle."""
@@ -146,6 +146,16 @@ class NativeLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
             answer = self.functions[name](*arguments)
         handle = ctypes.POINTER(self.records.types.structure(kind)).from_buffer_copy(answer) if isinstance(answer, Buffer) else None
         return self._owned(kind, handle) if handle else None
+
+    def read(self, name: str, /, *arguments: object) -> ctypes.Structure:
+        """Calls a function that answers with a record, or with where one lies for as long as the object it belongs to lives."""
+        result = self.signatures[name].result
+        kind = self.records.types.structure(result.type)
+        with self.pool():
+            answer = self.functions[name](*arguments)
+        if not isinstance(answer, Buffer):
+            raise TypeError(name)
+        return ctypes.POINTER(kind).from_buffer_copy(answer).contents if result.pointer else kind.from_buffer_copy(answer)
 
     def address(self, name: str, /) -> int | None:
         """Returns where a function lies, for a library that calls it."""

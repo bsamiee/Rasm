@@ -28,59 +28,53 @@ pub(crate) fn upgrade(source: &lopdf::Document, delta: &mut lopdf::Document) -> 
     Ok(())
 }
 
-fn projected<'object>(
-    source: &lopdf::Document,
-    objects: impl Iterator<Item = (&'object ObjectId, &'object Object)>,
-) -> Result<Vec<(ObjectId, Object)>, PdfError> {
-    let mut convert = |fields: &Dictionary| {
-        match fields.has(b"GPTS") && matches!(entry(source, fields, keys::SUBTYPE)?.map(Object::as_name).transpose()?, Some(b"GEO")) {
-            false => Ok(None),
-            true => {
-                #[cfg(feature = "geospatial")]
-                {
-                    let mut measure = fields.clone();
-                    geospatial::promote(&mut measure, source).map_err(|error| PdfError::Projection(Box::new(error)))?;
-                    Ok((measure != *fields).then_some(measure))
-                }
-                #[cfg(not(feature = "geospatial"))]
-                {
-                    let gcs = crate::objects::nested(source, fields, &[b"GCS"])?.ok_or(PdfError::Projection)?;
-                    matches!(entry(source, gcs, keys::TYPE)?.map(Object::as_name).transpose()?, Some(b"GEOGCS")).then_some(None).ok_or(PdfError::Projection)
-                }
-            }
-        }
+fn projected<'object>(source: &lopdf::Document, objects: impl Iterator<Item = (&'object ObjectId, &'object Object)>) -> Result<Vec<(ObjectId, Object)>, PdfError> {
+    let mut convert = |fields: &Dictionary| match fields {
+        measure if (measure.has(b"GPTS") || measure.has(b"PCSM")) && matches!(entry(source, measure, keys::SUBTYPE)?.map(Object::as_name).transpose()?, Some(b"GEO")) => cfg_select! {
+            feature = "geospatial" => geospatial::promote(measure, source).map_err(|error| PdfError::Projection(Box::new(error))),
+            _ => {{
+                let gcs = crate::objects::nested(source, measure, &[b"GCS"])?.ok_or(PdfError::Projection)?;
+                (gcs.get_deref(keys::TYPE, source)?.as_name()? == b"GEOGCS").ok_or(PdfError::Projection)?;
+                Ok(None)
+            }}
+        },
+        _ => Ok(None),
     };
-    objects.filter_map(|(&id, value)| graph::changed(value, &mut convert).transpose().map(|object| object.map(|value| (id, value)))).collect()
+    objects.filter_map(|(&id, value)| graph::changed(value, &mut convert).transpose().map(|result| result.map(|updated| (id, updated)))).collect()
 }
 
-fn append_viewports(
-    document: &Document,
-    additions: Vec<(ObjectId, Dictionary)>,
-    configure: impl FnOnce(&lopdf::Document) -> Result<Option<Dictionary>, PdfError>,
-) -> Result<Document, PdfError> {
-    match additions.as_slice() {
+fn append_viewports(document: &Document, additions: Vec<(ObjectId, Dictionary)>, configure: impl FnOnce(&lopdf::Document) -> Result<Option<Dictionary>, PdfError>) -> Result<Document, PdfError> {
+    match additions {
         [] => Ok(document.clone()),
-        _ => document.revise(|prior, delta| {
-            additions.into_iter().try_for_each(|(id, viewport)| {
-                let sheet = match delta.objects.entry(id) {
-                    Entry::Occupied(sheet) => sheet.into_mut(),
-                    Entry::Vacant(slot) => {
-                        let mut sheet = prior.get_dictionary(id)?.clone();
-                        let viewports = entry(prior, &sheet, keys::VP)?.map(Object::as_array).transpose()?.cloned().unwrap_or_default();
-                        sheet.set(keys::VP, viewports);
-                        slot.insert(Object::Dictionary(sheet))
-                    }
-                };
-                sheet.as_dict_mut()?.get_mut(keys::VP)?.as_array_mut()?.push(viewport.into());
-                Ok::<_, PdfError>(())
-            })?;
-            configure(prior)?.map(|catalog| {
-                let root = prior.trailer.get(keys::ROOT)?.as_reference()?;
-                delta.set_object(root, catalog);
-                Ok::<_, lopdf::Error>(())
-            }).transpose()?;
-            Ok(())
-        }).map(|(document, ())| document),
+        additions => document
+            .revise(|prior, delta| {
+                additions.into_iter().try_for_each(|(id, viewport)| append(prior, delta, id, viewport))?;
+                configure(prior)?
+                    .map(|catalog| {
+                        let root = prior.trailer.get(keys::ROOT)?.as_reference()?;
+                        delta.set_object(root, catalog);
+                        Ok::<_, lopdf::Error>(())
+                    })
+                    .transpose()?;
+                Ok(())
+            })
+            .map(|(document, ())| document),
     }
 }
 
+fn append(prior: &lopdf::Document, delta: &mut lopdf::Document, id: ObjectId, viewport: Dictionary) -> Result<(), lopdf::Error> {
+    let page = match delta.objects.entry(id) {
+        Entry::Occupied(page) => page.into_mut(),
+        Entry::Vacant(slot) => slot.insert(Object::Dictionary(prior.get_dictionary(id)?.clone())),
+    }
+    .as_dict_mut()?;
+    match page.as_hashmap_mut().get_mut(keys::VP) {
+        Some(Object::Array(views)) => views.push(viewport.into()),
+        _ => {
+            let mut views = entry(prior, page, keys::VP)?.map(Object::as_array).transpose()?.cloned().unwrap_or_default();
+            views.push(viewport.into());
+            page.set(keys::VP, views);
+        }
+    }
+    Ok(())
+}

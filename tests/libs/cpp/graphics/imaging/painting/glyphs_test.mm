@@ -32,12 +32,14 @@ constexpr std::uint32_t side = 4U;
 
 auto glyph_page(std::uint32_t count, std::uint32_t areas) -> imaging_glyph_page {
     return {
-        .text = {1.0F, 1.0F, 1.0F, 1.0F},
-        .paper = {0.0F, 0.0F, 0.0F, 1.0F},
+        .text = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+        .inking = 1.0F,
+        .covering = 1.0F,
         .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F},
         .coloring = glyph_coloring_code_text,
         .shaping = 1.0F,
-        .cell = {1.0F, 1.0F},
+        .size = 1.0F,
+        .aspect = 1.0F,
         .side = side,
         .count = count,
         .areas = areas
@@ -105,8 +107,8 @@ TEST_CASE("Dark text on light paper takes more ink where the picture is darker",
             return std::array{light, light, light, 1.0F};
         });
         auto page = glyph_page(characters.size(), 2U);
-        page.text = dark ? packed_float4{0.0F, 0.0F, 0.0F, 1.0F} : page.text;
-        page.paper = dark ? packed_float4{1.0F, 1.0F, 1.0F, 1.0F} : page.paper;
+        page.text = dark ? packed_float3{} : page.text;
+        page.paper = dark ? packed_float3{.x = 1.0F, .y = 1.0F, .z = 1.0F} : page.paper;
         const auto choices = printed(stage, picture, sheet_of(stage, 3U, characters), page, imaging_glyph_role_choices);
         CHECK_THAT((std::array{choices[0][0], choices[1][0], choices[2][0]}), Catch::Matchers::RangeEquals(dark ? std::array{2.0F, 1.0F, 0.0F} : std::array{0.0F, 1.0F, 2.0F}));
     }

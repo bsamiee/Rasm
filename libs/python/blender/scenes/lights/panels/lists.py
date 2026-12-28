@@ -1,27 +1,30 @@
 """Emitter selection, solo visibility, bulk adjustment, and the native lights list."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from functools import partial
 from itertools import chain
-from typing import Annotated
+from typing import Annotated, Final
 
 from bl_ui.space_view3d import VIEW3D_MT_select_object
 import bpy
 from expression import Ok, Option, option, try_downcast
 import msgspec
+import numpy
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.data_paths import DataPath
-from rasm.addons.layout.properties import Property
+from rasm.addons.layout.properties import DataPath, Property
+from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lists import UIList
 from rasm.addons.menus import Append
+from rasm.addons.operators.dialogs import ScopeForm
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.operators.scopes import ScopeForm
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.scopes import active_object, Scenes
 from rasm.datablocks.rna.structs import bpy_type, context_member
 from rasm.datablocks.rna.values import Value
@@ -32,6 +35,10 @@ from rasm.lights.emitters import emitters, emitting, objects_in, strengths
 from rasm.lights.photometry import TEMPERATURE
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.transactions import commit
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+EMITTERS: Final = Resource[dict[int, frozenset[int]]](made=lambda _addon: nullcontext({}), file_scoped=True)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -55,9 +62,16 @@ class Emissives(ScopeForm):
 class LightList(msgspec.Struct, frozen=True, kw_only=True):
     """Emitter list with solo, bulk, and select operators."""
 
-    def declarations(self, _addon: Addon) -> Outcome[Declarations]:
-        """Returns the emissive select menu entry and the light list panel."""
-        return bpy_type(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(lambda menu: (Append(target=menu, items=(Button(emissives_select),)), self.panel))
+    def declarations(self, addon: Addon) -> Outcome[Declarations]:
+        """Returns the emissive select menu entry, the light list panel and what finds the emitters again after an edit."""
+
+        def edited(_scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
+            EMITTERS[addon].clear()
+            return Ok(None)
+
+        watched = (bpy.types.Scene, bpy.types.Collection, bpy.types.Object, bpy.types.Light, bpy.types.Material, bpy.types.NodeTree)
+        updates = Handler(bpy.app.handlers.depsgraph_update_post, when_updated(watched, edited))
+        return bpy_type(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(lambda menu: (EMITTERS, updates, Append(target=menu, items=(Button(emissives_select),)), self.panel))
 
     @property
     def panel(self) -> Panel:
@@ -86,7 +100,7 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
                     ),
                     side=(Button(light_solo), Button(light_unsolo)),
                     sort_by="type",
-                    where=lambda _addon, _context, _ui, item: Ok(emitting(item)),
+                    where=lambda addon, context, _ui, items: context_member(context, bpy.types.Scene).map(partial(_shown, addon, items)),
                 ),
                 *(
                     Property(DataPath(kind, member, owner=partial(light, kind)))
@@ -107,6 +121,17 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _shown(addon: Addon, items: "bpy.types.bpy_prop_collection[bpy.types.Object]", scene: bpy.types.Scene, /) -> list[bool]:
+    """Returns which objects of the scene emit, found once until an edit, as a scene can hold thousands and the list asks at each redraw."""
+    found, scene_uid = EMITTERS[addon], scene.session_uid
+    if scene_uid not in found:
+        found[scene_uid] = frozenset(item.session_uid for item in emitters(scene))
+    uids = numpy.empty(len(items), numpy.int32)
+    items.foreach_get("session_uid", uids)
+    shown: list[bool] = numpy.isin(uids, tuple(found[scene_uid])).tolist()
+    return shown
 
 
 def select_only(chosen_items: frozenset[bpy.types.Object], view_layer: bpy.types.ViewLayer) -> Outcome[None]:

@@ -1,6 +1,7 @@
-"""Native File Output path and label edits."""
+"""Text edits over the paths, item names and labels of File Output nodes."""
 
 from collections.abc import Callable, Iterable
+from contextlib import ExitStack
 from functools import partial
 from itertools import chain, count
 import re
@@ -19,6 +20,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.transactions import commit
 from rasm.render_jobs.outputs import stepped
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -46,11 +48,11 @@ class Bump(bpy.types.PropertyGroup):
 
 
 class Rename(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Native string owner with its original and requested text."""
+    """Text of a node or of one of its items, as it is and as it is asked for."""
 
     node: bpy.types.Node
     owner: bpy.types.Node | bpy.types.NodeCompositorFileOutputItem
-    prop: bpy.types.StringProperty
+    member: str
     before: str
     requested: str
 
@@ -58,60 +60,81 @@ class Rename(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def planned_edits(node: bpy.types.CompositorNodeOutputFile | bpy.types.NodeFrame, transform: Callable[[str], Outcome[Option[str]]]) -> Outcome[tuple[Rename, ...]]:
-    """Plans original requests for native node strings and File Output item names."""
-    texts = tuple(prop for prop in rna_definition(node).properties if isinstance(prop, bpy.types.StringProperty) and (prop.is_path_supports_templates or prop.identifier == "label"))
-    items = tuple(
-        (item, prop) for item in (node.file_output_items if isinstance(node, bpy.types.CompositorNodeOutputFile) else ()) for prop in option.of_optional(rna_definition(item).name_property).to_list()
-    )
-    return accumulated(
-        transform(before).map(lambda changed: tuple(Rename(node=node, owner=owner, prop=prop, before=before, requested=request) for request in changed.to_list()))
-        for owner, prop in (*((node, prop) for prop in texts), *items)
-        for before in (getattr(owner, prop.identifier),)
-    ).map(lambda groups: tuple(chain.from_iterable(groups)))
+def replace_in_paths(nodes: Iterable[bpy.types.Node], find: str, replacement: str, /, *, regex: bool = False, case: bool = False, scope: ExitStack | None = None) -> Outcome[int]:
+    r"""Replaces text in the paths, item names and labels of File Output nodes, and in the labels of frames.
+
+    Args:
+        nodes: Nodes to edit. Those of another kind stay as they are.
+        find: Text to look for.
+        replacement: Text in its place, with groups as `\1` or `\g<name>` under `regex`.
+        regex: Whether `find` is a Python regular expression.
+        case: Whether upper and lower case have to match.
+        scope: Scope that puts the texts back when it closes.
+
+    Returns:
+        How many texts changed, or the faults of a pattern or of a name Blender refused, which leave every node as it was.
+    """
+    return replacements(nodes, find, replacement, regex=regex, case=case).bind(partial(_renamed, scope))
 
 
-def planned_replacements(nodes: Iterable[bpy.types.Node], properties: Replace) -> Outcome[tuple[Rename, ...]]:
-    """Plans every string edit before writes."""
-    replacement = properties.replace
+def step_versions(nodes: Iterable[bpy.types.Node], offset: int = 1, /, *, scope: ExitStack | None = None) -> Outcome[int]:
+    """Moves the version in the paths, item names and labels of File Output nodes, `v007` to `v008`, each keeping its digits.
 
-    insert: Callable[[re.Match[str]], str] = (lambda found: found.expand(replacement)) if properties.regex else (lambda _: replacement)
+    Returns:
+        How many texts changed, or the faults of a name Blender refused, which leave every node as it was.
+    """
+    return _planned(nodes, lambda text: Ok(stepped(text, offset))).bind(partial(_renamed, scope))
+
+
+def replacements(nodes: Iterable[bpy.types.Node], find: str, replacement: str, /, *, regex: bool, case: bool) -> Outcome[tuple[Rename, ...]]:
+    """Returns each text a replacement changes, before anything is written."""
+    insert: Callable[[re.Match[str]], str] = (lambda found: found.expand(replacement)) if regex else (lambda _: replacement)
 
     def substituted(pattern: re.Pattern[str], text: str) -> Outcome[Option[str]]:
         try:
-            changed = pattern.sub(insert, text)
+            return Ok(Some(pattern.sub(insert, text)))
         except (IndexError, re.PatternError) as error:
             return Error(Fault.of(Reason.INVALID, replacement, error))
-        return Ok(Some(changed).filter(lambda value: value != text))
 
     return (
-        catch(re.compile, exception=re.PatternError)(properties.find if properties.regex else re.escape(properties.find), 0 if properties.case else re.IGNORECASE)
-        .map_error(partial(Fault.of, Reason.INVALID, properties.find))
-        .bind(lambda pattern: accumulated(planned_edits(node, partial(substituted, pattern)) for node in nodes if isinstance(node, bpy.types.CompositorNodeOutputFile | bpy.types.NodeFrame)))
-        .map(lambda groups: tuple(chain.from_iterable(groups)))
+        catch(re.compile, exception=re.PatternError)(find if regex else re.escape(find), 0 if case else re.IGNORECASE)
+        .map_error(partial(Fault.of, Reason.INVALID, find))
+        .bind(lambda pattern: _planned(nodes, partial(substituted, pattern)))
     )
 
 
-def applied_renames(renames: tuple[Rename, ...], unmatched: str) -> Outcome[OperatorResult]:
-    """Writes original requests after freeing renamed items for swaps, unchanged when every request matches its current text."""
-    match tuple(rename for rename in renames if rename.requested != rename.before):
-        case ():
-            return Ok(Cancelled(reason=unmatched))
-        case changed:
-            taken = {
-                *(rename.before for rename in changed),
-                *(rename.requested for rename in changed),
-                *(item.name for rename in changed if isinstance(rename.node, bpy.types.CompositorNodeOutputFile) for item in rename.node.file_output_items),
-            }
+def _planned(nodes: Iterable[bpy.types.Node], transform: Callable[[str], Outcome[Option[str]]]) -> Outcome[tuple[Rename, ...]]:
+    def texts(node: bpy.types.Node) -> Iterable[tuple[bpy.types.Node | bpy.types.NodeCompositorFileOutputItem, str]]:
+        own = (prop.identifier for prop in rna_definition(node).properties if isinstance(prop, bpy.types.StringProperty) and (prop.is_path_supports_templates or prop.identifier == "label"))
+        items = node.file_output_items if isinstance(node, bpy.types.CompositorNodeOutputFile) else ()
+        return (*((node, member) for member in own), *((item, prop.identifier) for item in items for prop in option.of_optional(rna_definition(item).name_property).to_list()))
 
-            def reported(writes: tuple[Outcome[object], ...]) -> Outcome[OperatorResult]:
-                return Finished.of(writes, reports=(("INFO", f"Requested {len(changed)} fields across {len({rename.node.name for rename in changed})} nodes"),))
+    return accumulated(
+        transform(before).map(lambda changed: tuple(Rename(node=node, owner=owner, member=member, before=before, requested=text) for text in changed.to_list() if text != before))
+        for node in nodes
+        if isinstance(node, bpy.types.CompositorNodeOutputFile | bpy.types.NodeFrame)
+        for owner, member in texts(node)
+        for before in (getattr(owner, member),)
+    ).map(lambda groups: tuple(chain.from_iterable(groups)))
 
-            return accumulated(
-                write(rename.owner, {rename.prop.identifier: next(f"{index}{'_' * number}" for number in count() if f"{index}{'_' * number}" not in taken)})
-                for index, rename in enumerate(changed)
-                if rename.owner is not rename.node
-            ).bind(lambda _: reported(tuple(write(rename.owner, {rename.prop.identifier: rename.requested}) for rename in changed)))
+
+def _renamed(scope: ExitStack | None, renames: tuple[Rename, ...]) -> Outcome[int]:
+    """Writes every text, after giving each renamed item a name nothing has, so that two items can trade theirs."""
+    taken = {
+        *(text for rename in renames for text in (rename.before, rename.requested)),
+        *(item.name for rename in renames if isinstance(rename.node, bpy.types.CompositorNodeOutputFile) for item in rename.node.file_output_items),
+    }
+    free = (next(name for number in count() if (name := f"{index}{'_' * number}") not in taken) for index in range(len(renames)))
+    with ExitStack() as rollback:
+        parted = accumulated(write(rename.owner, {rename.member: name}, scope=rollback) for rename, name in zip(renames, free, strict=True) if rename.owner is not rename.node)
+        return commit(parted.bind(lambda _: accumulated(write(rename.owner, {rename.member: rename.requested}, scope=rollback) for rename in renames)).map(lambda _: len(renames)), rollback, scope)
+
+
+# --- [COMMANDS]
+
+
+def _answer(unchanged: str, changed: int) -> OperatorResult:
+    return Finished(reports=(("INFO", f"Changed {changed} paths and names"),)) if changed else Cancelled(reason=unchanged)
 
 
 @Operator.of(
@@ -120,7 +143,7 @@ def applied_renames(renames: tuple[Rename, ...], unmatched: str) -> Outcome[Oper
     icon="FILE_REFRESH",
     invoke=Popup[Replace].dialog(
         partial(bpy.types.WindowManager.invoke_props_dialog, width=400),
-        message=lambda call: planned_replacements(call.context.selected_nodes, call.properties).map(
+        message=lambda call: replacements(call.context.selected_nodes, call.properties.find, call.properties.replace, regex=call.properties.regex, case=call.properties.case).map(
             lambda renames: "\n".join(f"{rename.node.name} · {rename.before} → {rename.requested}" for rename in renames)
         ),
         suppressible=True,
@@ -128,7 +151,8 @@ def applied_renames(renames: tuple[Rename, ...], unmatched: str) -> Outcome[Oper
 )
 def output_replace(call: Call[Replace]) -> Outcome[OperatorResult]:
     """Replace text in selected paths, labels, and item names."""
-    return planned_replacements(call.context.selected_nodes, call.properties).bind(lambda renames: applied_renames(renames, "No selected path holds find text"))
+    held = call.properties
+    return replace_in_paths(call.context.selected_nodes, held.find, held.replace, regex=held.regex, case=held.case).map(partial(_answer, "No selected path holds find text"))
 
 
 @Operator.of(
@@ -140,13 +164,9 @@ def output_replace(call: Call[Replace]) -> Outcome[OperatorResult]:
 )
 def output_version(call: Call[Bump]) -> Outcome[OperatorResult]:
     """Move version tokens in active File Output node."""
-    match call.context.active_node:
-        case bpy.types.CompositorNodeOutputFile() as node:
-            return planned_edits(node, lambda text: Ok(stepped(text, call.properties.offset))).bind(lambda renames: applied_renames(renames, "No version token in node paths"))
-        case _:
-            return Error(Fault.of(Reason.ABSENT, "bpy.context", member="active_node"))
+    return step_versions(option.of_optional(call.context.active_node).to_list(), call.properties.offset).map(partial(_answer, "No version token in node paths"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bump", "Rename", "Replace", "applied_renames", "output_replace", "output_version", "planned_edits", "planned_replacements"]
+__all__ = ["replace_in_paths", "step_versions"]

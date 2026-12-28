@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -14,7 +14,7 @@ enum { material_draft_tallied = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_draft_letter {
+typedef struct SUBJECT(pattern) material_draft_letter {
     uint32_t raised PARAMETER(parameter_unit_one, 0, 1, "1 where the warp passes over the weft");
 } material_draft_letter;
 
@@ -26,22 +26,22 @@ typedef struct material_draft_square {
 
 ROWS(material_draft_square);
 
-typedef struct material_threaded_end {
+typedef struct SUBJECT(pattern) material_threaded_end {
     uint32_t shaft PARAMETER(parameter_unit_one, 1, 65535, "Shaft the end is drawn through, a column of the squares counted from 1");
 } material_threaded_end;
 
 ROWS(material_threaded_end);
 
-typedef struct material_trodden_pick {
+typedef struct SUBJECT(pattern) material_trodden_pick {
     uint32_t treadle PARAMETER(parameter_unit_one, 1, 65535, "Treadle pressed for the pick, a row of the squares counted from 1");
 } material_trodden_pick;
 
 ROWS(material_trodden_pick);
 
-typedef struct material_draft {
+typedef struct SUBJECT(pattern) material_draft {
     material_draft_letter_rows letters MEANING("What the letters of the squares stand for");
-    material_draft_square_rows squares MEANING(
-        "Drawing on squared paper, its first row the first pick. With a threading and a treadling it is the tie-up, with a threading alone the lift plan, with neither every crossing of the repeat");
+    material_draft_square_rows squares MEANING("Drawing on squared paper, its first row the first pick. With a threading and a treadling it is the tie-up, with a threading alone the lift plan, with "
+                                               "neither every crossing of the repeat");
     uint32_t columns PARAMETER(parameter_unit_one, 1, 65535, "Squares in one row: shafts under a threading, ends of the repeat without one");
     uint32_t reserved;
     material_threaded_end_rows threading MEANING("Shaft of each end of the repeat in turn");

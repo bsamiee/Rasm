@@ -8,6 +8,8 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <numbers>
+#include <ranges>
 #include <span>
 #include <string>
 #include <utility>
@@ -20,6 +22,9 @@
 
 extern "C" {
 #include "graphics/imaging/filters/blur.h"
+#include "graphics/imaging/filters/convolution.h"
+#include "graphics/imaging/filters/edges.h"
+#include "graphics/shading/textures.h"
 }
 
 namespace bench::imaging {
@@ -105,6 +110,87 @@ auto smeared(bool turning, float dispersion) {
     };
 }
 
+auto correlated(std::vector<imaging_correlation_filter> filters, std::vector<float> weights, imaging_correlation_joining joining, std::function<bool(std::span<const Texel>)> holds) {
+    struct Bank {
+        std::vector<imaging_correlation_filter> filters;
+        std::vector<float> weights;
+        imaging_correlation correlation;
+    };
+
+    const auto bank = std::make_shared<Bank>(Bank{.filters = std::move(filters), .weights = std::move(weights), .correlation = {}});
+    bank->correlation = {
+        .filters = bank->filters.data(),
+        .filter_count = bank->filters.size(),
+        .weights = bank->weights.data(),
+        .weight_count = bank->weights.size(),
+        .joining = joining,
+        .gain = 1.0F,
+        .across = metal_wrap_mode_code_clamp,
+        .down = metal_wrap_mode_code_clamp
+    };
+    return [bank, holds = std::move(holds)](const benchmark::State&) -> Work {
+        return {
+            .planner = graphics::scheduling::planner_of(imaging_correlation_plan),
+            .record = std::shared_ptr<const void>{bank, &bank->correlation},
+            .picture = imaging_correlation_role_answer,
+            .given = {{.role = imaging_correlation_role_picture, .texel = painted}},
+            .holds = holds
+        };
+    };
+}
+
+constexpr auto square(std::uint32_t side) -> imaging_correlation_filter {
+    return {.width = side, .height = side, .left = -static_cast<std::int32_t>(side / 2U), .top = -static_cast<std::int32_t>(side / 2U)};
+}
+
+auto cone(std::uint32_t side) -> std::vector<float> {
+    const auto middle = 0.5F * static_cast<float>(side - 1U);
+    const auto height = [=](std::uint32_t at) { return 1.0F + middle - std::hypot(static_cast<float>(at % side) - middle, static_cast<float>(at / side) - middle) / std::numbers::sqrt2_v<float>; };
+    const auto taps = std::views::indices(side * side) | std::views::transform(height);
+    const auto total = std::ranges::fold_left(taps, 0.0F, std::plus{});
+    return taps | std::views::transform([=](float tap) { return tap / total; }) | std::ranges::to<std::vector>();
+}
+
+auto contoured(const benchmark::State&) -> Work {
+    constexpr std::uint32_t side = 64U;
+
+    struct Scene {
+        std::array<imaging_contour_mark, 3> marks;
+        imaging_contour_stroke stroke;
+        imaging_contours contours;
+    };
+
+    const auto turned = [](std::uint32_t x, std::uint32_t y) static { return (x / side + y / side) % 2U != 0U; };
+    const auto scene = std::make_shared<Scene>(Scene{
+        .marks = {{{.kind = imaging_contour_kind_fraction, .limit = 0.0F}, {.kind = imaging_contour_kind_crease, .limit = 0.5548F}, {.kind = imaging_contour_kind_silhouette, .limit = 0.15F}}},
+        .stroke =
+            {.line = {.color = {0.1F, 0.1F, 0.1F, 1.0F}, .width = 2.0F, .meters = 0.0F, .alignment = 0.0F, .wobble = 0.0F, .breaks = 0.0F, .spacing = 0.0F, .seed = 0U},
+                .marks = 3U,
+                .fields = nullptr},
+        .contours = {}
+    });
+    scene->contours = {
+        .strokes = &scene->stroke,
+        .stroke_count = 1U,
+        .marks = scene->marks.data(),
+        .mark_count = scene->marks.size(),
+        .sheet = {.lens = {}, .canvas = {}, .paper = {1.0F, 1.0F, 1.0F, 1.0F}, .kept = 1.0F}
+    };
+    const auto meters = [=](std::uint32_t x, std::uint32_t y) { return texel_of(turned(x, y) ? 4.0F : 8.0F, 0.0F, 0.0F); };
+    const auto shown = [](float light) { return [light](const Texel& texel) { return std::abs(float{texel.lanes[0]} - light) <= 0.01F; }; };
+    return {
+        .planner = graphics::scheduling::planner_of(imaging_contours_plan),
+        .record = std::shared_ptr<const void>{scene, &scene->contours},
+        .picture = imaging_contour_role_drawing,
+        .given =
+            {{.role = imaging_contour_role_depth, .texel = meters},
+                {.role = imaging_contour_role_guide, .texel = [=](std::uint32_t x, std::uint32_t y) { return texel_of(turned(x, y) ? 0.25F : 0.5F, 0.0F, 0.0F); }},
+                {.role = imaging_contour_role_guide + 1U, .texel = [=](std::uint32_t x, std::uint32_t y) { return turned(x, y) ? texel_of(1.0F, 0.0F, 0.0F) : texel_of(0.0F, 0.0F, 1.0F); }},
+                {.role = imaging_contour_role_guide + 2U, .texel = meters}},
+        .holds = [=](std::span<const Texel> texels) { return std::ranges::any_of(texels, shown(0.1F)) && std::ranges::any_of(texels, shown(1.0F)); }
+    };
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -119,6 +205,17 @@ auto register_filters(const std::expected<std::shared_ptr<Bench_context>, std::s
     add("imaging/path_blur/straight", smeared(false, 0.0F));
     add("imaging/path_blur/parted", smeared(false, 1.0F));
     add("imaging/path_blur/turning", smeared(true, 0.0F));
+    std::ranges::for_each(std::array{3U, 9U, 15U}, [&](std::uint32_t side) {
+        add("imaging/correlation/square/" + std::to_string(side), correlated({square(side)}, cone(side), imaging_correlation_joining_sum, unchanged));
+        add("imaging/correlation/parted/" + std::to_string(side),
+            correlated({square(side)}, std::vector(std::size_t{side} * side, 1.0F / static_cast<float>(side * side)), imaging_correlation_joining_sum, unchanged));
+    });
+    add("imaging/correlation/gradients",
+        correlated({square(3U), square(3U)},
+            {-3.0F, 0.0F, 3.0F, -10.0F, 0.0F, 10.0F, -3.0F, 0.0F, 3.0F, -3.0F, -10.0F, -3.0F, 0.0F, 0.0F, 0.0F, 3.0F, 10.0F, 3.0F},
+            imaging_correlation_joining_norm,
+            [](std::span<const Texel> texels) static { return std::ranges::all_of(texels, [](const Texel& texel) static { return std::abs(float{texel.lanes[0]}) <= 0.02F; }); }));
+    add("imaging/contours/parted", contoured);
 }
 
 }

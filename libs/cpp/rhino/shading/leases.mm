@@ -24,7 +24,6 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "engine.hpp"
 #include "graphics/materials/texel.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
@@ -34,6 +33,7 @@
 #include "rhino/boundary.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
+#include "rhino/viewport/passes.hpp"
 #include "sights.hpp"
 #include "surfaces.h"
 
@@ -45,58 +45,15 @@ namespace rhino::shading {
 
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr rhino_shading_bound unseen{.left = std::numeric_limits<std::uint32_t>::max(), .top = std::numeric_limits<std::uint32_t>::max(), .right = 0U, .bottom = 0U, .pixels = 0U};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [RASTER]
-
-auto bound_table(id<MTLDevice> device, std::span<const id<MTLBuffer>> buffers) -> std::expected<id<MTL4ArgumentTable>, graphics::scheduling::Failure> {
-    MTL4ArgumentTableDescriptor* const slots = [MTL4ArgumentTableDescriptor new];
-    slots.maxBufferBindCount = buffers.size();
-    NSError* error = nil;
-    const auto made = [device newArgumentTableWithDescriptor:slots error:&error];
-    return graphics::scheduling::required<id<MTL4ArgumentTable>>(made, error, "no argument table", graphics::scheduling::Cause::out_of_memory).transform([&](id<MTL4ArgumentTable> table) {
-        std::ranges::for_each(std::views::indices(buffers.size()), [&](std::size_t slot) { [table setAddress:buffers[slot].gpuAddress atIndex:slot]; });
-        return table;
-    });
-}
-
-auto target_pass(id<MTLTexture> triangles, id<MTLTexture> depth) -> MTL4RenderPassDescriptor* {
-    MTL4RenderPassDescriptor* const description = [MTL4RenderPassDescriptor new];
-    description.colorAttachments[0].texture = triangles;
-    description.colorAttachments[0].loadAction = MTLLoadActionClear;
-    description.colorAttachments[0].storeAction = MTLStoreActionStore;
-    description.colorAttachments[0].clearColor = MTLClearColorMake(static_cast<double>(rhino_shading_absent), 0.0, 0.0, 0.0);
-    description.depthAttachment.texture = depth;
-    description.depthAttachment.loadAction = MTLLoadActionClear;
-    description.depthAttachment.storeAction = MTLStoreActionStore;
-    description.depthAttachment.clearDepth = 1.0;
-    return description;
-}
-
-auto draw_triangles(const Engine& engine, const Sight& sight, id<MTL4RenderCommandEncoder> encoder, id<MTL4ArgumentTable> table) -> void {
-    [encoder setArgumentTable:table atStages:MTLRenderStageVertex | MTLRenderStageFragment];
-    [encoder setDepthStencilState:engine.nearest()];
-    [encoder setCullMode:MTLCullModeNone];
-    std::ranges::for_each(std::views::indices(sight.draws.size()), [&](std::size_t index) {
-        const Draw& draw = sight.draws[index];
-        const auto offset = draw.triangles.first * 3UZ * sizeof(std::uint32_t);
-        [encoder setRenderPipelineState:engine.raster(!draw.sections.empty())];
-        [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle
-                            indexCount:draw.triangles.count * 3UZ
-                             indexType:MTLIndexTypeUInt32
-                           indexBuffer:draw.piece->corners.gpuAddress + offset
-                     indexBufferLength:draw.piece->corners.length - offset
-                         instanceCount:1U
-                            baseVertex:0
-                          baseInstance:index];
-    });
-}
-
-// --- [AREAS]
 
 auto areas_of(const Sight& sight, std::span<const rhino_shading_bound> bounds) -> std::vector<rhino_shading_area> {
     struct Extent {
-        rhino_shading_bound bound{.left = std::numeric_limits<std::uint32_t>::max(), .top = std::numeric_limits<std::uint32_t>::max(), .right = 0U, .bottom = 0U, .pixels = 0U};
+        rhino_shading_bound bound{unseen};
         rhino_status status{rhino_status_done};
     };
 
@@ -120,75 +77,102 @@ auto areas_of(const Sight& sight, std::span<const rhino_shading_bound> bounds) -
     });
     return slots | std::views::transform([](const auto& entry) static {
         const auto& [slot, extent] = entry;
-        const auto& bound = extent.bound;
-        const bool seen = bound.pixels > 0U;
+        const auto [left, top, right, bottom, pixels] = extent.bound.pixels > 0U ? extent.bound : rhino_shading_bound{};
         return rhino_shading_area{
-            .slot = slot,
-            .first_pixel_x = seen ? bound.left : 0U,
-            .first_pixel_y = seen ? bound.top : 0U,
-            .pixel_width = seen ? bound.right - bound.left : 0U,
-            .pixel_height = seen ? bound.bottom - bound.top : 0U,
-            .visible_pixels = bound.pixels,
-            .status = extent.status
+            .slot = slot, .first_pixel_x = left, .first_pixel_y = top, .pixel_width = right - left, .pixel_height = bottom - top, .visible_pixels = pixels, .status = extent.status
         };
     }) | std::ranges::to<std::vector>();
 }
 
 }
 
+// --- [ENGINE]
+
+Engine::Engine(std::shared_ptr<graphics::scheduling::Queue> queue, id<MTLLibrary> library)
+    : queue_{std::move(queue)}, library_{library}, pipelines_{library.device}, place_{[library newFunctionWithName:@"rhino_shading_place"]} {}
+
+auto Engine::open(id<MTLDevice> device) -> std::expected<std::shared_ptr<Engine>, values::Rhino_error> {
+    return viewport::library_of(device).and_then([device](id<MTLLibrary> library) {
+        return graphics::scheduling::required<id<MTL4CommandQueue>>([device newMTL4CommandQueue], nil, "the device opened no command queue")
+            .and_then([&](id<MTL4CommandQueue> commands) { return graphics::scheduling::Queue::open(commands, {.libraries = std::span{&library, 1UZ}}); })
+            .transform([&](std::shared_ptr<graphics::scheduling::Queue> queue) { return std::shared_ptr<Engine>{new Engine{std::move(queue), library}}; })
+            .transform_error(viewport::refusal_of);
+    });
+}
+
+auto Engine::run(std::span<const graphics::scheduling::Step> steps) const -> std::expected<void, values::Rhino_error> {
+    return queue_->submit([&](graphics::scheduling::Schedule& schedule) { return schedule.run(steps); }, {.pace = scheduling_pace_frame}).transform_error(viewport::refusal_of);
+}
+
+auto Engine::stage(const Appearance& appearance) -> std::expected<viewport::Stage, values::Rhino_error> {
+    const std::unique_lock held{gate_};
+    const auto found = fragments_.find(appearance);
+    const auto specialized = [&] {
+        MTLFunctionConstantValues* const constants = [MTLFunctionConstantValues new];
+        [constants setConstantValues:appearance.channels.data() type:MTLDataTypeUInt4 withRange:NSMakeRange(rhino_shading_constant_channels, appearance.channels.size() / 4UZ)];
+        [constants setConstantValue:&appearance.cut type:MTLDataTypeBool atIndex:rhino_shading_constant_cuts];
+        [constants setConstantValue:&appearance.translucent type:MTLDataTypeBool atIndex:rhino_shading_constant_translucent];
+        [constants setConstantValue:&appearance.finished type:MTLDataTypeBool atIndex:rhino_shading_constant_finished];
+        NSError* error = nil;
+        const id<MTLFunction> made = [library_ newFunctionWithName:@"rhino_shading_composite" constantValues:constants error:&error];
+        return graphics::scheduling::required<id<MTLFunction>>(made, error, "no composite takes these maps").transform_error(viewport::refusal_of).transform([&](id<MTLFunction> function) {
+            return fragments_.emplace(appearance, function).first->second;
+        });
+    };
+    const auto fragment = found != fragments_.end() ? std::expected<id<MTLFunction>, values::Rhino_error>{found->second} : specialized();
+    return fragment.transform([&](id<MTLFunction> function) { return viewport::Stage{.vertex = place_, .fragment = function}; });
+}
+
 // --- [PIXELS]
 
 auto Pixels::of(Engine& engine, std::shared_ptr<const Sight> sight) -> std::expected<std::shared_ptr<const Pixels>, values::Rhino_error> {
-    const auto device = engine.device();
     const auto extent = MTLSizeMake(static_cast<NSUInteger>(sight->size.cx), static_cast<NSUInteger>(sight->size.cy), 1U);
     const auto target = [&](MTLPixelFormat format) { return graphics::scheduling::Shape{.format = format, .extent = extent, .usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead}; };
     auto [draws, cuts] = sight->records();
-    const std::vector<rhino_shading_bound> unseen(
-        std::max(draws.size(), 1UZ), {.left = std::numeric_limits<std::uint32_t>::max(), .top = std::numeric_limits<std::uint32_t>::max(), .right = 0U, .bottom = 0U, .pixels = 0U});
-    graphics::scheduling::Storing storing{.device = device};
+    graphics::scheduling::Storing storing{.device = engine.pipelines().device()};
     const auto triangles = storing.image(target(MTLPixelFormatR32Uint));
     const auto depth = storing.image(target(MTLPixelFormatDepth32Float));
     const auto draw_rows = storing.copy(draws);
     const auto cut_rows = storing.copy(cuts);
-    const auto bounds = storing.copy(unseen);
-    const auto reached = sight->allocations();
-    std::vector<graphics::scheduling::Access> touched{
-        {.resource = triangles, .written = true}, {.resource = depth, .written = true}, {.resource = draw_rows, .written = false}, {.resource = cut_rows, .written = false}
+    const auto bounds = storing.copy(std::vector(draws.size(), unseen));
+    const graphics::scheduling::Argument rows{.slot = 0U, .value = graphics::scheduling::Range{.buffer = draw_rows}};
+    const auto drawn = [&](std::size_t index) {
+        const Draw& draw = sight->draws[index];
+        return graphics::scheduling::Draw{
+            .kernel =
+                {.name = "rhino_shading_visible",
+                    .constants = {{.index = rhino_shading_constant_cuts, .value = draw.sections.empty() ? 0U : 1U, .type = scheduling_constant_type_bool}},
+                    .raster =
+                        graphics::scheduling::Raster{.vertex = "rhino_shading_corner", .targets = {{.format = MTLPixelFormatR32Uint}}, .comparison = scheduling_comparison_less, .deepens = true}},
+            .grid = MTLSizeMake(draw.triangles.count * 3UZ, 1U, 1U),
+            .origin = MTLSizeMake(0U, index, 0U),
+            .stages =
+                {graphics::scheduling::Stage_arguments{.arguments = {rows, {.slot = 1U, .value = graphics::scheduling::Range{.buffer = cut_rows}}}},
+                    graphics::scheduling::Stage_arguments{.arguments = {rows}}},
+            .reached = std::ranges::to<std::vector<id<MTLAllocation>>>(draw.buffers())
+        };
     };
-    touched.append_range(reached | std::views::transform([](id<MTLAllocation> held) static { return graphics::scheduling::Access{.resource = held, .written = false}; }));
-    const std::array bound{draw_rows, cut_rows};
-    return std::move(storing.outcome)
-        .and_then([&] { return bound_table(device, bound); })
-        .and_then([&](id<MTL4ArgumentTable> table) {
-            std::expected<void, graphics::scheduling::Failure> drawn{};
-            const auto encode = [&](id<MTL4CommandBuffer> commands) {
-                drawn = graphics::scheduling::required<id<MTL4RenderCommandEncoder>>(
-                    [commands renderCommandEncoderWithDescriptor:target_pass(triangles, depth)], nil, "the visible surfaces opened no render pass")
-                            .transform([&](id<MTL4RenderCommandEncoder> encoder) {
-                                draw_triangles(engine, *sight, encoder, table);
-                                [encoder endEncoding];
-                            });
-            };
-            const graphics::scheduling::Pass measure{
+    const auto found = [&] {
+        const std::array<graphics::scheduling::Step, 2> steps{
+            graphics::scheduling::Drawing{
+                .colors = {{.texture = triangles, .cleared = true}},
+                .depth = graphics::scheduling::Target{.texture = depth, .cleared = true, .clear = {1.0F, 0.0F, 0.0F, 0.0F}},
+                .draws = std::views::indices(draws.size()) | std::views::transform(drawn) | std::ranges::to<std::vector>()
+            },
+            graphics::scheduling::Pass{
                 .kernel = {.name = "rhino_shading_bounds"},
                 .grid = extent,
                 .textures = {triangles},
-                .arguments = {
-                    {.slot = 0U, .value = graphics::scheduling::Range{.buffer = draw_rows}},
-                    {.slot = 1U, .value = graphics::scheduling::bytes(static_cast<std::uint32_t>(draws.size()))},
-                    {.slot = 2U, .value = graphics::scheduling::Range{.buffer = bounds}}
-                }
-            };
-            const std::array<graphics::scheduling::Step, 2> steps{graphics::scheduling::Framework{.touched = std::move(touched), .encode = encode}, measure};
-            return engine.queue().submit([&](graphics::scheduling::Schedule& schedule) { return schedule.run(steps); }, {.pace = scheduling_pace_frame}).and_then([&] { return drawn; });
-        })
-        .transform_error(refusal_of)
-        .transform([&] {
-            const auto counted = graphics::scheduling::viewed(static_cast<const rhino_shading_bound*>(bounds.contents), draws.size());
-            auto areas = areas_of(*sight, counted);
-            return std::make_shared<const Pixels>(
-                Pixels{.sight = std::move(sight), .triangles = triangles, .depth = depth, .draws = draw_rows, .records = std::move(draws), .areas = std::move(areas)});
-        });
+                .arguments = {rows, {.slot = 1U, .value = graphics::scheduling::bytes(static_cast<std::uint32_t>(draws.size()))}, {.slot = 2U, .value = graphics::scheduling::Range{.buffer = bounds}}}
+            }
+        };
+        return engine.run(steps);
+    };
+    return std::move(storing.outcome).transform_error(viewport::refusal_of).and_then([&] { return draws.empty() ? std::expected<void, values::Rhino_error>{} : found(); }).transform([&] {
+        const auto counted = graphics::scheduling::viewed(static_cast<const rhino_shading_bound*>(bounds.contents), draws.size());
+        auto areas = areas_of(*sight, counted);
+        return std::make_shared<const Pixels>(Pixels{.sight = std::move(sight), .triangles = triangles, .depth = depth, .draws = draw_rows, .records = std::move(draws), .areas = std::move(areas)});
+    });
 }
 
 auto Pixels::read(Engine& engine, const rhino_shading_pixels& wanted) const -> std::expected<void, values::Rhino_error> {
@@ -200,10 +184,10 @@ auto Pixels::read(Engine& engine, const rhino_shading_pixels& wanted) const -> s
     const bool fits = std::ranges::all_of(std::views::zip(outputs, formats), [&](const auto& row) {
         const auto& [output, format] = row;
         return output == nil
-               || (output.device == engine.device() && output.pixelFormat == format && (output.usage & MTLTextureUsageShaderWrite) != 0U && output.width == first.width
+               || (output.device == engine.pipelines().device() && output.pixelFormat == format && (output.usage & MTLTextureUsageShaderWrite) != 0U && output.width == first.width
                    && output.height == first.height);
     });
-    const graphics::scheduling::Pass pass{
+    const graphics::scheduling::Step pass{graphics::scheduling::Pass{
         .kernel = {.name = "rhino_shading_read"},
         .grid = MTLSizeMake(first.width, first.height, 1U),
         .textures = {triangles, outputs[0], outputs[1], outputs[2], outputs[3]},
@@ -212,12 +196,12 @@ auto Pixels::read(Engine& engine, const rhino_shading_pixels& wanted) const -> s
                 {.slot = 1U,
                     .value = graphics::scheduling::bytes(
                         rhino_shading_grid{.x = wanted.first_pixel_x, .y = wanted.first_pixel_y, .spacing = wanted.pixels_per_texel, .draw_count = static_cast<std::uint32_t>(records.size())})}},
-        .reached = sight->allocations()
-    };
+        .reached = sight->draws | std::views::transform(&Draw::buffers) | std::views::join | std::ranges::to<std::vector<id<MTLAllocation>>>()
+    }};
     return values::all(values::require(first != nil, values::Rhino_error::invalid),
         values::require(wanted.pixels_per_texel > 0U, values::Rhino_error::out_of_range),
         values::require(fits, values::Rhino_error::mismatched))
-        .and_then([&] { return engine.queue().submit([&](graphics::scheduling::Schedule& schedule) { return schedule.run(pass); }, {.pace = scheduling_pace_frame}).transform_error(refusal_of); });
+        .and_then([&] { return engine.run(std::span{&pass, 1UZ}); });
 }
 
 // --- [FINISHES]

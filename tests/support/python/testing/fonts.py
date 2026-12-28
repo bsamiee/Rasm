@@ -16,30 +16,8 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_ARABIC_LETTERS: tuple[tuple[int, tuple[str, str]], ...] = (
-    (0x0627, ("R", "ALEF")),
-    (0x0628, ("D", "BEH")),
-    (0x062A, ("D", "BEH")),
-    (0x062C, ("D", "HAH")),
-    (0x062F, ("R", "DAL")),
-    (0x0631, ("R", "REH")),
-    (0x0633, ("D", "SEEN")),
-    (0x0635, ("D", "SAD")),
-    (0x0639, ("D", "AIN")),
-    (0x0641, ("D", "FEH")),
-    (0x0642, ("D", "QAF")),
-    (0x0644, ("D", "LAM")),
-    (0x0645, ("D", "MEEM")),
-    (0x0646, ("D", "NOON")),
-    (0x0647, ("D", "HEH")),
-    (0x0648, ("R", "WAW")),
-    (0x064A, ("D", "YEH")),
-    (0x067E, ("D", "BEH")),
-    (0x0686, ("D", "HAH")),
-    (0x06A9, ("D", "GAF")),
-    (0x06AF, ("D", "GAF")),
-    (0x06CC, ("D", "FARSI YEH")),
-)
+_LETTERS = (0x0627, 0x0628, 0x062A, 0x062C, 0x062F, 0x0631, 0x0633, 0x0635, 0x0639, 0x0641, 0x0642, 0x0644, 0x0645, 0x0646, 0x0647, 0x0648, 0x064A, 0x067E, 0x0686, 0x06A9, 0x06AF, 0x06CC)
+_RIGHT_JOINING = frozenset((0x0627, 0x062F, 0x0631, 0x0648))
 _POSITIONS = ("isol", "init", "medi", "fina")
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -136,8 +114,8 @@ def draw_ttf(
     return _drawn(tuple(glyphs.items()), None if cmap is None else tuple(sorted(cmap.items())), features, family, style, ascent, descent)
 
 
-def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[int] = ()) -> tuple[bytes, dict[int, tuple[str, str]], tuple[int, ...]]:
-    """Returns a Perso-Arabic font, joining rows, and selected letters in glyph order.
+def probe_font(letter_count: int, /, *, required: Iterable[int] = ()) -> tuple[bytes, tuple[int, ...]]:
+    """Returns a Perso-Arabic font with joining forms, marks and a lam-alef ligature, and its letters in glyph order.
 
     Required letters come first in repertoire order and can exceed `letter_count`. Additional letters fill the count up to the available repertoire.
 
@@ -145,18 +123,17 @@ def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[
         ValueError: A required letter is outside the repertoire.
     """
     wanted = frozenset(required)
-    if unknown := wanted.difference(code for code, _ in _ARABIC_LETTERS):
+    if unknown := wanted.difference(_LETTERS):
         raise ValueError(f"The repertoire holds no {', '.join(f'U+{code:04X}' for code in sorted(unknown))}")
-    chosen = sorted(_ARABIC_LETTERS, key=lambda row: row[0] not in wanted)[: max(letter_count, len(wanted))]
-    joinings = {0x0640: ("C", "No_Joining_Group"), **dict(chosen)}
+    chosen = tuple(sorted(_LETTERS, key=lambda code: code not in wanted)[: max(letter_count, len(wanted))])
     forms: dict[str, _Drawing] = {
         f"uni{code:04X}{suffix}": (advance, ((left_bearing, 0, advance - right_bearing, top), *dot))
-        for index, (code, (joining, group)) in enumerate(chosen)
-        for width, top in ((360 + (index % 5) * 60, 680 if group == "ALEF" else 240 + (index % 4) * 90),)
+        for index, code in enumerate(chosen)
+        for width, top in ((360 + (index % 5) * 60, 680 if code == 0x0627 else 240 + (index % 4) * 90),)
         for suffix, advance, left_bearing, right_bearing in (
             ("", width, 20, 20),
-            *(((".fina", width, 20, 0),) if with_features else ()),
-            *(((".init", width - 40, 0, 20), (".medi", width - 60, 0, 0)) if with_features and joining == "D" else ()),
+            (".fina", width, 20, 0),
+            *(() if code in _RIGHT_JOINING else ((".init", width - 40, 0, 20), (".medi", width - 60, 0, 0))),
         )
         for dot in (((advance // 2 - 35, -210, advance // 2 + 35, -140),) if index % 2 else (),)
     }
@@ -167,7 +144,7 @@ def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[
         "uni0651": (0, ((-50, 0, 50, 60),)),
         "uni0653": (0, ((-150, 0, 150, 45),)),
     }
-    has_lam_alef = with_features and {0x0644, 0x0627} <= joinings.keys()
+    has_lam_alef = {0x0644, 0x0627} <= {*chosen}
     glyphs = {
         "space": (300, ()),
         "x": (500, ((50, 0, 450, 512),)),
@@ -190,8 +167,7 @@ def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[
         if has_lam_alef
         else ""
     )
-    features = f"languagesystem arab dflt;\n{ligature}" if with_features else ""
-    return draw_ttf(glyphs, features=features, family="BenchProbe"), joinings, tuple(code for code, _ in chosen)
+    return draw_ttf(glyphs, features=f"languagesystem arab dflt;\n{ligature}", family="BenchProbe"), chosen
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

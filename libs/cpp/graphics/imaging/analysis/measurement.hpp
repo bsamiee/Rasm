@@ -25,12 +25,12 @@ struct Ranked_share {
 
 struct Ranks_turn {
     uint32_t count MEANING("Shares looked for");
-    uint32_t shift MEANING("Lowest bit of the digit of the keys this turn finds, from the highest digit down");
+    uint32_t shift MEANING("Lowest bit of the digit this turn finds, from the highest of 64 down. A key holds the value in its upper word and the place in the picture in its lower one");
     imaging_ranks_order order;
 };
 
 struct Ranks_found {
-    uint32_t key MEANING("Digits found so far. They rise with the share");
+    uint64_t key MEANING("Digits found so far. They rise with the share");
     uint32_t before MEANING("Pixels alike in those digits that rank before the one looked for");
     uint32_t total MEANING("Pixels ranked");
 };
@@ -44,7 +44,7 @@ struct Palette_sums {
     uint32_t words MEANING("Low and high word of red, green, blue, the place across and down, and the weight, in steps of 2^-19")[palette_lanes][2];
 };
 
-static_assert(sizeof(Ranked_share) == 8U && sizeof(Ranks_turn) == 12U && sizeof(Ranks_found) == 12U && sizeof(Scored_lane) == 8U && sizeof(Palette_sums) == 48U);
+static_assert(sizeof(Ranked_share) == 8U && sizeof(Ranks_turn) == 12U && sizeof(Ranks_found) == 16U && sizeof(Scored_lane) == 8U && sizeof(Palette_sums) == 48U);
 
 #ifndef __METAL_VERSION__
 #pragma clang assume_nonnull begin
@@ -73,12 +73,6 @@ auto measured_rows(scheduling::Plan& plan, const Measured_pictures& pictures, st
 auto followed(scheduling::Plan& plan, scheduling::Resource table, const scheduling_resource& content, std::uint32_t pair, const Imaging_followed& settings) -> scheduling::Resource;
 
 auto ranked(scheduling::Plan& plan, scheduling::Resource quantities, const scheduling_resource& content, const imaging_ranks& ranks, const scheduling_resource& table) -> scheduling::Resource;
-
-auto clustered(scheduling::Plan& plan, scheduling::Resource quantities, const scheduling_resource& content, const imaging_palette& palette, const scheduling_resource& table) -> scheduling::Resource;
-
-auto tallied(scheduling::Plan& plan, const Measured_pictures& pictures, const imaging_scope& scope, const scheduling_resource& tallies) -> scheduling::Resource;
-
-auto drawn(scheduling::Plan& plan, scheduling::Resource tallies, const imaging_scope_view& view, const scheduling_resource& content) -> scheduling::Resource;
 
 }
 

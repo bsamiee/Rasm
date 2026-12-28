@@ -37,8 +37,8 @@ public enum SpaceLayout: Equatable, Sendable {
 
     func spaceID(for target: NativeSpaceTarget) -> SpaceRecord.ID? {
         switch target {
-        case .space(let ordinal) where ordinal > 0: managedSpaceIDs.dropFirst(ordinal - 1).first
-        case .spaceID(let id) where id != 0: spaces[id: id]?.id
+        case .space(let ordinal) where ordinal > 0: spaces.prefix { $0.id != 0 && $0.isManaged }.lazy.filter { $0.kind == .desktop }.dropFirst(ordinal - 1).first?.id
+        case .spaceID(let id) where id != 0 && spaces[id: id]?.isManaged == true: id
         case .previous: adjacentSpace(offsetBy: -1)
         case .next: adjacentSpace(offsetBy: 1)
         case .space, .spaceID: nil
@@ -48,7 +48,7 @@ public enum SpaceLayout: Equatable, Sendable {
     private func adjacentSpace(offsetBy offset: Int) -> SpaceRecord.ID? {
         activation.current.flatMap { spaces.index(id: $0) }.map { $0 + offset }.flatMap { index in
             switch index {
-            case _ where spaces.indices.contains(index): SpaceRecord.identifier(spaces[index].id.rawValue)
+            case _ where spaces.indices.contains(index): spaceID(for: .spaceID(spaces[index].id))
             default: nil
             }
         }
@@ -96,27 +96,32 @@ extension ServerConnection {
         to target: NativeSpaceTarget, settlingWithin timeout: Duration, on displayUUID: UUID? = nil, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) -> NativeSpaceSwitch {
         try WindowServerError.checkCancellation()
-        let resolved = try await destination(of: target, on: displayUUID)
+        let layout = await spaceLayout
+        let resolved = try destination(of: target, on: displayUUID, layout: layout)
         try WindowServerError.checkCancellation()
         switch resolved.spaceID {
         case resolved.fromSpaceID: return resolved
         default:
             try withQueryConnection { _ throws(WindowServerError) in
                 try WindowServerError.checkCancellation()
-                try SpaceChange.checkSubmission(transport.setCurrentSpace(sharedConnectionID, resolved.displayUUID, resolved.spaceID), awaitingObservation: true)
+                let status: CGError =
+                    switch (layout, transport.setMainSpace) {
+                    case (.shared, let submit?): submit(sharedConnectionID, resolved.spaceID)
+                    default: transport.setCurrentSpace(sharedConnectionID, resolved.displayUUID, resolved.spaceID)
+                    }
+                try SpaceChange.checkSubmission(status, awaitingObservation: true)
             }
             return try await SpaceChange.settled(within: timeout, clock: clock) { [self] in
-                let current = managedDisplays().first { $0.displayUUID == resolved.displayUUID }?.activation.current
-                return switch current {
-                case resolved.spaceID: resolved
+                let matches = managedDisplays().filter { $0.displayUUID == resolved.displayUUID }
+                return switch (matches.count, matches.first) {
+                case (1, let display?) where display.activation.current == resolved.spaceID && display.spaceID(for: .spaceID(resolved.spaceID)) != nil: resolved
                 default: nil
                 }
             }
         }
     }
 
-    private func destination(of target: NativeSpaceTarget, on displayUUID: UUID?) async throws(WindowServerError) -> NativeSpaceSwitch {
-        let layout = await spaceLayout
+    private func destination(of target: NativeSpaceTarget, on displayUUID: UUID?, layout: SpaceLayout) throws(WindowServerError) -> NativeSpaceSwitch {
         let displays = try withQueryConnection(transport.managedDisplays)
         func unique(_ candidates: [ManagedDisplayRecord]) throws(WindowServerError) -> ManagedDisplayRecord {
             switch (candidates.count, candidates.first) {
@@ -128,23 +133,27 @@ extension ServerConnection {
         let display: ManagedDisplayRecord =
             switch (layout, displayUUID, target) {
             case (.shared(let primary), _, _):
-                switch primary.flatMap({ uuid in displays.first { $0.displayUUID == uuid } }) {
-                case let display?: display
-                case nil: try unique(displays)
+                switch primary.map({ uuid in displays.filter { $0.displayUUID == uuid } }) {
+                case let matches? where !matches.isEmpty: try unique(matches)
+                default: try unique(displays)
                 }
             case (.separate, let uuid?, _): try unique(displays.filter { $0.displayUUID == uuid })
             case (.separate, nil, .spaceID(let id)): try unique(displays.filter { $0.spaces[id: id] != nil })
             case (.separate, nil, .space), (.separate, nil, .previous), (.separate, nil, .next): try unique(displays)
             }
         return switch (display.activation, display.spaceID(for: target)) {
-        case (.current(let current), let spaceID?): NativeSpaceSwitch(displayUUID: display.displayUUID, fromSpaceID: current, spaceID: spaceID)
-        case (.current, nil), (.transitioning, _): throw .refused
+        case (.current(let current), let spaceID?) where display.spaceID(for: .spaceID(current)) != nil: NativeSpaceSwitch(displayUUID: display.displayUUID, fromSpaceID: current, spaceID: spaceID)
+        case (.current, _), (.transitioning, _): throw .refused
         case (.unavailable, _): throw .unanswered
         }
     }
 
     public func submitSpaceVisibility(_ visible: Bool, spaceIDs: [SpaceRecord.ID]) throws(WindowServerError) {
-        try withQueryConnection { _ throws(WindowServerError) in try transport.submitVisibility(visible, for: spaceIDs, on: sharedConnectionID) }
+        try withQueryConnection { query throws(WindowServerError) in
+            let ids = Array(spaceIDs.uniqued())
+            _ = try transport.spacesForChange(Set(ids), on: query)
+            try transport.submitVisibility(visible, for: ids, on: sharedConnectionID)
+        }
     }
 }
 
@@ -154,8 +163,7 @@ extension ServerTransport {
         switch ids {
         case []: ()
         case _ where ids.contains(0): throw .refused
-        case _ where setSpacesVisible(connection, ids, visible): ()
-        default: throw .unansweredMayHaveRun
+        default: try SpaceChange.checkSubmission(setSpacesVisible(connection, ids, visible))
         }
     }
 
@@ -219,9 +227,7 @@ extension ServerTransport {
         let activation: ManagedDisplayRecord.Activation =
             switch SLSManagedDisplayIsAnimating?(connection, identity) {
             case true?: .transitioning
-            case false?, nil:
-                ((SLSManagedDisplayGetCurrentSpace?(connection, identity)).flatMap(SpaceRecord.identifier).flatMap { spaces[id: $0] } ?? current.flatMap { spaces[id: $0] }).map { .current($0.id) }
-                    ?? .unavailable
+            case false?, nil: ((SLSManagedDisplayGetCurrentSpace?(connection, identity)).flatMap(SpaceRecord.identifier) ?? current).flatMap { spaces[id: $0] }.map { .current($0.id) } ?? .unavailable
             }
         return ManagedDisplayRecord(displayUUID: uuid, spaces: spaces, activation: activation)
     }

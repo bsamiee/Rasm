@@ -27,9 +27,9 @@
 #include <utility>
 #include <vector>
 
-#include "attachments.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "hosts.hpp"
 #include "interactions.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -43,7 +43,6 @@
 #include "rhino/widgets/interaction/constraints.hpp"
 #include "rhino/widgets/interaction/events.hpp"
 #include "rhino/widgets/interaction/holds.hpp"
-#include "rhino/widgets/interaction/inversions.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
@@ -769,8 +768,8 @@ private:
         edit_->phase = Grip_phase::submitted;
         std::unique_ptr<CRhinoObject> candidate;
         const auto prepare = [&] -> std::expected<void, values::Rhino_error> {
-            void* supplied = nullptr;
-            const auto slot = external ? std::optional<void*&>{supplied} : std::nullopt;
+            CRhinoObject* supplied = nullptr;
+            const auto slot = external ? std::optional<CRhinoObject*&>{supplied} : std::nullopt;
             const auto event = Event{
                 .point = held ? held->drag->sampled : ON_3dPoint::Origin,
                 .replacement = slot,
@@ -804,7 +803,7 @@ private:
             };
             auto native = external ? nullptr : binding.shell(*m_owner_object);
             const auto prepared = values::require(external || native, values::Rhino_error::declined).and_then(edit);
-            auto* const received = static_cast<CRhinoObject*>(supplied);
+            auto* const received = supplied;
             candidate = received != nullptr && received->DocumentRuntimeSerialNumber() == CRhinoDoc::NullRuntimeSerialNumber ? std::unique_ptr<CRhinoObject>{received} : std::move(native);
             const auto handoff = [&] {
                 return values::object_of(pending->source).and_then([&](const CRhinoObject& owner) {
@@ -879,7 +878,7 @@ auto Defined_grip::Pick(const CRhinoPickContext& context, CRhinoObjRefArray& pic
 class Grips_host final : public Host {
 public:
     explicit Grips_host(Grip_owner owner) noexcept
-        : Host{owner.binding.list}, owner_{std::move(owner)} {}
+        : Host{std::vector{owner.binding.list}}, owner_{std::move(owner)} {}
 
     ~Grips_host() override {
         values::contain([this] {

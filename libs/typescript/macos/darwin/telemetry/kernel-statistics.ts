@@ -30,8 +30,9 @@ const make = Effect.gen(function* () {
             }),
     );
     const mib = Int32Array.of(CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFALLDATA, 0, IFDATA_GENERAL);
+    const interfaces = call('interfaces', functions.sysctl, mib.join('.'));
     return {
-        interfaces: Ffi.readRows(ifmibdata.size, sysctl(call('interfaces', undefined, mib.join('.')), mib)).pipe(
+        interfaces: Ffi.readRows(ifmibdata.size, sysctl(interfaces, mib), interfaces).pipe(
             Effect.map((rows) =>
                 decodeInterfaces(rows)
                     .filter(({ ifmd_flags }) => (ifmd_flags & (IFF_UP | IFF_RUNNING)) === (IFF_UP | IFF_RUNNING))
@@ -49,7 +50,10 @@ const make = Effect.gen(function* () {
         ),
         memory: Effect.suspend(() => {
             const statistics = Buffer.alloc(vm_statistics64.size);
-            return checkMach(call('memory', functions.host_statistics64), () => functions.host_statistics64(host, HOST_VM_INFO64, statistics, Uint32Array.of(HOST_VM_INFO64_COUNT))).pipe(
+            const count = Uint32Array.of(HOST_VM_INFO64_COUNT);
+            const called = call('memory', functions.host_statistics64);
+            return checkMach(called, () => functions.host_statistics64(host, HOST_VM_INFO64, statistics, count)).pipe(
+                Effect.filterOrFail(() => count[0] === HOST_VM_INFO64_COUNT, () => Ffi.invalidError(called, `wrote ${count[0]} of ${HOST_VM_INFO64_COUNT} host statistics words`)),
                 Effect.map(() => {
                     const values = decodeMemory(statistics);
                     return {

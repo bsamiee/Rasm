@@ -5,7 +5,6 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "inks.h"
-#include "plates.h"
 #include "processes.h"
 
 namespace {

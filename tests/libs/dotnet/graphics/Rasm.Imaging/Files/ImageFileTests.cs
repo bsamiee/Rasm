@@ -219,6 +219,49 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
     [InlineData(101)]
     public void JpegRefusesQualityOutsideTheEncoderRange(int quality) => Expect.FailedReason(JpegCodec.Validated(quality, JpegColor.Ratio444), ImagingReason.Range);
 
+    // --- [GAIN_MAPS]
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AJpegWithAGainMapShowsItsStandardPictureAndReopensInItsOwnLight(bool stated) {
+        PixelExtent extent = PixelExtent.Validated(64, 32).ThrowIfFail();
+        PixelFrame light = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Opaque, ColorEncoding.Linear(Gamut.StandardRgb)),
+            PixelSamples.Fill(extent.Width, extent.Height, static at => at.X < 32 ? new(0.25f, 0.25f, 0.25f, 1f) : new(4f, 4f, 4f, 1f)));
+        PixelFrame shown = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Opaque, ColorEncoding.Srgb),
+            PixelSamples.Fill(extent.Width, extent.Height, static at => at.X < 32 ? new(0.4f, 0.4f, 0.4f, 1f) : new(0.9f, 0.9f, 0.9f, 1f)));
+        string path = await fixtures.PathAsync("window.jpg");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.GainMap(light, ImageFormat.Jpeg, 100) { Standard = stated ? Some<PixelStream>(shown) : None }.Write(FileMetadata.Empty, stream).RunAsync(cancellation);
+
+        PixelFrame reopened = await ImageFile.Read(path).RunAsync(cancellation);
+        ImageReport standard = await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation);
+        Assert.Equal(Some(ColorEncoding.Linear(Gamut.StandardRgb)), reopened.Content.Encoding);
+        Expect.Close([0.25f, 4f], [reopened.View.Span[16, 8].X, reopened.View.Span[16, 56].X], 0.25f);
+        double bright = standard.Pixels[3 * ((16 * extent.Width) + 56)];
+        Assert.InRange(bright, stated ? 225d : 128d, stated ? 234d : 255d);
+    }
+
+    // --- [DAMAGE]
+
+    [Fact]
+    public async Task APngCutShortGivesTheRowsItHolds() {
+        PixelExtent extent = PixelExtent.Validated(64, 256).ThrowIfFail();
+        PixelFrame frame = new(Point.Empty, extent, extent, s_srgb, PixelSamples.Fill(extent.Width, extent.Height, static at => new(at.X / 63f, at.Y / 255f, (at.Index * 37) % 256 / 255f, 1f)));
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        await using MemoryStream stream = new();
+        await new ImageFile.Png(frame, OutputDepth.UInt8, Alpha: false).Write(FileMetadata.Empty, stream).RunAsync(cancellation);
+        ImageLocation cut = new("cut.png", stream.ToArray()[..(int)(stream.Length / 2)]);
+
+        PixelFrame read = await ImageFile.Read(cut, partial: true).RunAsync(cancellation);
+
+        Assert.False(read.Damage.IsEmpty);
+        Expect.Close(frame.View.Span[..8, ..].ToArray().Cast<Vector4>().ToArray(), read.View.Span[..8, ..].ToArray().Cast<Vector4>().ToArray(), 1f / 255f);
+        _ = await Expect.FailReasonAsync(ImageFile.Read(cut), ImagingReason.Damaged);
+    }
+
     // --- [RADIANCE]
 
     [Fact]
@@ -238,6 +281,8 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         PixelFrame reopened = await ImageFile.Read(path).RunAsync(cancellation);
         Assert.All(samples.Zip(reopened.Block.ToArray().Chunk(4)), static pair => Near(pair.First, pair.Second.AsSpan(0, 3)));
         Assert.Equal(Some("Studio"), (await ImageFile.Metadata(path).RunAsync(cancellation)).Software);
+        Rectangle region = new(127, 1, 9, 2);
+        Assert.Equal(reopened.Cut(region).ThrowIfFail().Block.ToArray(), (await ImageFile.Read(path, region: region).RunAsync(cancellation)).Block.ToArray());
 
         static void Near(Vector4 light, ReadOnlySpan<float> actual)
             => Expect.Close([light.X, light.Y, light.Z], actual, float.Max(light.X, float.Max(light.Y, light.Z)) / 128f);
@@ -270,11 +315,11 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         await using MemoryStream stream = new();
         await new ImageFile.Png(frame, OutputDepth.UInt8, Alpha: false).Write(FileMetadata.Empty with { Fields = Map(("lanes", "roughness")) }, stream).RunAsync(cancellation);
 
-        PixelFrame read = await ImageFile.Read(stream.ToArray(), "embedded").RunAsync(cancellation);
+        PixelFrame read = await ImageFile.Read(new ImageLocation("embedded", stream.ToArray())).RunAsync(cancellation);
 
         Assert.Equal([1f, 0f, 0f, 1f, 0f, 0f, 1f, 1f], read.Block.ToArray());
-        Assert.Equal(Some("roughness"), (await ImageFile.Metadata(stream.ToArray(), "embedded").RunAsync(cancellation)).Fields.Find("lanes"));
-        Assert.Equal("embedded", (await Expect.FailReasonAsync(ImageFile.Read(new byte[8], "embedded"), ImagingReason.UnknownFormat)).Subject);
+        Assert.Equal(Some("roughness"), (await ImageFile.Metadata(new ImageLocation("embedded", stream.ToArray())).RunAsync(cancellation)).Fields.Find("lanes"));
+        Assert.Equal("embedded", (await Expect.FailReasonAsync(ImageFile.Read(new ImageLocation("embedded", new byte[8])), ImagingReason.UnknownFormat)).Subject);
     }
 
     // --- [FILES]

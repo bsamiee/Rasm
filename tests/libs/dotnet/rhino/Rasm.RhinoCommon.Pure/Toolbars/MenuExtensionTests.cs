@@ -11,41 +11,34 @@ namespace Rasm.RhinoCommon.Pure.Tests.Toolbars;
 public sealed class MenuExtensionTests {
     [Fact]
     public void AChoiceNarrowsItsMembersToTheSupportedPlatformsAndKeepsRadioMarksInsideItsSubmenu() {
-        CommandItem<Macro>.Run both = new("Edges", new Macro("ShowEdges", []));
-        CommandItem<Macro>.Run windows = new(new CommandPresentation("Print") { Platforms = HostPlatforms.Windows }, new Macro("Print", []));
-        CommandItem<Macro>.Choice choice = new(new CommandPresentation("Mode") { Platforms = HostPlatforms.Mac }, [windows, both]);
-        CommandItem<Macro>.Menu nested = new("Inspect", [[choice]]);
-        MenuExtension extension = MenuExtension.Of(["View", "Tools"], [[windows], [nested]]).ThrowIfFail();
+        CommandItem<Macro> both = new("Edges", new Macro("ShowEdges"));
+        CommandItem<Macro> windows = new(new CommandPresentation("Print") { Platforms = HostPlatforms.Windows }, new Macro("Print"));
+        CommandItem<Macro> choice = new(new CommandPresentation("Mode") { Platforms = HostPlatforms.Mac }) { Groups = [[windows, both]], Exclusive = true };
+        MenuExtension extension = new(["View", "Tools"], [[windows], [new("Inspect") { Groups = [[choice]] }]]);
 
         Assert.Collection(MenuEntry.Of(Guid.NewGuid(), extension),
+            static row => Assert.False(row.Exclusive),
+            static row => Assert.True(row.Item.IsNone),
             static row => {
-                MenuEntry<Macro>.Item item = Assert.IsType<MenuEntry<Macro>.Item>(row);
-                Assert.Equal(MenuMark.Check, item.Mark);
-            },
-            static row => Assert.IsType<MenuEntry<Macro>.Separator>(row),
-            static row => {
-                MenuEntry<Macro>.Submenu submenu = Assert.IsType<MenuEntry<Macro>.Submenu>(row);
-                MenuEntry<Macro>.Item item = Assert.IsType<MenuEntry<Macro>.Item>(Assert.Single(submenu.Children));
-                Assert.Equal(submenu.Id, item.Menu);
-                Assert.Equal(MenuMark.Radio, item.Mark);
-                Assert.Equal("ShowEdges", item.Run.Action.Command);
-                Assert.Equal(HostPlatforms.Mac, item.Run.Presentation.Platforms);
+                MenuEntry<Macro> entry = Assert.Single(row.Children);
+                Assert.Equal(row.Id, entry.Menu);
+                Assert.True(entry.Exclusive);
+                Assert.Equal(Some(HostPlatforms.Mac), entry.Item.Map(static item => item.Presentation.Platforms));
+                Assert.Equal(Some("ShowEdges"), entry.Item.Bind(static item => item.Action).Map(static macro => macro.Command));
             });
     }
 
     [Fact]
-    public void TheSameRunAtTwoInsertionPathsHasDistinctIdsThatSurviveRelabeling() {
+    public void TheSameItemAtTwoInsertionPathsHasDistinctIdsThatSurviveRelabeling() {
         Guid file = Guid.NewGuid();
-        CommandItem<Macro>.Run run = new("Inspect", new Macro("ShowEdges", []));
-        MenuExtension first = MenuExtension.Of(["View", "Tools"], [[run]]).ThrowIfFail();
-        MenuExtension second = MenuExtension.Of(["Edit", "Tools"], [[run]]).ThrowIfFail();
-        MenuExtension renamed = MenuExtension.Of(first.Path, [[run with { Presentation = "Check" }]]).ThrowIfFail();
+        CommandItem<Macro> item = new("Inspect", new Macro("ShowEdges"));
+        MenuExtension first = new(["View", "Tools"], [[item]]);
 
         Guid id = Assert.Single(MenuEntry.Of(file, first)).Id;
-        Assert.NotEqual(id, Assert.Single(MenuEntry.Of(file, second)).Id);
-        Assert.Equal(id, Assert.Single(MenuEntry.Of(file, renamed)).Id);
+        Assert.NotEqual(id, Assert.Single(MenuEntry.Of(file, first with { Path = ["Edit", "Tools"] })).Id);
+        Assert.Equal(id, Assert.Single(MenuEntry.Of(file, first with { Groups = [[item with { Presentation = "Check" }]] })).Id);
     }
 
     [Fact]
-    public void ATopLevelMenuAloneDoesNotIdentifyAnInsertionPoint() => Expect.FailedReason(MenuExtension.Of(["View"], []), RhinoReason.Invalid);
+    public void ATopLevelMenuAloneDoesNotIdentifyAnInsertionPoint() => Expect.FailedReason(new MenuExtension(["View"], []).Validate(), RhinoReason.Invalid);
 }

@@ -13,14 +13,14 @@ use pdf_oxide::document::ReadingOrder;
 use pdf_oxide::ocr::{OcrOutput, OcrSpan};
 use pdf_writer::types::{SystemInfo, TextRenderingMode, UnicodeCmap};
 use pdf_writer::{Content, Name, Str, TextStr};
-use rstar::primitives::Rectangle;
 use rstar::RTree;
+use rstar::primitives::Rectangle;
 use unicode_bidi::ParagraphBidiInfo;
 use unicode_segmentation::UnicodeSegmentation as _;
 
+use super::{bounds, collected, text};
 use crate::document::frame;
 use crate::editing::content::{Graphics, Stacking};
-use crate::extraction::{collected, text};
 use crate::objects::page_id;
 use crate::placement::{form, invoke};
 use crate::proofs::Rasterized;
@@ -70,8 +70,7 @@ impl<'text> Run<'text> {
         let height = ascent.hypot();
         let [size, scale] = [height, 100.0 * width / (height * glyphs.len() as f64)].map(f64::cast::<f32>);
         let matrix = [baseline.x / width, baseline.y / width, ascent.x / height, ascent.y / height, origin.x, origin.y].map(f64::cast::<f32>);
-        (baseline.cross(ascent) != 0.0 && scale > 0.0 && size > 0.0 && matrix.into_iter().chain([size, scale]).all(f32::is_finite))
-            .then_some(Self { glyphs, logical, matrix, scale, size })
+        (baseline.cross(ascent) != 0.0 && scale > 0.0 && size > 0.0 && iter::chain(matrix, [size, scale]).all(f32::is_finite)).then_some(Self { glyphs, logical, matrix, scale, size })
     }
 }
 
@@ -79,10 +78,7 @@ impl<'text> Run<'text> {
 
 pub fn recognize<E>(raster: Rasterized, read: impl FnOnce(&DynamicImage) -> Result<OcrOutput, E>) -> Result<Recognition, E> {
     let Rasterized { image, pixels_to_page } = raster;
-    let output = match image.is_empty() {
-        true => OcrOutput { spans: Vec::new(), total_confidence: 0.0 },
-        false => read(&DynamicImage::ImageRgba8(image))?,
-    };
+    let output = (!image.is_empty()).then(|| read(&DynamicImage::ImageRgba8(image))).transpose()?.unwrap_or(OcrOutput { spans: Vec::new(), total_confidence: 0.0 });
     Ok(Recognition { output, pixels_to_page })
 }
 
@@ -97,30 +93,35 @@ where R: Borrow<Recognition> {
         let (display, size) = frame(page);
         let user = display.inverse();
         let mut indexed = RTree::bulk_load(
-            native.as_ref().split_word_bound_indices()
+            native
+                .as_ref()
+                .split_word_bound_indices()
                 .filter(|&(_, part)| !part.trim().is_empty())
-                .filter_map(|(start, part)| native.regions(start..start + part.len()).map(bounds).reduce(|left, right| left.union(right)))
+                .filter_map(|(start, part)| native.bounds(iter::once(start..start + part.len())))
                 .filter(|rect| !rect.is_zero_area() && rect.is_finite())
                 .map(rectangle)
                 .collect(),
         );
-        let runs = pages[&index].iter().flat_map(|recognition| recognition.borrow().spans()).flat_map(|(span, corners)| {
-            missing(&span.text, corners, &mut indexed, size.to_rect(), user)
-        }).collect::<Vec<_>>();
+        let runs =
+            pages[&index].iter().flat_map(|recognition| recognition.borrow().spans()).flat_map(|(span, corners)| missing(&span.text, corners, &mut indexed, size.to_rect(), user)).collect::<Vec<_>>();
         Ok((index, id, user.transform_rect_bbox(size.to_rect()), runs))
     }))?;
 
     document.revise(|prior, edits| {
         let fonts = Fonts::new(edits, prepared.iter().flat_map(|(_, _, _, runs)| runs.iter().flat_map(|run| run.glyphs.iter().copied())))?;
-        prepared.into_iter().filter(|(_, _, _, runs)| !runs.is_empty()).map(|(index, id, paper, runs)| {
-            let form = edits.try_add_object(fonts.layer(paper, &runs)?)?;
-            let mut graphics = Graphics::new(prior, id)?;
-            let name = graphics.register(XOBJECT, form)?;
-            graphics.extend(Stacking::Background, invoke(name, iter::empty()));
-            let page = graphics.finish(edits)?;
-            edits.set_object(id, page);
-            Ok((index, runs.len()))
-        }).collect()
+        prepared
+            .into_iter()
+            .filter(|(_, _, _, runs)| !runs.is_empty())
+            .map(|(index, id, paper, runs)| {
+                let form = edits.try_add_object(fonts.layer(paper, &runs)?)?;
+                let mut graphics = Graphics::new(prior, id)?;
+                let name = graphics.register(XOBJECT, form)?;
+                graphics.extend(Stacking::Background, invoke(name, iter::empty()));
+                let page = graphics.finish(edits)?;
+                edits.set_object(id, page);
+                Ok((index, runs.len()))
+            })
+            .collect()
     })
 }
 
@@ -152,29 +153,35 @@ fn missing<'text>(text: &'text str, corners: [Point; 4], indexed: &mut RTree<Rec
         });
         (drawable, range)
     });
-    let placed = positions.chunk_by(|&(drawable, _)| drawable).into_iter().filter(|(drawable, _)| *drawable).filter_map(|(_, mut consecutive)| {
-        let (_, first) = consecutive.next()?;
-        let last = consecutive.last().map_or(first.end, |(_, range)| range.end);
-        let kept = &glyphs[first.start..last];
-        let start = first.start + kept.iter().position(|&(_, glyph)| !glyph.trim().is_empty())?;
-        let end = first.start + kept.iter().rposition(|&(_, glyph)| !glyph.trim().is_empty())? + 1;
-        let corners = part(start..end)?;
-        let logical = slots.as_ref().is_some_and(|slots| !slots[start..end].is_sorted());
-        let ordered = match logical {
-            true => (start..end).sorted_unstable_by_key(|&index| slot(index)).map(|index| glyphs[index].1).collect(),
-            false => glyphs[start..end].iter().map(|&(_, glyph)| glyph).collect(),
-        };
-        let original = logical.then(|| &text[glyphs[start].0..glyphs.get(end).map_or(text.len(), |&(offset, _)| offset)]);
-        let run = Run::new(ordered, original, corners.map(|point| user * point))?;
-        Some((run, rectangle(bounds(corners))))
-    }).collect::<Vec<_>>();
-    placed.into_iter().map(|(run, region)| {
-        indexed.insert(region);
-        run
-    }).collect()
+    let placed = positions
+        .chunk_by(|&(drawable, _)| drawable)
+        .into_iter()
+        .filter(|(drawable, _)| *drawable)
+        .filter_map(|(_, mut consecutive)| {
+            let (_, first) = consecutive.next()?;
+            let last = consecutive.last().map_or(first.end, |(_, range)| range.end);
+            let kept = &glyphs[first.start..last];
+            let start = first.start + kept.iter().position(|&(_, glyph)| !glyph.trim().is_empty())?;
+            let end = first.start + kept.iter().rposition(|&(_, glyph)| !glyph.trim().is_empty())? + 1;
+            let quad = part(start..end)?;
+            let logical = slots.as_ref().is_some_and(|slots| !slots[start..end].is_sorted());
+            let logical_text = || text.get(glyphs[start].0..glyphs.get(end).map_or(text.len(), |&(offset, _)| offset));
+            let ordered = slots.as_ref().filter(|_| logical).map_or_else(
+                || glyphs[start..end].iter().map(|&(_, glyph)| glyph).collect(),
+                |order| (start..end).sorted_unstable_by_key(|&index| order[index]).map(|index| glyphs[index].1).collect(),
+            );
+            let run = Run::new(ordered, logical.then(logical_text).flatten(), quad.map(|point| user * point))?;
+            Some((run, rectangle(bounds(quad))))
+        })
+        .collect::<Vec<_>>();
+    placed
+        .into_iter()
+        .map(|(run, region)| {
+            indexed.insert(region);
+            run
+        })
+        .collect()
 }
-
-fn bounds([first, other @ ..]: [Point; 4]) -> Rect { other.into_iter().fold(Rect::from_points(first, first), |rect, point| rect.union_pt(point)) }
 
 fn rectangle(rect: Rect) -> Rectangle<[f64; 2]> { Rectangle::from_corners([rect.x0, rect.y0], [rect.x1, rect.y1]) }
 
@@ -201,32 +208,43 @@ impl<'text> Fonts<'text> {
                     "CapHeight" => EM,
                     "StemV" => 0,
                 })?;
-                symbols.iter().chunks(CODES).into_iter().enumerate().map(|(index, glyphs)| {
-                    let mut cmap = UnicodeCmap::<u8>::new(Name(b"Adobe-Identity-UCS"), SystemInfo { registry: Str(b"Adobe"), ordering: Str(b"UCS"), supplement: 0 });
-                    let names = (u8::MIN..=u8::MAX).zip(glyphs).map(|(code, glyph)| {
-                        cmap.pair_with_multiple(code, glyph.chars());
-                        format!("g{code}").into_bytes()
-                    }).collect::<Vec<_>>();
-                    let length = names.len();
-                    let char_procs = names.iter().map(|name| (name.clone(), Object::Reference(procedure))).collect::<Dictionary>();
-                    let differences = iter::once(Object::Integer(0)).chain(names.into_iter().map(Object::Name)).collect::<Vec<_>>();
-                    let unicode = edits.try_add_object(Stream::new(Dictionary::new(), cmap.finish().into_vec()))?;
-                    edits.try_add_object(dictionary! {
-                        "Type" => "Font",
-                        "Subtype" => "Type3",
-                        "Name" => "OCR",
-                        "FontBBox" => bbox(),
-                        "FontMatrix" => [EM.recip(), 0.0, 0.0, EM.recip(), 0.0, 0.0].map(Object::from).to_vec(),
-                        "FontDescriptor" => descriptor,
-                        "Encoding" => dictionary! { "Type" => "Encoding", "Differences" => differences },
-                        "CharProcs" => char_procs,
-                        "FirstChar" => 0,
-                        "LastChar" => i64::from((length - 1).wrapping_cast::<u8>()),
-                        "Widths" => vec![Object::from(EM); length],
-                        "Resources" => Dictionary::new(),
-                        "ToUnicode" => unicode,
-                    }).map(|font| (format!("F{index}").into_bytes(), font))
-                }).collect::<Result<_, _>>()?
+                symbols
+                    .iter()
+                    .chunks(CODES)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, subset)| {
+                        let mut cmap = UnicodeCmap::<u8>::new(Name(b"Adobe-Identity-UCS"), SystemInfo { registry: Str(b"Adobe"), ordering: Str(b"UCS"), supplement: 0 });
+                        let names = (u8::MIN..=u8::MAX)
+                            .zip(subset)
+                            .map(|(code, glyph)| {
+                                cmap.pair_with_multiple(code, glyph.chars());
+                                format!("g{code}").into_bytes()
+                            })
+                            .collect::<Vec<_>>();
+                        let length = names.len();
+                        let char_procs = names.iter().map(|name| (name.clone(), Object::Reference(procedure))).collect::<Dictionary>();
+                        let differences = iter::once(Object::Integer(0)).chain(names.into_iter().map(Object::Name)).collect::<Vec<_>>();
+                        let unicode = edits.try_add_object(Stream::new(Dictionary::new(), cmap.finish().into_vec()))?;
+                        edits
+                            .try_add_object(dictionary! {
+                                "Type" => "Font",
+                                "Subtype" => "Type3",
+                                "Name" => "OCR",
+                                "FontBBox" => bbox(),
+                                "FontMatrix" => [EM.recip(), 0.0, 0.0, EM.recip(), 0.0, 0.0].map(Object::from).to_vec(),
+                                "FontDescriptor" => descriptor,
+                                "Encoding" => dictionary! { "Type" => "Encoding", "Differences" => differences },
+                                "CharProcs" => char_procs,
+                                "FirstChar" => 0,
+                                "LastChar" => i64::try_from(length)? - 1,
+                                "Widths" => vec![Object::from(EM); length],
+                                "Resources" => Dictionary::new(),
+                                "ToUnicode" => unicode,
+                            })
+                            .map(|font| (format!("F{index}").into_bytes(), font))
+                    })
+                    .collect::<Result<_, _>>()?
             }
         };
         Ok(Self { symbols, resources })
@@ -243,16 +261,21 @@ impl<'text> Fonts<'text> {
             stream.set_text_matrix(*matrix).set_horizontal_scaling(*scale);
             glyphs.iter().filter_map(|glyph| self.symbols.get_index_of(glyph)).chunk_by(|index| index / CODES).into_iter().for_each(|(font, codes)| {
                 used.insert(font);
-                let bytes = codes.map(|code| code.wrapping_cast::<u8>()).collect::<Vec<_>>();
+                let bytes = codes.map(|code| (code % CODES).saturating_cast::<u8>()).collect::<Vec<_>>();
                 stream.set_font(Name(&self.resources[font].0), *size).show(Str(&bytes));
             });
-            logical.is_some().then(|| { stream.end_marked_content(); });
+            logical.iter().for_each(|_| {
+                stream.end_marked_content();
+            });
         });
         stream.end_text();
-        let fonts = used.into_iter().map(|index| {
-            let (name, object) = &self.resources[index];
-            (name.clone(), Object::Reference(*object))
-        }).collect::<Dictionary>();
+        let fonts = used
+            .into_iter()
+            .map(|index| {
+                let (name, object) = &self.resources[index];
+                (name.clone(), Object::Reference(*object))
+            })
+            .collect::<Dictionary>();
         form(paper, dictionary! { FONT => fonts }, stream.finish().into_vec())
     }
 }

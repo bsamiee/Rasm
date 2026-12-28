@@ -180,7 +180,7 @@ class Splats(ArrayRecord, frozen=True, kw_only=True, eq=False):
     def sampled(
         self,
         raster: Raster,
-        moved: Callable[[NDArray[numpy.integer], NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]],
+        moved: Callable[[NDArray[numpy.int32 | numpy.intp], NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]],
         profile: Callable[[NDArray[numpy.float64]], NDArray[numpy.float64]],
         /,
         *,
@@ -188,7 +188,7 @@ class Splats(ArrayRecord, frozen=True, kw_only=True, eq=False):
         shutter: tuple[float, float] = (0.0, 0.0),
         fade: float = 0.0,
         squeeze: float = 1.0,
-        flicker: Callable[[NDArray[numpy.integer], NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]] | None = None,
+        flicker: Callable[[NDArray[numpy.int32 | numpy.intp], NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]] | None = None,
     ) -> Outcome[NDArray[numpy.float64]]:
         """Draws the shapes over a raster, each sample dimmed by what lies nearer at its place and instant.
 

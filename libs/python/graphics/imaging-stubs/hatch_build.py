@@ -21,7 +21,6 @@ from hatchling.builders.config import BuilderConfig
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 from packaging.tags import interpreter_name, interpreter_version, Tag
 from pybind11_stubgen import arg_parser, CLIArgs, run, stub_parser_from_args
-from pybind11_stubgen.parser.interface import IParser
 from pybind11_stubgen.parser.mixins.fix import FixMissingImports, RewritePybind11EnumValueRepr
 from pybind11_stubgen.parser.mixins.parse import ExtractSignaturesFromPybind11Docstrings
 from pybind11_stubgen.printer import Printer
@@ -259,13 +258,6 @@ def scrub_opaque_defaults(enum: re.Pattern[str], args: str, /) -> str:
     return "".join(chunks())
 
 
-def bound_parser(args: CLIArgs, bindings: tuple[ModuleType, ...] = (), namespace: str | None = None, nullable: tuple[type, ...] = ()) -> IParser:
-    """Compose native signature handling with the generator's parser, lookups of `nullable` classes answering None too."""
-    parser = stub_parser_from_args(args)
-    parser.__class__ = ABCMeta(BindingSignatures.__name__, (BindingSignatures, type(parser)), {"_bindings": bindings, "_namespace": namespace, "_nullable": nullable})
-    return parser
-
-
 def restated(stub: str, signatures: str, /) -> str:
     """Returns a stub whose functions take the parameters and results stated for them, raising `KeyError` for one the stub lacks."""
 
@@ -284,9 +276,10 @@ def restated(stub: str, signatures: str, /) -> str:
 
 
 def generate(destination: Path, *bindings: ModuleType, options: tuple[str, ...] = (), namespace: str | None = None, nullable: tuple[type, ...] = ()) -> None:
-    """Write a stub package for native modules."""
+    """Write a stub package for native modules, reading their signatures before the generator's own parser does, lookups of `nullable` classes answering None too."""
     args = arg_parser().parse_args(("--root-suffix=-stubs", *options, *(module.__name__ for module in bindings)), namespace=CLIArgs())
-    parser = bound_parser(args, bindings, namespace, nullable)
+    parser = stub_parser_from_args(args)
+    parser.__class__ = ABCMeta(BindingSignatures.__name__, (BindingSignatures, type(parser)), {"_bindings": bindings, "_namespace": namespace, "_nullable": nullable})
     run(parser, Printer(invalid_expr_as_ellipses=True), args.module_names, str(destination), args.root_suffix, args.dry_run, Writer(stub_ext=args.stub_extension))
 
 

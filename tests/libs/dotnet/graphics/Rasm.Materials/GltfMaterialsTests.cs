@@ -47,15 +47,21 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
         Assert.All(shares.SelectMany(static _ => new[] { 1.05f, 1.3f, 1.5f, 1.8f, 2.6f }, static (share, index) => (share, index)), static row => {
             float trapped = surface_coat_trap(row.index);
             float narrow = surface_roughness_narrow(row.share, 0.6f);
-            Expect.Close([row.index, row.share, row.share, row.share], [
+            Expect.Close([row.index, row.share, row.share, row.share, row.share, row.share], [
                 surface_reflectance_index(surface_index_reflect(row.index)),
                 surface_coat_unveil(row.share * surface_coat_veil(row.share, 0.7f, 0.9f, 0.8f, trapped), 0.7f, 0.9f, 0.8f, trapped),
                 surface_sheen_fuzz(surface_fuzz_sheen(row.share)),
                 surface_elongation_roughness(narrow, surface_roughness_elongate(row.share, 0.6f)),
+                surface_roughness_gather(surface_roughness_spread(row.share, 0f, 0.5f, 0.4f), 0.5f, 0.4f),
+                surface_roughness_gather(surface_roughness_spread(row.share, 0f, 0.95f, 0.4f), 0.95f, 0.4f),
             ], 2e-3f);
         });
         Expect.Close([0.04f, 1f - (0.96f / 2.25f)], [surface_index_reflect(1.5f), surface_coat_trap(1.5f)], 1e-6f);
     }
+
+    [Fact]
+    public void ACoatWidensTheHighlightBeneathAsTheGraphOfOpenPbrMixesIt()
+        => Expect.Close([0.1f, 0.34736f, 0.59472f], [surface_roughness_spread(0.1f, 0f, 0f, 0.5f), surface_roughness_spread(0.1f, 0f, 0.5f, 0.5f), surface_roughness_spread(0.1f, 0f, 1f, 0.5f)], 1e-5f);
 
     // --- [WRITING]
 
@@ -146,6 +152,15 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
 
         Expect.Close([0f], [moment[0]], 1e-5f);
         Assert.True(moment[1] < -0.1f);
+    }
+
+    [Fact]
+    public async Task AFlashFromInsideABodyTintsItsColorAndLeavesTheHighlightAlone() {
+        MaterialMaps wood = MaterialMaps.Of(MaterialValues.Empty.With(material_property.@base, [0.5f, 0.5f, 0.5f, 1f]).With(material_property.specular_roughness, [0.25f])
+            .With(material_property.haze, [1f, 0.5f, 0.25f, 0.8f]).With(material_property.haze_roughness, [0.75f]).With(material_property.haze_within, [1f])).ThrowIfFail();
+        JsonNode material = (await WrittenAsync(wood)).Root["materials"]![0]!["pbrMetallicRoughness"]!;
+
+        Expect.Close([0.5f, 0.3f, 0.2f, 1f, 0.25f], [.. Listed(material["baseColorFactor"]), (float)material["roughnessFactor"]!], 1e-5f);
     }
 
     // --- [FIDELITY]

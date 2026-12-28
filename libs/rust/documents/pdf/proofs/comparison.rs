@@ -1,19 +1,16 @@
-use core::iter;
 use core::num::NonZero;
-use core::ptr;
+use core::{iter, ptr};
+use std::sync::Arc;
 
 use hayro_syntax::page::Page;
 use image::RgbaImage;
+use itertools::Either;
 use kurbo::{Affine, Point, Rect};
 use pixel_diff::{DiffOptions, DiffResult, PixelError, PixelRect, RgbaView};
 
 use super::overlay::Registration;
 use super::{MAX_TILE, Raster, Renderer, Window, shift, visible};
 use crate::{Document, PdfError};
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const ANTIALIASING_RADIUS: u16 = 2;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,9 +30,7 @@ pub struct Difference {
 }
 
 impl Difference {
-    pub fn regions(&self) -> impl Iterator<Item = Rect> {
-        self.pixels.clusters.iter().map(|&region| self.pixels_to_comparison.transform_rect_bbox(points(region)))
-    }
+    pub fn regions(&self) -> impl Iterator<Item = Rect> { self.pixels.clusters.iter().map(|&region| self.pixels_to_comparison.transform_rect_bbox(points(region))) }
 
     pub fn page_regions(&self) -> impl Iterator<Item = [[Point; 4]; 2]> {
         let to_pages = self.registration.transforms.map(|transform| transform.inverse() * self.pixels_to_comparison);
@@ -83,22 +78,26 @@ struct Comparator<'document, 'options> {
     before: Renderer<'document>,
     after: Option<Renderer<'document>>,
     images: [RgbaImage; 2],
-    options: &'options DiffOptions,
+    masks: &'options [PixelRect],
+    similarity: bool,
     local: DiffOptions,
     radius: u32,
 }
 
 impl<'document, 'options> Comparator<'document, 'options> {
     fn new([before, after]: [&'document Document; 2], raster: &Raster, options: &'options DiffOptions, tile: Option<u16>, radius: u16) -> Result<Self, PdfError> {
-        let render = |document| Renderer::new(document, raster).map(|mut renderer| {
-            renderer.tile = tile.and_then(|edge| NonZero::new(edge + 2 * radius)).unwrap_or(renderer.tile);
-            renderer
-        });
+        let render = |document| {
+            Renderer::new(document, raster).map(|mut renderer| {
+                renderer.tile = tile.and_then(|edge| NonZero::new(edge + 2 * radius)).unwrap_or(renderer.tile);
+                renderer
+            })
+        };
         Ok(Self {
             before: render(before)?,
             after: (!ptr::eq(before.as_ref(), after.as_ref())).then(|| render(after)).transpose()?,
             images: [RgbaImage::default(), RgbaImage::default()],
-            options,
+            masks: &options.ignore_regions,
+            similarity: options.compute_ssim,
             local: DiffOptions { compute_ssim: false, ..options.clone() },
             radius: radius.into(),
         })
@@ -112,19 +111,24 @@ impl<'document, 'options> Comparator<'document, 'options> {
         let [first, second] = &mut self.images;
         self.before.rasterize_into(before, initial, window, first)?;
         (!pair.same).then(|| self.after.as_mut().unwrap_or(&mut self.before).rasterize_into(after, revised, window, second)).transpose()?;
-        let masks = || self.options.ignore_regions.iter().chain(&pair.ignored).copied();
+        let masks = || iter::chain(self.masks, &pair.ignored).copied();
 
         self.local.ignore_regions.clear();
         self.local.ignore_regions.extend(masks().filter_map(|region| clipped(region, buffered)));
         let [x, y, width, height] = [interior.x, interior.y, interior.width, interior.height];
-        self.local.ignore_regions.extend([
-            PixelRect::new(0, 0, buffered.width, y),
-            PixelRect::new(0, y + height, buffered.width, buffered.height - y - height),
-            PixelRect::new(0, y, x, height),
-            PixelRect::new(x + width, y, buffered.width - x - width, height),
-        ].into_iter().filter(|region| region.width != 0 && region.height != 0));
+        self.local.ignore_regions.extend(
+            [
+                PixelRect::new(0, 0, buffered.width, y),
+                PixelRect::new(0, y + height, buffered.width, buffered.height - y - height),
+                PixelRect::new(0, y, x, height),
+                PixelRect::new(x + width, y, buffered.width - x - width, height),
+            ]
+            .into_iter()
+            .filter(|region| region.width != 0 && region.height != 0),
+        );
 
-        let mut pixels = pixel_diff::diff(view(first), view(match pair.same { true => first, false => second }), &self.local)?;
+        let other = (!pair.same).then_some(&mut *second);
+        let mut pixels = pixel_diff::diff(view(first), view(other.as_deref().unwrap_or(first)), &self.local)?;
         let total_pixels = u64::from(width) * u64::from(height);
         let ignored_pixels = pixels.ignored_pixels - (pixels.total_pixels - total_pixels);
         let diff_image = pixels.diff_image.map(|mut image| {
@@ -136,16 +140,17 @@ impl<'document, 'options> Comparator<'document, 'options> {
             region.x -= x;
             region.y -= y;
         });
-        let ssim = self.options.compute_ssim.then(|| {
-            self.local.ignore_regions.clear();
-            self.local.ignore_regions.extend(masks().filter_map(|region| clipped(region, core)));
-            let first = RgbaView { width, height, data: crop(first, buffered.width, interior) };
-            let second = match pair.same {
-                true => first,
-                false => RgbaView { width, height, data: crop(second, buffered.width, interior) },
-            };
-            pixel_diff::ssim_ignoring(first, second, &self.local.ignore_regions)
-        }).transpose()?.flatten();
+        let ssim = self
+            .similarity
+            .then(|| {
+                self.local.ignore_regions.clear();
+                self.local.ignore_regions.extend(masks().filter_map(|region| clipped(region, core)));
+                let first = RgbaView { width, height, data: crop(first, buffered.width, interior) };
+                let compared = other.map_or(first, |image| RgbaView { width, height, data: crop(image, buffered.width, interior) });
+                pixel_diff::ssim_ignoring(first, compared, &self.local.ignore_regions)
+            })
+            .transpose()?
+            .flatten();
         Ok(Difference {
             registration: pair.registration,
             page_bounds: [initial_bounds, revised_bounds],
@@ -164,7 +169,9 @@ pub fn differences<'document, 'area, 'options, I>(
     raster: &Raster,
     options: &'options DiffOptions,
 ) -> Result<impl Iterator<Item = Result<Difference, PdfError>> + use<'document, 'area, 'options, I>, PdfError>
-where I: IntoIterator<Item = Comparison<'area>> {
+where
+    I: IntoIterator<Item = Comparison<'area>>,
+{
     Ok(compare(documents, comparisons, raster, options, false)?.map(|result| result.map(|(_, difference)| difference)))
 }
 
@@ -174,7 +181,9 @@ pub fn difference_tiles<'document, 'area, 'options, I>(
     raster: &Raster,
     options: &'options DiffOptions,
 ) -> Result<impl Iterator<Item = Result<(usize, Difference), PdfError>> + use<'document, 'area, 'options, I>, PdfError>
-where I: IntoIterator<Item = Comparison<'area>> {
+where
+    I: IntoIterator<Item = Comparison<'area>>,
+{
     compare(documents, comparisons, raster, options, true)
 }
 
@@ -185,28 +194,28 @@ fn compare<'document, 'area, 'options, I>(
     options: &'options DiffOptions,
     tiled: bool,
 ) -> Result<impl Iterator<Item = Result<(usize, Difference), PdfError>> + use<'document, 'area, 'options, I>, PdfError>
-where I: IntoIterator<Item = Comparison<'area>> {
-    let radius = u16::from(tiled && !options.include_aa) * ANTIALIASING_RADIUS;
+where
+    I: IntoIterator<Item = Comparison<'area>>,
+{
+    let radius = u16::from(tiled && !options.include_aa) * 2;
     let tile = tiled.then(|| raster.tile.get().min(MAX_TILE.get() - 2 * radius));
     let mut comparator = Comparator::new(documents, raster, options, tile, radius)?;
     let density = comparator.before.density;
-    let mut requests = comparisons.into_iter().enumerate();
-    let mut active = (0, None, windows([0; 2], tile));
-    Ok(iter::from_fn(move || loop {
-        match active.1.as_ref().zip(active.2.next()) {
-            Some((pair, window)) => break Some(comparator.compare(pair, window).map(|difference| (active.0, difference))),
-            None => {
-                let (index, request) = requests.next()?;
-                match Pair::new(documents, request, density) {
-                    Ok(pair) => {
-                        let windows = windows(pair.window.extent, tile);
-                        active = (index, Some(pair), windows);
-                    }
-                    Err(error) => break Some(Err(error)),
-                }
+    Ok(comparisons
+        .into_iter()
+        .enumerate()
+        .flat_map(move |(index, request)| match Pair::new(documents, request, density) {
+            Ok(pair) => {
+                let regions = windows(pair.window.extent, tile);
+                let shared = Arc::new(pair);
+                Either::Left(regions.map(move |region| Ok((index, shared.clone(), region))))
             }
-        }
-    }))
+            Err(error) => Either::Right(iter::once(Err(error))),
+        })
+        .map(move |request| {
+            let (index, pair, region) = request?;
+            comparator.compare(&pair, region).map(|difference| (index, difference))
+        }))
 }
 
 fn windows([width, height]: [u32; 2], tile: Option<u16>) -> impl Iterator<Item = PixelRect> {
@@ -238,9 +247,7 @@ fn points(PixelRect { x, y, width, height }: PixelRect) -> Rect {
     Rect::new(x, y, x + width, y + height)
 }
 
-fn view(image: &RgbaImage) -> RgbaView<'_> {
-    RgbaView { width: image.width(), height: image.height(), data: image.as_raw() }
-}
+fn view(image: &RgbaImage) -> RgbaView<'_> { RgbaView { width: image.width(), height: image.height(), data: image.as_raw() } }
 
 fn crop(data: &mut [u8], source_width: u32, PixelRect { x, y, width, height }: PixelRect) -> &mut [u8] {
     let bytes = |columns: u32| columns as usize * usize::from(<image::Rgba<u8> as image::Pixel>::CHANNEL_COUNT);

@@ -1,18 +1,18 @@
 #pragma once
 
-#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_yarn_dye {
+typedef struct SUBJECT(color) material_yarn_dye {
     packed_float3 color COLOR("Color it gives a mass of the yarn, linear Rec.709");
 } material_yarn_dye;
 
 ROWS(material_yarn_dye);
 
-typedef struct material_yarn_run {
+typedef struct SUBJECT(pattern) material_yarn_run {
     uint32_t count PARAMETER(parameter_unit_one, 0, 65535, "Yarns in the run, 0 for empty dents as wide as the pitch");
     uint32_t yarn ENTRY("creel", "Yarn the run is wound from, 0 the usual one");
     uint32_t dye ENTRY("dyes", "Dye of the run, 0 the yarn's own color");
@@ -22,7 +22,7 @@ typedef struct material_yarn_run {
 
 ROWS(material_yarn_run);
 
-typedef struct material_yarn_order {
+typedef struct SUBJECT(pattern) material_yarn_order {
     material_yarn_run_rows runs MEANING("Runs of yarn side by side, none for one yarn throughout");
     uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 where the order turns back at its ends, as a tartan does");
     uint32_t reserved;

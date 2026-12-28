@@ -8,6 +8,15 @@
                 { "stage": "material_folding", "base": "letter" }
             ]
         },
+        "old_letter": {
+            "synonyms": ["antique letter"],
+            "width": 0.21,
+            "stages": [
+                { "stage": "material_paper", "base": "laid" },
+                { "stage": "material_folding", "base": "old_letter" },
+                { "stage": "material_dye", "base": "rag_browned" }
+            ]
+        },
         "road_map": {
             "synonyms": ["folded map"],
             "width": 0.4,

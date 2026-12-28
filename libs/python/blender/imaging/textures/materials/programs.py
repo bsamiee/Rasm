@@ -4,6 +4,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping
 import ctypes
 from functools import cached_property
 import math
+from queue import Empty, SimpleQueue
 from types import MappingProxyType
 from typing import Final, Self, Unpack
 
@@ -13,16 +14,18 @@ import numpy
 from numpy.typing import NDArray
 from typing_extensions import TypedDict
 
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.progress import run_steps
-from rasm.textures.materials.devices import Texture
-from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Channel, Listing, named, Plane
+from rasm.bindings.library import Handle
+from rasm.bindings.listing import named
+from rasm.bindings.metal import Texture
+from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
+from rasm.records.progress import portion, run_steps
+from rasm.textures.materials.library import Device, MaterialLibrary
+from rasm.textures.materials.listing import Channel, Listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-STEP: Final = 2**20
+_HELD: Final = 2**30
 _MEASURED: Final = 2**20
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -56,8 +59,8 @@ class Tile(Domain, frozen=True, eq=False, dict=True, weakref=True):
     - `width`, `pitch`: Meters the columns span, or each texel. Without either the tile spans the width at which a design shows
     - `across`, `down`: What lies past the left and right and past the top and bottom edges, `periodic`, `mirror`, `clamp` or `black`.
       `clamp` on both cuts a window from a surface without end, the same texel at the same place in every window
-    - `overlap`: Meters along a repeating edge within which stages that do not repeat are cut, an eighth of the shorter side where unstated and 0 for none
-    - `feather`: Meters the two sides of that cut blend over
+    - `overlap`: Meters along a repeating edge within which stages that do not repeat are cut, as many as the design is usually given where unstated and 0 for none
+    - `feather`: Meters the two sides of that cut blend over, as many as usual where unstated
     - `stretch`: Largest share a regular spacing may change by to come round on a repeating edge. A pattern past it is cut there, and at 1 every one closes
     """
 
@@ -67,7 +70,7 @@ class Tile(Domain, frozen=True, eq=False, dict=True, weakref=True):
     across: str = "periodic"
     down: str = "periodic"
     overlap: float | None = None
-    feather: float = 0.0
+    feather: float | None = None
     stretch: float = 1.0
 
     @property
@@ -78,25 +81,29 @@ class Tile(Domain, frozen=True, eq=False, dict=True, weakref=True):
     @property
     def uv_map(self) -> str | None:
         """UV layer its maps follow, none where they repeat on all sides."""
-        return None if self.across == self.down == "periodic" else "UVMap"
+        return None if all(self.repeats) else "UVMap"
 
     @property
-    def cut(self) -> bool:
-        """Whether an edge that repeats is closed by a cut found along the whole of it."""
-        return self.overlap != 0.0 and "periodic" in {self.across, self.down}
+    def repeats(self) -> tuple[bool, bool]:
+        """Whether its rows, and its columns, go on at the opposite side."""
+        return self.down == "periodic", self.across == "periodic"
+
+    @property
+    def span(self) -> float | None:
+        """Meters the columns span, none where the design decides."""
+        return self.width if self.pitch is None else self.pitch * self.shape[1]
 
     def texel(self, usual: float, /) -> float:
         """Returns the meters of one texel, `usual` the width of a design seen whole."""
-        return self.pitch if self.pitch is not None else (self.width if self.width is not None else usual) / self.shape[1]
+        return (usual if self.span is None else self.span) / self.shape[1]
 
     def reduced(self, step: int, /) -> Self:
         """Returns the same plane at one texel for each square of `step`, for a draft."""
         rows, columns = self.shape
         across = max(1, round(columns / step))
         down = max(1, round(rows * across / columns))
-        width = self.width if self.pitch is None else self.pitch * columns
         middles = numpy.ix_(*(((numpy.arange(count) + 0.5) * size / count).astype(numpy.intp) for count, size in ((down, rows), (across, columns))))
-        return msgspec.structs.replace(self, texels=(down, across), width=width, pitch=None, given={name: plane[middles] for name, plane in self.given.items()})
+        return msgspec.structs.replace(self, texels=(down, across), width=self.span, pitch=None, given={name: plane[middles] for name, plane in self.given.items()})
 
 
 class Atlas(Domain, frozen=True, eq=False, dict=True, weakref=True):
@@ -104,6 +111,7 @@ class Atlas(Domain, frozen=True, eq=False, dict=True, weakref=True):
 
     - `positions`: Point of each texel in meters, its coverage in a fourth lane or every texel covered without one
     - `charts`: Chart of each texel counted from 1
+    - `slots`: Material slot of each texel, for a raster of one `slot` alone
     - `pitch`: Meters of one texel, measured where unstated
     - `uv_map`: UV layer the texels follow
     - `padding`: Texels the edge of a chart extends into the gutter, in every property but coverage
@@ -114,12 +122,18 @@ class Atlas(Domain, frozen=True, eq=False, dict=True, weakref=True):
     pitch: float | None = None
     uv_map: str = "UVMap"
     padding: int = 0
+    slots: NDArray[numpy.uint32] | None = None
 
     @property
     def shape(self) -> tuple[int, int]:
         """Rows and columns."""
         rows, columns = self.positions.shape[:2]
         return rows, columns
+
+    @property
+    def repeats(self) -> tuple[bool, bool]:
+        """Whether its rows, and its columns, go on at the opposite side, which those of an object never do."""
+        return False, False
 
     @property
     def covered(self) -> NDArray[numpy.bool_]:
@@ -161,6 +175,7 @@ class Atlas(Domain, frozen=True, eq=False, dict=True, weakref=True):
             self,
             positions=self.positions[picked],
             charts=None if self.charts is None else self.charts.reshape(self.shape)[picked],
+            slots=None if self.slots is None else self.slots.reshape(self.shape)[picked],
             pitch=self.texel * step,
             padding=math.ceil(self.padding / step),
             given={name: plane[picked] for name, plane in self.given.items()},
@@ -195,14 +210,39 @@ class RasterOptions(TypedDict, total=False, closed=True):
     """Where a design lies on a domain and how it is formed there.
 
     - `origin`, `turn`: Point of the material in meters under the first corner, or under the origin of an atlas, and its rotation as a quaternion x, y, z, w
+    - `slot`: Number in the `slots` of an atlas whose texels it forms, every covered one without it
+    - `object`, `instance`, `face`: Numbers of what wears it, from which everything random starts, so two walls of one design differ
+    - `pictures`: Images in place of the design's own, by their places in it, so many surfaces share one program
     - `passes`: What is found from the relief
+    - `memory`: Share of the free memory it may hold, a quarter where unstated
     - `pace`: Seconds per command, share of the GPU and patience, by `command`, `share` and `timeout`
     """
 
     origin: tuple[float, float] | tuple[float, float, float]
     turn: tuple[float, float, float, float]
+    slot: int
+    object: int
+    instance: int
+    face: int
+    pictures: Mapping[str, Plane]
     passes: ReliefPasses
+    memory: float
     pace: Mapping[str, float]
+
+
+class Cost(msgspec.Struct, frozen=True, kw_only=True):
+    """What reading a whole surface takes.
+
+    - `bytes`, `least`, `allowed`: Memory it holds beside the planes read, the least it can do with, and what it may hold
+    - `seconds`: Time at its pace, none until every stage has run once
+    - `parts`: Parts it is formed in, one after another
+    """
+
+    bytes: int
+    least: int
+    allowed: int
+    seconds: float | None
+    parts: int
 
 
 class Raster(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -211,13 +251,20 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     `read` forms some properties over a window, each output texel the mean of a square of `reduction`
     texels. It yields the share done after each step and returns their planes by name, one texel for a
     property that is the same everywhere. A raster over several surfaces is one more such function.
+    `cost` tells what a whole reading takes, where that is known. `repeats` states whether the rows, and
+    the columns, go on at the opposite side. `edited` lays the program of a changed design over the same
+    texels and goes on from what the stages before the change found, which this raster finds anew if it is
+    read again.
     """
 
     listing: Listing
     shape: tuple[int, int]
     texel: float
     uv_map: str | None = None
+    repeats: tuple[bool, bool] = (True, True)
     read: Callable[[Mapping[str, Channel], Window, int], Generator[float, None, Outcome[Mapping[str, Plane]]]]
+    cost: Callable[[], Cost] | None = None
+    edited: Callable[["Program"], Outcome["Raster"]] | None = None
 
     def reading(self, channels: str | Iterable[str] | None = None, /, *, window: Window | None = None, reduction: int = 1) -> Generator[float, None, Outcome[MaterialMaps]]:
         """Reads properties by the names files use, by default all a texel stores, with the coverage beside them.
@@ -240,7 +287,8 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             case Ok((found, held)):
                 planes = yield from self.read({channel.exchange: channel for channel in found}, held, reduction)
                 shape = (held.height // reduction, held.width // reduction)
-                return planes.map(lambda values: MaterialMaps(self.listing, values, shape, pitch=self.texel * reduction, uv_map=self.uv_map))
+                repeats = (self.repeats[0] and held.height == rows, self.repeats[1] and held.width == columns)
+                return planes.map(lambda values: MaterialMaps(self.listing, values, shape, pitch=self.texel * reduction, uv_map=self.uv_map, repeats=repeats))
             case Error(faults):
                 return Error(faults)
 
@@ -252,74 +300,165 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [PROGRAMS]
 
 
+class _Bake(msgspec.Struct, frozen=True, eq=False):
+    """A native bake, which one reading holds at a time, with the planes and pictures it reads in place.
+
+    `lying` is how it lies on its domain, which another program has to share to go on with it. `begun` keeps the textures of a window that was stopped, as the bake would go on with that window if
+    those of the next one took their addresses.
+    """
+
+    handle: Handle
+    lying: Mapping[str, object]
+    planes: tuple[object, ...]
+    pictures: Mapping[str, Texture]
+    begun: list[Mapping[str, Texture]] = msgspec.field(default_factory=list)
+
+
 class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """A compiled design, whose rasters several threads can read at a time.
 
     - `name`: Stage that gives the material its substance
     - `width`: Meters across which a picture shows it
-    - `worn`: Whether wear follows the relief measured below it
-    - `gathers`: Whether a texel reads the surface around it
+    - `places`: Places of its images in the design, in the order it was compiled with them
     - `pictures`: Images it shows, shared with every other program that shows one of them
     """
 
     library: MaterialLibrary
+    device: Device
     name: str
     width: float
-    worn: bool
-    gathers: bool
+    places: tuple[str, ...]
     pictures: tuple[Texture, ...]
-    handle: "ctypes._Pointer[ctypes.Structure]"
+    handle: Handle
 
     def raster(self, domain: Tile | Atlas, /, **options: Unpack[RasterOptions]) -> Outcome[Raster]:
         """Lays the design over a domain, whose planes the device takes once for as long as the domain lives.
 
-        A reading takes one step for about a million texels. It takes a single one for its window where a
-        texel reads the surface around it or an edge is closed by a cut, as each step would find those again.
+        What the whole domain decides, such as where water runs or a tile is cut, is found once for every
+        window read from it. Several readings can go on at a time, each finding that for itself.
 
         Returns:
-            The surface, or a fault for an option, member or case nothing has and for a plane of another size.
+            The surface, or a fault for an option, member or case nothing has, for a plane of another size and for a domain the design cannot be laid on.
         """
+        return self._over(domain, options, SimpleQueue())
+
+    def _over(self, domain: Tile | Atlas, options: RasterOptions, idle: SimpleQueue[_Bake], /) -> Outcome[Raster]:
+        """Lays the design over a domain, going on with an idle bake that lies on it the same way."""
+        native, (rows, columns) = self.library.native, domain.shape
         match domain:
             case Tile():
                 supplied: Planes = {}
-                texel, joined, margin = domain.texel(self.width), domain.cut, 0
-                overlap = texel * min(domain.shape) / 8.0 if domain.overlap is None else domain.overlap
-                edges = {"across": domain.across, "down": domain.down, "overlap": overlap, "feather": domain.feather}
-            case Atlas(positions=positions, charts=charts):
-                texel, joined, margin = domain.texel, False, domain.padding
-                supplied = {"positions": positions} if charts is None else {"positions": positions, "charts": charts}
-                edges = {"across": "clamp", "down": "clamp", "padding": margin}
-        rows, columns = domain.shape
-        passes = options.get("passes", {})
-        searched: ReliefPasses = {"exposure": {}, "finest": texel * min(rows, columns) / 1024.0} if self.worn else {}
-        step = None if joined or self.gathers or passes or domain.given else STEP
+                usual = native.read("program_domain_read", self.handle, domain.span or 0.0, columns, rows)
+                overlap, feather = (held if stated is None else stated for held, stated in ((usual.overlap, domain.overlap), (usual.feather, domain.feather)))
+                texel, edges = usual.placement.texel, {"across": domain.across, "down": domain.down, "overlap": overlap, "feather": feather, "stretch": domain.stretch}
+            case Atlas():
+                supplied = {name: plane for name, plane in (("positions", domain.positions), ("charts", domain.charts), ("slots", domain.slots)) if plane is not None}
+                texel, edges = domain.texel, {"across": "clamp", "down": "clamp", "padding": domain.padding}
 
-        def laid(planes: Mapping[str, Texture], /) -> Outcome[Raster]:
+        def laid(planes: Mapping[str, Texture], pictures: Mapping[str, Texture], drawn: Mapping[str, Mapping[str, object]], /) -> Outcome[Raster]:
+            record, passes = native.records.record, {**options.get("passes", {}), **drawn}
+            shown = (ctypes.c_void_p * len(self.places))(*(pictures[place].native if place in pictures else None for place in self.places))
             placement = {"origin": options.get("origin", (0.0, 0.0)), "texel": texel, "turn": options.get("turn", (0.0, 0.0, 0.0, 1.0))}
-            members = {
-                "domain": {"placement": placement, "width": columns, "height": rows, **edges, **{name: planes[name] for name in supplied}},
-                "environment": {"given": {name: planes[name] for name in domain.given}, "passes": self.library.bound({**searched, **passes})},
-                "pace": options.get("pace", {}),
-            }
+            lying = {"placement": placement, "width": columns, "height": rows, **edges, "slot": options.get("slot", 0)}
+            texels = {name: planes[name] for name in supplied if name != "slots" or "slot" in options}
+            worn = {"textures": shown, "texture_count": len(shown), **{name: number for name, number in options.items() if name in {"object", "instance", "face"}}}
+            records = combined(
+                record("material_instance", worn),
+                record("material_domain", {**lying, **texels}),
+                record("material_environment", {"given": {name: planes[name] for name in domain.given}, "passes": passes}),
+                record("scheduling_pace", options.get("pace", {}), "pace"),
+            )
 
-            def read(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
-                return stepped(lambda part: self._formed(members, properties, part, reduction), window, reduction, step=step, margin=margin)
+            def baked(instance: ctypes.Structure, area: ctypes.Structure, around: ctypes.Structure, pace: ctypes.Structure, /) -> Outcome[Raster]:
+                def created() -> Outcome[_Bake]:
+                    stated = (*map(ctypes.byref, (instance, area, around)), options.get("memory", 0.0), pace)
+                    made = native.create("bake_create", self.name, self.handle, *stated)
+                    return made.map(lambda handle: _Bake(handle, lying, (planes, passes), pictures))
 
-            return self.library.record("material_bake", members, "raster").map(lambda _: Raster(listing=self.library.listing, shape=domain.shape, texel=texel, uv_map=domain.uv_map, read=read))
+                def continued(held: _Bake, /) -> Outcome[_Bake]:
+                    changed = native.call("bake_edit", self.name, held.handle, self.handle, ctypes.byref(instance))
+                    return changed.map(lambda _: _Bake(held.handle, lying, held.planes, pictures))
 
-        planes = {**supplied, **domain.given}
+                match _taken(idle):
+                    case None:
+                        first = created()
+                    case held if held.lying == lying:
+                        first = continued(held)
+                    case held:
+                        idle.put(held)
+                        first = created()
+                return first.map(lambda bake: self._laid(domain, options, texel, bake, created))
+
+            return records.bind(baked)
+
+        planes, pictures = {**supplied, **domain.given}, options.get("pictures", {})
         strays = ((name, plane.shape[:2]) for name, plane in planes.items() if plane.shape[:2] != domain.shape)
         refused = (Error(Fault.of(Reason.OUTSIDE, name, size, member=f"planes of {rows} rows and {columns} columns")) for name, size in strays)
         known = (named(RasterOptions.__annotations__, name, "raster") for name in options)
-        return accumulated((*known, *refused)).bind(lambda _: laid(self.library.uploaded(domain, planes)))
+        placed = (named(dict.fromkeys(self.places), place, "design") for place in pictures)
 
-    def _formed(self, members: Mapping[str, object], properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Outcome[Mapping[str, Plane]]:
-        library = self.library
-        outputs = {name: library.device.made((window.height // reduction, window.width // reduction), channel.lanes) for name, channel in properties.items()}
-        planes = tuple({"texture": texture, "property": properties[name].property} for name, texture in outputs.items())
-        stated = library.record("material_bake", {**members, "planes": planes, "plane_count": len(planes), "first": {"x": window.left, "y": window.top}, "reduction": reduction}, "raster")
-        baked = stated.bind(lambda bake: library.native.called("program_bake", self.name, self.handle, ctypes.byref(bake)))
-        return baked.map(lambda _: {name: texture.read() for name, texture in outputs.items()})
+        def uploaded() -> Outcome[Raster]:
+            shown = keyed((place, self.device.uploaded(plane)) for place, plane in pictures.items())
+            return combined(self.device.held(domain, planes), shown, self._drawn(options.get("passes", {}))).bind(laid)
+
+        return accumulated((*known, *refused, *placed)).bind(lambda _: uploaded())
+
+    def _drawn(self, passes: ReliefPasses, /) -> Outcome[Mapping[str, Mapping[str, object]]]:
+        """Uploads the mask of an outline, the one pass that takes a picture."""
+        match passes.get("outline"):
+            case {"mask": numpy.ndarray() as mask, **rest}:
+                return self.device.uploaded(mask).map(lambda texture: {"outline": {**rest, "mask": texture}})
+            case _:
+                return Ok({})
+
+    def _laid(self, domain: Tile | Atlas, options: RasterOptions, texel: float, bake: _Bake, created: Callable[[], Outcome[_Bake]], /) -> Raster:
+        """Reads from one bake, a reading that starts while another holds it taking one of its own."""
+        native, idle = self.library.native, SimpleQueue[_Bake]()
+        idle.put(bake)
+
+        def read(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
+            texels = 4 * sum(4 if channel.lanes == 3 else channel.lanes for channel in properties.values()) * (window.width // reduction)
+            free = _taken(idle)
+            match created() if free is None else Ok(free):
+                case Error(faults):
+                    return Error(faults)
+                case Ok(held):
+                    try:
+                        return (yield from stepped(lambda part: self._formed(held, properties, part, reduction), window, reduction, rows=_HELD // texels))
+                    finally:
+                        idle.put(held)
+
+        def cost() -> Cost:
+            found = native.read("bake_cost_read", bake.handle)
+            return Cost(bytes=found.bytes, least=found.least, allowed=found.allowed, seconds=None if math.isnan(found.seconds) else found.seconds, parts=found.parts)
+
+        def edited(program: Program, /) -> Outcome[Raster]:
+            return program._over(domain, options, idle if program.library is self.library else SimpleQueue())
+
+        return Raster(listing=self.library.listing, shape=domain.shape, texel=texel, uv_map=domain.uv_map, repeats=domain.repeats, read=read, cost=cost, edited=edited)
+
+    def _formed(self, bake: _Bake, properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
+        native, shape = self.library.native, (window.height // reduction, window.width // reduction)
+
+        def stated(outputs: Mapping[str, Texture], /) -> Outcome[tuple[Mapping[str, Texture], ctypes.Structure]]:
+            planes = tuple({"texture": texture, "lanes": ({"property": properties[name].property},), "lane_count": 0} for name, texture in outputs.items())
+            record = native.records.record("material_window", {"planes": planes, "first": {"x": window.left, "y": window.top}, "reduction": reduction})
+            return record.map(lambda held: (outputs, held))
+
+        match keyed((name, self.device.create((*shape, channel.lanes))) for name, channel in properties.items()).bind(stated):
+            case Error(faults):
+                return Error(faults)
+            case Ok((outputs, record)):
+                bake.begun[:] = (outputs,)
+                share = ctypes.c_double()
+                while share.value < 1.0:
+                    match native.call("bake_write", self.name, bake.handle, ctypes.byref(record), None, 1, None, ctypes.byref(share)):
+                        case Error(faults):
+                            return Error(faults)
+                        case Ok(_):
+                            yield share.value
+                bake.begun.clear()
+                return Ok({name: numpy.ascontiguousarray(texture.read()[..., : properties[name].lanes], numpy.float32) for name, texture in outputs.items()})
 
     def sample(self, points: Plane, channel: str, /, *, footprint: float) -> Outcome[Plane]:
         """Evaluates one property at `(count, 3)` points in meters, each covering `footprint` meters.
@@ -334,8 +473,8 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def sampled(listed: Channel, /) -> Outcome[Plane]:
             values = numpy.empty((len(places), 4), numpy.float32)
-            positions, output = (array.ctypes.data_as(ctypes.POINTER(library.native.structure(kind))) for array, kind in ((places, "packed_float3"), (values, "packed_float4")))
-            return library.native.called("program_sample", self.name, self.handle, positions, len(places), footprint, listed.property, output).map(lambda _: values[:, : listed.lanes])
+            positions, output = (array.ctypes.data_as(ctypes.POINTER(library.native.records.types.structure(kind))) for array, kind in ((places, "packed_float3"), (values, "packed_float4")))
+            return library.native.call("program_sample", self.name, self.handle, positions, len(places), footprint, listed.property, output).map(lambda _: values[:, : listed.lanes])
 
         return library.listing.channel(channel).bind(sampled)
 
@@ -343,15 +482,19 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def _taken(idle: SimpleQueue[_Bake], /) -> _Bake | None:
+    try:
+        return idle.get_nowait()
+    except Empty:
+        return None
+
+
 def _covered(positions: Plane, /) -> NDArray[numpy.bool_]:
     return positions[..., 3] > 0.0 if positions.shape[-1] > 3 else numpy.ones(positions.shape[:2], numpy.bool_)
 
 
-def stepped(form: Callable[[Window], Outcome[Mapping[str, Plane]]], window: Window, reduction: int, /, *, step: int | None, margin: int = 0) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
-    """Forms a window in bands of about `step` texels, or all at once without one.
-
-    Bands are formed with `margin` rows more on each side, which are dropped. A plane is allocated once its
-    property varies and takes each band in place.
+def stepped(form: Callable[[Window], Generator[float, None, Outcome[Mapping[str, Plane]]]], window: Window, reduction: int, /, *, rows: int) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
+    """Forms a window in bands of at most `rows` output rows, a plane allocated once its property varies and filled in place.
 
     Returns:
         Plane of each property, or the fault of the first band refused.
@@ -360,26 +503,23 @@ def stepped(form: Callable[[Window], Outcome[Mapping[str, Plane]]], window: Wind
         Share of the window done.
     """
     height, width = window.height // reduction, window.width // reduction
-    rows = height if step is None else min(height, max(1, 4 * margin, step // (window.width * reduction)))
     first, planes = dict[str, Plane](), dict[str, Plane]()
-    for band in Window.cut((height, width), (rows, width)):
-        top, bottom = max(0, band.top - margin), min(height, band.top + band.height + margin)
-        match form(Window(window.left, window.top + top * reduction, window.width, (bottom - top) * reduction)):
+    for band in Window.cut((height, width), (max(1, rows), width)):
+        area = Window(window.left, window.top + band.top * reduction, window.width, band.height * reduction)
+        match (yield from portion(form(area), start=band.top / height, share=band.height / height)):
             case Error(faults):
                 return Error(faults)
             case Ok(formed):
                 for name, plane in formed.items():
-                    part = plane[band.top - top :][: band.height]
-                    even = first.setdefault(name, part[:1, :1].copy())
-                    if name not in planes and (part != even).any():
-                        planes[name] = plane if rows == height else numpy.empty((height, width, plane.shape[-1]), numpy.float32)
+                    even = first.setdefault(name, plane[:1, :1].copy())
+                    if name not in planes and (plane != even).any():
+                        planes[name] = plane if band.height == height else numpy.empty((height, width, plane.shape[-1]), numpy.float32)
                         planes[name][: band.top] = even
                     if name in planes and planes[name] is not plane:
-                        planes[name][band.top :][: band.height] = part
-        yield (band.top + band.height) / height
+                        planes[name][band.top :][: band.height] = plane
     return Ok({**first, **planes})
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Atlas", "Domain", "Program", "Raster", "RasterOptions", "ReliefPasses", "Tile"]
+__all__ = ["Atlas", "Cost", "Domain", "Program", "Raster", "RasterOptions", "ReliefPasses", "Tile"]

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/imaging/color/luminance.h"
+#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -51,7 +51,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_role : ui
     imaging_noise_role_quiet
 } imaging_noise_role;
 
-typedef struct imaging_noise {
+typedef struct SUBJECT(quality) imaging_noise {
     Noise_reduction reduction;
     Noise_measurement measurement;
     uint32_t levels PARAMETER(parameter_unit_one, 1, 12, "Sizes of grain treated, each twice as coarse as the one before") USUAL(3, 6);
@@ -64,10 +64,10 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_defects_role : 
     imaging_defects_role_marks MEANING("Dark defects in red, bright ones in green and either in alpha, as the holes of a repair")
 } imaging_defects_role;
 
-typedef struct imaging_defects {
+typedef struct SUBJECT(quality) imaging_defects {
     Defect_search search;
-    float spots PARAMETER("px", 0.0F, 64.0F, "Radius of the widest spot found in a picture alone") USUAL(1.0F, 6.0F);
-    float growth PARAMETER("px", 0.0F, 64.0F, "Width by which each mark is widened") USUAL(1.0F, 3.0F);
+    float spots PARAMETER(parameter_unit_pixel, 0.0F, 64.0F, "Radius of the widest spot found in a picture alone") USUAL(1.0F, 6.0F);
+    float growth PARAMETER(parameter_unit_pixel, 0.0F, 64.0F, "Width by which each mark is widened") USUAL(1.0F, 3.0F);
 } imaging_defects;
 
 typedef struct Fringe_removal {

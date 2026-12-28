@@ -6,23 +6,21 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 0.3F) material_stain {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_stain {
     packed_float3 color COLOR("Color the liquid leaves on white cloth, linear Rec.709");
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between spills, 0 for none") USUAL(0.05F, 1.0F);
     float size PARAMETER(parameter_unit_meter, 0.001F, 2.0F, "Radius of the largest spill, and depth a drawn front is felt to") USUAL(0.01F, 0.1F);
     float front PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Distance inside one more wetted place, as a corner or an edge a shape or stroke draws, 0 and below where that water never came");
     float strength PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Matter left inside a spill against a full stain") USUAL(0.05F, 1.0F);
     float tide PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Matter drying carried to the edge") USUAL(0.0F, 2.0F);
-    float washing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the body's own color, as browning, size or loose dye, that the liquid dissolved and drying carried to the edge")
-        USUAL(0.0F, 0.4F);
+    float washing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the body's own browning, size or dye the liquid dissolved and carried to the edge") USUAL(0.0F, 0.4F);
     float rim PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Width of that edge") USUAL(0.0005F, 0.004F);
     float inset PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance inside the edge at which that matter gave out, near 0 for sugar and more for gum, size and salt") USUAL(0.0F, 0.004F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the edge strays, over the radius") USUAL(0.05F, 0.4F);
     uint32_t rewettings PARAMETER(parameter_unit_one, 0, 7, "Further times each place was wetted and dried");
-    float shrinking PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Reach of each such time over the one before. A smaller one leaves its line inside, a larger one takes up the lines it covers")
-        USUAL(0.5F, 1.1F);
+    float shrinking PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Reach of each such time over the one before, a larger one taking up the lines it covers") USUAL(0.5F, 1.1F);
     float wet PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores inside that still hold the liquid");
-    uint32_t seed MEANING("Draw of the spills");
+    uint32_t seed SEED("Draw of the spills");
 #ifdef __METAL_VERSION__
     auto dried(const struct Dried_matter held, const float inside, const float radius, const float pixel) const -> Dried_matter;
 #endif
@@ -31,6 +29,7 @@ typedef struct ROLE(wear, 0.3F) material_stain {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
@@ -41,7 +40,6 @@ typedef struct ROLE(wear, 0.3F) material_stain {
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/sheets.h"
 
 struct Dried_matter {
     float kept MEANING("Color of the body here over what it held before") = 1.0F;
@@ -87,8 +85,8 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
         });
     const Dried_matter found = front > 0.0F ? dried(spilled, front - size * metal::abs(stray), size, pixel) : spilled;
     const Band_spectrum matter = Pigment::from(float3(color)).absorption * found.left;
-    const auto stained = [&] { return shading::repigmented(held.surface, [&](const Pigment own) { return Pigment{own.absorption * found.kept + own.scattering * matter, own.scattering}; }); };
-    return found.reached > 0.0F ? held.with<&Surface_state::surface, &Surface_state::moisture>(stained(), Differential(max(held.moisture.field(), wet * found.reached))) : held;
+    const auto stained = [&] { return redyed(held, [&](const Band_spectrum own) { return own * found.kept + matter; }); };
+    return found.reached > 0.0F ? stained().with<&Surface_state::moisture>(Differential(max(held.moisture.field(), wet * found.reached))) : held;
 }
 
 #endif

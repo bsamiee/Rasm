@@ -61,6 +61,7 @@
         "@pulumi/pulumi": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/database": "workspace:*",
+        "@rasm/files": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/object-storage": "workspace:*",
         "@rasm/process": "workspace:*",
@@ -84,6 +85,7 @@
         "@pulumi/pulumi": "catalog:peers",
         "@rasm/color": "workspace:^",
         "@rasm/database": "workspace:^",
+        "@rasm/files": "workspace:^",
         "@rasm/iconography": "workspace:^",
         "@rasm/object-storage": "workspace:^",
         "@rasm/process": "workspace:^",
@@ -129,6 +131,9 @@
             "optional": true
         },
         "@rasm/database": {
+            "optional": true
+        },
+        "@rasm/files": {
             "optional": true
         },
         "@rasm/iconography": {

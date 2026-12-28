@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -39,14 +40,16 @@ class Shaders;
 
 class Host : public values::Protected_region::Retire_node {
 public:
-    explicit Host(rhino_handle list) noexcept
-        : list_{list} {}
+    explicit Host(std::vector<rhino_handle> lists) noexcept
+        : lists_{std::move(lists)} {}
 
-    Host(Host&&) = delete("host owns the SDK object drawing its list");
-    auto operator=(Host&&) -> Host& = delete("host owns the SDK object drawing its list");
+    Host(Host&&) = delete("host owns the SDK object drawing its lists");
+    auto operator=(Host&&) -> Host& = delete("host owns the SDK object drawing its lists");
     virtual ~Host();
 
-    auto list() const noexcept -> rhino_handle { return list_; }
+    auto lists() const noexcept [[clang::lifetimebound]] -> std::span<const rhino_handle> { return lists_; }
+
+    virtual auto acts_alone() const noexcept -> bool { return false; }
 
     virtual auto shows(const CRhinoViewport& viewport) const -> bool = 0;
 
@@ -62,14 +65,12 @@ public:
 
     virtual auto overlaid() const noexcept -> bool { return false; }
 
-    virtual auto rebind(const rhino_uuid&, const rhino_uuid&) -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
-
     virtual auto split(const viewport::Side&) -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
 
     virtual auto redefined(Clock::time_point) -> void {}
 
 private:
-    rhino_handle list_;
+    std::vector<rhino_handle> lists_;
 };
 
 struct Animation_request {
@@ -104,7 +105,7 @@ struct List_access {
 // --- [SCENES]
 
 inline auto hosts_of(const Scene& state [[clang::lifetimebound]], rhino_handle list) {
-    return state.hosts.entries() | std::views::filter([list](const auto entry) noexcept { return entry.second->list() == list; });
+    return state.hosts.entries() | std::views::filter([list](const auto entry) noexcept { return std::ranges::contains(entry.second->lists(), list); });
 }
 
 inline auto hosted(const Scene& state, rhino_handle list, const CRhinoViewport& viewport, auto (Host::*query)(const CRhinoViewport&) const->bool) -> bool {
@@ -128,8 +129,7 @@ auto redraw_hint(const Scene& state, const List& list, const CRhinoViewport& vie
 auto add_host(Scene& state, std::invocable<rhino_handle> auto make) -> std::expected<rhino_handle, values::Rhino_error> {
     const auto attach = [&](rhino_handle handle) {
         return std::invoke_r<std::expected<std::shared_ptr<Host>, values::Rhino_error>>(std::move(make), handle).and_then([&state](std::shared_ptr<Host> host) {
-            const auto list = host->list();
-            const bool attached = state.open() && (list == rhino_handle{} || state.lists.find(list));
+            const bool attached = state.open() && std::ranges::all_of(host->lists(), [&state](rhino_handle list) { return state.lists.find(list).has_value(); });
             return values::require(attached, values::Rhino_error::missing)
                 .transform_error([&host](values::Rhino_error error) noexcept {
                     values::Protected_region::end(std::move(host));
@@ -155,11 +155,9 @@ auto add_list(Scene& state, const rhino_display_list& spec, rhino_display_callba
 
 auto define_list(Scene& state, rhino_handle handle, const rhino_display_list& spec, Clock::time_point now, std::optional<rhino_refused_row&> detail) -> std::expected<void, values::Rhino_error>;
 
-auto read_list_bounds(const Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
+auto read_bounds(Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid viewport, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
 
-auto read_view_bounds(Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid id, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
-
-auto read_view_presentation(const Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid id) -> std::expected<rhino_display_presentation, values::Rhino_error>;
+auto read_presentation(const Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid viewport) -> std::expected<rhino_display_presentation, values::Rhino_error>;
 
 auto draw_list(Scene& state, rhino_handle handle, CRhinoDisplayPipeline& target, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 

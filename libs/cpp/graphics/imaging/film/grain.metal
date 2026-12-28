@@ -24,5 +24,7 @@
 // --- [IMAGE_GRAIN]
 
 [[stitchable]] auto picture_grain(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    return apply_picture_grain(color, float2(position), parameters_of<Picture_grain>(step));
+    const auto picture = parameters_of<Picture_grain>(step);
+    const Film_crystals film = Film_crystals::of(picture.crystals, float4(1.0F), picture.ceiling, picture.image == film_image_code_unexposed);
+    return apply_picture_grain(color, float2(position), film, picture.grain, picture.chroma, picture.scan);
 }

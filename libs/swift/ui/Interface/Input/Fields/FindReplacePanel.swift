@@ -64,14 +64,12 @@ public struct FindQuery: Hashable, Sendable {
             expression = compiled?[case: \.success]
             let (found, complete) = expression.map { FindQuery.scan($0, in: input) } ?? ([], true)
             matches = found.map(\.range)
-            error = switch complete {
-            case true: compiled?[case: \.failure]
-            case false: .slowPattern(input.pattern, limit: input.limit)
-            }
-            switch complete && input.options.contains(.regularExpression) {
-            case true: captures = Mutex(found)
-            case false: captures = Mutex([])
-            }
+            error =
+                switch complete {
+                case true: compiled?[case: \.failure]
+                case false: .slowPattern(input.pattern, limit: input.limit)
+                }
+            captures = Mutex(complete && input.options.contains(.regularExpression) ? found : [])
         }
 
         static func == (lhs: Search, rhs: Search) -> Bool { lhs === rhs || lhs.input == rhs.input && (lhs.error == nil) == (rhs.error == nil) && lhs.matches == rhs.matches }
@@ -175,10 +173,11 @@ public struct FindQuery: Hashable, Sendable {
                 previous?.expression.map(Result.success)
                 ?? Result { () throws(InterfaceError) in
                     let pattern = Self.expressionPattern(for: input)
-                    let flags: NSRegularExpression.Options = switch input.options.contains(.caseSensitive) {
-                    case true: [.useUnicodeWordBoundaries]
-                    case false: [.caseInsensitive, .useUnicodeWordBoundaries]
-                    }
+                    let flags: NSRegularExpression.Options =
+                        switch input.options.contains(.caseSensitive) {
+                        case true: [.useUnicodeWordBoundaries]
+                        case false: [.caseInsensitive, .useUnicodeWordBoundaries]
+                        }
                     return try InterfaceError.catching(NSRegularExpression(pattern: pattern, options: flags)) { (failure: any Error) in .invalidPattern(pattern, failure as NSError) }
                 }
             return Search(input, compiled: compiled)
@@ -241,10 +240,11 @@ public struct FindQuery: Hashable, Sendable {
     fileprivate func plan(for input: SearchInput, replacing scope: Replacement) -> ReplacementPlan? {
         switch currentSearch {
         case let search? where search.input == input && search.error == nil:
-            let targets = switch scope {
-            case .active: selectedIndex.map { $0..<($0 + 1) } ?? 0..<0
-            case .all: search.matches.indices
-            }
+            let targets =
+                switch scope {
+                case .active: selectedIndex.map { $0..<($0 + 1) } ?? 0..<0
+                case .all: search.matches.indices
+                }
             let replacements: [EditorSourceEdit.Replacement]
             switch search.expression {
             case let regex? where input.options.contains(.regularExpression):

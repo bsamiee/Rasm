@@ -40,10 +40,7 @@ fn keyed_upserts_return_aligned_identities_and_distinguish_omit_clear_and_empty(
     let (ids, initial) = data.upsert(CODE, [[(CODE, Int(27))]], || first)?;
     assert_eq!(ids, [first]);
     assert!(initial.inserted.contains(&first));
-    let edits = [
-        vec![(CODE, LiteralValue::Number(32.0)), (NOTE, Text(String::new()))],
-        vec![(CODE, Int(27)), (NOTE, Empty)],
-    ];
+    let edits = [vec![(CODE, LiteralValue::Number(32.0)), (NOTE, Text(String::new()))], vec![(CODE, Int(27)), (NOTE, Empty)]];
     let mut allocations = 0;
     let (ids, changes) = data.upsert(CODE, edits, || {
         allocations += 1;
@@ -148,7 +145,7 @@ fn removing_a_target_prunes_retained_and_new_links_before_enforcing_cardinality(
 #[test]
 fn async_stream_publishes_exact_identifiers_once_and_conflicts_preserve_the_index() -> Result<(), Failure> {
     let mut data = queue()?;
-    let stream = stream::try_unfold(0_u16, async |index| { Ok::<_, ModelError>((index < 256).then_some((index, index + 1))) });
+    let stream = stream::try_unfold(0_u16, async |index| Ok::<_, ModelError>((index < 256).then_some((index, index + 1))));
     let start = 9_007_199_254_740_993_i64;
     let id = |offset| RecordId(Uuid::from_u128(u128::from(offset)));
     let receipt = block_on(data.ingest(stream, |draft, offset| draft.insert(INTAKE, id(offset), [(CODE, Int(start + i64::from(offset)))])))?;
@@ -170,9 +167,11 @@ fn failed_schema_change_leaves_existing_handles_and_values_usable() -> Result<()
     let id = RecordId(Uuid::from_u128(8));
     data.edit(|draft| draft.insert(INTAKE, id, [(CODE, Int(7))]))?;
     let previous = data.clone();
-    let revision = data.revise(|snapshot| snapshot.books.values_mut().for_each(|book| {
-        book.sheets[&INTAKE].fields[&RANK].kind = FieldKind::Text;
-    }));
+    let revision = data.revise(|snapshot| {
+        snapshot.books.values_mut().for_each(|book| {
+            book.sheets[&INTAKE].fields[&RANK].kind = FieldKind::Text;
+        })
+    });
     assert_matches!(revision, Err(ModelError::Definition(RANK)));
     assert_eq!(data.snapshot(), previous.snapshot());
     Ok(())

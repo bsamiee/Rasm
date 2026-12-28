@@ -43,7 +43,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Jpeg_color_code : uint3
     jpeg_color_code_ratio410 = 0x1213U
 } Jpeg_color_code;
 
-typedef struct Jpeg_parameters {
+typedef struct SUBJECT(quality) Jpeg_parameters {
     int32_t quality PARAMETER(parameter_unit_one, 1, 100, "Quality on the scale of the Independent JPEG Group, which scales the steps. 50 takes them as they stand") USUAL(5, 95);
     Jpeg_color_code color MEANING("Planes from the lowest digit, then 1 for color differences, then halvings of their width and of their height");
     uint8_t steps
@@ -65,14 +65,14 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_codec_unknown_m
     imaging_codec_unknown_motion_neighboring MEANING("It takes the motion of the blocks around it")
 } imaging_codec_unknown_motion;
 
-typedef struct imaging_codec_motion {
+typedef struct SUBJECT(quality) imaging_codec_motion {
     motion_field field SUPPLIED("What its stored vectors mean, and how its picture lies on this one");
     float pace SUPPLIED("Seconds of its clip that pass for each second shown, 0 where it stands and below 0 where it runs back");
     float known PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least confidence of a motion a block follows");
     imaging_codec_unknown_motion unknown MEANING("What a block does where no motion is known");
 } imaging_codec_motion;
 
-typedef struct imaging_codec_partition {
+typedef struct SUBJECT(quality) imaging_codec_partition {
     uint32_t largest PARAMETER(parameter_unit_pixel, 8U, 64U, "Side of the widest block: 8, 16, 32 or 64");
     uint32_t smallest PARAMETER(parameter_unit_pixel, 8U, 64U, "Side of the narrowest, at most the widest");
     float spread PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Distance the motion inside a block may stray from its mean before the block divides in four") USUAL(0.25F, 4.0F);
@@ -85,7 +85,7 @@ typedef struct imaging_codec_partition {
 
 // --- [DAMAGE]
 
-typedef struct imaging_codec_damage {
+typedef struct SUBJECT(quality) imaging_codec_damage {
     packed_float2 pictures PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light and of the color lost where a whole picture is sent. 1 carries the old picture through a cut")
         LANES("light", "color");
     packed_float2 blocks PARAMETER(
@@ -111,7 +111,7 @@ typedef struct imaging_codec_damage {
     metal_seed_parameters seed;
 } imaging_codec_damage;
 
-typedef struct imaging_codec_stream {
+typedef struct SUBJECT(quality) imaging_codec_stream {
     imaging_codec_motion motion MEANING("Motion of the picture itself, which the encoder codes it by");
     imaging_codec_motion drag
         MEANING("Motion of another clip, a simulation or a stroke. Where one is given the decoder moves what it showed by this, while the encoder still goes by the picture's own");

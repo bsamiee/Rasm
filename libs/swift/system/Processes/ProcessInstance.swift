@@ -175,7 +175,10 @@ extension ProcessInstance {
             reaper.cancel()
         }
         defer { reaper.activate() }
-        return (try record(of: pid, includingEnded: true).instance, exit)
+        do throws(Errno) { return (try record(of: pid, includingEnded: true).instance, exit) } catch {
+            _ = kill(pid, SIGKILL)
+            throw error
+        }
     }
 
     private static func withCStringArray<Value>(_ strings: [String], _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws(Errno) -> Value) throws(Errno) -> Value {
@@ -184,8 +187,8 @@ extension ProcessInstance {
         unsafe pointers.append(nil)
         return try pointers.withUnsafeMutableBufferPointer { buffer throws(Errno) in
             switch buffer.baseAddress {
-            case let base?: try unsafe body(base)
-            case nil: throw .noMemory
+            case let base? where unsafe !buffer.dropLast().contains(nil): try unsafe body(base)
+            default: throw .noMemory
             }
         }
     }
@@ -232,6 +235,8 @@ extension ProcessInstance {
         try unsafe listKernel(of: pid_t.self) { buffer, size in unsafe proc_listpids(UInt32(filter), id, buffer, size) }
     }
 
+    static func groupHasExited(_ group: pid_t) -> Bool { do throws(Errno) { return try records(KERN_PROC_PGRP, group).isEmpty } catch { return false } }
+
     private static func records(_ selector: Int32, _ id: Int32 = 0) throws(Errno) -> [Record] {
         try unsafe entries(selector, id).map { (entry: kinfo_proc) -> Record in unsafe Record(entry) }.filter { record in !record.hasEnded }
     }
@@ -265,7 +270,7 @@ extension ProcessInstance {
     }
 
     private static func executable(_ query: (inout [CChar], UInt32) -> Int32) throws(Errno) -> FilePath {
-        try FilePath(capacity: 4 * Int(PROC_PIDPATHINFO_SIZE)) { path, capacity in
+        try FilePath(capacity: 4 * Int(MAXPATHLEN)) { path, capacity in
             errno = ENOENT
             let length = query(&path, UInt32(capacity))
             return length > 0 ? length : -1

@@ -1,6 +1,6 @@
 import { runProcess } from '@rasm/process/run';
 import { Array, Data, type Duration, Effect, Function, Match, Option, Predicate, Record, String, Struct } from 'effect';
-import type { ChildProcessSpawner } from 'effect/process';
+import { type ChildProcessSpawner, CommandLine } from 'effect/process';
 import { type CallExpr, type CmdSubst, type DblQuoted, type DeclClause, type File, LangVariant, type ParamExp, type Word, type WordPart } from 'sh-syntax';
 import { ShellError } from '#/errors';
 import { Expansion } from '#/evaluation/expansion';
@@ -8,7 +8,9 @@ import { Scope } from '#/evaluation/scope';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const sentinel = { format: globalThis.String.raw`\0shell-probe\n\0`, text: '\0shell-probe\n\0' } as const;
+// --- [PROBE]
+
+const sentinel = '\0shell-probe\n\0';
 const features = {
     caseModification: ['x=aB; printf %s "${x^}"', 'AB'],
     sequenceIncrement: ['printf %s {1..5..2}', '135'],
@@ -29,6 +31,9 @@ const features = {
     commandQuotes: ['printf %s "$(printf %s "{a,b}")"', '{a,b}'],
     parameterQuotes: ['u=; printf %s "${u:-"{a,b}"}"', '{a,b}'],
 } as const satisfies Record.ReadonlyRecord<string, readonly [snippet: string, output: string]>;
+
+// --- [OPTIONS]
+
 const options = {
     aliases: { zsh: ['aliases'], sh: ['expand_aliases', 'posix'] },
     allexport: { zsh: ['allexport'], sh: ['allexport'] },
@@ -57,6 +62,9 @@ const options = {
     wordsplit: { zsh: ['shwordsplit'], sh: true },
 } as const satisfies Record.ReadonlyRecord<string, Record.ReadonlyRecord<'zsh' | 'sh', true | readonly string[]>>;
 const letters: Record.ReadonlyRecord<'zsh' | 'sh', Record.ReadonlyRecord<string, string>> = { zsh: { a: 'allexport', e: 'errexit', F: 'noglob', G: 'nullglob', u: 'nounset', y: 'shwordsplit' }, sh: { a: 'allexport', B: 'braceexpand', e: 'errexit', f: 'noglob', u: 'nounset' } };
+
+// --- [DIALECTS]
+
 const attributes: Record.ReadonlyRecord<string, string> = { a: 'array', A: 'association', i: 'integer', l: 'lower', n: 'nameref', r: 'readonly', t: 'trace', u: 'upper', x: 'export' };
 const builtins = [
     ':',
@@ -126,7 +134,7 @@ const shells = {
         settings: { braceexpand: true, noglob: false },
         extraBuiltins: [],
         shellVariables: 'BASHPID EPOCHREALTIME KSHEGID KSHGID KSHUID KSH_VERSION LINENO OPTIND PATH PGRP PPID PS1 PS2 PS3 PS4 RANDOM SECONDS SHELL TMOUT USER_ID _'.split(' '),
-        shellArrays: 'PIPESTATUS'.split(' '),
+        shellArrays: ['PIPESTATUS'],
     },
     sh: { variant: LangVariant.LangPOSIX, features: new Set<keyof typeof features>(), settings: { noglob: false, posix: true }, extraBuiltins: [], shellVariables: 'LINENO OPTIND PATH PPID PS1 PS2 PS4'.split(' '), shellArrays: [] },
     zsh: {
@@ -147,8 +155,8 @@ const shells = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Row = readonly [name: string, value: string];
 type Request = { readonly binary: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly startupFile?: string; readonly timeout?: Duration.Input };
+type Row = readonly [name: string, value: string];
 
 class Dialect extends Data.Class<{
     readonly binary: string;
@@ -170,32 +178,24 @@ class Dialect extends Data.Class<{
         return new Dialect({ ...spoken, variant, binary, environment: environment ?? {}, settings: new Map(Object.entries(settings)), builtins: new Set([...builtins, ...extraBuiltins]), aliases: new Map(), suffixAliases: new Map(), variables: new Map(variables), hasAllVariables: environment !== undefined });
     }
 
-    static switches(words: readonly string[]): readonly Parameters<Dialect['configure']>[0][] {
-        const signOf = (index: number) => /^(?<sign>[+\-])[A-Za-z]*o$/v.exec(words[index - 1] ?? '')?.groups?.['sign'];
-        return Array.takeWhile(words, (word, index) => /^[+\-][A-Za-z]/v.test(word) || signOf(index) !== undefined).map((word, index) => (signOf(index) === undefined ? Array.fromIterable(word.slice(1)).map((letter) => [letter, word.startsWith('-')] as const) : [[word, signOf(index) === '-'] as const]));
-    }
-
     static readonly probe = (parse: (source: string, dialect: Dialect) => Effect.Effect<File, ShellError>) =>
-        Effect.fnUntraced(function* ({ environment, ...request }: Request): Effect.fn.Return<Dialect, ShellError, ChildProcessSpawner.ChildProcessSpawner> {
-            const { binary } = request;
-            const records = Array.chunksOf((yield* ask({ environment, ...request })).split('\0'), 3).filter(Predicate.isTupleOf(3));
-            const answers = new Map(records.map(([kind, name, value]) => [kind === 'feature' ? name : kind, kind === 'feature' ? value : name]));
-            const shell = Option.getOrElse(
-                Array.findFirst(Struct.keys(shells), (name) => name === answers.get('shell')),
-                () => 'sh' as const,
-            );
-            const baseDialect = new Dialect({ ...Dialect.of(shell, { binary, environment }), features: new Set(Struct.keys(features).filter((feature) => answers.get(features[feature][0]) === features[feature][1])) });
+        Effect.fnUntraced(function* (request: Request): Effect.fn.Return<Dialect, ShellError, ChildProcessSpawner.ChildProcessSpawner> {
+            const { binary, environment } = request;
+            const records = Array.chunksOf((yield* ask(request)).split('\0'), 3).filter(Predicate.isTupleOf(3));
+            const reported = Map.groupBy(records, ([kind]) => kind);
+            const rows = (kind: string): Row[] => reported.get(kind)?.flatMap(([, name, value]): Row[] => (name === '' ? [] : [[name, value]])) ?? [];
+            const family = reported.get('shell')?.[0]?.[1];
+            const shell = Struct.keys(shells).find((name) => name === family) ?? 'sh';
+            const answers = new Map(rows('feature'));
+            const baseDialect = new Dialect({ ...Dialect.of(shell, { binary, environment }), features: new Set(Struct.keys(features).filter((feature) => answers.get(feature) === features[feature][1])) });
             const reading = { role: 'Argument', split: Option.none, secret: Function.constFalse, programs: new Map(), scope: Scope.start({ dialect: baseDialect }) } as const;
-            const parsedRows = yield* Effect.forEach(records, ([kind, name, value]) => {
-                const listing = name === '' && value !== '' ? Record.get(listings, kind) : Option.none();
-                const row: readonly Row[] = name === '' ? [] : [[name, value]];
-                return Option.match(listing, { onNone: () => Effect.succeed(row), onSome: (rowsOf) => Effect.map(parse(value, baseDialect), ({ stmts }) => stmts.flatMap(({ cmd }) => (cmd?.type === 'CallExpr' || cmd?.type === 'DeclClause' ? rowsOf(cmd, (word) => Expansion.of(word, reading).text) : []))) });
-            });
-            const rows = Record.map(
-                Array.groupBy(Array.zip(records, parsedRows), ([[kind]]) => kind),
-                Array.flatMap(([, kindRows]) => kindRows),
+            const { alias, exported, readonly, variable } = yield* Effect.all(
+                Record.map(listings, (collect, kind) => {
+                    const source = reported.get(kind)?.find(([, name]) => name === '')?.[2] ?? '';
+                    return source === '' ? Effect.succeed(rows(kind)) : Effect.map(parse(source, baseDialect), ({ stmts }) => stmts.flatMap(({ cmd }) => (cmd?.type === 'CallExpr' || cmd?.type === 'DeclClause' ? collect(cmd, (word) => Expansion.of(word, reading).text) : [])));
+                }),
             );
-            const { option = [], builtin = [], alias = [], global = [], suffix = [], variable = [], exported = [], readonly = [], value = [] } = rows;
+            const aliases = (entries: readonly Row[], global: boolean) => entries.map(([name, text]) => [name, { text, global }] as const);
             const traits = Map.groupBy(
                 [
                     ...variable.map(([name, traitText]) => ({ name, attributes: shell === 'zsh' ? traitText.split('-') : Array.getSomes([...traitText].map((letter) => Record.get(attributes, letter))) })),
@@ -204,13 +204,13 @@ class Dialect extends Data.Class<{
                 ],
                 ({ name }) => name,
             );
-            const values = new Map(value.flatMap(([name, reply]) => (reply.startsWith('1') ? [[name, Option.liftPredicate(reply.slice(1), (text) => name === 'IFS' || environment[name] === text)] as const] : [])));
+            const values = new Map(rows('value').flatMap(([name, reply]) => (reply.startsWith('1') ? [[name, Option.liftPredicate(reply.slice(1), (text) => name === 'IFS' || environment[name] === text)] as const] : [])));
             return new Dialect({
                 ...baseDialect,
-                settings: new Map([...(shell === 'sh' ? baseDialect.settings : []), ...option.map(([name, state]) => [name, state === 'on'] as const)]),
-                builtins: new Set(builtin.map(([name]) => name)),
-                aliases: new Map([...alias.map((row) => [row, false] as const), ...global.map((row) => [row, true] as const)].map(([[name, text], isGlobal]) => [name, { text, global: isGlobal }])),
-                suffixAliases: new Map(suffix),
+                settings: new Map([...(shell === 'sh' ? baseDialect.settings : []), ...rows('option').map(([name, state]) => [name, state === 'on'] as const)]),
+                builtins: new Set(rows('builtin').map(([name]) => name)),
+                aliases: new Map([...aliases(alias, false), ...aliases(rows('global'), true)]),
+                suffixAliases: new Map(rows('suffix')),
                 variables: new Map([...variable.map(([name]) => name), ...values.keys()].map((name) => [name, { value: values.get(name) ?? Option.none(), attributes: new Set(traits.get(name)?.flatMap(Struct.get('attributes'))) }])),
             });
         });
@@ -234,6 +234,17 @@ class Dialect extends Data.Class<{
     }
 
     // --- [OPTIONS]
+
+    static switches(words: readonly string[]): readonly Parameters<Dialect['configure']>[0][] {
+        const flags = /^[+\-][A-Za-z]/v;
+        return Array.takeWhile(words, (word, index) => flags.test(word) || /^[+\-][A-Za-z]*o$/v.test(words[index - 1] ?? '')).map((word, index) =>
+            flags.test(word)
+                ? Array.fromIterable(word.slice(1))
+                      .filter((letter) => letter !== 'o')
+                      .map((letter) => [letter, word.startsWith('-')] as const)
+                : [[word, words[index - 1]?.startsWith('-') === true] as const],
+        );
+    }
 
     readonly options: Record.ReadonlyRecord<keyof typeof options, boolean> = Record.map(options, (optionNames) => {
         const names: true | readonly string[] = optionNames[this.isZsh ? 'zsh' : 'sh'];
@@ -265,7 +276,7 @@ class Dialect extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [EXPOSURE]
+// --- [QUOTING]
 
 const quotes: (value: unknown) => readonly DblQuoted[] = Match.type<unknown>().pipe(
     Match.withReturnType<readonly DblQuoted[]>(),
@@ -284,16 +295,19 @@ const expose = (part: WordPart, dialect: Dialect): ReturnType<Dialect['quotesExp
 
 // --- [PROBING]
 
-const ask = ({ binary, environment, startupFile = '', timeout }: Request) =>
-    runProcess(
-        [
-            binary,
-            '-c',
-            `[ -z "$1" ] || . "$1"
-printf "$2"
-shift 2
+const ask = Effect.fnUntraced(
+    function* ({ binary, environment, startupFile, timeout }: Request) {
+        const startup = yield* Effect.fromResult(CommandLine.join(startupFile === undefined ? [] : ['.', startupFile]));
+        const argumentsLine = yield* Effect.fromResult(CommandLine.join(['set', '--', ...Record.toEntries(features).flatMap(([name, [snippet]]) => [name, snippet]), '', ...Array.dedupe(['IFS', 'OLDPWD', ...Record.keys(environment).filter((name) => Scope.identifier.test(name))])]));
+        const { stdout } = yield* runProcess(
+            [
+                binary,
+                '-c',
+                `${startup}
+${argumentsLine}
+printf '${sentinel.replaceAll('\0', globalThis.String.raw`\0`)}'
 printf 'shell\\0%s\\0\\0' "\${ZSH_VERSION:+zsh}\${BASH_VERSION:+bash}\${KSH_VERSION:+mksh}"
-while [ -n "$1" ]; do printf 'feature\\0%s\\0%s\\0' "$1" "$( { eval "$1"; } 2>/dev/null )"; shift; done
+while [ -n "$1" ]; do printf 'feature\\0%s\\0%s\\0' "$1" "$( { eval "$2"; } 2>/dev/null )"; shift 2; done
 shift
 case \${ZSH_VERSION:+z} in
 z) eval '
@@ -305,29 +319,29 @@ printf "suffix\\0%s\\0%s\\0" "\${(@kv)saliases[@]}"
 printf "variable\\0%s\\0%s\\0" "\${(@kv)parameters[@]}"
 while [ "$#" -gt 0 ]; do printf "value\\0%s\\0%s\\0" "$1" "\${(P)+1}\${\${(P)1-}//\${(#):-0}}"; shift; done
 ' ;;
-*) if [ -n "\${BASH_VERSION:-}" ] && builtin enable >/dev/null 2>&1; then builtin enable | while read -r _ b; do printf 'builtin\\0%s\\0\\0' "$b"; done
-else for b in ${builtins.join(' ')}; do case $(unalias "$b" 2>/dev/null; unset -f "$b" 2>/dev/null; command -v -- "$b" 2>/dev/null) in */*|'') ;; *) printf 'builtin\\0%s\\0\\0' "$b" ;; esac; done
-fi
-{ set -o; shopt; } 2>/dev/null | while read -r o s _; do printf 'option\\0%s\\0%s\\0' "$o" "$s"; done
-printf 'variable\\0\\0'; if compgen -v >/dev/null 2>&1; then compgen -v | while read -r v; do declare -p "$v"; done 2>/dev/null; else set; fi
+*) case \${BASH_VERSION:+b} in
+b) builtin enable | while IFS=' \t' read -r _ b; do printf 'builtin\\0%s\\0\\0' "$b"; done ;;
+*) for b in ${builtins.join(' ')}; do case $(unalias "$b" 2>/dev/null; unset -f "$b" 2>/dev/null; command -v -- "$b" 2>/dev/null) in */*|'') ;; *) printf 'builtin\\0%s\\0\\0' "$b" ;; esac; done ;;
+esac
+{ set -o; shopt; } 2>/dev/null | while IFS=' \t' read -r o s _; do printf 'option\\0%s\\0%s\\0' "$o" "$s"; done
+printf 'variable\\0\\0'; declare -p 2>/dev/null || set
 printf '\\0exported\\0\\0'; export -p; printf '\\0readonly\\0\\0'; readonly -p; printf '\\0alias\\0\\0'; alias; printf '\\0'
 while [ "$#" -gt 0 ]; do eval "printf 'value\\\\0%s\\\\0%s\\\\0' \\"\\$1\\" \\"\\\${$1+1}\\\${$1-}\\""; shift; done ;;
 esac`,
-            binary,
-            startupFile,
-            sentinel.format,
-            ...Record.values(features).map(([snippet]) => snippet),
-            '',
-            ...Array.dedupe(['IFS', 'OLDPWD', ...Record.keys(environment).filter((name) => Scope.identifier.test(name))]),
-        ],
-        { env: environment, extendEnv: false, timeout },
-    ).pipe(
-        Effect.map(({ stdout }) => Option.map(String.lastIndexOf(stdout, sentinel.text), (offset) => stdout.slice(offset + sentinel.text.length))),
-        Effect.flatMap(Effect.fromOption),
-        Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, binary)),
-    );
+                binary,
+            ],
+            { env: environment, extendEnv: false, timeout },
+        );
+        const offset = yield* Effect.fromOption(String.lastIndexOf(stdout, sentinel));
+        return stdout.slice(offset + sentinel.length);
+    },
+    (effect, { binary }) => Effect.mapError(effect, ShellError.from({ _tag: 'Unavailable' }, binary)),
+);
+
+// --- [DECLARATIONS]
+
 const declaredNames = ({ args }: CallExpr | DeclClause, read: (word: Word) => Option.Option<string>): readonly Row[] => args.flatMap((arg) => (arg.type === 'Assign' ? Array.fromNullishOr(arg.name?.value) : Option.toArray(read(arg)).flatMap((text) => /^[A-Z_a-z]\w*(?==)/v.exec(text) ?? []))).map((name) => [name, '']);
-const listings: Record.ReadonlyRecord<string, (call: CallExpr | DeclClause, read: (word: Word) => Option.Option<string>) => readonly Row[]> = {
+const listings = {
     variable: (call, read) => {
         const assigns = call.type === 'DeclClause' ? call.args : call.assigns;
         const flags = assigns.flatMap(({ name, value }) => (name === null && value !== null ? Option.toArray(read(value)) : []));
@@ -340,10 +354,13 @@ const listings: Record.ReadonlyRecord<string, (call: CallExpr | DeclClause, read
         const pairs = args
             .slice(-1)
             .flatMap((word) => (word.type === 'Word' ? Option.toArray(read(word)) : []))
-            .map((pair): Row => [pair.slice(0, Math.max(pair.indexOf('='), 0)), pair.slice(pair.indexOf('=') + 1)]);
-        return [...assigned, ...pairs].slice(0, 1).filter(([name]) => Scope.identifier.test(name));
+            .flatMap((pair): readonly Row[] => {
+                const separator = pair.indexOf('=');
+                return separator > 0 ? [[pair.slice(0, separator), pair.slice(separator + 1)]] : [];
+            });
+        return [...assigned, ...pairs].slice(0, 1);
     },
-};
+} satisfies Record.ReadonlyRecord<string, (call: CallExpr | DeclClause, read: (word: Word) => Option.Option<string>) => readonly Row[]>;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,7 +1,6 @@
-use core::assert_matches;
-use core::iter;
 use core::num::NonZero;
 use core::panic::Location;
+use core::{assert_matches, iter};
 use std::sync::Arc;
 
 use arrow::ipc::reader::StreamReader;
@@ -49,7 +48,7 @@ fn fixture() -> Result<Workspace, Failure> {
         Field::new("Date", FieldKind::Date),
         Field::new("Time", FieldKind::Time),
         Field::new("Moment", FieldKind::DateTime),
-        Field::new("Categories", FieldKind::MultiSelect(["Urgent".to_owned(), "Field work".to_owned()].into())),
+        Field::new("Categories", FieldKind::MultiSelect(["Urgent", "Field work"].map(|key| (key.to_owned(), key.to_owned())).into())),
         Field::new("Related", FieldKind::Link { sheet: SHEET, many: true }),
         Field::new("Anchor", FieldKind::Link { sheet: SHEET, many: false }),
         Field::new("Count", FieldKind::Count(relation)),
@@ -116,11 +115,13 @@ fn ordered_batches_round_trip_record_identity_links_choices_and_temporal_values(
     let earlier = RecordBatch::try_new(Arc::new(Schema::new_with_metadata(fields, earlier.schema().metadata().clone())), earlier.columns().to_vec())?;
     let mut restored = Workspace::new(source.books().clone())?;
     let mut decoded = records(&restored, &later, None)?.chain(records(&restored, &earlier, None)?);
-    restored.try_edit(|edit| decoded.try_for_each(|entry| {
-        let (id, record) = entry?;
-        edit.merge(id, record)?;
-        Ok::<_, ExchangeError>(())
-    }))?;
+    restored.try_edit(|edit| {
+        decoded.try_for_each(|entry| {
+            let (id, record) = entry?;
+            edit.merge(id, record)?;
+            Ok::<_, ExchangeError>(())
+        })
+    })?;
     assert_eq!(restored.rows(SHEET)?.collect::<Vec<_>>(), [LATER, EARLIER]);
     assert_eq!(restored.record(EARLIER)?, source.record(EARLIER)?);
     assert_eq!(restored.record(LATER)?, source.record(LATER)?);
@@ -191,11 +192,13 @@ fn binds_native_query_columns_and_applies_only_present_fields() -> Result<(), Fa
     ];
     let query = RecordBatch::try_from_iter(columns)?;
     let mut decoded = records(&source, &query, Some(Bindings { sheet: SHEET, identity: 1, fields: &[(3, label), (0, moment), (2, quantity)] }))?;
-    source.try_edit(|edit| decoded.try_for_each(|entry| {
-        let (id, record) = entry?;
-        edit.merge(id, record)?;
-        Ok::<_, ExchangeError>(())
-    }))?;
+    source.try_edit(|edit| {
+        decoded.try_for_each(|entry| {
+            let (id, record) = entry?;
+            edit.merge(id, record)?;
+            Ok::<_, ExchangeError>(())
+        })
+    })?;
     assert_eq!(source.value(EARLIER, quantity)?, &LiteralValue::Int(19));
     assert_eq!(source.value(EARLIER, moment)?, &LiteralValue::DateTime(instant));
     assert_eq!(source.value(EARLIER, label)?, &LiteralValue::Empty);
@@ -208,17 +211,16 @@ fn a_late_lossy_value_keeps_an_arrow_merge_atomic() -> Result<(), Failure> {
     let mut source = fixture()?;
     let quantity = FIELDS[1];
     let ids = [EARLIER, LATER];
-    let columns: [(_, ArrayRef); 2] = [
-        ("id", Arc::new(FixedSizeBinaryArray::try_from_iter(ids.iter().map(|id| id.0.as_bytes()))?)),
-        ("quantity", Arc::new(UInt64Array::from(vec![4, u64::MAX]))),
-    ];
+    let columns: [(_, ArrayRef); 2] = [("id", Arc::new(FixedSizeBinaryArray::try_from_iter(ids.iter().map(|id| id.0.as_bytes()))?)), ("quantity", Arc::new(UInt64Array::from(vec![4, u64::MAX])))];
     let query = RecordBatch::try_from_iter(columns)?;
     let mut decoded = records(&source, &query, Some(Bindings { sheet: SHEET, identity: 0, fields: &[(1, quantity)] }))?;
-    let changed = source.try_edit(|edit| decoded.try_for_each(|entry| {
-        let (id, record) = entry?;
-        edit.merge(id, record)?;
-        Ok::<_, ExchangeError>(())
-    }));
+    let changed = source.try_edit(|edit| {
+        decoded.try_for_each(|entry| {
+            let (id, record) = entry?;
+            edit.merge(id, record)?;
+            Ok::<_, ExchangeError>(())
+        })
+    });
     assert_matches!(changed, Err(ExchangeError::Value { record: LATER, field }) if field == quantity);
     assert_eq!(source.value(EARLIER, quantity)?, &LiteralValue::Int(i64::MIN));
     Ok(())

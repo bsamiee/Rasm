@@ -10,6 +10,7 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pictures;
 using Rasm.Testing;

@@ -37,6 +37,8 @@
     },
     "vector_hatch": {
         "ruled": { "source": "Even lines, as drafting files state them", "family": { "spacing": 1.0 }, "same_side": 1.0 },
-        "by_hand": { "source": "Medians over 48 hatched patches of 7 designers (OpenSketch). Gaps stray by 41 percent and angles by 1.6 degrees", "family": { "spacing": 1.0, "marks": { "unevenness": 1.0, "leaning": 0.048 } }, "drift": 0.044, "scatter": [0.07, 0.11], "bow": 0.012, "same_side": 0.7 }
+        "by_hand": { "source": "Medians over 48 hatched patches of 7 designers (OpenSketch). Gaps stray by 41 percent and angles by 1.6 degrees", "family": { "spacing": 1.0, "marks": { "unevenness": 1.0, "leaning": 0.048 } }, "drift": 0.044, "scatter": [0.07, 0.11], "bow": 0.012, "same_side": 0.7 },
+        "by_eye": { "source": "Lines along a straightedge with their gaps set by eye, which stray by 10 to 13 percent on four walls of an ink section (Paul Rudolph, Yale Art and Architecture Building, about 1964, Library of Congress 2018645176)", "family": { "spacing": 1.0, "marks": { "unevenness": 0.28 } }, "same_side": 1.0 },
+        "to_and_fro": { "source": "One pencil line filling a slab from edge to edge (Paul Rudolph, 23 Beekman Place, after 1965, Library of Congress 2024634506). Gaps and angles as by_hand, the turns read by eye", "family": { "spacing": 1.0, "marks": { "unevenness": 1.0, "leaning": 0.048 } }, "drift": 0.044, "bow": 0.012, "same_side": 0.7, "joined": 1.0, "rounding": 0.7 }
     }
 }

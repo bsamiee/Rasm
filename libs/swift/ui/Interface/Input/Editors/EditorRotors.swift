@@ -69,13 +69,11 @@ extension [EditorLandmark] {
         let offset = location ?? NSNotFound
         let current = length.flatMap { stops.firstIndex(of: Element(range: NSRange(location: offset, length: $0), label: label)) }
         func matches(_ stop: Element) -> Bool { filter.isEmpty || text(stop).localizedStandardContains(filter) }
-        switch forward {
-        case true:
-            let start = current.map(stops.index(after:)) ?? stops.partitioningIndex { offset == NSNotFound || $0.range.location > offset }
-            return stops[start...].first(where: matches)
-        case false:
-            let end = current ?? stops.partitioningIndex { $0.range.location >= offset }
-            return stops[..<end].last(where: matches)
-        }
+        let boundary =
+            switch forward {
+            case true: current.map(stops.index(after:)) ?? stops.partitioningIndex { offset == NSNotFound || $0.range.location > offset }
+            case false: current ?? stops.partitioningIndex { $0.range.location >= offset }
+            }
+        return forward ? stops[boundary...].first(where: matches) : stops[..<boundary].last(where: matches)
     }
 }

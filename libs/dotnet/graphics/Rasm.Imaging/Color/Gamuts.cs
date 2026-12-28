@@ -4,6 +4,8 @@ using System.Numerics;
 using System.Runtime.Intrinsics;
 using MathNet.Numerics;
 using MathNet.Numerics.LinearAlgebra;
+using Rasm.Editing.Properties;
+using Rasm.Imaging.Effects;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
 using Wacton.Unicolour;
 
@@ -198,4 +200,16 @@ public sealed partial class GamutCompression {
             && power is > 0f and < float.PositiveInfinity
                 ? null
                 : Fault.Of(ImagingReason.Range, (threshold, limit, power));
+}
+
+public sealed record ReferenceGamutCompression(Option<Gamut> Target, GamutCompression Compression, bool ShowOutOfGamut = false)
+    : IEffect<ReferenceGamutCompression>, IDomains<ReferenceGamutCompression> {
+    public static ReferenceGamutCompression Default { get; } = new(None, GamutCompression.Reference);
+
+    public static Seq<DomainRule<ReferenceGamutCompression>> Domains { get; } =
+        [DomainRule.Of(static (ReferenceGamutCompression state) => state.Target, static _ => Gamut.Known)];
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => EffectResult.Graded(input, LutSpace.Of(new ColorEncoding(Target.IfNone(context.Working), new Transfer.Linear())).Around(
+            context.Encoding, ShowOutOfGamut ? new ColorTransform.FixedFunction(FixedFunctionStyle.GamutCheck) : new ColorTransform.GamutCompression(Compression)));
 }

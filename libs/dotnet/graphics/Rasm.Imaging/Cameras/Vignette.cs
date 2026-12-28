@@ -51,22 +51,15 @@ public closed record Vignette : IEffect<Vignette> {
 
     Option<EffectReach> IEffect<Vignette>.Reach(EffectContext context) => new EffectReach(0);
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from valid in Fault.Unless(
-               Highlights is >= 0f and <= 1f && this switch {
-                   Natural natural => natural.Reach is >= 0f and < float.PositiveInfinity,
-                   Outline outline => outline.Width is >= 0f and < float.PositiveInfinity
-                       && outline.Height is >= 0f and < float.PositiveInfinity && (outline.Elliptical || outline.Roundness is >= 0f and <= 1f),
-               },
-               ImagingReason.Range, this)
-           let canvas = context.Canvas
-           let origin = context.Window.Map(static region => new Vector2(region.Origin.X, region.Origin.Y)).IfNone(Vector2.Zero)
-           from pull in this switch {
-               Natural natural => context.Camera.Bind(static camera => camera.Rectilinear)
-                   .Map(lens => new PositionalOperation.Pull(new SignalLight(Vector4.UnitW, context.Signal.Encode), new PullField.Illumination(lens, natural.Reach), Highlights)),
-               Outline outline => outline.Boundary(canvas).Map(boundary => Some(new PositionalOperation.Pull(
-                   context.Encoded(outline.Pull),
-                   new PullField.Coverage(boundary with { Center = boundary.Center - origin }, DistanceField.Band(outline.Feather, canvas)), Highlights))),
-           }
-           select pull.Map(EffectResult (step) => new Picture.Positional(input, step));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        Vector2 origin = context.Window.Map(static region => new Vector2(region.Origin.X, region.Origin.Y)).IfNone(Vector2.Zero);
+        return from pull in this switch {
+                   Natural natural => context.Camera.Bind(static camera => camera.Rectilinear)
+                       .Map(lens => new PositionalOperation.Pull(new SignalLight(Vector4.UnitW, context.Signal.Encode), new PullField.Illumination(lens, natural.Reach), Highlights)),
+                   Outline outline => outline.Boundary(context.Canvas).Map(boundary => Some(new PositionalOperation.Pull(
+                       context.Encoded(outline.Pull),
+                       new PullField.Coverage(boundary with { Center = boundary.Center - origin }, DistanceField.Band(outline.Feather, context.Canvas)), Highlights))),
+               }
+               select pull.Map(EffectResult (step) => new Picture.Positional(input, step));
+    }
 }

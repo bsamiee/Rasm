@@ -7,11 +7,12 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.records.faults import Reason
+from rasm.records.progress import chained, run_steps
 from rasm.testing.outcomes import refused, settled
 from rasm.textures.materials.listing import Channel, Listing, Plane, Transform
 from rasm.textures.materials.maps import MaterialMaps
-from rasm.textures.synthesis.exemplars import Exemplar
-from rasm.textures.synthesis.placements import Grid, Placement
+from rasm.textures.synthesis.exemplars import Exemplar, Grid, Placement
+from rasm.textures.synthesis.plans import PatchPlan
 from rasm.textures.synthesis.seams import cut
 from rasm.textures.synthesis.solver import Guide, Synthesis
 
@@ -81,7 +82,7 @@ def surface(side: int = 160) -> MaterialMaps:
 
 def test_every_property_of_a_texel_comes_from_one_place() -> None:
     """Color and label still state the height they lie on, over a target of the size asked for."""
-    made = settled(settled(Synthesis(size=(0.4, 0.36), whole=False, effort=0.5, leveled=False, seed=4).solve((Exemplar(maps=surface()),))).maps())
+    made = settled(run_steps(chained(Synthesis(size=(0.4, 0.36), whole=False, effort=0.5, leveled=False, seed=4).solve((Exemplar(maps=surface()),)), PatchPlan.maps, share=0.8)))
     assert (made.pitch, made.extent) == (PITCH, (180, 200))
     numpy.testing.assert_allclose(made["color"], tint(made["height"]), atol=1e-5)
     numpy.testing.assert_array_equal(made["element"], label(made["height"]))
@@ -89,7 +90,7 @@ def test_every_property_of_a_texel_comes_from_one_place() -> None:
 
 def test_leveled_relief_keeps_its_normals_across_seams_and_the_edges_of_the_tile() -> None:
     """Normals and slopes agree with the finished height wherever it is smooth, the wrap included."""
-    made = settled(settled(Synthesis(size=(0.36, 0.36), effort=1.0).solve((Exemplar(maps=surface()),))).maps())
+    made = settled(run_steps(chained(Synthesis(size=(0.36, 0.36), effort=1.0).solve((Exemplar(maps=surface()),)), PatchPlan.maps, share=0.8)))
     height = numpy.pad(made["height"][..., 0].astype(numpy.float64), 1, mode="wrap")
     slope = rise(height)[1:-1, 1:-1]
     assert numpy.median(abs(made["slope"] - slope)) < 0.01
@@ -146,23 +147,37 @@ def test_a_cut_costs_no_more_than_any_other() -> None:
 
 
 def test_a_held_part_stays_while_the_rest_is_made_again() -> None:
-    """A second synthesis shows the same exemplar texels inside the mask and others outside."""
+    """Every property inside the mask is what it was, others change outside it, and relief and normals still agree across its edge."""
     exemplar = Exemplar(maps=surface())
-    first = settled(Synthesis(size=(0.4, 0.4), effort=0.5, leveled=False, seed=1).solve((exemplar,)))
+    first = settled(run_steps(Synthesis(size=(0.4, 0.4), effort=0.5, seed=1).solve((exemplar,))))
     rows, columns = numpy.indices(first.owners.shape)
     middle = numpy.hypot(rows - rows.mean(), columns - columns.mean()) < 50
-    second = settled(Synthesis(size=(0.4, 0.4), effort=0.5, leveled=False, seed=2).solve((exemplar,), held=first.held(middle)))
-    before, after = (settled(plan.maps())["color"] for plan in (first, second))
-    numpy.testing.assert_array_equal(after[middle], before[middle])
-    assert (abs(after - before).max(axis=2) > 0.01)[~middle].mean() > 0.3
+    second = settled(run_steps(Synthesis(size=(0.4, 0.4), effort=0.5, seed=2).solve((exemplar,), held=(first, middle))))
+    before, after = (settled(run_steps(plan.maps())) for plan in (first, second))
+    for name in LISTING.channels:
+        numpy.testing.assert_array_equal(after[name][middle], before[name][middle], err_msg=name)
+    assert (abs(after["color"] - before["color"]).max(axis=2) > 0.01)[~middle].mean() > 0.3
+    slope = rise(after["height"][..., 0].astype(numpy.float64))
+    edge = abs(numpy.hypot(rows - rows.mean(), columns - columns.mean()) - 50) < 4
+    assert numpy.median(abs(after["slope"] - slope)[edge]) < 0.02
+
+
+def test_a_patch_an_author_placed_is_kept() -> None:
+    """The maps show the exemplar where a placement puts it, over the texels it was given."""
+    exemplar = Exemplar(maps=surface())
+    owners = numpy.full((200, 200), -1, numpy.int32)
+    owners[60:120, 50:130] = 0
+    placed = PatchPlan(exemplars=(exemplar,), placements=(Placement.turned(0, of=(0.16, 0.15), at=(0.18, 0.18)),), owners=owners, pitch=PITCH, period=(0.4, 0.4))
+    made = settled(run_steps(chained(Synthesis(size=(0.4, 0.4), whole=False, effort=0.0).solve((exemplar,), held=(placed, owners >= 0)), PatchPlan.maps, share=0.8)))
+    numpy.testing.assert_allclose(made["height"][60:120, 50:130], exemplar.maps["height"][45:105, 40:120], atol=1e-7)
 
 
 def test_a_painted_label_puts_that_label_where_it_was_painted() -> None:
-    """Most of each half shows the label asked of it."""
+    """Most of each half shows the label asked of it at the strength a guide starts with."""
     high, low = (label(numpy.full((1, 1, 1), height, numpy.float32))[0, 0] for height in (1.0, -1.0))
     asked = numpy.concatenate((numpy.broadcast_to(high, (40, 20, 2)), numpy.broadcast_to(low, (40, 20, 2))), axis=1).astype(numpy.float32)
-    plan = Synthesis(size=(0.4, 0.4), patch=(0.05, 0.05), effort=1.0).solve((Exemplar(maps=surface()),), guide=Guide(wanted={"element": asked}, strength=20.0))
-    shown = settled(settled(plan).maps())["element"][..., 0] == high[0]
+    plan = run_steps(Synthesis(size=(0.4, 0.4), patch=(0.05, 0.05), effort=1.0).solve((Exemplar(maps=surface()),), guide=Guide(wanted={"element": asked})))
+    shown = settled(run_steps(settled(plan).maps()))["element"][..., 0] == high[0]
     left, right = (half.mean() for half in numpy.array_split(shown, 2, axis=1))
     assert left > right + 0.3
 
@@ -170,4 +185,4 @@ def test_a_painted_label_puts_that_label_where_it_was_painted() -> None:
 def test_an_exemplar_of_unknown_size_is_refused() -> None:
     """Report the missing width in place of guessing a scale."""
     maps = MaterialMaps.of(LISTING, (("color", surface()["color"]),))
-    refused(Synthesis(size=(1.0, 1.0)).solve((Exemplar(maps=maps),)), Reason.ABSENT, subject="Exemplar")
+    refused(run_steps(Synthesis(size=(1.0, 1.0)).solve((Exemplar(maps=maps),))), Reason.ABSENT, subject="Exemplar")

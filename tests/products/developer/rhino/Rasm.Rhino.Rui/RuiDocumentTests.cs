@@ -16,7 +16,7 @@ public sealed class RuiDocumentTests(Fixtures fixtures) {
     [InlineData("Close", "Schließen", null)]
     [InlineData("Export", "Exportieren", "Exporter")]
     public void NamedAndNumericLocalesMergeWithExactTranslationsAheadOfContextualOnes(string caption, string german, string? french) {
-        CommandItem<Macro>.Run action = new(new CommandPresentation("File") { Caption = caption }, new Macro("Open", []));
+        CommandItem<Macro> action = new(new CommandPresentation("File") { Caption = caption }, new Macro("Open"));
         RuiFile file = new() { Toolbars = [new("Files", [[action]])] };
 
         XDocument document = RuiDocument.Of(typeof(RuiDocumentTests).Assembly, file, []).ThrowIfFail();
@@ -29,8 +29,8 @@ public sealed class RuiDocumentTests(Fixtures fixtures) {
 
     [Fact]
     public void TwoDifferentToolbarsCannotClaimTheSameIdentity() {
-        CommandItem<Macro>.Run open = new("Open", new Macro("Open", []));
-        CommandItem<Macro>.Run save = new("Save", new Macro("Save", []));
+        CommandItem<Macro> open = new("Open", new Macro("Open"));
+        CommandItem<Macro> save = new("Save", new Macro("Save"));
         RuiFile file = new() { Toolbars = [new("Files", [[open]]), new("Files", [[save]])] };
 
         Expect.FailedReason(RuiDocument.Of(typeof(RuiDocumentTests).Assembly, file, []), RuiReason.Repeated);
@@ -39,7 +39,7 @@ public sealed class RuiDocumentTests(Fixtures fixtures) {
     [Fact]
     public void AButtonCannotReferenceAMissingEmbeddedDrawing() {
         IconResource icon = new IconResource.Embedded(typeof(RuiDocumentTests).Assembly, "missing.svg");
-        CommandItem<Macro>.Run item = new(new CommandPresentation("Plot") { Icon = Some(icon) }, new Macro("Print", []));
+        CommandItem<Macro> item = new(new CommandPresentation("Plot") { Icon = Some(icon) }, new Macro("Print"));
         RuiFile file = new() { Toolbars = [new("Files", [[item]])] };
 
         Assert.Equal("missing.svg", Expect.FailedReason(RuiDocument.Of(typeof(RuiDocumentTests).Assembly, file, []), RuiReason.Missing).Subject);

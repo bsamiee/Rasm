@@ -31,7 +31,9 @@ from rasm.datablocks.objects.state import ObjectState, StackEntry
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
+from rasm.image_data.images import read_image
 from rasm.lighting_design.rigs.placement import Background, PlacedCard, PlacedLight, PlacedRig, Rig
+from rasm.lighting_design.rigs.presets import Matched
 from rasm.lights.emitters import light_group
 from rasm.lights.linking import link_light, LINK_SETS, Linked, RECEIVERS, unlink_light
 from rasm.lights.photometry import write_light
@@ -40,7 +42,9 @@ from rasm.nodes.expressions.values import Expr, Input, mix
 from rasm.nodes.groups.graphs import Graph
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
+from rasm.rasters.analysis.lighting import Lighting
 from rasm.rasters.color.colorimetry import Rgb
+from rasm.rasters.color.processors import WorkingSpace
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Positive
 from rasm.records.names import label
@@ -374,6 +378,20 @@ def place_sky(scene: bpy.types.Scene, sky: Background | None, center: bpy.types.
             return Ok(None)
 
 
+# --- [PICTURES]
+
+
+def match_rig(matched: Matched, reference: bpy.types.Image, /, *, working: WorkingSpace | str | None = None) -> Outcome[Rig]:
+    """Returns the lamps and sky a matched rig takes from a picture, with a fault where the picture holds no light to read."""
+    config = PyOpenColorIO.GetCurrentConfig()
+    return (
+        read_image(reference, config, working=working)
+        .bind(lambda file: Lighting().read(config, file.rgba(), working=file.colorspace))
+        .bind(lambda reading: reading.to_result_with(lambda: Fault.of(Reason.ABSENT, reference, member="light to match")))
+        .bind(matched.arrange)
+    )
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RigAxes", "RigFocus", "StandingRig", "place_rig", "remove_rig", "rig_frame"]
+__all__ = ["RigAxes", "RigFocus", "StandingRig", "match_rig", "place_rig", "remove_rig", "rig_frame"]

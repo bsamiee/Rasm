@@ -156,7 +156,8 @@ internal sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObjec
 
     private static IO<Unit> Exported(InterfaceSession<TState> session, Graphics graphics, RectangleF box, float scale)
         => (from raster in use(static () => new RasterSurface())
-            from picture in use(session.Picture(None, scale))
+            from still in session.Renderer()
+            from picture in use(still.Image(scale: scale))
             from drawn in IO.lift(() => raster.Drawn(graphics, picture, box))
             select drawn).Bracket();
 

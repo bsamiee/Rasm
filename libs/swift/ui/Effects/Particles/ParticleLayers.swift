@@ -299,7 +299,7 @@ public enum ParticleLayers: Sendable {
                 }
             })
         let style = shader_ribbon_style(viewport: SIMD4(pixels.x, pixels.y, width.amount, width.worldSpace ? 1 : 0), root: root, tip: tip, softness: softness)
-        let view = try domain.camera.map { camera throws(RenderingError) in Pass.Argument.value(try camera.view(of: destination)) }
+        let view = try domain.camera.map { camera throws(RenderingError) in Pass.Argument.value(try camera.flatView(of: destination)) }
         let pieces = 1 + (length - 2) / Int(ribbon_segments)
         let total = pieces * count
         let limit = pipeline.maxTotalThreadgroupsPerMeshGrid

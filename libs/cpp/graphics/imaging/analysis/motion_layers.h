@@ -25,7 +25,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_motion_join : u
     imaging_motion_join_added MEANING("Moves on top of the motion below, as smoke drifts through a picture that pans")
 } imaging_motion_join;
 
-typedef struct imaging_motion_layer {
+typedef struct SUBJECT(motion) imaging_motion_layer {
     motion_field field MEANING("What its picture of motion means");
     packed_float2 corner MEANING("Left and top of that picture on the frame, in shares of its width and height");
     packed_float2 extent MEANING("Width and height of that picture on the frame, 1 for all of it. Nothing outside moves");
@@ -44,7 +44,7 @@ typedef enum imaging_motion_role : uint32_t {
 
 #pragma clang assume_nonnull begin
 
-typedef struct imaging_motion_stack {
+typedef struct SUBJECT(motion) imaging_motion_stack {
     const imaging_motion_layer* _Nullable layers MEANING("The lowest first");
     uint32_t count PARAMETER(parameter_unit_one, 1, imaging_motion_layer_limit, "Layers");
     float seconds PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time the joined motion covers, below 0 to lead back") USUAL(-0.1F, 0.1F);
@@ -52,8 +52,8 @@ typedef struct imaging_motion_stack {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Pass that joins the motions of one shot, as a clip, a renderer, a fluid and a stroke give them, into one every reader takes") size_t
-    imaging_motion_layers_plan(const imaging_motion_stack* stack, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that joins the motions of one shot, as a clip, a renderer, a fluid and a stroke give them, into one every reader takes") size_t imaging_motion_layers_plan(
+    const imaging_motion_stack* stack, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

@@ -1,8 +1,0 @@
-{
-    "material_temper": {
-        "tempered": { "source": "Wave under the 0.13 mm limit quoted for tempered glass, retardation near the 50 nm limit of AGNORA. Pitches assumed", "wave": 8e-5, "wavelength": 0.27, "jets": [0.045, 0.0], "retardation": 0.07, "drift": 0.4, "polarized": 0.35 },
-        "heat_strengthened": { "base": "tempered", "wave": 5e-5, "retardation": 0.03 },
-        "nozzles": { "base": "tempered", "jets": [0.05, 0.05], "retardation": 0.11 },
-        "polarized": { "base": "nozzles", "polarized": 1.0 }
-    }
-}

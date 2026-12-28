@@ -36,7 +36,7 @@ constexpr auto surface_field_type(const char* name) -> field_type {
         .derived = 0U,
         .members = surface_field_members<Record>.data(),
         .member_count = surface_field_members<Record>.size(),
-        .constant = nullptr,
+        .constant = std::is_same_v<Record, material_setting> ? material_setting_constant : nullptr,
         .moving = nullptr,
         .reach = nullptr,
         .made = std::is_same_v<Record, material_setting> ? material_setting_made : nullptr

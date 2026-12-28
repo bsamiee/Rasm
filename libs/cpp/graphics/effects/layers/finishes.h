@@ -34,7 +34,7 @@ enum { effect_layer_foil_orders = 2 };
 
 // --- [FOIL]
 
-typedef struct effect_foil_relief {
+typedef struct SUBJECT(relief) effect_foil_relief {
     packed_float2 lines MEANING("Radians of a wave over a unit of the figure, along each axis");
     float cross_lines MEANING("Radians of a second wave over a unit, along the other axis alone");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the lines and the lozenges") USUAL(-1.5707963F, 1.5707963F);
@@ -52,7 +52,7 @@ typedef struct effect_foil_relief {
     float tiled MEANING("Turns by which one lozenge differs from the next at most");
 } effect_foil_relief;
 
-typedef struct effect_layer_foil {
+typedef struct SUBJECT(light) effect_layer_foil {
     effect_foil_relief relief MEANING("How the grooves turn from place to place");
     metal_grating grating;
     packed_float2 hues PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of the rainbow it shows, from violet at 0 to red at 1");
@@ -67,7 +67,7 @@ typedef struct effect_layer_foil {
 
 // --- [FLAKES]
 
-typedef struct effect_layer_flake {
+typedef struct SUBJECT(pattern) effect_layer_flake {
     packed_float3 color MEANING("Reflectance of a flake, linear Rec.709");
     float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on their light, 0 for no flakes") USUAL(0.0F, 1.0F);
     float glint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share that flashes as a facet does. The rest shines from every side, as a printed star");
@@ -91,7 +91,7 @@ typedef struct effect_layer_finish {
 
 // --- [SWEEP]
 
-typedef struct effect_layer_sweep {
+typedef struct SUBJECT(light) effect_layer_sweep {
     packed_float3 color MEANING("Light of the band, linear Rec.709");
     float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Way the band has come, outside the layer at both ends");
     packed_float2 heading MEANING("Unit direction it moves in, right and down");
@@ -157,11 +157,12 @@ static inline auto groove_turns(const thread effect_foil_relief& relief, const f
         const float2 scaled = turned * float2(relief.tiles);
         const float2 skewed(scaled.x + scaled.y, scaled.x - scaled.y);
         const float2 cell = metal::floor(skewed);
-        const float covered = box_coverage(skewed, float4(cell, float2(1.0F)), float2(pixel * (relief.tiles.x + relief.tiles.y)));
-        return covered * (unit_draws(int4(int2(cell), 0, 0), seed).x - 0.5F);
+        const float sharpness = 1.0F / metal::max(pixel * (relief.tiles.x + relief.tiles.y), FLT_MIN);
+        const float2 covered = metal::clamp(0.5F + (0.5F - metal::abs(skewed - cell - 0.5F)) * sharpness, 0.0F, metal::saturate(sharpness));
+        return covered.x * covered.y * (unit_draws(int4(int2(cell), 0, 0), seed).x - 0.5F);
     };
     const float woven = (relief.waves != 0.0F ? relief.waves * waved() : 0.0F) + (relief.crossed != 0.0F ? relief.crossed * wavy(turned.y * relief.cross_lines, relief.cross_lines) : 0.0F);
-    return woven + (relief.tiled != 0.0F ? relief.tiled * tiled() : 0.0F) + (relief.clouds != 0.0F ? relief.clouds * gradient_noise(place, seed) : 0.0F)
+    return woven + (relief.tiled != 0.0F ? relief.tiled * tiled() : 0.0F) + (relief.clouds != 0.0F ? relief.clouds * perlin_noise(place, seed) : 0.0F)
            + (relief.facets != 0.0F ? relief.facets * cracked() : 0.0F);
 }
 

@@ -122,8 +122,8 @@ auto curve_of(const Reader& reader, const rhino_rail& rail) -> std::shared_ptr<c
 
 // --- [CURVES]
 
-auto curve_through(const std::ranges::sized_range auto& source, int degree, rhino_path_flags flags) -> std::unique_ptr<ON_Curve> {
-    const bool closed = magic_enum::enum_flags_test(flags, rhino_path_flags_closed);
+auto curve_through(const std::ranges::sized_range auto& source, const rhino_curve& curve) -> std::unique_ptr<ON_Curve> {
+    const bool closed = magic_enum::enum_flags_test(curve.flags, rhino_curve_flags_closed);
     ON_3dPointArray points;
     const int count = values::assign_range(points, source) ? points.Count() : 0;
     const int distinct = closed && count > 1 && points[0] == points[count - 1] ? count - 1 : count;
@@ -135,18 +135,18 @@ auto curve_through(const std::ranges::sized_range auto& source, int degree, rhin
         return !closed || points[0] == points[count - 1] ? std::make_unique<ON_PolylineCurve>(points) : points.Reserve(static_cast<std::size_t>(count) + 1U) == nullptr ? nullptr : finish();
     };
     const auto nonlinear = [&] -> std::unique_ptr<ON_Curve> {
-        const int usable_degree = std::min(degree, closed ? distinct : count - 1);
+        const int usable_degree = std::min(curve.degree, closed ? distinct : count - 1);
         const auto control = [&] -> std::unique_ptr<ON_Curve> {
-            auto curve = std::make_unique<ON_NurbsCurve>();
+            auto nurbs = std::make_unique<ON_NurbsCurve>();
             const bool made =
-                closed ? curve->CreatePeriodicUniformNurbs(3, usable_degree + 1, distinct, points.Array()) : curve->CreateClampedUniformNurbs(3, usable_degree + 1, count, points.Array());
-            return made ? std::unique_ptr<ON_Curve>{std::move(curve)} : nullptr;
+                closed ? nurbs->CreatePeriodicUniformNurbs(3, usable_degree + 1, distinct, points.Array()) : nurbs->CreateClampedUniformNurbs(3, usable_degree + 1, count, points.Array());
+            return made ? std::unique_ptr<ON_Curve>{std::move(nurbs)} : nullptr;
         };
         const int interpolated_degree = closed && usable_degree > 3 && usable_degree % 2 == 0 ? usable_degree - 1 : usable_degree;
-        return magic_enum::enum_flags_test(flags, rhino_path_flags_interpolated) ? std::unique_ptr<ON_Curve>{RhinoInterpCurve(interpolated_degree, points, nullptr, nullptr, closed ? 3 : 0)}
-                                                                                 : control();
+        return magic_enum::enum_flags_test(curve.flags, rhino_curve_flags_interpolated) ? std::unique_ptr<ON_Curve>{RhinoInterpCurve(interpolated_degree, points, nullptr, nullptr, closed ? 3 : 0)}
+                                                                                        : control();
     };
-    return distinct < 2 ? nullptr : degree <= 1 || (closed && distinct < 3) ? linear() : nonlinear();
+    return distinct < 2 ? nullptr : curve.degree <= 1 || (closed && distinct < 3) ? linear() : nonlinear();
 }
 
 // --- [TRACKS]

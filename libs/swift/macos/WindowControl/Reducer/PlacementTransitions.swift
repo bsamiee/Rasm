@@ -196,15 +196,12 @@ extension DesktopState {
     mutating func settle(_ request: FrameWriteRequest, with outcome: FrameWriteOutcome?, from previous: DesktopState, confirmingArrival arrival: WindowRecord?? = nil) -> WindowServerError? {
         let id = WindowSnapshot.ID(rawValue: request.windowID)
         let placementSource = pendingWorkspacePlacement?.write(matching: request)?.source
+        let preceding = previous.windows[id]
+        let prior = placementSource ?? preceding
         switch windows[id] {
-        case let current? where current.pid == request.pid && current.frame == request.targetFrame && (placementSource?.creationRank ?? current.creationRank) == current.creationRank:
-            let preceding = previous.windows[id].flatMap { $0.pid == current.pid && $0.creationRank == current.creationRank ? $0 : nil }
-            let prior = placementSource ?? preceding
-            let achieved: CGRect? =
-                switch outcome?.observedFrame {
-                case let frame? where frame.isFiniteNonEmpty: frame
-                default: nil
-                }
+        case let current? where current.pid == request.pid && current.frame == request.targetFrame && prior.map({ $0.creationRank == current.creationRank && current.matches($0) }) != false:
+            let landed = arrival.flatMap { $0 }.flatMap { current.matches($0) ? $0.bounds : nil }
+            let achieved = [landed, outcome?.observedFrame].compactMap(\.self).first(where: \.isFiniteNonEmpty)
             let settledHistory = preceding.flatMap { window in previous.managed[window.id]?.history }
             switch (managed[id]?.history, achieved) {
             case (var pending?, let frame?) where pending != settledHistory && pending.appliedFrame == request.targetFrame && frame != prior?.frame:
@@ -247,27 +244,32 @@ extension DesktopState {
 
     mutating func confirmTransfer(of target: WindowSnapshot, observed: WindowRecord?) -> WindowServerError? {
         let id = target.id
-        let match = observed.flatMap { record in display(for: record, preferring: target.displayID) }
-        let membership = match.flatMap { display in observed.flatMap { record in space(of: record, on: display, preferring: target.spaceID) } }
-        switch (observed, match, membership) {
-        case (let record?, let screen?, let space?) where target.matches(record) && record.bounds.isFiniteNonEmpty && (target.isSticky || record.spaceIDs == [space]):
-            let reached = space == target.spaceID && screen.id == target.displayID
-            let physical = displays.display(holding: record.bounds, preferring: target.displayID)
-            let actual = positioning(target, at: record.bounds, on: screen, in: space, from: target).with { window in window.nativeMembershipConfirmed = true }
-            windows[id] = actual
-            switch workspaceKey(for: actual) {
-            case let key?:
-                rehome(id, to: key)
-                seed([actual], in: key)
-            case nil: ()
+        switch windows[id] {
+        case let current? where current.creationRank == target.creationRank && current.matches(target):
+            let location = observed.flatMap { record in
+                display(for: record, preferring: target.displayID).flatMap { screen in space(of: record, on: screen, preferring: target.spaceID).map { space in (screen, space) } }
             }
-            return switch (reached, physical?.id) {
-            case (true, target.displayID): nil
-            default: .readBack(.rect(record.bounds))
+            switch (observed, location) {
+            case (let record?, let (screen, space)?) where target.matches(record) && record.bounds.isFiniteNonEmpty && (target.isSticky || record.spaceIDs == [space]):
+                let reached = space == target.spaceID && screen.id == target.displayID
+                let physical = displays.display(holding: record.bounds, preferring: target.displayID)
+                let actual = positioning(target, at: record.bounds, on: screen, in: space, from: target).with { window in window.nativeMembershipConfirmed = true }
+                windows[id] = actual
+                switch workspaceKey(for: actual) {
+                case let key?:
+                    rehome(id, to: key)
+                    seed([actual], in: key)
+                case nil: ()
+                }
+                return reached && physical?.id == target.displayID ? nil : .readBack(.rect(record.bounds))
+            case (let record?, _) where record.ownerPID != target.pid || record.ownerConnectionID != nil && !target.matches(record):
+                windows[id]?.nativeMembershipConfirmed = false
+                return .noSuchProcess
+            default:
+                windows[id]?.nativeMembershipConfirmed = false
+                return .unansweredMayHaveRun
             }
-        default:
-            windows[id]?.nativeMembershipConfirmed = false
-            return .unansweredMayHaveRun
+        default: return .cancelled
         }
     }
 
@@ -294,11 +296,10 @@ extension DesktopState {
     }
 
     mutating func focusHovered(_ id: WindowSnapshot.ID, isReachable: Bool) -> [DesktopEffect] {
-        guard hover.window == id else { return [] }
-        let isDue = isReachable && interactionMode == .idle
-        let asksFirst = focusedWindowID.flatMap { id in windows[id] }?.asksBeforeOthers == true
-        hover.window = nil
-        return policy.hoverFocus.flatMap { hover in isDue && !asksFirst ? focus(id, by: .pointer(raises: hover.raises)) : nil } ?? []
+        let isPending = hover.window == id
+        let isDue = isPending && isReachable && interactionMode == .idle && focusedWindowID.flatMap { windows[$0] }?.asksBeforeOthers != true
+        hover.window = isPending ? nil : hover.window
+        return (isDue ? policy.hoverFocus : nil).map { policy in focus(id, by: .pointer(raises: policy.raises)) } ?? []
     }
 
     mutating func focus(_ id: WindowSnapshot.ID?, by cause: FocusCause = .command, _ patch: (inout WindowSnapshot) -> Void = { _ in }) -> [DesktopEffect] {

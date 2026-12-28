@@ -2,6 +2,9 @@ using System.ComponentModel;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
+using MathNet.Numerics.Integration;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using UnitsNet;
@@ -9,6 +12,28 @@ using UnitsNet;
 namespace Rasm.Imaging.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed partial record Shutter {
+    [Description("No time at all, for a picture that is not exposed over its motion")]
+    public static Shutter Instant { get; } = new() { Seconds = NodaTime.Duration.Zero, ReadoutDown = NodaTime.Duration.Zero };
+
+    [Description("Seconds from the first pixel read to the last")]
+    internal double Read => double.Abs(ReadoutAcross.TotalSeconds) + double.Abs(ReadoutDown.TotalSeconds);
+}
+
+public sealed partial record Iris {
+    public static ImmutableArray<Vector2> Quadrature { get; } = [.. new GaussLegendreRule(-1d, 1d, 16).Samples];
+
+    [Description("Distance from the middle to a corner, where 1 is the radius of a blur")]
+    public float Circumradius => CameraTypes.imaging_iris_circumradius(Blades, Roundness);
+
+    public double Reach => Circumradius / double.Min(Squeeze, 1d);
+
+    internal (double Across, double Down) Footprint(double radius, double transition) {
+        double reach = radius * Circumradius + transition / 2d;
+        return (reach / Squeeze, reach);
+    }
+}
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class ViewWindow {
@@ -27,64 +52,58 @@ public sealed partial class ViewWindow {
             .Map(_ => new ViewWindow(center, size));
 }
 
-[ComplexValueObject(SkipFactoryMethods = true)]
-public sealed partial class LensFocus {
-    public UnitsNet.Length FocalLength { get; }
-    public UnitsNet.Length FocusDistance { get; }
-    public double FNumber { get; }
-
-    [Description("Turn of the lens toward the top of the picture, which leans the plane that is sharp")]
-    public Angle Tilt { get; }
-
-    [Description("Turn of the lens toward the right of the picture")]
-    public Angle Swing { get; }
-
-    [Description("One over the meters by which the sharp surface comes closer toward a corner")]
-    public double Curvature { get; }
-
-    [MethodShape]
-    public static Fin<LensFocus> Validated(
-        UnitsNet.Length focalLength, UnitsNet.Length focusDistance, double fNumber, Angle tilt = default, Angle swing = default, double curvature = 0d)
+public sealed partial record LensFocus {
+    [Description("The same lens, or a fault where it cannot focus there")]
+    public Fin<LensFocus> Focusing
         => Fault.Unless(
-                focalLength > UnitsNet.Length.Zero && focusDistance > focalLength && QuantityValue.IsFinite(focusDistance.Value) && fNumber is > 0d and < double.PositiveInfinity
-                && (double)tilt.Radians is >= -1.5d and <= 1.5d && (double)swing.Radians is >= -1.5d and <= 1.5d && double.IsFinite(curvature),
-                ImagingReason.Range, (focalLength, focusDistance, fNumber, tilt, swing, curvature))
-            .Map(_ => new LensFocus(focalLength, focusDistance, fNumber, tilt, swing, curvature));
+                FocalLength > UnitsNet.Length.Zero && Distance > FocalLength && QuantityValue.IsFinite(Distance.Value) && FNumber is > 0f and < float.PositiveInfinity,
+                ImagingReason.Range, this)
+            .Map(_ => this);
 
-    public static Fin<LensFocus> Blurring(Projection view, UnitsNet.Length focusDistance, double blur)
-        => Validated(UnitsNet.Length.FromMeters(double.Min(0.05d, (double)focusDistance.Meters / 8d)), focusDistance, 1d)
-            .Bind(focus => Validated(focus.FocalLength, focusDistance, CameraTypes.lens_f_number(focus.Optics(view), (float)blur)));
+    private Lens_focus Optics => new() {
+        focal_length = (float)FocalLength.Meters, f_number = FNumber, sensor_height = (float)SensorHeight.Meters, distance = (float)Distance.Meters,
+        tilt = new Vector2((float)TiltAcross.Radians, (float)TiltUp.Radians), curvature = (float)Curvature.InverseMeters,
+    };
+
+    [Description("Lens that blurs what is far away by this share of the picture's height")]
+    public static Fin<LensFocus> Blurring(Projection view, UnitsNet.Length distance, double blur) {
+        LensFocus open = new LensFocus { FocalLength = UnitsNet.Length.FromMeters(double.Min(0.05d, (double)distance.Meters / 8d)), Distance = distance, FNumber = 1f }.On(view);
+        return (open with { FNumber = CameraTypes.lens_f_number(open.Optics, (float)blur) }).Focusing;
+    }
+
+    [Description("The same focus over the sensor a view looks through")]
+    public LensFocus On(Projection view)
+        => this with { SensorHeight = UnitsNet.Length.FromMeters((double)FocalLength.Meters * (view is Projection.Rectilinear flat ? flat.Window.Size.Y : 1d)) };
 
     [Description("The same focus with the lens turned until a plane is sharp, its normal toward the right, the top and the camera")]
-    public LensFocus Facing(Vector3 normal) {
-        Lens_focus optics = Optics(1f);
-        return new(FocalLength, FocusDistance, FNumber,
-            Angle.FromRadians(CameraTypes.lens_tilt(optics, normal.Y, normal.Z)), Angle.FromRadians(CameraTypes.lens_tilt(optics, normal.X, normal.Z)), Curvature);
-    }
+    public LensFocus Facing(Vector3 normal)
+        => this with {
+            TiltAcross = Angle.FromRadians(CameraTypes.lens_tilt(Optics, normal.X, normal.Z)),
+            TiltUp = Angle.FromRadians(CameraTypes.lens_tilt(Optics, normal.Y, normal.Z)),
+        };
 
     [Description("Lens a share of the way through a pull, its distance even with the turn of the ring and its opening even in stops")]
     public LensFocus Pulled(LensFocus to, double share) {
-        Lens_focus pulled = CameraTypes.lens_pulled(Optics(1f), to.Optics(1f), (float)share);
-        return new(UnitsNet.Length.FromMeters(pulled.focal_length), UnitsNet.Length.FromMeters(pulled.distance), pulled.f_number,
-            Angle.FromRadians(pulled.tilt.Y), Angle.FromRadians(pulled.tilt.X), pulled.curvature);
+        Lens_focus pulled = CameraTypes.lens_pulled(Optics, to.Optics, (float)share);
+        return new() {
+            FocalLength = UnitsNet.Length.FromMeters(pulled.focal_length), FNumber = pulled.f_number, SensorHeight = UnitsNet.Length.FromMeters(pulled.sensor_height),
+            Distance = UnitsNet.Length.FromMeters(pulled.distance), TiltAcross = Angle.FromRadians(pulled.tilt.X), TiltUp = Angle.FromRadians(pulled.tilt.Y),
+            Curvature = ReciprocalLength.FromInverseMeters(pulled.curvature),
+        };
     }
 
     [Description("Width and height of the view at this focus over those at infinity. An anamorphic lens breathes less across")]
-    public Vector2 Breathing(double squeeze = 1d) => CameraTypes.lens_breathing(Optics(1f), (float)squeeze);
+    public Vector2 Breathing(double squeeze = 1d) => CameraTypes.lens_breathing(Optics, (float)squeeze);
 
     [Description("Picture value of a surface of 1 cd/m2, where the metered gray is 0.18")]
-    public double Exposed(ShutterCurve shutter, double sensitivity, double transmission = 1d, double squeeze = 1d)
+    public double Exposed(Exposure exposure, double squeeze = 1d)
         => CameraTypes.lens_exposed(new Lens {
-            focus = Optics(1f), pupil = new Lens_pupil { iris = new metal_iris_parameters { squeeze = (float)squeeze } },
-            exposure = new imaging_exposure { shutter = shutter.Parameters, sensitivity = (float)sensitivity, transmission = (float)transmission },
+            focus = Optics, pupil = new Lens_pupil { iris = new metal_iris_parameters { squeeze = (float)squeeze } },
+            exposure = new imaging_exposure {
+                shutter = new imaging_shutter { seconds = (float)exposure.Shutter.Seconds.TotalSeconds, opening = exposure.Shutter.Opening, closing = exposure.Shutter.Closing },
+                sensitivity = exposure.Sensitivity, transmission = exposure.Transmission,
+            },
         });
-
-    public Lens_focus Optics(Projection view) => Optics((float)FocalLength.Meters * (view is Projection.Rectilinear flat ? flat.Window.Size.Y : 1f));
-
-    private Lens_focus Optics(float sensorHeight) => new() {
-        focal_length = (float)FocalLength.Meters, f_number = (float)FNumber, distance = (float)FocusDistance.Meters, sensor_height = sensorHeight,
-        tilt = new Vector2((float)Swing.Radians, (float)Tilt.Radians), curvature = (float)Curvature,
-    };
 }
 
 [ComplexValueObject]
@@ -122,4 +141,35 @@ public sealed record Camera(Matrix4x4 ViewToWorld, Projection Lens, Option<LensF
                 ? inverse
                 : Fault.Of(ImagingReason.Range, ViewToWorld);
     public Option<Projection.Rectilinear> Rectilinear => Lens is Projection.Rectilinear rectilinear ? Some(rectilinear) : None;
+}
+
+public sealed partial record SensorCapture : IEffect<SensorCapture> {
+    [Description("Time that turns the lamp's flicker and draws new noise for each frame")]
+    public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };
+
+    [Description("Rendered plane of infrared light, in red. Without one the sensor assumes it from the color")]
+    public Option<PlaneRole> InfraredPlane { get; init; }
+
+    [Description("Rendered plane of what a flickering lamp lights. Without one all of the light flickers")]
+    public Option<PlaneRole> LampPlane { get; init; }
+
+    private bool Flickers => Flicker.Depth != Vector3.Zero && Flicker.Frequency > UnitsNet.Frequency.Zero;
+
+    public EffectNeeds Needs => (Flickers ? Clock.Needs : Clock.Reseeding) with { Guides = InfraredPlane.ToSeq() + LampPlane.ToSeq() };
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => from infrared in InfraredPlane.Traverse(context.Required).As()
+           from lamp in LampPlane.Traverse(context.Required).As()
+           let sample = Clock.At(context)
+           select Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.Captured(
+               Flickers ? this with { Flicker = Flicker with { Start = Flicker.Start + sample.Time } } : this, context.Seeded(Seed, sample.Period), context.Working) {
+               Window = context.Window, Infrared = infrared, Lamp = lamp,
+           }));
+
+    [Description("Two sensels on every side give a color, and a window starts on a whole sensel. None where a smear reads whole columns, or no whole number of pixels makes a sensel")]
+    public Option<EffectReach> Reach(EffectContext context) {
+        int rows = Rows is 0 ? int.Clamp((int)double.Round((Height / Sensor.Pitch).ToDouble()), 1, context.Canvas.Height) : Rows;
+        return Sensor.Smear is 0f && context.Canvas.Height % rows is 0 && context.Canvas.Width % (context.Canvas.Height / rows) is 0
+            ? new EffectReach(2 * (context.Canvas.Height / rows), context.Canvas.Height / rows) : None;
+    }
 }

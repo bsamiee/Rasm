@@ -89,6 +89,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         }
         try CrashReportFixture.write(to: folder.appending(component: "Simulated.ips"), pid: 106, captured: "2025-01-01 00:00:03.0000 +0000", isSimulated: true, modifiedAt: cutoff)
         expectNoDifference([2, .max].map { limit in CrashReport.reports(since: cutoff, limit: limit, in: [folder]).reports.map(\.pid) }, [[103, 102], [103, 102, 101, 104]])
+        expectNoDifference(CrashReport.reports(since: cutoff, before: cutoff.addingTimeInterval(3), in: [folder]).reports.map(\.pid), [103])
     }
 
     @Test func namesEachReportItCannotRead() throws {
@@ -98,9 +99,9 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
             ("Stackshot.ips", "{\"bug_type\":\"288\"}\n{\"snapshot\":[]}"), ("Notes.txt", "none")
         ].forEach { name, contents in try Data(contents.utf8).write(to: folder.appending(component: name)) }
         let found = CrashReport.reports(in: [folder, folder.appending(component: "absent")])
-        let refused = found.failures.compactMap { failure in failure[case: \.decoding]?.1?.lastComponent?.string }
+        let refused = try found.failures.map { failure in try #require(failure[case: \.decoding]?.1?.lastComponent?.string) }
         expectNoDifference(refused.sorted(), ["Body.ips", "Field.hang", "Header.ips", "NoBody.ips", "Time.ips"])
-        expectNoDifference([found.failures.count, found.reports.count], [5, 0])
+        #expect(found.reports.isEmpty)
     }
 
     @Test(
@@ -137,5 +138,18 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         let process = try #require(ProcessInstance(rawValue: "42@123456"))
         let error = await #expect(throws: ProcessError.self) { try await process.crashReport(within: .seconds(5), in: folder, clock: ImmediateClock()) }
         expectNoDifference(error?[case: \.timedOut], .seconds(5))
+    }
+
+    @Test func findsTheExactGenerationWhileTheDeadlineIsHeld() async throws {
+        let process = try #require(ProcessInstance(rawValue: "42@1796079206250942"))
+        let file = folder.appending(component: "Worker.ips")
+        let clock = HeldClock { _ in
+            try CrashReportFixture.write(to: file, pid: process.pid, captured: spellings[0].captured, launched: spellings[0].launched, modifiedAt: spellings[0].capture)
+            try await Task.waitForCancellation()
+        }
+        let report = try await process.crashReport(within: .seconds(5), in: folder, clock: clock)
+        expectNoDifference(report.pid, process.pid)
+        let launch = try #require(report.launched)
+        #expect(abs(launch.timeIntervalSince(spellings[0].launch)) < 0.000_001)
     }
 }

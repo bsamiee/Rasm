@@ -68,7 +68,7 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
                 default: nil
                 }
             return action.map { kind, press in
-                let grip = DragGrip(window: window, origin: cursor, kind: kind, isModifierDrag: press != nil, creationRank: desktop.creationRanks[.init(rawValue: window.id)])
+                let grip = DragGrip(window: window, origin: cursor, beganAt: tap.timestamp, kind: kind, isModifierDrag: press != nil, creationRank: desktop.creationRanks[.init(rawValue: window.id)])
                 return (grip, press)
             }
         }
