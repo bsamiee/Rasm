@@ -63,7 +63,7 @@ public static class HostedGroups {
                new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State))
            from actions in commands.MapM(identity)
            from session in use(new Interface<TState>(new Tool<TState>(scope.Identity.Name, groups) {
-               Actions = actions.Flatten() + reset.Map(static commit => (Command<TState>)Row.Change(commit.Name, commit.Change)).ToSeq(),
+               Actions = actions.Flatten() + reset.Map(static commit => (Command<TState>)Row.Change<TState>(commit.Name, commit.Change)).ToSeq(),
            }).Open(host, store, layout, clock))
            select new Mounted(control) {
                Fills = true,
