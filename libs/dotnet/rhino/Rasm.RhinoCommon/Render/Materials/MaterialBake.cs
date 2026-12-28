@@ -76,12 +76,10 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
 
     public static IO<PhysicalMaterial> Import(MaterialMaps maps, Option<RhinoDoc> document = default)
         => from gamma in Decoding(document)
-           from bake in InBackground(IO.lift(() => Digest().Text(MaterialListing.Current.Digest).Text(nameof(MaterialMaps)).ExtentValue(maps.Extent)
-                   .Integer(maps.Window.X).Integer(maps.Window.Y).Integer(maps.Window.Width).Integer(maps.Window.Height)
-                   .Bytes(MemoryMarshal.AsBytes([maps.Uniform]))
-                   .Sequence(toSeq(maps.Planes), static (held, plane) => held.Integer((int)plane.Channel.Property).Bytes(MemoryMarshal.AsBytes(plane.Pixels.Block)))
-                   .GetCurrentHashAsUInt128())
-               .Bind(identity => Kept(new MaterialBake([], 0d) { Identity = identity, Width = maps.Span.Meters.ToDouble(), Gamma = gamma }, IO.pure(maps))))
+           from bake in InBackground(IO.lift(() => maps.Digest(Digest().Text(MaterialListing.Current.Digest).Text(nameof(MaterialMaps))).GetCurrentHashAsUInt128())
+               .Bind(identity => Kept(new MaterialBake([], 0d) {
+                   Identity = identity, Width = maps.Pitch.Map(pitch => (pitch * maps.Extent.Width).Meters.ToDouble()).IfNone(0d), Gamma = gamma,
+               }, IO.pure(maps))))
            from material in IO.lift(() => bake.Editable(toSeq(bake.Slots).Filter(static slot => !slot.OverDisplacement).Strict(), TextureProjection.From(maps), scale: 1d)).OnMainThread
            select material;
 
@@ -157,9 +155,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
             ScatteringRadius = double.Max(radius.X, double.Max(radius.Y, radius.Z)),
         };
 
-        Vector4 Peak(material_property property) => maps.Plane(property).Map(static pixels => pixels.Bounds)
-            .Map(static bounds => Vector4.Max(Vector4.Abs(bounds.Low), Vector4.Abs(bounds.High)))
-            .IfNone(() => Vector4.Abs(maps.Uniform.Values(property)));
+        Vector4 Peak(material_property property) => maps.Range(property) switch { var range => Vector4.Max(Vector4.Abs(range.Least), Vector4.Abs(range.Most)) };
     }
 
     private IO<MaterialSlot> Slotted(TextureType role, Func<Fin<PixelFrame>> sampled)
