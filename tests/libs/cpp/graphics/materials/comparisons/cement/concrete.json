@@ -1,6 +1,6 @@
 [
-    {"name": "ambientcg-concrete-034", "reference": "Concrete 034_ambientCG#approximated", "width": 1.1, "formed": [{"chain": "sawn_board_form"}, {"stage": "material_concrete", "base": "bleeding_form"}]},
-    {"name": "mottled-wall", "reference": "Mottled Concrete Wall_12862_Poliigon", "width": 2.5, "formed": [{"stage": "material_concrete", "base": "mottled_cast"}]},
+    { "name": "ambientcg-concrete-034", "reference": "Concrete 034_ambientCG#approximated", "width": 1.1, "formed": [{ "chain": "sawn_board_form" }, { "stage": "material_concrete", "base": "bleeding_form" }] },
+    { "name": "mottled-wall", "reference": "Mottled Concrete Wall_12862_Poliigon", "width": 2.5, "formed": [{ "stage": "material_concrete", "base": "mottled_cast" }] },
     {
         "name": "rough-weathered",
         "reference": "Weathered Rough Concrete Wall_12566_Poliigon",
@@ -130,7 +130,15 @@
         "width": 2.5,
         "formed": [{ "stage": "material_printed_wall", "base": "walled", "beads": { "slump": 0.00042 }, "stray": 0.0004, "paste": { "matrix": { "mottle": 0.018, "pitch": 0.004, "relief": 0.00023, "skin": { "leveling": 0.2 } } } }]
     },
-    {"name": "polyhaven-concrete-layers-02", "reference": "Concrete Layers 02_Poly Haven", "width": 2.0, "formed": [{"chain": "sawn_board_form", "fields": {"board": {"stage": "field_value", "value": [3.5975, 0.166, 0, 0], "unit": "meter"}}}, {"stage": "material_concrete", "base": "tight_form"}]},
+    {
+        "name": "polyhaven-concrete-layers-02",
+        "reference": "Concrete Layers 02_Poly Haven",
+        "width": 2.0,
+        "formed": [
+            { "chain": "sawn_board_form", "fields": { "board": { "stage": "field_value", "value": [3.5975, 0.166, 0, 0], "unit": "meter" } } },
+            { "stage": "material_concrete", "base": "tight_form" }
+        ]
+    },
     {
         "name": "board-form-damaged",
         "reference": "Damaged Board Form Concrete Wall_12601_Poliigon",
@@ -160,7 +168,15 @@
             }
         ]
     },
-    {"name": "panel-grey", "reference": "Panel Concrete Wall, Grey_12852_Poliigon", "width": 2.5, "formed": [{"chain": "sawn_board_form", "fields": {"board": {"stage": "field_value", "value": [3.5975, 0.37, 0, 0], "unit": "meter"}}}, {"stage": "material_concrete", "base": "grooved_form"}]},
+    {
+        "name": "panel-grey",
+        "reference": "Panel Concrete Wall, Grey_12852_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "chain": "sawn_board_form", "fields": { "board": { "stage": "field_value", "value": [3.5975, 0.37, 0, 0], "unit": "meter" } } },
+            { "stage": "material_concrete", "base": "grooved_form" }
+        ]
+    },
     {
         "name": "polyhaven-concrete-floor-worn-001",
         "reference": "Concrete Floor Worn 001_Poly Haven",

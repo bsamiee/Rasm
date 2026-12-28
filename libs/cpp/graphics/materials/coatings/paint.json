@@ -263,7 +263,19 @@
         "gesso": { "source": "studies/evidence/masonry/coats.md 5", "film": "gesso", "pigments": "gypsum", "strokes": "brush", "crossing": 1.5708, "cracks": { "base": "gesso", "depth": 0.0 } }
     },
     "material_paint": {
-        "thin_limewash": {"source": "studies/evidence/masonry/coats.md 1 and 3. One brushed coat, reduced by wear on the arrises and high spots. Remaining load, penetration and age estimated.", "coats": [{"base": "limewash", "name": "wash", "film": {"coats": 1, "thickness": 4.8e-05, "batch": 0.43, "gathering": 0.14, "cling": 0.17, "penetration": 6.5e-05}, "pigments": {"base": "aged_lime", "chalking": 0.24}, "strokes": {"missed": 0, "compliance": 0.018, "load": 0.43, "dry": 0.26}, "loss": {"base": "rubbed_off", "age": 24}}]},
+        "thin_limewash": {
+            "source": "studies/evidence/masonry/coats.md 1 and 3. One brushed coat, reduced by wear on the arrises and high spots. Remaining load, penetration and age estimated.",
+            "coats": [
+                {
+                    "base": "limewash",
+                    "name": "wash",
+                    "film": { "coats": 1, "thickness": 4.8e-5, "batch": 0.43, "gathering": 0.14, "cling": 0.17, "penetration": 6.5e-5 },
+                    "pigments": { "base": "aged_lime", "chalking": 0.24 },
+                    "strokes": { "missed": 0, "compliance": 0.018, "load": 0.43, "dry": 0.26 },
+                    "loss": { "base": "rubbed_off", "age": 24 }
+                }
+            ]
+        },
         "limewash": {
             "source": "studies/evidence/masonry/coats.md 1: four coats of lime crossed by a broad brush. The first are dragged into the joints, the last thin over the arrises",
             "coats": [

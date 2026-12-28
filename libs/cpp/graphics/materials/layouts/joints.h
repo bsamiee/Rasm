@@ -43,7 +43,8 @@ typedef struct SUBJECT(joints) material_joint {
     float fullness PARAMETER(parameter_unit_one, 0.1F, 64.0F, "Exponent of the hollow: 1 a V, 2 round, more flatter");
     float splay PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Fall from the side it sheds toward to the other, struck below 0") USUAL(-0.006F, 0.006F);
     float shed PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction it sheds water toward, clockwise from the right, a quarter turn straight down");
-    float feather PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Slope at which the filling thins over a unit's face, lower slopes spreading it further and 0 confining it to the joint") USUAL(0.2F, 4.0F);
+    float feather PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Slope at which the filling thins over a unit's face, lower slopes spreading it further and 0 confining it to the joint")
+        USUAL(0.2F, 4.0F);
     material_joint_line line MEANING("Line a tool ran along the middle of it, scored in or left standing");
 #ifdef __METAL_VERSION__
     auto bedded(const Surface_state& unit) const -> Surface_state;

@@ -195,7 +195,17 @@
             { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.42, 0.42, 0.4] } } } }
         ]
     },
-    {"name": "polyhaven-worn-tile-floor", "reference": "Worn Tile Floor_Poly Haven", "width": 2.0, "formed": [{"stage": "material_units", "base": "large_tile", "turns": 4, "size": [0.4883, 0.4883], "joint": [0.0117, 0.0117], "depth": 0.003, "bond": "stack", "tolerance": "molded", "edge": {"base": "worn", "depth": 0.002}, "cut": [4, 4, 4]}, {"stage": "material_concrete", "base": "poured", "matrix": {"body": {"color": [0.131, 0.113, 0.082]}, "mottle": 0.27, "patch": 0.11}}, {"stage": "material_pointing", "base": "lime", "mortar": {"matrix": {"body": {"color": [0.03, 0.026, 0.02]}}}, "joint": {"recess": 0.001}}, {"stage": "material_dust", "base": "ground_in"}]},
+    {
+        "name": "polyhaven-worn-tile-floor",
+        "reference": "Worn Tile Floor_Poly Haven",
+        "width": 2.0,
+        "formed": [
+            { "stage": "material_units", "base": "large_tile", "turns": 4, "size": [0.4883, 0.4883], "joint": [0.0117, 0.0117], "depth": 0.003, "bond": "stack", "tolerance": "molded", "edge": { "base": "worn", "depth": 0.002 }, "cut": [4, 4, 4] },
+            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.131, 0.113, 0.082] }, "mottle": 0.27, "patch": 0.11 } },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.03, 0.026, 0.02] } } }, "joint": { "recess": 0.001 } },
+            { "stage": "material_dust", "base": "ground_in" }
+        ]
+    },
     {
         "name": "glazed-terracotta-circular",
         "reference": "Circular Glazed Terracotta Tile, White_13797_Poliigon",

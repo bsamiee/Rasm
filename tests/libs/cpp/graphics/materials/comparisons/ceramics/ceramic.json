@@ -17,5 +17,13 @@
             { "stage": "material_ceramic_glazing", "base": "clear" }
         ]
     },
-    {"name": "ambientcg-glazed-terracotta-001", "reference": "Glazed Terracotta 001_ambientCG#procedural", "width": 0.5, "formed": [{"stage": "material_mix", "base": "clay_terracotta", "matrix": {"body": {"color": [0.396, 0.145, 0.073]}, "mottle": 0.03, "patch": 0.075, "relief": 0.00011, "pitch": 0.008}}, {"stage": "material_ceramic_glazing", "base": "clear", "glazes": [{"glaze": "iron_dip"}]}]}
+    {
+        "name": "ambientcg-glazed-terracotta-001",
+        "reference": "Glazed Terracotta 001_ambientCG#procedural",
+        "width": 0.5,
+        "formed": [
+            { "stage": "material_mix", "base": "clay_terracotta", "matrix": { "body": { "color": [0.396, 0.145, 0.073] }, "mottle": 0.03, "patch": 0.075, "relief": 0.00011, "pitch": 0.008 } },
+            { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": "iron_dip" }] }
+        ]
+    }
 ]

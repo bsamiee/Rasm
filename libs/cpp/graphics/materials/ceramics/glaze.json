@@ -65,7 +65,12 @@
     },
     "material_fracture_filling": { "crackle_stain": { "base": "iron_stain", "alteration_scaling": 0.8 }, "smoked_crackle": { "base": "crackle_stain", "body": { "color": [0.012, 0.011, 0.01] }, "alteration": [0.2, 0.18, 0.16], "alteration_strength": 0.6, "alteration_reach": 0.0008 } },
     "material_glaze": {
-        "iron_dip": {"base": "clear", "pour": {"amplitude": 0.00012, "wavelength": 0.14, "hurst": 0.83, "finest": 0.006}, "melt": {"film": {"thickness": 0.00041, "leveling": 0.0015}, "pigments": {"colorants": [{"name": "iron", "pigment": "glaze_iron", "share": 0.047}]}}, "source": "Iron-bearing dip, after the thicknesses of the Coimbra tiles cited under honey. Weight of suspended oxide and variation of the pour estimated."},
+        "iron_dip": {
+            "base": "clear",
+            "pour": { "amplitude": 0.00012, "wavelength": 0.14, "hurst": 0.83, "finest": 0.006 },
+            "melt": { "film": { "thickness": 0.00041, "leveling": 0.0015 }, "pigments": { "colorants": [{ "name": "iron", "pigment": "glaze_iron", "share": 0.047 }] } },
+            "source": "Iron-bearing dip, after the thicknesses of the Coimbra tiles cited under honey. Weight of suspended oxide and variation of the pour estimated."
+        },
         "clear": {
             "melt": { "film": { "thickness": 0.0003, "leveling": 0.006, "cling": 0.35, "batch": 0.06, "drainage": 0.002, "gathering": 0.15, "roughness": 0.05, "hardness": 0.6, "ior": 1.52 }, "seed": 41 },
             "flow": [

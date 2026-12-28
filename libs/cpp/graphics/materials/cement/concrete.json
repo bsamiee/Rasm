@@ -1,6 +1,18 @@
 {
     "material_packing": {
-        "air_at_joint": {"base": "air_on_timber", "source": "studies/evidence/references/concrete-and-ground.md [11], bands of trapped air. Here a strip a bubble wide at a board joint. Width and concentration estimated.", "volume": {"field": {"stage": "material_edge"}, "knots": [[0, 0.005], [0.006, 0.072], [0.012, 0.025], [0.02, 0.005]]}},
+        "air_at_joint": {
+            "base": "air_on_timber",
+            "source": "studies/evidence/references/concrete-and-ground.md [11], bands of trapped air. Here a strip a bubble wide at a board joint. Width and concentration estimated.",
+            "volume": {
+                "field": { "stage": "material_edge" },
+                "knots": [
+                    [0, 0.005],
+                    [0.006, 0.072],
+                    [0.012, 0.025],
+                    [0.02, 0.005]
+                ]
+            }
+        },
         "air_on_steel": {
             "source": "studies/evidence/masonry/cement.md, Voids: size and count: 2.1 mm across with a deviation of 0.7, 4.7 at most, 0.31% of the face after 7 s of vibration, which leaves 0.70 of what was trapped. Their gathering is an estimate",
             "grading": {
@@ -47,8 +59,42 @@
         "white_paste": { "base": "cast_paste", "source": "White cement. Its color is an estimate", "body": { "color": [0.68, 0.66, 0.61] } }
     },
     "material_cement": {
-        "uneven_cure": {"base": "cured", "source": "studies/evidence/masonry/cement.md, Skin at the form. Bleed water gathered in patches and ran in narrower streaks. Scales and water gain estimated.", "dryness": {"field": {"stage": "field_combination", "operation": "sum", "first": {"stage": "material_patches", "share": 0.44, "size": 0.19, "stretch": 1.2, "direction": 1.57, "hurst": 0.67, "border": 0.19, "finest": 0.0152, "seed": 23}, "second": {"stage": "material_patches", "share": 0.44, "size": 0.038, "stretch": 5.5, "direction": 1.57, "hurst": 0.51, "border": 0.038, "finest": 0.00304, "seed": 17}, "share": 0.83}, "knots": [[0, -0.115], [1.83, 0.14]], "blend": "linear"}},
-        "board_cured": {"base": "cured", "source": "studies/evidence/masonry/cement.md, Skin at the form. Water drawn along the grain over the wider patches that dried first. Lengths and losses estimated.", "dryness": {"field": {"stage": "field_combination", "operation": "sum", "first": {"stage": "material_patches", "share": 0.44, "size": 0.115, "stretch": 1.2, "direction": 0, "hurst": 0.67, "border": 0.115, "finest": 0.0092, "seed": 23}, "second": {"stage": "material_patches", "share": 0.44, "size": 0.028, "stretch": 4, "direction": 0, "hurst": 0.58, "border": 0.028, "finest": 0.00224, "seed": 17}, "share": 0.74}, "knots": [[0, -0.065], [1.74, 0.085]], "blend": "linear"}},
+        "uneven_cure": {
+            "base": "cured",
+            "source": "studies/evidence/masonry/cement.md, Skin at the form. Bleed water gathered in patches and ran in narrower streaks. Scales and water gain estimated.",
+            "dryness": {
+                "field": {
+                    "stage": "field_combination",
+                    "operation": "sum",
+                    "first": { "stage": "material_patches", "share": 0.44, "size": 0.19, "stretch": 1.2, "direction": 1.57, "hurst": 0.67, "border": 0.19, "finest": 0.0152, "seed": 23 },
+                    "second": { "stage": "material_patches", "share": 0.44, "size": 0.038, "stretch": 5.5, "direction": 1.57, "hurst": 0.51, "border": 0.038, "finest": 0.00304, "seed": 17 },
+                    "share": 0.83
+                },
+                "knots": [
+                    [0, -0.115],
+                    [1.83, 0.14]
+                ],
+                "blend": "linear"
+            }
+        },
+        "board_cured": {
+            "base": "cured",
+            "source": "studies/evidence/masonry/cement.md, Skin at the form. Water drawn along the grain over the wider patches that dried first. Lengths and losses estimated.",
+            "dryness": {
+                "field": {
+                    "stage": "field_combination",
+                    "operation": "sum",
+                    "first": { "stage": "material_patches", "share": 0.44, "size": 0.115, "stretch": 1.2, "direction": 0, "hurst": 0.67, "border": 0.115, "finest": 0.0092, "seed": 23 },
+                    "second": { "stage": "material_patches", "share": 0.44, "size": 0.028, "stretch": 4, "direction": 0, "hurst": 0.58, "border": 0.028, "finest": 0.00224, "seed": 17 },
+                    "share": 0.74
+                },
+                "knots": [
+                    [0, -0.065],
+                    [1.74, 0.085]
+                ],
+                "blend": "linear"
+            }
+        },
         "cured": {
             "source": "Four fifths of the cement set at half its weight of water, as after a week under wet cover. Dry places and their size are estimates",
             "water": 0.5,
@@ -174,15 +220,43 @@
     },
     "material_fractures": { "slab_shrinkage": { "base": "hairlines", "source": "A slab that cracked as it dried. Estimates", "network": { "spacing": 0.9, "length": 0.9, "aperture": 0.0003, "share": 0.35 } } },
     "material_concrete": {
-        "mottled_cast": {"base": "smooth_cast", "matrix": {"body": {"color": [0.548, 0.531, 0.503]}, "skin": {"leveling": 0.15}, "pitch": 0.018, "relief": 0.00039, "mottle": 0.025, "speckle": 0.05}, "cement": {"base": "uneven_cure", "water": 0.4, "hydration": 0.75}, "form": {"depth": 0.00062, "tears": {"share": 0.08}}, "source": "studies/evidence/masonry/cement.md, Skin at the form. A smooth face that cured unevenly. Color and tearing estimated."},
-        "bleeding_form": {"base": "tight_form", "ties": {"base": "plugged", "plugged": 1, "plug_rise": -0.002}, "matrix": {"body": {"color": [0.46, 0.45, 0.43]}, "relief": 0.00048}, "air": "air_on_timber", "form": {"joint": {"recess": 0.00045}, "leak": 0.023, "prying": 0.65, "tears": {"share": 0.019}}, "cement": "uneven_cure", "source": "studies/evidence/masonry/cement.md, Skin at the form. A thin board print under water streaks. Leakage and staining estimated."},
-        "grooved_form": {"base": "tight_form", "source": "studies/evidence/masonry/cement.md, Joints, fins and steps. A groove up to 5 mm deep in class T2. Transfer, leakage and torn area estimated.", "matrix": {"body": {"color": [0.32, 0.31, 0.29]}, "mottle": 0.087, "speckle": 0.084, "relief": 0.00087, "pitch": 0.014, "patch": 0.16}, "form": {"joint": {"recess": 0.0048}, "transfer": 0.78, "depth": 0.0022, "prying": 2.4, "opened": 0.98, "leak": 0.54}},
+        "mottled_cast": {
+            "base": "smooth_cast",
+            "matrix": { "body": { "color": [0.548, 0.531, 0.503] }, "skin": { "leveling": 0.15 }, "pitch": 0.018, "relief": 0.00039, "mottle": 0.025, "speckle": 0.05 },
+            "cement": { "base": "uneven_cure", "water": 0.4, "hydration": 0.75 },
+            "form": { "depth": 0.00062, "tears": { "share": 0.08 } },
+            "source": "studies/evidence/masonry/cement.md, Skin at the form. A smooth face that cured unevenly. Color and tearing estimated."
+        },
+        "bleeding_form": {
+            "base": "tight_form",
+            "ties": { "base": "plugged", "plugged": 1, "plug_rise": -0.002 },
+            "matrix": { "body": { "color": [0.46, 0.45, 0.43] }, "relief": 0.00048 },
+            "air": "air_on_timber",
+            "form": { "joint": { "recess": 0.00045 }, "leak": 0.023, "prying": 0.65, "tears": { "share": 0.019 } },
+            "cement": "uneven_cure",
+            "source": "studies/evidence/masonry/cement.md, Skin at the form. A thin board print under water streaks. Leakage and staining estimated."
+        },
+        "grooved_form": {
+            "base": "tight_form",
+            "source": "studies/evidence/masonry/cement.md, Joints, fins and steps. A groove up to 5 mm deep in class T2. Transfer, leakage and torn area estimated.",
+            "matrix": { "body": { "color": [0.32, 0.31, 0.29] }, "mottle": 0.087, "speckle": 0.084, "relief": 0.00087, "pitch": 0.014, "patch": 0.16 },
+            "form": { "joint": { "recess": 0.0048 }, "transfer": 0.78, "depth": 0.0022, "prying": 2.4, "opened": 0.98, "leak": 0.54 }
+        },
         "pried_boards": {
             "base": "torn_board_marked",
             "source": "Weathered softwood stripped from concrete. Skin at the form in studies/evidence/masonry/cement.md. Scale and amount torn away are estimates.",
             "form": { "tears": { "border": 0.013, "sizes": { "least": 0.0009, "most": 0.137, "exponent": 1.43, "reach": 0.38, "contrast": 0.65, "bare": 0.2 }, "stretch": 1.35, "direction": -0.75 }, "transfer": 0.25, "depth": 0.005, "prying": 1.4 }
         },
-        "tight_form": {"base": "board_marked", "air": "air_at_joint", "form": {"leakage": 0.007, "leak": 0.16, "variety": 0.21, "opened": 0.65, "washout": 4.5e-05, "depth": 0.00115, "prying": 1.7, "joint": {"base": "groove", "recess": 0.0012}, "thirst": 0.025, "tears": {"share": 0.044, "stretch": 1.6}, "transfer": 0.42, "stain": 0.02}, "matrix": {"body": {"color": [0.21, 0.205, 0.197]}, "mottle": 0.045, "speckle": 0.03, "relief": 0.00029, "pitch": 0.014, "patch": 0.245}, "cement": "board_cured", "source": "studies/evidence/masonry/cement.md, Skin at the form. A tight lining draws water, with little paste lost. Estimated depth of the groove and washout.", "lifts": {"height": 0}, "ties": {"radius": 0}},
+        "tight_form": {
+            "base": "board_marked",
+            "air": "air_at_joint",
+            "form": { "leakage": 0.007, "leak": 0.16, "variety": 0.21, "opened": 0.65, "washout": 4.5e-5, "depth": 0.00115, "prying": 1.7, "joint": { "base": "groove", "recess": 0.0012 }, "thirst": 0.025, "tears": { "share": 0.044, "stretch": 1.6 }, "transfer": 0.42, "stain": 0.02 },
+            "matrix": { "body": { "color": [0.21, 0.205, 0.197] }, "mottle": 0.045, "speckle": 0.03, "relief": 0.00029, "pitch": 0.014, "patch": 0.245 },
+            "cement": "board_cured",
+            "source": "studies/evidence/masonry/cement.md, Skin at the form. A tight lining draws water, with little paste lost. Estimated depth of the groove and washout.",
+            "lifts": { "height": 0 },
+            "ties": { "radius": 0 }
+        },
         "poured": {
             "source": "Gray concrete of 19 mm stone, closed by nothing that left a mark. Time of vibration, stones a tear runs around and their film are estimates",
             "matrix": "cast_paste",
@@ -345,7 +419,18 @@
                 { "stage": "material_spots", "base": "ironstone", "color": [0.162, 0.134, 0.112], "dark": [0.079, 0.068, 0.054], "marks": { "size": 0.026, "share": 0.093, "depth": 0.04 } }
             ]
         },
-        "sawn_board_form": {"source": "Softwood off the bandsaw that swelled in the damp. board_print states its measured relief, the rest are estimates", "width": 1.5, "stages": [{"stage": "material_units", "base": "board_form", "size": "board", "bond": "stack", "joint": [0, 0.0025]}, {"stage": "material_sawing", "base": "plain"}, {"stage": "material_log", "base": "pine"}, {"stage": "material_tooling", "base": "bandsawn", "proud": 0.0003}, {"stage": "material_face", "base": "board_print"}], "fields": {"board": {"stage": "field_value", "value": [3.5975, 0.1475, 0, 0], "unit": "meter"}}},
+        "sawn_board_form": {
+            "source": "Softwood off the bandsaw that swelled in the damp. board_print states its measured relief, the rest are estimates",
+            "width": 1.5,
+            "stages": [
+                { "stage": "material_units", "base": "board_form", "size": "board", "bond": "stack", "joint": [0, 0.0025] },
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "pine" },
+                { "stage": "material_tooling", "base": "bandsawn", "proud": 0.0003 },
+                { "stage": "material_face", "base": "board_print" }
+            ],
+            "fields": { "board": { "stage": "field_value", "value": [3.5975, 0.1475, 0, 0], "unit": "meter" } }
+        },
         "worn_board_form": {
             "source": "Softwood after its last pour, scraped clean. studies/evidence/references/concrete-and-ground.md [10], concrete_layers_02 of Poly Haven, CC0: 0.12, 0.16 and 0.19 mm root mean square in the three bands of board_print. The rest are estimates",
             "width": 1.5,

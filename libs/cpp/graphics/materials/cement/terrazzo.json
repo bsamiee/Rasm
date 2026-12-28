@@ -79,7 +79,21 @@
             "exposure": { "cut": 0.015 },
             "source": "Mixed dark offcuts and fines in ochre cement. Sizes, proportions and depth of cut estimated."
         },
-        "red_graniglia": {"base": "cement_mix", "exposure": {"cut": 0.015}, "matrix": {"body": {"color": [0.208, 0.118, 0.078]}}, "chips": {"packing": {"volume": 0.58, "grading": "chips_0_2"}, "parts": [{"kind": "verona", "share": 0.45, "name": "verona"}, {"kind": "sandstone", "share": 0.21, "name": "sandstone"}, {"kind": "botticino", "share": 0.16, "name": "botticino"}, {"kind": "basalt", "share": 0.18, "name": "basalt"}]}, "source": "NTMA numbers 0 to 2 in red cement. Mineral shares and tint estimated."},
+        "red_graniglia": {
+            "base": "cement_mix",
+            "exposure": { "cut": 0.015 },
+            "matrix": { "body": { "color": [0.208, 0.118, 0.078] } },
+            "chips": {
+                "packing": { "volume": 0.58, "grading": "chips_0_2" },
+                "parts": [
+                    { "kind": "verona", "share": 0.45, "name": "verona" },
+                    { "kind": "sandstone", "share": 0.21, "name": "sandstone" },
+                    { "kind": "botticino", "share": 0.16, "name": "botticino" },
+                    { "kind": "basalt", "share": 0.18, "name": "basalt" }
+                ]
+            },
+            "source": "NTMA numbers 0 to 2 in red cement. Mineral shares and tint estimated."
+        },
         "pebble_mix": {
             "chips": {
                 "parts": [
