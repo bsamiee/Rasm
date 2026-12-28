@@ -59,6 +59,36 @@ public enum LayerPosition: Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [LOOKS]
+
+extension LayerLighting {
+    public static let afternoonSun = falling(SIMD3(0.72, 0.67, 0.49), from: .sun(toward: SIMD3(-0.55, -0.45, 0.70)), room: SIMD3(0.30, 0.33, 0.47))
+    public static let highSun = falling(SIMD3(0.81, 0.79, 0.70), from: .sun(toward: SIMD3(-0.25, -0.80, 0.55)), room: SIMD3(0.21, 0.21, 0.24))
+    public static let softRoom = falling(SIMD3(0.62, 0.58, 0.45), from: .distant(toward: SIMD3(-0.60, -0.22, 0.77), radius: .radians(0.35)), room: SIMD3(0.38, 0.42, 0.55))
+    public static let hardSpot = falling(SIMD3(0.92, 0.89, 0.83), from: .distant(toward: SIMD3(-0.35, -0.35, 0.87), radius: .radians(0.02)), room: SIMD3(0.11, 0.11, 0.13))
+
+    public static func falling(_ light: SIMD3<Float>, from placement: LayerLamp.Placement, room: SIMD3<Float> = .zero) -> Self {
+        let color = { (light: SIMD3<Float>) in Color(.sRGBLinear, red: Double(light.x), green: Double(light.y), blue: Double(light.z)) }
+        let ground = metal_studio.photographic.ground
+        return Self(
+            lamps: [LayerLamp(placement: placement, intensity: placement.facing > 0 ? .pi / placement.facing : 0, color: color(light))],
+            room: LayerRoom(sky: color(room), horizon: .black, strip: .black, ground: ground, intensity: 2 / (1 + ground)))
+    }
+}
+
+extension LayerLamp.Placement {
+    public static func sun(toward direction: SIMD3<Float>) -> Self { .distant(toward: direction, radius: .radians(0.00465)) }
+
+    fileprivate var facing: Float {
+        switch self {
+        case .distant(let toward, _): LayerLamp.upright(toward).z
+        case .near: 1
+        }
+    }
+}
+
+// --- [PLACES]
+
 extension LayerPosition {
     internal var drivers: EffectDriver {
         switch self {
@@ -116,13 +146,24 @@ extension LayerLamp {
         }
     }
 
-    private static func upright(_ direction: SIMD3<Float>) -> SIMD3<Float> {
+    fileprivate static func upright(_ direction: SIMD3<Float>) -> SIMD3<Float> {
         let length = simd_length(direction)
         return length.isFinite && length > 0 ? SIMD3(direction.x, -direction.y, direction.z) / length : SIMD3(0, 0, 1)
     }
 }
 
 extension LayerLamp {
+    internal func seen(from size: CGSize, in context: EffectContext) -> (direction: SIMD4<Float>, color: SIMD4<Float>) {
+        let source = source(in: size, context: context)
+        let isDistant = source.radius > 0
+        let offset = source.center - (isDistant ? .zero : SIMD3(Float(size.width) / 2, -Float(size.height) / 2, 0))
+        let distance = max(simd_length(offset), .leastNormalMagnitude)
+        let radius = isDistant ? source.radius : atan(max(simd_length(source.across), simd_length(source.up)) / distance)
+        let light = context.resolveLinearSRGB(color)
+        let gain = max(intensity, 0) * light.w
+        return (SIMD4(offset * SIMD3(1, -1, 1) / distance, radius), SIMD4(light.x, light.y, light.z, 0) * gain)
+    }
+
     fileprivate struct Source {
         let shape: metal_light_shape
         let center: SIMD3<Float>
@@ -179,6 +220,30 @@ extension LayerRoom {
 }
 
 extension LayerLighting {
+    fileprivate func places(in size: CGSize) -> [(index: Int, place: CGPoint)] {
+        lamps.indices.compactMap { index -> (index: Int, place: CGPoint)? in
+            switch lamps[index].placement {
+            case .distant: nil
+            case .near(_, let position, _, _, _): (index, position.point(in: size, following: .idle))
+            }
+        }
+    }
+
+    internal func lamp(nearest point: CGPoint, within reach: CGFloat, in size: CGSize) -> Int? {
+        let away = places(in: size).map { lamp in (index: lamp.index, distance: hypot(lamp.place.x - point.x, lamp.place.y - point.y)) }
+        return away.filter { lamp in lamp.distance <= reach }.min { left, right in left.distance < right.distance }?.index
+    }
+
+    internal func moving(_ index: Int, to point: CGPoint, in size: CGSize) -> Self {
+        let share = UnitPoint(x: size.width > 0 ? point.x / size.width : 0.5, y: size.height > 0 ? point.y / size.height : 0.5)
+        var moved = self
+        switch lamps[index].placement {
+        case .distant: ()
+        case .near(let shape, _, let height, let facing, let turn): moved.lamps[index].placement = .near(shape, at: .fixed(share), height: height, facing: facing, turn: turn)
+        }
+        return moved
+    }
+
     internal var drivers: EffectDriver { lamps.reduce([]) { held, lamp in held.union(lamp.drivers) } }
 
     internal var colors: Set<Color> { Set(lamps.map(\.color) + [room.sky, room.horizon, room.strip]) }

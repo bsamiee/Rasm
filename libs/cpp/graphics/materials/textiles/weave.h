@@ -1,12 +1,11 @@
 #pragma once
 
-#include "cloth.h"
 #include "draft.h"
+#include "fibers.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 #include "hairs.h"
 #include "yarn.h"
-#include "yarn_order.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/strands.h"
@@ -205,7 +204,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const auto unit = [&](const uint side) {
         const material_yarn_order& inside = side == 0U ? figure_ends : figure_picks;
         const uint plain = yarn_repeat(ground.repeat()[side], uint(orders[side].yarns));
-        return float(drawn ? yarn_repeat(yarn_repeat(plain, pattern.repeat()[side]), uint(order_extent(inside).yarns)) : plain);
+        return float(drawn ? yarn_repeat(yarn_repeat(plain, pattern.repeat()[side]), uint(order_count(inside))) : plain);
     };
     const Pattern_period period(edged ? float2(0.0F, held.period.length.y) : held.period.length, held.period.stretch);
     const Lattice_repeat grid = Lattice_repeat::fitted(period, usual, float2(unit(0U), unit(1U)));
@@ -298,13 +297,16 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
 
     const auto round_of = [&](const uint side, const thread Loom_yarn& strand) { return held.period.length[1U - side] / strand.fineness; };
     const auto dyed_at = [&](const uint side, const material_yarns* const yarns, const float3 own, const float center, const float along, const float span, const float number) {
+        const material_dyeing dyeing = yarns->yarn.dyeing;
         const auto laid = [&] {
-            const material_dyeing dyeing = yarns->yarn.dyeing;
-            const float2 home = grid.wrapped(side == 0U ? float2(number, 0.0F) : float2(0.0F, number));
-            const float2 place = side == 0U ? float2(center, along) : float2(along, center);
-            return dyed_along(dyeing, own, repeating(dye_steps(dyeing, pitch[side], side == 0U), period), place, span, as_type<uint>(int(home[side])), branch(seed, 20U + side));
+            const float2 across = side == 0U ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
+            const float2 place = across * center + across.yx * along;
+            const float home = grid.wrapped(across * number)[side];
+            const uint draw = branch(seed, 20U + side);
+            const auto stretched = [&] { return dyed_along(dyeing, own, repeating(dye_steps(dyeing, pitch[side], side == 0U), period), place, span, as_type<uint>(int(home)), draw); };
+            return bathed(dyeing, dyeing.stretches.count > 0U ? stretched() : own, held.stock, place, metal::float2x2(across.yx, across * pitch[side]), home, span, draw);
         };
-        return yarns->yarn.dyeing.stretches.count > 0U ? laid() : own;
+        return dyeing.stretches.count + dyeing.baths.count > 0U ? laid() : own;
     };
 
     const metal::float2x2 pixel(held.stock.dx.xy, held.stock.dy.xy);
@@ -376,8 +378,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const thread Loom_yarn& own = loom[side][index];
             const auto wandered = [&] {
                 const Dual<2> distance = point[1 - int(side)] / own.fineness;
-                return own.wound.center
-                       + (side == 0U ? -1.0F : 1.0F) * Yarn_irregularity::along(own.yarns->yarn, own.key, distance.value, round_of(side, own)).displacement(own.yarns->yarn, own.wound.pitch, distance);
+                return own.wound.center + (side == 0U ? -1.0F : 1.0F) * own.yarns->yarn.displacement(own.yarns->yarn.swayed(own.key, distance.value, round_of(side, own)), own.wound.pitch, distance);
             };
             return own.yarns->yarn.wander > 0.0F ? wandered() : Dual<2>(own.wound.center);
         };
@@ -650,9 +651,9 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                     const Loom_yarn strand = feed(uint(side), number);
                     const material_yarn& yarn = strand.yarns->yarn;
                     const Dual<2> distance = point[axis] / strand.fineness;
-                    const Yarn_irregularity variation = Yarn_irregularity::along(yarn, strand.key, distance.value, round_of(uint(side), strand));
+                    const Strand_sway variation = yarn.swayed(strand.key, distance.value, round_of(uint(side), strand));
                     const Dual<2> lengthwise = frequency_clamp(span[axis] / (yarn.drift * yarn.reach));
-                    const Dual<2> girth = mix(1.0F, variation.girth(yarn, distance), lengthwise);
+                    const Dual<2> girth = mix(1.0F, yarn.girth(variation, distance), lengthwise);
                     const float longest = broadest_slub(yarn).y;
                     const auto swollen = [&] { return yarn_slub(yarn, strand.key, distance, round_of(uint(side), strand)).swell * frequency_clamp(span[axis] / longest); };
                     const Dual<2> gauge = longest > 0.0F && span[axis].value < longest ? girth * (1.0F + swollen()) : girth;
@@ -699,7 +700,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                 const material_yarn_run run = order_run(order, index);
                 const material_yarns* const yarns = yarns_of(lane, run.yarn);
                 const float3 own_color = dyed_yarn(dyes, run.dye, float3(yarns->yarn.color));
-                const uint taps = yarns->yarn.dyeing.stretches.count > 0U ? 4U : 1U;
+                const uint taps = yarns->yarn.dyeing.stretches.count + yarns->yarn.dyeing.baths.count > 0U ? 4U : 1U;
                 const float3 along = fold(Steps<4U>(taps), float3(0.0F), [&](const uint tap, const float3 colors) {
                     const float end = metal::floor(numbers[side].value + threads * ((float(tap) + 0.5F) / float(taps) - 0.5F));
                     const float center = strayed[side] + (end + 0.5F - numbers[side].value) * pitch[side];

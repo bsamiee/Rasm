@@ -212,6 +212,7 @@ struct Strata_point {
     Dual<3> lift = 0.0F;
     float3 outward = 0.0F;
     metal::float2x3 sides MEANING("Of the tile, along the beds, through them and along the strike") = metal::float2x3(0.0F);
+    float3 passed MEANING("Way light goes through the body while it reads this one place, 0 for a face") = 0.0F;
 
     static auto framed(const material_attitude attitude, const Surface_location at, const float3 origin = 0.0F) -> Strata_point {
         const auto axes = attitude();
@@ -248,7 +249,7 @@ struct Strata_point {
     auto raised(const Dual<3> height, const float3 normal) const -> Strata_point {
         const auto rise = height.pulled_back(metal::float3x3(1.0F) - Dual<3>::outer(normal, normal));
         const auto moved = [&](const Dual<3> axis) { return axis + metal::dot(normal, axis.slope) * rise; };
-        return {moved(along), moved(depth), moved(strike), moved(bulge), pixel, origin, rise, normal, sides};
+        return {moved(along), moved(depth), moved(strike), moved(bulge), pixel, origin, rise, normal, sides, passed};
     }
 
     auto physical(const Dual<3> level) const -> Dual_vector<3, 3> {
@@ -259,12 +260,14 @@ struct Strata_point {
     template <typename Travel>
     auto displaced(const Travel travel) const -> Strata_point {
         const auto carried = [&](const Dual<3> axis) { return axis + dot(physical(axis.without_unresolved_variance()), travel); };
-        return {carried(along), carried(depth), carried(strike), carried(bulge), pixel, origin, lift, outward, sides};
+        return {carried(along), carried(depth), carried(strike), carried(bulge), pixel, origin, lift, outward, sides, passed};
     }
 
     auto turned(const float2 heading) const -> Strata_point {
         const auto swung = [&](const float3 step) { return float3(metal::dot(step.xz, heading), step.y, step.z * heading.x - step.x * heading.y); };
-        return {along * heading.x + strike * heading.y, depth, strike * heading.x - along * heading.y, bulge, pixel, swung(origin), lift, outward, metal::float2x3(swung(sides[0]), swung(sides[1]))};
+        return {
+            along * heading.x + strike * heading.y, depth, strike * heading.x - along * heading.y, bulge, pixel, swung(origin), lift, outward, metal::float2x3(swung(sides[0]), swung(sides[1])), passed
+        };
     }
 
     auto drift(const float reach, const uint field) const -> Dual<3> {
@@ -273,7 +276,10 @@ struct Strata_point {
         return metal::any(bulge.slope != 0.0F) ? wave(Place<3, 3, true>{{{{flat.at[0], flat.at[1], bulge}}}, pixel, int3(0), 0U, 0U}) : wave(flat);
     }
 
-    auto blur(const Dual<3> level) const -> Dual<3> { return max(place().blur(level), FLT_MIN); }
+    auto blur(const Dual<3> level) const -> Dual<3> {
+        const float crossed = metal::dot(level.slope, passed);
+        return max(place().blur(with<&Dual<3>::variance>(level, level.variance + crossed * crossed / 12.0F)), FLT_MIN);
+    }
 };
 
 struct Flowed {
@@ -407,7 +413,7 @@ inline auto material_shear::travel(const Dual<3> depth, const uint field) const 
         const Dual<3> radius = length(along * curvature, height * curvature + 1.0F);
         const Dual<3> spoke = max(radius, FLT_EPSILON);
         const Dual<3> depth = ((squared(along) + squared(height)) * curvature + height * 2.0F) / (radius + 1.0F);
-        return Strata_point{along / spoke, depth, flat.strike + flat.origin.z, (height - depth) / spoke, flat.pixel, 0.0F, flat.lift, flat.outward};
+        return Strata_point{along / spoke, depth, flat.strike + flat.origin.z, (height - depth) / spoke, flat.pixel, 0.0F, flat.lift, flat.outward, metal::float2x3(0.0F), flat.passed};
     };
     return curvature > 0.0F ? ringed() : flat;
 }
@@ -574,9 +580,8 @@ static inline auto dipping(const material_layering layers, const Strata_point at
     const float2 dip = bearing(layers.foreset * draw.y);
     const Strata_point run = at.turned(bearing(layers.wander * (2.0F * draw.x - 1.0F)));
     const Dual<3> rise = bed.height * powr(max(bed.place, FLT_EPSILON), -layers.tangency) / (1.0F - layers.tangency);
-    return {
-        run.along * dip.x + rise * dip.y, rise * dip.x - run.along * dip.y, run.strike, run.bulge, run.pixel, float3(run.origin.x * dip.x, -run.origin.x * dip.y, run.origin.z), run.lift, run.outward
-    };
+    return with<&Strata_point::along, &Strata_point::depth, &Strata_point::origin, &Strata_point::sides>(
+        run, run.along * dip.x + rise * dip.y, rise * dip.x - run.along * dip.y, float3(run.origin.x * dip.x, -run.origin.x * dip.y, run.origin.z), metal::float2x3(0.0F));
 }
 
 inline auto material_layering::bed(const Strata_point at, const Layer_grading graded) const -> Layer { return layer(beds, graded, at, branch(seed, beds.seed)); }
@@ -612,7 +617,11 @@ inline auto material_layering::graded_layer(const Strata_point at, const materia
 
 // --- [DISPERSION]
 
-inline auto material_cloud::drift(const Strata_point at, const uint field) const -> Dual<2> { return rough(at.location(), size * float3(stretch, 1.0F, stretch), hurst, field); }
+inline auto material_cloud::drift(const Strata_point at, const uint field) const -> Dual<2> {
+    const Surface_location place = at.location();
+    const float evened = metal::min(0.25F * metal::length(at.passed), 0x1p-4F * size);
+    return rough(place.widened(metal::max(1.0F, safe_div(evened, place.footprint()))), size * float3(stretch, 1.0F, stretch), hurst, field);
+}
 
 inline auto material_cloud::density(const Strata_point at, const uint field) const -> Dual<2> { return size * contrast > 0.0F ? uneven(drift(at, field), contrast) : Dual<2>(1.0F); }
 

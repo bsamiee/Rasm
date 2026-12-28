@@ -38,24 +38,34 @@ struct ModelBodies: Sendable {
     }
 
     private static func placed(_ object: ModelObject, as member: ModelNumbering.Member, from origin: SIMD3<Double>) -> [(row: viewport_body, bounds: BoundingBox)] {
+        zip(object.mesh.parts, member.cuts).map { part, cut in (row(of: object, as: member, showing: part, cut: cut, from: origin), part.bounds.transformed(by: object.transform)) }
+    }
+
+    private static func row(of object: ModelObject, as member: ModelNumbering.Member, showing part: SurfaceMesh.Part?, cut: UInt32, from origin: SIMD3<Double>) -> viewport_body {
         let (x, y, z, place) = (object.transform * object.mesh.placement).columns
         func axis(_ column: SIMD4<Double>) -> packed_float3 { packed_float3(SIMD3<Float>(simd_make_double3(column))) }
-        let (across, up, toward, start) = (axis(x), axis(y), axis(z), axis(place - SIMD4(origin, 0)))
-        return zip(object.mesh.parts, member.cuts).map { part, cut in
-            let addresses = object.mesh.addresses(from: part.triangles.lowerBound)
-            let filling: viewport_fill =
-                switch (object.fill, part.isClosed) {
-                case (.enclosed, true): .solid
-                case (.enclosed, false): .enclosed
-                case (.below, _): .below
-                case (.empty, _): .none
-                }
-            let row = viewport_body(
-                positions: addresses.positions, triangles: addresses.triangles, normals: addresses.normals, slots: addresses.slots, materials: member.materials, parts: 0, colors: addresses.colors,
-                x: across, y: up, z: toward, origin: start, object: member.firstPart + part.id, material: member.material, cut_material: cut, precedence: member.rank, fill: filling,
-                count: UInt32(part.triangles.count))
-            return (row, part.bounds.transformed(by: object.transform))
-        }
+        let addresses = object.mesh.addresses(from: part?.triangles.lowerBound ?? 0)
+        let filling: viewport_fill =
+            switch (part, object.fill) {
+            case (let part?, .enclosed): part.isClosed ? .solid : .enclosed
+            case (.some, .below): .below
+            case (nil, _), (.some, .empty): .none
+            }
+        return viewport_body(
+            positions: addresses.positions, triangles: addresses.triangles, normals: addresses.normals, slots: addresses.slots, materials: member.materials, parts: part == nil ? addresses.parts : 0,
+            colors: addresses.colors, x: axis(x), y: axis(y), z: axis(z), origin: axis(place - SIMD4(origin, 0)), object: member.firstPart + (part?.id ?? 0), material: member.material,
+            cut_material: cut, precedence: member.rank, fill: filling, count: UInt32(part?.triangles.count ?? object.mesh.triangleCount))
+    }
+
+    // --- [EDGES]
+
+    var isOutlined: Bool { scene.objects.contains { object in !object.isHidden && object.mesh.edgeCount > 0 } }
+
+    func outlined() -> (rows: [viewport_body], topologies: [viewport_topology], totals: SIMD3<Int>) {
+        let drawn = zip(scene.objects, numbering.members).filter { object, _ in !object.isHidden && object.mesh.edgeCount > 0 }
+        let starts = drawn.map { object, _ in SIMD3(object.mesh.edgeCount, object.mesh.triangleCount, object.mesh.vertexCount) }.reductions(SIMD3<Int>.zero) { start, own in start &+ own }
+        let rows = drawn.map { object, member in Self.row(of: object, as: member, showing: nil, cut: object.cutMaterial.flatMap(scene.number) ?? UInt32(viewport_none), from: origin) }
+        return (rows, zip(drawn, starts).map { member, start in member.0.mesh.topology(after: start) }, starts[drawn.count])
     }
 
     // --- [CHANGES]
@@ -76,7 +86,8 @@ struct ModelBodies: Sendable {
     func rows(changedSince earlier: Self?) -> Range<Int>? {
         let moved = earlier.flatMap { earlier in earlier.numbering == numbering && earlier.origin == origin ? Self.moved(from: earlier.scene, to: scene) : nil }
         return switch (moved, moved?.first, moved?.last) {
-        case (_, let first?, let last?): numbering.members[first].rows.lowerBound..<numbering.members[last].rows.upperBound
+        case (_, let first?, let last?):
+            numbering.members[first].rows.lowerBound == numbering.members[last].rows.upperBound ? nil : numbering.members[first].rows.lowerBound..<numbering.members[last].rows.upperBound
         case (.some, _, _): nil
         case (nil, _, _): rows.isEmpty ? nil : rows.indices
         }

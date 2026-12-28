@@ -18,6 +18,8 @@
 #include <vector>
 
 #include "rhino/arguments.hpp"
+#include "rhino/events.h"
+#include "rhino/events/watchers.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/session.h"
 #include "rhino_host/headless_document.hpp"

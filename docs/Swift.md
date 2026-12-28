@@ -52,7 +52,7 @@ Sources of each tool and variable:
 |  [01]   | Xcode `xcode-select` selects    | `xcodebuild` and the SwiftPM it embeds, `metal`, `xcprojformatter`, `notarytool`, SDK            |
 |  [02]   | Forge `swift` row of `swift`    | Swift toolchain bundle `TOOLCHAINS` and `EXTERNAL_TOOLCHAINS_DIR` select, host libraries patched |
 |  [03]   | Environments `base` and `swift` | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `NODE_SEA_EXECUTABLE`                           |
-|  [04]   | Environment `native-build`      | `XCODE_XCCONFIG_FILE`; Forge `cpp` row: `SDKROOT`, `Package.swift`'s `MACOSX_DEPLOYMENT_TARGET`  |
+|  [04]   | Environment `native-build`      | `XCODE_XCCONFIG_FILE`, `LIBCXX_HEADERS`; Forge `cpp` row: `SDKROOT`, `Package.swift`'s `MACOSX_DEPLOYMENT_TARGET`  |
 |  [05]   | Environment `apple`             | Forge's patched `swiftlint` and `metal-analyzer`, `app-store-connect`, `rclone`, Sparkle tools   |
 |  [06]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer` and `swiftlint`, run with the shell environment       |
 
@@ -83,13 +83,14 @@ Root `Package.swift` declares targets as data under these constants:
 |  [07]   | `disabledClangWarnings` | Clang groups `-Weverything` leaves out                                                    |
 |  [08]   | `cSettings`             | `-Weverything` as errors without `disabledClangWarnings`, for C and Objective-C sources   |
 |  [09]   | `cxxSettings`           | `cSettings` warnings for C++ and Objective-C++ sources                                    |
-|  [10]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                |
-|  [11]   | `catalog`               | Remote dependencies with their products, grouped by capability                            |
-|  [12]   | `exported`              | `(target, suite)` rows grouped by field                                                   |
-|  [13]   | `suites(of:at:_:)`      | Test targets of exported modules, GPU cases in a target of their own                      |
-|  [14]   | `layouts`               | C modules published as products                                                           |
-|  [15]   | `plugins`               | `MetalShaderPlugin` with its executable `MetalCompiler`, and plugins writing Swift source |
-|  [16]   | `internalTargets`       | Build tools, native targets and test support without a published product                  |
+|  [10]   | `layoutSettings`        | `cxxSettings` of the native graphics targets, over the libc++ headers of the CMake builds |
+|  [11]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                |
+|  [12]   | `catalog`               | Remote dependencies with their products, grouped by capability                            |
+|  [13]   | `exported`              | `(target, suite)` rows grouped by field                                                   |
+|  [14]   | `suites(of:at:_:)`      | Test targets of exported modules, GPU cases in a target of their own                      |
+|  [15]   | `layouts`               | C modules published as products                                                           |
+|  [16]   | `plugins`               | `MetalShaderPlugin` with its executable `MetalCompiler`, and plugins writing Swift source |
+|  [17]   | `internalTargets`       | Build tools, native targets and test support without a published product                  |
 
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target
@@ -172,7 +173,9 @@ Swift and linker settings in force, each set in manifests and mirrored by its `a
 
 The root package raises the expression scope limit from 1,000 to 10,000 for suites and `TestSupport` to cover the code `#expect` and `#require` generate. Both macros take a comparison as written. The standalone `DarwinExports` suites keep the 1,000 limit.
 
-The Swift importer and the compiled layout targets resolve headers from the same include root. `Package.swift` derives it from the package directory. App targets inherit the corresponding `HEADER_SEARCH_PATHS` from `app.xcconfig`. The C++ source in `VectorLayout` uses Clang’s nullability extension to share annotated declarations with Swift. Only that target opts out of the diagnostic for the extension itself. Clang still diagnoses missing and contradictory annotations.
+The Swift importer and the compiled layout targets resolve headers from the same include root. `Package.swift` derives it from the package directory. App targets inherit the corresponding `HEADER_SEARCH_PATHS` from `app.xcconfig`. The native graphics targets take `layoutSettings`. Their headers use Clang’s nullability extension to share annotated declarations with Swift, so these targets opt out of the diagnostic for the extension itself. Clang still diagnoses missing and contradictory annotations.
+
+Those targets compile the plans CMake compiles too, so `LIBCXX_HEADERS` gives them the same libc++ headers over the system library, as `xcode.cmake` does. They read their headers as text. A module of C++26 headers loses names one header takes through another, and calls hexadecimal floats an extension.
 
 The package passes `-no-parallel-scan` to the Swift frontend. Each invocation scans its Clang dependencies serially because concurrent module queries can abort while writing to the in-process module cache. Independent targets and compilation jobs still run in parallel.
 

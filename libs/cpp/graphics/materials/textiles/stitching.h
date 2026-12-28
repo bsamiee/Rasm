@@ -430,7 +430,7 @@ template <typename State, typename Step>
     };
     const float2 one = spanned(0U);
     const float2 other = spanned(1U);
-    const uint2 lines(float2(one.y, other.y));
+    const uint2 lines = uint2(float2(one.y, other.y));
     const Stitch_passes paths = drawn && (ways & 4U) != 0U ? passes(point, reach) : Stitch_passes{};
     return fold(Steps<2U * most + Stitch_passes::most>(lines.x + lines.y + paths.count), start, [&](const uint index, const State held) {
         const uint beyond = metal::subsat(index, lines.x);

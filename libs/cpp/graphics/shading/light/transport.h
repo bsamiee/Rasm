@@ -20,21 +20,21 @@ enum { metal_march_most_samples = 256, metal_march_most_octaves = 8 };
 extern "C" {
 #endif
 
-typedef struct metal_march_parameters {
-    uint32_t samples PARAMETER("1", 1, metal_march_most_samples, "Steps along a ray. Fewer add noise that averages out over frames") USUAL(8, 128);
-    uint32_t octaves PARAMETER("1", 0, metal_march_most_octaves, "Stages over which scattered light spreads. 0 keeps single scattering alone") USUAL(2, 5);
-    float growth PARAMETER("1", 0.125F, 8.0F, "Exponent of distance over steps. 1 keeps steps even, 2 lengthens each by the same amount") USUAL(1.0F, 3.0F);
-    float cutoff PARAMETER("1", 0.0F, 1.0F, "Transmittance below which a ray stops") USUAL(0.0F, 0.01F);
+typedef struct SUBJECT(light) metal_march_parameters {
+    uint32_t samples PARAMETER(parameter_unit_one, 1, metal_march_most_samples, "Steps along a ray. Fewer add noise that averages out over frames") USUAL(8, 128);
+    uint32_t octaves PARAMETER(parameter_unit_one, 0, metal_march_most_octaves, "Stages over which scattered light spreads. 0 keeps single scattering alone") USUAL(2, 5);
+    float growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over steps. 1 keeps steps even, 2 lengthens each by the same amount") USUAL(1.0F, 3.0F);
+    float cutoff PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Transmittance below which a ray stops") USUAL(0.0F, 0.01F);
 } metal_march_parameters;
 
-typedef struct metal_distant_light {
-    packed_float3 direction MEANING("Unit direction toward the light");
-    packed_float3 irradiance PARAMETER("W/m²", 0.0F, INFINITY, "Light on a surface facing the source");
+typedef struct SUBJECT(light) metal_distant_light {
+    packed_float3 direction PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction toward the light");
+    packed_float3 irradiance PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, INFINITY, "Light on a surface facing the source");
 } metal_distant_light;
 
-typedef struct metal_dome_light {
-    packed_float3 above PARAMETER("W/(m² sr)", 0.0F, INFINITY, "Mean radiance of the upper hemisphere");
-    packed_float3 below PARAMETER("W/(m² sr)", 0.0F, INFINITY, "Mean radiance of the lower hemisphere");
+typedef struct SUBJECT(light) metal_dome_light {
+    packed_float3 above PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Mean radiance of the upper hemisphere");
+    packed_float3 below PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Mean radiance of the lower hemisphere");
 } metal_dome_light;
 
 static_assert(sizeof(metal_march_parameters) == 16U && alignof(metal_march_parameters) == 4U);

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "graphics/imaging/video/playback.h"
+#include "graphics/imaging/video/presets.h"
 #include "graphics/scheduling/plan.hpp"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"

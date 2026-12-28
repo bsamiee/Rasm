@@ -1429,6 +1429,21 @@ auto Decoder::steps(std::vector<Step>& held, const glz::generic& value, const st
                                : refused(material_refusal_unfit, place, std::format("is {}, no list of stages", shown(value)));
 }
 
+auto Decoder::rows(std::vector<Step>& held, const std::string& record, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal> {
+    const auto part = catalog.get().record(record);
+    const auto usable = [](const Definition& one) static { return one.role == material_role_part; };
+    const auto read = [&] {
+        Value owner{.held = held | std::views::transform(&Step::record) | std::ranges::to<std::vector>()};
+        return Record_decoder{*this}.entries(owner, {.name = record.c_str(), .kind = material_parameter_kind_rows}, *part, value, place, nullptr).transform([&] {
+            held = std::get<std::vector<Record>>(owner.held) | std::views::transform([](const Record& row) static { return Step{.record = row}; }) | std::ranges::to<std::vector>();
+        });
+    };
+    return part && usable(*part) ? read()
+                                 : refused(material_refusal_unknown,
+                                       place,
+                                       std::format("is no record a list holds. {}", offered(record, listed_names(catalog.get().records | std::views::filter(usable), &Definition::name))));
+}
+
 // --- [IMPORTER]
 
 auto Importer::source(std::uint32_t number, const std::string& at) const -> std::expected<Source, Refusal> {

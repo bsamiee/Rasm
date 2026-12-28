@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/imaging/print/presets.h"
 #include "graphics/imaging/print/proof.h"
 #include "metal/image.hpp"
 #include "metal/operation.hpp"
@@ -51,6 +52,7 @@ auto proof_of(std::span<const Print_plate> plates) -> Print_proof {
                         .scattering = 70.0F,
                         .spread = 4.0e-5F,
                         .tooth = {.size = {1.8e-4F, 6.0e-5F}},
+                        .fiber = 6.0e-5F,
                         .formation_size = 3.0e-3F,
                         .roughness = 0.35F,
                         .relaxation = 0.02F,
@@ -72,7 +74,7 @@ TEST_CASE("A faultless press prints the color it is given", "[gpu][print]") {
     @autoreleasepool {
         const auto color = GENERATE(std::array{0.45F, 0.45F, 0.45F, 1.0F}, std::array{0.6F, 0.3F, 0.2F, 1.0F}, std::array{0.25F, 0.4F, 0.55F, 1.0F});
         CAPTURE(color);
-        const auto plates = faultless(print_plates_offset);
+        const auto plates = faultless(print_proof_offset_plates);
         const auto proof = proof_of(plates);
         const test::metal::Operation_stage stage{side, side};
         const auto picture = stage.plane([&](std::uint32_t, std::uint32_t) { return color; });
@@ -86,7 +88,7 @@ TEST_CASE("A flat sheet keeps its color under every lamp", "[gpu][print]") {
         const auto toward = GENERATE(packed_float3{-1.0F, -0.4F, 0.1F}, packed_float3{0.3F, 0.8F, 0.6F}, packed_float3{0.0F, 0.0F, 1.0F});
         const auto spread = GENERATE(0.02F, 0.8F);
         CAPTURE(toward.z, spread);
-        const auto plates = faultless(print_plates_offset);
+        const auto plates = faultless(print_proof_offset_plates);
         auto proof = proof_of(plates);
         proof.sheet.paper.light = {.toward = toward, .ambient = 0.2F, .spread = spread, .polarized = 1.0F};
         const test::metal::Operation_stage stage{side, side};
@@ -125,8 +127,8 @@ TEST_CASE("A sheet without plates shows its back where it turns over and nothing
 
 TEST_CASE("A covering ink hides the plates printed before it and none printed after", "[gpu][print]") {
     @autoreleasepool {
-        const Print_plate white{.ink = ink_opaque_white, .press = {.film = 2.0e-5F}};
-        const Print_plate black{.ink = ink_carbon_black, .press = {.film = 2.0e-5F}};
+        const Print_plate white{.ink = print_ink_opaque_white, .press = {.film = 2.0e-5F}};
+        const Print_plate black{.ink = print_ink_carbon_black, .press = {.film = 2.0e-5F}};
         const auto both_printed = [](const Print_plate& first, const Print_plate& last) {
             const std::array plates{first, last};
             const auto proof = proof_of(plates);
@@ -141,9 +143,9 @@ TEST_CASE("An ink refused by wet ink prints nothing over it and prints in full o
         constexpr std::size_t cyan_alone = 1U;
         constexpr std::size_t both = 3U;
         const auto charted = [](float refusal, std::uint32_t run) {
-            auto beneath = ink_offset_cyan;
+            auto beneath = print_ink_offset_cyan;
             beneath.refusal = refusal;
-            const std::array plates{Print_plate{.ink = beneath, .press = {.film = 1.0e-6F}}, Print_plate{.ink = ink_offset_magenta, .press = {.film = 1.0e-6F}, .run = run}};
+            const std::array plates{Print_plate{.ink = beneath, .press = {.film = 1.0e-6F}}, Print_plate{.ink = print_ink_offset_magenta, .press = {.film = 1.0e-6F}, .run = run}};
             const auto proof = proof_of(plates);
             return test::metal::Operation_stage{2U, 2U}.picture(imaging_print_plan, proof, print_role_chart);
         };
@@ -156,7 +158,9 @@ TEST_CASE("An ink refused by wet ink prints nothing over it and prints in full o
 TEST_CASE("A poster takes every ruling whose solved rows fit in one picture, turned plates by the rows they share", "[print]") {
     const auto bytes = [](std::int32_t run, float ruling) {
         const std::array plates{Print_plate{
-            .ink = ink_carbon_black, .screen = {.ruling = ruling, .layout = screen_layout_form, .lattice = screen_lattice_square, .mark = screen_mark_euclidean, .run = run}, .press = {.film = 1.0e-6F}
+            .ink = print_ink_carbon_black,
+            .screen = {.ruling = ruling, .layout = screen_layout_form, .lattice = screen_lattice_square, .mark = screen_mark_euclidean, .run = run},
+            .press = {.film = 1.0e-6F}
         }};
         auto proof = proof_of(plates);
         proof.process.size = {0.841F, 1.189F};

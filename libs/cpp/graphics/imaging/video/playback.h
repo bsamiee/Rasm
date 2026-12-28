@@ -33,7 +33,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_video_role : ui
 } imaging_video_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_video_pair : uint32_t {
-    imaging_video_pair_timing MEANING("Oscillators of the set"),
+    imaging_video_pair_timing
+    MEANING("Oscillators of the set. Without it the set stands where one that watched this frame since the clip began would: on its field pulse, or as far along as it ran free by then"),
     imaging_video_pair_source MEANING("Signal of the camera, which a pickup tube holds on to"),
     imaging_video_pair_shown MEANING("Light the set drew, which drives the links that feed it back"),
     imaging_video_pair_light MEANING("Beam of a tube or state of the cells of a panel, which the next frame starts from"),
@@ -41,14 +42,14 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_video_pair : ui
 } imaging_video_pair;
 
 typedef struct imaging_video {
-    double seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time since the clip began and the display was switched on");
+    double seconds SUPPLIED("Seconds since the clip began and the display was switched on. A stream takes one picture for each frame of the path, and a picture without a stream can be of any time");
     Video_path path MEANING("Camera, links and set. With no lines in its raster the picture goes to the display as it is given");
     imaging_display display MEANING("Display that shows it. With no height the light of the set is the finished picture");
-    Display_view view MEANING("Eye or camera before the display");
-    float interval PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time since the frame before, 0 for cells and beam that follow at once") USUAL(0.0F, 0.1F);
+    Display_view view MEANING("Eye or camera before the display. With no distance it is the view imaging_display_view gives");
+    float interval SUPPLIED("Seconds since the frame before, 0 for cells that follow at once");
     float wear PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time this frame stands on the face, which wears it") USUAL(0.0F, 1.0F);
-    uint32_t width MEANING("Pixels of a picture given to the display, 0 where it has the size of the view");
-    uint32_t height;
+    uint32_t width SUPPLIED("Pixels of a picture given to the display, 0 where it has the size of the view");
+    uint32_t height SUPPLIED("Rows of them");
 } imaging_video;
 
 static_assert(sizeof(imaging_video) == 3744U && alignof(imaging_video) == 8U);

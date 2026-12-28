@@ -68,7 +68,6 @@ TEST_CASE("A lens turned to a leaning facade is sharp from pavement to cornice, 
             .fields = nullptr,
             .defocus = {
                 .lens = lens,
-                .glass = {.closing = 1.0F},
                 .zone = {},
                 .strength = {1.0F, 1.0F},
                 .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},

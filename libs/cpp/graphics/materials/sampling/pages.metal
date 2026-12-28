@@ -12,7 +12,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/textures.h"
 #include "pages.h"
 
 namespace {
@@ -42,7 +41,7 @@ struct Seen_point {
     static auto of(const metal::texture2d<float, metal::access::read> places,
         const metal::texture2d<uint, metal::access::read> slots,
         const constant Material_batch& batch,
-        const device Material_object* const objects,
+        const device material_sampled_object* const objects,
         constant Material_pages& table,
         const uint2 pixel) -> Seen_point {
         const float4 place = places.read(pixel);
@@ -107,7 +106,7 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     const metal::texture2d<float, metal::access::read> steps [[texture(1)]],
     const metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
     constant Material_batch& batch [[buffer(0)]],
-    const device Material_object* objects [[buffer(1)]],
+    const device material_sampled_object* objects [[buffer(1)]],
     device metal::atomic_uint* counts [[buffer(2)]],
     device metal::atomic_uint* keys [[buffer(3)]],
     constant Material_pages& table [[buffer(material_pages_buffer)]]) {
@@ -122,7 +121,7 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 [[kernel]] void material_points_gathered(const metal::texture2d<float, metal::access::read> places [[texture(0)]],
     const metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
     constant Material_batch& batch [[buffer(0)]],
-    const device Material_object* objects [[buffer(1)]],
+    const device material_sampled_object* objects [[buffer(1)]],
     device metal::atomic_uint* starts [[buffer(2)]],
     device uint* targets [[buffer(3)]],
     constant Material_pages& table [[buffer(material_pages_buffer)]]) {
@@ -141,7 +140,7 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     constant Material_batch& batch [[buffer(0)]],
     const device uint* targets [[buffer(1)]],
     constant Material_region& region [[buffer(2)]],
-    const device Material_object* objects [[buffer(3)]],
+    const device material_sampled_object* objects [[buffer(3)]],
     device Material_point* points [[buffer(material_points_buffer)]],
     constant Material_pages& table [[buffer(material_pages_buffer)]]) {
     const uint index = Bake_pixel{region}.index;
@@ -173,7 +172,7 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 [[kernel]] void material_pages_listed(constant Material_batch& batch [[buffer(0)]],
     const device Material_page* pages [[buffer(1)]],
     constant Material_region& region [[buffer(2)]],
-    const device Material_object* objects [[buffer(3)]],
+    const device material_sampled_object* objects [[buffer(3)]],
     device Material_point* points [[buffer(material_points_buffer)]],
     constant Material_pages& table [[buffer(material_pages_buffer)]]) {
     const uint index = Bake_pixel{region}.index;
@@ -231,19 +230,4 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     const auto [convexity, axis] = principal_curvature(relief, float2(1.0F));
     const float2 body = metal::is_null_texture(mesh) ? float2(0.0F) : spanning_value(mesh, table, own.at).xy;
     output.write(float4(combine_curvatures(convexity, body), axis), own.stored);
-}
-
-// --- [GIVEN_MAPS]
-
-[[kernel]] void material_map_spanned(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::sample> map [[texture(1)]],
-    constant Material_pages& table [[buffer(material_pages_buffer)]]) {
-    const uint2 pixel = grid_position();
-    output.write(spanning_value(map, table, shading::sample_position(pixel) / float2(texture_extent(output)) * float2(table.size)), pixel);
-}
-
-[[kernel]] void material_map_spanned_counts(const metal::texture2d<uint, metal::access::write> output [[texture(0)]], const metal::texture2d<uint, metal::access::read> map [[texture(1)]]) {
-    const uint2 pixel = grid_position();
-    const float2 share = shading::sample_position(pixel) / float2(texture_extent(output));
-    output.write(map.read(metal::min(uint2(share * float2(texture_extent(map))), texture_extent(map) - 1U)), pixel);
 }

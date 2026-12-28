@@ -1,7 +1,7 @@
 {
     "Imaging_scan": {
         "flatbed": {
-            "source": "Estimated",
+            "source": "Dust sized and gathered as in dirty, with fewer specks. Colors apart by 6 to 7 um along one axis and 2 um across it on a sheet at rest, scanned at 1200 dpi. The rest estimated",
             "lid": [0.78, 0.78, 0.76],
             "skew": 0.006,
             "gutter_reach": 0.03,
@@ -13,11 +13,12 @@
             "drag_length": 0.05,
             "streaks": 0.006,
             "streak_width": 0.004,
+            "fringe": [2e-6, 6.5e-6],
             "white": 1.0,
             "wipes": { "amount": 0.004, "width": 0.002, "length": 0.06, "angle": 0.4 },
             "debris": {
                 "color": [0.22, 0.2, 0.18],
-                "dust": { "shape": "spot", "spacing": 0.014, "clear": 0.5, "burst": 0.04, "size": 4.2e-5, "size_spread": 0.5, "roughness": 0.24 },
+                "dust": { "shape": "spot", "spacing": 0.012, "clear": 0.3, "burst": 0.04, "size": 2.4e-5, "size_spread": 0.9, "roughness": 0.24 },
                 "hairs": { "shape": "line", "spacing": 0.18, "clear": 0.5, "burst": 0.04, "size": 0.0015, "size_spread": 0.35, "width": 6e-5, "curl": 3.0, "angle_spread": 3.1415927, "variation": 1.0 }
             }
         },
@@ -35,7 +36,7 @@
             "streaks": 0.01,
             "white": 0.92,
             "wipes": { "amount": 0.0 },
-            "debris": { "dust": { "spacing": 0.011, "size": 4.9e-5 }, "hairs": { "spacing": 0.155 } }
+            "debris": { "dust": { "spacing": 0.0094, "size": 2.8e-5 }, "hairs": { "spacing": 0.155 } }
         },
         "dragged": {
             "source": "Estimated",
@@ -54,8 +55,9 @@
             "black": 0.01,
             "white": 0.95,
             "wipes": { "amount": 0.008, "width": 0.0025, "length": 0.08, "angle": 1.2 },
-            "debris": { "dust": { "spacing": 0.006, "size": 5.6e-5 }, "hairs": { "spacing": 0.082, "size": 0.0018 } }
+            "debris": { "dust": { "spacing": 0.0051, "size": 3.2e-5 }, "hairs": { "spacing": 0.082, "size": 0.0018 } }
         },
+        "dirty": { "source": "Fitted to 2668, 397, 71, 14 and 7 specks wider than 3, 6, 12, 24 and 48 px on one scanned bed, taken as 216 mm wide", "base": "flatbed", "debris": { "dust": { "spacing": 0.0014 }, "flakes": { "shape": "spot", "spacing": 0.07, "size": 0.0012, "size_spread": 0.5, "roughness": 0.35 } } },
         "open_lid": { "source": "Empty beds scanned with the lid open, 24, 25, 19 of 255", "base": "flatbed", "lid": [0.0, 0.0, 0.0], "veil": [0.009, 0.0095, 0.0065] }
     },
     "Imaging_page_photograph": {
@@ -107,7 +109,7 @@
             "enlargement": 1.0,
             "skew_spread": 0.001,
             "shift_spread": 3e-4,
-            "glass": { "color": [0.3, 0.3, 0.3], "dust": { "shape": "spot", "spacing": 0.032, "clear": 0.5, "burst": 0.05, "size": 5.6e-5, "size_spread": 0.5, "roughness": 0.24 } }
+            "glass": { "color": [0.3, 0.3, 0.3], "dust": { "shape": "spot", "spacing": 0.027, "clear": 0.3, "burst": 0.05, "size": 3.2e-5, "size_spread": 0.9, "roughness": 0.24 } }
         },
         "worn": {
             "source": "Estimated",
@@ -131,7 +133,7 @@
             "shift_spread": 8e-4,
             "open_lid": 0.8,
             "lid_reach": 0.006,
-            "glass": { "color": [0.2, 0.2, 0.2], "dust": { "spacing": 0.011, "size": 7.7e-5 }, "hairs": { "shape": "line", "spacing": 0.17, "clear": 0.5, "burst": 0.05, "size": 0.0018, "size_spread": 0.35, "width": 7e-5, "curl": 3.0, "angle_spread": 3.1415927, "variation": 1.0 } }
+            "glass": { "color": [0.2, 0.2, 0.2], "dust": { "spacing": 0.0094, "size": 4.4e-5 }, "hairs": { "shape": "line", "spacing": 0.17, "clear": 0.5, "burst": 0.05, "size": 0.0018, "size_spread": 0.35, "width": 7e-5, "curl": 3.0, "angle_spread": 3.1415927, "variation": 1.0 } }
         }
     }
 }

@@ -62,6 +62,15 @@ package enum ImageGPU {
         return target
     }
 
+    static func texels(of picture: any MTLTexture) -> [SIMD4<Float>] {
+        let (width, height) = (picture.width, picture.height)
+        return unsafe Array(unsafeUninitializedCapacity: width * height) { texels, count in
+            unsafe picture.getBytes(
+                texels.baseAddress.unsafelyUnwrapped, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+            count = width * height
+        }
+    }
+
     static func texture(
         on device: any MTLDevice, width: Int, height: Int, format: MTLPixelFormat, storage: MTLStorageMode, usage: MTLTextureUsage, over plane: (surface: IOSurfaceRef, index: Int)? = nil
     ) throws(RenderingError) -> any MTLTexture {

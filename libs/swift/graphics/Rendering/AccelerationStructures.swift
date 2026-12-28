@@ -1,3 +1,4 @@
+internal import Algorithms
 @unsafe @preconcurrency public import Metal
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -5,8 +6,11 @@
 // --- [GRAPH]
 
 extension PassGraph {
+    private static let scratchRoom = 1 << 26
+    private static let scratchStep = 256
+
     public mutating func build(
-        _ descriptor: MTL4AccelerationStructureDescriptor, reading resources: [any MTLResource], label: String = "Acceleration structure build"
+        _ descriptor: MTL4AccelerationStructureDescriptor, reading resources: [any MTLAllocation], label: String = "Acceleration structure build"
     ) throws(RenderingError) -> any MTLAccelerationStructure {
         let device = commandQueue.device
         let sizes = try device.sizes(of: descriptor)
@@ -17,8 +21,40 @@ extension PassGraph {
         return structure
     }
 
+    public mutating func build(
+        _ descriptors: [MTL4AccelerationStructureDescriptor], reading resources: [any MTLAllocation] = [], label: String = "Acceleration structure builds"
+    ) throws(RenderingError) -> (structures: [any MTLAccelerationStructure], heap: any MTLHeap) {
+        try RenderingError.require(!descriptors.isEmpty, .requiredInput)
+        let device = commandQueue.device
+        let sizes = try descriptors.map { descriptor throws(RenderingError) in try device.sizes(of: descriptor) }
+        let rooms = sizes.map { size in device.heapAccelerationStructureSizeAndAlign(size: size.accelerationStructureSize) }
+        let ends = rooms.reductions(0) { end, room in (end + room.align - 1) / room.align * room.align + room.size }
+        let heap = try device.heap(bytes: ends[rooms.count], label: label)
+        let structures = try zip(sizes, zip(rooms, ends.dropFirst())).map { size, place throws(RenderingError) -> any MTLAccelerationStructure in
+            switch heap.makeAccelerationStructure(size: size.accelerationStructureSize, offset: place.1 - place.0.size) {
+            case let structure?: return structure
+            case nil: throw .unavailable(.accelerationStructure)
+            }
+        }
+        let starts = sizes.reductions(0) { start, size in start + (max(size.buildScratchBufferSize, 1) + Self.scratchStep - 1) / Self.scratchStep * Self.scratchStep }
+        let groups = descriptors.indices.chunked(on: { index in starts[index] / Self.scratchRoom }).map { _, group in group }
+        let scratch = try buffer(of: UInt8.self, count: groups.map { group in starts[group.upperBound] - starts[group.lowerBound] }.max() ?? 1, label: label)
+        let uses =
+            resources.map { resource in PassResourceUsage(resource: resource, access: .read(stages: .accelerationStructure)) }
+            + [heap as any MTLAllocation, scratch].map { written in PassResourceUsage(resource: written, access: .write(stages: .accelerationStructure)) }
+        _ = try groups.map { group throws(RenderingError) in
+            try computePass(label: label, usages: uses) { scope in
+                group.forEach { index in
+                    let room = MTL4BufferRange(bufferAddress: scratch.gpuAddress + UInt64(starts[index] - starts[group.lowerBound]), length: UInt64(starts[index + 1] - starts[index]))
+                    scope.encoder.build(destinationAccelerationStructure: structures[index], descriptor: descriptors[index], scratchBuffer: room)
+                }
+            }
+        }
+        return (structures, heap)
+    }
+
     public mutating func refit(
-        _ structure: any MTLAccelerationStructure, to descriptor: MTL4AccelerationStructureDescriptor, reading resources: [any MTLResource], options: MTLAccelerationStructureRefitOptions = [],
+        _ structure: any MTLAccelerationStructure, to descriptor: MTL4AccelerationStructureDescriptor, reading resources: [any MTLAllocation], options: MTLAccelerationStructureRefitOptions = [],
         label: String = "Acceleration structure refit"
     ) throws(RenderingError) {
         let sizes = try commandQueue.device.sizes(of: descriptor)
@@ -29,7 +65,7 @@ extension PassGraph {
     }
 
     private mutating func encode(
-        label: String, reading resources: [any MTLResource], into structure: any MTLAccelerationStructure, access: ResourceAccess, scratch bytes: Int,
+        label: String, reading resources: [any MTLAllocation], into structure: any MTLAccelerationStructure, access: ResourceAccess, scratch bytes: Int,
         _ command: (any MTL4ComputeCommandEncoder, MTL4BufferRange) -> Void
     ) throws(RenderingError) {
         let scratch = try buffer(of: UInt8.self, count: max(bytes, 1), label: label)
@@ -45,7 +81,7 @@ extension PassGraph {
 
 extension Renderer {
     public func buildAccelerationStructure(
-        _ descriptor: sending MTL4AccelerationStructureDescriptor, reading resources: [any MTLResource], after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = []
+        _ descriptor: sending MTL4AccelerationStructureDescriptor, reading resources: [any MTLAllocation], after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = []
     ) async throws(RenderingError) -> any MTLAccelerationStructure {
         var built: (any MTLAccelerationStructure)?
         let submission = try await offscreen.submit(label: "Acceleration structure build", after: producers, waitingFor: waitingFor) { graph throws(RenderingError) in

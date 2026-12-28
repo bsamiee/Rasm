@@ -50,6 +50,8 @@ typedef struct chart_lattice {
     uint32_t rows;
     uint32_t first MEANING("Column of the picture that holds the lowest cells. Columns run on from its last to its first, as in a ring");
     chart_cell cell;
+    packed_float2 merged PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which each cell is still one with the other of its pair, across and up. It changes evenly while a chart zooms");
+    float area PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Cells of the size asked for that one of these takes up. Counts and sums are divided by it, so a zoom keeps their colors. 0 for 1");
 } chart_lattice;
 
 typedef struct SUBJECT(form) chart_isolines {
@@ -99,8 +101,8 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_bins_role : uint3
 } chart_bins_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) chart_statistic : uint32_t {
-    chart_statistic_count,
-    chart_statistic_sum,
+    chart_statistic_count MEANING("Rows in a cell of the size asked for"),
+    chart_statistic_sum MEANING("Sum over a cell of that size"),
     chart_statistic_mean,
     chart_statistic_least,
     chart_statistic_most
@@ -108,7 +110,7 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_statistic : uint3
 
 typedef struct chart_bin {
     uint32_t count;
-    float sum;
+    float sum MEANING("Left at 0, as the two below, by a binning that only counts");
     uint32_t least MEANING("Least value, stored so that cleared memory holds none");
     uint32_t most;
 } chart_bin;
@@ -124,17 +126,18 @@ typedef struct SUBJECT(form) chart_binning {
 } chart_binning;
 
 typedef struct SUBJECT(form) chart_crowding {
-    packed_float2 handover PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rows in a cell at which marks begin to give way to it, and at which they are gone. Marks stay where both are 0");
+    packed_float2 handover PARAMETER(
+        parameter_unit_one, 0.0F, INFINITY, "Rows in a cell of the size asked for at which marks begin to give way to it, and at which they are gone. Marks stay where both are 0");
     float thinning PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Opacity a mark divides by for each neighbor in its cell") USUAL(0.0F, 1.0F);
 } chart_crowding;
 
 static_assert(sizeof(chart_cells) == 64U && alignof(chart_cells) == 8U);
-static_assert(sizeof(chart_lattice) == 88U && alignof(chart_lattice) == 4U);
+static_assert(sizeof(chart_lattice) == 100U && alignof(chart_lattice) == 4U);
 static_assert(sizeof(chart_isolines) == 36U && alignof(chart_isolines) == 4U);
-static_assert(alignof(chart_scaled) == 8U && __builtin_offsetof(chart_scaled, scale) == 188U && __builtin_offsetof(chart_scaled, ranks) == 296U);
-static_assert(__builtin_offsetof(chart_scaled, tones) == 360U && __builtin_offsetof(chart_scaled, hatch) == 396U);
+static_assert(alignof(chart_scaled) == 8U && __builtin_offsetof(chart_scaled, scale) == 200U && __builtin_offsetof(chart_scaled, ranks) == 312U);
+static_assert(__builtin_offsetof(chart_scaled, tones) == 376U && __builtin_offsetof(chart_scaled, hatch) == 412U);
 static_assert(sizeof(chart_bin) == 16U && alignof(chart_bin) == 4U);
-static_assert(sizeof(chart_binning) == 288U && alignof(chart_binning) == 8U && __builtin_offsetof(chart_binning, categories) == 280U);
+static_assert(sizeof(chart_binning) == 304U && alignof(chart_binning) == 8U && __builtin_offsetof(chart_binning, categories) == 296U);
 static_assert(sizeof(chart_crowding) == 12U && alignof(chart_crowding) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -189,6 +192,8 @@ MEANING("Bytes the bins of all cells take, with their categories") static inline
 typedef struct chart_run {
     value_scale scale;
     uint32_t count;
+    float merged;
+    float share;
 } chart_run;
 
 MEANING("A picture stretched over a page, its first row at the top, colored without lines, gaps or relief") static inline chart_scaled chart_scaled_over(
@@ -206,31 +211,52 @@ MEANING("A picture stretched over a page, its first row at the top, colored with
     return scaled;
 }
 
-MEANING("Cells of about a wanted size along one scale, so many of which repeat together. That many divide a power of 2, so their edges stay at the same values while the chart pans, and "
-        "when its origin moves by such a power") static inline chart_run
-chart_run_over(const value_scale scale, const float extent, const float size, const float together) {
+MEANING("Cells along one scale, from half a wanted size to all of it. Their edges lie at whole numbers of a power of 2, so they keep their values while a chart pans and zooms, and when its origin "
+        "moves by such a power. Where a zoom doubles them, square cells have become one with their pair before, and hexagons change at once") static inline chart_run
+chart_run_over(const value_scale scale, const float length, const float size, const chart_cell cell) {
+    const bool square = cell == chart_cell_rectangular;
     const float low = value_scale_coordinate(scale, scale.lowest);
     const float high = value_scale_coordinate(scale, scale.highest);
-    const float span = __builtin_fabsf(high - low);
-    const float whole = __builtin_exp2f(__builtin_ceilf(__builtin_log2f(span) - 0x1p-10F));
-    const float parts = __builtin_floorf(whole * __builtin_fabsf(extent) / (span * size * together) + 0.5F);
-    const float step = whole / (together * __builtin_fmaxf(parts, 1.0F));
-    const float beyond = together - 1.0F;
-    const float first = (__builtin_floorf(__builtin_fminf(low, high) / (together * step)) - beyond) * together;
-    const float last = __builtin_ceilf(__builtin_fmaxf(low, high) / step) + 2.0F * beyond;
-    const float start = value_scale_at_coordinate(scale, (low < high ? first : last) * step);
-    const float end = value_scale_at_coordinate(scale, (low < high ? last : first) * step);
-    const chart_run run = {.scale = {start, end, start, 0.0F, scale.strength, start, 0.0F, 0.0F, scale.transfer}, .count = (uint32_t)(last - first)};
+    const float level = __builtin_log2f(__builtin_fabsf(high - low) * size / length);
+    const float whole = __builtin_floorf(level + 0x1p-10F);
+    const float risen = value_scale_clipped(level - whole);
+    const float joined = value_scale_clipped(2.0F * risen - 0.5F);
+    const float pair = 2.0F * __builtin_exp2f(whole);
+    const float beyond = square ? 0.0F : 1.0F;
+    const float first = __builtin_floorf(__builtin_fminf(low, high) / pair) - beyond;
+    const float last = __builtin_ceilf(__builtin_fmaxf(low, high) / pair) + beyond;
+    const float start = value_scale_at_coordinate(scale, (low < high ? first : last) * pair);
+    const float end = value_scale_at_coordinate(scale, (low < high ? last : first) * pair);
+    const chart_run run = {
+        .scale = {start, end, start, 0.0F, scale.strength, start, 0.0F, 0.0F, scale.transfer},
+        .count = 2U * (uint32_t)(last - first),
+        .merged = square ? joined * joined * (3.0F - 2.0F * joined) : 0.0F,
+        .share = __builtin_exp2f(-risen)
+    };
     return run;
 }
 
-MEANING("Cells laid over the whole of a rectangular frame, each about so many pixels wide") static inline chart_lattice chart_lattice_over(
-    const chart_frame frame, const float size, const chart_cell cell) {
-    const float together = cell == chart_cell_hexagonal ? 2.0F : 1.0F;
-    const chart_run across = chart_run_over(frame.across, frame.extent.x, size, together);
-    const chart_run up = chart_run_over(frame.up, frame.extent.y, cell == chart_cell_hexagonal ? 0.8660254F * size : size, together);
-    const chart_lattice lattice = {.across = across.scale, .up = up.scale, .columns = across.count, .rows = up.count, .cell = cell};
+MEANING("Cells laid over the whole of a frame, none wider than a size on its page") static inline chart_lattice chart_lattice_over(const chart_frame frame, const float size, const chart_cell cell) {
+    const packed_float2 lengths = chart_frame_lengths(frame);
+    const chart_run across = chart_run_over(frame.across, lengths.x, size, cell);
+    const chart_run up = chart_run_over(frame.up, lengths.y, cell == chart_cell_hexagonal ? 0.8660254F * size : size, cell);
+    const chart_lattice lattice = {
+        .across = across.scale, .up = up.scale, .columns = across.count, .rows = up.count, .cell = cell, .merged = {across.merged, up.merged}, .area = across.share * up.share
+    };
     return lattice;
+}
+
+MEANING("The cells a person sees between two sizes, each pair that is more one than two as one, for reading what a cell holds") static inline chart_lattice chart_lattice_seen(
+    const chart_lattice lattice) {
+    const chart_lattice seen = {
+        .across = lattice.across,
+        .up = lattice.up,
+        .columns = lattice.columns / (lattice.merged.x >= 0.5F ? 2U : 1U),
+        .rows = lattice.rows / (lattice.merged.y >= 0.5F ? 2U : 1U),
+        .first = lattice.first,
+        .cell = lattice.cell
+    };
+    return seen;
 }
 
 // --- [PLANS]
@@ -257,7 +283,7 @@ typedef struct chart_bins_drawing {
     size_t knot_count;
 } chart_bins_drawing;
 
-static_assert(sizeof(chart_bins_drawing) == 344U && alignof(chart_bins_drawing) == 8U);
+static_assert(sizeof(chart_bins_drawing) == 360U && alignof(chart_bins_drawing) == 8U);
 
 [[gnu::nothrow]] MEANING("Passes that sort rows into cells and state what each holds. The columns stay where they are, so the caller keeps their memory on the GPU") size_t chart_bins_plan(
     const chart_bins_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
@@ -358,22 +384,24 @@ static inline auto isoline_ink(const chart_isolines lines, const value_scale sca
     return lines.interval > 0.0F && steep > 0.0F ? metal::max(drawn(lines.interval, lines.widths.x), drawn(lines.interval * lines.every, lines.widths.y)) : 0.0F;
 }
 
-static inline auto bin_statistic(const chart_bin bin, const chart_statistic statistic) -> float {
-    const auto measured = [&]() -> float {
-        switch (statistic) {
-        case chart_statistic_count:
-            return float(bin.count);
-        case chart_statistic_sum:
-            return bin.sum;
-        case chart_statistic_mean:
-            return bin.sum / float(bin.count);
-        case chart_statistic_least:
-            return ordered_number(~bin.least);
-        case chart_statistic_most:
-            return ordered_number(bin.most);
-        }
+template <typename Read, typename Join>
+[[gnu::always_inline]] static inline auto merged(const chart_lattice lattice, const uint2 cell, const Read read, const Join join) {
+    const float2 share(lattice.merged);
+    const auto across = [&](const uint row) {
+        const auto own = read(uint2(cell.x, row));
+        return share.x > 0.0F ? join(own, read(uint2(cell.x ^ 1U, row)), share.x) : own;
     };
-    return bin.count > 0U ? measured() : NAN;
+    const auto own = across(cell.y);
+    return share.y > 0.0F ? join(own, across(cell.y ^ 1U), share.y) : own;
+}
+
+static inline auto counted_rows(const chart_lattice lattice, const uint2 cell, const device chart_bin* const bins) -> float {
+    const float rows = merged(
+        lattice,
+        cell,
+        [&](const uint2 at) { return float(bins[size_t(at.y) * lattice.columns + at.x].count); },
+        [](const float own, const float beside, const float share) { return metal::mix(own, beside, 0.5F * share); });
+    return lattice.area > 0.0F ? rows / lattice.area : rows;
 }
 
 }

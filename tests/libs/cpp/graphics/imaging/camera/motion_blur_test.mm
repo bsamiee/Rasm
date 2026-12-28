@@ -175,8 +175,9 @@ TEST_CASE("A turned camera sees each direction where a pinhole draws it, through
 }
 
 TEST_CASE("The share of light let in by a moment undoes the moment of a share, for any blades and place", "[camera]") {
-    const auto shutter =
-        GENERATE(imaging_shutter_focal_plane, imaging_shutter_leaf, imaging_shutter_cine, imaging_shutter{.seconds = 2.0F, .opening = 0.8F, .closing = 0.7F, .phase = -0.5F, .readout = {0.1F, -0.3F}});
+    const auto shutter = GENERATE(imaging_shutter{.seconds = 0.004F, .readout = {0.0F, 0.0035F}},
+        imaging_shutter{.seconds = 0.004F, .opening = 0.25F, .closing = 0.25F},
+        imaging_shutter{.seconds = 2.0F, .opening = 0.8F, .closing = 0.7F, .phase = -0.5F, .readout = {0.1F, -0.3F}});
     const auto light = GENERATE(0.0F, 0.1F, 0.5F, 0.93F, 1.0F);
     const packed_float2 place = GENERATE(packed_float2{0.0F, 0.0F}, packed_float2{0.5F, 0.5F}, packed_float2{1.0F, 0.2F});
     CAPTURE(shutter.seconds, shutter.opening, light, place.x, place.y);

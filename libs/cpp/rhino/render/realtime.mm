@@ -22,7 +22,6 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
-#include "realtime.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
@@ -34,7 +33,7 @@
 #include "rhino/registrations.hpp"
 #include "rhino/text.hpp"
 #include "rhino/views.h"
-#include "windows.hpp"
+#include "sessions.hpp"
 
 using data::outcomes::borrowed;
 

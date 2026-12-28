@@ -21,6 +21,8 @@ extern "C" {
 #include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/light_leaks.h"
+#include "graphics/imaging/film/presets.h"
+#include "graphics/imaging/film/stocks.h"
 }
 
 namespace bench::imaging {
@@ -57,13 +59,15 @@ auto marked_pass(const Compute_harness& harness, const benchmark::State& state, 
 
 auto worn_print(float amount) {
     return [amount](const Compute_harness& harness, const benchmark::State& state) {
-        const Film_damage damage{.marking = {.amount = amount, .lamp = {0.6F, 0.4F}, .defocus = 0.3F}, .unevenness = 0.02F, .unevenness_size = 9000.0F, .stock = film_stock_code_vision_2383};
+        const Film_damage damage{
+            .marking = {.amount = amount, .lamp = {0.6F, 0.4F}, .defocus = 0.3F}, .unevenness = 0.02F, .unevenness_size = 9000.0F, .depths = film_dye_depths(film_stock_vision_2383), .pictured = 1U
+        };
         return marked_pass(harness, state, "imaging_film_damage", damage, std::array{film_marks_dust, film_marks_lint, film_marks_scratches, film_marks_abrasion});
     };
 }
 
 auto moldy_print(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Film_damage damage{.marking = {.amount = 4.0F, .defocus = 0.3F}, .stock = film_stock_code_vision_2383};
+    const Film_damage damage{.marking = {.amount = 4.0F, .defocus = 0.3F}, .depths = film_dye_depths(film_stock_vision_2383), .pictured = 1U};
     return marked_pass(harness, state, "imaging_film_damage", damage, std::array{film_marks_mold});
 }
 

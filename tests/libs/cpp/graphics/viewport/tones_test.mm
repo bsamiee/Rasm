@@ -34,7 +34,6 @@ constexpr viewport_relief edge{.camera = {}, .pixel = 1, .ridge = 0, .valley = 0
 
 auto relieved(const Scene& scene, viewport_relief relief, const test::metal::Supplied& surface, bool perspective = false) -> std::vector<std::array<float, 4>> {
     relief.camera = scene.camera();
-    relief.camera.depth.reciprocal = perspective ? 1U : 0U;
     relief.camera.camera.lens.kind = perspective ? shading_camera_projection_rectilinear : shading_camera_projection_orthographic;
     return scene.stage.picture(viewport_relief_plan, relief, viewport_relief_role_picture, {surface, scene.even(viewport_relief_role_color, {0.5F, 0.5F, 0.5F, 1})});
 }

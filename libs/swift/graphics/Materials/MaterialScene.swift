@@ -171,7 +171,7 @@ public enum MaterialSurface: Sendable {
         public var fiber: metal_fiber = .hair
     }
 
-    @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Mesh: Sendable {
+    @safe @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Mesh: Sendable {
         @Init(label: "_") public var positions: [packed_float3]
         public var triangles: [UInt32]
         public var normals: [packed_float3]?

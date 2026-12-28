@@ -74,13 +74,9 @@ constexpr auto type_of(const field_combination&) -> std::uint32_t { return field
 
 constexpr auto type_of(const imaging_key&) -> std::uint32_t { return field_kind_added; }
 
-template <typename... Record>
-auto chained(const Record&... records) -> std::vector<std::byte> {
-    const std::array nodes{field_node{.type = type_of(records), .control_count = 0U, .record = &records, .controls = nullptr}...};
-    const auto last = static_cast<std::uint32_t>(nodes.size());
-    const field_graph graph{.fields = nodes.data(), .field_count = nodes.size(), .results = &last, .result_count = 1U, .added = imaging_key_type(), .added_count = 1U};
+inline auto lowered(const field_graph& graph, const void* _Nullable record = nullptr) -> std::vector<std::byte> {
     const auto lower = [&](std::span<std::byte> room) {
-        const field_storage storage{.bytes = room.data(), .capacity = room.size()};
+        const field_storage storage{.record = record, .bytes = room.data(), .capacity = room.size()};
         const auto answer = field_graph_lower(&graph, &storage);
         REQUIRE(answer.refusal == field_refusal_none);
         return answer.bytes;
@@ -88,6 +84,13 @@ auto chained(const Record&... records) -> std::vector<std::byte> {
     std::vector<std::byte> chain(lower({}));
     lower(chain);
     return chain;
+}
+
+template <typename... Record>
+auto chained(const Record&... records) -> std::vector<std::byte> {
+    const std::array nodes{field_node{.type = type_of(records), .control_count = 0U, .record = &records, .controls = nullptr}...};
+    const auto last = static_cast<std::uint32_t>(nodes.size());
+    return lowered({.fields = nodes.data(), .field_count = nodes.size(), .results = &last, .result_count = 1U, .added = imaging_key_type(), .added_count = 1U});
 }
 
 }

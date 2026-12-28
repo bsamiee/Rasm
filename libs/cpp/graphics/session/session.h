@@ -71,7 +71,18 @@ typedef struct graphics_fault {
     double most;
 } graphics_fault;
 
-static_assert(sizeof(graphics_opening) == 32U && sizeof(graphics_resource) == 32U && sizeof(graphics_submission) == 32U && sizeof(graphics_fault) == 40U);
+// --- [PRESETS]
+
+typedef struct graphics_preset {
+    const char* record MEANING("Type of the record, as shading_ornament_design");
+    const char* name;
+    const char* title MEANING("What a person reads");
+    const char* _Nullable source MEANING("Where its values come from");
+    const void* value MEANING("The record, whose lists live as long as the library");
+    size_t size;
+} graphics_preset;
+
+static_assert(sizeof(graphics_opening) == 32U && sizeof(graphics_resource) == 32U && sizeof(graphics_submission) == 32U && sizeof(graphics_fault) == 40U && sizeof(graphics_preset) == 48U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -79,6 +90,9 @@ static_assert(sizeof(graphics_opening) == 32U && sizeof(graphics_resource) == 32
 
 [[gnu::nothrow]] MEANING("Reads what is at fault from the NSError of any library opened on a queue. Its failure reason names the refused control") graphics_fault graphics_error_read(
     const void* error);
+
+[[gnu::nothrow]] MEANING("Looks shipped for a type of record, in the order their document states them, or of every type for null. Returns their count. Needs no session") size_t graphics_presets_read(
+    const char* _Nullable record, const graphics_preset* _Nullable* _Nonnull presets);
 
 // --- [SESSION]
 

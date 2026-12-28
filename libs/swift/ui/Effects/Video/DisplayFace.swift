@@ -1,18 +1,11 @@
 internal import EffectsLayout
 internal import Foundation
+public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-internal enum VideoFunction: String, EffectFunction {
-    case display = "effect_display"
-
-    var name: String { "\(rawValue)_view" }
-    var textureName: String? { rawValue }
-    var usage: Shader.UsageType { .layerEffect }
-}
 
 @MemberwiseInit(.public) public struct DisplayFace: DrawnEffect {
     public var display: imaging_display = .televisionLcd
@@ -29,7 +22,7 @@ internal enum VideoFunction: String, EffectFunction {
         let size = frame.bounds.size
         let shown = display.screen.rate > 0 ? display_view_shown(seen, display.screen.rate, frame.context.time) : seen
         let fitted = imaging_display_fitted(display, Float(size.width), Float(size.height))
-        return EffectDraw(VideoFunction.display, effect_display(view: shown), payload: Data(elements: [fitted]), reach: size, spread: .zero)
+        return EffectDraw(effect_display(view: shown), payload: Data(elements: [fitted]), reach: size, spread: .zero)
     }
 }
 

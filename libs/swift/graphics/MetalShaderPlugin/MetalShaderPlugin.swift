@@ -192,7 +192,7 @@ extension URL {
             }.flatMap(\.self)
 
             let tools = URL(filePath: #filePath, directoryHint: .notDirectory).appending(path: "../../../../..", directoryHint: .isDirectory).canonical
-            let textures = [tools.appending(path: "products/developer/nx/metal/textures/module.modulemap"), tools.appending(path: "products/developer/nx/metal/textures/textures.h")]
+            let textures = [tools.appending(path: ".config/metal-textures/module.modulemap"), tools.appending(path: ".config/metal-textures/textures.h")]
             let output = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
             let metalConfiguration = [directory.appending(path: ".config/metal.cfg")].filter(\.exists)
             let buildConfiguration =

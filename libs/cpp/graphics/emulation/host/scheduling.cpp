@@ -115,8 +115,8 @@ auto bound(const Pass& pass, std::vector<Argument>& arguments) -> std::expected<
     bindings.origin = counts_of(pass.origin);
     std::ranges::for_each(pass.memory, [&](const Group_memory& memory) { bindings.memory[memory.slot] = memory.bytes; });
     std::ranges::for_each(pass.kernel.constants, [&](const Constant& constant) { bindings.state(constant.index, constant.value); });
-    std::ranges::for_each(std::views::zip(bindings.textures, pass.textures), [](const auto& bound) static -> void {
-        const auto& [slot, texture] = bound;
+    std::ranges::for_each(std::views::zip(bindings.textures, pass.textures), [](auto&& bound) static -> void {
+        auto& [slot, texture] = bound;
         slot = texture != nil ? &texture.object()->image() : nullptr;
     });
     const auto bind = [&](Argument& argument) {

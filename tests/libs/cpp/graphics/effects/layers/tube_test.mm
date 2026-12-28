@@ -32,7 +32,21 @@ using imaging::with_image;
 namespace {
 
 constexpr NSUInteger side = 64U;
-constexpr effect_layer_region half{.rectangle = {32.3F, -512, 1024, 2048}, .radii = {}, .arc = {}, .hole = 0, .rounding = 0, .smoothness = 0, .range = 0, .drawn = 0, .reserved = 0};
+constexpr effect_layer_region half{
+    .rectangle = {32.3F, -512, 1024, 2048},
+    .radii = {},
+    .part = {},
+    .arc = {},
+    .hole = 0,
+    .rounding = 0,
+    .smoothness = 0,
+    .range = 0,
+    .growth = 0,
+    .tracing = effect_layer_tracing_none,
+    .first_side = 0,
+    .sides = 0,
+    .reserved = {}
+};
 
 template <typename Record>
 struct Rowed {

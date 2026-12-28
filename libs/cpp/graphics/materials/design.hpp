@@ -32,6 +32,7 @@ struct Variant {
 };
 
 struct Document {
+    std::map<std::string, std::vector<Step>> given{};
     std::vector<Step> formed{};
     std::vector<Step> weathered{};
     std::map<std::string, Step> fields{};

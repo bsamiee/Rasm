@@ -68,13 +68,17 @@ auto page_of(Extent extent, std::uint32_t across) -> Page {
         return {
             .rectangle = {(static_cast<float>(at % across) + 0.05F) * cell.x, (static_cast<float>(at / across) + 0.05F) * cell.y, 0.9F * cell.x, 0.9F * cell.y},
             .radii = {24, 24, 24, 24},
+            .part = {},
             .arc = {},
             .hole = 0,
             .rounding = 0,
             .smoothness = 1,
             .range = 0,
-            .drawn = 0,
-            .reserved = 0
+            .growth = 0,
+            .tracing = effect_layer_tracing_none,
+            .first_side = 0,
+            .sides = 0,
+            .reserved = {}
         };
     };
     const auto lamp = [&](float place, float level) {

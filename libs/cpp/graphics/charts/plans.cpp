@@ -1,4 +1,5 @@
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -10,6 +11,7 @@
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/value_scale.h"
 #include "graphics/vector/ribbons.h"
+#include "marks.h"
 #include "series.h"
 
 namespace graphics::charts {
@@ -88,6 +90,30 @@ auto planned(const chart_bins_drawing& drawing, const scheduling_request& reques
         });
 }
 
+// --- [MARKS]
+
+auto planned(const chart_marks_drawing& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    const auto& marks = drawing.marks;
+    const auto most = double{UINT32_MAX - 1U};
+    return every(within("marks.count", marks.count, 1.0, most), within("marks.shapes", marks.shapes, 1.0, most)).transform([&] {
+        Plan plan{request, chart_marks_role_rows};
+        const auto gives_way = plan.holds(chart_marks_role_bins);
+        auto shown = marks;
+        shown.crowding = gives_way ? marks.crowding : chart_crowding{};
+        const auto cells = std::uint64_t{marks.lattice.columns} * marks.lattice.rows;
+        const auto bins = gives_way ? plan.supplied(chart_marks_role_bins, scheduling::buffer(cells * sizeof(chart_bin))) : plan.scratch(scheduling::buffer(sizeof(chart_bin), true));
+        const auto seen = plan.run({.function = "chart_marks_seen", .grid = {marks.count, 1U, 1U}, .cut = scheduling_axis_flags_x},
+            scheduling::counts(marks.count),
+            {.resources = {bins}, .records = {Record{shown}, Record{scheduling::listed(drawing.shapes, marks.shapes)}}});
+        const auto sums = summed(plan, seen, marks.count);
+        kept(plan, sums, marks.count, Resource::none, plan.result(chart_marks_role_rows, scheduling::counts(marks.count)));
+        plan.output({.function = "chart_marks_counted", .grid = {1U, 1U, 1U}},
+            as_role(chart_marks_role_counts, scheduling::buffer(4U * sizeof(std::uint32_t))),
+            {.resources = {sums}, .records = {Record{marks.count}}});
+        return plan;
+    });
+}
+
 // --- [SERIES]
 
 auto planned(const chart_series_drawing& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -96,18 +122,24 @@ auto planned(const chart_series_drawing& drawing, const scheduling_request& requ
         Plan plan{request, chart_series_role_runs};
         const auto rows = [&](chart_series_role role, std::size_t each, std::size_t size) { return as_role(role, scheduling::buffer(std::uint64_t{drawing.count} * each * size)); };
         const auto joints = std::size_t{count} * chart_joints_per_bucket;
+        const auto series = Record{scheduling::listed(drawing.series, drawing.count)};
         const auto buckets = plan.run({.function = "chart_series_buckets", .grid = {count, drawing.count, 1U}, .unit = scheduling_unit_simdgroups},
             rows(chart_series_role_buckets, count, sizeof(chart_bucket)),
-            {.records = {Record{scheduling::listed(drawing.series, drawing.count)}, Record{drawing.buckets}}});
-        const std::array lines{
-            rows(chart_series_role_joints, joints, sizeof(vector_joint)),
-            rows(chart_series_role_distances, joints, sizeof(float)),
-            rows(chart_series_role_counts, 1U, sizeof(scheduling_pass::grid)),
-            rows(chart_series_role_runs, chart_series_runs(drawing.buckets), sizeof(vector_ribbon))
-        };
-        plan.output({.function = "chart_series_lines", .grid = {drawing.count, 1U, 1U}, .unit = scheduling_unit_simdgroups},
-            lines,
-            {.resources = {buckets}, .records = {Record{drawing.frame}, Record{drawing.buckets}, Record{scheduling::listed(drawing.lines, drawing.count)}}});
+            {.records = {series, Record{drawing.buckets}, Record{drawing.frame}}});
+        const auto anchors = scheduling::buffer(std::uint64_t{drawing.count} * chart_anchors_per_line * sizeof(chart_anchor), true);
+        const auto held = plan.kept(chart_series_role_anchors, anchors);
+        const auto lined = [&](chart_series_role role, std::size_t each, std::size_t size) { return plan.result(role, rows(role, each, size)); };
+        plan.update({.function = "chart_series_lines", .grid = {drawing.count, 1U, 1U}, .unit = scheduling_unit_simdgroups},
+            std::array{
+                lined(chart_series_role_joints, joints, sizeof(vector_joint)),
+                lined(chart_series_role_distances, joints, sizeof(float)),
+                lined(chart_series_role_counts, 1U, sizeof(scheduling_pass::grid)),
+                lined(chart_series_role_runs, chart_series_runs(drawing.buckets), sizeof(vector_ribbon)),
+                held.next
+            },
+            {.resources = {buckets, held.previous == Resource::none ? plan.scratch(anchors) : held.previous},
+                .records = {Record{drawing.frame}, Record{drawing.buckets}, Record{scheduling::listed(drawing.lines, drawing.count)}, series}},
+            scheduling_access_written);
         return plan;
     });
 }
@@ -120,6 +152,7 @@ auto planned(const chart_flow_drawing& drawing, const scheduling_request& reques
     const auto rows = static_cast<std::uint32_t>(arrows.y);
     flow.columns = static_cast<std::uint32_t>(arrows.x);
     return every(within("flow.steps", flow.steps, 1.0, chart_flow_most_steps),
+        within("flow.axes", std::abs(flow.axes.x) + std::abs(flow.axes.y), least_normal, greatest_finite),
         within("flow.reference", flow.reference, least_normal, greatest_finite),
         within("flow.grain", flow.grain, 0.5, greatest_finite),
         within("flow.spacing", flow.spacing, 1.0, greatest_finite))
@@ -153,6 +186,10 @@ extern "C" auto chart_scaled_plan(const chart_scaled_drawing* drawing, const sch
 }
 
 extern "C" auto chart_bins_plan(const chart_bins_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return graphics::scheduling::stated([&] { return graphics::charts::planned(*drawing, *request); }, storage, size, refusal);
+}
+
+extern "C" auto chart_marks_plan(const chart_marks_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::charts::planned(*drawing, *request); }, storage, size, refusal);
 }
 

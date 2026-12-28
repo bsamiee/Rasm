@@ -95,8 +95,10 @@ public import SwiftUI
             return light * SIMD4(light.w, light.w, light.w, 1) * Float(opacity.unit)
         }
         let grown = try grown(from: textures, in: frame, into: &graph)
-        try GeneratedLayer.encode(Self.self, over: source, into: textures.destination, context: frame.context, session: textures.session, graph: &graph) { layer throws(RenderingError) in
-            try Self.painted(pigment(of: grown, in: inks), into: layer)
+        let layer = try graph.effectTexture(like: source, format: .rgba16Float, label: "Effects.Reaction.Ink")
+        let painted = try Self.painted(pigment(of: grown, in: inks), into: layer)
+        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+            input, output, _ throws(RenderingError) in try painted + [.plan(ImageComposite.plan([.init(picture: layer)], over: input, into: output))]
         }
     }
 
@@ -121,7 +123,7 @@ public import SwiftUI
 
     private func grown(from textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Grown {
         let grid = try grid(in: frame)
-        let begun = raised ?? scattered(over: grid, in: frame)
+        let begun = raised ?? scattered(over: grid)
         let content = try textures.content(for: [begun, quieted, rates, pace, grain, walls], in: frame, into: &graph)
         let (stream, last, share) = try textures.session.shared.instance(id).evolve(
             Self.self, for: (space.across, space.down, space.inward), over: grid.extent, clock: clock, to: frame.context.time, into: &graph,
@@ -148,15 +150,12 @@ public import SwiftUI
 
     private func begins(at step: SimulationStep) -> Bool { step.index == 0 || starts.contains { start in start > step.time - step.seconds && start <= step.time } }
 
-    private func scattered(over grid: SimulationSpace.Grid, in frame: EffectFrame) -> Field {
+    private func scattered(over grid: SimulationSpace.Grid) -> Field {
         let meters = Double(space.metersAcross)
         var spots = spots
         (spots.spacing, spots.attraction) = (spots.spacing * meters, spots.attraction * meters)
-        spots.size = Varying(spots.size.value * meters, follows: spots.size.follows, least: spots.size.least)
-        let sheet = EffectFrame(size: CGSize(width: Double(grid.size.x), height: Double(grid.size.y)), context: frame.context)
-        let middle = field_placement(basis: .site, origin: .init(x: 0.5 * grid.size.x, y: 0.5 * grid.size.y, z: 0), turn: .init())
-        let scatter = field_scatter(elements: spots.record(at: 0).elements, place: middle, clock: 0, drift: .zero, softness: 0.25, reading: .covered)
-        return Field(AuthoredRecord(scatter, spots.members(at: \.elements, in: sheet)))
+        spots.size = spots.size.scaled(by: meters)
+        return spots.covered(at: field_placement(basis: .site, origin: .init(x: 0.5 * grid.size.x, y: 0.5 * grid.size.y, z: 0), turn: .init()), softness: 0.25, stream: Scatter.self)
     }
 
     private func record(of step: SimulationStep, over grid: SimulationSpace.Grid) -> simulation_reaction_step {

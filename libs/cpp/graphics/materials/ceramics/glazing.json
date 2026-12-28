@@ -481,8 +481,13 @@
         "glazed_headers": { "base": "clear", "source": "Faces of the glazed bricks alone brushed with color, the ground left bare", "glazes": [{ "pieces": { "kind": "glazed" }, "bare": { "share": 0.06, "size": 0.03, "hurst": 0.5, "border": 0.003, "seed": 9 }, "glaze": "brushed_turquoise" }], "chipped": 0.3 },
         "cut_mosaic": {
             "base": "clear",
-            "source": "Pieces of single glazes, each cut from a tile of its own. Cobalt runs from near black to mid blue from piece to piece on the mihrab of 1354 from Isfahan, Met 39.20, https://images.metmuseum.org/CRDImages/is/original/DP235035.jpg",
-            "glazes": [{ "pieces": { "kind": "dot" }, "glaze": { "base": "cobalt_blue", "stray": 0.45 } }, { "glaze": { "base": "turquoise", "stray": 0.45 } }],
+            "source": "Pieces of single glazes, each cut from a tile of its own. Neighbors differ by 0.17 in the logarithm of luminance over 371 cobalt pieces and by 0.12 over 260 turquoise ones, and 2.4 percent of the cobalt is slate and 1.6 percent violet, measured on the flat wall of the mihrab of 1354 from Isfahan, Met 39.20, https://images.metmuseum.org/CRDImages/is/original/DP235035.jpg. The recipes of slate and violet are estimates",
+            "glazes": [
+                { "pieces": { "kind": "dot", "missed": 0.976 }, "glaze": { "base": "cobalt_blue", "melt": { "pigments": { "dyes": { "cobalt": { "share": 0.001 }, "iron": { "share": 0.03 } } } }, "stray": 0.1 } },
+                { "pieces": { "kind": "dot", "missed": 0.984 }, "glaze": { "base": "cobalt_blue", "melt": { "pigments": { "dyes": [{ "name": "cobalt" }, { "name": "iron" }, { "base": "manganese", "name": "manganese", "share": 0.01 }] } }, "stray": 0.1 } },
+                { "pieces": { "kind": "dot" }, "glaze": { "base": "cobalt_blue", "stray": 0.1 } },
+                { "glaze": { "base": "turquoise", "stray": 0.1 } }
+            ],
             "tile": { "size": [0.2, 0.2] },
             "chipped": 1.0
         },

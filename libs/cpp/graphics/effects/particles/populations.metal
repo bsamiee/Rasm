@@ -2,27 +2,66 @@
 
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/evaluation.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "populations.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Population_fields {
+    Field_textures textures;
+    metal::float3x2 within;
+
+    auto extent() const -> float2 { return textures.extent(); }
+
+    auto picture(const uint slot) const -> Texture_picture { return textures.picture(slot); }
+
+    auto placed(const Field_site at, const field_basis basis) const -> Field_site {
+        const auto shown = [&] {
+            const metal::float3x3 share(float3(within[0], 0.0F), float3(within[1], 0.0F), float3(0.0F, 0.0F, 1.0F));
+            const Field_site turned(share * at.location(), at.time, at.shutter);
+            return with<&Field_site::point>(turned, turned.point + float3(within[2], 0.0F));
+        };
+        return basis == field_basis_frame ? shown() : at;
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[[gnu::always_inline]] static inline auto followed(const device uchar* const fields, const population_emission emission, const uint first) {
+    const Population_fields host{Field_textures::behind(fields, float2(1.0F)), transform(emission.within)};
+    const Field_site origin(Surface_location{float3(0.0F), float3(0.0F), float3(0.0F)}, emission.population.elements.time);
+    return Scatter_fields{static_cast<const device void*>(fields), shared_fields(fields_form), host, origin, metal::float2x3(float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)), first};
+}
+
+[[gnu::always_inline]] static inline auto followed_elements(const device uchar* const fields, const population_emission emission) {
+    return followed(fields, emission, __builtin_offsetof(metal_population_parameters, elements));
+}
+
+[[gnu::always_inline]] static inline auto followed_clusters(const device uchar* const fields, const population_emission emission) {
+    return followed(fields, emission, __builtin_offsetof(metal_population_parameters, clusters));
+}
+
 template <typename Store>
-[[gnu::always_inline]] static inline auto emitted(const population_emission emission, const uint3 cell, const Store store) -> uint {
-    const Scatter_frame read{transform(emission.within)};
+[[gnu::always_inline]] static inline auto emitted(const population_emission emission, const device uchar* const fields, const uint3 cell, const Store store) -> uint {
     const float across = 0.5F * emission.tile;
     const Population_view view{.at = float2(emission.origin) + (float2(cell.xy) + 0.5F) * emission.tile, .stratum = int(cell.z)};
     const auto owned = [&](const uint held, const Scattered element, const float2 offset, const Scatter_lattice lattice) {
         const bool inside = metal::all(-offset >= -across && -offset < across);
         return inside ? (store(held, element, lattice), held + 1U) : held;
     };
-    const auto walked = [&] { return population_fold(emission.population, view, [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; }, read, read, 0U, owned); };
+    const auto walked = [&] {
+        const auto reach = [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; };
+        return population_fold(emission.population, view, reach, followed_elements(fields, emission), followed_clusters(fields, emission), 0U, owned);
+    };
     return cell.z <= scatter_strata(emission.population.elements) ? walked() : 0U;
 }
 
@@ -30,38 +69,36 @@ static inline auto thread_place(constant population_emission& emission, const ui
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void population_layer(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], const device Population_layer& layer [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const population_sprite sprite = layer.sprite;
-    const Sprite stamp{sprite, step_after(layer), pixel_length(sprite.frame)};
-    const float2 at = transform(sprite.frame) * float3(shading::sample_position(position), 1.0F);
-    const auto tint = [&](const float draw) { return ramp_sample(colors, 0U, sprite.colors, 0.0F, draw); };
-    output.write(population_light<population_most_painted>(layer.population, stamp, at, Scatter_frame{transform(sprite.within)}, tint, colors.read(uint2(sprite.colors, 0U))), position);
-}
+INSTANTIATE_EFFECT(effect_population_layer);
 
-[[kernel]] void population_count(device uint* const counts [[buffer(0)]], constant population_emission& emission [[buffer(1)]]) {
+[[kernel]] void population_count(device uint* const counts [[buffer(0)]], constant population_emission& emission [[buffer(1)]], const device uchar* const fields [[buffer(2)]]) {
     const uint3 cell = grid_index();
-    counts[thread_place(emission, cell)] = emitted(emission, cell, [](const uint, const Scattered, const Scatter_lattice) {});
+    counts[thread_place(emission, cell)] = emitted(emission, fields, cell, [](const uint, const Scattered, const Scatter_lattice) {});
 }
 
 [[kernel]] void population_emit(device population_element* const elements [[buffer(0)]],
     constant population_emission& emission [[buffer(1)]],
     constant population_draw& draw [[buffer(2)]],
-    const device uint* const starts [[buffer(3)]]) {
+    const device uint* const starts [[buffer(3)]],
+    const device uchar* const fields [[buffer(4)]]) {
     const uint3 cell = grid_index();
     const metal_scatter_parameters scatter = emission.population.elements;
-    const Scatter_frame read{transform(emission.within)};
+    const auto read = followed_elements(fields, emission);
     const uint first = starts[thread_place(emission, cell)];
-    emitted(emission, cell, [&](const uint rank, const Scattered element, const Scatter_lattice lattice) {
+    emitted(emission, fields, cell, [&](const uint rank, const Scattered element, const Scatter_lattice lattice) {
         each(Steps<1>(uint(first + rank < draw.capacity)),
             [&](const uint) { elements[first + rank] = stored(element, scatter_attitude(scatter, element, scatter_stream(scatter, read, element.site)), lattice); });
     });
 }
 
-[[kernel]] void population_part(device population_element* const elements [[buffer(0)]], constant population_emission& emission [[buffer(1)]], constant population_draw& draw [[buffer(2)]]) {
+[[kernel]] void population_part(device population_element* const elements [[buffer(0)]],
+    constant population_emission& emission [[buffer(1)]],
+    constant population_draw& draw [[buffer(2)]],
+    const device uchar* const fields [[buffer(3)]]) {
     const uint index = grid_index().x;
-    const auto crowded = [&] { return population_crowded(emission.population, scattered(elements[index]), emission.clearance, emission.contact, Scatter_frame{transform(emission.within)}); };
+    const auto crowded = [&] {
+        return population_crowded(emission.population, scattered(elements[index]), emission.clearance, emission.contact, followed_elements(fields, emission), followed_clusters(fields, emission));
+    };
     each(Steps<1>(uint(index < metal::min(draw.count, draw.capacity) && crowded())), [&](const uint) { elements[index].share = 0.0F; });
 }
 

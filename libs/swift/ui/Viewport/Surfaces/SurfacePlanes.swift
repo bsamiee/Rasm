@@ -25,15 +25,9 @@ final class SurfaceMemory: Sendable {
             switch held {
             case let heap? where (heap.size / 4)...heap.size ~= bytes: return heap
             case nil, .some:
-                let descriptor = MTLHeapDescriptor()
-                (descriptor.type, descriptor.storageMode, descriptor.size) = (.placement, .private, held == nil ? bytes : bytes + bytes / 4)
-                switch device.makeHeap(descriptor: descriptor) {
-                case let heap?:
-                    heap.label = "Viewport.Surfaces"
-                    held = heap
-                    return heap
-                case nil: throw .unavailable(.heap(bytes: descriptor.size))
-                }
+                let heap = try device.heap(bytes: held == nil ? bytes : bytes + bytes / 4, label: "Viewport.Surfaces")
+                held = heap
+                return heap
             }
         }
     }

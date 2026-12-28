@@ -70,8 +70,8 @@ auto stony(const float cut, const std::array<float, 2> at, const float texel) ->
         .seed = 7U
     };
     const Surface_location form{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)};
-    const auto counted = [&](const thread Aggregate_sample& found) { return unformed(form).with<&Surface_state::wear>(found.share.value + found.fines.value * (1.0F - found.share.value)); };
-    return sown(form, Particle_exposure{.settings = {.cut = cut}}, counted).wear;
+    const Particle_exposure sawn{.settings = {.cut = cut}};
+    return sown.met(sawn.settings.section(form), sawn).occupied_share().value;
 }
 
 auto tilted(const Plane& plane, const std::array<float, 2> slope) -> std::array<float, 3> {
@@ -99,7 +99,7 @@ auto fading_dose(const float lightfastness, const float filtered) -> float { ret
 
 auto folded(const std::span<const Crease> creases, const float relaxation, const std::array<float, 2> at, const float texel) -> Folded_sheet {
     const Sheet_stiffness stiffness{.thickness = 1.0e-4F, .relaxation = relaxation, .crossing = 3.0e-3F};
-    const Creased_sheet flat = Creased_sheet::laid(Dual<2>(at[0], float2(texel, 0.0F)), Dual<2>(at[1], float2(0.0F, texel)));
+    const Creased_sheet flat = Creased_sheet::laid(Dual_vector<2, 2>{{{Dual<2>(at[0], float2(texel, 0.0F)), Dual<2>(at[1], float2(0.0F, texel))}}});
     const Creased_sheet found = fold(Steps<most_rounds>(uint(creases.size())), flat, [&](const uint index, const Creased_sheet held) {
         const Crease crease = creases[index];
         const Sheet_crease made{

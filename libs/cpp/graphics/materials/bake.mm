@@ -156,21 +156,22 @@ auto graphics::materials::validate_domain(const Library& library, const material
     const auto* const outline = passes.outline;
     const auto mesh = borrowed(given.mesh);
     const auto samples = Environment{environment}.samples();
-    const std::array surfaces{borrowed(domain.positions)};
-    const std::array labels{borrowed(domain.charts), borrowed(domain.slots), borrowed(given.regions)};
+    const std::array surfaces{borrowed(domain.positions), borrowed(outline != nullptr ? outline->mask : nullptr)};
+    const std::array labels{borrowed(domain.charts), borrowed(domain.slots)};
+    const std::array regions{borrowed(given.regions)};
     const auto absent = [](const auto& images) static { return std::ranges::all_of(images, [](id<MTLTexture> _Nullable image) static { return image == nil; }); };
     const auto readable = [&](const auto& images, MTLDataType kind) {
-        return std::ranges::all_of(images,
-            [&](id<MTLTexture> _Nullable image) { return image == nil || (image.width == domain.width && image.height == domain.height && library.accepts(image, MTLTextureUsageShaderRead, kind)); });
+        return std::ranges::all_of(images, [&](id<MTLTexture> _Nullable image) { return image == nil || library.accepts(image, MTLTextureUsageShaderRead, kind); });
     };
+    const auto whole = [&](id<MTLTexture> _Nullable image) { return image == nil || (image.width == domain.width && image.height == domain.height); };
     const auto& origin = domain.placement.origin;
     const auto& turn = domain.placement.turn;
     const std::array coordinates{origin.x, origin.y, origin.z, turn.x, turn.y, turn.z, turn.w, domain.overlap, domain.feather, domain.stretch, passes.finest};
     const auto search = passes.exposure != nullptr ? *passes.exposure : Relief_sky_view{};
-    const bool relief = passes.exposure != nullptr || passes.finest > 0.0F || passes.weathering != nullptr || passes.wash != nullptr || passes.grouping != nullptr
-                        || (outline != nullptr && outline->mask != nullptr) || given.normals != nullptr;
+    const bool relief =
+        passes.exposure != nullptr || passes.finest > 0.0F || passes.weathering != nullptr || passes.wash != nullptr || passes.grouping != nullptr || (outline != nullptr && outline->mask != nullptr);
     const auto most = library.longest_side();
-    const bool pictured = relief || !absent(samples) || !absent(surfaces) || !absent(labels);
+    const bool pictured = relief || !absent(surfaces) || !absent(labels);
     return graphics::scheduling::valid(
         {{.holds = domain.width > 0U && domain.height > 0U && std::max(domain.width, domain.height) <= (pictured ? most : std::uint32_t{1U << std::numeric_limits<float>::digits}),
              .reason = "the domain is empty or longer than this device can address"},
@@ -196,9 +197,10 @@ auto graphics::materials::validate_domain(const Library& library, const material
             {.holds = (passes.wash == nullptr || library.catalog->lanes(passes.wash->property) > passes.wash->lane)
                       && (passes.grouping == nullptr || library.catalog->lanes(passes.grouping->property) > passes.grouping->lane),
                 .reason = "wash and grouping read a lane their property does not have"},
-            {.holds =
-                    readable(samples, MTLDataTypeFloat) && readable(surfaces, MTLDataTypeFloat) && readable(labels, MTLDataTypeUInt) && (mesh == nil || mesh.pixelFormat == MTLPixelFormatRGBA32Float),
-                .reason = "the input maps must be readable on this device at the domain size, with unsigned charts, slots and regions and RGBA32Float mesh surroundings"}});
+            {.holds = std::ranges::all_of(surfaces, whole) && std::ranges::all_of(labels, whole), .reason = "positions, charts, slots and the mask of an outline have the size of the domain"},
+            {.holds = readable(samples, MTLDataTypeFloat) && readable(surfaces, MTLDataTypeFloat) && readable(labels, MTLDataTypeUInt) && readable(regions, MTLDataTypeUInt)
+                      && (mesh == nil || mesh.pixelFormat == MTLPixelFormatRGBA32Float),
+                .reason = "the input maps must be readable on this device, with unsigned charts, slots and regions and RGBA32Float mesh surroundings"}});
 }
 
 // --- [LIFETIME]
@@ -210,7 +212,14 @@ material_bake::material_bake(std::shared_ptr<const Program> stated, const Domain
       pace_{paced},
       budget_{bytes},
       supplied_{
-          std::views::concat(environment.samples(), std::array{borrowed(over.bounds.positions), borrowed(over.bounds.charts), borrowed(over.bounds.slots), borrowed(environment.given.regions)})
+          std::views::concat(environment.samples(),
+              std::array{
+                  borrowed(over.bounds.positions),
+                  borrowed(over.bounds.charts),
+                  borrowed(over.bounds.slots),
+                  borrowed(environment.given.regions),
+                  borrowed(environment.outline ? environment.outline->mask : nullptr)
+              })
           | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; })
           | std::ranges::to<std::vector<id<MTLTexture>>>()
       },
@@ -265,7 +274,7 @@ auto material_bake::plan_overview() -> void {
     const auto& bounds = domain.bounds;
     const bool drawn = environment.outline && environment.outlines == nil;
     const bool coarsens = domain.covers_all() && bounds.charts == nullptr && !drawn;
-    const auto storm = crosses_ && supplied_.empty() ? surveys.pitch() : 0.0F;
+    const auto storm = crosses_ ? surveys.pitch() : 0.0F;
     const bool weathers = coarsens && storm >= 2.0F * bounds.placement.texel;
     const auto pitch = weathers ? storm : seams.pitch();
     const auto over = coarsens && std::isfinite(pitch) ? domain.at_pitch(pitch) : domain;
@@ -283,6 +292,11 @@ auto material_bake::follow(const std::array<graphics::materials::Tile_seam, 2U>&
 }
 
 auto material_bake::looked() const -> bool { return seams.found && surveys.measured && unsurveyed().empty(); }
+
+auto material_bake::rest() -> void {
+    stages.rest();
+    delivery.forget();
+}
 
 auto material_bake::look(Progress progress) -> std::expected<bool, Failure> {
     const auto queued = [&] -> std::expected<void, Failure> {
@@ -315,7 +329,10 @@ auto material_bake::overview_step(bool returns) -> Forming_task {
     step.run = returns ? std::function<void()>{} : recorded;
     const auto looking = [=, &held](Progress progress) {
         stands();
-        return held.look(progress);
+        return held.look(progress).transform([&](bool whole) {
+            std::ranges::for_each(whole ? std::optional{&held} : std::nullopt, &material_bake::rest);
+            return whole;
+        });
     };
     step.alone = returns ? std::function<std::expected<bool, Failure>(Progress)>{looking} : nullptr;
     return step;
@@ -425,17 +442,18 @@ auto material_bake::advance(Progress progress) -> std::expected<void, Failure> {
 auto material_bake::fit(std::uint32_t reduction, double beside) -> void {
     std::ranges::for_each(data::outcomes::borrowed(overview_.get()), [](material_bake& held) static { held.fit(1U); });
     const auto overview = overview_ != nullptr ? overview_->cost() : material_cost{};
+    const auto rests = beside + (overview_ != nullptr && overview_->crosses_ ? overview_->plan_.kept : 0.0);
     const auto fitted = graphics::materials::side_for(stages, budget_, reduction);
     std::ranges::for_each(fitted != stages.side ? std::optional{fitted} : std::nullopt, [this](std::uint32_t across) {
         stages.resize(across);
         delivery.forget();
     });
-    plan_ = graphics::materials::plan_memory(stages, budget_ - beside - static_cast<double>(overview.bytes));
+    plan_ = graphics::materials::plan_memory(stages, budget_ - rests);
     const auto cost = graphics::materials::cost_of(stages, plan_, largest_piece, pace_.share > 0.0F ? pace_.share : scheduling_pace_shared.share);
     const std::unique_lock held{guard_};
     cost_ = {
-        .bytes = static_cast<std::uint64_t>(plan_.peak + beside) + overview.bytes,
-        .least = static_cast<std::uint64_t>(plan_.least + beside) + overview.least,
+        .bytes = std::max(static_cast<std::uint64_t>(plan_.peak + rests), overview.bytes),
+        .least = std::max(static_cast<std::uint64_t>(plan_.least + rests), overview.least),
         .allowed = static_cast<std::uint64_t>(budget_),
         .seconds = cost.seconds + overview.seconds,
         .parts = cost.parts + overview.parts

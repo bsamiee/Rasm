@@ -28,7 +28,7 @@
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/identities.h"
-#include "rhino/viewport/captures.hpp"
+#include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"

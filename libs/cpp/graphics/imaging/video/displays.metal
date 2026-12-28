@@ -34,14 +34,15 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
 [[kernel]] void imaging_display_respond(metal::texture2d<float, metal::access::write> state [[texture(0)]],
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     metal::texture2d<float, metal::access::read> prior [[texture(2)]],
-    constant Display_response& response [[buffer(0)]]) {
+    constant Display_response& response [[buffer(0)]],
+    constant float& interval [[buffer(1)]]) {
     const uint2 at = grid_position();
     const float2 step = float2(texture_extent(picture)) / float2(texture_extent(state));
     const float3 target = area_average(picture, (float2(at) + 0.5F) * step, step).rgb;
     const float3 held = metal::is_null_texture(prior) ? target : prior.read(at).rgb;
     const float3 driven = metal::max(target + response.overdrive * (target - held), 0.0F);
     const float3 slowness = metal::select(float3(response.fall), float3(response.rise), target > held);
-    const float3 share = metal::mix(metal::exp(-response.interval / metal::max(slowness, FLT_MIN)), 1.0F, response.residue);
+    const float3 share = metal::mix(metal::exp(-interval / metal::max(slowness, FLT_MIN)), 1.0F, response.residue);
     state.write(float4(metal::mix(driven, held, share), 1.0F), at);
 }
 

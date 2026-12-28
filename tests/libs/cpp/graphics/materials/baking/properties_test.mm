@@ -194,7 +194,7 @@ auto specimens() {
             observe(
                 @{@"stage" : @"material_growth",
                     @"base" : @"moss",
-                    @"lifetime" : @0.5},
+                    @"cover" : @{@"lifetime" : @0.5}},
                 0x1p-11F,
                 {},
                 "material_sawing/quarter+material_bark/oak"),

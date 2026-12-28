@@ -92,21 +92,16 @@ struct Arrangement {
         return {batch, within / count, batches[batch].first_item + within % count};
     }
 
-    static auto cell_of(constant vector_batch& batch, const uint copy) -> int2 {
-        const uint repeat = copy / metal::max(batch.placement_count, 1U);
-        return int2(batch.cell[0], batch.cell[1]) + int2(repeat % batch.cells[0], repeat / batch.cells[0]);
-    }
-
     auto seed(const Placed_instance own) const -> uint {
         constant vector_batch& batch = batches[own.batch];
-        const uint2 cell = uint2(cell_of(batch, own.copy));
+        const uint2 cell = uint2(repeat_of(batch, own.copy));
         return branch(branch(branch(own.item, cell.x), cell.y), own.copy % metal::max(batch.placement_count, 1U));
     }
 
     auto copy_space(const uint at, const uint copy) const -> Placed_space {
         constant vector_batch& batch = batches[at];
         const uint each_repeat = metal::max(batch.placement_count, 1U);
-        const float2 cell(cell_of(batch, copy));
+        const float2 cell(repeat_of(batch, copy));
         const float shift = metal::abs(metal::fmod(cell.y, 2.0F)) * batch.row_shift;
         const float2 moved = (cell.x + shift) * float2(batch.column) + cell.y * float2(batch.row);
         const auto stated = [&] { return drawing.placements()[batch.first_placement + copy % each_repeat]; };
@@ -137,12 +132,6 @@ struct Arrangement {
     }
 
     // --- [TILES]
-
-    static auto shared(const vector_tile_range one, const vector_tile_range other) -> vector_tile_range {
-        const uint2 first = metal::max(one.first, other.first);
-        const uint2 end = metal::min(one.first + one.extent, other.first + other.extent);
-        return {first, metal::all(first < end) ? end - first : uint2(0U)};
-    }
 
     auto touched(const uint at, const metal::float3x3 matrix) const -> vector_tile_range {
         const device vector_item& item = drawing.items()[at];
@@ -181,7 +170,7 @@ struct Arrangement {
         const auto within = [&](const uint, const Walk held) {
             const device vector_level& level = drawing.levels()[held.level];
             const bool clipped = (level.flags & vector_level_flags_clipped) != 0 && level.clip != own.item;
-            return Walk{level.parent, clipped ? shared(held.tiles, touched(level.clip, space(clip_of(level.clip)).matrix)) : held.tiles};
+            return Walk{level.parent, clipped ? shared_tiles(held.tiles, touched(level.clip, space(clip_of(level.clip)).matrix)) : held.tiles};
         };
         return fold(Steps<vector_nesting_limit>(), Walk{drawing.items()[own.item].level, touched(own.item, matrix)}, within, [&](const Walk held) {
             return held.level != vector_none && held.level != window.root && held.tiles.extent.x > 0U;
@@ -344,7 +333,7 @@ struct Clip_cover {
 
 // --- [PLACING]
 
-[[kernel]] void vector_window_open(device vector_totals& totals [[buffer(0)]], constant vector_window& window [[buffer(1)]]) { totals = {window.room, {}, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, {}}; }
+[[kernel]] void vector_window_open(device vector_totals& totals [[buffer(0)]], constant vector_window& window [[buffer(1)]]) { totals = {window.room, {}, 0U, 0U, 0U, 0U, 0U, 0U, 0U, {}}; }
 
 [[kernel]] void vector_place_levels(const device uchar* const drawing [[buffer(0)]],
     device vector_level* const levels [[buffer(1)]],
@@ -434,7 +423,8 @@ struct Clip_cover {
             fits ? tiles : none,
             arrangement.seed(own),
             scaled ? Arrangement::plane_scale(space.matrix) : 1.0F,
-            first_span
+            first_span,
+            own.copy
         };
         each(Steps<vector_window_tiles * vector_window_strips>(fits ? count : 0U), [&](const uint strip) { strips[first + strip] = {0U, 0U, 0, vector_none, at}; });
     };
@@ -625,7 +615,7 @@ struct Clip_cover {
         const uint segments = tiles[strip.first_tile + tile].count;
         return Counts{metal::addsat(sum.segments, segments), metal::max(sum.most, segments), sum.dense + dense(segments), sum.partitioned + partitioned(segments), sum.words + area_words(segments)};
     });
-    const uint slot = reserved(counter(totals.segments), counts.segments);
+    const uint slot = reserved(counter(totals.found.segments), counts.segments);
     const uint first_dense = reserved(counter(totals.dense), counts.dense);
     const uint first_partitioned = reserved(counter(totals.partitioned), counts.partitioned);
     const uint first_word = reserved(counter(totals.areas), counts.words);
@@ -664,19 +654,23 @@ struct Clip_cover {
     const device vector_strip* const strips [[buffer(2)]],
     device vector_tile* const tiles [[buffer(3)]],
     device vector_segment* const segments [[buffer(4)]],
-    constant vector_window& window [[buffer(5)]]) {
+    const device vector_totals& totals [[buffer(5)]],
+    constant vector_window& window [[buffer(6)]]) {
     const uint index = grid_index().x;
-    const vector_arc held = arcs[index];
-    const Placed_strips outline{placed, strips};
-    const auto cross = [&](const uint2 tile, const Quadratic_arc arc, const auto crossing) {
-        const uint row = outline.tile_row(outline.held(held.placed, tile));
-        const auto stored = [&] {
-            const uint slot = metal::atomic_fetch_sub_explicit(&counter(tiles[row].first), 1U, metal::memory_order_relaxed) - 1U;
-            slot < window.segments ? void(segments[slot] = {packed_float2(arc.start), packed_float2(arc.control), packed_float2(arc.end), crossing(), index}) : void();
+    const auto traced = [&] {
+        const vector_arc held = arcs[index];
+        const Placed_strips outline{placed, strips};
+        const auto cross = [&](const uint2 tile, const Quadratic_arc arc, const auto crossing) {
+            const uint row = outline.tile_row(outline.held(held.placed, tile));
+            const auto stored = [&] {
+                const uint slot = metal::atomic_fetch_sub_explicit(&counter(tiles[row].first), 1U, metal::memory_order_relaxed) - 1U;
+                slot < window.room.segments ? void(segments[slot] = {packed_float2(arc.start), packed_float2(arc.control), packed_float2(arc.end), crossing(), index}) : void();
+            };
+            row != vector_none ? stored() : void();
         };
-        row != vector_none ? stored() : void();
+        Tile_walk{placed[held.placed].tiles}(held, cross, [](const int, const uint, const int) {});
     };
-    Tile_walk{placed[held.placed].tiles}(held, cross, [](const int, const uint, const int) {});
+    index < metal::min(totals.found.arcs, window.room.arcs) ? traced() : void();
 }
 
 [[kernel]] void vector_dense_areas(const device uchar* const drawing [[buffer(0)]],
@@ -856,4 +850,36 @@ struct Clip_cover {
         metal::atomic_fetch_max_explicit(&counter(totals.steps), held_steps, metal::memory_order_relaxed);
     };
     own ? stored() : void();
+}
+
+// --- [EDGES]
+
+[[kernel]] void vector_edges(const device uchar* const drawing [[buffer(0)]],
+    const device vector_level* const levels [[buffer(1)]],
+    const device vector_placed* const placed [[buffer(2)]],
+    const device vector_strip* const strips [[buffer(3)]],
+    const device vector_tile* const tiles [[buffer(4)]],
+    const device vector_arc* const arcs [[buffer(5)]],
+    const device vector_segment* const segments [[buffer(6)]],
+    const device vector_tile_list* const lists [[buffer(7)]],
+    const device vector_reference* const references [[buffer(8)]],
+    device vector_arc* const edges [[buffer(9)]],
+    device vector_totals& totals [[buffer(10)]],
+    constant vector_window& window [[buffer(11)]]) {
+    const uint index = grid_index().x;
+    const auto traced = [&] {
+        const vector_arc held = arcs[index];
+        const auto cross = [&](const uint2 tile, const Quadratic_arc arc, const auto) {
+            const Tile_region region{levels, placed, strips, references, {drawing}, {window, tiles, segments, nullptr}, lists[tile.y * window_grid(window).x + tile.x], tile};
+            const auto kept = [&](const Quadratic_arc run) {
+                const uint slot = increment_count(totals.found.edges, totals.most);
+                slot < window.room.edges ? void(edges[slot] = {packed_float2(run.start), packed_float2(run.control), packed_float2(run.end), held.placed}) : void();
+            };
+            (region.list.count > 0U && metal::any(arc.start != arc.end) && !region.whole()) ? Edge_search{region, arc, index}(kept) : void();
+        };
+        Tile_walk{placed[held.placed].tiles}(held, cross, [](const int, const uint, const int) {});
+    };
+    const bool complete = fold(
+        Steps<__builtin_offsetof(vector_room, edges) / sizeof(uint)>(), true, [&](const uint field, const bool fits) { return fits && (&totals.found.placed)[field] <= (&totals.room.placed)[field]; });
+    (complete && index < totals.found.arcs) ? traced() : void();
 }

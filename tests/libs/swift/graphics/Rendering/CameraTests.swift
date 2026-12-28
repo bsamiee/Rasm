@@ -178,6 +178,7 @@ struct CameraTests {
         #expect(simd_distance(whole, SIMD2(0.3, 0.6)) < 1e-4)
         #expect(simd_distance(part, (whole - corner) / size) < 1e-4)
         #expect(simd_distance(moved, whole) < 1e-4)
+        #expect(tile.visibleHeight == pose.visibleHeight * size.y)
         #expect(camera.cropped(to: .zero, size: .zero) == nil)
     }
 }

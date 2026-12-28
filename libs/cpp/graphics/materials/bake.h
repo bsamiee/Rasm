@@ -99,7 +99,7 @@ typedef struct material_given {
     void* _Nullable regions MEANING("Integer texture naming the region of each texel");
     void* _Nullable hardness MEANING("Hardness by which the bed resists erosion, Mohs over 10, null for that of the surface");
     void* _Nullable supply MEANING("Share of the rain and of the falling matter each texel receives, null for all of it");
-    void* _Nullable mesh MEANING("Domain RGBA32Float. X and Y give the largest and smallest mesh convexity in 1/m, Z the open share of the sky before the face, 1 for a wall in the open, W reserved. "
+    void* _Nullable mesh MEANING("RGBA32Float. X and Y give the largest and smallest mesh convexity in 1/m, Z the open share of the sky before the face, 1 for a wall in the open, W reserved. "
                                  "Each relief measurement multiplies sky openness and "
                                  "adds mean curvature, combining curvature spreads in quadrature for unknown relative directions");
 } material_given;
@@ -121,7 +121,7 @@ typedef struct material_passes {
 } material_passes;
 
 typedef struct material_environment {
-    material_given given MEANING("Starting relief, mesh surroundings, weather inputs and replacements for individual passes");
+    material_given given MEANING("Starting relief, mesh surroundings, weather inputs and replacements for individual passes. Each spans the domain at a size of its own");
     material_passes passes MEANING("What the bake finds from the relief");
 } material_environment;
 

@@ -339,11 +339,7 @@ static inline auto unit_box(const Surface_location at, const float2 half_extent,
 
 static inline auto unit_coverage(const Dual<2> edge, const float blend = 0.0F) -> Dual<2> { return shape_coverage(edge, metal::sqrt(blend * blend + metal::max(edge.slope_variance(), 0.0F))); }
 
-[[gnu::always_inline]] static inline auto broken_off(const Surface_state held, const Chipped chip) -> Surface_state {
-    const Dual<2> broken = mix(held.unit.broken.field(), 1.0F, chip.share);
-    const auto unit = with<&Surface_unit::broken, &Surface_unit::break_depth>(held.unit, broken, max(held.unit.break_depth.field(), chip.loss));
-    return held.with<&Surface_state::unit, &Surface_state::wear>(unit, metal::max(held.wear, broken.value)).raised(-chip.loss);
-}
+[[gnu::always_inline]] static inline auto broken_off(const Surface_state held, const Chipped chip) -> Surface_state { return chip.marked(held).raised(-chip.loss); }
 
 struct Eased_shape {
     float fullness;

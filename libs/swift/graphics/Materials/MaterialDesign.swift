@@ -1,3 +1,4 @@
+internal import Concurrency
 public import Foundation
 public import MaterialsLayout
 internal import MemberwiseInit
@@ -110,6 +111,12 @@ public import ShadingLayout
         defer { withExtendedLifetime(self) {} }
         let made = try unsafe library.runtime.made { design, error in unsafe library.runtime.design_lift(handle, place, design, error) }
         return unsafe MaterialDesign(made, in: library, relativeTo: directory, holding: held)
+    }
+
+    /// The weave at a place as a Weaving Information File, which weaving programs and looms open.
+    public func weavingFile(at place: String) throws(RenderingError) -> String {
+        defer { withExtendedLifetime(self) {} }
+        return unsafe String(cString: try library.runtime.made { text, error in unsafe library.runtime.design_weave_read(handle, place, text, error) })
     }
 
     public func changes(from other: MaterialDesign) throws(RenderingError) -> [String] {

@@ -40,6 +40,17 @@ extension RegionGroup {
             && left.distances === right.distances
     }
 
+    public func spread(in context: EffectContext = .idle) -> CGFloat { isDrawable ? unsafe CGFloat(body.lowered(in: EffectFrame(bounds: frame, context: context)).spread) : 0 }
+
+    internal func covers(_ other: Self) -> Bool { frame == other.frame && outline == other.outline && style.styles.contains(where: \.fillsRegion) }
+
+    internal func solid(over covered: Bool) -> Self {
+        var group = self
+        group.style.surface = covered && body.degradesOnReduceTransparency ? nil : body.withoutTransparency.surface
+        group.style.styles = (style.styles.contains(where: \.fillsRegion) ? [.fill()] : []) + style.styles
+        return group
+    }
+
     internal var isDrawable: Bool { !frame.isNull && !frame.isInfinite && !frame.isEmpty && opacity > 0 }
 
     internal var body: LayerBody { LayerBody(outline: outline, surface: style.surface, styles: style.styles) }
@@ -50,7 +61,7 @@ extension RegionGroup {
         return switch (outline, regions.first, style.surface, picture) {
         case _ where depths.count != style.styles.count: -1
         case (.bounds, _, nil, nil): effect_layer_opening(0, depth)
-        case (.figures, let region?, nil, nil) where regions.count == 1 && region.hole <= 0 && (region.arc.y <= 0 || region.arc.y >= 1):
+        case (.figures, let region?, nil, nil) where regions.count == 1 && region.isPlain && region.hole <= 0 && (region.arc.y <= 0 || region.arc.y >= 1):
             region.inset(within: SIMD2(Float(frame.width), Float(frame.height))) + effect_layer_opening(region.radii.max(), depth)
         default: -1
         }
@@ -58,6 +69,8 @@ extension RegionGroup {
 }
 
 extension effect_layer_region {
+    fileprivate var isPlain: Bool { sides == 0 && tracing == .none && growth == 0 }
+
     fileprivate func inset(within size: SIMD2<Float>) -> Float { max(rectangle.x, rectangle.y, size.x - rectangle.x - rectangle.z, size.y - rectangle.y - rectangle.w) }
 }
 
@@ -68,6 +81,8 @@ extension SurfaceRegion {
 }
 
 extension LayerStyle {
+    fileprivate var fillsRegion: Bool { line == nil && style.side == effect_layer_style_side_over }
+
     fileprivate var depth: Float? {
         switch (line, style.side) {
         case (let line?, _): effect_layer_line_depth(line.line) + max(abs(style.offset.x), abs(style.offset.y)) + max(-style.spread, 0)

@@ -117,7 +117,7 @@ typedef struct SUBJECT(pattern) material_inclusion {
         return hosts.count > 0U ? fold(Steps<field_rows_limit>(hosts.count), 0.0F, higher) : 1.0F;
     }
 
-    auto met(const struct Surface_location at, const float volume, const uint field) const -> struct Aggregate_sample;
+    auto met(const struct Surface_location at, const float volume, const uint field) const -> struct Packed;
     auto cut(const struct Surface_location at, const float content, const float crowding, const uint field) const -> struct Rock_body;
     auto parted(const struct Strata_point at, const struct Surface_location block, const uint field) const -> struct Strata_point;
 #endif
@@ -373,16 +373,17 @@ static inline auto lying(const Strata_point at, const float stretch) -> Surface_
     return (upright * at.location()) * float3(1.0F, 1.0F, 1.0F / metal::max(stretch, 1.0F));
 }
 
-inline auto material_inclusion::met(const Surface_location at, const float volume, const uint field) const -> Aggregate_sample {
+inline auto material_inclusion::met(const Surface_location at, const float volume, const uint field) const -> Packed {
     const material_packing held = with<&material_packing::volume, &material_packing::seed>(bodies, volume, branch(field, bodies.seed));
-    return held.operator()<true>(at, {.settings = {.cut = bodies.grading.coarsest(), .hold = float(openness > 0.0F)}}, nullptr);
+    return held.met(at, {.settings = {.cut = bodies.grading.coarsest(), .hold = float(openness > 0.0F)}});
 }
 
 inline auto material_inclusion::cut(const Surface_location at, const float content, const float crowding, const uint field) const -> Rock_body {
     constexpr float fullest = 0.85F;
     const float volume = metal::min(bodies.volume * crowding, fullest);
     const float left = metal::min(content * bodies.volume / volume, 1.0F);
-    const Aggregate_sample found = met(at, volume, field);
+    const Packed packed = met(at, volume, field);
+    const Aggregate_sample found = packed.front;
     const bool drawn = found.breadth < INFINITY;
     const float kept = drawn ? float(unit_draws(found.element, field).x < left) : left;
     const float radius = 0.5F * found.breadth;
@@ -404,13 +405,13 @@ inline auto material_inclusion::cut(const Surface_location at, const float conte
         return {{{shell * clear, (lining > 0.0F ? within(rim + lining) : shell) * clear}}};
     };
     const auto seen = drawn && kept > 0.0F ? figured() : Dual_vector<2, 2>{};
-    const Dual<2> fine = found.fines * left * (1.0F - seen[0]);
+    const Dual<2> fine = packed.fines * left * (1.0F - seen[0]);
     return {seen[0] + fine, seen[1] + fine, found.relief * -kept, fine.value};
 }
 
 inline auto material_inclusion::parted(const Strata_point at, const Surface_location block, const uint field) const -> Strata_point {
     const Surface_location place = lying(at, stretch);
-    const Aggregate_sample found = met(place, bodies.volume, field);
+    const Aggregate_sample found = met(place, bodies.volume, field).front;
     const auto pressed = [&] {
         const Dual<2> near = saturate(1.0F - max(found.edge, 0.0F) / bodies.film) * -draping;
         const float3 middle = found.stock.point;
@@ -545,7 +546,7 @@ inline auto material_inclusion::parted(const Strata_point at, const Surface_loca
 
     const Bed_reading cut = beds_at(laid, solid, 0.0F);
     const Rock_texture texture = bodied(cut, point);
-    const material_constituent light = read_through(matter(cut, texture), -outward, slab, block.footprint(), [&](const float3 step, const float depth) {
+    const material_constituent light = read_through(matter(cut, texture), -outward, slab, block.footprint(), [&](const float3 step, const float depth, const float) {
         const Bed_reading buried = beds_at(laid.displaced(step), solid.displaced(step), 0.5F * depth);
         return matter(buried, bodied(buried, point.displaced(step)));
     });

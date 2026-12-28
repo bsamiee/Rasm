@@ -36,7 +36,7 @@
 #include "rhino/identities.hpp"
 #include "rhino/pixels.h"
 #include "rhino/threads.hpp"
-#include "rhino/viewport/captures.hpp"
+#include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/passes.hpp"
 #include "surfaces.h"
 #include "surfaces.hpp"

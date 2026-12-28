@@ -1,4 +1,5 @@
 internal import Color
+public import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -15,12 +16,21 @@ extension Glitch {
     }()
 
     public func plan(
-        of picture: any MTLTexture, following motion: (any MTLTexture)? = nil, coverages: [imaging_glitch_role: any MTLTexture] = [:], into torn: any MTLTexture, moves: (any MTLTexture)? = nil
+        of picture: any MTLTexture, following motion: (any MTLTexture)? = nil, driven fields: Data = Data(), over pictures: [any MTLTexture] = [], into torn: any MTLTexture,
+        moves: (any MTLTexture)? = nil
     ) -> Pass.Plan {
         let read: [imaging_glitch_role: (any MTLTexture)?] = [.picture: picture, .motion: motion]
         let written: [imaging_glitch_role: (any MTLTexture)?] = [.torn: torn, .moves: moves]
+        let followed = pictures.enumerated().compactMap { index, texture in
+            imaging_glitch_role(rawValue: imaging_glitch_role.followed.rawValue + UInt32(index)).map { role in (role, texture) }
+        }
         return Pass.Plan(
-            imaging_glitch_plan, self, reading: read.compactMapValues(\.self).merging(coverages) { own, _ in own }.mapValues { .texture($0) },
-            writing: written.compactMapValues(\.self).mapValues { .texture($0) }, library: .imaging)
+            reading: read.compactMapValues(\.self).merging(followed) { own, _ in own }.mapValues { .texture($0) }, writing: written.compactMapValues(\.self).mapValues { .texture($0) },
+            library: .imaging
+        ) { request, storage, size, refusal in
+            unsafe fields.withUnsafeBytes { chain in
+                unsafe withUnsafePointer(to: imaging_glitch(glitch: self, fields: chain.isEmpty ? nil : chain.baseAddress)) { asked in unsafe imaging_glitch_plan(asked, request, storage, size, refusal) }
+            }
+        }
     }
 }

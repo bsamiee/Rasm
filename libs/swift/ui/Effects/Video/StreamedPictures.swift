@@ -6,20 +6,9 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal struct StreamedPictures: Sendable {
+private struct StreamedPictures: Sendable {
     let stream = Pass.Plan.Stream()
     let shown: [any MTLTexture]
-
-    init(like picture: any MTLTexture, by allocator: ComputeEffectSession.Allocator, first plan: (SimulationStep, StreamedPictures) throws(RenderingError) -> Pass.Plan) throws(RenderingError) {
-        shown = try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Streamed") }
-        try stream.allocate(plan(.first, self), on: allocator.device, reusing: allocator.earlier)
-        allocator.track(stream.allocations)
-    }
-
-    func picture(at last: SimulationStep, share: Double) -> any MTLTexture {
-        let (before, after) = last.states(in: shown)
-        return share > 0 ? after : before
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -45,5 +34,24 @@ extension EffectTextures {
 
     internal func present(_ picture: any MTLTexture, as encoding: metal_pixel_encoding, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try graph.encode(ImagePresentation.copy(picture, into: destination, color: .init(from: encoding, to: metal_pixel_encoding(space: frame.context.destination))))
+    }
+
+    internal func streamed<each Key: Hashable & Sendable>(
+        _ owner: Any.Type, for key: (repeat each Key), like picture: any MTLTexture, by clock: SimulationClock, in frame: EffectFrame, into graph: inout PassGraph,
+        _ plan: (SimulationStep, any MTLTexture, Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan
+    ) throws(RenderingError) -> any MTLTexture {
+        let (pictures, last, share) = try session.evolve(
+            owner, for: key, over: [picture.width, picture.height], clock: clock, to: frame.context.time, into: &graph,
+            make: { allocator throws(RenderingError) in
+                let pictures = StreamedPictures(
+                    shown: try (0..<2).map { _ throws(RenderingError) in
+                        try allocator.texture(width: picture.width, height: picture.height, pixelFormat: .rgba16Float, label: "Effects.Streamed")
+                    })
+                try pictures.stream.allocate(plan(.first, pictures.shown[0], pictures.stream), on: allocator.device, reusing: allocator.earlier)
+                allocator.track(pictures.stream.allocations)
+                return pictures
+            }, step: { pictures, step, graph throws(RenderingError) in _ = try graph.encode(plan(step, step.states(in: pictures.shown).after, pictures.stream)) })
+        let (before, after) = last.states(in: pictures.shown)
+        return share > 0 ? after : before
     }
 }

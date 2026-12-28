@@ -59,9 +59,10 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_oiling {
     const Dual<2> covered = max(filled, clouded);
     const auto level = [&] {
         const Dual<2> groove = cut.value > 0.0F ? risen(held.recess, 1.0F - grooves) * cut : Dual<2>();
+        const Dual<2> cells = held.cells.field();
         return held.replaced(filler.surface(held.surface), covered, held.constituent)
             .with<&Surface_state::pores, &Surface_state::cells, &Surface_state::hardness, &Surface_state::recess>(
-                held.pores - (1.0F - held.cells.field()) * filled, held.cells, mix(held.hardness, filler.resistance(held.hardness), filled), held.recess - groove)
+                (held.pores - (1.0F - cells) * pored) * (1.0F - cut), cells * (1.0F - cut), mix(held.hardness, filler.resistance(held.hardness), filled), held.recess - groove)
             .raised(risen(held.pore_depth, sinking) * pored + groove);
     };
     return filler.stated() && covered.value > 0.0F ? level() : held;

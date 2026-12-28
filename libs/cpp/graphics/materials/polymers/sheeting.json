@@ -1,7 +1,15 @@
 {
     "material_constituent": {
         "clear_plastic": { "absorption": [2.0, 2.0, 3.0], "scattering": [40.0, 40.0, 45.0], "ior": 1.5, "dispersion": 0.018 },
-        "stretch_polyethylene": { "source": "Index of linear low density polyethylene. Haze of 2 % through 12 um, assumed", "absorption": [2.0, 2.0, 3.0], "scattering": [1700.0, 1700.0, 1750.0], "asymmetry": 0.9, "ior": 1.51, "dispersion": 0.018 },
+        "stretch_polyethylene": {
+            "source": "Index of linear low density polyethylene. Haze of 1.5 % through 21.5 um, the middle of the 0.6 to 3 % data sheets give at 20 to 23 um before the stretch",
+            "absorption": [2.0, 2.0, 3.0],
+            "scattering": [765.0, 765.0, 790.0],
+            "asymmetry": 0.9,
+            "ior": 1.51,
+            "dispersion": 0.018
+        },
+        "shrink_polyolefin": { "source": "Haze of 2.4 % through 19 um, from the 2.2 to 2.6 % of a data sheet, 92 % of what it scatters leaving by more than 2.5 degrees", "absorption": [2.0, 2.0, 3.0], "scattering": [1390.0, 1390.0, 1430.0], "asymmetry": 0.9, "ior": 1.5, "dispersion": 0.018 },
         "polyester_film": { "source": "Index of drawn polyethylene terephthalate across its face", "absorption": [2.0, 2.0, 4.0], "scattering": [60.0, 60.0, 65.0], "asymmetry": 0.9, "ior": 1.65, "dispersion": 0.045 },
         "brown_tape": { "absorption": [2600.0, 9000.0, 26000.0], "scattering": [2200.0, 2300.0, 2400.0], "ior": 1.49 },
         "crepe_paper": { "source": "Color of an unbleached crepe backing under its rubber saturant, assumed", "absorption": [680.0, 2100.0, 9100.0], "scattering": [48000.0, 48000.0, 48000.0], "ior": 1.5 },
@@ -49,7 +57,7 @@
     },
     "material_interlacing": {
         "tape_gauze": {
-            "source": "Count, width and thickness of the threads assumed",
+            "source": "19 by 8 threads an inch, the most common of 80 duct tapes, Mehltretter 2012. Width and thickness of the threads assumed",
             "ways": [
                 { "name": "warp", "width": 0.00096, "thickness": 8e-5, "pitch": 0.0032, "crimp": 0.5 },
                 { "name": "weft", "width": 0.00039, "thickness": 8e-5, "pitch": 0.0013, "direction": 1.5708, "crimp": 0.5 }
@@ -76,7 +84,7 @@
             "folding": { "base": "film", "crushing": { "size": 0.09, "count": 4, "slope": 0.06, "evenness": 0.2, "wear": 0.0, "seed": 31 } },
             "thickness": 1.17e-5,
             "roughness": 0.04,
-            "air": { "size": 0.008, "hurst": 0.8 },
+            "air": [{ "size": 0.008, "hurst": 0.8 }],
             "dirt": [0.21, 0.18, 0.15],
             "soiling": 0.12,
             "soiled": 0.002,
@@ -88,7 +96,7 @@
             "base": "stretch_wrap",
             "laps": { "width": 0.5, "advance": 0.17, "lean": 0.06, "stray": 0.025, "bead": 6e-5, "cling": 0.6 },
             "following": 0.6,
-            "air": { "share": 0.4, "size": 0.03, "hurst": 1.0 },
+            "air": [{ "share": 0.4, "size": 0.03, "hurst": 1.0 }],
             "lift": 0.0002,
             "drawing": 0.05,
             "grains": { "share": 0.006, "size": 0.005, "least": 0.3, "depth": -0.06, "spread": 0.6, "easing": 2.0, "seed": 11 },
@@ -96,7 +104,18 @@
             "loose": 0,
             "seed": 11
         },
-        "shrink_film": { "source": "Polyolefin of 19 um, assumed. material_tension shrunk_box draws it over its load", "body": "clear_plastic", "thickness": 1.9e-5, "roughness": 0.03, "loose": 1, "seed": 6 },
+        "shrink_wrap": {
+            "source": "The film below drawn down on a carton. Pockets, reach over an edge and dust assumed",
+            "base": "shrink_film",
+            "following": 0.4,
+            "air": [{ "share": 0.55, "size": 0.05, "hurst": 1.0, "border": 0.004, "seed": 1 }],
+            "lift": 0.0003,
+            "drawing": 0.06,
+            "grains": { "share": 0.002, "size": 0.004, "least": 0.3, "depth": -0.05, "spread": 0.6, "easing": 2.0, "seed": 12 },
+            "loose": 0,
+            "seed": 12
+        },
+        "shrink_film": { "source": "Polyolefin of 19 um, one of the 12, 15, 19 and 25 sold. material_tension shrunk_box draws it over its load", "body": "shrink_polyolefin", "thickness": 1.9e-5, "roughness": 0.03, "loose": 1, "seed": 6 },
         "bubble_film": { "source": "Two skins of 40 um, assumed. material_stamping bubbles gives them their air", "body": "stretch_polyethylene", "thickness": 4e-5, "roughness": 0.08, "loose": 1, "behind": 1, "seed": 7 },
         "mylar": {
             "source": "Polyester of 12.7 um under evaporated aluminum",
@@ -106,12 +125,22 @@
             "metallizing": 1.0,
             "thickness": 1.27e-5,
             "roughness": 0.03,
-            "air": { "size": 0.008, "hurst": 0.8 },
+            "air": [{ "size": 0.008, "hurst": 0.8 }],
             "loose": 1,
             "seed": 8
         },
-        "clear_tape": { "source": "Polypropylene of 28 um on 22 um of adhesive, printed-tapes.com", "body": "clear_plastic", "strip": { "place": [0.05, 0.05], "width": 0.048 }, "pulls": "pulls", "thickness": 5e-5, "roughness": 0.06, "following": 0.6, "air": { "share": 0.12, "size": 0.006, "hurst": 1.0 }, "seed": 2 },
-        "brown_tape": { "base": "clear_tape", "body": "brown_tape", "roughness": 0.12, "air": { "share": 0.1, "size": 0.008 }, "seed": 3 },
+        "clear_tape": { "source": "Polypropylene of 28 um on 22 um of adhesive, printed-tapes.com", "body": "clear_plastic", "strip": { "place": [0.05, 0.05], "width": 0.048 }, "pulls": "pulls", "thickness": 5e-5, "roughness": 0.06, "following": 0.6, "air": [{ "share": 0.12, "size": 0.006, "hurst": 1.0 }], "seed": 2 },
+        "brown_tape": {
+            "base": "clear_tape",
+            "source": "Dark contact over 21 to 28 % of the face at a pitch of 0.3 mm between pockets of 0.8 to 5 mm, scans of three strips at 600 dpi",
+            "body": "brown_tape",
+            "roughness": 0.12,
+            "air": [
+                { "share": 0.1, "size": 0.005, "hurst": 1.0 },
+                { "share": 0.75, "size": 0.00045, "finest": 0.0002, "hurst": 1.0, "seed": 1 }
+            ],
+            "seed": 3
+        },
         "masking_tape": {
             "source": "Crepe tape of 0.14 mm, unipega.com. Tear, air and dust assumed",
             "body": "crepe_paper",
@@ -120,7 +149,7 @@
             "thickness": 0.00014,
             "roughness": 0.62,
             "following": 0.55,
-            "air": { "share": 0.15, "size": 0.007, "hurst": 1.0 },
+            "air": [{ "share": 0.15, "size": 0.007, "hurst": 1.0 }],
             "lift": 6e-5,
             "dirt": [0.16, 0.13, 0.1],
             "soiling": 0.25,
@@ -130,13 +159,13 @@
         "duct_tape": {
             "source": "3M 3900 of 0.19 mm, 3m.com. Gauze, tear and threads left assumed",
             "body": "silver_tape",
-            "strip": { "place": [0.05, 0.05], "width": 0.048, "length": 0.08, "tear": 0.0006, "hurst": 1.0, "fray": 0.004 },
+            "strip": { "place": [0.05, 0.05], "width": 0.048, "length": 0.08, "tear": 0.002, "hurst": 0.6, "fray": 0.0008 },
             "scrim": "tape_gauze",
             "print_through": 0.2,
             "thickness": 0.00019,
             "roughness": 0.42,
             "following": 0.35,
-            "air": { "share": 0.06, "size": 0.012, "hurst": 1.0 },
+            "air": [{ "share": 0.06, "size": 0.012, "hurst": 1.0 }],
             "lift": 4e-5,
             "seed": 4
         },

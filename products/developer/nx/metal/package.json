@@ -6,8 +6,7 @@
         "dist/**/*.js",
         "dist/**/*.d.ts",
         "executors.json",
-        "executors/*/schema.json",
-        "textures/*"
+        "executors/*/schema.json"
     ],
     "type": "module",
     "sideEffects": false,
@@ -16,13 +15,12 @@
     },
     "exports": {
         ".": "./plugin.ts",
-        "./compile.node": "./compile.node.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/files": "workspace:*",
+        "@rasm/compilation": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-cpp": "workspace:*",
         "@rasm/nx-swift": "workspace:*",

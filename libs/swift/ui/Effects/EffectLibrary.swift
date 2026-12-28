@@ -1,6 +1,7 @@
 internal import Concurrency
 internal import CoreGraphics
 internal import EffectsLayout
+public import Foundation
 internal import Imaging
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -17,20 +18,17 @@ public enum EffectLibrary: Sendable {
     private enum Filter<Owner> {}
 
     public static let bundle = ShaderBundle(.module, digest: shaderInterfaceDigest)
-    internal static let shaderLibrary = ShaderLibrary.bundle(bundle.resources)
-
-    private static let families: [any EffectFunction.Type] = [
-        CoverageFunction.self, FilterFunction.self, CameraFunction.self, LiquidFunction.self, WaterFunction.self,
-        LayerFunction.self, LightFunction.self, WarpFunction.self, InterfaceMark.self, InlineFunction.self, BackgroundFunction.self, PictureFunction.self, FilmFunction.self, VideoFunction.self,
-        ProceduralFunction.self, SkyFunction.self
-    ]
 
     // --- [PIPELINES]
 
     public static func pipelineLibrary(on device: any MTLDevice) throws(RenderingError) -> PipelineLibrary { try Renderer.shared(for: device).pipelineLibrary(bundle: bundle) }
 
-    @concurrent public static func prewarm(maxConcurrent: Int, passes: [InlinePass]? = nil) async -> [RenderingError] {
-        let shaders = (passes ?? stitchablePasses).compactMap(\.configuration)
+    @concurrent public static func prewarm(
+        _ chain: EffectChain, in frame: EffectFrame = EffectFrame(size: CGSize(width: 1, height: 1)), maxConcurrent: Int = ProcessInfo.processInfo.activeProcessorCount
+    ) async -> [RenderingError] { await prewarm(passes: chain.inlinePasses(in: frame), maxConcurrent: maxConcurrent) }
+
+    @concurrent public static func prewarm(passes: [InlinePass], maxConcurrent: Int = ProcessInfo.processInfo.activeProcessorCount) async -> [RenderingError] {
+        let shaders = passes.compactMap(\.configuration)
         let failures = await shaders.concurrentMap(maxConcurrent: maxConcurrent) { shader, _, usage -> RenderingError? in
             do throws(RenderingError) {
                 try RenderingError.checkCancellation()
@@ -39,21 +37,6 @@ public enum EffectLibrary: Sendable {
             } catch { return error == .cancelled ? nil : error }
         }
         return failures.compactMap(\.self) + (Task.isCancelled ? [RenderingError.cancelled] : [])
-    }
-
-    internal static var stitchablePasses: [InlinePass] {
-        func draws(of family: (some EffectFunction).Type) -> [EffectDraw] { family.allCases.map { function in EffectDraw(function, UInt32.zero) } }
-        let bounds = CGRect(x: 0, y: 0, width: 160, height: 120)
-        let reveal = GlyphRevealEffect(glyphs: [.init(span: 0..<12, index: 0)], elapsed: 0.15, stagger: 0.04, duration: 0.25)
-        let crossings: [any PairedTransition] = [
-            PictureTransition<FlatGeometry>.crossfade, PictureTransition<effect_transition_prisms>.cards, PictureTransition<effect_transition_panels>.doors,
-            PictureTransition<effect_transition_page>.pagePeel, PictureTransition<effect_transition_curtain>.stageCurtain, PictureTransition<effect_transition_melt>.meltingPaint,
-            PictureTransition<effect_transition_genie>.dock, ContainerTransition(from: bounds, to: bounds)
-        ]
-        let glyphs = GlyphRevealEffect.groupShader(phase: 0.5, radius: 2, grain: 0, vertical: false)
-        let drawn = [EffectDraw.unchanged] + families.flatMap { family in draws(of: family) }
-        return [InlinePass.layer(glyphs, maxSampleOffset: .zero)] + drawn.map { draw in draw.inline() } + [reveal.inlinePass(in: EffectFrame(size: bounds.size))]
-            + crossings.map { transition in transition.layer(in: TransitionStage(progress: 0.5, frame: EffectFrame(size: bounds.size))) }
     }
 
     @concurrent internal static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> Renderer {

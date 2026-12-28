@@ -51,7 +51,7 @@ internal import SwiftUI
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let surround = details.map { detail in frame.points(detail.width) }.max() ?? 0
         let record = Nearby_tone(tone: tone(), radius: Float(max(surround, 0)), gain: details.first.map { detail in max(detail.gain, -1) } ?? 0)
-        return EffectDraw(FilterFunction.tone, record, reach: .square(record.radius), spread: .zero, inlineFailure: haze == nil ? nil : .textureInputs)
+        return EffectDraw(record, reach: .square(record.radius), spread: .zero, dithers: true, refusal: haze == nil ? nil : .textureInputs)
     }
 
     // --- [TEXTURES]

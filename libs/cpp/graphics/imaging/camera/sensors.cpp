@@ -57,8 +57,10 @@ auto planned(const imaging_sensor_capture& stated, const scheduling_request& req
         const auto layered = capture.sensor.filter == imaging_sensor_filter_layered;
         const auto picture = as_role(imaging_sensor_role_picture, plan.picture(scheduling_format_any));
         const auto scene = plan.supplied(imaging_sensor_role_scene);
-        const auto smear =
-            capture.sensor.smear > 0.0F ? plan.run({.function = "imaging_sensor_columns"}, plane(scheduling_format_rgba32_float, request.width, 1U), {.resources = {scene}}) : Resource::none;
+        const auto columns = [&] {
+            return plan.run({.function = "imaging_area_mean", .weight = static_cast<float>(request.height)}, plane(scheduling_format_rgba32_float, request.width, 1U), {.resources = {scene}});
+        };
+        const auto smear = capture.sensor.smear > 0.0F ? columns() : Resource::none;
         const auto raw = plan.run({.function = "imaging_sensor_expose"},
             as_role(imaging_sensor_role_raw, plane(layered ? scheduling_format_rgba32_float : scheduling_format_r32_float, width, height)),
             {.resources = {scene, plan.supplied(imaging_sensor_role_infrared), plan.supplied(imaging_sensor_role_lamp), smear}, .records = {Record{capture}}});

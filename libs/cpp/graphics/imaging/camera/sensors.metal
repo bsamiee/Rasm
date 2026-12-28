@@ -31,13 +31,6 @@ inline auto placed_average(const metal::texture2d<float, metal::access::read> im
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void imaging_sensor_columns(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> scene [[texture(1)]]) {
-    const uint2 position = grid_position();
-    const uint height = scene.get_height();
-    const float4 light = fold(Steps<grid_longest_side>(height), float4(0.0F), [&](const uint row, const float4 sum) { return sum + scene.read(uint2(position.x, row)); });
-    output.write(light / float(height), position);
-}
-
 [[kernel]] void imaging_sensor_expose(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> scene [[texture(1)]],
     metal::texture2d<float, metal::access::read> infrared [[texture(2)]],

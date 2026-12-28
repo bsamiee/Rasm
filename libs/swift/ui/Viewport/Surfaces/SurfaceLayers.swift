@@ -7,18 +7,20 @@ internal import ViewportLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct SurfaceLayers: Equatable, Sendable {
-    public static let xray = Self(facing: 0.1, rim: 2, ordered: 0)
+    public static let xray = Self(castsShade: true, facing: 0.1, rim: 2, ordered: 0)
     public static let glass = Self(facing: 0.4, rim: 3, stain: 1)
 
     struct Subject: Equatable {
         let objects: Set<Int>?
         let keepsSurfaces: Bool
+        var castsShade = false
 
         func holds(_ object: Int) -> Bool { objects?.contains(object) ?? true }
     }
 
     public var objects: Set<Int>? = nil
     public var keepsSurfaces: Bool = false
+    public var castsShade: Bool = false
     public var tint: SIMD4<Float> = .one
     public var facing: Float = 1
     public var rim: Float = 1
@@ -32,7 +34,7 @@ internal import ViewportLayout
     public var falloff: Float = 0
     public var rest: Float = 1
 
-    var subject: Subject { Subject(objects: objects, keepsSurfaces: keepsSurfaces) }
+    var subject: Subject { Subject(objects: objects, keepsSurfaces: keepsSurfaces, castsShade: castsShade) }
 
     func record(focusing parts: Range<UInt32>, colors: UInt32) -> viewport_layers {
         viewport_layers(

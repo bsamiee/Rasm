@@ -9,6 +9,7 @@
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -91,8 +92,21 @@ typedef struct ROLE(field, 1.0F) material_edge {
 #endif
 } material_edge;
 
+typedef struct ROLE(field, 1.0F) SUBJECT(form) LANES("distance", "share") material_piece_side {
+    float direction PARAMETER(parameter_unit_radian,
+        -3.1415927F,
+        3.1415927F,
+        "Way the side faces, counterclockwise from the length of its piece, a quarter turn for the upper one. A side that leans, as in a wedge, a triangle or a lozenge, runs out of a corner of the "
+        "piece");
+    uint32_t surface SURFACE("Surface whose pieces are measured");
+#ifdef __METAL_VERSION__
+    template <typename Read>
+    auto operator()(Field_site at, Read read) const -> Field_sample;
+#endif
+} material_piece_side;
+
 static_assert(sizeof(material_reading) == 8U && sizeof(material_identity) == 24U && sizeof(material_shelter) == 16U && sizeof(material_curvature) == 16U && sizeof(material_facing) == 12U
-              && sizeof(material_edge) == 4U);
+              && sizeof(material_edge) == 4U && sizeof(material_piece_side) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -189,6 +203,20 @@ template <typename Read>
 inline auto material_edge::operator()(const Field_site, const Read read) const -> Field_sample {
     const Surface_state held = read.surface(surface);
     return {-held.edge, Dual<2>(held.corner_distance), Dual<2>(held.boundary_distance), Dual<2>(held.contact)};
+}
+
+template <typename Read>
+inline auto material_piece_side::operator()(const Field_site, const Read read) const -> Field_sample {
+    const Surface_state held = read.surface(surface);
+    const float2 half_extent = float3(held.unit.half_extent).xy;
+    const auto measured = [&]() -> Field_sample {
+        const float2 facing = bearing(direction);
+        const float2 reach = metal::abs(facing) * half_extent;
+        const float farthest = metal::max(reach.x, reach.y);
+        const Dual<2> inside = farthest - metal::min(reach.x, reach.y) - plane_axis(held.unit.within, facing);
+        return {inside, inside * safe_div(0.5F, farthest)};
+    };
+    return present(half_extent) ? measured() : Field_sample(Dual<2>(FLT_MAX), Dual<2>(1.0F));
 }
 
 #endif

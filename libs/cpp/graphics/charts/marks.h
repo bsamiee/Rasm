@@ -6,6 +6,12 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/shapes.h"
+#else
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -18,6 +24,12 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_constant : uint32
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [MARKS]
+
+typedef enum __attribute__((enum_extensibility(closed))) chart_marks_role : uint32_t {
+    chart_marks_role_bins MEANING("Bins of the lattice, by which marks thin out or give way. All marks keep their strength without them"),
+    chart_marks_role_rows MEANING("Row of each mark in view, in the order of the rows, so a later one still lies on top"),
+    chart_marks_role_counts MEANING("Arguments of an indirect draw of them, each a strip of 4 corners")
+} chart_marks_role;
 
 typedef struct SUBJECT(form) chart_shape {
     float corners PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Points of the outline, 0 for a disk") USUAL(3.0F, 8.0F);
@@ -49,6 +61,7 @@ typedef struct SUBJECT(form) chart_marks {
     float outline_width PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Width of the outline, centered on the edge") USUAL(0.0F, 4.0F);
     float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way from the earlier columns to the rows. 1 reads the rows alone");
     uint32_t shapes PARAMETER(parameter_unit_one, 1U, 0xFFFFFFFFU, "Shapes bound");
+    uint32_t count MEANING("Rows of the longer of the two states");
 } chart_marks;
 
 // --- [BARS]
@@ -96,7 +109,7 @@ typedef struct SUBJECT(form) chart_bars {
 
 static_assert(sizeof(chart_shape) == 24U && alignof(chart_shape) == 4U);
 static_assert(sizeof(chart_mark_columns) == 624U && alignof(chart_mark_columns) == 8U && __builtin_offsetof(chart_mark_columns, radius) == 144U);
-static_assert(sizeof(chart_marks) == 1552U && __builtin_offsetof(chart_marks, rows) == 176U && __builtin_offsetof(chart_marks, lattice) == 1424U);
+static_assert(sizeof(chart_marks) == 1568U && __builtin_offsetof(chart_marks, rows) == 176U && __builtin_offsetof(chart_marks, lattice) == 1424U);
 static_assert(sizeof(chart_bar_columns) == 432U && alignof(chart_bar_columns) == 8U && sizeof(chart_cushion) == 16U);
 static_assert(sizeof(chart_bars) == 1128U && __builtin_offsetof(chart_bars, cushions) == 1040U && __builtin_offsetof(chart_bars, follow) == 1120U);
 
@@ -115,7 +128,25 @@ MEANING("Cushion of a tile that rises inside its parent, by the shares of the fr
     return cushion;
 }
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+
+// --- [PLANS]
+
+typedef struct chart_marks_drawing {
+    chart_marks marks;
+    const chart_shape* _Nullable shapes;
+} chart_marks_drawing;
+
+static_assert(sizeof(chart_marks_drawing) == 1576U && alignof(chart_marks_drawing) == 8U);
+
+[[gnu::nothrow]]
+MEANING("Passes that list the marks in view, so a chart of ten million draws only those a person sees. The columns stay where they are, so the caller keeps their memory on the GPU") size_t
+chart_marks_plan(const chart_marks_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+#else
 namespace charts {
 
 static inline auto shape_extent(const chart_shape shape) -> float2 {

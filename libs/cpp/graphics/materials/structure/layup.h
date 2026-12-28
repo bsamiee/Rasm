@@ -22,7 +22,8 @@
 typedef enum __attribute__((enum_extensibility(closed))) material_ply_body : uint32_t {
     material_ply_body_sheet MEANING("Veneer or cloth, its grain or warp along the turn of the ply"),
     material_ply_body_mat MEANING("Flakes, strands or chopped tow pressed flat over one another"),
-    material_ply_body_core MEANING("Honeycomb or another light body between the skins")
+    material_ply_body_core MEANING("Honeycomb or another light body between the skins"),
+    material_ply_body_fill MEANING("Matter alike all through that holds no fibers, as a gelcoat, a film of glue or a core of foam")
 } material_ply_body;
 
 typedef struct SUBJECT(pattern) material_ply {

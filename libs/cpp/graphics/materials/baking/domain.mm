@@ -8,7 +8,6 @@
 #include <span>
 #include <utility>
 
-#include "graphics/imaging/relief/padding.h"
 #include "graphics/materials/layouts/drawn.h"
 #include "graphics/materials/layouts/unit_list.h"
 #include "graphics/materials/library.hpp"
@@ -53,27 +52,24 @@ auto leaves_of(const field_tree& tree) -> std::span<const field_tree_leaf> {
     return {static_cast<const field_tree_leaf*>(__builtin_assume_aligned(nodes + tree.node_count, alignof(field_tree_leaf))), tree.leaf_count};
 }
 
-auto covering_mask(Recorder& recorder, const material_outline& outline) -> id<MTLTexture> {
-    const MTLTextureSwizzleChannels channels{.red = static_cast<MTLTextureSwizzle>(MTLTextureSwizzleRed + outline.channel)};
-    const auto painted = recorder.storing.kept([&] { return scheduling::required(levels_of(borrowed(outline.mask), 0U, 1U, channels), "the mask has no view of its channel"); });
-    const auto past_charts = [&](id<MTLTexture> positions) {
-        const auto raster = recorder.domain.raster;
-        const id<MTLTexture> covering = recorder.image(MTLPixelFormatR16Float, raster);
-        const imaging_padding asked{.channel = 3U, .reach = relief_side};
-        recorder.run(imaging_padding_plan, asked, raster, {{imaging_padding_role_mask, positions}, {imaging_padding_role_planes, painted}}, {{imaging_padding_role_padded, covering}});
-        return covering;
-    };
-    return scheduling::filled(borrowed(recorder.domain.bounds.positions)).transform(past_charts).value_or(painted);
-}
-
 auto map_mask(Recorder& recorder, const material_outline& outline) -> Placement_maps {
     const auto raster = recorder.domain.raster;
     const auto level = outline.level > 0.0F ? outline.level : 0.5F;
-    const id<MTLTexture> mask = covering_mask(recorder, outline);
+    const auto& bounds = recorder.domain.bounds;
+    const MTLTextureSwizzleChannels channels{.red = static_cast<MTLTextureSwizzle>(MTLTextureSwizzleRed + outline.channel)};
+    const id<MTLTexture> mask = recorder.storing.kept([&] { return scheduling::required(levels_of(borrowed(outline.mask), 0U, 1U, channels), "the mask has no view of its channel"); });
     const imaging_outline drawn{.domain = recorder.domain.relief, .boundary = {.level = level}};
-    const auto edges = recorder.run(imaging_outline_plan, drawn, raster, {{imaging_outline_role_mask, mask}}, {{imaging_outline_role_distance, nil}});
+    const auto edges = recorder.run(imaging_outline_plan,
+        drawn,
+        raster,
+        {{imaging_outline_role_mask, mask}, {imaging_outline_role_coverage, borrowed(bounds.positions)}, {imaging_outline_role_charts, borrowed(bounds.charts)}},
+        {{imaging_outline_role_distance, nil}});
     const auto search = region_search(recorder.domain, {.low = level, .high = INFINITY, .diagonal = outline.diagonal, .capacity = outline.capacity});
-    const auto found = recorder.run(imaging_regions_plan, search, raster, {{imaging_region_role_values, mask}}, {{imaging_region_role_numbers, nil}, {imaging_region_role_regions, nil}});
+    const auto found = recorder.run(imaging_regions_plan,
+        search,
+        raster,
+        {{imaging_region_role_values, mask}, {imaging_region_role_elements, borrowed(bounds.charts)}, {imaging_region_role_coverage, borrowed(bounds.positions)}},
+        {{imaging_region_role_numbers, nil}, {imaging_region_role_regions, nil}});
     const id<MTLBuffer> regions = found.buffer(imaging_region_role_regions);
     const auto capacity = regions.length / sizeof(Region);
     const id<MTLBuffer> rows = recorder.storing.room<material_set_unit>(capacity);
@@ -87,8 +83,11 @@ auto map_mask(Recorder& recorder, const material_outline& outline) -> Placement_
 }
 
 auto heights_from(Recorder& recorder, id<MTLTexture> normals, const Relief_relaxation& relaxation) -> id<MTLTexture> {
-    const imaging_relief asked{.domain = recorder.domain.relief, .relaxation = relaxation};
-    return recorder.run(imaging_relief_plan, asked, recorder.domain.raster, {{imaging_relief_role_normals, normals}}, {{imaging_relief_role_heights, nil}}).texture(imaging_relief_role_heights);
+    const auto& [texel, across, down] = recorder.domain.relief;
+    const simd_float2 extent{static_cast<float>(normals.width), static_cast<float>(normals.height)};
+    const imaging_relief asked{.domain = {.texel_size = recorder.domain.size() / extent, .across = across, .down = down}, .relaxation = relaxation};
+    return recorder.run(imaging_relief_plan, asked, MTLSizeMake(normals.width, normals.height, 1U), {{imaging_relief_role_normals, normals}}, {{imaging_relief_role_heights, nil}})
+        .texture(imaging_relief_role_heights);
 }
 
 }
@@ -177,7 +176,7 @@ auto Domain::region(const Tile& tile, std::uint32_t stride, metal_grid_origin co
 
 // --- [START]
 
-auto Environment::samples() const -> std::array<id<MTLTexture> _Nullable, 10U> {
+auto Environment::samples() const -> std::array<id<MTLTexture> _Nullable, 9U> {
     return {
         borrowed(given.relief),
         borrowed(given.normals),
@@ -187,8 +186,7 @@ auto Environment::samples() const -> std::array<id<MTLTexture> _Nullable, 10U> {
         borrowed(given.runoff),
         borrowed(given.hardness),
         borrowed(given.supply),
-        borrowed(given.mesh),
-        borrowed(outline ? outline->mask : nullptr)
+        borrowed(given.mesh)
     };
 }
 
@@ -222,14 +220,12 @@ auto placement_bytes(const Domain& domain, const Environment& environment) -> He
     constexpr auto drawn = sizeof(simd_float4) + sizeof(simd_uint4);
     constexpr auto integrating = pyramid_share * (sizeof(simd_float2) + sizeof(float)) + sizeof(float);
     constexpr auto labeling = 5.0 * sizeof(std::uint32_t);
-    constexpr auto going_on = 4.0 * sizeof(std::uint16_t);
     const auto texels = domain.all().texels();
     const bool pictured = environment.outline && environment.outlines == nil;
     const bool raised = environment.given.relief == nullptr && environment.given.normals != nullptr;
-    const auto painting = labeling + (domain.bounds.positions != nullptr ? going_on : 0.0);
     return {
         .kept = texels * ((pictured ? drawn + region_bytes() : 0.0) + (raised ? sizeof(float) : 0.0)) + static_cast<double>(environment.outlines.length + environment.units.length),
-        .working = texels * std::max(pictured ? painting : 0.0, raised ? integrating : 0.0)
+        .working = texels * std::max(pictured ? labeling + domain.nearest_bytes() : 0.0, raised ? integrating : 0.0)
     };
 }
 

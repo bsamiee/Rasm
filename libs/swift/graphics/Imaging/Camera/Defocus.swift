@@ -2,31 +2,32 @@ public import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
-public import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_defocus {
-    public init(
-        through lens: Lens, glass: Lens_glass = .clear, sharp zone: SIMD2<Float> = .zero, strength: SIMD2<Float> = .one, channels: SIMD4<Float> = .one, radius: Float = 0, limit: Float,
-        highlights: Float = 0, detail: Float = 10, highlightDetail: Float = 32, time: Float = 0, border: metal_wrap_mode_code = .clamp
-    ) {
-        self.init(
-            lens: lens, glass: glass, zone: .init(x: zone.x, y: zone.y), strength: .init(x: strength.x, y: strength.y),
-            channel_scale: .init(x: channels.x, y: channels.y, z: channels.z, w: channels.w), radius: radius, limit: limit, highlights: highlights, detail: detail,
-            highlight_detail: highlightDetail, time: time, border: border)
-    }
-
     public func plan(
         of scene: any MTLTexture, following fields: Data = Data(), over pictures: [any MTLTexture] = [], reading measures: [imaging_defocus_role: any MTLTexture] = [:], into picture: any MTLTexture
     ) -> Pass.Plan {
         let followed = pictures.enumerated().compactMap { index, texture in
             imaging_defocus_role(rawValue: imaging_defocus_role.followed.rawValue + UInt32(index)).map { role in (role, texture) }
         }
-        let bound = measures.merging(followed) { stated, _ in stated }.merging([.scene: scene]) { _, light in light }
-        return Pass.Plan(reading: bound.mapValues { texture in .texture(texture) }, writing: [.picture: .texture(picture)], library: .imaging) { request, storage, size, refusal in
+        return plan(reading: measures.merging(followed) { stated, _ in stated }.merging([.scene: scene]) { _, light in light }, following: fields, writing: .picture, into: picture)
+    }
+
+    public func plan(of shapes: imaging_defocus_shapes, through opening: (any MTLTexture)? = nil, into sheet: any MTLTexture) -> Pass.Plan {
+        plan(reading: [.aperture: opening].compactMapValues(\.self), drawing: shapes, writing: .shapes, into: sheet)
+    }
+
+    private func plan(
+        reading bound: [imaging_defocus_role: any MTLTexture], following fields: Data = Data(), drawing shapes: imaging_defocus_shapes = .init(), writing role: imaging_defocus_role,
+        into picture: any MTLTexture
+    ) -> Pass.Plan {
+        Pass.Plan(reading: bound.mapValues { texture in .texture(texture) }, writing: [role: .texture(picture)], library: .imaging) { request, storage, size, refusal in
             unsafe fields.withUnsafeBytes { chain in
-                unsafe withUnsafePointer(to: imaging_defocus_shot(fields: chain.isEmpty ? nil : chain.baseAddress, defocus: self)) { shot in unsafe imaging_defocus_plan(shot, request, storage, size, refusal) }
+                unsafe withUnsafePointer(to: imaging_defocus_shot(fields: chain.isEmpty ? nil : chain.baseAddress, defocus: self, shapes: shapes)) { shot in
+                    unsafe imaging_defocus_plan(shot, request, storage, size, refusal)
+                }
             }
         }
     }

@@ -3,15 +3,17 @@
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/control.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/composition.h"
+#include "graphics/materials/aggregates/heap.h"
 #include "graphics/materials/structure/blades.h"
+#include "graphics/materials/structure/impressions.h"
 #include "graphics/materials/structure/ridges.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
@@ -26,7 +28,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_leaf_lobes = 9, material_leaf_meshes = 4, material_leaf_colonies = 2, material_shoot_nodes = 32 };
+enum { material_leaf_lobes = 9, material_leaf_meshes = 4, material_shoot_nodes = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -42,10 +44,12 @@ typedef enum __attribute__((enum_extensibility(closed))) material_vein_course : 
     material_vein_course_forked MEANING("Veins fan out from the foot and fork in two, as in ginkgo")
 } material_vein_course;
 
-typedef enum __attribute__((enum_extensibility(closed))) material_variegation_origin : uint32_t {
-    material_variegation_origin_margin MEANING("From the margin inward, as in ivy and hosta"),
-    material_variegation_origin_midrib MEANING("From the main vein outward, as in dumb cane")
-} material_variegation_origin;
+typedef enum __attribute__((enum_extensibility(closed))) material_leaf_origin : uint32_t {
+    material_leaf_origin_blade MEANING("Everywhere, each place in its own turn, as a leaf goes in autumn"),
+    material_leaf_origin_margin MEANING("From the margin inward, as the pallor of ivy and hosta and the scorch of a dry summer"),
+    material_leaf_origin_midrib MEANING("From the main veins outward, as in dumb cane"),
+    material_leaf_origin_bite MEANING("From the rim of what was eaten")
+} material_leaf_origin;
 
 // --- [GROWTH]
 
@@ -122,17 +126,6 @@ typedef struct SUBJECT(light) material_leaf_tissue {
 #endif
 } material_leaf_tissue;
 
-typedef struct SUBJECT(color) material_variegation {
-    material_leaf_tissue tissue MEANING("Tissue without green");
-    material_variegation_origin origin MEANING("Border it spreads from");
-    float reach PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance from that border it spreads, 0 for none") USUAL(0.0F, 0.05F);
-    float flaming PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far that distance differs from one side vein to the next");
-    float tongues PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that distance it falls short beside a side vein, 0 for an even front and 1 for tongues between veins");
-#ifdef __METAL_VERSION__
-    auto passed(const float beside, const float inward, const struct Leaf_net& veins, const uint field) const -> float;
-#endif
-} material_variegation;
-
 typedef struct SUBJECT(light) material_leaf_face {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the bare skin");
     float relief PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rise of a vein out of this face over its diameter, negative for a furrow");
@@ -143,39 +136,42 @@ typedef struct SUBJECT(light) material_leaf_face {
 
 // --- [CHANGE]
 
-typedef struct SUBJECT(age) material_senescence {
-    float fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the blade that has lost its green");
-    float dying PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it that has dried and died");
-    float softness PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Share of that change a place passes through at once, sharp fronts near 0") USUAL(0.05F, 0.6F);
-    float guard PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance from the larger veins over which green lasts") USUAL(0.0F, 0.004F);
-    float inward PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How far the margin turns ahead of the middle, in deviations between places") USUAL(0.0F, 2.0F);
-    float mottling PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Difference between places, in the same deviations") USUAL(0.2F, 1.5F);
+typedef struct SUBJECT(age) material_leaf_change {
+    material_leaf_tissue tissue MEANING("Tissue it turns into");
+    material_leaf_origin origin MEANING("Where it starts");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the blade it took, or of its reach from where it starts");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance it goes from a margin, a vein or a bite") USUAL(0.0F, 0.05F);
+    float softness PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Share of the change a place passes through at once, sharp fronts near 0") USUAL(0.05F, 0.6F);
+    float guard PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance from the larger veins over which it comes last, leaving tongues between them") USUAL(0.0F, 0.004F);
+    float inward PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How far the margin goes ahead of the middle where it starts everywhere, in deviations between places") USUAL(0.0F, 2.0F);
+    float flaming PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Difference from the field between two side veins to the next, in those deviations, each of which doubles a reach") USUAL(0.0F, 1.0F);
+    float mottling PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Difference between places, in the same deviations") USUAL(0.0F, 1.5F);
     float mottle PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Size of such a place") USUAL(0.005F, 0.05F);
+    field_response course PARAMETER(parameter_unit_one, 0.0F, 1.0F, "That share by the years since the leaf fell. The one above while it hangs, or where no point is stated")
+        FOLLOWS(parameter_unit_year, 0.0F, 100.0F);
 #ifdef __METAL_VERSION__
-    auto rank(const Surface_location at, const float guarded, const float outward, const uint field) const -> float;
-
-    auto passed(const float share, const float order) const -> float { return smootherstep(metal::saturate((share * (1.0F + softness) - order) / softness)); }
+    auto passed(const Surface_location at, const struct Leaf_net& veins, const float4 from, const float age, const uint field) const -> float;
 #endif
-} material_senescence;
+} material_leaf_change;
+
+ROWS(material_leaf_change);
 
 typedef struct SUBJECT(age) material_leaf_colony {
     material_leaf_tissue tissue MEANING("Tissue it leaves behind");
+    material_marks spots MEANING("Where the colonies stand, how large they are and how far they rise");
     packed_float3 color COLOR("Color of what grows on the face, linear Rec.709");
     float growth PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of light its threads turn back, 0 for a spot within the tissue");
     float killing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tissue it has changed");
-    float share PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Area the colonies would take side by side over that of the blade") USUAL(0.0F, 1.0F);
-    float size PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Diameter of the largest") USUAL(0.001F, 0.03F);
-    float least PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Diameter of the smallest over that") USUAL(0.1F, 0.7F);
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Deviation of an outline over its radius");
+    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Deviation of an outline over the radius of the largest");
     float fade PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance over which it thins out at its rim");
     float halo PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance beyond it over which the green goes") USUAL(0.0F, 0.004F);
     float barred PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the veins stay clear of it, 0 for a growth that crosses them");
-    float relief PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Rise of the colony above the face") USUAL(-0.0002F, 0.0005F);
-    uint32_t seed SEED("Draw of the colonies");
 #ifdef __METAL_VERSION__
-    auto grown(const Surface_location at, const Dual<2>& veins) const -> struct Leaf_mark;
+    auto grown(const Surface_location at, const Dual<2>& veins, const float mass, const struct Leaf_growth& before) const -> struct Leaf_growth;
 #endif
 } material_leaf_colony;
+
+ROWS(material_leaf_colony);
 
 typedef struct ROLE(substance, 0.25F) SUBJECT(form) material_leaf {
     material_leaf_form form;
@@ -183,15 +179,13 @@ typedef struct ROLE(substance, 0.25F) SUBJECT(form) material_leaf {
     material_leaf_face upper;
     material_leaf_face lower;
     material_leaf_tissue living MEANING("Tissue of the growing blade");
-    material_leaf_tissue turned MEANING("Tissue once its green has gone");
-    material_leaf_tissue dead MEANING("Tissue that has dried");
     material_leaf_tissue wood MEANING("Tissue of the veins and the stalk");
-    material_variegation variegation MEANING("Sectors that never made green");
-    material_senescence senescence MEANING("Order in which the blade turns");
-    material_leaf_colony colonies MEANING("Mildew, rust, spots and galls")[material_leaf_colonies];
-    material_marks bites MEANING("Holes eaten through the blade, which the larger veins outlast");
+    material_leaf_change_rows changes MEANING("What turned it, each over the ones before: pale sectors, autumn, scorch, the brown rim of a bite");
+    material_leaf_colony_rows colonies MEANING("Mildew, rust, spots and galls");
+    material_marks bites MEANING("What was eaten. A vein thicker than a bite is deep outlasts it");
     float nibbling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Holes anywhere at 0, bites that start from the margin at 1");
     float skeleton PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tissue between the finest veins that has rotted away");
+    float rotting PARAMETER(parameter_unit_year, 0.0F, 100.0F, "Years in which a fallen leaf rots to a third, a fifth leaching out before its tissue goes. 0 for one that lasts") USUAL(0.0F, 5.0F);
     packed_float2 middle PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place of the middle of the blade, right and down");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction from the stalk to the tip");
     float mass PARAMETER(parameter_unit_kilogram_per_square_meter, 0.0F, 0.5F, "Dry matter in a square meter of blade") USUAL(0.03F, 0.15F);
@@ -200,7 +194,6 @@ typedef struct ROLE(substance, 0.25F) SUBJECT(form) material_leaf {
     float spongy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the air between cells in the lower half, more giving a paler lower face") USUAL(0.5F, 1.0F);
     float ior PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Refractive index of the skin") USUAL(1.4F, 1.5F);
     uint32_t beneath PARAMETER(parameter_unit_one, 0, 1, "The upper face at 0, the lower at 1");
-    uint32_t reserved;
     STAGE
 } material_leaf;
 
@@ -299,16 +292,13 @@ struct Leaf_net {
     uint areole = 0U;
 };
 
-struct Leaf_mark {
-    Dual<2> rim = -INFINITY;
-    Dual<2> cover = 0.0F;
-    float halo = 0.0F;
-};
-
-struct Leaf_skin {
-    shading::Stacked_light light;
-    float4 fuzz;
-    float bare MEANING("Share of the skin no wax, down or growth covers");
+struct Leaf_growth {
+    float halo MEANING("Share of its green the blade lost to colonies nearby") = 0.0F;
+    float kept MEANING("Share of the tissue none of them changed") = 1.0F;
+    float bare MEANING("Share of the skin they leave open") = 1.0F;
+    Pigment tissue MEANING("What the rest became") = {0.0F, 0.0F};
+    Pigment threads MEANING("What grows on the skin") = {0.0F, 0.0F};
+    float4 fuzz = 0.0F;
     Dual<2> rise = 0.0F;
 };
 
@@ -456,7 +446,8 @@ inline auto material_venation::sampled(const Surface_location at, const Leaf_pla
         return vein(rungs.nearest() * rung, cross, pixel, rung, rung);
     };
     const Leaf_veins branches = looping > 0.0F && course == material_vein_course_side ? arched() : vein(beside, girth, pixel, sides.gap, sides.gap);
-    const Leaf_veins larger = vein(blade.beside, sqrt(1.0F - blade.run) * (midrib * blade.size), pixel) + branches + (cross * rung > 0.0F ? joined() : Leaf_veins{});
+    const Leaf_veins larger =
+        vein(blade.beside, sqrt(1.0F - blade.run) * (midrib * blade.size), pixel) + branches + (cross * rung > 0.0F ? with<&Leaf_veins::nearest>(joined(), INFINITY) : Leaf_veins{});
     const Dual<2> cushion = share * (1.0F - share) * (4.0F * domed) + (1.0F - domed) * (2.0F / 3.0F) + hidden(sides.between.below, 16.0F / 3.0F, domed.value);
     const Leaf_net coarse{larger, share, cushion, domed.value, domed.value, sides.between.name, sides.between.name};
     const auto meshed = [&] {
@@ -483,52 +474,60 @@ inline auto material_leaf_tissue::pigment(const float mass) const -> Pigment {
     return {Band_spectrum(shorter * contents + mass * dry_shorter, longer * contents + mass * dry_longer), air / (1.0F - air)};
 }
 
-inline auto material_senescence::rank(const Surface_location at, const float guarded, const float outward, const uint field) const -> float {
+static inline auto answered(const field_response answer, const float level, const float otherwise) -> float {
+    return metal::isfinite(level) && answer.knots.count > 0U ? metal::saturate(answer(level).x) : otherwise;
+}
+
+inline auto material_leaf_change::passed(const Surface_location at, const Leaf_net& veins, const float4 from, const float age, const uint field) const -> float {
     constexpr float held_back = 2.5F;
-    const float late = held_back * metal::exp(-safe_div(guarded, guard, INFINITY));
-    const float strayed = mottling * mottle > 0.0F ? mottling * wander(at.point, mottle, brownian, 1.0F, at.footprint(), field).standard().x : 0.0F;
-    return normal_survival(inward * outward * outward - late - strayed);
-}
-
-inline auto material_variegation::passed(const float beside, const float inward, const Leaf_net& veins, const uint field) const -> float {
-    const float uneven = 1.0F + flaming * veins.resolved * (2.0F * unit_draws(veins.interval, field, 7U).x - 1.0F);
-    const float front = reach * uneven * (1.0F - tongues * (1.0F - veins.cushion.value));
-    return reach > 0.0F ? metal::smoothstep(-0.1F, 0.1F, (front - (origin == material_variegation_origin_midrib ? beside : inward)) / reach) : 0.0F;
-}
-
-inline auto material_leaf_colony::grown(const Surface_location at, const Dual<2>& veins) const -> Leaf_mark {
-    const auto spotted = [&]() -> Leaf_mark {
-        const Dual<2> strayed = raggedness > 0.0F ? undulation(at, float3(0.35F * size), branch(seed, 1U)) * raggedness : Dual<2>();
-        const Boolean_model law{.share = share, .size = size, .least = least, .stray = 2.0F * raggedness + safe_div(2.0F * halo, size * least)};
-        const Leaf_mark found = boolean_fold<2>(
-            law.within(boolean_visits, at),
-            at,
-            branch(seed, 2U),
-            Leaf_mark{},
-            [&](const Leaf_mark seen, const Boolean_element<2> mark) { return Leaf_mark{max(seen.rim, (1.0F + strayed - length(mark.local)) * mark.radius)}; },
-            [&](const Leaf_mark prior, const Leaf_mark drawn, const Boolean_level sieve) {
-                const Dual<2> area = drawn.rim.value > -INFINITY ? shape_coverage(-drawn.rim, fade) * sieve.seen : Dual<2>();
-                return Leaf_mark{max(prior.rim, drawn.rim), prior.cover + (1.0F - prior.cover) * (area + sieve.covered())};
-            });
-        return {found.rim, found.cover * (1.0F - barred * veins), metal::saturate(1.0F + safe_div(found.rim.value, halo, float(found.rim.value > 0.0F) - 1.0F))};
+    const bool spread = origin == material_leaf_origin_blade;
+    const float taken = answered(course, age, share);
+    const auto turned = [&] {
+        const float drawn = flaming > 0.0F ? flaming * veins.resolved * normal_quantile(unit_draws(veins.interval, field, 7U).x) : 0.0F;
+        const float stray = drawn + (mottling * mottle > 0.0F ? mottling * rough(at, mottle, brownian, field).value : 0.0F);
+        const float late = held_back * metal::exp(-safe_div(veins.veins.nearest.value, guard, INFINITY));
+        const float distance = from[uint(origin)];
+        const float order = spread ? normal_survival(inward * distance * distance + stray - late) : distance / (reach * metal::exp2(stray)) + late;
+        return smootherstep(metal::saturate((taken * (1.0F + softness) - order) / softness));
     };
-    return share * size > 0.0F ? spotted() : Leaf_mark{};
+    return taken > 0.0F && (spread || reach > 0.0F) ? turned() : 0.0F;
+}
+
+static inline auto veil(const float3 color, const float share) -> Pigment { return Pigment::from(color, share / (1.0F - share)); }
+
+[[gnu::always_inline]] inline auto material_leaf_colony::grown(const Surface_location at, const Dual<2>& veins, const float mass, const Leaf_growth& before) const -> Leaf_growth {
+    const auto spotted = [&]() -> Leaf_growth {
+        const auto strayed = [&](const uint axis) { return undulation(at, float3(0.35F * spots.size), branch(spots.seed, axis)) * (0.5F * raggedness * spots.size); };
+        const Surface_location ragged = raggedness > 0.0F ? at.moved(float3(1.0F, 0.0F, 0.0F), strayed(1U)).moved(float3(0.0F, 1.0F, 0.0F), strayed(2U)) : at;
+        const Impression found = spots.landed(ragged, 0.0F, [](const Surface_location) { return Dual<2>(1.0F); }, 1.0F, 0.0F, metal::max(halo, 0.5F * fade));
+        const Dual<2> cover = mix(found.pressed, shape_coverage(found.wall, fade), frequency_clamp(at.footprint() / spots.size)) * (1.0F - barred * veins);
+        const float killed = killing * cover.value;
+        const float threads = growth * cover.value;
+        return {
+            metal::max(before.halo, metal::saturate(1.0F - safe_div(found.wall.value, halo, float(found.wall.value >= 0.0F)))),
+            before.kept * (1.0F - killed),
+            before.bare * (1.0F - threads),
+            mix(before.tissue, tissue.pigment(mass), killed),
+            before.threads + veil(float3(color), threads),
+            threads > before.fuzz.a ? float4(float3(color), threads) : before.fuzz,
+            before.rise + found.rise * (1.0F - barred * veins)
+        };
+    };
+    return spots.active() ? spotted() : before;
 }
 
 // --- [BLADE]
 
 [[gnu::always_inline]] inline auto material_leaf::operator()(const Surface_state held) const -> Surface_state {
-    const float2 heading = bearing(direction);
-    const Dual<2> along = plane_axis(held.stock, heading) - metal::dot(float2(middle), heading) + 0.5F * form.length;
-    const Dual<2> across = plane_axis(held.stock, float2(-heading.y, heading.x)) - metal::dot(float2(middle), float2(-heading.y, heading.x));
-    const Surface_location at = Surface_location::of({{{along, across, Dual<2>()}}});
+    const auto place = metal::transpose(rotation(direction)) * (in_plane(held.stock) - float2(middle));
+    const Dual<2> along = place[0] + 0.5F * form.length;
+    const Surface_location at = Surface_location::of({{{along, place[1], Dual<2>()}}});
     const float pixel = at.footprint();
-    const Leaf_place blade = form.laid(along, across);
+    const Leaf_place blade = form.laid(along, place[1]);
     const Leaf_net net = blade.margin.value < form.tooth + pixel ? veins.sampled(at, blade) : Leaf_net{};
     const Dual<2> margin = form.cut(blade.margin, blade.reach, net, pixel, veins.spacing);
     const bool stalked = form.stalk * veins.midrib > 0.0F;
     const Leaf_veins stem = stalked ? vein(blade.aside, blade.girth * veins.midrib, pixel).ending(blade.behind) : Leaf_veins{};
-    const Dual<2> edge = stalked ? min(margin, blade.stalk(veins.midrib)) : margin;
 
     const auto eaten = [&] {
         const float2 outward = planar_normal(at, margin);
@@ -536,68 +535,63 @@ inline auto material_leaf_colony::grown(const Surface_location at, const Dual<2>
             const float inland = -margin.value - metal::dot(outward, mark.point.xy - at.point.xy);
             return Dual<2>(metal::mix(1.0F, metal::saturate(1.0F - 2.0F * inland / bites.size), nibbling));
         };
-        return bites.landed(at, 0.0F, nearby, 1.0F).pressed * shape_coverage(0.25F * bites.size - net.veins.nearest, pixel).value;
+        return bites.landed(at, 0.0F, nearby, 1.0F, thickness, 0.5F * bites.size);
     };
-    const Dual<2> bitten = bites.active() && margin.value < pixel ? eaten() : Dual<2>();
-    const float rotten = metal::mix(skeleton, float(unit_draws(net.areole, veins.seed, 6U).x < skeleton), net.fine);
-    const float standing = shape_coverage(margin).value * (1.0F - bitten.value) * (1.0F - rotten * (1.0F - net.veins.cover.value));
+    const Impression bitten = bites.active() && margin.value < pixel ? eaten() : Impression{};
+    const float gone = metal::isfinite(held.age) ? metal::max(skeleton, 1.0F - 1.25F * metal::exp(-safe_div(held.age, rotting))) : skeleton;
+    const float rotten = metal::mix(gone, float(unit_draws(net.areole, veins.seed, 6U).x < gone), net.fine);
+    const float standing = shape_coverage(margin).value * (1.0F - rotten * (1.0F - net.veins.cover.value));
     const float occupied = metal::max(standing, stem.cover.value);
     const float stalk = safe_div(stem.cover.value, occupied);
     const float woody = metal::max(net.veins.cover.value, stalk);
 
-    const auto found = collected<material_leaf_colonies>([&](const uint index) { return colonies[index].grown(at, net.veins.cover); });
-    const Steps<material_leaf_colonies> each_colony{};
-    const float order = senescence.rank(at, net.veins.nearest.value, blade.outward.value, branch(veins.seed, 1U));
-    const float faded = fold(each_colony, senescence.passed(senescence.fading, order), [&](const uint index, const float before) { return metal::max(before, found[index].halo); });
-    const Pigment grown = mix(living.pigment(mass), variegation.tissue.pigment(mass), variegation.passed(blade.beside.value, -margin.value, net, veins.seed));
-    const Pigment aged = mix(mix(grown, turned.pigment(mass), faded), dead.pigment(mass), senescence.passed(senescence.dying, order));
-    const Pigment infected =
-        fold(each_colony, aged, [&](const uint index, const Pigment before) { return mix(before, colonies[index].tissue.pigment(mass), colonies[index].killing * found[index].cover.value); });
+    const Leaf_growth growth = fold(Steps<field_rows_limit>(colonies.count), Leaf_growth{}, [&](const uint index, const thread Leaf_growth& before) {
+        const material_leaf_colony own = colonies.first[index];
+        return own.grown(at, net.veins.cover, mass, before);
+    });
+    const float4 from(blade.outward.value, -margin.value, blade.beside.value, bitten.wall.value);
+    const Pigment green = with<&material_leaf_tissue::chlorophyll>(living, living.chlorophyll * (1.0F - growth.halo)).pigment(mass);
+    const Pigment aged = fold(Steps<field_rows_limit>(changes.count), green, [&](const uint index, const Pigment before) {
+        const material_leaf_change own = changes.first[index];
+        return mix(before, own.tissue.pigment(mass), own.passed(at, net, from, held.age, branch(veins.seed, 1U)));
+    });
     const float veined = metal::max(1.0F + (upper.relief + lower.relief) * net.veins.rise.value / thickness, 0.0F);
     const float amount = metal::mix(veined, metal::max(stem.rise.value / thickness, 1.0F), stalk);
-    const Pigment tissue = mix(infected, wood.pigment(mass), woody) * amount;
+    const Pigment tissue = mix(aged * growth.kept + growth.tissue, wood.pigment(mass), woody) * amount;
 
     const auto half_of = [&](const uint side) { return Pigment{tissue.absorption * (side > 0U ? 1.0F - palisade : palisade), tissue.scattering * (side > 0U ? spongy : 1.0F - spongy)}; };
-    const auto veil = [](const float3 color, const float share) { return Pigment::from(color, share / (1.0F - share)); };
-    const auto bloom = [&](const material_leaf_face side) { return veil(float3(side.covering), side.covered); };
-    const uint far = 1U - beneath;
+    const auto bloom = [](const material_leaf_face side) { return veil(float3(side.covering), side.covered); };
     const material_leaf_face face = beneath > 0U ? lower : upper;
     const material_leaf_face other = beneath > 0U ? upper : lower;
-    const Leaf_skin bare{
-        shading::Stacked_light{}.under(bloom(other)).under(half_of(far)).under(half_of(beneath)).under(bloom(face)), float4(float3(face.covering), face.covered * face.upright), 1.0F - face.covered
-    };
-    const Leaf_skin skin = fold(each_colony, bare, [&](const uint index, const Leaf_skin before) {
-        const material_leaf_colony own = colonies[index];
-        const float threads = own.growth * found[index].cover.value;
-        const float3 color(own.color);
-        return Leaf_skin{
-            before.light.under(veil(color, threads)), threads > before.fuzz.a ? float4(color, threads) : before.fuzz, before.bare * (1.0F - threads), before.rise + found[index].cover * own.relief
-        };
-    });
+    const auto light = shading::Stacked_light{}.under(bloom(other)).under(half_of(1U - beneath)).under(half_of(beneath)).under(bloom(face) + growth.threads);
+    const float4 down(float3(face.covering), face.covered * face.upright);
     const auto formed = with<&metal_surface_properties::ior,
         &metal_surface_properties::roughness,
         &metal_surface_properties::opacity,
         &metal_surface_properties::thickness,
         &metal_surface_properties::fuzz,
-        &metal_surface_properties::fuzz_roughness>(
-        shading::lit_through(dielectric_surface(), skin.light), ior, metal::mix(1.0F, face.roughness, skin.bare), occupied, thickness * amount, skin.fuzz, 0.3F);
+        &metal_surface_properties::fuzz_roughness>(shading::lit_through(dielectric_surface(), light),
+        ior,
+        metal::mix(1.0F, face.roughness, (1.0F - face.covered) * growth.bare),
+        occupied,
+        thickness * amount,
+        growth.fuzz.a > down.a ? growth.fuzz : down,
+        0.3F);
 
     const Dual<2> waved = form.ripple > 0.0F ? undulation(at, float3(form.wavelength), branch(veins.seed, 8U)) * form.ripple : Dual<2>();
     const Dual<2> cupped = (squared(blade.outward) * (waved + form.cup) + net.cushion * form.quilting) * (1.0F - 2.0F * float(beneath)) + net.veins.rise * face.relief;
-    const auto kind = skin.bare < 0.75F * bare.bare ? material_leaf_constituent_growth : woody > 0.5F ? material_leaf_constituent_vein : material_leaf_constituent_blade;
-    return held.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::constituent>(formed, bitten.value > 0.0F ? max(edge, (bitten - 0.5F) * pixel) : edge, uint(kind))
-        .raised((stalk > 0.5F ? 0.5F * stem.rise : cupped) + skin.rise);
+    const auto kind = growth.bare < 0.75F ? material_leaf_constituent_growth : woody > 0.5F ? material_leaf_constituent_vein : material_leaf_constituent_blade;
+    const Surface_state whole = held.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::constituent, &Surface_state::constituent_edge>(
+        formed, stalked ? min(margin, blade.stalk(veins.midrib)) : margin, uint(kind), -min(net.veins.nearest, FLT_MAX));
+    return pierced(whole.raised((stalk > 0.5F ? 0.5F * stem.rise : cupped) + growth.rise), bitten);
 }
 
 // --- [SHOOT]
 
 [[gnu::always_inline]] inline auto material_shoot::operator()(const Surface_state held) const -> Surface_state {
-    const float2 heading = bearing(direction);
-    const float2 aside(-heading.y, heading.x);
-    const Dual<2> back = plane_axis(held.stock, heading) - metal::dot(float2(tip), heading);
-    const Dual<2> across = plane_axis(held.stock, aside) - metal::dot(float2(tip), aside);
+    const auto place = metal::transpose(rotation(direction)) * (in_plane(held.stock) - float2(tip));
     const float pixel = held.stock.footprint();
-    const auto stem = along_arc(back, across, bend);
+    const auto stem = along_arc(place[0], place[1], bend);
     const Leaf_veins twig = vein(stem[1], width + thickening * max(stem[0], 0.0F), pixel).ending(max(-stem[0], stem[0] - length));
     const auto rind = shading::lit_through(dielectric_surface(), shading::Stacked_light{}.under(leaf.wood.pigment(leaf.mass) * metal::max(twig.rise.value / leaf.thickness, 1.0F)));
     const auto bark =
@@ -607,49 +601,44 @@ inline auto material_leaf_colony::grown(const Surface_location at, const Dual<2>
     const uint nodes = Steps<material_shoot_nodes>(length / internode).count;
     const float2 end = leaf.form.stalk_end();
     const float span = leaf.form.stalk + leaf.form.length + 0.5F * leaf.form.width;
-    const auto answered = [](const field_response answer, const float node) { return answer.knots.count > 0U ? metal::saturate(answer(node).x) : 1.0F; };
-    return fold(Steps<2U * material_shoot_nodes>(2U * nodes), bare, [&](const uint index, const Surface_state under) -> Surface_state {
+    return fold(Steps<2U * material_shoot_nodes>(2U * nodes), bare, [&](const uint index, const thread Surface_state& under) -> Surface_state {
         const uint node = nodes - 1U - index / 2U;
         const uint side = index & 1U;
         const uint name = branch(branch(seed, node), side);
         const float4 stray = disorder * (2.0F * unit_draws(name) - 1.0F);
-        const float place = float(node);
-        const float size = answered(growth, place) * (1.0F - 0.5F * (disorder + stray.x));
-        const float distance = internode * (place + 0.5F + 0.5F * stray.y);
+        const float order = float(node);
+        const float size = answered(growth, order, 1.0F) * (1.0F - 0.5F * (disorder + stray.x));
+        const float distance = internode * (order + 0.5F + 0.5F * stray.y);
         const float2 foot = arc_point(distance, bend);
-        const float2 way = -bearing(distance * bend - (side > 0U ? angle : -angle) * (1.0F + 0.5F * stray.z));
-        const Dual<2> beyond = (back - foot.x) * (1.0F / size);
-        const Dual<2> beside = (across - foot.y) * (1.0F / size);
         const auto grown = [&] {
-            const float lobed = answered(lobing, place);
+            const float lobed = answered(lobing, order, 1.0F);
             const auto form = with<&material_leaf_form::notch, &material_leaf_form::webbing, &material_leaf_form::tooth>(
                 leaf.form, leaf.form.notch * lobed, metal::mix(1.0F, leaf.form.webbing, lobed), leaf.form.tooth * lobed);
             const auto own = with<&material_leaf::form, &material_leaf::veins, &material_leaf::living, &material_leaf::bites, &material_leaf::middle, &material_leaf::direction>(leaf,
                 form,
                 with<&material_venation::seed>(leaf.veins, branch(leaf.veins.seed, name)),
-                with<&material_leaf_tissue::chlorophyll>(leaf.living, leaf.living.chlorophyll * answered(greening, place)),
-                with<&material_marks::share, &material_marks::seed>(leaf.bites, leaf.bites.share * answered(grazing, place), branch(leaf.bites.seed, name)),
+                with<&material_leaf_tissue::chlorophyll>(leaf.living, leaf.living.chlorophyll * answered(greening, order, 1.0F)),
+                with<&material_marks::share, &material_marks::seed>(leaf.bites, leaf.bites.share * answered(grazing, order, 1.0F), branch(leaf.bites.seed, name)),
                 float2(0.5F * form.length, 0.0F),
                 0.0F);
-            const auto local = Surface_location::of({{{beyond * way.x + beside * way.y + end.x, beside * way.x - beyond * way.y + end.y, Dual<2>()}}});
+            const float2 way = -bearing(distance * bend - (side > 0U ? angle : -angle) * (1.0F + 0.5F * stray.z));
+            const auto blade = metal::transpose(rotation(way)) * ((place - foot) * (1.0F / size)) + end;
+            const auto local = Surface_location::of({{{blade[0], blade[1], Dual<2>()}}});
             const Surface_state top = own(held.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat>(local, Dual<2>(), Dual<2>()));
             const float open = 1.0F - under.surface.opacity;
             const shading::Sheet behind = shading::sheet_light(under.surface) * float3(1.0F - open) + shading::Sheet{float3(0.0F), float3(open)};
             const auto through = with<&metal_surface_properties::opacity>(shading::lit_through(top.surface, laid_over(shading::sheet_light(top.surface), behind)), 1.0F);
-            const Dual<2> rise = under.coat + top.height * size + leaf.thickness;
             const Dual<2> outline = top.edge * size;
-            const Surface_state leafed = top.with<&Surface_state::surface,
-                &Surface_state::stock,
-                &Surface_state::height,
-                &Surface_state::coat,
-                &Surface_state::edge,
-                &Surface_state::contact,
-                &Surface_state::element,
-                &Surface_state::part>(through, held.stock, rise, rise, outline, 0.0F, name, node + 1U);
-            return covered(under, leafed, with<&Dual<2>::value>(shape_coverage(outline), top.surface.opacity));
+            return Heaped{.name = name}.over(under,
+                top.with<&Surface_state::surface, &Surface_state::height, &Surface_state::part>(through, top.height * size, node + 1U),
+                material_heap{.draping = 1.0F},
+                {.edge = outline},
+                with<&Dual<2>::value>(shape_coverage(outline), top.surface.opacity),
+                0.0F,
+                leaf.thickness);
         };
         const bool stands = size > 0.0F && (paired > 0U || (node & 1U) == side);
-        return stands && metal::length(float2(beyond.value, beside.value)) < span + pixel / size ? grown() : under;
+        return stands && metal::distance(place.value(), foot) < size * span + pixel ? grown() : under;
     });
 }
 

@@ -267,7 +267,7 @@ TEST_CASE("Every layer a caller gives is read, and one last pass alone encodes",
     CAPTURE(given, depth, airless, cloudy, fogs);
     const auto deck = overcast();
     const auto drawing = under(deck);
-    const std::array painted{effect_sky_fog{.samples = 1, .extinction = 0.01F, .thickness = 10}, effect_sky_fog{.samples = 1, .extinction = 0.01F, .thickness = 10}};
+    const std::array painted{effect_sky_fog{.extinction = 0.01F, .thickness = 10, .samples = 1, .colors = 1}, effect_sky_fog{.extinction = 0.01F, .thickness = 10, .samples = 1, .colors = 1}};
     auto scene = clear_day(width, height);
     scene.encoding.transfer = shading_color_transfer_srgb;
     scene.air.count = airless ? 0U : scene.air.count;

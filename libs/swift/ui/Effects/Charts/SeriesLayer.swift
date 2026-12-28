@@ -1,12 +1,12 @@
 internal import Algorithms
 internal import ChartsLayout
-internal import Color
+internal import Concurrency
 internal import MemberwiseInit
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
+public import ShadingLayout
 public import Vector
-internal import VectorLayout
+public import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,6 +21,7 @@ internal import VectorLayout
         public var across: ChartColumn = .rows
         public var width: Float = 2
         public var style: VectorStrokeStyle = .standard
+        public var medium: vector_medium? = nil
         public var color: SIMD4<Float> = SIMD4(0, 0, 0, 1)
         public var halo: Halo? = nil
     }
@@ -32,8 +33,17 @@ internal import VectorLayout
         public var colors: ColorScale
     }
 
+    @MemberwiseInit(.public) public struct Paper: Equatable, Sendable {
+        public var tooth: paper_tooth = .copy
+        public var heights: (any MTLTexture)? = nil
+        public var point: Float = 0.0254 / 72
+
+        public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.tooth, rhs.tooth) && lhs.heights === rhs.heights && lhs.point == rhs.point }
+    }
+
     @Init(label: "_") public var lines: [Line]
     public var bands: [Band] = []
+    public var paper: Paper = Paper()
 }
 
 @MemberwiseInit(.public) public struct WaveformLayer: ChartLayer {
@@ -47,32 +57,74 @@ internal import VectorLayout
 }
 
 private struct ReducedSeries {
-    let buckets: any MTLBuffer
     let plan: chart_buckets
-    let pass: Pass
+    let results: [chart_series_role: any MTLBuffer]
 }
 
 // --- [REDUCTION] -----------------------------------------------------------------------
 
+extension SeriesLayer.Line {
+    fileprivate var columns: (across: ChartColumn, up: ChartColumn) { (across.counted(along: up), up.counted(along: across)) }
+
+    fileprivate var count: Int { [across.count, up.count].compactMap(\.self).min() ?? 0 }
+
+    fileprivate var isAnchored: Bool { style.startTaper == 0 && style.endTaper == 0 && style.widths.isEmpty }
+}
+
 extension ChartPage {
-    fileprivate func reduced(_ series: [(across: ChartColumn, up: ChartColumn)], by size: Double, graph: inout PassGraph) throws(RenderingError) -> ReducedSeries {
-        let (plan, most) = (chart_buckets(over: geometry, page: Float(size)), Int(chart_most_buckets))
-        try RenderingError.require(1...most ~= Int(plan.count), .capacity(Int(plan.count), limit: most))
-        let buckets = try graph.buffer(of: chart_bucket.self, count: Int(plan.count) * series.count, label: "Chart.Buckets")
-        let rows = series.map { series in
-            let count = [series.across.count, series.up.count].compactMap(\.self).min() ?? 0
-            return chart_series(across: series.across.measured(from: frame.across.origin), up: series.up.measured(from: frame.up.origin), rows: UInt32(count), reserved: 0)
+    fileprivate func reduced(
+        _ lines: [SeriesLayer.Line], by size: Double, most: Int = Int(chart_most_buckets), making roles: [chart_series_role], ribbons: [vector_ribbon] = [], following stream: Pass.Plan.Stream? = nil,
+        graph: inout PassGraph
+    ) throws(RenderingError) -> ReducedSeries {
+        let plan = chart_buckets(over: geometry, page: Float(size), most: UInt32(most), from: frame.across.origin)
+        let columns = lines.map(\.columns)
+        let series = zip(lines, columns).map { line, columns in
+            chart_series(
+                across: columns.across.measured(from: frame.across.origin), up: columns.up.measured(from: frame.up.origin), rows: UInt32(line.count), anchored: line.isAnchored ? 1 : 0)
         }
-        let read = series.flatMap { series in series.across.buffers + series.up.buffers }.map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) }
-        let pass = EffectLibrary.pass(
-            "chart_series_buckets", buffers: [.buffer(buckets), .array(rows, accesses: read), .value(plan)],
-            grid: .cooperative(MTLSize(width: Int(plan.count), height: series.count, depth: 1), simdgroups: 1))
-        return ReducedSeries(buckets: buckets, plan: plan, pass: pass)
+        let joints = Int(plan.count) * Int(chart_joints_per_bucket)
+        let results = try roles.map { role throws(RenderingError) in
+            let bytes =
+                switch role {
+                case .buckets: Int(plan.count) * MemoryLayout<chart_bucket>.stride
+                case .joints: joints * MemoryLayout<vector_joint>.stride
+                case .distances: joints * MemoryLayout<Float>.stride
+                case .counts: 3 * MemoryLayout<UInt32>.stride
+                case .runs: Int(plan.runs) * MemoryLayout<vector_ribbon>.stride
+                case .anchors: Int(chart_anchors_per_line) * MemoryLayout<chart_anchor>.stride
+                }
+            return (role, try graph.buffer(of: UInt8.self, count: lines.count * bytes, label: "Chart.Series"))
+        }
+        let held = Dictionary(uniqueKeysWithValues: results)
+        try graph.encode(
+            Pass.Plan(
+                size: SIMD2(1, 1), writing: held.mapValues { buffer in .buffer(buffer) }, stream: stream, library: .bundle(EffectLibrary.bundle),
+                reaching: columns.flatMap { columns in columns.across.buffers + columns.up.buffers }
+            ) { [geometry] request, storage, size, refusal in
+                unsafe series.withUnsafeBufferPointer { series in
+                    unsafe ribbons.withUnsafeBufferPointer { ribbons in
+                        let drawing = unsafe chart_series_drawing(frame: geometry, buckets: plan, count: UInt32(series.count), series: series.baseAddress, lines: ribbons.baseAddress)
+                        return unsafe withUnsafePointer(to: drawing) { drawing in unsafe chart_series_plan(drawing, request, storage, size, refusal) }
+                    }
+                }
+            })
+        return ReducedSeries(plan: plan, results: held)
     }
 
-    fileprivate func encoded(_ color: SIMD4<Float>) -> SIMD4<Float> {
-        let linear = Gamut.sRGB.convert(SIMD3(Double(color.x), Double(color.y), Double(color.z)), to: space.gamut)
-        return SIMD4(SIMD3<Float>(space == space.linear ? linear : space.gamut.encode(linear)), color.w)
+    fileprivate func sheet(of paper: SeriesLayer.Paper) -> vector_page {
+        func zero(of axis: ChartAxis, from start: Double, over length: Double) -> Double {
+            let scale = axis.scale
+            let (low, high) = axis.transfer == .linear ? (axis.lowest, axis.highest) : (Double(scale.coordinate(of: scale.lowest)), Double(scale.coordinate(of: scale.highest)))
+            return (start - low / (high - low) * length).truncatingRemainder(dividingBy: 0x1p17)
+        }
+        let corner =
+            switch frame.layout {
+            case .rectangular: SIMD2(zero(of: frame.across, from: area.minX, over: area.width), zero(of: frame.up, from: area.maxY, over: -area.height))
+            case .round: SIMD2(Double(area.midX), Double(area.midY))
+            }
+        return vector_page(
+            origin: packed_float3(x: Float(corner.x), y: Float(corner.y), z: 0), across: packed_float3(x: paper.point, y: 0, z: 0), down: packed_float3(x: 0, y: paper.point, z: 0),
+            unit: paper.point, space: .drawing, tooth: paper.tooth)
     }
 }
 
@@ -83,78 +135,83 @@ extension SeriesLayer {
 
     private func drawn(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         try RenderingError.require(bands.allSatisfy { band in lines.indices.contains(band.upper) && band.lower.map(lines.indices.contains) ?? true }, .parameters)
-        let reduced = try page.reduced(lines.map { line in (line.across, line.up) }, by: Double(page.area.width) / Double(page.target.width), graph: &graph)
-        let (joints, runs) = (Int(reduced.plan.count) * Int(chart_joints_per_bucket), Int(reduced.plan.runs))
-        let corners = try graph.buffer(of: vector_joint.self, count: joints * lines.count, label: "Chart.Joints")
-        let distances = try graph.buffer(of: Float.self, count: joints * lines.count, label: "Chart.Distances")
-        let counts = try graph.buffer(of: SIMD3<UInt32>.self, count: lines.count, label: "Chart.RunCounts")
-        let ribbons = try graph.buffer(of: vector_ribbon.self, count: runs * lines.count, label: "Chart.Runs")
-        let stated = lines.enumerated().map { index, line in
+        let gathers = lines.contains { line in line.medium != nil || line.color.w < 1 || line.halo.map { halo in halo.color.w < 1 } ?? false }
+        let layers = (gathers ? 2 : 1) * (lines.contains { line in line.halo != nil } ? 2 : 1)
+        let pieces = Int(vector_ribbon_group_limit) * Int(vector_ribbon_group_pieces) / layers
+        let ribbons = lines.enumerated().map { index, line in
             var ribbon = vector_ribbon()
             (ribbon.path, ribbon.stroke, ribbon.paint, ribbon.identity) = (UInt32(index), UInt32(index), UInt32(index), UInt32(index + 1))
             let beneath = line.halo == nil ? UInt32(vector_shape.absentIndex) : UInt32(lines.count + index)
             (ribbon.beneath, ribbon.beneath_paint) = (beneath, beneath)
             return ribbon
         }
-        let traced = EffectLibrary.pass(
-            "chart_series_lines",
-            buffers: [.buffer(corners), .buffer(distances), .buffer(counts), .buffer(ribbons), .buffer(reduced.buckets), .value(page.geometry), .value(reduced.plan), .array(stated)],
-            grid: .cooperative(MTLSize(width: lines.count, height: 1, depth: 1), simdgroups: 1))
-        let filled = page.isPicked ? [] : try bands.map { band throws(RenderingError) in try self.filled(band, over: reduced, on: page) }
-        return [reduced.pass] + filled + [traced, try inked(ribbons, runs: runs, of: reduced.plan, counts: counts, joints: corners, distances: distances, on: page, graph: graph)]
+        let stream = try page.isNumbered ? nil : page.session.resources(of: Self.self, for: lines.count, in: graph) { _ in Pass.Plan.Stream() }
+        let reduced = try page.reduced(
+            lines, by: page.pixel, most: min(Int(chart_most_buckets), pieces / Int(chart_joints_per_bucket) - 1), making: [.buckets, .joints, .distances, .counts, .runs], ribbons: ribbons,
+            following: stream, graph: &graph)
+        switch (reduced.results[.joints], reduced.results[.distances], reduced.results[.counts], reduced.results[.runs], reduced.results[.buckets]) {
+        case (let joints?, let distances?, let counts?, let runs?, let buckets?):
+            let paths = lines.indices.map { index in reduced.plan.path(of: UInt32(index)) }
+            let drawing = VectorRibbons(
+                strokes: lines.map { line in line.stroke(widened: 0) } + lines.map { line in line.stroke(widened: line.halo?.width ?? 0, isEven: true) },
+                paints: (lines.map(\.color) + lines.map { line in line.halo?.color ?? .zero }).map(page.ink),
+                joined: VectorRibbons.Joined(paths: .array(paths), joints: .buffer(joints), distances: .buffer(distances)), view: page.placement.view(nearest: 0x1p-20), page: page.sheet(of: paper),
+                heights: paper.heights, gathers: gathers)
+            let parts = lines.indices.map { index in
+                (
+                    ribbons: Pass.Argument.buffer(runs, offset: index * Int(reduced.plan.runs) * MemoryLayout<vector_ribbon>.stride),
+                    grid: Pass.MeshGrid.indirect(arguments: counts, offset: index * 3 * MemoryLayout<UInt32>.stride)
+                )
+            }
+            let filled = page.isNumbered ? [] : bands.map { band in self.filled(band, over: buckets, by: reduced.plan, on: page) }
+            return filled + [try drawing.pass(parts, into: page.target, naming: page.numbers, label: "Chart.Lines", graph: &graph)]
+        default: throw .unmet(.requiredInput)
+        }
     }
 
-    private func inked(
-        _ ribbons: any MTLBuffer, runs: Int, of plan: chart_buckets, counts: any MTLBuffer, joints: any MTLBuffer, distances: any MTLBuffer, on page: ChartPage, graph: borrowing PassGraph
-    ) throws(RenderingError) -> Pass {
-        let firsts = zip(lines.map(\.style.dashes.count).reductions(0, +), lines.map(\.style.widths.count).reductions(0, +))
-        func stroked(across width: (Line) -> Float) -> [vector_stroke] {
-            zip(lines, firsts).map { line, first in line.style.record(width: width(line), firstDash: first.0, firstWidth: first.1) }
-        }
-        let strokes = stroked(across: \.width) + stroked { line in line.width + 2 * (line.halo?.width ?? 0) }
-        let paints = (lines.map(\.color) + lines.map { line in line.halo?.color ?? .zero }).map { color in
-            var paint = vector_paint()
-            paint.tint = page.encoded(color)
-            return paint
-        }
-        let (dashes, widths) = (lines.flatMap(\.style.dashes), lines.flatMap(\.style.profile))
-        let gathers = !page.isPicked && lines.contains { line in line.color.w < 1 || line.halo.map { halo in halo.color.w < 1 } ?? false }
-        func slot(_ slot: vector_ribbon_slot) -> Pass.Binding { .buffer(Int(slot.rawValue)) }
-        let constants: FunctionConstants = [
-            Int(vector_ribbon_constant_gathers.rawValue): .bool(gathers), Int(vector_ribbon_constant_identified.rawValue): .bool(page.isPicked),
-            Int(vector_ribbon_constant_inked.rawValue): .bool(false)
-        ]
-        let shader = Pass.RenderShader.mesh(
-            "vector_ribbon_mesh", object: "vector_ribbon_object", fragment: "vector_ribbon_fragment", library: .bundle(VectorScene.shaders), constants: constants,
-            blendModes: [gathers ? .disabled : .premultipliedAlpha, .disabled, .disabled])
-        let shared: [Pass.Binding: Pass.Argument] = [slot(vector_ribbon_slot_strokes): .array(strokes), slot(vector_ribbon_slot_view): .value(page.record.view(nearest: 0x1p-20))]
-        let shaped: [Pass.Binding: Pass.Argument] = [
-            slot(vector_ribbon_slot_paths): .array(lines.indices.map { index in plan.path(of: UInt32(index)) }), slot(vector_ribbon_slot_joints): .buffer(joints),
-            slot(vector_ribbon_slot_distances): .buffer(distances)
-        ]
-        let painted: [Pass.Binding: Pass.Argument] = [
-            slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes), slot(vector_ribbon_slot_paints): .array(paints),
-            slot(vector_ribbon_slot_widths): .array(widths.isEmpty ? [vector_width()] : widths)
-        ]
-        let commands = lines.indices.map { index in
-            let own = [slot(vector_ribbon_slot_ribbons): Pass.Argument.buffer(ribbons, offset: index * runs * MemoryLayout<vector_ribbon>.stride)]
-            return Pass.RenderCommand.mesh(
-                shader, .indirect(arguments: counts, offset: index * 3 * MemoryLayout<UInt32>.stride), meshThreads: MTLSize(width: Int(vector_ribbon_group_pieces), height: 1, depth: 1),
-                objectThreads: MTLSize(width: 1, height: 1, depth: 1), meshBindings: shaped, fragmentBindings: painted, sharedBindings: shared.merging(own) { _, own in own })
-        }
-        return try page.ribbons(gathering: gathers, label: "Chart.Lines", commands, graph: graph)
-    }
-
-    private func filled(_ band: Band, over reduced: ReducedSeries, on page: ChartPage) throws(RenderingError) -> Pass {
+    private func filled(_ band: Band, over buckets: any MTLBuffer, by plan: chart_buckets, on page: ChartPage) -> Pass {
         let knots = band.colors.knots
         var record = unsafe chart_band()
-        unsafe (record.frame, record.page, record.buckets, record.scale) = (page.geometry, page.record, reduced.plan, band.colors.scale)
+        unsafe (record.frame, record.page, record.buckets, record.scale) = (page.geometry, page.placement, plan, band.colors.scale)
         unsafe (record.upper, record.lower) = (UInt32(band.upper), band.lower.map { lower in UInt32(lower) } ?? chart_series_none)
         unsafe (record.level, record.opacity) = (Float(band.level - page.frame.up.origin), 1)
         unsafe record.colors = field_response(of: knots, blend: band.colors.blend)
         return unsafe page.pass(
-            "chart_band_vertex", "chart_band_fragment", instances: 1, bindings: [.buffer(0): .value(record), .buffer(1): .buffer(reduced.buckets), .buffer(2): .array(knots, accesses: [])],
-            label: "Chart.Band")
+            "chart_band_vertex", "chart_band_fragment", .primitives(.triangleStrip, vertexCount: 4),
+            bindings: [.buffer(0): .value(record), .buffer(1): .buffer(buckets), .buffer(2): .array(knots, accesses: [])], label: "Chart.Band")
+    }
+
+    public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
+        switch pointer.drawn {
+        case let line? where lines.indices.contains(line): try await lines[line].hit(at: pointer.values.x, named: line, on: pointer.renderer)
+        case nil, .some: nil
+        }
+    }
+
+    public func samples(at across: Double, on renderer: Renderer? = nil) async throws(RenderingError) -> [ChartHit?] {
+        let renderer = try renderer ?? Renderer.shared
+        return try await Array(lines.enumerated()).concurrentMap { index, line async throws(RenderingError) in try await line.hit(at: across, named: index, on: renderer) }
+    }
+}
+
+extension SeriesLayer.Line {
+    fileprivate func stroke(widened: Float, isEven: Bool = false) -> VectorRibbons.Stroke {
+        let held = medium.map { medium in
+            var held = medium
+            (held.spending, held.pooling) = isAnchored ? (0, .zero) : (medium.spending, medium.pooling)
+            return held
+        }
+        return VectorRibbons.Stroke(width: width + 2 * widened, style: style, medium: isEven ? nil : held)
+    }
+
+    fileprivate func hit(at value: Double, named index: Int, on renderer: Renderer) async throws(RenderingError) -> ChartHit? {
+        let columns = columns
+        switch try await columns.across.row(nearest: value, of: count, on: renderer) {
+        case let row?:
+            let (across, up) = (try await columns.across.number(at: row, on: renderer), try await columns.up.number(at: row, on: renderer))
+            return across.flatMap { across in up.map { up in ChartHit(item: index, row: row, across: across...across, up: up...up, value: up) } }
+        case nil: return nil
+        }
     }
 }
 
@@ -162,33 +219,47 @@ extension SeriesLayer {
 
 extension WaveformLayer {
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
-        let reduced = try page.reduced([(across: .rows, up: samples)], by: bar + gap, graph: &graph)
+        let line = SeriesLayer.Line(samples)
+        let reduced = try page.reduced([line], by: bar + gap, making: [.buckets], graph: &graph)
         let (frame, count) = (page.frame, Int(reduced.plan.count))
-        func column(_ path: PartialKeyPath<chart_bucket>, plus offset: Int = 0) throws(RenderingError) -> ChartColumn {
+        func column(_ path: PartialKeyPath<chart_bucket>, plus offset: Int = 0) throws(RenderingError) -> ChartColumn? {
             let place = (MemoryLayout<chart_bucket>.offset(of: path) ?? 0) + offset
-            return try ChartColumn(reduced.buckets, of: .float32, count: count, offset: place, stride: MemoryLayout<chart_bucket>.stride)
+            return try reduced.results[.buckets].map { buckets throws(RenderingError) in
+                try ChartColumn(buckets, of: .float32, count: count, offset: place, stride: MemoryLayout<chart_bucket>.stride)
+            }
         }
-        func bucket(_ value: Double) -> Double { (value - frame.across.origin) / Double(reduced.plan.size) - Double(reduced.plan.first) }
-        let across = ChartAxis(from: bucket(frame.across.lowest), to: bucket(frame.across.highest))
-        let (low, high) = (frame.up.lowest - frame.up.origin, frame.up.highest - frame.up.origin)
+        let scale = frame.across.scale
+        func bucket(_ value: Float) -> Double { Double(scale.coordinate(of: value) / reduced.plan.size - reduced.plan.first) }
+        let across = ChartAxis(from: bucket(scale.lowest), to: bucket(scale.highest))
         func layer(from low: ChartColumn, to high: ChartColumn, colored colors: (SIMD4<Float>) -> SIMD4<Float>) -> BarLayer {
             let stops = [(0, played), (playhead, played), (playhead, remaining), (1, remaining)].map { share, color in ColorScale.Stop(share: held(share, in: 0...1), color: colors(color)) }
-            let edge = chart_edge(corners: SIMD4(repeating: Float(bar) / 2), gap: SIMD2(Float(gap), 0), least: SIMD2(0, Float(page.area.height) / Float(page.target.height)))
+            let edge = chart_edge(corners: SIMD4(repeating: Float(bar) / 2), gap: SIMD2(Float(gap), 0), least: SIMD2(0, Float(page.pixel)))
             return BarLayer(
                 BarLayer.Rows(across: (low: .rows, high: ChartColumn.rows.shifted(by: 1)), up: (low: low, high: high), color: ChartChannel(.number(0), scale: across.scale, stops: stops)),
                 follow: .across, edge: edge)
         }
         let quiet = 1 - held(contrast, in: 0...1)
         let height = MemoryLayout<chart_sample>.offset(of: \.up) ?? 0
-        let peaks = layer(from: try column(\.least, plus: height), to: try column(\.most, plus: height)) { color in SIMD4(color.lowHalf, SIMD2(color.z, color.w * quiet)) }
-        let loud = layer(from: .number(0), to: try column(\.root_mean_square)) { color in
-            let covered = color.w * quiet
-            return SIMD4(color.lowHalf, SIMD2(color.z, covered < 1 ? (color.w - covered) / (1 - covered) : 0))
+        switch (try column(\.least, plus: height), try column(\.most, plus: height), try column(\.root_mean_square)) {
+        case (let least?, let most?, let loudness?):
+            let peaks = layer(from: least, to: most) { color in SIMD4(color.lowHalf, SIMD2(color.z, color.w * quiet)) }
+            let loud = layer(from: .number(-frame.up.origin), to: loudness) { color in
+                let covered = color.w * quiet
+                return SIMD4(color.lowHalf, SIMD2(color.z, covered < 1 ? (color.w - covered) / (1 - covered) : 0))
+            }
+            let (low, high) = (frame.up.lowest - frame.up.origin, frame.up.highest - frame.up.origin)
+            let (upright, turned) = (ChartFrame(across: across, up: ChartAxis(from: low, to: high)), ChartFrame(across: across, up: ChartAxis(from: -low, to: -high)))
+            return try [(peaks, upright), (loud, upright), (loud, turned)].enumerated().map { index, member throws(RenderingError) in
+                try member.0.passes(on: page.holding(member.1).instance(index), graph: &graph)
+            }.flatMap(\.self)
+        default: throw .unmet(.requiredInput)
         }
-        let (upright, turned) = (ChartFrame(across: across, up: ChartAxis(from: low, to: high)), ChartFrame(across: across, up: ChartAxis(from: -low, to: -high)))
-        let drawn = try [(peaks, upright), (loud, upright), (loud, turned)].enumerated().map { index, member throws(RenderingError) in
-            try member.0.passes(on: page.holding(member.1).instance(index), graph: &graph)
+    }
+
+    public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
+        switch pointer.drawn {
+        case .some: try await SeriesLayer.Line(samples).hit(at: pointer.values.x, named: 0, on: pointer.renderer)
+        case nil: nil
         }
-        return [reduced.pass] + drawn.flatMap(\.self)
     }
 }

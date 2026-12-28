@@ -39,41 +39,6 @@ public enum ImageField: Sendable {
     }
 }
 
-public struct ImageDistanceProgram: Sendable {
-    let layout: metal_field_program_parameters
-    let steps: [ImageRecord]
-
-    public init(_ instructions: [metal_field_instruction_parameters]) throws(RenderingError) {
-        let limit = Int(metal_field_limit.stackDepth.rawValue)
-        let nesting = Int(metal_field_limit.repeats.rawValue)
-        let repeats = zip(1..., instructions).reduce((open: [Int](), peak: 0)) { state, step in
-            let within = state.open.filter { $0 >= step.0 }
-            let entered = [min(step.0 + (Int(exactly: step.1.second.z.rounded(.down)) ?? 0), within.last ?? .max)]
-            let open = step.1.operation == .repeated ? within + entered : within
-            return (open, max(state.peak, open.count))
-        }
-        try RenderingError.require(repeats.peak <= nesting, .capacity(repeats.peak, limit: nesting))
-        let depths = instructions.reduce((depth: 0, peak: 0, valid: true)) { state, instruction in
-            let (required, left): (Int, Int) =
-                switch instruction.operation {
-                case .empty, .ellipse, .box, .polygon, .ring, .cross, .heart, .triangle, .capsule, .picture: (0, 1)
-                case .repeated: (0, 0)
-                case .placed, .inverted, .banded: (1, 1)
-                default: (2, 1)
-                }
-            let depth = state.depth + left - required
-            return (
-                depth, max(state.peak, depth),
-                state.valid && state.depth >= required && depth <= limit && instruction.operation != .picture && instruction.operation.rawValue <= metal_distance_field_code.morph.rawValue
-            )
-        }
-        try RenderingError.require(depths.peak <= limit, .capacity(depths.peak, limit: limit))
-        try RenderingError.require(depths.valid && depths.depth == 1 && UInt32(exactly: instructions.count) != nil, .parameters)
-        layout = .init(count: UInt32(instructions.count), depth: UInt32(depths.peak))
-        steps = instructions.map { ImageRecord($0) }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_density_picture {

@@ -437,11 +437,24 @@ auto answered(const imaging_lighting& settings, std::span<const float> table, st
 
 // --- [PASSES]
 
+auto part_of(const imaging_lighting& lighting, const scheduling_request& request) -> Sample_region {
+    const auto [left, top, right, bottom] = lighting.region;
+    return (left | top | right | bottom) == 0 ? Sample_region{.left = 0, .top = 0, .right = static_cast<std::int32_t>(request.width), .bottom = static_cast<std::int32_t>(request.height)}
+                                              : lighting.region;
+}
+
 auto accepted(const imaging_lighting& lighting, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr auto widest = 16384.0;
+    const auto [left, top, right, bottom] = part_of(lighting, request);
     const auto asks = [](std::uint64_t among, imaging_light_role role) static { return static_cast<double>(among >> std::uint32_t{role} & 1U); };
     const auto shapes = asks(request.held, imaging_light_role_subject) + asks(request.held, imaging_light_role_normals) + asks(request.held, imaging_light_role_depth);
     return every(within("width", request.width, 1.0, widest), within("height", request.height, 1.0, widest))
+        .and_then([&] {
+            return every(within("region.left", left, 0.0, right - 1.0),
+                within("region.top", top, 0.0, bottom - 1.0),
+                within("region.right", right, 1.0, request.width),
+                within("region.bottom", bottom, 1.0, request.height));
+        })
         .and_then([&] { return within("scene", asks(request.held, imaging_light_role_scene), 1.0, 1.0); })
         .and_then([&] { return within("facings", shapes, asks(request.wanted, imaging_light_role_facings), 3.0); })
         .and_then([&] { return every(within("likeness", lighting.likeness, 0.001F, 1.0F), within("settling", lighting.settling, 0.0F, 60.0F)); });
@@ -503,13 +516,26 @@ auto light_alone(Imaging_measured row) -> Imaging_measured {
 
 auto planned(const imaging_lighting& lighting, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_light_role_readings};
-    const auto halvings = static_cast<std::uint32_t>(std::bit_width((std::max(request.width, request.height) - 1U) / std::uint32_t{imaging_light_longest_side}));
-    const auto width = pyramid_level_side(request.width, halvings);
-    const auto height = pyramid_level_side(request.height, halvings);
+    const auto region = part_of(lighting, request);
+    const auto [across, down] = region_extent(region);
+    const auto halvings = static_cast<std::uint32_t>(std::bit_width((std::max(across, down) - 1U) / std::uint32_t{imaging_light_longest_side}));
+    const auto width = pyramid_level_side(across, halvings);
+    const auto height = pyramid_level_side(down, halvings);
+    const bool kept = halvings == 0U && across == request.width && down == request.height;
+    const auto share = [](auto pixels, std::uint32_t side) static { return static_cast<float>(pixels) / static_cast<float>(side); };
+    const packed_float4 part{share(region.left, request.width), share(region.top, request.height), share(across, request.width), share(down, request.height)};
     const Record record{lighting};
     const auto small = [&](imaging_light_role role, scheduling_format format) {
         const auto held = plan.supplied(role);
-        return held == Resource::none ? held : reduced(plan, held, plan.picture(format), halvings, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture});
+        const auto cut = [&] {
+            const auto smaller = plan.scratch(plane(format, width, height));
+            const Imaging_pyramid settings{
+                .reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .origin = {static_cast<std::uint32_t>(region.left), static_cast<std::uint32_t>(region.top)}
+            };
+            fill_levels(plan, held, plane(format, across, down), {{.halvings = halvings, .target = smaller, .mip = 0U}}, settings);
+            return smaller;
+        };
+        return kept || held == Resource::none ? held : cut();
     };
     const auto steadied = [&](imaging_light_role role, std::uint32_t pair, const scheduling_resource& content, std::invocable<const scheduling_resource&> auto made) {
         const auto finished = as_role(role, content);
@@ -542,7 +568,7 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
         const auto shape = [&](imaging_light_role role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };
         const auto normals = plan.run({.function = "imaging_light_normals"},
             plane(scheduling_format_rgba16_float, width, height),
-            {.resources = {scene, subject, shape(imaging_light_role_normals), shape(imaging_light_role_depth)}, .records = {record}});
+            {.resources = {scene, subject, shape(imaging_light_role_normals), shape(imaging_light_role_depth)}, .records = {record, Record{part}}});
         return plan.run({.function = "imaging_light_facings", .weight = static_cast<float>(width * height)}, content, {.resources = {scene, normals}});
     };
     steadied(imaging_light_role_readings, 0U, plane(scheduling_format_rgba32_float, measured_columns, imaging_light_row_count), readings);

@@ -27,6 +27,7 @@ enum { screen_constant_upright = 1 };
 
 #ifdef __METAL_VERSION__
 constexpr constant float meters_per_inch = 0.0254F;
+constexpr constant float depth_of_solid = 16.0F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -142,42 +143,6 @@ static_assert(sizeof(Print_screen) == 188U && alignof(Print_screen) == 4U && __b
 static_assert(sizeof(Plate_diffusion) == 24U && alignof(Plate_diffusion) == 4U);
 static_assert(sizeof(Print_raster) == 40U && alignof(Print_raster) == 4U);
 static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 36U);
-
-// --- [LATTICES]
-
-PRESET Screen_lattice screen_lattice_square = {.columns = 8U, .aspect = 1.0F};
-PRESET Screen_lattice screen_lattice_hexagonal = {.columns = 8U, .aspect = 0.8660254F, .stagger = 0.5F};
-PRESET Screen_lattice screen_lattice_matrix = {.columns = 16U, .aspect = 1.0F};
-
-// --- [OUTLINES]
-
-PRESET Screen_mark screen_mark_round = {.outline = mark_outline_ellipse, .size = {1.0F, 1.0F}, .growth = {1.0F, 1.0F}};
-PRESET Screen_mark screen_mark_euclidean = {.outline = mark_outline_ellipse, .size = {1.0F, 1.0F}, .growth = {1.0F, 1.0F}, .joining = 1.0F};
-PRESET Screen_mark screen_mark_chain = {.outline = mark_outline_ellipse, .size = {1.0F, 0.78F}, .growth = {1.0F, 1.0F}, .joining = 1.0F};
-PRESET Screen_mark screen_mark_square = {.outline = mark_outline_box, .size = {1.0F, 1.0F}, .growth = {1.0F, 1.0F}};
-PRESET Screen_mark screen_mark_diamond = {.outline = mark_outline_star, .size = {1.4142135F, 1.4142135F}, .growth = {1.0F, 1.0F}, .sides = 4.0F};
-PRESET Screen_mark screen_mark_triangle = {.outline = mark_outline_star, .size = {1.3F, 1.3F}, .growth = {1.0F, 1.0F}, .sides = 3.0F};
-PRESET Screen_mark screen_mark_star = {.outline = mark_outline_star, .size = {1.4F, 1.4F}, .growth = {1.0F, 1.0F}, .sides = 5.0F, .inset = 0.5F};
-PRESET Screen_mark screen_mark_cross = {.outline = mark_outline_cross, .size = {1.2F, 1.2F}, .growth = {1.0F, 1.0F}, .inset = 0.65F};
-PRESET Screen_mark screen_mark_ring = {.outline = mark_outline_ellipse, .size = {1.0F, 1.0F}, .growth = {1.0F, 1.0F}, .ring = 0.6F};
-PRESET Screen_mark screen_mark_line = {.outline = mark_outline_box, .size = {4.0F, 1.0F}, .growth = {0.0F, 1.0F}};
-PRESET Screen_mark screen_mark_crossed_lines = {.outline = mark_outline_box, .size = {4.0F, 1.0F}, .growth = {0.0F, 1.0F}, .crossing = 0.6F};
-PRESET Screen_mark screen_mark_dash = {.outline = mark_outline_box, .size = {1.0F, 0.16F}, .growth = {1.0F, 0.0F}, .roundness = 1.0F};
-
-// --- [GRAINS]
-
-PRESET Screen_grain screen_grain_stochastic = {.dot = 1.6F, .spacing = 1.8F, .elongation = 1.0F, .rounds = 6U, .seed = 1U};
-PRESET Screen_grain screen_grain_mezzotint = {.dot = 3.0F, .spacing = 2.4F, .elongation = 2.5F, .angle = 0.7853982F, .rounds = 6U, .seed = 2U};
-PRESET Screen_grain screen_grain_aquatint = {.dot = 5.0F, .spacing = 1.5F, .elongation = 1.0F, .rounds = 6U, .seed = 3U};
-PRESET Screen_grain screen_grain_reticulation = {.dot = 8.0F, .spacing = 1.3F, .elongation = 1.0F, .rounds = 6U, .seed = 4U};
-PRESET Screen_grain screen_grain_fibers = {.dot = 2.0F, .spacing = 1.8F, .elongation = 8.0F, .rounds = 6U, .seed = 5U};
-
-// --- [RASTERS]
-
-PRESET Print_raster print_raster_risograph = {.resolution = {300.0F, 300.0F}, .dot = 1.0e-4F, .roundness = 1.0F, .coalescence = 2.0e-5F, .seed = 3U};
-PRESET Print_raster print_raster_thermal = {.resolution = {203.0F, 203.0F}, .dot = 1.25e-4F, .roundness = 0.35F, .coalescence = 1.0e-5F, .dropout = 0.004F, .seed = 4U};
-PRESET Print_raster print_raster_facsimile = {.resolution = {204.0F, 98.0F}, .dot = 2.4e-4F, .roundness = 0.2F, .dropout = 0.002F, .seed = 5U};
-PRESET Print_raster print_raster_dot_matrix = {.resolution = {120.0F, 72.0F}, .dot = 3.2e-4F, .roundness = 1.0F, .coalescence = 2.0e-5F, .wander = 1.2e-5F, .band = 8U, .banding = 5.0e-5F, .seed = 6U};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -465,6 +430,14 @@ static inline auto mark_edge(const Print_screen screen, const float order, const
     return dark ? -outside : outside;
 }
 
+static inline auto cut_edge(const Plate_tone tone, const float radius, const float texel) -> float {
+    const float mean = 0.5F - tone.level;
+    const float reach = metal::max(radius / texel, 0.5F);
+    const float ratio = metal::min(safe_div(metal::abs(mean), metal::length(tone.slope) * texel * reach, INFINITY), 1.0e+4F);
+    const float within = ratio * metal::powr(1.0F + metal::powr(ratio, 1.4F), -1.0F / 1.4F);
+    return metal::copysign(reach, mean) * (mean == 0.0F ? 0.0F : metal::abs(mean) > 0.499F && radius > 0.5F * texel ? depth_of_solid : within);
+}
+
 template <typename Threshold>
 static inline auto screened_edge(
     const Print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field, const Screen_bend bend, const float allowed) -> float {
@@ -488,12 +461,7 @@ static inline auto screened_edge(
         const float mean = 0.5F - metal::mix(tone.level, level, screen_resolved(frequency * texel));
         return resolved > 0.0F ? metal::mix(mean, edge(), resolved) : mean;
     };
-    const auto cut = [&] {
-        const float mean = 0.5F - tone.level;
-        const float reach = metal::max(screen.tool / texel, 0.5F);
-        return mean / metal::max(metal::length(tone.slope) * texel, metal::max(metal::abs(mean) / reach, FLT_MIN));
-    };
-    return screen.ruling > 0.0F ? screened() : cut();
+    return screen.ruling > 0.0F ? screened() : cut_edge(tone, screen.tool, texel);
 }
 
 static inline auto screened_coverage(const Print_screen screen, const float edge, const float inside, const float gained, const float texel, const float band) -> float {

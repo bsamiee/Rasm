@@ -122,58 +122,10 @@ public struct GlyphOutline: Hashable, Sendable {
         return (Self(texture: texture, tile: bounds, columns: wide, glyphCount: outlines.count, distanceRange: distanceRange), pass)
     }
 
-    public func render(glyph index: Int, into target: any MTLTexture, style: GlyphFieldStyle) throws(RenderingError) -> Pass {
-        try RenderingError.require((0..<glyphCount).contains(index), .parameters)
-        let crop = SIMD4(Float((index % columns) * tile.x), Float((index / columns) * tile.y), Float(tile.x), Float(tile.y))
-        let (record, items) = try style.uniforms(crop: crop, reach: distanceRange)
-        return EffectLibrary.pass(
-            "glyph_shade", textures: [target, texture], buffers: [record, .buffer(try target.device.buffer(copying: items.span, label: "GlyphStyleItems"))])
-    }
-}
-
-public enum GlyphFieldStyle: Sendable {
-    case finish(
-        fill: SIMD4<Float>, weight: Float = 0, outline: SIMD4<Float> = .zero, outlineWidth: Float = 0, glow: SIMD4<Float> = .zero, glowRadius: Float = 0, shadow: SIMD4<Float> = .zero,
-        shadowOffset: SIMD2<Float> = .zero, shadowFeather: Float = 0, bevel: Float = 0, relief: Float = 0, light: SIMD2<Float> = SIMD2(0, -1), lighting: MaterialLighting? = nil, profile: [Float] = [])
-    case extrude(
-        face: SIMD4<Float>, wall: SIMD4<Float>, displacement: SIMD2<Float>, bevel: Float, light: SIMD2<Float>, relief: Float = 0.5, steps: UInt16 = 64, lighting: MaterialLighting? = nil,
-        profile: [Float] = [])
-
-    private static func solid(lighting: MaterialLighting?, light: SIMD2<Float>, profile: [Float]) throws(RenderingError) -> (room: shader_illumination, items: Data) {
-        try RenderingError.require(profile.count <= Int(shader_most_bevel_heights), .capacity(profile.count, limit: Int(shader_most_bevel_heights)))
-        try RenderingError.require(profile.allSatisfy(\.isFinite), .parameters)
-        let key = MaterialLighting.Light.key
-        let lamp = MaterialLighting.Light(direction: SIMD3(light.x, light.y, 1), intensity: key.intensity, angularRadius: key.angularRadius)
-        let (room, lamps) = (lighting ?? MaterialLighting(lights: [lamp])).illumination(in: EffectContext())
-        return (room, lamps + Data(elements: profile) + Data(elements: [Float.zero]))
-    }
-
-    fileprivate func uniforms(crop: SIMD4<Float>, reach: Float) throws(RenderingError) -> (record: Pass.Argument, items: Data) {
-        let extent = { (value: Float) in min(max(value, 0), reach) }
-        var tile = shader_glyph_tile(crop: crop, weight: 0)
-        switch self {
-        case .finish(let fill, let weight, let outline, let stroke, let glow, let halo, let shadow, let offset, let feather, let bevel, let relief, let light, let lighting, let profile):
-            let (room, items) = try Self.solid(lighting: lighting, light: light, profile: profile)
-            tile.weight = min(max(weight, -reach), reach)
-            var record = shader_glyph_solid()
-            (record.face, record.outline, record.glow, record.shadow) = (fill, outline, glow, shadow)
-            (record.shadow_offset, record.tile, record.room) = (offset, tile, room)
-            record.halo = shader_glyph_halo(radius: extent(halo), falloff: 3, shoulder: 0.8)
-            (record.outline_width, record.shadow_feather) = (extent(stroke), extent(feather))
-            (record.bevel, record.height) = (extent(bevel), relief * extent(bevel))
-            (record.refractive_index, record.steps, record.profile) = (1.5, 1, UInt32(profile.count))
-            return (.value(record), items)
-        case .extrude(let face, let wall, let distance, let bevel, let light, let relief, let steps, let lighting, let profile):
-            try RenderingError.require(UInt32(steps) <= shader_most_extrusion_steps, .capacity(Int(steps), limit: Int(shader_most_extrusion_steps)))
-            let (room, items) = try Self.solid(lighting: lighting, light: light, profile: profile)
-            var record = shader_glyph_solid()
-            (record.face, record.wall, record.extrusion) = (face, wall, distance)
-            (record.tile, record.room, record.halo) = (tile, room, shader_glyph_halo(radius: 0, falloff: 3, shoulder: 0.8))
-            (record.bevel, record.height) = (extent(bevel), relief * extent(bevel))
-            (record.refractive_index, record.occlusion) = (1.5, 0.38)
-            (record.steps, record.profile) = (UInt32(max(1, steps)), UInt32(profile.count))
-            return (.value(record), items)
-        }
+    public func outline(of glyph: Int, in frame: CGRect, growth: EffectLength = 0) -> TracedOutline {
+        let size = CGSize(width: CGFloat(tile.x) / CGFloat(texture.width), height: CGFloat(tile.y) / CGFloat(texture.height))
+        let part = CGRect(origin: CGPoint(x: CGFloat(glyph % columns) * size.width, y: CGFloat(glyph / columns) * size.height), size: size)
+        return TracedOutline(frame: frame, part: part, form: .multichannel, range: .points(Double(min(frame.width / CGFloat(tile.x), frame.height / CGFloat(tile.y)))), growth: growth)
     }
 }
 

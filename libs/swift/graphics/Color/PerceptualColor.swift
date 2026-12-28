@@ -1,7 +1,7 @@
 public import CoreGraphics
 internal import Foundation
 internal import MemberwiseInit
-internal import simd
+public import simd
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -150,10 +150,12 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         return Self(gamut: gamut, linear: simd_clamp(fitted.linear(gamut), .zero, .one), alpha: target.alpha, headroom: headroom)
     }
 
-    public func adapted(from source: Self, to destination: Self = .white) -> Self {
-        let adapted = chromaticAdaptation(from: source.xyz / source.xyz.y, to: destination.xyz / destination.xyz.y) * xyz
-        return (bradford * source.xyz).min() > 0 && adapted.sum().isFinite ? Self(xyz: adapted, alpha: alpha, headroom: headroom) : self
+    public func adaptation(to destination: Self = .white) -> simd_double3x3 {
+        let matrix = chromaticAdaptation(from: xyz / xyz.y, to: destination.xyz / destination.xyz.y)
+        return (bradford * xyz).min() > 0 && (matrix * SIMD3<Double>.one).sum().isFinite ? matrix : matrix_identity_double3x3
     }
+
+    public func adapted(from source: Self, to destination: Self = .white) -> Self { Self(xyz: source.adaptation(to: destination) * xyz, alpha: alpha, headroom: headroom) }
 
     // --- [MIXING]
 

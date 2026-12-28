@@ -443,8 +443,6 @@ struct Handle {
 
     ~Handle() { world->release(track->order()); }
 
-    auto edit(typename Solver::Scene scene) const -> void { world->edit(track, std::move(scene)); }
-
     template <typename Stated>
     auto edit(const Stated& stated) const -> std::expected<void, scheduling::Failure> {
         return track->solver().scene(stated, world->clock()->frame).transform([this](typename Solver::Scene next) { world->edit(track, std::move(next)); });

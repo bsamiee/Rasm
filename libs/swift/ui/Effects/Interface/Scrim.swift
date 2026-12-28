@@ -53,8 +53,7 @@ public import SwiftUI
         (record.measure, record.level, record.history) = (measured.kind, Float(max(0, measured.level)), measured.history.unitShare)
         (record.feather, record.source, record.flow, record.regions) = (Float(max(0, frame.points(feather))), edge.source, Float(edge.flow), UInt32(edge.regions.count))
         let ratio = contrast.promoted(for: Contrast.Preference(context.contrast)).wcag21 ?? 1
-        return EffectDraw(
-            InterfaceMark.scrim, effect_scrim_legible(record, ink, Float(ratio)), payload: Data(elements: edge.regions), images: [edge.image, measured.picture], reach: .square(Float(3 * spread)),
-            spread: .zero)
+        let shown = [edge.image, measured.picture].shared
+        return EffectDraw(effect_scrim_legible(record, ink, Float(ratio)), payload: edge.rows(), picture: shown.picture, reach: .square(Float(3 * spread)), spread: .zero, refusal: shown.refusal)
     }
 }

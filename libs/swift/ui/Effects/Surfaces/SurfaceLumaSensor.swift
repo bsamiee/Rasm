@@ -103,13 +103,13 @@ public struct SurfaceLumaSensor: Sendable {
 
     private func reduce(_ texture: any MTLTexture, pixels: metal_pixel_encoding, sampling: Sampling) async throws(RenderingError) -> Double? {
         let grid = try sampling == .bounded ? CGSize(width: texture.width, height: texture.height).fittedPixels(longestSide: maxAnalysisDimension) : (width: texture.width, height: texture.height)
-        let record = shader_luma_sampling(grid: SIMD2(UInt32(grid.width), UInt32(grid.height)), pixels: pixels.stored(in: texture.pixelFormat))
-        let result = try renderer.device.buffer(copying: shader_luma_reduce_result())
+        let record = effect_luminance_sampling(grid: SIMD2(UInt32(grid.width), UInt32(grid.height)), pixels: pixels.stored(in: texture.pixelFormat))
+        let result = try renderer.device.buffer(copying: effect_luminance_sum())
         let pass = EffectLibrary.pass(
-            "surface_luma_reduce", textures: [texture], buffers: [.buffer(result), .value(record)],
+            "effect_luminance_reduce", textures: [texture], buffers: [.buffer(result), .value(record)],
             grid: .threads(MTLSize(width: grid.width, height: grid.height, depth: 1), threadsPerThreadgroup: threadsPerThreadgroup))
         _ = try await renderer.run([pass], bundle: EffectLibrary.bundle)
-        let reduced = unsafe UnsafeRawPointer(result.contents()).load(as: shader_luma_reduce_result.self)
-        return reduced.sum_weight > 0 ? Double(reduced.sum_luma) / Double(reduced.sum_weight) : nil
+        let reduced = unsafe UnsafeRawPointer(result.contents()).load(as: effect_luminance_sum.self)
+        return reduced.weight > 0 ? Double(reduced.light) / Double(reduced.weight) : nil
     }
 }

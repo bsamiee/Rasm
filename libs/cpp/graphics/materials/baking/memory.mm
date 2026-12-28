@@ -92,7 +92,7 @@ auto plan_memory(const Stages& stages, double budget) -> Memory_plan {
     const auto least = std::ranges::min_element(needed);
     const auto fitting = std::ranges::find_if(needed, [=](double size) { return size <= budget; });
     const auto chosen = fitting != needed.end() ? fitting : least;
-    return {.part = sides[static_cast<std::size_t>(chosen - needed.begin())], .peak = *chosen, .least = *least};
+    return {.part = sides[static_cast<std::size_t>(chosen - needed.begin())], .peak = *chosen, .least = *least, .kept = entire.kept};
 }
 
 // --- [TIME]

@@ -1,7 +1,9 @@
+internal import Concurrency
 internal import CustomDump
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import SwiftUI
 internal import TestSupport
 internal import Testing
 
@@ -14,14 +16,18 @@ struct EffectLibraryTests {
         await #expect(processExitsWith: .success) {
             try await GPU.withoutShaderValidation { gpu in
                 let device = gpu.device
-                let available = try Set(EffectLibrary.pipelineLibrary(on: device).library.functionNames)
-                let passes = EffectLibrary.stitchablePasses
-                let names = Set(passes.compactMap { pass in pass.configuration?.shader.function.name })
-                expectNoDifference(names.subtracting(available), [])
-                let required = WarpFunction.allCases.compactMap(\.textureName) + LayerFunction.allCases.compactMap(\.textureName)
-                let kernels = available.intersection(names.lazy.map { name in "image_\(name)" }).union(required)
+                let library = try EffectLibrary.pipelineLibrary(on: device).library
+                let views = library.functionNames.filter { name in library.makeFunction(name: name)?.functionType == .visible }
+                let kernels = library.functionNames.filter { name in library.makeFunction(name: name)?.functionType == .kernel && library.functionNames.contains("\(name)_view") }
+                #expect(!views.isEmpty && !kernels.isEmpty)
                 async let compiled = EffectLibrary.prepare(Set(kernels.map { .compute($0) }), device: device, format: .rgba8Unorm)
-                await EffectLibrary.prewarm(maxConcurrent: device.maximumConcurrentCompilationTaskCount, passes: passes).forEach { failure in Issue.record(failure) }
+                let refused = await views.concurrentMap(maxConcurrent: device.maximumConcurrentCompilationTaskCount) { name -> String? in
+                    let shader = Shader(function: ShaderFunction(library: .bundle(EffectLibrary.bundle.resources), name: name), arguments: [])
+                    let forms: [InlinePass] = [.color(shader), .layer(shader, maxSampleOffset: .zero), .distortion(shader, maxSampleOffset: .zero)]
+                    let failures = await forms.concurrentMap(maxConcurrent: 1) { form in await EffectLibrary.prewarm(passes: [form], maxConcurrent: 1).isEmpty }
+                    return failures.contains(true) ? nil : name
+                }
+                expectNoDifference(refused.compactMap(\.self), [])
                 _ = try await compiled
             }
         }

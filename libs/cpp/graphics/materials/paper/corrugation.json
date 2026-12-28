@@ -1,20 +1,21 @@
 {
-    "material_flute": {
-        "a": { "source": "FEFCO: 4.8 mm and 110 flutes a meter. Medium of 0.2 mm assumed", "pitch": 0.00909, "height": 0.0048, "caliper": 0.0002 },
-        "b": { "source": "FEFCO: 2.4 mm and 150 flutes a meter. Medium of 0.2 mm assumed", "pitch": 0.00667, "height": 0.0024, "caliper": 0.0002 },
-        "c": { "source": "FEFCO: 3.6 mm and 130 flutes a meter. Medium of 0.2 mm assumed", "pitch": 0.00769, "height": 0.0036, "caliper": 0.0002 },
-        "e": { "source": "FEFCO: 1.2 mm and 290 flutes a meter. Medium of 0.17 mm assumed", "pitch": 0.00345, "height": 0.0012, "caliper": 0.00017 }
+    "field_pressing": {
+        "a_flute": { "source": "FEFCO: 4.8 mm and 110 flutes a meter. Round tips that meet halfway", "corners": [{ "rounding": 0.25 }, { "place": 0.5, "height": 2.0, "rounding": 0.25 }], "pitch": [0.00909, 0.0], "depth": -0.0048 },
+        "b_flute": { "source": "FEFCO: 2.4 mm and 150 flutes a meter", "base": "a_flute", "pitch": [0.00667, 0.0], "depth": -0.0024 },
+        "c_flute": { "source": "FEFCO: 3.6 mm and 130 flutes a meter", "base": "a_flute", "pitch": [0.00769, 0.0], "depth": -0.0036 },
+        "e_flute": { "source": "FEFCO: 1.2 mm and 290 flutes a meter", "base": "a_flute", "pitch": [0.00345, 0.0], "depth": -0.0012 }
     },
     "material_corrugation": {
-        "medium_c": { "source": "C flute, FEFCO: 3.6 mm and 130 flutes a meter", "pitch": 0.00769, "height": 0.0036, "direction": 1.5708, "unevenness": 0.04, "seed": 1 },
-        "medium_b": { "source": "B flute, FEFCO: 2.4 mm and 150 flutes a meter", "pitch": 0.00667, "height": 0.0024, "direction": 1.5708, "unevenness": 0.04, "seed": 2 },
-        "washboard_c": { "source": "Liner over a C flute, sinking 10 to 100 um, Holmvall and Uesaka. 45 um chosen", "pitch": 0.00769, "height": 4.5e-5, "drawn": 1.0, "glue": 0.0012, "direction": 1.5708, "unevenness": 0.2, "seed": 3 },
-        "washboard_b": { "source": "Liner over a B flute, sinking 10 to 100 um, Holmvall and Uesaka. 35 um chosen", "pitch": 0.00667, "height": 3.5e-5, "drawn": 1.0, "glue": 0.0011, "direction": 1.5708, "unevenness": 0.2, "seed": 4 },
-        "washboard_e": { "source": "Liner over an E flute, 15 um chosen from the same range", "pitch": 0.00345, "height": 1.5e-5, "drawn": 1.0, "glue": 0.0008, "direction": 1.5708, "unevenness": 0.2, "seed": 5 }
+        "medium_b": { "flutes": "b_flute", "unevenness": 0.04, "seed": 2 },
+        "medium_c": { "flutes": "c_flute", "unevenness": 0.04, "seed": 1 },
+        "washboard_b": { "source": "Liner over a B flute, sinking 10 to 100 um, Holmvall and Uesaka. 35 um chosen", "flutes": { "pitch": [0.00667, 0.0], "depth": -3.5e-5, "fillet": 0.00055 }, "unevenness": 0.2, "seed": 4 },
+        "washboard_c": { "source": "Liner over a C flute, sinking 10 to 100 um, Holmvall and Uesaka. 45 um chosen", "flutes": { "pitch": [0.00769, 0.0], "depth": -4.5e-5, "fillet": 0.0006 }, "unevenness": 0.2, "seed": 3 },
+        "washboard_e": { "source": "Liner over an E flute, 15 um chosen from the same range", "flutes": { "pitch": [0.00345, 0.0], "depth": -1.5e-5, "fillet": 0.0004 }, "unevenness": 0.2, "seed": 5 }
     },
+    "material_flute": { "a": { "source": "Medium of 0.2 mm assumed", "flutes": "a_flute", "caliper": 0.0002 }, "b": { "base": "a", "flutes": "b_flute" }, "c": { "base": "a", "flutes": "c_flute" }, "e": { "source": "Medium of 0.17 mm assumed", "flutes": "e_flute", "caliper": 0.00017 } },
     "material_board_edge": {
-        "single_wall_c": { "source": "C flute between liners of 0.25 mm, assumed", "flutes": ["c"], "liner": 0.00025, "cut": 1.5708, "squeezed": 0.08, "recess": 0.012, "fray": 2.5e-5, "medium": [0.36, 0.24, 0.14], "seed": 1 },
-        "double_wall_bc": { "source": "B over C flute, liners of 0.25 mm assumed", "flutes": ["b", "c"], "liner": 0.00025, "cut": 1.5708, "squeezed": 0.06, "recess": 0.012, "fray": 2.5e-5, "medium": [0.36, 0.24, 0.14], "seed": 2 },
-        "stacked_e": { "source": "Mailers of E flute in a pile, liners of 0.2 mm assumed", "flutes": ["e"], "liner": 0.0002, "spacing": 0.0003, "cut": 1.2, "squeezed": 0.12, "recess": 0.006, "fray": 2e-5, "medium": [0.36, 0.24, 0.14], "seed": 3 }
+        "single_wall_c": { "source": "C flute between liners of 0.25 mm, assumed", "walls": ["c"], "liner": 0.00025, "squeezed": 0.08, "recess": 0.012, "fray": 2.5e-5, "medium": [0.36, 0.24, 0.14], "seed": 1 },
+        "double_wall_bc": { "source": "B over C flute, liners of 0.25 mm assumed", "base": "single_wall_c", "walls": ["b", "c"], "squeezed": 0.06, "seed": 2 },
+        "stacked_e": { "source": "Mailers of E flute in a pile, cut 21 degrees off square, liners of 0.2 mm assumed", "base": "single_wall_c", "walls": [{ "base": "e", "flutes": { "turn": 0.3708 } }], "liner": 0.0002, "spacing": 0.0003, "squeezed": 0.12, "recess": 0.006, "fray": 2e-5, "seed": 3 }
     }
 }

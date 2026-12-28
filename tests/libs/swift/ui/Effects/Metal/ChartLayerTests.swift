@@ -3,6 +3,8 @@ internal import CoreGraphics
 internal import Rendering
 internal import TestSupport
 internal import Testing
+internal import Vector
+internal import VectorLayout
 internal import simd
 
 @testable internal import Effects
@@ -24,15 +26,19 @@ private struct Sheet {
     }
 
     func color(_ layers: [any ChartLayer], at across: Double, _ up: Double, on frame: ChartFrame = unit) async throws -> SIMD4<Float> {
+        try await colors(layers, at: [SIMD2(across, up)], on: frame)[0]
+    }
+
+    func colors(_ layers: [any ChartLayer], at values: [SIMD2<Double>], on frame: ChartFrame = unit) async throws -> [SIMD4<Float>] {
         let (output, session) = (try device.output(.rgba32, Int(Self.size.width), Int(Self.size.height)), ComputeEffectSession(device: device))
         let ring = try FrameRing(device: device, depth: .double)
         let ticket = try await ring.submit { graph throws(RenderingError) in try frame.encode(layers, into: output, size: Self.size, in: .extendedLinearSRGB, session: session, graph: &graph) }
         _ = try await ticket.completion()
-        let place = frame.place(of: SIMD2(across, up), in: CGRect(origin: .zero, size: Self.size))
-        return try output.raster(.rgba32)[Int(place.x), Int(place.y)]
+        let picture = try output.raster(.rgba32)
+        return values.map { value in frame.place(of: value, in: CGRect(origin: .zero, size: Self.size)) }.map { place in picture[Int(place.x), Int(place.y)] }
     }
 
-    func marks(_ across: [Double], _ up: [Double], radius: Float = 6, color: ChartChannel = .color(red), crowding: MarkLayer.Crowding? = nil) throws -> MarkLayer {
+    func marks(_ across: [Double], _ up: [Double], radius: Double = 6, color: ChartChannel = .color(red), crowding: MarkLayer.Crowding? = nil) throws -> MarkLayer {
         MarkLayer(MarkLayer.Rows(across: try ChartColumn(across, on: device), up: try ChartColumn(up, on: device), radius: .number(radius), color: color), crowding: crowding)
     }
 }
@@ -79,21 +85,26 @@ private struct Sheet {
         #expect(dropped == nil)
     }
 
-    @Test(arguments: [BinLayer.Measure.count, .value(.number(3), .sum)]) func aCellShowsWhatItsRowsAddUpTo(measure: BinLayer.Measure) async throws {
+    @Test(arguments: [ChartCells.Measure.count, .value(.number(3), .sum)]) func aCellShowsWhatItsRowsAddUpTo(measure: ChartCells.Measure) async throws {
         let sheet = try Sheet()
         let (across, up) = (try ChartColumn([Float](repeating: 0.3, count: 8), on: sheet.device), try ChartColumn([Float](repeating: 0.3, count: 8), on: sheet.device))
         let most: Float = measure == .count ? 8 : 24
-        let bins = BinLayer(across: across, up: up, measure: measure, colors: ColorScale(0...most, colors: [Sheet.red, Sheet.blue]), size: 16)
+        let bins = BinLayer(across: across, up: up, colors: ColorScale(0...most, colors: [Sheet.red, Sheet.blue]), cells: ChartCells(size: 16, measure: measure))
         let (filled, empty) = (try await sheet.color([bins], at: 0.3, 0.3), try await sheet.color([bins], at: 0.8, 0.8))
+        let (read, beside) = (try await sheet.hit([bins], at: 0.3, 0.3), try await sheet.hit([bins], at: 0.8, 0.8))
         #expect(simd_distance(filled, Sheet.blue) < 0.01)
         #expect(empty == .zero)
+        #expect(read?.value == Double(most))
+        #expect(read?.rows == 8)
+        #expect(read?.across == 0.25...0.5)
+        #expect(beside == nil)
     }
 
     @Test func aCellOfTwoCategoriesMixesTheirColorsByTheirRows() async throws {
         let sheet = try Sheet()
         let place = try ChartColumn([Float](repeating: 0.3, count: 4), on: sheet.device)
         let categories = try ChartColumn([UInt8(0), 0, 0, 1], on: sheet.device)
-        let bins = BinLayer(across: place, up: place, measure: .categories(categories, colors: [Sheet.red, Sheet.blue]), colors: ColorScale(0...4, colors: [SIMD4(1, 1, 1, 1)]), size: 16)
+        let bins = BinLayer(across: place, up: place, colors: ColorScale(0...4, colors: [SIMD4(1, 1, 1, 1)]), cells: ChartCells(size: 16, measure: .categories(categories, colors: [Sheet.red, Sheet.blue])))
         let mixed = try await sheet.color([bins], at: 0.3, 0.3)
         #expect(simd_distance(mixed, SIMD4(0.75, 0, 0.25, 1)) < 0.01)
     }
@@ -101,7 +112,7 @@ private struct Sheet {
     @Test(arguments: [(2, true), (40, false)]) func marksGiveWayWhereManyMeet(count: Int, isShown: Bool) async throws {
         let sheet = try Sheet()
         let places = [Double](repeating: 0.3, count: count)
-        let layer = try sheet.marks(places, places, crowding: MarkLayer.Crowding(.init(handover: SIMD2(8, 16), thinning: 0), size: 16))
+        let layer = try sheet.marks(places, places, crowding: MarkLayer.Crowding(.init(handover: SIMD2(8, 16), thinning: 0), cells: ChartCells(size: 16)))
         let hit = try await sheet.hit([layer], at: 0.3, 0.3)
         #expect((hit != nil) == isShown)
     }
@@ -127,14 +138,15 @@ private struct Sheet {
     @Test(arguments: [(SIMD2<Float>(1, 0), Double.pi / 2), (SIMD2(0, -1), 0), (SIMD2(0, 1), .pi)]) func anArrowPointsWhereItsFieldRuns(vector: SIMD2<Float>, turn: Double) async throws {
         let sheet = try Sheet()
         let vectors = try sheet.device.texture(.rgba32, 8, 8) { _, _ in SIMD4(vector.x, vector.y, 0, 1) }
-        let field = FlowField(vectors, across: 0...1, up: 0...1)
+        let field = FlowField(ChartPicture(vectors, across: 0...1, up: 0...1), second: .down)
         let arrows = ArrowLayer(field, spacing: 32, lengths: 0...1, radius: 6, colors: ColorScale(0...1, colors: [Sheet.red]))
         let ahead = SIMD2(sin(turn), cos(turn)) * 0.14
-        let seen = try await sheet.hit([arrows], at: 0.25, 0.25)
-        let (tip, tail) = (try await sheet.hit([arrows], at: 0.25 + ahead.x, 0.25 + ahead.y), try await sheet.hit([arrows], at: 0.25 - ahead.x, 0.25 - ahead.y))
-        #expect(seen != nil)
-        #expect(tip?.row == seen?.row)
-        #expect(tail == nil)
+        let (tip, tail) = (try await sheet.color([arrows], at: 0.25 + ahead.x, 0.25 + ahead.y), try await sheet.color([arrows], at: 0.25 - ahead.x, 0.25 - ahead.y))
+        let read = try await sheet.hit([arrows], at: 0.25, 0.25)
+        #expect(tip.w > 0.5)
+        #expect(tail.w < 0.5)
+        #expect(read?.value == 1)
+        #expect(abs((read?.turn ?? .nan) - turn) < 1e-6)
     }
 
     @Test(arguments: [(2.0, 0.25, 0), (6, 0.75, 1), (2, 0.75, nil), (4, 0.25, nil)] as [(Double, Double, Int?)]) func aClickNamesTheLineAndAMissingSampleLeavesAGap(
@@ -146,7 +158,33 @@ private struct Sheet {
         let series = SeriesLayer(try [lower, upper].map { samples in SeriesLayer.Line(try ChartColumn(samples, on: sheet.device), width: 4) })
         let frame = ChartFrame(across: ChartAxis(from: 0, to: 8), up: ChartAxis(from: 0, to: 1))
         let hit = try await sheet.hit([series], at: across, up, on: frame)
-        #expect(hit?.row == line)
+        #expect(hit?.item == line)
+        #expect(hit.map(\.row) == line.map { _ in Int(across) })
+        #expect(hit.map(\.value) == line.map { _ in up })
+    }
+
+    @Test func aLiveLineKeepsCountingWhereItsSignalForgetsTheOldest() async throws {
+        let sheet = try Sheet()
+        let signal = try ChartSignal<Float>(keeping: 4, on: sheet.device)
+        let series = SeriesLayer([SeriesLayer.Line(try signal.append([0, 0, 0.1, 0.3, 0.5, 0.7]), width: 4)])
+        let samples = try await series.samples(at: 4, on: Renderer.shared(for: sheet.device))
+        #expect(samples.first??.across == 4...4)
+        #expect(samples.first??.value == Double(Float(0.5)))
+    }
+
+    @Test func linesOfChalkAndOfEvenInkShareALayer() async throws {
+        let sheet = try Sheet()
+        func line(_ level: Float, _ medium: vector_medium?) throws -> SeriesLayer.Line {
+            SeriesLayer.Line(try ChartColumn([Float](repeating: level, count: 9), on: sheet.device), width: 12, medium: medium, color: Sheet.red)
+        }
+        let layer = SeriesLayer([try line(0.25, .chalk), try line(0.75, nil)])
+        let frame = ChartFrame(across: ChartAxis(from: 0, to: 8), up: ChartAxis(from: 0, to: 1))
+        let along = Array(stride(from: 1.0, to: 7, by: 0.25))
+        let chalk = try await sheet.colors([layer], at: along.map { place in SIMD2(place, 0.25) }, on: frame).map(\.w)
+        let even = try await sheet.colors([layer], at: along.map { place in SIMD2(place, 0.75) }, on: frame).map(\.w)
+        #expect(even.allSatisfy { ink in ink > 0.99 })
+        #expect(chalk.contains { ink in ink > 0.05 })
+        #expect(chalk.contains { ink in ink < 0.95 })
     }
 
     @Test func aTranslucentLineKeepsOneToneWhereItCrossesItself() async throws {

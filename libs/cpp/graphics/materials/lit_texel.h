@@ -18,7 +18,8 @@
         .visibility = texel.visibility,
         .coat_depth = metal::fdim(texel.coat_height, texel.height),
         .wall = float4(texel.wall),
-        .wall_depth = texel.piece_depth,
+        .wall_depth = texel.wall_depth,
+        .wall_share = texel.wall_share,
     };
     return shading::Lit_surface::facing(texel.surface, relief, plane, toward, glints);
 }

@@ -161,17 +161,23 @@ auto node_over(std::span<const Box> children, std::size_t node) -> Joined_node {
     };
 }
 
-auto write_tree(std::span<const field_tree_leaf> leaves, std::span<const field_waypoint> waypoints, std::span<const field_path_extent> extents, float seam, field_tree& tree) -> void {
-    const auto sizes = level_sizes(static_cast<std::uint32_t>(leaves.size()));
-    auto header = field_tree{
-        .leaf_count = static_cast<std::uint32_t>(leaves.size()),
+auto layout_of(std::uint32_t leaves, std::uint32_t waypoints, float seam) -> field_tree {
+    const auto sizes = level_sizes(leaves);
+    field_tree header{
+        .leaf_count = leaves,
         .node_count = std::ranges::fold_left(sizes, std::uint32_t{}, std::plus{}),
         .level_count = static_cast<std::uint32_t>(sizes.size()),
-        .waypoint_count = static_cast<std::uint32_t>(waypoints.size()),
+        .waypoint_count = waypoints,
         .seam = seam,
         .first_node = {},
     };
     std::exclusive_scan(sizes.begin(), sizes.end(), std::begin(header.first_node), std::uint32_t{});
+    return header;
+}
+
+auto write_tree(std::span<const field_tree_leaf> leaves, std::span<const field_waypoint> waypoints, std::span<const field_path_extent> extents, float seam, field_tree& tree) -> void {
+    const auto sizes = level_sizes(static_cast<std::uint32_t>(leaves.size()));
+    auto header = layout_of(static_cast<std::uint32_t>(leaves.size()), static_cast<std::uint32_t>(waypoints.size()), seam);
     tree = header;
     const auto nodes = beyond<field_tree_node>(std::span{&tree, 1UZ}, header.node_count);
     const auto ordered = beyond<field_tree_leaf>(nodes, leaves.size());
@@ -429,6 +435,8 @@ void field_tree_write(const field_waypoint* _Nullable const waypoints, const uin
 }
 
 size_t field_outline_tree_size(const uint32_t leaf_count) noexcept { return tree_bytes(leaf_count, 0UZ); }
+
+field_tree field_outline_tree_layout(const uint32_t leaf_count, const float seam) noexcept { return layout_of(leaf_count, 0U, seam); }
 
 void field_outline_tree_write(const field_tree_leaf* _Nullable const leaves, const uint32_t leaf_count, const float seam, field_tree* _Nonnull const tree) noexcept {
     write_tree(records(leaves, leaf_count), {}, {}, seam, *tree);

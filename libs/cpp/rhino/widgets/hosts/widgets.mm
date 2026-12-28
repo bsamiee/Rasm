@@ -38,7 +38,6 @@
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
 #include "rhino/registrations.hpp"
-#include "rhino/widgets/interaction/captures.hpp"
 #include "rhino/widgets/interaction/events.hpp"
 #include "rhino/widgets/interaction/holds.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"

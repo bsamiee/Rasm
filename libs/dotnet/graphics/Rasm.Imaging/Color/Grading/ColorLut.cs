@@ -21,7 +21,7 @@ public sealed record ColorLut(Option<string> Lut, LutInput Input) : IEffect<Colo
     [Range(0f, 1f)] public float KeptTone { get; init; }
     [Description("Share of the picture's own color kept under the look")]
     [Range(0f, 1f)] public float KeptColor { get; init; }
-    [Description("Carry light brighter than the table past its last entry")]
+    [Description("Carry light on past both ends of the table, brighter and darker")]
     public bool Extended { get; init; }
 
     public EffectNeeds Needs => new() { Luts = Lut.ToSeq() };

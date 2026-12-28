@@ -1,0 +1,106 @@
+{
+    "effect_background_grain": {
+        "hidden": { "title": "Hides banding", "strength": 0.002, "color": 1.0 },
+        "paper": { "title": "Paper", "strength": 0.06, "size": 1.0, "color": 0.2 }
+    },
+    "effect_background_studio": {
+        "sweep": {
+            "title": "Studio sweep",
+            "synonyms": ["cyclorama", "infinity cove"],
+            "grain": { "strength": 0.002, "color": 1.0 },
+            "mixing": "oklch",
+            "pool": [0.52, 0.66],
+            "horizon": 0.55,
+            "curve": 0.16,
+            "radius": 0.48,
+            "contact": 0.23,
+            "flattening": 3.2,
+            "spread": 0.12,
+            "blend": 0.35
+        }
+    },
+    "effect_background_curtains": {
+        "aurora": {
+            "title": "Aurora",
+            "synonyms": ["northern lights"],
+            "altitude": 0.67,
+            "height": 0.19,
+            "folds": 3.8,
+            "intensity": 0.6,
+            "hem": [-0.008, 0.012],
+            "spacing": 0.06,
+            "noise": 0.19,
+            "ripple": 0.02,
+            "ripple_rate": 1.27,
+            "drift": 0.23,
+            "flow": 0.21,
+            "attenuation": 0.55,
+            "rays": 6.0,
+            "ray_depth": 0.88,
+            "curtains": 4,
+            "mixing": "oklch",
+            "octaves": { "detail": 2.0, "roughness": 0.52, "lacunarity": 2.13 }
+        }
+    },
+    "effect_background_silk": {
+        "satin": {
+            "title": "Silk",
+            "synonyms": ["satin", "cloth"],
+            "grain": { "strength": 0.002, "color": 1.0 },
+            "mixing": "oklch",
+            "colors": 2,
+            "lamp": [-0.32, -0.22, 0.91, 0.45],
+            "scale": 8.0,
+            "angle": 0.3839724,
+            "folds": 0.4,
+            "sheen": 0.55,
+            "highlight": 0.42,
+            "wide": { "depth": 0.36, "rate": 1.6, "drift": 0.19 },
+            "narrow": { "depth": 1.7, "rate": 3.2, "drift": 0.15 },
+            "roughness": 0.41,
+            "anisotropy": 0.68,
+            "ambient": 0.76,
+            "limit": 0.55,
+            "contrast": 0.8
+        },
+        "folded_color": { "title": "Folded color", "base": "satin", "mixing": "encoded", "folds": 0.0, "sheen": 0.0, "highlight": 0.0, "ambient": 1.0, "contrast": 1.0 }
+    },
+    "effect_background_strands": {
+        "threads": {
+            "title": "Threads of light",
+            "spread": 0.44,
+            "amplitude": 0.12,
+            "width": 0.0018,
+            "center": 0.53,
+            "intensity": 0.66,
+            "strands": 24,
+            "sway": 0.18,
+            "ripple": 7.0,
+            "stagger": 0.73,
+            "core": 0.72,
+            "halo": 0.17,
+            "halo_width": 4.0,
+            "first": [2.6, 0.33],
+            "last": [3.1, 0.29]
+        }
+    },
+    "effect_background_ridges": {
+        "mountains": {
+            "title": "Ridges in haze",
+            "synonyms": ["mountains", "hills"],
+            "roughness": 0.52,
+            "haze": 1.368,
+            "frequency": 1.65,
+            "sun": 0.55,
+            "layers": 7,
+            "horizon": 0.83,
+            "rise": 0.39,
+            "relief": 0.22,
+            "parallax": 2.7,
+            "shade": 0.48,
+            "crest_width": 0.012,
+            "crest_gain": 0.22,
+            "mixing": "oklch"
+        }
+    }
+}

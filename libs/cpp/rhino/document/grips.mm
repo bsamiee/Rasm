@@ -25,7 +25,7 @@
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/threads.hpp"
-#include "rhino/viewport/views.hpp"
+#include "rhino/viewport/displays.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;

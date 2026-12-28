@@ -1,0 +1,45 @@
+public import ShadingLayout
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
+    public var value: Double
+    public var follows: Following?
+
+    public init(_ value: Double, follows: Following? = nil, least: Double = 0) { (self.value, self.follows) = (value, least == 0 ? follows : follows?.scaled(from: least, to: 1)) }
+
+    public init(floatLiteral value: Double) { self.init(value) }
+
+    public init(integerLiteral value: Int) { self.init(Double(value)) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Varying {
+    public func scaled(by factor: Double) -> Self { Self(value * factor, follows: follows) }
+
+    public func times(_ other: Self) -> Self {
+        let both = follows.flatMap { follows in other.follows.map { other in follows.combined(with: other) } }
+        return Self(value * other.value, follows: both ?? follows ?? other.follows)
+    }
+
+    public var isMoving: Bool { value != 0 && follows?.field.isMoving == true }
+
+    public func members<Record: BitwiseCopyable>(at member: KeyPath<Record, some FieldNumber>, reach: field_reach? = nil) -> [FieldMember<Record>] {
+        control.map { following in
+            var each = following
+            each.reach = reach ?? following.reach
+            return [.varying(member, following: each)]
+        } ?? []
+    }
+
+    package var control: Following? {
+        switch value {
+        case 0: nil
+        case 1: follows
+        default: follows?.scaled(from: 0, to: value)
+        }
+    }
+
+    package var field: Field { control?.answered ?? .value(Float(value)) }
+}

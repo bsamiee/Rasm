@@ -87,8 +87,27 @@ typedef struct vector_instances {
     float row_shift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a column by which every second row moves, 0.5 for a brick or a half drop");
 } vector_instances;
 
+// --- [QUERIES]
+
+typedef struct vector_query {
+    uint32_t view MEANING("View the points lie in");
+    uint32_t point_count MEANING("0 where nothing is asked");
+    uint32_t hit_count PARAMETER(parameter_unit_one, 1U, 4096U, "Rows each point receives, from the topmost node down") USUAL(1U, 16U);
+    float reach PARAMETER(parameter_unit_pixel, 0.0F, 1024.0F, "Pixels from a node at which it still counts, beside the view as far as its spread. 0 finds only what a point lies on")
+        USUAL(0.0F, 16.0F);
+} vector_query;
+
+typedef struct vector_hit {
+    uint32_t id MEANING("Name of the node");
+    uint32_t copy MEANING("Copy of it within one repeat, vector_none past the last hit");
+    int32_t cell MEANING("Repeat along a row, and row, it lies in")[2];
+    float distance MEANING("Pixels to the edge of what shows of the node, negative inside, and no farther than the reach");
+    packed_float2 direction MEANING("Unit direction out of the node, 0 where its edge lies past the reach");
+} vector_hit;
+
 static_assert(sizeof(vector_node) == 48U && alignof(vector_node) == 4U);
 static_assert(sizeof(vector_shape) == 20U && sizeof(vector_group) == 44U && sizeof(vector_placement) == 40U && sizeof(vector_instances) == 56U);
+static_assert(sizeof(vector_query) == 16U && sizeof(vector_hit) == 28U && alignof(vector_hit) == 4U);
 
 #ifndef __METAL_VERSION__
 
@@ -143,7 +162,8 @@ typedef struct vector_view {
     uint32_t node_count MEANING("Nodes to draw, with what is inside them. 0 for all from the first");
     uint32_t regions PARAMETER(parameter_unit_one, 2U, 512U, "Regions a pixel is divided into at most, where several edges cross it") USUAL(2U, 16U);
     float flatness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pixels an outline may leave its curve by. 0 takes the finest step") USUAL(0x1p-11F, 0x1p-4F);
-    float spread MEANING("Pixels from an edge at which distance ends");
+    float spread PARAMETER(parameter_unit_pixel, 0.0F, 32768.0F, "Pixels from an edge at which distance ends, which finds edges as far beside the view. A distance needs more than 0")
+        USUAL(0.0F, 256.0F);
     float dither PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Amplitude of the noise in a gradient. One step of the format of the result hides its steps");
 } vector_view;
 
@@ -155,6 +175,7 @@ typedef struct vector_viewing {
     uint64_t scratch MEANING("Bytes the tiles with the most nodes may take while they composite, in batches where they need more. 0 for 64 megabytes");
     uint32_t blended MEANING("1 to state draws that blend the views over what the color result holds, for a render pass of the caller");
     uint32_t reserved;
+    vector_query query;
 } vector_viewing;
 
 typedef enum __attribute__((enum_extensibility(closed))) vector_picture_role : uint32_t {
@@ -167,6 +188,8 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_picture_role : u
     vector_picture_role_stroke MEANING("Distance along the path, half width, pressure, side"),
     vector_picture_role_identity MEANING("Name of the topmost node"),
     vector_picture_role_drawing MEANING("Bytes vector_drawing_write made, in a buffer"),
+    vector_picture_role_points MEANING("Points of the query as packed_float2, in the drawing"),
+    vector_picture_role_hits MEANING("Rows of vector_hit, those of one point together"),
     vector_picture_role_counts MEANING("What the counting passes found. Read it back and ask again with its bytes, until a plan no longer writes it"),
     vector_picture_role_levels MEANING("This role and those after it hold what the views keep between plans. A plan makes each one the request does not hold"),
     vector_picture_role_placed,
@@ -177,7 +200,9 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_picture_role : u
     vector_picture_role_lists,
     vector_picture_role_references,
     vector_picture_role_segments,
+    vector_picture_role_edges,
     vector_picture_role_areas,
+    vector_picture_role_trees,
     vector_picture_role_ramps
 } vector_picture_role;
 
@@ -187,10 +212,10 @@ static_assert(sizeof(vector_view) == 100U && alignof(vector_view) == 4U);
 
 [[gnu::nothrow]] MEANING("Prepares a drawing as one block of bytes and returns its size. previous is the block of the drawing before, and changed then receives the bounds in the drawing of all "
                          "that differs, empty where nothing does") size_t
-    vector_drawing_write(const vector_drawing* drawing, const void* _Nullable previous, packed_float4* _Nullable changed, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+vector_drawing_write(const vector_drawing* drawing, const void* _Nullable previous, packed_float4* _Nullable changed, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("States the passes that draw the views") size_t
-    vector_picture_plan(const vector_viewing* viewing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("States the passes that draw the views") size_t vector_picture_plan(
+    const vector_viewing* viewing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

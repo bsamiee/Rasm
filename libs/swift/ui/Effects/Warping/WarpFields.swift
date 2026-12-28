@@ -242,12 +242,12 @@ extension Warp {
     @MemberwiseInit(.public) public struct Displacement: WarpStep {
         public enum Source: Equatable, Sendable {
             case light
-            case coverage(Coverage)
+            case field(Following)
             case offsets(WarpMap.Plane)
             case places(WarpMap.Plane, isUpward: Bool = true)
         }
 
-        public var source: Source = .coverage(.clouds(scale: 0.15))
+        public var source: Source = .field(.clouds(scale: 0.15))
         public var strength: CGFloat = 14
         public var axes: SIMD2<Float> = .one
         public var sampleRadius: CGFloat = 1
@@ -256,7 +256,7 @@ extension Warp {
 
         public var drivers: EffectDriver {
             switch source {
-            case .coverage(let coverage), .offsets(.coverage(let coverage, _)): coverage.drivers
+            case .field(let followed), .offsets(.field(let followed, _)): Varying(1, follows: followed).drivers
             case .light, .offsets, .places: []
             }
         }
@@ -272,7 +272,7 @@ extension Warp {
             case .places(let plane, let isUpward): plane.isWhole ? [WarpMap(plane, reading: .places, gain: isUpward ? warp_gain_exchanged : .identity, in: frame)] : []
             case _ where !texel.isNormal || texel <= 0 || amount == .zero || !amount.x.isFinite || !amount.y.isFinite: []
             case .light: [WarpMap(.light(texel: texel), reading: .slopes, gain: gain(rise), farthest: farthest, in: frame)]
-            case .coverage(let coverage): [WarpMap(.coverage(coverage, texel: texel), reading: .slopes, gain: gain(rise), farthest: farthest, in: frame)]
+            case .field(let followed): [WarpMap(.field(followed, texel: texel), reading: .slopes, gain: gain(rise), farthest: farthest, in: frame)]
             case .offsets(let plane): plane.isWhole ? [WarpMap(plane, reading: .offsets, gain: gain(amount / side), farthest: farthest, in: frame)] : []
             }
         }

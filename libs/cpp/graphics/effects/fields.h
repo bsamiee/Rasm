@@ -72,12 +72,22 @@ struct Effect_fields {
         return fields_answered<Most>(chain, effect_field_types, located(place), *this, first, size);
     }
 
-    [[gnu::always_inline]] auto scattered(const device uchar* const chain, const float2 center, const float2 scale, const uint first) const {
-        return Scatter_fields{static_cast<const device void*>(chain), effect_field_types, *this, located(center), metal::float2x3(float3(scale.x, 0.0F, 0.0F), float3(0.0F, scale.y, 0.0F)), first};
+    [[gnu::always_inline]] auto scattered(const device uchar* const chain, const float2 center, const metal::float2x2 axes, const uint first) const {
+        return Scatter_fields{static_cast<const device void*>(chain), effect_field_types, *this, located(center), metal::float2x3(float3(axes[0], 0.0F), float3(axes[1], 0.0F)), first};
     }
 };
 
 template <typename Content, typename Pictures>
 Effect_fields(float4, float, float, float, Field_textures, Content, Pictures) -> Effect_fields<Content, Pictures>;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::always_inline]] static inline auto scatter_followed(const device uchar* const chain, const float2 extent, const float time) {
+    const float side = metal::min(extent.x, extent.y);
+    const Field_site middle(Surface_location{float3(0.5F * extent, 0.0F), float3(0.0F), float3(0.0F)}, time);
+    return Scatter_fields{
+        static_cast<const device void*>(chain), shared_fields(), Field_textures::behind(chain, extent), middle, metal::float2x3(float3(side, 0.0F, 0.0F), float3(0.0F, side, 0.0F)), 0U
+    };
+}
 
 #endif

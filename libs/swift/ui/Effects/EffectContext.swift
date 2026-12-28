@@ -3,6 +3,7 @@ internal import ColorUI
 public import CoreGraphics
 public import Imaging
 public import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
@@ -23,7 +24,7 @@ public struct EffectDriver: OptionSet, Hashable, Sendable {
 }
 
 public struct EffectContext: Equatable, Sendable {
-    fileprivate struct ResolvedColor: Equatable, Hashable, Sendable {
+    private struct ResolvedColor: Equatable, Sendable {
         let sRGB: SIMD4<Float>
         let displayP3: SIMD4<Float>
 
@@ -34,104 +35,49 @@ public struct EffectContext: Equatable, Sendable {
         }
     }
 
-    public struct ContentIdentity: Equatable, Hashable, Sendable {
-        public let theme: ThemeUniforms
-        public let appearance: ResolvedAppearance
-        public let pixelLength: CGFloat
-        public let isRTL: Bool
-        public let destination: PixelColorSpace
-        public let colors: [SIMD4<Float>]
-        public let lighting: LayerLighting?
-        fileprivate let resolvedColors: [Color: ResolvedColor]
-    }
+    @MemberwiseInit(.public) public struct FrameTiming: Equatable, Sendable {
+        public var presentationTimestamp: Double
+        public var submissionDeadline: Double? = nil
+        public var elapsed: Double = 0
+        public var nominalInterval: Double? = nil
 
-    public struct FrameTiming: Equatable, Sendable {
-        public let presentationTimestamp: Double
-        public let submissionDeadline: Double?
-        public let elapsed: Double
-        public let nominalInterval: Double?
+        public var gpuBudget: Double? { submissionDeadline.flatMap { deadline in presentationTimestamp > deadline ? presentationTimestamp - deadline : nil } }
 
-        public init(presentationTimestamp: Double, submissionDeadline: Double?, elapsed: Double, nominalInterval: Double? = nil) {
-            self.presentationTimestamp = presentationTimestamp.isFinite ? presentationTimestamp : 0
-            self.submissionDeadline = submissionDeadline.flatMap { value in value.isFinite ? value : nil }
-            self.elapsed = elapsed.isFinite ? max(elapsed, 0) : 0
-            self.nominalInterval = nominalInterval.flatMap { value in value.isFinite && value > 0 ? value : nil }
-        }
-
-        public init(presentationTimestamp: Double, elapsed: Double, nominalInterval: Double? = nil) {
-            self.init(presentationTimestamp: presentationTimestamp, submissionDeadline: nil, elapsed: elapsed, nominalInterval: nominalInterval)
-        }
-
-        public var gpuBudget: Double? {
-            submissionDeadline.flatMap { deadline in
-                let budget = presentationTimestamp - deadline
-                return budget.isFinite && budget > 0 ? budget : nil
-            }
-        }
-
-        public func clampedElapsed(maximum: Double) -> Double { maximum.isFinite && maximum > 0 ? min(elapsed, maximum) : elapsed }
-
-        public func remainingUntilDeadline(at timestamp: Double) -> Double? {
-            submissionDeadline.flatMap { deadline in
-                let remaining = deadline - timestamp
-                return remaining.isFinite ? max(0, remaining) : nil
-            }
-        }
+        public func remainingUntilDeadline(at timestamp: Double) -> Double? { submissionDeadline.map { deadline in max(0, deadline - timestamp) } }
     }
 
     public static let idle = Self()
     private static let linearDisplayP3 = PixelColorSpace.extendedLinearDisplayP3.cgColorSpace
 
-    public let interaction: SurfaceInteraction
-    public let time: Double
-    public let theme: ThemeUniforms
-    public let appearance: ResolvedAppearance
-    public let pixelLength: CGFloat
-    public let isRTL: Bool
-    public let destination: PixelColorSpace
-    public let frameTiming: FrameTiming?
-    public let headroom: Float
-    public let colors: [SIMD4<Float>]
-    public let lighting: LayerLighting?
-    private let resolvedColors: [Color: ResolvedColor]
+    public var interaction: SurfaceInteraction
+    public var time: Double
+    public var loop: Double? = nil
+    public var theme: ThemeUniforms
+    public var appearance: ResolvedAppearance
+    public var isRTL: Bool
+    public var destination: PixelColorSpace
+    public var frameTiming: FrameTiming?
+    public var headroom: Float
+    public var lighting: LayerLighting?
+    public private(set) var colors: [SIMD4<Float>] = []
+    private var resolvedColors: [Color: ResolvedColor] = [:]
 
     public init(
         interaction: SurfaceInteraction = .idle, time: Double = 0, theme: ThemeUniforms? = nil, colorScheme: ColorScheme = .dark, contrast: ColorSchemeContrast = .standard, pixelLength: CGFloat = 1,
         reduceTransparency: Bool = false, isRTL: Bool = false, destination: PixelColorSpace = .extendedLinearDisplayP3, frameTiming: FrameTiming? = nil, headroom: Float = 1,
         lighting: LayerLighting? = nil
     ) {
-        let validPixelLength = pixelLength.isFinite && pixelLength > 0 ? pixelLength : 1
-        let resolvedAppearance = ResolvedAppearance(colorScheme: colorScheme, contrast: contrast, displayScale: 1 / validPixelLength, reduceTransparency: reduceTransparency)
         self.init(
-            interaction: interaction, time: time, theme: theme ?? Theme.default.uniforms(in: resolvedAppearance.environmentValues), appearance: resolvedAppearance, pixelLength: validPixelLength,
-            isRTL: isRTL, destination: destination, frameTiming: frameTiming, headroom: headroom, colors: [], lighting: lighting, resolvedColors: [:])
+            appearance: ResolvedAppearance(colorScheme: colorScheme, contrast: contrast, displayScale: 1 / pixelLength, reduceTransparency: reduceTransparency), interaction: interaction, time: time,
+            theme: theme, isRTL: isRTL, destination: destination, frameTiming: frameTiming, headroom: headroom, lighting: lighting)
     }
 
     public init(
         appearance: ResolvedAppearance, interaction: SurfaceInteraction = .idle, time: Double = 0, theme: ThemeUniforms? = nil, isRTL: Bool = false,
         destination: PixelColorSpace = .extendedLinearDisplayP3, frameTiming: FrameTiming? = nil, headroom: Float = 1, lighting: LayerLighting? = nil
     ) {
-        self.init(
-            interaction: interaction, time: time, theme: theme ?? Theme.default.uniforms(in: appearance.environmentValues), appearance: appearance, pixelLength: appearance.pixelLength, isRTL: isRTL,
-            destination: destination, frameTiming: frameTiming, headroom: headroom, colors: [], lighting: lighting, resolvedColors: [:])
-    }
-
-    private init(
-        interaction: SurfaceInteraction, time: Double, theme: ThemeUniforms, appearance: ResolvedAppearance, pixelLength: CGFloat, isRTL: Bool, destination: PixelColorSpace, frameTiming: FrameTiming?,
-        headroom: Float, colors: [SIMD4<Float>], lighting: LayerLighting?, resolvedColors: [Color: ResolvedColor]
-    ) {
-        self.interaction = interaction
-        self.time = time.isFinite ? time : 0
-        self.theme = theme
-        self.appearance = appearance
-        self.pixelLength = pixelLength.isFinite && pixelLength > 0 ? pixelLength : 1
-        self.isRTL = isRTL
-        self.destination = destination
-        self.frameTiming = frameTiming
-        self.headroom = headroom.isFinite ? max(1, headroom) : 1
-        self.colors = colors
-        self.lighting = lighting
-        self.resolvedColors = resolvedColors
+        (self.interaction, self.time, self.theme, self.appearance) = (interaction, time, theme ?? Theme.default.uniforms(in: appearance.environmentValues), appearance)
+        (self.isRTL, self.destination, self.frameTiming, self.headroom, self.lighting) = (isRTL, destination, frameTiming, headroom, lighting)
     }
 
     @MainActor public init(environment: EnvironmentValues, interaction: SurfaceInteraction? = nil, time: Double = 0, colors: [Color] = []) {
@@ -139,54 +85,53 @@ public struct EffectContext: Equatable, Sendable {
     }
 
     internal init(resolving environment: EnvironmentValues, colors: [Color] = [], authoredColors: Set<Color> = [], interaction: SurfaceInteraction = .idle, time: Double = 0) {
-        let resolvedAppearance = environment.resolvedAppearance
         let lighting = environment.sceneLighting?.lighting
-        let pixel = environment.pixelLength.isFinite && environment.pixelLength > 0 ? environment.pixelLength : resolvedAppearance.pixelLength
         let resolved = { (color: Color) in ResolvedColor(color.resolvedHDR(in: environment)) }
-        let authored = Dictionary(uniqueKeysWithValues: authoredColors.union(lighting?.colors ?? []).lazy.map { color in (color, resolved(color)) })
         self.init(
-            interaction: interaction, time: time, theme: environment.theme.uniforms(in: environment), appearance: resolvedAppearance, pixelLength: pixel,
-            isRTL: environment.layoutDirection == .rightToLeft, destination: .extendedLinearDisplayP3, frameTiming: nil, headroom: 1, colors: colors.map { (authored[$0] ?? resolved($0)).displayP3 },
-            lighting: lighting, resolvedColors: authored)
+            appearance: environment.resolvedAppearance, interaction: interaction, time: time, theme: environment.theme.uniforms(in: environment), isRTL: environment.layoutDirection == .rightToLeft,
+            lighting: lighting)
+        resolvedColors = Dictionary(uniqueKeysWithValues: authoredColors.union(lighting?.colors ?? []).lazy.map { color in (color, resolved(color)) })
+        self.colors = colors.map { [resolvedColors] color in (resolvedColors[color] ?? resolved(color)).displayP3 }
     }
 
+    public var pixelLength: CGFloat {
+        get { appearance.pixelLength }
+        set { appearance.displayScale = 1 / newValue }
+    }
     public var colorScheme: ColorScheme { appearance.colorScheme }
     public var contrast: ColorSchemeContrast { appearance.contrast }
     public var reduceTransparency: Bool { appearance.reduceTransparency }
 
-    public var contentIdentity: ContentIdentity {
-        ContentIdentity(theme: theme, appearance: appearance, pixelLength: pixelLength, isRTL: isRTL, destination: destination, colors: colors, lighting: lighting, resolvedColors: resolvedColors)
-    }
-
-    public func isContentEqual(to other: Self) -> Bool { contentIdentity == other.contentIdentity }
-
-    internal func cycle(_ perSecond: Double, offset: Double = 0) -> Double {
-        let turns = time * perSecond + offset
-        return turns.isFinite ? turns - turns.rounded(.down) : 0
-    }
-
-    public func period(_ rate: Double) -> UInt32 {
-        let duration = Double(UInt64(UInt32.max) + 1)
-        let wrapped = (time * max(0, rate)).rounded(.down).truncatingRemainder(dividingBy: duration)
-        return wrapped.isFinite ? UInt32(wrapped < 0 ? duration + wrapped : wrapped) : 0
+    public func with(_ edit: (inout Self) -> Void) -> Self {
+        var copy = self
+        edit(&copy)
+        return copy
     }
 
     internal func size(of texture: any MTLTexture) -> CGSize { CGSize(width: CGFloat(texture.width) * pixelLength, height: CGFloat(texture.height) * pixelLength) }
 
-    internal func withTime(
-        _ newTime: Double, destination: PixelColorSpace? = nil, interaction: SurfaceInteraction? = nil, frameTiming: FrameTiming? = nil, pixelLength: CGFloat? = nil, headroom: Float? = nil
-    ) -> Self {
-        let nextPixel = pixelLength.flatMap { value in value.isFinite && value > 0 ? value : nil } ?? self.pixelLength
-        let nextAppearance =
-            nextPixel == self.pixelLength
-            ? appearance
-            : ResolvedAppearance(
-                colorScheme: appearance.colorScheme, contrast: appearance.contrast, displayScale: 1 / nextPixel, dynamicRange: appearance.dynamicRange,
-                reduceTransparency: appearance.reduceTransparency, differentiateWithoutColor: appearance.differentiateWithoutColor)
-        return Self(
-            interaction: interaction ?? self.interaction, time: newTime, theme: theme, appearance: nextAppearance, pixelLength: nextPixel, isRTL: isRTL, destination: destination ?? self.destination,
-            frameTiming: frameTiming ?? self.frameTiming, headroom: headroom ?? self.headroom, colors: colors, lighting: lighting, resolvedColors: resolvedColors)
+    internal var content: Self { with { still in (still.interaction, still.time, still.frameTiming, still.headroom) = (.idle, 0, nil, 1) } }
+
+    public func isContentEqual(to other: Self) -> Bool { content == other.content }
+
+    // --- [TIME]
+
+    private var repeated: Double? { loop.flatMap { seconds in seconds > 0 ? seconds : nil } }
+
+    public func looped(_ time: Double) -> Double { repeated.map { seconds in time - seconds * (time / seconds).rounded(.down) } ?? time }
+
+    internal func cycle(_ perSecond: Double, offset: Double = 0) -> Double {
+        let turns = time * (repeated.map { seconds in (perSecond * seconds).rounded() / seconds } ?? perSecond) + offset
+        return turns - turns.rounded(.down)
     }
+
+    public func period(_ rate: Double) -> UInt32 {
+        let whole = repeated.map { seconds in max(1, (seconds * max(0, rate)).rounded()) } ?? Double(UInt64(UInt32.max) + 1)
+        let count = (time * max(0, rate)).rounded(.down)
+        return UInt32(exactly: count - whole * (count / whole).rounded(.down)) ?? 0
+    }
+
+    // --- [COLORS]
 
     internal func resolveLinearSRGB(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.sRGB ?? color.resolvedHDR(in: appearance.environmentValues).linearRGBA }
 

@@ -15,7 +15,7 @@
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/hosts/interactions.hpp"
 #include "rhino/widgets/hosts/overlay.hpp"
-#include "rhino/widgets/interaction/captures.hpp"
+#include "rhino/widgets/interaction/events.hpp"
 #include "rhino/widgets/interaction/holds.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"
 #include "rhino/widgets/lists.h"

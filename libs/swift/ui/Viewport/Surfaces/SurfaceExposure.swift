@@ -100,9 +100,8 @@ extension SurfacePicture {
     public func exposed(
         by exposure: SurfaceExposure, round number: Int = 0, through rays: SurfaceRays, adding earlier: (any MTLTexture)? = nil, total: any MTLTexture, into values: any MTLTexture
     ) throws(RenderingError) -> Pass {
-        try values.requireExtent(of: [total, earlier, points.texture, normals, identities].compactMap(\.self))
-        try total.requireFormat(in: [.rg32Float])
-        try earlier?.requireFormat(in: [.rg32Float])
+        try RenderingError.requireMatchingExtent([total, earlier, points.texture, normals, identities].compactMap(\.self), values)
+        try RenderingError.require([total, earlier].compactMap(\.self).allSatisfy { sum in sum.pixelFormat == .rg32Float }, .pixelFormat(total.pixelFormat))
         let stated = try exposure.round(number, from: camera.view(of: values))
         var record = stated.record
         record.mask = record.mask & UInt32(UInt8.max) | (rays.includesCurves ? 1 << UInt32(UInt8.bitWidth) : 0)

@@ -14,6 +14,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -72,15 +73,12 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_shell {
 
 inline auto material_shell_growth::grown(const Surface_location at) const -> Surface_location {
     constexpr float smallest = 1.0e-6F;
-    const float2 way = bearing(heading);
-    const float2 aside(-way.y, way.x);
-    const Dual<2> x = plane_axis(at, way) - metal::dot(float2(umbo), way);
-    const Dual<2> y = plane_axis(at, aside) - metal::dot(float2(umbo), aside);
-    const Dual<2> half_turns = log(max(length(x, y), smallest)) * (M_LOG2E_F * M_1_PI_F * winding);
+    const auto place = metal::transpose(rotation(heading)) * (in_plane(at) - float2(umbo));
+    const Dual<2> half_turns = log(max(length(place), smallest)) * (M_LOG2E_F * M_1_PI_F * winding);
     const Dual<2> cosine = cospi(half_turns);
     const Dual<2> sine = cospi(half_turns - 0.5F);
-    const Dual<2> ahead = x * cosine + y * sine;
-    const Dual<2> beside = (y * cosine - x * sine) * (1.0F / breadth);
+    const Dual<2> ahead = place[0] * cosine + place[1] * sine;
+    const Dual<2> beside = (place[1] * cosine - place[0] * sine) * (1.0F / breadth);
     const Dual<2> reached = (length(ahead, beside * metal::sqrt(1.0F - eccentricity * eccentricity)) - ahead * eccentricity) * (1.0F / (1.0F - eccentricity));
     return Surface_location::of({{{turn(ahead, beside) * reached * math_tau, reached, at.along(float3(0.0F, 0.0F, 1.0F))}}});
 }
@@ -95,10 +93,18 @@ inline auto material_nacre::operator()(const Surface_state held) const -> Surfac
         const auto returned = [&](const float cosine) { return metal::saturate(observed(visible_light, illuminant_d65, [&](const Wavelengths light) { return stack(cosine, light); }).reflectance()); };
         const float3 straight = returned(1.0F);
         const float3 tilted = returned(conductor_edge_cosine);
-        const float strongest = metal::max3(straight.x, straight.y, straight.z);
-        const auto luster = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
-            held.surface, float4(safe_div(straight, float3(strongest)), 1.0F), safe_div(tilted, float3(metal::max3(tilted.x, tilted.y, tilted.z))), metal::max(held.surface.roughness, mosaic));
-        return held.with<&Surface_state::surface>(phase_mixed(held.surface, luster, weight * facing * facing * strongest));
+        const float3 flash = straight * (weight * facing * facing);
+        const float3 left = (1.0F - flash) * shading::sheet_light(held.surface).reflected;
+        const float3 part = safe_div(flash, flash + left);
+        const float share = metal::max3(part.x, part.y, part.z);
+        const float3 whole = metal::max(metal::min(safe_div(left, float3(1.0F - share)), 1.0F), safe_div(flash, float3(share)));
+        const auto pearly =
+            with<&metal_surface_properties::haze, &metal_surface_properties::haze_roughness, &metal_surface_properties::haze_within, &metal_surface_properties::edge>(recolored(held.surface, whole),
+                float4(safe_div(flash, share * whole), share),
+                metal::max(held.surface.roughness, mosaic),
+                1.0F,
+                safe_div(tilted, float3(metal::max3(tilted.x, tilted.y, tilted.z))));
+        return held.with<&Surface_state::surface>(pearly);
     };
     return weight * metal::abs(facing) > 0.0F ? lustrous() : held;
 }

@@ -241,7 +241,7 @@ static inline auto table_entry(const metal_table_texture table, const uint index
 
 static inline auto table_sample(const metal::texture2d<float> table, const float2 uv) -> float4 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const float2 extent(texture_extent(table));
+    const float2 extent = float2(texture_extent(table));
     return table.sample(linear, (metal::saturate(uv) * (extent - 1.0F) + 0.5F) / extent, metal::level(0.0F));
 }
 

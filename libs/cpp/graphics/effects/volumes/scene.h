@@ -71,13 +71,14 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_volume_form : ui
     effect_volume_form_flame MEANING("A flame stands on the middle of the floor of the box, up its second axis")
 } effect_volume_form;
 
-typedef struct effect_volume {
-    field_picture density MEANING("Density over the box, in kg/m3 for smoke and as a factor for any other medium. Its slot counts the volumes the caller gives, 0 for none, which leaves the box even");
-    field_picture temperature MEANING("Heat in K, which makes the matter glow and the air bend light");
-    field_picture burning MEANING("Fuel burned in kg/(m3 s), which the bands of the fire turn to light");
-    field_picture color MEANING("Color of smoke or dye from place to place, in place of the tint");
+typedef struct SUBJECT(light) effect_volume {
+    field_picture density SUPPLIED(
+        "Density over the box, in kg/m3 for smoke and as a factor for any other medium. Its slot counts the volumes the caller gives, 0 for none, which leaves the box even");
+    field_picture temperature SUPPLIED("Heat in K, which makes the matter glow and the air bend light");
+    field_picture burning SUPPLIED("Fuel burned in kg/(m3 s), which the bands of the fire turn to light");
+    field_picture color SUPPLIED("Color of smoke or dye from place to place, in place of the tint");
     effect_volume_form form SUBJECT(form);
-    field_placement place MEANING("First corner of its box in the scene, or the root of its flame, and how the box is turned") SUBJECT(form);
+    field_placement place SUPPLIED("First corner of its box in the scene, or the root of its flame, and how the box is turned") SUBJECT(form);
     packed_float3 size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Extent of the box. 0 takes the box of the density, or the room the flame needs") SUBJECT(form);
     float amount PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Density of an even box, in kg/m3 for smoke, and a factor on a density given") USUAL(0.0F, 4.0F) SUBJECT(form);
     float feather PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which the faces of the box fade") SUBJECT(form);
@@ -85,8 +86,8 @@ typedef struct effect_volume {
     float falloff PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Thinning above that height. The inverse is the rise that divides density by e") USUAL(0.0F, 0.5F) SUBJECT(form);
     float variation PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Swing of the density around its mean by the noise") USUAL(0.0F, 2.0F) SUBJECT(variation);
     metal_noise_source_parameters noise SUBJECT(variation);
-    packed_float3 drift PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Way the noise has travelled through the box, as wind carries it") SUBJECT(motion);
-    float turnover PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Place of the noise along its fourth dimension, which turns it over in time") SUBJECT(motion);
+    packed_float3 drift SUPPLIED("Way the noise has travelled through the box in meters, as wind carries it") SUBJECT(motion);
+    float turnover SUPPLIED("Place of the noise along its fourth dimension, which turns it over in time") SUBJECT(motion);
     packed_float3 shear PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Way the noise has travelled further for each meter above the base, which leans and lengthens its strands") SUBJECT(motion);
     packed_float3 along PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction its strands run in") SUBJECT(variation);
     float stretch PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Length of a strand over its width, 1 for round billows") USUAL(1.0F, 20.0F) SUBJECT(variation);
@@ -110,7 +111,7 @@ typedef struct effect_volume {
 
 // --- [LIGHT]
 
-typedef struct effect_volume_shade {
+typedef struct SUBJECT(light) effect_volume_shade {
     shading_camera_view view MEANING("Camera at the lamp that drew the depth. An equirectangular lens takes in every side at once");
     uint32_t lamp MEANING("Place of that lamp among the lamps, counted from 0");
     float bias PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Depth behind a surface where its shadow starts") USUAL(0.0F, 0.05F);
@@ -118,11 +119,11 @@ typedef struct effect_volume_shade {
 
 // --- [SCENE]
 
-typedef struct effect_volume_view {
-    shading_camera_view camera MEANING("Its lens states the pixels of the finished picture");
+typedef struct SUBJECT(light) effect_volume_view {
+    shading_camera_view camera SUPPLIED("Its lens states the pixels of the finished picture");
     metal_march_parameters march MEANING("Steps are shared among the volumes a ray crosses, and the air between them takes none");
     metal_dome_light sky MEANING("Mean light from above and below");
-    packed_float3 up MEANING("Unit direction away from the ground");
+    packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction away from the ground");
     metal_contact_parameters contact MEANING("How surfaces in the picture itself cut shafts. Equal bias and thickness cut none");
     float contact_reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which such a surface throws its shaft, 0 for none");
     effect_froxels froxels MEANING("Distance drawn, 0 for the far side of the volumes, and how its slices are cut");
@@ -131,14 +132,15 @@ typedef struct effect_volume_view {
     uint32_t shadow_samples PARAMETER(parameter_unit_one, 1, effect_volume_most_shadow_samples, "Steps through a volume toward a light") USUAL(4, 32);
     float shadow_growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over those steps") USUAL(1.0F, 3.0F);
     uint32_t cells PARAMETER(parameter_unit_one, 8, effect_volume_most_cells, "Cells along the longest side of a volume that hold the light reaching it from flames") USUAL(24, 48);
-    uint32_t stored MEANING("1 keeps the depth toward the sky and the first distant lamp in those cells as well, 0 searches both anew at every step, which is exact and slow");
+    uint32_t stored PARAMETER(
+        parameter_unit_one, 0, 1, "1 keeps the depth toward the sky and the first distant lamp in those cells as well, 0 searches both anew at every step, which is exact and slow");
     uint32_t near_samples PARAMETER(
         parameter_unit_one, 0, effect_volume_most_shadow_samples, "Steps at full detail over the nearest two cells before the stored depth takes over, which keep the creases of a plume dark")
         USUAL(2, 8) SUBJECT(quality);
     float refractivity PARAMETER(parameter_unit_one, 0.0F, 0.01F, "Refractive index of the air above 1, which bends light where air is hot. 0 leaves it straight") USUAL(0.0F, 0.0003F);
     float backdrop PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from the volumes to what a parallel view shows behind them, over which a bent ray strays") USUAL(0.0F, 20.0F);
     metal_seed_parameters seed;
-    uint32_t frame MEANING("Number that moves every sample, so frames average");
+    uint32_t frame SUPPLIED("Number that moves every sample, so frames average");
 } effect_volume_view;
 
 static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && +effect_volume_role_shade + +effect_volume_most_shades <= 64);
@@ -153,7 +155,7 @@ static_assert(
 
 #pragma clang assume_nonnull begin
 
-typedef struct effect_volume_scene {
+typedef struct SUBJECT(light) effect_volume_scene {
     effect_volume_view view;
     uint32_t volume_count PARAMETER(
         parameter_unit_one, 0, effect_volume_most, "Volumes in the scene, which may overlap. Up to 8 hold matter and the rest are flames of up to 8 kinds, as candles of one kind are measured once");

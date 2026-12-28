@@ -48,12 +48,13 @@ inline auto band_share(const uint band, const float4 wave) -> float4 {
         float3 white;
         float emitted;
         float2 luminance;
-        float2 absorbed;
+        float3 absorbed;
     };
 
     constexpr float judging = 5003.0F;
     const uint2 at = grid_position();
-    const device Print_ink* const ink = at.y > 0U ? &print_plates(process)[at.y - 1U].ink : nullptr;
+    const bool whole = at.y > process.count;
+    const device Print_ink* const ink = at.y > 0U ? &print_plates(process)[(at.y - 1U) % process.count].ink : nullptr;
     const auto integrated = [&] {
         constexpr uint rows = sizeof(cie_1931_observer.matching) / sizeof(packed_float3);
         const float start = cie_1931_observer.shortest;
@@ -77,14 +78,14 @@ inline auto band_share(const uint band, const float4 wave) -> float4 {
                 held.white + white,
                 held.emitted + metal::dot(emission, float4(1.0F)),
                 held.luminance + float2(white.y, (matching * measured).y),
-                held.absorbed + float2(metal::dot(excited, hung), metal::dot(excited, measured))
+                held.absorbed + float3(metal::dot(excited, hung), metal::dot(excited, measured), metal::dot(excited, hung * wave))
             };
         });
         const metal::float3x3 seen_rgb = transform(rec709_gamut.from_xyz);
         const metal::float3x3 adapting = white_conversion(seen_rgb * safe_div(total.white, float3(total.luminance.x)), float3(1.0F), lamp.adaptation);
         const float3 color = seen_rgb * safe_div(total.seen, float3(ink != nullptr ? total.emitted : total.luminance.x));
-        const float2 absorbed = safe_div(total.absorbed, total.luminance);
-        return float4(adapting * color, ink != nullptr ? ink->fluorescence.efficiency * (absorbed.x - absorbed.y) : 0.0F);
+        const float3 given = ink != nullptr ? ink->fluorescence.efficiency * safe_div(total.absorbed, total.luminance.xyx) : float3(0.0F);
+        return whole ? float4(given.x, given.z, 0.0F, 0.0F) : float4(adapting * color, given.x - given.y);
     };
     output.write(ink == nullptr || ink->fluorescence.efficiency > 0.0F ? integrated() : float4(0.0F), at);
 }

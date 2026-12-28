@@ -23,7 +23,7 @@
 #include "rhino/boundary.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
-#include "rhino/viewport/captures.hpp"
+#include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
 #include "rhino/widgets/lists/lists.hpp"

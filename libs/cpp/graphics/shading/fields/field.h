@@ -70,14 +70,19 @@ static_assert(sizeof(field_step) == 16U && alignof(field_step) == 4U && __builti
 
 // --- [SITES]
 
-struct Field_site : Surface_location {
+struct Field_site {
+    float3 point;
+    float3 dx;
+    float3 dy;
+    metal::float3x3 curvature;
+    metal::float2x3 sides;
     float time;
     float shutter;
 
     explicit Field_site(const Surface_location at, const float now = 0.0F, const float open = 0.0F)
-        : Surface_location(at), time(now), shutter(open) {}
+        : point(at.point), dx(at.dx), dy(at.dy), curvature(at.curvature), sides(at.sides), time(now), shutter(open) {}
 
-    auto location() const -> Surface_location { return *this; }
+    auto location() const -> Surface_location { return {point, dx, dy, curvature, sides}; }
 
     MEANING("Length after which its place repeats along each of its own axes, 0 where no side of the tile runs along one") auto period() const -> float3 {
         const auto alone = [](const float3 side) {

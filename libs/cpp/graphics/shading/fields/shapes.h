@@ -1439,10 +1439,10 @@ inline auto Closed_outline::traced(const Steps<Most> corners, const Corner corne
     const auto passed = [&](const uint index, const Lines held) {
         const uint own = ring(index);
         const bool opens = index == 0U || own != held.ring;
-        const uint first = opens ? index : held.first;
+        const uint opening = opens ? index : held.first;
         const Closed_outline line = opens ? with<&Closed_outline::last>(held.outline, corner(index)) : held.outline.extended(corner(index), point, index);
         const bool closes = index + 1U >= corners.count || ring(index + 1U) != own;
-        return Lines{closes ? line.extended(corner(first), point, first) : line, first, own};
+        return Lines{closes ? line.extended(corner(opening), point, opening) : line, opening, own};
     };
     return fold(corners, Lines{{}, 0U, 0U}, passed).outline;
 }

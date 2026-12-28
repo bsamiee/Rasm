@@ -252,6 +252,8 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
                 return matted();
             case material_ply_body_core:
                 return substance.pressed(ply, start);
+            case material_ply_body_fill:
+                return bound(plies.adhesive, start);
             }
         };
         const Surface_state cut = plies.cut(outer ? held.with<&Surface_state::stock>(turned()) : held, uint(material_wood_joint), formed, outer ? inward : level, outer ? Dual<2>() : parting);

@@ -2,6 +2,7 @@
 Name: ShadingLayout
 Functions:
     - { Name: value_scale_between, SwiftName: 'value_scale.init(from:to:)' }
+    - { Name: value_scale_coordinate, SwiftName: 'value_scale.coordinate(self:of:)' }
     - { Name: value_scale_share, SwiftName: 'value_scale.share(self:of:)' }
     - { Name: value_scale_value, SwiftName: 'value_scale.value(self:at:)' }
     - { Name: value_scale_banded, SwiftName: 'value_scale.banded(self:into:)' }

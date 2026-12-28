@@ -132,16 +132,16 @@ struct Ranking {
 
     auto visit(const uint rank) const -> uint { return visits[rank / lanes][rank % lanes]; }
 
-    auto met(const float order, const uint visit) const -> Ranking {
-        const auto before = [&](const uint group) { return float4(group > 0U ? orders[group - 1U].w : -INFINITY, orders[group].xyz); };
-        const auto earlier = [&](const uint group) { return uint4(group > 0U ? visits[group - 1U].w : 0U, visits[group].xyz); };
-        const auto ordered = collected<groups>([&](const uint group) { return metal::select(metal::max(before(group), order), orders[group], orders[group] <= order); });
-        const auto visited = collected<groups>([&](const uint group) {
-            const uint4 moved = metal::select(uint4(visit), earlier(group), before(group) > order);
-            return metal::select(moved, visits[group], orders[group] <= order);
+    template <typename Lanes, typename Lane>
+    auto entered(const metal::array<Lanes, groups> held, const float order, const Lane added) const -> metal::array<Lanes, groups> {
+        return collected<groups>([&](const uint group) {
+            const float4 before(group > 0U ? orders[group - 1U].w : -INFINITY, orders[group].xyz);
+            const Lanes earlier(group > 0U ? held[group - 1U].w : added, held[group].xyz);
+            return metal::select(metal::select(Lanes(added), earlier, before > order), held[group], orders[group] <= order);
         });
-        return {ordered, visited};
     }
+
+    auto met(const float order, const uint visit) const -> Ranking { return {entered(orders, order, order), entered(visits, order, visit)}; }
 };
 
 #endif

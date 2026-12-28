@@ -11,7 +11,7 @@ private let cloudModes: [(label: String, steps: UInt32, halfLife: Float)] = [("s
 private let air = [
     EffectCase(Starfield(), answer: changes(light: 0.2...1.5, detail: 0.2...1.5, touched: 0.0005...1, balance: 0.2...1.2)),
     EffectCase(Starfield(nebula: -1, dust: 1.5), ["nebula": "-1", "dust": "1.5"], answer: changes(light: 0.3...8, detail: 0.2...6, touched: 0.3...1, balance: nil)),
-    EffectCase(Mist(), answer: changes(light: 0.9...2, detail: 0.1...1.05, touched: 0.3...1, balance: nil)),
+    EffectCase(NoiseField.mist, ["variant": "mist"], answer: changes(light: 0.9...2, detail: 0.1...1.05, touched: 0.3...1, balance: nil)),
     EffectCase(Lightning().withoutFlashes, answer: changes(light: 1.0001...1.6, detail: 0.9...1.4, touched: 0.0005...0.7))
 ]
 

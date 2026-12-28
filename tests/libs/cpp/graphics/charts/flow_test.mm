@@ -29,7 +29,7 @@ namespace {
 constexpr std::uint32_t side = 64;
 
 auto flowing(chart_direction direction) -> chart_flow {
-    return {.corner = {}, .step = {1, 1}, .reference = 1, .length = 12, .grain = 1, .contrast = 1, .spacing = 16, .steps = 12, .columns = 5, .direction = direction, .seed = 5};
+    return {.corner = {}, .step = {1, 1}, .axes = {1, 1}, .reference = 1, .length = 12, .grain = 1, .contrast = 1, .spacing = 16, .steps = 12, .columns = 5, .direction = direction, .seed = 5};
 }
 
 auto streaks(const Image& image, id<MTLTexture> vectors, chart_flow flow) -> std::vector<std::array<float, 4>> {

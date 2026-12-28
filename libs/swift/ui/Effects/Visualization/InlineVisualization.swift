@@ -8,18 +8,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum InlineFunction: String, EffectFunction {
-    case gauge = "radial_gauge"
-    case scaled = "effect_scaled"
-
-    var usage: Shader.UsageType {
-        switch self {
-        case .gauge: .colorEffect
-        case .scaled: .layerEffect
-        }
-    }
-}
-
 public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     @MemberwiseInit(.public) public struct Glyph: Equatable, Sendable {
         public let span: Range<Float>
@@ -221,6 +209,6 @@ public struct RadialGaugeEffect: DrawnEffect {
             start_cap: Angle.radians(begin).direction, end_cap: Angle.radians(end).direction, progress: progress, start: Float(begin / period), radius: outer, inner_radius: inner, width: stroke,
             track_opacity: opacity, glow_radius: glowRadius, glow_opacity: glowOpacity, glow_falloff: glowFalloff, tick_length: reach, tick_width: resolvedTickWidth, ticks: ticks,
             colors: UInt32(clamping: ramp.count))
-        return EffectDraw(InlineFunction.gauge, geometry, colors: ([track, tickColor] + ramp).map(frame.context.resolveRGBA))
+        return EffectDraw(geometry, colors: ([track, tickColor] + ramp).map(frame.context.resolveRGBA))
     }
 }

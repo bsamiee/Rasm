@@ -2,6 +2,7 @@ internal import Algorithms
 public import CoreGraphics
 public import EffectsLayout
 internal import Foundation
+public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 public import Rendering
@@ -10,14 +11,6 @@ public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-internal enum FilmFunction: String, EffectFunction {
-    case worn = "effect_worn_film"
-
-    var name: String { "\(rawValue)_view" }
-    var textureName: String? { rawValue }
-    var usage: Shader.UsageType { .layerEffect }
-}
 
 @MemberwiseInit(.public) public struct WornFilm: DrawnEffect {
     public enum Advance: Equatable, Sendable {
@@ -47,7 +40,7 @@ internal enum FilmFunction: String, EffectFunction {
     }
 
     @MemberwiseInit(.public) public struct Strip: Equatable, Sendable {
-        public var stock: film_stock_code = .vision3Tungsten500
+        public var film: Film_stage = .init(.vision3_500t)
         public var grain: SIMD3<Float> = SIMD3(repeating: 1)
         public var chroma: Float = 1
         public var wear: Film_damage = .print
@@ -55,7 +48,7 @@ internal enum FilmFunction: String, EffectFunction {
         public var advance: Advance = .every(1)
 
         public static let negative = Self()
-        public static let print = Self(stock: .vision_2383, grain: .zero, marks: [.dust, .lint, .scratches, .chips])
+        public static let print = Self(film: .init(.vision_2383), grain: .zero, marks: [.dust, .lint, .scratches, .chips])
     }
 
     @MemberwiseInit(.public) public struct Gate: Equatable, Sendable {
@@ -145,7 +138,7 @@ extension WornFilm {
         let moves = controls.contains { control in Self.gateMembers.contains(control.offset) }
         let farthest = moves ? frame.bounds.size : CGSize(width: min(CGFloat(reach.x), frame.bounds.width), height: min(CGFloat(reach.y), frame.bounds.height))
         return EffectDraw(
-            FilmFunction.worn, record, members: controls.map(FieldMember.control), payload: lists.reduce(Data(), +), colors: exposed.map { leak in frame.context.resolveRGBA(leak.tint) },
+            record, members: controls.map(FieldMember.control), payload: lists.reduce(Data(), +), colors: exposed.map { leak in frame.context.resolveRGBA(leak.tint) },
             reach: gate == nil ? .zero : farthest, spread: .zero, time: sceneTime(at: time))
     }
 }
@@ -188,8 +181,9 @@ extension WornFilm.Leak {
 extension WornFilm.Strip {
     fileprivate func record(on shown: Film_frame, stage: film_stage_code, after bytes: Int) -> effect_film_strip {
         var worn = wear
-        (worn.stock, worn.marking) = (stock, marks.lying(wear.marking, on: shown.showing(advance, on: stage)))
-        return effect_film_strip(wear: worn, grain: .init(simd_max(grain, .zero)), chroma: min(max(chroma, 0), 1), marked: marks.shown, rows: UInt32(bytes))
+        (worn.depths, worn.pictured, worn.marking) = (film_dye_depths(film.stock), 1, marks.lying(wear.marking, on: shown.showing(advance, on: stage)))
+        return effect_film_strip(
+            wear: worn, crystals: film_crystals(film), grain: .init(simd_max(grain, .zero)), chroma: min(max(chroma, 0), 1), marked: marks.shown, rows: UInt32(bytes))
     }
 }
 
@@ -230,6 +224,8 @@ extension Film_gauge: Equatable { public static func == (lhs: Self, rhs: Self) -
 extension Film_marks: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
 
 extension Film_point: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+
+extension Film_stage: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
 
 extension Light_leak: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
 

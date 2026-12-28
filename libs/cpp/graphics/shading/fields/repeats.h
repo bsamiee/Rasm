@@ -452,7 +452,7 @@ MEANING("Folds the copies of a place around a point, up to two on each axis it r
 [[gnu::always_inline]] static inline auto over_copies(const Dual_vector<2, 2> offset, const float2 step, const State start, const Visit visit) -> State {
     constexpr uint copies = 4U;
     return fold(Steps<copies>(), start, [&](const uint copy, const State held) {
-        const float2 beyond(uint2(copy, copy >> 1U) & 1U);
+        const float2 beyond = float2(uint2(copy, copy >> 1U) & 1U);
         return metal::all(step >= FLT_MIN * beyond) ? visit(from_nearest(offset, step, beyond), held) : held;
     });
 }

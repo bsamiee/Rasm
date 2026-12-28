@@ -15,7 +15,14 @@
         "name": "hammered-decorative",
         "reference": "Decorative Hammered Glass_10250_Poliigon",
         "width": 0.3,
-        "formed": [{ "stage": "material_glass", "base": "hammered", "sheet": { "faces": [{ "figures": [{ "pitch": [0.0024, 0.0024], "depth": 9e-5, "scatter": 1.0, "spread": 0.5, "rounding": 0.5 }] }] }, "trails": { "spacing": 0.075, "width": 0.0035, "height": 0.0011, "wander": 0.0012, "reach": 0.05 } }]
+        "formed": [
+            {
+                "stage": "material_glass",
+                "base": "hammered",
+                "sheet": { "faces": [{ "figures": [{ "pitch": [0.0024, 0.0024], "depth": 9e-5, "scatter": 1.0, "spread": 0.5, "rounding": 0.5 }] }] },
+                "trails": { "threads": { "base": "glass_threads", "width": 0.0088, "depth": 0.0011, "pitch": 0.075 }, "sway": 0.0012, "reach": 0.05 }
+            }
+        ]
     },
     {
         "name": "hammered-cathedral",

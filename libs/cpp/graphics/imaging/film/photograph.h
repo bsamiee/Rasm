@@ -59,7 +59,7 @@ typedef struct Film_passage {
 } Film_passage;
 
 typedef struct SUBJECT(tone) Film_photograph {
-    Film_tables process;
+    Film_process process;
     Film_gauge gauge;
     Film_exposure exposure;
     double seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time of the shot at which the frame is seen");
@@ -87,7 +87,7 @@ typedef struct SUBJECT(tone) Film_photograph {
     const Film_photograph* photograph, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Pass that makes the table of a process, which every photograph on it reads") size_t imaging_film_table_plan(
-    const Film_tables* process, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const Film_process* process, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

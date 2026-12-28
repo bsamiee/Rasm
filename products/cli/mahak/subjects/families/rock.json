@@ -41,7 +41,7 @@
                 "minerals": { "siderite": { "body": { "color": [0.045, 0.024, 0.018] } }, "goethite": { "body": { "color": [0.036, 0.0192, 0.0144] } }, "hematite": { "body": { "color": [0.0315, 0.0168, 0.0126] } }, "quartz": { "body": { "color": [0.099, 0.0528, 0.0396] } } }
             },
             { "stage": "material_rind", "base": "spalled" },
-            { "stage": "material_growth", "base": "lichen", "matter": { "fresh": { "color": [0.38, 0.42, 0.36] }, "aged": { "color": [0.24, 0.27, 0.23] } }, "fronts": { "sites": { "spacing": 0.025 } }, "age": 13.0 }
+            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.38, 0.42, 0.36] }, "aged": { "color": [0.24, 0.27, 0.23] } }, "fronts": { "sites": { "spacing": 0.025 } } }, "years": { "age": 20.0 } }
         ]
     },
     {
@@ -52,7 +52,7 @@
             { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.029, "wavelength": 1.4 } },
             { "stage": "material_rind", "base": "spalled" },
             { "stage": "material_fractures", "base": "joints" },
-            { "stage": "material_growth", "base": "lichen", "matter": { "fresh": { "color": [0.26, 0.28, 0.045] }, "aged": { "color": [0.09, 0.095, 0.075] } }, "fronts": { "sites": { "spacing": 0.04 } } }
+            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.26, 0.28, 0.045] }, "aged": { "color": [0.09, 0.095, 0.075] } }, "fronts": { "sites": { "spacing": 0.04 } } } }
         ]
     },
     {
@@ -63,7 +63,7 @@
             { "stage": "material_rock", "base": "sandstone_weathered", "minerals": { "quartz": { "body": { "color": [0.58, 0.34, 0.2] } }, "iron": { "body": { "color": [0.261, 0.153, 0.09] } }, "clay": { "body": { "color": [0.435, 0.255, 0.15] } }, "feldspar": { "body": { "color": [0.667, 0.391, 0.23] } } } },
             { "stage": "material_rind", "base": "spalled" },
             { "stage": "material_fractures", "base": "joints" },
-            { "stage": "material_growth", "base": "lichen", "matter": { "fresh": { "color": [0.42, 0.33, 0.2] }, "aged": { "color": [0.2, 0.2, 0.18] } }, "fronts": { "sites": { "spacing": 0.03 } }, "age": 22.0 }
+            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.42, 0.33, 0.2] }, "aged": { "color": [0.2, 0.2, 0.18] } }, "fronts": { "sites": { "spacing": 0.03 } } }, "years": { "age": 33.0 } }
         ]
     }
 ]

@@ -120,7 +120,6 @@ static_assert(__builtin_offsetof(imaging_sensor_capture, flicker) == 140U && __b
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant float metered_exposure = 10.0F / 0.18F;
 constexpr constant float daylight_photons = 10821.0F;
 constexpr constant float heat_rate = 1438.777F;
 constexpr constant float heat_reference = 300.0F;
@@ -171,7 +170,7 @@ static inline auto sensor_scale(const thread imaging_sensor_capture& capture) ->
     const float side = 1.0e+6F * capture.height / float(capture.rows);
     const float joined = side / capture.sensor.pitch;
     const float well = capture.sensor.well * joined * joined;
-    const float exposed = metered_exposure * metal::exp2(capture.bias) / capture.exposure.sensitivity;
+    const float exposed = metal::exp2(capture.bias) * imaging_white_exposure(capture.exposure.sensitivity);
     const float unit = capture.sensor.quantity == imaging_sensor_quantity_heat ? well : exposed * daylight_photons * side * side;
     return {joined, capture.sensor.efficiency * unit, well, well * metal::min(capture.sensor.speed / capture.exposure.sensitivity, 1.0F)};
 }

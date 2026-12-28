@@ -37,7 +37,7 @@ typedef struct Cube_parameters {
     metal_table_texture_3d volume MEANING("Entries as a volume, in place of the rows");
     float kept_tone MEANING("Share of the picture's own light and dark kept, 0 takes the table's");
     float kept_color MEANING("Share of the picture's own color kept, 0 takes the table's");
-    uint32_t extended MEANING("1 carries light above the table's range past its last entry, 0 stops there");
+    uint32_t extended MEANING("1 carries light on beyond the table, past its last entries by the same factor and below its first ones at the same distance. 0 stops at both");
     uint32_t reserved;
 } Cube_parameters;
 
@@ -131,7 +131,9 @@ template <typename Read>
 [[gnu::always_inline, gnu::flatten]] inline auto cube_looked(const float3 color, const Cube_parameters parameters, const Read read) -> float3 {
     const float3 ratio = color / metal::max(float3(parameters.domain_maximum), FLT_MIN);
     const float excess = parameters.extended != 0U ? metal::max(metal::max3(ratio.r, ratio.g, ratio.b), 1.0F) : 1.0F;
-    const float3 looked = excess * lattice_sampled(excess > 1.0F ? color / excess : color, parameters, read);
+    const float3 held = excess > 1.0F ? color / excess : color;
+    const float3 beneath = parameters.extended != 0U && parameters.size > 0U ? metal::min(held - float3(parameters.domain_minimum), 0.0F) : float3(0.0F);
+    const float3 looked = excess * (lattice_sampled(held, parameters, read) + beneath);
     const auto parted = [&] {
         const float2 light(metal::dot(color, luminance_weights()), metal::dot(looked, luminance_weights()));
         const float level = metal::mix(light.y, light.x, parameters.kept_tone);

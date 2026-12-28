@@ -5,6 +5,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/effects/effect.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -145,5 +146,12 @@ template <typename Tap>
     const float4 gathered = fold(rays, float4(0.0F), [&](const uint ray, const float4 held) { return held + traced(bearing(math_tau * (float(ray) + turn) / float(rays.count))); });
     const float4 mean = gathered / float(metal::max(rays.count, 1U));
     return float4(mean.rgb + mean.a * float3(light.surroundings), 1.0F - mean.a);
+}
+
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_indirect_light& light, const Layer_site<Layer> at) -> float4 {
+    const float4 base = at.site.linear(at.center());
+    const auto matter = [&](const float2 offset) { return light.matter(at.site.linear(at.tap(offset)), 1.0F, 0.0F, base.a); };
+    return at.site.shown(light.joined(base, indirect_light_around(light, at.site.draw(), matter), 0.0F));
 }
 #endif

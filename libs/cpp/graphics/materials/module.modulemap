@@ -24,5 +24,6 @@ module MaterialsLayout {
     exclude header "records.hpp"
     exclude header "sampler.hpp"
     exclude header "sampling/pages.hpp"
+    exclude header "textiles/weave.hpp"
     export *
 }

@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "body.h"
+#include "finishes.h"
 #include "graphics/effects/effect.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/control.h"
@@ -62,21 +63,24 @@ typedef struct effect_layer {
     const effect_layer_line* _Nullable lines;
     const metal_light* _Nullable lamps;
     const field_knot* _Nullable knots MEANING("Knots of the curves of all styles in one list");
+    const effect_layer_side* _Nullable sides MEANING("Sides of the drawn outlines of all regions in one list");
     const simd_half4* _Nullable colors MEANING("Colors the regions and lines name by their place, premultiplied and encoded as the layer is");
     uint32_t knot_count;
+    uint32_t side_count;
     uint32_t color_count;
 } effect_layer;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_layer_role : uint32_t {
     effect_layer_role_layer MEANING("The layer, premultiplied. A body needs none, as a plate on empty ground"),
-    effect_layer_role_beside MEANING(
-        "Picture beside the layer, in red: the distances of a drawn outline, or the heights a relief follows. Where the outline is the layer's own opacity, the plan measures its distances in points"),
+    effect_layer_role_beside MEANING("Picture beside the layer, in red: the distances of a drawn outline, or the heights a relief follows. Where the outline is the layer's own opacity, the plan "
+                                     "measures its distances in points"),
     effect_layer_role_levels MEANING("The layer in linear light at every mip level, for a caller that keeps them while the layer stays the same"),
     effect_layer_role_picture MEANING("The finished layer, premultiplied")
 } effect_layer_role;
 
 typedef struct effect_layer_drawing {
     effect_layer layer;
+    const effect_layer_finish* _Nullable finish MEANING("Foil and flakes over the layer, none where it is null. The body it holds is that of the layer");
     packed_float4 margin MEANING("Points of room the texture holds past the layer for what its styles throw: left, top, right and bottom");
     float pixel PARAMETER(parameter_unit_drawing, 0x1p-10F, 1024.0F, "Points across a pixel of the layer") USUAL(0.25F, 1.0F);
     shading_color_encoding encoding MEANING("Form of the colors of the layer and of the result");
@@ -115,11 +119,11 @@ static inline float effect_layer_opening(const float corner, const float depth) 
     return depth > curved ? depth : curved;
 }
 
-MEANING("Passes that draw one layer over the whole of a texture. They measure its outline and soften it only where the layer reads that")
-[[gnu::nothrow]] size_t effect_layer_plan(const effect_layer_drawing* drawing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+MEANING("Passes that draw one layer over the whole of a texture. They measure its outline and soften it only where the layer reads that") [[gnu::nothrow]] size_t effect_layer_plan(
+    const effect_layer_drawing* drawing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-MEANING("Draws that place groups on a target, neighbors with the same pictures in one")
-[[gnu::nothrow]] size_t effect_layer_sheet_plan(const effect_layer_sheet* sheet, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+MEANING("Draws that place groups on a target, neighbors with the same pictures in one") [[gnu::nothrow]] size_t effect_layer_sheet_plan(
+    const effect_layer_sheet* sheet, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

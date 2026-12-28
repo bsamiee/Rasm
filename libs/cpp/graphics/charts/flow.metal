@@ -19,7 +19,7 @@ namespace charts {
 
 static inline auto stored_direction(const float2 vector, const chart_flow flow) -> float4 {
     const float length = metal::length(vector);
-    const float2 unit = safe_normalize(vector);
+    const float2 unit = safe_normalize(vector * float2(flow.axes));
     const float2 heading = flow.direction == chart_direction_axis ? float2(unit.x * unit.x - unit.y * unit.y, 2.0F * unit.x * unit.y) : unit;
     return metal::isfinite(length) ? float4(metal::min(length / flow.reference, 1.0F) * heading, length / flow.reference, 1.0F) : float4(0.0F);
 }

@@ -556,4 +556,4 @@ extension PassResourceUsage {
 
 extension MTLTexture { fileprivate var pixelExtent: SIMD2<Int> { SIMD2(width, height) } }
 
-extension SIMD2<Float> { package var isFinite: Bool { x.isFinite && y.isFinite } }
+extension SIMD where Scalar: FloatingPoint { package var isFinite: Bool { indices.allSatisfy { lane in self[lane].isFinite } } }

@@ -123,8 +123,6 @@ public protocol ComputeEffect: Effect {
     func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError)
 }
 
-internal protocol MaskedEffect: ComputeEffect {}
-
 internal protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in frame: EffectFrame) -> [Range<Double>]? }
 
 extension Effect {
@@ -240,6 +238,15 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
         }
     }
 
+    internal func inlinePasses(in frame: EffectFrame) -> [InlinePass] {
+        resolvedPasses(context: frame.context, budget: frame.budget).compactMap { resolved in
+            switch resolved.pass {
+            case .inline(let draw): draw(frame)
+            case .surface: nil
+            }
+        }
+    }
+
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.metadata == rhs.metadata && lhs.entries.elementsEqual(rhs.entries) { lhs, rhs in lhs.key == rhs.key && lhs.effect.matches(rhs.effect) } }
 
     public static func buildExpression(_ chain: Self) -> Self { chain }
@@ -259,7 +266,7 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
     public static func buildLimitedAvailability(_ chain: Self) -> Self { chain }
 }
 
-public struct ImageEffectChain: ComputeEffect, MaskedEffect {
+public struct ImageEffectChain: ComputeEffect {
     private let effects: [any ComputeEffect]
     public let drivers: EffectDriver
     public let authoredColors: Set<Color>
@@ -284,7 +291,7 @@ public struct ImageEffectChain: ComputeEffect, MaskedEffect {
     public func encode(
         _ textures: EffectTextures, encodedAs sourceColor: metal_pixel_encoding, highlights: HighlightMapping? = nil, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let source = try textures.unmasked.content()
+        let source = try textures.content()
         let active = effects.enumerated().filter { $0.element.isEnabled(context: frame.context, budget: frame.budget) }
         let finalColor = metal_pixel_encoding(space: frame.context.destination)
         let workingColor = metal_pixel_encoding(space: frame.context.destination.linear)
@@ -319,7 +326,7 @@ public struct ImageEffectChain: ComputeEffect, MaskedEffect {
                         }
                     }
                 }
-            let working = frame.context.withTime(frame.context.time, destination: frame.context.destination.linear)
+            let working = frame.with { context in context.destination = context.destination.linear }
             let firstEffect = prepare ? 1 : 0
             let lastEffect = firstEffect + active.count - 1
             try graph.encode(prepare ? ImagePresentation.copy(source, into: links[0], color: ImagePresentation.ColorMapping(from: sourceColor, to: workingColor)) : [])
@@ -327,8 +334,8 @@ public struct ImageEffectChain: ComputeEffect, MaskedEffect {
                 let step = firstEffect + index
                 let from = step == 0 ? source : links[(step - 1) % count]
                 let to = step == lastEffect && !finish ? textures.destination : links[step % count]
-                let held = EffectTextures(source: from, picture: textures.picture, mask: textures.mask, destination: to, session: textures.session.instance(entry.offset))
-                try graph.encode(entry.element, held, in: frame.with(context: working))
+                let held = textures.with { held in (held.source, held.destination, held.session) = (from, to, textures.session.instance(entry.offset)) }
+                try graph.encode(entry.element, held, in: working)
             }
             let completion =
                 finish
@@ -344,7 +351,7 @@ public struct ImageEffectChain: ComputeEffect, MaskedEffect {
     }
 }
 
-extension EffectChain: ComputeEffect, MaskedEffect {
+extension EffectChain: ComputeEffect {
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let drawn = entries.compactMap { entry in entry.effect as? any ComputeEffect }
         try RenderingError.require(drawn.count == entries.count, .effectCase)
@@ -355,11 +362,10 @@ extension EffectChain: ComputeEffect, MaskedEffect {
 extension PassGraph {
     public mutating func encode(_ stated: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
         let effect = stated.settled(in: frame.context)
-        switch (effect.isEnabled(context: frame.context, budget: frame.budget), textures.source, textures.mask == nil || effect is any MaskedEffect) {
-        case (false, let source?, _): try transferEffect(source, into: textures.destination, context: frame.context)
-        case (false, nil, _): try renderPass(descriptor: .color(textures.destination, load: .clear), label: "Effects.Clear") { _ in }
-        case (true, _, true): try effect.encode(textures, in: frame, into: &self)
-        case (true, _, false): try Limited(base: effect, limit: EffectLimit()).encode(textures, in: frame, into: &self)
+        switch (effect.isEnabled(context: frame.context, budget: frame.budget), textures.source) {
+        case (true, _): try effect.encode(textures, in: frame, into: &self)
+        case (false, let source?): try transferEffect(source, into: textures.destination, context: frame.context)
+        case (false, nil): try renderPass(descriptor: .color(textures.destination, load: .clear), label: "Effects.Clear") { _ in }
         }
     }
 }
@@ -472,10 +478,18 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
         return end.isFinite && end >= start && !initialHasClockDriver ? [start..<end] : nil
     }
 
-    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
-        let played = duration > 0 ? min(max((context.time - start) / duration, 0), plays) : 0
+    private func shown(at time: Double) -> EffectChain {
+        let played = duration > 0 ? min(max((time - start) / duration, 0), plays) : 0
         let turn = played.truncatingRemainder(dividingBy: 1)
-        return chain((played == plays && turn == 0 ? 1 : turn) * duration).passes(context: context, budget: budget)
+        return chain((played == plays && turn == 0 ? 1 : turn) * duration)
+    }
+
+    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { shown(at: context.time).passes(context: context, budget: budget) }
+}
+
+extension SurfaceKeyframeEffect: ComputeEffect {
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try graph.encode(shown(at: frame.context.time), textures, in: frame)
     }
 }
 

@@ -50,8 +50,8 @@ struct Written_surface {
     const constant viewport_terrain& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport::Terrain terrain{settings, heights, ceilings};
-    const Ray ray = viewport::View::from(terrain.ground.camera).ray(shading::sample_position(pixel));
-    const float3 met = terrain.crossing(ray.origin, ray.direction, INFINITY);
+    const Ray ray = world_ray(terrain.ground.camera, shading::sample_position(pixel));
+    const float3 met = metal::any(ray.direction != 0.0F) ? terrain.crossing(ray.origin, ray.direction, INFINITY) : float3(NAN);
     const auto surface = [&] { return terrain.surface(met.yz, -ray.direction); };
     const viewport::Surface none{float3(0.0F), float3(0.0F), float3(0.0F), float3(0.0F), float3(0.0F), 0.0F, viewport_identity{}};
     Written_surface{positions, normals, identities}(present(met) ? surface() : none, pixel);
@@ -71,7 +71,8 @@ struct Written_surface {
     constant viewport_sun* const suns [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const viewport::Terrain terrain{ground, heights, ceilings};
-    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities, depths, settings.camera.depth}.at(pixel, viewport::View::from(settings.camera));
+    const shading_camera_view camera = settings.camera;
+    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities, depths, camera.depth}.at(pixel, camera);
     const float3 origin = shading::lifted(surface.position, surface.normal, settings.lift);
     const auto visible = [&](const float3 direction) { return float(!present(terrain.crossing(origin, direction, settings.reach))); };
     const float2 sum = viewport::exposed(settings, suns, surface, pixel, before, visible);

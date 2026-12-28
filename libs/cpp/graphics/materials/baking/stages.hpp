@@ -87,6 +87,8 @@ struct Stages {
 
     auto forget() -> void;
 
+    auto rest() -> void { scratch_.clear(); }
+
     auto keep(const Window& source, std::uint32_t reduction, double room) -> void;
 
     auto keep_before(std::size_t unchanged) -> void;

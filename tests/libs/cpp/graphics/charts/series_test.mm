@@ -40,16 +40,17 @@ struct Lines {
     std::vector<vector_joint> joints;
     std::vector<float> distances;
     std::vector<vector_ribbon> runs;
+    std::vector<chart_anchor> anchors;
 };
 
 auto over(float lowest, float highest) -> chart_frame {
     return {.across = value_scale_between(lowest, highest), .up = value_scale_between(-1, 1), .origin = {0, 64}, .extent = {128, -64}, .sweep = 1};
 }
 
-auto reduced(const Image& image, const chart_frame& frame, const std::vector<float>& samples) -> Lines {
+auto reduced(const Image& image, const chart_frame& frame, const std::vector<float>& samples, const std::vector<chart_anchor>& earlier = std::vector<chart_anchor>(chart_anchors_per_line)) -> Lines {
     const id<MTLBuffer> numbers = checked(image.gpu.upload(samples));
-    const chart_buckets plan = chart_buckets_over(frame, 1);
-    const chart_series series{.across = {.scalar = chart_scalar_row}, .up = column(numbers, 0, 1), .rows = static_cast<std::uint32_t>(samples.size())};
+    const chart_buckets plan = chart_buckets_over(frame, 1, chart_most_buckets, 0);
+    const chart_series series{.across = {.scalar = chart_scalar_row}, .up = column(numbers, 0, 1), .rows = static_cast<std::uint32_t>(samples.size()), .anchored = 1};
     const auto room = [&](std::size_t bytes) { return checked(image.gpu.buffer(bytes)); };
     const auto count = std::size_t{plan.count} * chart_joints_per_bucket;
     const id<MTLBuffer> buckets = room(plan.count * sizeof(chart_bucket));
@@ -57,10 +58,11 @@ auto reduced(const Image& image, const chart_frame& frame, const std::vector<flo
     const id<MTLBuffer> distances = room(count * sizeof(float));
     const id<MTLBuffer> counts = room(3 * sizeof(std::uint32_t));
     const id<MTLBuffer> runs = room(chart_series_runs(plan) * sizeof(vector_ribbon));
+    const id<MTLBuffer> anchors = room(chart_anchors_per_line * sizeof(chart_anchor));
     const std::array<Step, 2> steps{
         test::metal::Dispatch{
             .entry = "chart_series_buckets",
-            .buffers = {{.index = 0, .buffer = buckets}, {.index = 1, .buffer = image.uniform(series)}, {.index = 2, .buffer = image.uniform(plan)}},
+            .buffers = {{.index = 0, .buffer = buckets}, {.index = 1, .buffer = image.uniform(series)}, {.index = 2, .buffer = image.uniform(plan)}, {.index = 3, .buffer = image.uniform(frame)}},
             .indirect_resources = {numbers},
             .threadgroups = MTLSizeMake(plan.count, 1, 1)
         },
@@ -71,10 +73,13 @@ auto reduced(const Image& image, const chart_frame& frame, const std::vector<flo
                     {.index = 1, .buffer = distances},
                     {.index = 2, .buffer = counts},
                     {.index = 3, .buffer = runs},
-                    {.index = 4, .buffer = buckets},
-                    {.index = 5, .buffer = image.uniform(frame)},
-                    {.index = 6, .buffer = image.uniform(plan)},
-                    {.index = 7, .buffer = image.uniform(vector_ribbon{.stroke = 5, .beneath = 6, .paint = 7, .beneath_paint = 8, .identity = 9})}},
+                    {.index = 4, .buffer = anchors},
+                    {.index = 5, .buffer = buckets},
+                    {.index = 6, .buffer = checked(image.gpu.upload(earlier))},
+                    {.index = 7, .buffer = image.uniform(frame)},
+                    {.index = 8, .buffer = image.uniform(plan)},
+                    {.index = 9, .buffer = image.uniform(vector_ribbon{.stroke = 5, .beneath = 6, .paint = 7, .beneath_paint = 8, .identity = 9})},
+                    {.index = 10, .buffer = image.uniform(series)}},
             .threadgroups = MTLSizeMake(1, 1, 1)
         }
     };
@@ -86,7 +91,8 @@ auto reduced(const Image& image, const chart_frame& frame, const std::vector<flo
         .buckets = checked(image.gpu.read<chart_bucket>(buckets)),
         .joints = checked(image.gpu.read<vector_joint>(joints)),
         .distances = checked(image.gpu.read<float>(distances)),
-        .runs = std::move(parts)
+        .runs = std::move(parts),
+        .anchors = checked(image.gpu.read<chart_anchor>(anchors))
     };
 }
 
@@ -141,10 +147,30 @@ TEST_CASE("A missing sample parts a line, and a sample alone keeps a part of its
 TEST_CASE("Buckets stay at the same values while a chart pans, so a line never shimmers") {
     const auto shift = GENERATE(0.0F, 3.7F, 1001.3F, -512.9F);
     CAPTURE(shift);
-    const auto resting = chart_buckets_over(over(0, 1000), 1);
-    const auto panned = chart_buckets_over(over(shift, 1000 + shift), 1);
+    const auto resting = chart_buckets_over(over(0, 1000), 1, chart_most_buckets, 0);
+    const auto panned = chart_buckets_over(over(shift, 1000 + shift), 1, chart_most_buckets, 0);
     CHECK(panned.size == resting.size);
     CHECK(panned.first == std::floor(panned.first));
+}
+
+TEST_CASE("A page wider than the most buckets takes coarser ones") {
+    const chart_frame wide{.across = value_scale_between(0, 1e6F), .up = value_scale_between(-1, 1), .extent = {20000, -64}, .sweep = 1};
+    CHECK(chart_buckets_over(wide, 1, 4096, 0).count <= 4096U);
+}
+
+TEST_CASE("A sample keeps its place in the dashes and grain of its line while the chart pans", "[gpu]") {
+    with_image(1, 1, [](const Image& image) static {
+        const auto samples = noise(5000);
+        const auto resting = reduced(image, over(700, 1980), samples);
+        const auto panned = reduced(image, over(733, 2013), samples, resting.anchors);
+        const auto distance = [](const Lines& lines, float row) static {
+            const auto found = std::ranges::find(lines.joints, row, [](const vector_joint& joint) static { return joint.values.z; });
+            REQUIRE(found != lines.joints.end());
+            return lines.distances[static_cast<std::size_t>(std::ranges::distance(lines.joints.begin(), found))];
+        };
+        const auto row = resting.joints[resting.joints.size() / 4].values.z;
+        CHECK_THAT(distance(panned, row), Catch::Matchers::WithinRel(distance(resting, row), 1e-4F));
+    });
 }
 
 TEST_CASE("The band between a series and a level covers the area between them", "[gpu]") {

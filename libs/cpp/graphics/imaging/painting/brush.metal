@@ -217,14 +217,15 @@ inline auto stroke_order(const uint turn) -> int2 {
     const auto followed = [&](const Paint_layer start) {
         const float4 place = contact.read(at);
         const float4 left = read_or(drawing, at, float4(0.0F, 0.0F, 1.0F, float(place.z > 0.0F)));
-        const Paint_film pigment = Paint_film::of(planes, [&](const uint plane) { return float4(brush.mix[plane]) * (film * brush.pigment); });
+        const Paint_film pigment =
+            Paint_film::of(planes, [&](const uint plane) { return lanes_of<4, float>([&](const int lane) { return brush.mix[4U * plane + uint(lane)]; }) * (film * brush.pigment); });
         const Paint_mark mark{place.x, INFINITY, metal::clamp(place.y, -1.0F, 1.0F), place.z, left.w, left.z, bearing(place.w), 0.0F, brush.seed};
         return left.w > 0.0F ? marked(start, mark, pigment) : start;
     };
     const auto painted = [&](const Paint_layer start) {
         constexpr int side = int(stroke_side);
         const int2 first = int2(metal::floor(point / pitch)) + int(imaging_paint_limit_margin) - int(imaging_paint_limit_reach);
-        const int2 count(texture_extent(strokes));
+        const int2 count = int2(texture_extent(strokes));
         return fold(Steps<stroke_side * stroke_side>(), start, [&](const uint turn, const thread Paint_layer& held) {
             const int2 cell = first + (stroke_order(turn) - first % side + side) % side;
             const auto crossed = [&] {

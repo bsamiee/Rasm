@@ -726,7 +726,7 @@ template <uint Visits>
             scoring.curvature_spread / scale,
             scoring.density * (grade > 0U ? metal::powr(grit.abundance, float(grade)) : 1.0F),
             pcg(uint3(scoring.seed, path.key, grade)).x);
-        const Strand_contact marks = grooves.template contact<Visits>(path.guide);
+        const Strand_sample marks = grooves.template sampled<Visits>(path.guide);
         const Dual<2> erased = scoring.effaced * (1.0F - held.untouched);
         const Dual<2> retained = 1.0F - erased;
         const float variance = erased.value * scoring.effaced * held.untouched.value;

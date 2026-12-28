@@ -58,7 +58,11 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_normals MEANING("Normal map that leads where neither says anything. The picture leads where none of these does"),
     print_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No row of a screen passes"),
     print_role_motion MEANING("Motion that carries the rows of the frame before"),
-    print_role_rows MEANING("Rows of the first solved field, kept from frame to frame. Each of the eight takes two roles, its rows and then their waves")
+    print_role_emission
+    MEANING("Light its fluorescent inks give off under the lamp, which print_role_reflectance holds too, then the mean wavelength of what excites them, um. A renderer with lamps of "
+            "its own takes it off that color and adds it by their light at that wavelength"),
+    print_role_rows MEANING("Rows of the first solved field. Each of the eight takes two roles, its rows and then their waves. A caller that draws one sheet in windows takes them once "
+                            "and holds them. Where slack and interval are above 0 the plan keeps them from frame to frame")
 } print_role;
 
 typedef struct Print_head {
@@ -71,6 +75,7 @@ ROWS(Print_plate);
 typedef struct Print_proof {
     Print_process process MEANING("The plan takes the count from the plates, the size of the whole sheet where size is 0, and the scale from the width of the picture asked for where texel_size is 0");
     Print_plate_rows plates MEANING("Plates in print order, first ink lowest");
+    uint32_t impression SUPPLIED("Sheets of the run printed before this one. Each sheet has fibers, register and faults of the press of its own, and finds the plates worn by the ones before");
     uint32_t columns SUPPLIED("Pixels of the picture and its separations, over the whole printed size");
     uint32_t rows SUPPLIED("Rows of them");
     uint32_t exposed_rows SUPPLIED("Rows of dots in one image of the setter, 0 for all from its first row on");
@@ -110,7 +115,8 @@ typedef enum __attribute__((enum_extensibility(closed))) Imaging_scan_role : uin
 typedef enum __attribute__((enum_extensibility(closed))) Imaging_copy_role : uint32_t {
     imaging_copy_role_original MEANING("Picture on the glass as reflectance with coverage in alpha, linear and premultiplied"),
     imaging_copy_role_charge MEANING("Darkness the drum holds before toner, of the last copy"),
-    imaging_copy_role_picture MEANING("The last copy as reflectance, linear")
+    imaging_copy_role_picture MEANING("The last copy as reflectance, linear"),
+    imaging_copy_role_toner MEANING("Toner of the last copy as print_role_impressions holds one plate, so the plan of a print goes on from it and the copy can be folded, torn and wetted")
 } Imaging_copy_role;
 
 typedef struct Imaging_copy_run {

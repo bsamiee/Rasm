@@ -12,7 +12,7 @@ internal import simd
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct FilmPhotographTests {
-    private static let stuck = FilmPhotograph(gauge: .super8, stop: imaging_film_stop(start: 0.5, length: 0, crawl: 0, settling: 0), burn: imaging_film_burn_stuck_frame)
+    private static let stuck = FilmPhotograph(gauge: .super8, stop: imaging_film_stop(start: 0.5, length: 0, crawl: 0, settling: 0), burn: .stuckFrame)
 
     private static func played(
         _ film: FilmPhotograph, at times: some Sequence<Double>, over color: (Int, Int) -> SIMD4<Float16> = { _, _ in SIMD4(0.18, 0.18, 0.18, 1) }
