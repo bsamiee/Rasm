@@ -2,6 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+#include "treated.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -103,13 +104,6 @@ typedef struct ROLE(wear, 0.5F) material_dents {
     STAGE
 } material_dents;
 
-typedef struct material_heat_tint {
-    float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Oxide grown where the sheet was hottest, 0 for a weld brushed clean") USUAL(0.02F, 0.15F);
-    float reach PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance from the bead over which the oxide thins by 2.72") USUAL(0.002F, 0.01F);
-    float shield PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Half the width the gas kept bright, 0 for none") USUAL(0.0F, 0.01F);
-    float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of refraction of the oxide") USUAL(2.0F, 2.8F);
-} material_heat_tint;
-
 typedef struct material_spatter {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area under drops beside the bead, 0 for none") USUAL(0.0F, 0.02F);
     float size PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Diameter of the largest drop") USUAL(0.0005F, 0.004F);
@@ -121,9 +115,10 @@ typedef struct material_spatter {
 typedef struct ROLE(finish, 0.1F) material_weld {
     material_section crown MEANING("Section across the bead over its width, dipping beside it where the toes are undercut");
     material_section ripple MEANING("Section of one ripple along the bead over the distance between ripples");
-    material_heat_tint tint;
+    material_heat_tint tint MEANING("Color the arc left beside the bead, its heat starting to fall from the toe");
     material_spatter spatter;
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Width of the bead, 0 for no weld") USUAL(0.002F, 0.02F);
+    float shield PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Half the width the gas kept bright, 0 for none") USUAL(0.0F, 0.01F);
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between beads, 0 for one") USUAL(0.0F, 3.0F);
     float origin PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance of the first bead from the origin");
     float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of travel");
@@ -593,17 +588,19 @@ inline auto material_weld::laid(const Surface_state held, const Dual<2> plate) c
             },
             [](const Drop before, const Drop drawn, const Boolean_level sieve) { return drawn.rise.value * sieve.seen > before.rise.value ? Drop{drawn.rise * sieve.seen, drawn.key} : before; });
 
-        const float bright = metal::exp(-safe_div(across.value * across.value, tint.shield * tint.shield, INFINITY));
-        const float oxide = tint.thickness * metal::exp(-safe_div(metal::max(toe.value, 0.0F), tint.reach * swollen.value, INFINITY)) * (1.0F - bright);
-        const bool heated = oxide > held.surface.film_weight * held.surface.film_thickness;
+        const float bright = metal::exp(-safe_div(across.value * across.value, shield * shield, INFINITY));
+        const float outside = metal::max(toe.value, 0.0F) / swollen.value;
+        const auto heated = [&](const Surface_state plain) {
+            const material_heat arc = with<&material_heat::origin>(tint.heat, plane_axis(held.site, bearing(tint.heat.angle)).value - outside + tint.heat.origin);
+            const material_tarnish film = with<&material_tarnish::thickness>(tint.film, tint.film.thickness * (1.0F - bright));
+            return with<&material_heat_tint::heat, &material_heat_tint::film>(tint, arc, film).over(plain, 0.0F);
+        };
         const bool dropped = drops.rise.value > metal::max(added.value, 0.0F);
         const bool fused = toe.value < 0.0F && added.value > 0.0F;
         const auto filled = with<&metal_surface_properties::opacity>(held.surface, metal::max(held.surface.opacity, coverage(toe).value));
-        const auto surface =
-            heated ? with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(filled, 1.0F, oxide, tint.ior) : filled;
-        return held.raised(dropped ? drops.rise : added)
-            .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::element, &Surface_state::constituent>(surface,
-                max(held.edge, -abs(toe)),
+        return heated(held.with<&Surface_state::surface>(filled))
+            .raised(dropped ? drops.rise : added)
+            .with<&Surface_state::edge, &Surface_state::element, &Surface_state::constituent>(max(held.edge, -abs(toe)),
                 dropped ? drops.key
                 : fused ? key
                         : held.element,

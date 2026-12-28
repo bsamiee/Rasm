@@ -218,26 +218,21 @@
         "flattened": { "directions": [{ "name": "rolled_strand", "section": "rolled_strand", "path": "drawn_strand", "gauge": 0.004191, "pitch": 0.0117221, "wavelength": 0.05334, "advance": 0.5, "sway": 0.9063 }] }
     },
     "material_dents": { "hail": { "share": 0.012, "size": 0.028, "least": 0.35, "depth": 0.03, "spread": 0.7 }, "footfall": { "share": 0.02, "size": 0.12, "least": 0.5, "depth": 0.011, "spread": 0.7, "seed": 2 }, "battered": { "share": 0.6, "size": 0.03, "least": 0.3, "depth": 0.006, "spread": 0.8, "seed": 3 } },
+    "material_heat_tint": {
+        "steel_weld": {
+            "source": "Fit: the law of stainless_weld held for the seconds an arc takes to pass, 1700 K at the toe. Reach is an estimate",
+            "base": "stainless_weld",
+            "heat": { "temperature": 1700.0, "ambient": 400.0, "origin": 0.0, "reach": 0.009, "unevenness": 0.04, "patch": 0.012, "seed": 11 },
+            "hold": 8.0
+        }
+    },
     "material_weld": {
-        "gas_metal_arc": {
-            "crown": "crown",
-            "ripple": "scallop",
-            "tint": { "thickness": 0.1, "reach": 0.0045, "ior": 2.5 },
-            "spatter": { "share": 0.008, "size": 0.0016, "least": 0.2, "height": 0.6, "reach": 0.02 },
-            "width": 0.008,
-            "origin": 0.05,
-            "pitch": 0.0013,
-            "hand": 0.35,
-            "bow": 0.7,
-            "wander": 0.0006,
-            "swelling": 0.12,
-            "reach": 0.06
-        },
-        "gas_tungsten_arc": { "crown": "flat_crown", "ripple": "low_scallop", "tint": { "thickness": 0.095, "reach": 0.0035, "shield": 0.0022, "ior": 2.5 }, "width": 0.005, "origin": 0.05, "pitch": 0.001, "hand": 0.15, "bow": 0.55, "wander": 0.0002, "swelling": 0.05, "reach": 0.05 },
+        "gas_metal_arc": { "crown": "crown", "ripple": "scallop", "tint": "steel_weld", "spatter": { "share": 0.008, "size": 0.0016, "least": 0.2, "height": 0.6, "reach": 0.02 }, "width": 0.008, "origin": 0.05, "pitch": 0.0013, "hand": 0.35, "bow": 0.7, "wander": 0.0006, "swelling": 0.12, "reach": 0.06 },
+        "gas_tungsten_arc": { "crown": "flat_crown", "ripple": "low_scallop", "tint": { "base": "steel_weld", "heat": { "reach": 0.006 }, "hold": 3.0 }, "shield": 0.0022, "width": 0.005, "origin": 0.05, "pitch": 0.001, "hand": 0.15, "bow": 0.55, "wander": 0.0002, "swelling": 0.05, "reach": 0.05 },
         "stick": {
             "crown": "crown",
             "ripple": "scallop",
-            "tint": { "thickness": 0.12, "reach": 0.005, "ior": 2.5 },
+            "tint": { "base": "steel_weld", "heat": { "reach": 0.011 }, "hold": 14.0 },
             "spatter": { "share": 0.02, "size": 0.0026, "least": 0.15, "height": 0.65, "reach": 0.03 },
             "width": 0.011,
             "origin": 0.05,
