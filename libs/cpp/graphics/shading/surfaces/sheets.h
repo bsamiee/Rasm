@@ -121,25 +121,40 @@ template <typename Change>
 
 // --- [MOISTURE]
 
-[[gnu::always_inline]] static inline auto imbibed(const thread metal_surface_properties& surface, const float filled, const float liquid) -> metal_surface_properties {
+static inline auto drinking_share(const float porosity) -> float {
+    constexpr float crossed = 0.253F;
+    return -expm1(-porosity / crossed);
+}
+
+static inline auto imbibed_scattering(const float index, const float filled, const float liquid) -> float {
     constexpr float clearest = 1.0F / 256.0F;
-    const float remaining = metal::max(metal::mix(1.0F, scattering_ratio(surface.ior, 1.0F, liquid), filled), clearest);
+    return metal::max(metal::mix(1.0F, scattering_ratio(index, 1.0F, liquid), filled), clearest);
+}
+
+[[gnu::always_inline]] static inline auto imbibed(const thread metal_surface_properties& surface, const float filled, const float liquid) -> metal_surface_properties {
+    const float remaining = imbibed_scattering(surface.ior, filled, liquid);
     return with<&metal_surface_properties::diffuse_roughness>(
         repigmented(surface, [&](const Pigment dry) { return Pigment{dry.absorption, dry.scattering * remaining}; }), surface.diffuse_roughness * (1.0F - filled));
 }
 
-[[gnu::always_inline]] static inline auto wetted(const thread metal_surface_properties& surface, const float porosity, const float moisture, const float liquid) -> metal_surface_properties {
-    constexpr float crossed = 0.253F;
+[[gnu::always_inline]] static inline auto wetted(
+    const thread metal_surface_properties& surface, const float porosity, const float moisture, const float liquid, const float3 tint = 1.0F) -> metal_surface_properties {
     constexpr float lining = 0.23F;
     constexpr float lined = 0.68F;
     constexpr float closing = 11.0F;
-    const float open = metal::mix(-expm1(-porosity / crossed), float(porosity > 0.0F), surface.thin_wall);
+    const float open = metal::mix(drinking_share(porosity), float(porosity > 0.0F), surface.thin_wall);
     const float held = metal::saturate(moisture);
     const float closed = metal::powr(held, closing);
+    const float filled = metal::mix(closed, expm1(-held / lining) / expm1(-1.0F / lining), lined);
     const float film = open * closed * (1.0F - surface.coat.a);
     const Mixture coats = Mixture::of(0.5F, {surface.coat.a, film});
-    return with<&metal_surface_properties::coat, &metal_surface_properties::coat_ior, &metal_surface_properties::coat_roughness, &metal_surface_properties::coat_darkening>(
-        imbibed(surface, open * metal::mix(closed, expm1(-held / lining) / expm1(-1.0F / lining), lined), liquid),
+    const auto soaked = imbibed(surface, open * filled, liquid);
+    return with<&metal_surface_properties::base,
+        &metal_surface_properties::coat,
+        &metal_surface_properties::coat_ior,
+        &metal_surface_properties::coat_roughness,
+        &metal_surface_properties::coat_darkening>(soaked,
+        float4(metal::saturate(soaked.base.rgb * metal::mix(float3(1.0F), tint, filled)), soaked.base.a),
         float4(coats.mean(surface.coat.rgb, float3(1.0F)), surface.coat.a + film),
         coats.mean(surface.coat_ior, liquid),
         variance_roughness(coats.weights.x * roughness_variance(surface.coat_roughness)),
