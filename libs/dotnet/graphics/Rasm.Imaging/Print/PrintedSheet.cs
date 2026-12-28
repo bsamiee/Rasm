@@ -182,7 +182,7 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
     public Seq<(int Field, Picture Laid)> Rows {
         get {
             PrintedSheet still = this with { Window = None, Impression = 0u, Relief = None, Formed = None, Ground = None, Back = None };
-            return Print.Fields.Map(field => (field, (Picture)new Picture.Generated(Pixels, new Printing.Rows(still, field)))).Strict();
+            return Print.Fields.Map(index => (index, (Picture)new Picture.Generated(Pixels, new Printing.Rows(still, index)))).Strict();
         }
     }
 
