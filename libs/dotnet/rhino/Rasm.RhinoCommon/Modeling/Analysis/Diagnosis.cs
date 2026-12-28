@@ -133,7 +133,7 @@ public sealed record Diagnosis(Option<string> Log, Seq<Defect> Defects) {
         ];
 
     private static Option<double> Gap(Seq<BrepEdge> open) {
-        return open.Traverse(Across).As().Map(static distances => distances.Max(0d));
+        return open.Traverse(edge => Across(edge)).As().Map(static distances => distances.Max(0d));
 
         Option<double> Across(BrepEdge edge) {
             Point3d middle = edge.PointAtMid;

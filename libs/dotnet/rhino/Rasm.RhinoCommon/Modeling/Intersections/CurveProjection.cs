@@ -75,7 +75,7 @@ public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, Proj
     private IO<ProjectedCurves> Pulled(double tolerance, Seq<Curve> curves, Seq<(GeometryBase Shape, int Target)> guides)
         => from token in cancelToken
            let targets = guides.Map(static guide => (guide.Shape, Box: guide.Shape.GetBoundingBox(accurate: false))).Strict()
-           let coarse = targets.IsEmpty ? tolerance : double.Max(tolerance, targets.Average(static guide => guide.Box.Diagonal.Length))
+           let coarse = targets.IsEmpty ? tolerance : double.Max(tolerance, targets.AsEnumerable().Average(static guide => guide.Box.Diagonal.Length))
            let indices = toSeq(Range(0, targets.Count)).Strict()
            from parts in IO.lift(() => Calls.Each(curves, (curve, _) => Nearest(tolerance, curve, targets, coarse, indices, token)))
            from pulled in Gathered(parts.Map((spans, source) => spans.Map(part => (source, guides[part.Guide].Target, (
@@ -131,7 +131,7 @@ public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, Proj
 
             return from nearest in Foot(held.AsEnumerable().MinBy(Apart))
                    from feet in Calls.Each(held.Filter(guide => guide == nearest.Guide || Apart(guide) <= nearest.Distance + reach).Strict(),
-                       (guide, _) => guide == nearest.Guide ? Fin.Succ(nearest) : Foot(guide))
+                       (guide, _) => guide == nearest.Guide ? nearest : Foot(guide))
                    let best = feet.AsEnumerable().MinBy(static foot => foot.Distance)
                    let left = feet.Filter(foot => foot.Distance <= best.Distance + reach).Strict()
                    let joined = left.Filter(foot => foot.At.DistanceTo(best.At) <= tolerance).Strict()
