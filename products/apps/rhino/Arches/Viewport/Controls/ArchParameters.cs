@@ -269,7 +269,7 @@ internal static class ArchParameters {
 
     public static Property<ArchState, double> Depth { get; } = Length(
         Stone(static ring => ring.Depth) with { Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, depth) => state.Arch.Deepened(depth).Bind(state.Fitted)) },
-        static state => Scale.Length.Within(Limit.Of(Thinnest(state) + (state.Stone.Rings - 1d) * state.Stone.Step, ArchReason.DepthClosed), s_maximumDistance) with {
+        static state => Scale.Length.Within(Limit.Of(Thinnest(state) + state.Stone.Orders.Map(static order => -order.Kind.Projection).Max(0d), ArchReason.DepthClosed), s_maximumDistance) with {
             Signed = true,
             Detents = Shared(state, "depth", static other => other.Depth)
                 + state.Arch.Wall.Map(static wall => new Detent(wall.Depth, "Wall thickness")).ToSeq(),
@@ -295,19 +295,31 @@ internal static class ArchParameters {
 
     private static double Thinnest(ArchState state) => 0.05 * state.Metre;
 
-    public static Property<ArchState, int> Rings { get; } = Ruled(Stone(static ring => ring.Rings), static state => {
-        ArchRing ring = state.Stone;
-        double thick = double.Max(1d, double.Floor((ring.Crown + ring.Joint) / (Thinnest(state) + ring.Joint)));
-        double deep = ring.Step > 0d ? 1d + double.Max(0d, double.Floor((ring.Depth - Thinnest(state)) / ring.Step)) : double.PositiveInfinity;
-        return Scale.Count.Within(1d, deep < thick ? Limit.Of(deep, ArchReason.OrdersDeep) : Limit.Of(thick, MasonryReason.RingsThin));
-    });
+    internal static double Step(ArchRing ring) => ring.Orders is [var inner, var outer, ..] ? outer.Kind.Projection - inner.Kind.Projection : 0d;
+
+    internal static bool Rough(ArchRing ring) => ring.Orders.ForAll(static order => order.Rough);
+
+    private static Property<ArchState, T> Ordered<T>(string key, string name, Func<ArchRing, T> read, Func<ArchRing, T, Seq<ArchOrder>> change) where T : notnull
+        => new(new Key.Named(key), name, state => state.Arch.Ring.Map(read)) {
+            Write = Some<Func<ArchState, T, Fin<ArchState>>>((state, value) => state.Fitted(state.Arch with { Ring = state.Arch.Ring.Map(ring => ring with { Orders = change(ring, value) }) })),
+        };
+
+    public static Property<ArchState, int> Rings { get; } = Ruled(
+        Ordered(nameof(Rings), "Rings", static ring => ring.Orders.Count, static (ring, count) => ArchOrder.Recessed(count, Step(ring), ring.Orders[^1])), static state => {
+            ArchRing ring = state.Stone;
+            double thick = double.Max(1d, double.Floor((ring.Crown + ring.Joint) / (Thinnest(state) + ring.Joint) / ring.Orders[^1].Headers));
+            double deep = Step(ring) > 0d ? 1d + double.Max(0d, double.Floor((ring.Depth - Thinnest(state)) / Step(ring))) : double.PositiveInfinity;
+            return Scale.Count.Within(1d, deep < thick ? Limit.Of(deep, ArchReason.OrdersDeep) : Limit.Of(thick, MasonryReason.RingsThin));
+        });
 
     public static Property<ArchState, double> RingStep { get; } = Length(
-        Stone(static ring => ring.Step) with { Key = new Key.Named(nameof(RingStep)), Help = "How far each ring stands back behind the one outside it" },
-        static state => Scale.Length.Within(0d, Limit.Of(double.Max(0d, state.Stone.Depth - Thinnest(state)) / int.Max(1, state.Stone.Rings - 1), ArchReason.OrdersDeep)));
+        Ordered(nameof(RingStep), "Step between rings", Step, static (ring, step) => ArchOrder.Recessed(ring.Orders.Count, step, ring.Orders[^1])) with {
+            Help = "How far each ring stands back behind the one outside it",
+        },
+        static state => Scale.Length.Within(0d, Limit.Of(double.Max(0d, state.Stone.Depth - Thinnest(state)) / int.Max(1, state.Stone.Orders.Count - 1), ArchReason.OrdersDeep)));
 
-    public static Property<ArchState, bool> WholeBricks { get; } = Stone(static ring => ring.Rough) with {
-        Key = new Key.Named(nameof(WholeBricks)),
+    public static Property<ArchState, bool> WholeBricks { get; } = Ordered(nameof(WholeBricks), "Whole bricks", Rough,
+        static (ring, rough) => ring.Orders.Map(order => order with { Rough = rough })) with {
         Help = "Leave the wedge to the joints and cut no brick",
     };
 

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using Arches.Placement;
+using Arches.Viewport.Controls;
 using Arches.Viewport.Inspection;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -223,9 +224,9 @@ internal static class ArchPreview {
             || Length("Rise", static state => state.Rise, Top)
             || Length("Stilt", static state => state.Arch.Stilt, static state => state.Arch.Facing.PointAt(-state.Span / 2d, 0d))
             || Changed("Ring", static state => state.Ring, static state => state.Arch.Ring.IsNone ? "Line" : Readout.Length(state.Ring), Edge)
-            || Count("Rings", static state => state.Stone.Rings, Edge)
-            || Length("Step between rings", static state => state.Stone.Step, Edge)
-            || Changed("Whole bricks", static state => state.Stone.Rough, static state => state.Stone.Rough ? "On" : "Off", Edge)
+            || Count("Rings", static state => state.Stone.Orders.Count, Edge)
+            || Length("Step between rings", static state => ArchParameters.Step(state.Stone), Edge)
+            || Changed("Whole bricks", static state => ArchParameters.Rough(state.Stone), static state => ArchParameters.Rough(state.Stone) ? "On" : "Off", Edge)
             || Length("Foot", static state => state.Stone.Foot, static state => state.Arch.Facing.PointAt(state.Span / 2d + state.Stone.Foot, 0d))
             || Count("Bays", static state => state.Bays, End)
             || Length("Pier", static state => state.Pier, End)
@@ -267,8 +268,8 @@ internal static class ArchPreview {
         Scalar apart = ScalarPoint.OnScreen(start).Distance(ScalarPoint.OnScreen(end)) >= 7d;
         Widget trail = before.Arch.Shape == after.Arch.Shape && before.Arch.Span == after.Arch.Span && before.Arch.Row == after.Arch.Row
             && before.Arch.Ring.IsSome && after.Arch.Ring.IsSome
-            && (before.Stone.Count, before.Stone.Joint, before.Stone.Keystone, before.Stone.KeyWidth, before.Stone.Rings, before.Stone.Rough)
-                != (after.Stone.Count, after.Stone.Joint, after.Stone.Keystone, after.Stone.KeyWidth, after.Stone.Rings, after.Stone.Rough)
+            && (before.Stone.Count, before.Stone.Joint, before.Stone.Keystone, before.Stone.KeyWidth, before.Stone.Orders, before.Stone.Level)
+                != (after.Stone.Count, after.Stone.Joint, after.Stone.Keystone, after.Stone.KeyWidth, after.Stone.Orders, after.Stone.Level)
             ? Seams(before.Arch, s_trace) + Seams(after.Arch, s_active.Faded(0.32d))
             : before.Arch.Contour == after.Arch.Contour && before.Arch.Row == after.Arch.Row ? Widget.Empty : Contour(before.Arch, s_trace);
         return new Widget(start, end)

@@ -22,9 +22,15 @@ public readonly record struct UnitAddress(int Place, int Course, int Layer = 0) 
 }
 
 public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon Face) {
+    private const double Opposed = 1e-9;
+
     public required Complex Middle { get; init; }
     public required Complex Along { get; init; }
     public required (double Length, double Height) Size { get; init; }
+
+    [Description("How far it reaches into the wall, as far as what it belongs to where none is stated")]
+    public Option<double> Depth { get; init; }
+
     public uint Work { get; init; }
     public int Piece { get; init; }
 
@@ -40,7 +46,8 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
 
     internal static MasonryUnit Of(UnitKind kind, UnitAddress address, Seq<ArcVertex> intrados, Seq<ArcVertex> extrados) {
         (Complex start, Complex end) = (extrados[^1].Position - intrados[0].Position, extrados[0].Position - intrados[^1].Position);
-        Complex along = start / Complex.Abs(start) + end / Complex.Abs(end);
+        Complex between = start / Complex.Abs(start) + end / Complex.Abs(end);
+        Complex along = Complex.Abs(between) > Opposed ? between : Complex.ImaginaryOne * (intrados[^1].Position - intrados[0].Position);
         return Of(kind, address, new ArcPolygon((intrados + extrados).Strict()), along / Complex.Abs(along)) with { IntradosSides = intrados.Count - 1 };
     }
 
@@ -63,11 +70,14 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
     public (Seq<Complex> Intrados, Seq<Complex> Extrados) Outlines(double tolerance)
         => (ArcPolygon.Flattened(Edges.Intrados, tolerance), ArcPolygon.Flattened(Edges.Extrados, tolerance).Rev().Strict());
 
-    [Description("The whole brick that fits between the beds")]
+    [Description("The whole brick that fits between the beds and stays clear of the opening")]
     internal MasonryUnit Whole() {
         (Joint start, Joint end) = (Beds[0], Beds[1]);
-        Complex reach = Along * double.Min(Along.Dot(start.Span), Along.Dot(end.Span));
-        return Of(Kind, Address, [new(start.Intrados), new(end.Intrados)], [new(end.Intrados + reach), new(start.Intrados + reach)]);
+        double low = double.Max(Along.Dot(start.Intrados), Along.Dot(end.Intrados));
+        double high = double.Min(Along.Dot(start.Extrados), Along.Dot(end.Extrados));
+        return Of(Kind, Address, [Corner(start, low), Corner(end, low)], [Corner(end, high), Corner(start, high)]);
+
+        ArcVertex Corner(Joint bed, double along) => new(bed.Intrados + Along * (along - Along.Dot(bed.Intrados)));
     }
 
     // --- [PLACEMENT]
@@ -80,6 +90,7 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
             Middle = origin + scaleRotation * Middle,
             Along = scaleRotation / scale * Along,
             Size = (Size.Length * scale, Size.Height * scale),
+            Depth = Depth.Map(depth => depth * scale),
         };
     }
 
@@ -88,6 +99,17 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
         Seq<ArcPolygon> faces = Face.Difference(opening, tolerance);
         return faces.Map((face, index) => this with { Face = face, Piece = faces.Count * Piece + index, IntradosSides = 0 }).Strict();
     }
+
+    // --- [MAKING]
+
+    [Description("Units a maker cuts alike, as the first of them and how many there are. Turned over a unit stays the same, so both halves of an arch count together")]
+    public static Seq<(MasonryUnit Unit, int Count)> Schedule(Seq<MasonryUnit> units, double tolerance)
+        => units.Fold(Seq<(MasonryUnit Unit, Seq<double> Measures, int Count)>(), (held, unit) => {
+            Seq<double> measures = (Seq(unit.Size.Length, unit.Size.Height, unit.Depth.IfNone(0d)) + toSeq(unit.Face.Rings.Flatten().Map(static side => side.Length).Order())).Strict();
+            return toSeq(Range(0, held.Count)).Find(at => held[at] is var row && row.Unit.Kind.Name.Equals(unit.Kind.Name, StringComparison.Ordinal)
+                    && row.Measures.Count == measures.Count && row.Measures.Zip(measures).ForAll(pair => double.Abs(pair.First - pair.Second) <= tolerance))
+                .Match(Some: at => held.Map((row, index) => index == at ? row with { Count = row.Count + 1 } : row).Strict(), None: () => held.Add((unit, measures, 1)));
+        }).Map(static row => (row.Unit, row.Count)).Strict();
 }
 
 [Description("Opening in the face of a wall and the units that line it, as they were set out. Lengths are meters, in the plane of the face with y up")]
