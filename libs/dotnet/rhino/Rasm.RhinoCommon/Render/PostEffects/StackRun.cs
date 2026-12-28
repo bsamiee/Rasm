@@ -9,7 +9,6 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
-using Rasm.Imaging.Warping;
 using Rasm.Metal;
 using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents;
@@ -42,6 +41,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public Option<CameraView> Camera { get; init; }
     public Option<CameraView> PreviousCamera { get; init; }
     public Option<OutputDepth> Depth { get; init; }
+    public Option<UnitsNet.Length> PrintWidth { get; init; }
     public DisplayDevice Display { get; init; } = DisplayDevice.Srgb;
     public Gamut Working { get; init; } = Gamut.StandardRgb;
     public Option<int> Samples { get; init; }
@@ -70,7 +70,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     private IO<EffectContext> Scene(
         PixelExtent size, PixelExtent source, Seq<GuideRole> held, Option<IO<PixelFrame>> subject, EffectNeeds needs, Option<Rectangle> window)
-        => from view in Camera.Map(static chosen => IO.pure(Some(chosen))).IfNone(() => Document.Traverse(static doc => new CameraSource.Rendered().Read(doc)).As())
+        => from view in Camera.Map(static chosen => IO.pure(Some(chosen))).IfNone(() => Document.Traverse(static doc => RenderView.Rendering.Read(doc)).As())
            from camera in Windowed(view, source, size, window)
            from previous in Windowed(PreviousCamera, source, size, window)
            let meters = view.Map(static chosen => (float)LengthUnit.Scale(chosen.Unit, in LengthUnit.Meters))
@@ -80,6 +80,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            let started = Samples.Fold(new EffectContext(size, Working, Display) {
                Window = window.Map(area => (source, area.Location)),
                Depth = Depth,
+               PrintWidth = PrintWidth,
                Camera = camera,
                PreviousCamera = previous,
                Lights = lights,
