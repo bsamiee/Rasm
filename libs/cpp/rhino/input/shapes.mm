@@ -274,12 +274,16 @@ auto circle(const rhino_shape_request& request, const CRhinoDoc& document) -> st
         });
 }
 
-auto frame(const rhino_shape_request& request) -> std::expected<rhino_shape_answer, values::Rhino_error> {
-    const auto& stated = request.data.frame;
-    CRhinoGetFrameOnObject getter;
+auto prepare(CRhinoGet& getter, const rhino_shape_request& request, const auto& stated) -> void {
     getter.SetDocument(request.document);
     getter.AcceptNothing(stated.accept_nothing ? TRUE : FALSE);
     getter.EnableTransparentCommands(stated.transparent_commands ? TRUE : FALSE);
+}
+
+auto frame(const rhino_shape_request& request) -> std::expected<rhino_shape_answer, values::Rhino_error> {
+    const auto& stated = request.data.frame;
+    CRhinoGetFrameOnObject getter;
+    prepare(getter, request, stated);
     return all(prompt(request.prompt, [&](const wchar_t* text) { getter.SetFramePrompt(text); }),
         require(stated.geometry != nullptr && getter.SetObjectOn(stated.geometry) != FALSE, values::Rhino_error::mismatched))
         .and_then([&] {
@@ -292,9 +296,7 @@ auto frame(const rhino_shape_request& request) -> std::expected<rhino_shape_answ
 auto direction(const rhino_shape_request& request) -> std::expected<rhino_shape_answer, values::Rhino_error> {
     const auto& stated = request.data.direction;
     CRhinoGetDirection getter;
-    getter.SetDocument(request.document);
-    getter.AcceptNothing(stated.accept_nothing ? TRUE : FALSE);
-    getter.EnableTransparentCommands(stated.transparent_commands ? TRUE : FALSE);
+    prepare(getter, request, stated);
     return all(prompt(request.prompt, [&](const wchar_t* text) { getter.SetCommandPrompt(text); }),
         prompt(stated.second_prompt, [&](const wchar_t* text) { getter.SetSecondPrompt(text); }),
         configure(getter, borrowed(stated.base), values::point_of, &CRhinoGetDirection::SetBase),

@@ -347,9 +347,7 @@ auto choose(const rhino_choice_request& request) -> std::expected<rhino_choice, 
         const auto count = static_cast<int>(request.count);
         const auto contains = [count](int index) { return index >= 0 && index < count; };
         const auto candidate = [document = view.DocumentRuntimeSerialNumber()](const rhino_object_component& row) {
-            return require(row.object.document == document, values::Rhino_error::mismatched).and_then([&] { return values::reference_of(row); }).and_then([](std::optional<CRhinoObjRef> named) static {
-                return present(std::move(named), values::Rhino_error::invalid);
-            });
+            return require(row.object.document == document, values::Rhino_error::mismatched).and_then([&] { return values::reference_of(row); });
         };
         return require(request.count != 0U && std::in_range<int>(request.count), values::Rhino_error::invalid)
             .and_then([&] { return values::elements_of(request.candidates, request.count); })

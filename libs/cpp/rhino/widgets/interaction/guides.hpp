@@ -250,7 +250,8 @@ auto guide_of(const rhino_guide& stated, std::invocable auto geometry) -> std::e
             };
         },
         constraint_of(stated.constraint, std::move(geometry)),
-        values::reference_of(stated.base_object),
+        data::outcomes::decode_optional(
+            ON_UuidIsNil(std::bit_cast<ON_UUID>(stated.base_object.object.id)) ? std::nullopt : std::optional<const rhino_object_component&>{stated.base_object}, values::reference_of),
         data::outcomes::decode_optional(bounds, values::bounding_box_of),
         values::flag_set_of(stated.flags));
 }

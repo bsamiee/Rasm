@@ -306,10 +306,7 @@ auto write_subd_edge_chains(CRhinoHistory& history, int slot, std::span<const rh
 }
 
 auto write_obj_refs(CRhinoHistory& history, int slot, std::span<const rhino_object_component> rows, std::int32_t& refused) -> std::expected<void, values::Rhino_error> {
-    const auto refer = [](const rhino_object_component& row) static {
-        return values::reference_of(row).and_then([](std::optional<CRhinoObjRef> found) static { return present(std::move(found), values::Rhino_error::invalid); });
-    };
-    return traverse(rows, refer, values::naming(refused)).and_then([&](const std::vector<CRhinoObjRef>& references) {
+    return traverse(rows, values::reference_of, values::naming(refused)).and_then([&](const std::vector<CRhinoObjRef>& references) {
         return write_values<CRhinoObjRef, &CRhinoHistory::SetObjRefValues>(history, slot, references, refused);
     });
 }

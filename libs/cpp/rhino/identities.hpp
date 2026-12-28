@@ -8,7 +8,6 @@
 #include <expected>
 #include <functional>
 #include <iterator>
-#include <optional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -117,13 +116,10 @@ inline auto reference_to(const CRhinoObject& object, ON_COMPONENT_INDEX componen
     return reference;
 }
 
-inline auto reference_of(const rhino_object_component& stated) -> std::expected<std::optional<CRhinoObjRef>, Rhino_error> {
-    const auto subject = ON_UuidIsNil(std::bit_cast<ON_UUID>(stated.object.id)) ? std::nullopt : std::optional<const rhino_object_component&>{stated};
-    return data::outcomes::decode_optional(subject, [](const rhino_object_component& held) static {
-        return component_index_of(held.component).and_then([&](ON_COMPONENT_INDEX index) {
-            return object_of(held.object).transform([index](const CRhinoObject& object) { return reference_to(object, index); });
-        });
-    });
+inline auto reference_of(const rhino_object_component& stated) -> std::expected<CRhinoObjRef, Rhino_error> {
+    return data::outcomes::require(!ON_UuidIsNil(std::bit_cast<ON_UUID>(stated.object.id)), Rhino_error::invalid)
+        .and_then([&stated] { return component_index_of(stated.component); })
+        .and_then([&stated](ON_COMPONENT_INDEX index) { return object_of(stated.object).transform([index](const CRhinoObject& object) { return reference_to(object, index); }); });
 }
 
 inline auto component_of(const CRhinoObjRef& reference) -> rhino_object_component {

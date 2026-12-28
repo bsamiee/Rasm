@@ -350,13 +350,7 @@ public:
         [[clang::no_destroy]] static std::map<ON_UUID, std::weak_ptr<Source>, std::remove_cv_t<decltype(values::uuid_less)>> sources{};
         return gate.run([&] {
             std::erase_if(sources, [](const auto& entry) static { return entry.second.expired(); });
-            auto& current = sources[std::array{id..., ON_nil_uuid}.front()];
-            const auto remember = [&current](std::shared_ptr<Source> source) {
-                current = source;
-                return source;
-            };
-            auto held = current.lock();
-            return held ? std::move(held) : remember(std::shared_ptr<Source>{new Source(id...), Release{}});
+            return values::shared_while_held(sources[std::array{id..., ON_nil_uuid}.front()], [&] { return std::shared_ptr<Source>{new Source(id...), Release{}}; });
         });
     }
 
@@ -1076,14 +1070,11 @@ auto Watchers::watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) 
 auto continue_main_loop() -> std::expected<values::Lease, values::Rhino_error> {
     return values::require_main_thread().transform([] static {
         [[clang::no_destroy]] static constinit std::weak_ptr<const void> current{};
-        const auto start = [] static {
+        return values::Lease{.held = values::shared_while_held(current, [] static {
             auto loop = values::held_until(&::RhinoDisableContinuousMainLoop);
             static_cast<void>(::RhinoEnableContinuousMainLoop());
-            current = loop;
             return loop;
-        };
-        auto held = current.lock();
-        return values::Lease{.held = held ? std::move(held) : start()};
+        })};
     });
 }
 
