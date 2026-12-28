@@ -74,7 +74,7 @@ public sealed partial class ControlKind {
 }
 
 [Description("What this package shows of a row or an item, which hands it on when a choice makes rows of its items")]
-internal sealed record DrawnAppearance : Appearance {
+internal sealed record DrawnAppearance : RowAppearance {
     public Option<Option<Icon>> Icon { get; init; }
     public Option<ItemPicture> Picture { get; init; }
     public Option<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>> Presentation { get; init; }
@@ -89,7 +89,7 @@ internal sealed record DrawnAppearance : Appearance {
     [Description("Changes to the list a row of items shows, each taking the list the one before it left")]
     public Seq<StateProjection<Delegate>> Lists { get; init; }
 
-    internal static DrawnAppearance Of(Option<Appearance> stated)
+    internal static DrawnAppearance Of(Option<RowAppearance> stated)
         => stated.Bind(static held => held is DrawnAppearance own ? Some(own) : None).IfNone(static () => new DrawnAppearance());
 
     public override DrawnAppearance Under<TOuter, TState>(StateScope<TOuter, TState> scope)
