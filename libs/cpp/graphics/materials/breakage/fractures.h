@@ -713,8 +713,10 @@ struct Filled {
     [[gnu::always_inline]] auto loss(const Surface_location stood) const -> Surface_loss { return {taken, struck, stood}; }
 
     MEANING("The same vein over as much of what is being formed as lies there. Its heights go on by the texel") [[gnu::always_inline]] auto seen(const Shown_loss lost) const -> Filled {
-        const Dual<2> filled = lost.over(share);
-        return with<&Filled::share, &Filled::margin, &Filled::light, &Filled::worn>(*this, filled, lost.over(share + margin) - filled, 1.0F - lost.over(1.0F - light), lost.over(worn));
+        const Dual<2> filling = share * (1.0F - margin);
+        const Dual<2> filled = lost.over(filling);
+        const Dual<2> rim = lost.over(filling + margin) - filled;
+        return with<&Filled::share, &Filled::margin, &Filled::light, &Filled::worn>(*this, safe_div(filled, 1.0F - rim), rim, 1.0F - lost.over(1.0F - light), lost.over(worn));
     }
 };
 
@@ -1546,7 +1548,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const auto walls = metal::any(vein.kept != 1.0F) ? recolored(host.surface, host.surface.base.rgb * vein.kept) : host.surface;
         const auto altered = host.with<&Surface_state::surface>(walls);
-        const auto grown = [&](const material_constituent mineral) { return mineral.filling(dielectric_surface(float3(1.0F), mineral.roughness), host.surface.thickness); };
+        const auto grown = [&](const material_constituent& mineral)
+                               __attribute__((always_inline)) { return mineral.filling(dielectric_surface(float3(1.0F), mineral.roughness), host.surface.thickness); };
         const auto laid = [&]() __attribute__((always_inline)) {
             const auto body = with<&shading_surface_properties::roughness>(phase_mixed(walls, grown(vein.body), vein.opacity), vein.body.roughness);
             return altered.replaced(body, vein.share, kinds.x).replaced(grown(vein.residue), vein.margin, kinds.y);
@@ -1591,7 +1594,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 [[gnu::always_inline]] inline auto material_fractures::finished(const Surface_state held, const Surface_state found, const Fractured& crack, const Dual<2> scale, const Shown_loss taken) const
     -> Surface_state {
     const Filled whole = with<&Filled::taken>(filled(*this, crack, scale), Dual<2>());
-    return sealed(held, found, taken.struck < 1.0F ? whole.seen(taken) : whole).with<&Surface_state::pieces>(parted_by(*this, held.pieces, crack));
+    return sealed(held, found, taken.lying == taken.struck ? whole : whole.seen(taken)).with<&Surface_state::pieces>(parted_by(*this, held.pieces, crack));
 }
 
 [[gnu::always_inline]] inline auto material_fractures::operator()(const Surface_state held, const Surface_state found, const Shown_loss taken) const -> Surface_state {

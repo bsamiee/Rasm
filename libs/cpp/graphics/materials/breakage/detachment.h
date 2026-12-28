@@ -304,7 +304,7 @@ inline auto material_detachment::sheets(const Layer_loss& gone) const -> Dual<2>
         constexpr float quarter_wave = 0.25F / patch_distance;
         constexpr float uniform = 12.0F;
         const bool failing = age > 0.0F && (fronts.active() || metal::min(fronts.sites.speed, border_delay) > 0.0F);
-        const auto receded = [&] {
+        const auto receded = [&]() __attribute__((always_inline)) {
             const Surface_location site = ground.site;
             const Surface_piece plate = ground.pieces.finest();
             const float seen = plate.shaped() ? frequency_clamp(metal::rsqrt(uniform * metal::min(plate.spread[0], plate.spread[1]))) : 1.0F;
@@ -332,7 +332,7 @@ inline auto material_detachment::sheets(const Layer_loss& gone) const -> Dual<2>
             .standing = max(front.age, 0.0F),
             .pace = pace.value
         };
-        const auto parted = [&] {
+        const auto parted = [&]() __attribute__((always_inline)) {
             const Dual<2> level = torn.level(ground.stock);
             const Dual<2> share = torn.covered(level);
             return worn.joined(
@@ -369,8 +369,10 @@ inline auto material_detachment::profile(const Layer_loss& gone, const Dual<2> t
 
 [[gnu::always_inline]] inline auto material_rind::operator()(const Surface_state held, const Shown_loss taken) const -> Surface_state {
     const auto skin = recolored(held.surface, tinted(held.surface.base.rgb, float3(tint)));
-    const Dual<2> stands = saturate(1.0F - taken.here() * safe_div(1.0F, thickness));
-    const Dual<2> lifted = loss.lift > 0.0F && stands.value > 0.0F ? loss.lost(held).lift * stands : Dual<2>();
+    const auto standing = [&](const Dual<2> lost) { return saturate(1.0F - lost * safe_div(1.0F, thickness)); };
+    const Dual<2> stands = standing(taken.here());
+    const Dual<2> mean = standing(taken.depth);
+    const Dual<2> lifted = loss.lift > 0.0F && mean.value > 0.0F ? loss.lost(held).lift * mean : Dual<2>();
     return held.replaced(skin, stands, held.constituent, held.pores, held.color_ior).with<&Surface_state::soaked>(held.soaked).raised(lifted);
 }
 
