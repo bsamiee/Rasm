@@ -24,6 +24,8 @@ add_custom_command(
 )
 add_executable(
     rasm-stage-limits-tests
+    designs_test.cpp
+    atlas_test.cpp
     formings_test.cpp
     points_test.cpp
     stages_test.cpp
