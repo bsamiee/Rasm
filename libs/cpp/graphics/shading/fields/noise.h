@@ -114,19 +114,6 @@ typedef struct SUBJECT(pattern) metal_wave_noise_parameters {
     float detail_scale PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Frequency of the noise that bends the waves, over theirs") USUAL(0.0F, 4.0F);
 } metal_wave_noise_parameters;
 
-typedef struct metal_normals_parameters {
-    metal_seed_parameters seed;
-    uint32_t has_lines;
-    int32_t lines;
-} metal_normals_parameters;
-
-typedef struct metal_tiled_parameters {
-    metal_table_texture tile;
-    metal_packed_float3x2 frame;
-    uint32_t has_seed;
-    metal_seed_parameters seed;
-} metal_tiled_parameters;
-
 typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_noise {
     field_placement place;
     packed_float3 wavelength PARAMETER(parameter_unit_drawing,
@@ -173,8 +160,6 @@ static_assert(sizeof(metal_shard_parameters) == 8U && alignof(metal_shard_parame
 static_assert(sizeof(metal_magic_parameters) == 4U && alignof(metal_magic_parameters) == 4U);
 static_assert(sizeof(metal_wave_noise_parameters) == 16U && alignof(metal_wave_noise_parameters) == 4U);
 static_assert(sizeof(field_noise) == 196U && alignof(field_noise) == 4U && __builtin_offsetof(field_noise, clock) == 60U);
-static_assert(sizeof(metal_normals_parameters) == 20U && alignof(metal_normals_parameters) == 4U);
-static_assert(sizeof(metal_tiled_parameters) == 48U && alignof(metal_tiled_parameters) == 8U);
 
 #ifdef __METAL_VERSION__
 
