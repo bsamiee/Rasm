@@ -162,7 +162,7 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
         whole = view is not None and view.shot.whole > 0
         left, far, right, near = (max(lengths) for lengths in zip(*(frame.reach for frame in held), strict=True))
         size = left + right, far + near
-        start = numpy.random.default_rng([seed, tuple(View).index(view) if view else len(View)]).random(2)
+        start = numpy.random.default_rng([seed, len(View) if view is None else tuple(View).index(view)]).random(2)
         shares = numpy.zeros(2) if whole else numpy.modf(start + place * numpy.array(_SPREAD))[0]
         column, (broad, deep) = _field(view, size)
         corners, domain = ((column, place * deep), (broad - size[0], deep - size[1])) if bounds is None else ((0.0, 0.0), bounds)
@@ -196,8 +196,12 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
 
 def _field(view: View | None, size: tuple[float, float], /) -> tuple[float, tuple[float, float]]:
     """Left edge and lengths of the field a place of a view has to itself, side by side with those of every other view, or of every other half decade of width where the picture names none."""
-    scale = _SCALES[view] if view in _SCALES else 10.0 ** (math.ceil(2.0 * math.log10(max(size))) / 2.0)
-    left = _FIELD * _COLUMNS[view] if view in _COLUMNS else 0.5 * _FIELD * scale
+    match view:
+        case View() if view in _COLUMNS:
+            scale, left = _SCALES[view], _FIELD * _COLUMNS[view]
+        case _:
+            scale = math.pow(10.0, 0.5 * math.ceil(2.0 * math.log10(max(size))))
+            left = 0.5 * _FIELD * scale
     return left, (_FIELD * max(scale, size[0] / 4.0), _FIELD * max(scale, size[1] / 2.0))
 
 

@@ -79,7 +79,7 @@ class Shot(msgspec.Struct, frozen=True, kw_only=True):
     def closing(self, share: float, end: float | None = None, /) -> float:
         """Share of its first width a clip still spans once a share of it has passed, by equal steps of scale down to a stated `end` or that of the view."""
         last = end if end is not None else self.closes / self.across if self.closes is not None and self.across is not None else 1.0
-        return last**share
+        return math.pow(last, share)
 
 
 class View(StrEnum):

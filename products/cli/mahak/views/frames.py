@@ -145,7 +145,7 @@ class Frame(Conditions, frozen=True, kw_only=True):
     def match(self) -> str:
         """Name shared by both sides of a view, down to the crop and the moment."""
         numbered = (f"{key}{number}" for key, number in (("crop", self.crop), ("place", self.place)) if number)
-        moment = f"frame{self.index}" if self.index is not None else f"{self.time:.6f}s" if self.time is not None else None
+        moment = f"frame{self.index}" if self.index is not None else f"{self.time:.6f}s" if self.time is not None else ""
         return "-".join(filter(None, (self.view, self.light, self.channel, self.setting, *numbered, moment)))
 
     @property
@@ -156,10 +156,19 @@ class Frame(Conditions, frozen=True, kw_only=True):
     @property
     def description(self) -> str:
         """Observable viewing conditions without producer identity or attribution."""
-        amounts = (("m across", self.width), ("° elevation", self.elevation), ("m thick", self.thickness), ("s", self.time), ("fps", self.rate), ("frame", self.index))
+        slowdown = None if self.slowdown == 1.0 else self.slowdown
+        amounts = (
+            ("m across", self.width),
+            ("° elevation", self.elevation),
+            ("m thick", self.thickness),
+            ("s", self.time),
+            ("fps", self.rate),
+            ("times slower than life", slowdown),
+            ("frame", self.index),
+        )
         return ", ".join((
             f"{self.columns} by {self.rows} px",
-            *(item for item in (self.view, self.light, self.form, self.channel, self.setting) if item),
+            *filter(None, (self.view, self.light, self.form, self.channel, self.setting)),
             *(f"{amount:g} {unit}" for unit, amount in amounts if amount is not None),
             *(f"crop {number}" for number in (self.crop,) if number),
         ))
@@ -200,7 +209,8 @@ class Frame(Conditions, frozen=True, kw_only=True):
                 far, near = (height / max(height - edge * math.cos(turn), height / _HORIZON) for edge in (down, -down))
                 return far * across, far * (back + down * math.sin(turn)) - back, far * across, back - near * (back - down * math.sin(turn))
             case _ if self.form is Form.OBJECT:
-                return (self.span or 0.0,) * 4
+                span = self.span or 0.0
+                return span, span, span, span
             case _:
                 return across, down, across, down
 
@@ -258,7 +268,7 @@ def differences(first: Frame, second: Frame, /) -> tuple[str, ...]:
     def alike(left: float | None, right: float | None, /, *, share: float = 0.0, within: float = 0.0) -> bool:
         return left is None or right is None or math.isclose(left, right, rel_tol=share, abs_tol=within)
 
-    rates = max(first.rate or 1.0, second.rate or 1.0) / min(first.rate or 1.0, second.rate or 1.0) if first.rate and second.rate else 1.0
+    rates = max(first.rate, second.rate) / min(first.rate, second.rate) if first.rate is not None and second.rate is not None else 1.0
     held = {
         "form": first.form is None or second.form is None or first.form is second.form,
         "elevation": alike(first.elevation, second.elevation, within=2.0),

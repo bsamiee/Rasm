@@ -132,7 +132,7 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         shown = tuple(other for _, other in self.matched) if real and alone else ()
         return msgspec.structs.replace(self, pairs=trials(self.matched, (*shown, *self.controls), self.draw("trials"), most=TRIALS if real else CONTESTS, repeats=alone))
 
-    def exposed(self) -> Outcome[Self]:
+    def exposed(self) -> "Outcome[Comparison]":
         """Shows each made picture as bright as the photograph beside it where neither side settles the exposure of both, as a camera would have, and shuffles its trials.
 
         How bright the thing itself is stays open then. A recording that is itself the real thing keeps its own light.
@@ -145,14 +145,14 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def gained(track: object, pair: tuple[Frame, Frame], /) -> Outcome[tuple[object, float]]:
             return completed(luminance(frame, self.source(frame)) for frame in pair).map(lambda levels: (track, levels[1] / max(levels[0], 1e-6)))
 
-        def shown(gains: tuple[tuple[object, float], ...], /) -> Self:
+        def shown(gains: tuple[tuple[object, float], ...], /) -> "Comparison":
             held = dict(gains)
             pairs = tuple((msgspec.structs.replace(own, gain=held.get(msgspec.structs.replace(own, crop=0).track, 1.0)), other) for own, other in self.matched)
             return msgspec.structs.replace(self, matching=msgspec.structs.replace(self.matching, pairs=pairs)).tried()
 
         return completed(gained(track, pairs[0]) for track, pairs in wholes.items()).map(shown)
 
-    def written(self) -> Outcome[Self]:
+    def written(self) -> "Outcome[Comparison]":
         """Keeps its account in `comparison.json` of its folder."""
         return atomic_write(self.folder / "comparison.json", msgspec.json.encode(self)).map(lambda _: self)
 
@@ -221,7 +221,7 @@ def _detailed[P: tuple[Frame, ...]](views: tuple[P, ...], seed: int, /) -> Itera
         seen = first.crop or first.moving or first.channel is not None or first.track in drawn or max(first.columns, first.rows) <= WHOLE
         squares = () if seen else details(first.columns, first.rows, TRIALS, seed)
         yield view
-        yield from (type(view)(frame.cut((x, y, size, size), (min(size, CROP),) * 2, crop=nth) for frame in view) for nth, (x, y, size) in enumerate(squares, 1))
+        yield from (type(view)(frame.cut((x, y, size, size), (side, side), crop=nth) for frame in view) for nth, (x, y, size) in enumerate(squares, 1) for side in (min(size, CROP),))
 
 
 def _halves(comparison: Comparison, seed: int, /) -> Iterator[Frame]:

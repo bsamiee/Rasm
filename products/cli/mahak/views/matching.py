@@ -95,26 +95,30 @@ def _partnered(
 
 def watched[T](pictures: tuple[T, ...], /) -> tuple[T, ...]:
     """Keeps the pictures of a clip a judge looks at: runs of adjacent ones from its start to its end, with one between every two."""
+    if len(pictures) < RUNS * (RUN + 1):
+        return pictures
     starts = (round(float(at)) for at in numpy.linspace(0, len(pictures) - RUN, 2 * RUNS - 1))
     chosen = {start + step for nth, start in enumerate(starts) for step in range(1 if nth % 2 else RUN)}
-    return pictures if len(pictures) < RUNS * (RUN + 1) else tuple(pictures[at] for at in sorted(chosen))
+    return tuple(pictures[at] for at in sorted(chosen))
 
 
 def timed(own: tuple[Frame, ...], other: tuple[Frame, ...], /) -> Iterator[tuple[Frame, Frame]]:
-    """Finds the picture of a made clip at each moment of a recorded one that is looked at, both at the cadence of the slower."""
+    """Finds the picture of a made clip at each moment of a recorded one that is looked at, both at the cadence of the slower and as long as the shorter."""
+    slower: float | None
     match own[0], other[0]:
         case Frame(rate=float(made), time=float()), Frame(rate=float(real), time=float()):
-            slower, step, clocked = min(made, real), max(1, round(real / made)), True
-        case Frame(rate=made), _:
-            slower, step, clocked = made, 1, False
+            slower, step = min(made, real), max(1, round(real / made))
+        case _:
+            slower, step = None, 1
 
     def moment(frame: Frame, /) -> float:
-        return frame.time * (slower or 1.0) if clocked and frame.time is not None else float(frame.index or 0)
+        return frame.time * slower if slower is not None and frame.time is not None else float(frame.index or 0)
 
-    for frame in watched(other[::step]):
+    both = tuple(frame for frame in other[::step] if moment(frame) <= moment(own[-1]) + 0.5)
+    for frame in watched(both):
         near = min(own, key=lambda held: abs(moment(held) - moment(frame)))
         if abs(moment(near) - moment(frame)) <= 0.5:
-            yield msgspec.structs.replace(near, rate=slower), frame
+            yield msgspec.structs.replace(near, rate=near.rate if slower is None else slower), frame
 
 
 # --- [CROPS]

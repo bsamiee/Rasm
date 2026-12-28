@@ -116,7 +116,7 @@ def asked(medium: Medium, attributes: frozenset[Attribute], /, *, thickness: flo
     match max(views, key=lambda held: (len(attributes.intersection(held[0].shot.attributes)), len(held[0].shot.attributes)), default=None):
         case (view, condition) if gained := attributes.intersection(view.shot.attributes):
             across = f", {view.shot.across:g} m across" if view.shot.across is not None else ""
-            yield f"nothing shows {worded(gained)}, which one {'clip' if view.shot.rate else 'picture'} of each side in {'/'.join(filter(None, (view, condition)))}{across} would"
+            yield f"nothing shows {worded(gained)}, which one {'picture' if view.shot.rate is None else 'clip'} of each side in {view if condition is None else f'{view}/{condition}'}{across} would"
             yield from asked(medium, attributes - gained, thickness=thickness)
         case _:
             return
