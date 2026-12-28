@@ -89,10 +89,6 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_photovoltaic {
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant float2 pyramid_cosines(0.57735F, 0.96225F);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ELECTRODES]
@@ -137,6 +133,7 @@ inline auto material_wafer::etched(const Surface_location at, const uint cell) c
 }
 
 inline auto material_wafer::reflected(const float coating, const float etching, const float ambient) const -> float3 {
+    constexpr float2 pyramid_cosines(0.57735F, 0.96225F);
     const metal_film_layer layer{.thickness = coating, .index = film_ior};
     return observed(metal_spectral_quadrature(visible_light), illuminant_d65, [&](const Wavelengths at) {
         const Phasor substrate(absorber.index(at), absorber.extinction(at));

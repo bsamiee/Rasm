@@ -95,9 +95,9 @@
             "seed": 4
         }
     },
-    "material_parting_line": {
-        "molded_halves": { "source": "Flash of a rubber mold, assumed", "waver": { "wavelength": 0.0016 }, "center": [0.0, 0.06], "pitch": 0.12, "width": 0.0004, "height": 0.00025, "torn": 0.5, "mismatch": 6e-5, "seed": 2 },
-        "insert": { "source": "Edge of a slide in a tool, assumed", "waver": { "wavelength": 0.0014 }, "center": [0.102, 0.13], "direction": 0.07, "length": 0.18, "width": 0.00036, "height": 2.4e-5, "torn": 0.6, "mismatch": 1.8e-5, "seed": 1 }
+    "material_seam": {
+        "molded_halves": { "source": "Flash of a rubber mold, assumed", "crown": { "corners": [{ "height": 0.625, "radius": 0.1 }, { "place": 0.5 }], "mirrored": 1 }, "width": 0.0004, "spacing": 0.12, "center": [0.0, 0.06], "torn": 0.5, "reach": 0.0016, "mismatch": 6e-5, "seed": 2 },
+        "insert": { "source": "Edge of a slide in a tool, assumed", "crown": { "corners": [{ "height": 0.067, "radius": 0.1 }, { "place": 0.5 }], "mirrored": 1 }, "width": 0.00036, "center": [0.102, 0.13], "length": 0.18, "direction": 0.07, "torn": 0.6, "reach": 0.0014, "mismatch": 1.8e-5, "seed": 1 }
     },
     "material_register": { "off_press": { "source": "Drift of an emboss roll against its print, assumed", "offset": [0.0021, -0.0009], "stretch": 0.0015, "skew": 0.002 } },
     "material_particle_shape": {

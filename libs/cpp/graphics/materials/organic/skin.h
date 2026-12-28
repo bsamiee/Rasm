@@ -1,8 +1,10 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/roughness.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -15,6 +17,7 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 
 constexpr constant uint row_neighbors = 9U;
 #endif
@@ -67,9 +70,6 @@ typedef struct SUBJECT(form) material_rows {
     auto around(const struct Skin_place& skin, const uint seed, const float scale = 1.0F, const float turn = 0.0F) const -> metal::array<struct Row_member, row_neighbors>;
 
     auto parts(const float width, const float draw = 0.5F) const -> float { return metal::max(metal::rint(safe_div(pitch.x, pitch.y * width * division) + 0.5F * draw - 0.25F), 1.0F); }
-
-    template <typename Size>
-    auto nearest(const struct Skin_place& skin, const float corner, const float overlap, const uint seed, const Size size) const -> struct Row_element;
 #endif
 } material_rows;
 
@@ -86,6 +86,51 @@ typedef struct SUBJECT(relief) material_creases {
 #endif
 } material_creases;
 
+typedef struct SUBJECT(color) material_corium {
+    material_constituent body MEANING("Fiber of a hide or the dentine of a bead, before any dye");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the grain, horn or enamel that lies over it, 0 for a skin no wear bares") USUAL(0.00002F, 0.0005F);
+    float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of that thickness between places, over it, which frays the border of a worn one") USUAL(0.1F, 0.4F);
+    float reach PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance between places where it is thick and where it is thin") USUAL(0.002F, 0.03F);
+    float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bared fiber that stands in a fine fuzz") USUAL(0.0F, 0.6F);
+    material_strands fibers MEANING("Bundles of fiber thick enough to see one by one, none in a bead, which stays closed where it is bared");
+#ifdef __METAL_VERSION__
+    auto beneath(const Surface_state grown, const uint seed, const Dual<2> ground = -INFINITY) const -> Surface_state;
+#endif
+} material_corium;
+
+typedef struct SUBJECT(pattern) material_marking_pattern {
+    material_fracture_network lines MEANING("Lines the marking follows, narrowing to a point where one ends");
+    float band PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Total width the marking extends beyond both sides of a line opening, 0 for no lines");
+    material_rows patches MEANING("Rows patches stand in, none without a pitch. Rosettes of a cat keep near their places, and the patches of a cow lie anywhere");
+    float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of the outline of a patch, over its radius") USUAL(0.05F, 0.6F);
+    float stripe PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from stripe to stripe, 0 for none") USUAL(0.01F, 0.15F);
+    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the stripes, from straight across the body");
+    float share PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the skin patches or stripes take");
+    float border PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the marking around another middle, along both sides of a line as well, 0 for one filled through") USUAL(0.0F, 0.02F);
+    float breaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a stripe or a ring breaks up, running on at 0 and in spots at 1");
+    float rim_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the rim beside the marking");
+    float scatter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of every border from one scale or hair to the next");
+    uint32_t seed SEED("Draw of the patches and stripes");
+#ifdef __METAL_VERSION__
+    auto drawn() const -> bool { return band > 0.0F || (share > 0.0F && (stripe > 0.0F || patches.laid())); }
+
+    auto shares(const Surface_location root, const float footprint, const float own) const -> struct Marking_shares;
+#endif
+} material_marking_pattern;
+
+typedef struct SUBJECT(color) material_marking {
+    material_marking_pattern pattern;
+    packed_float3 color COLOR("Color of the marked scales, linear Rec.709");
+    float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of the marking");
+    packed_float3 rim COLOR("Color of the ones beside them, linear Rec.709");
+    float rim_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of that rim");
+    packed_float3 middle COLOR("Color inside a ring, linear Rec.709");
+    float middle_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of that color, 0 for the skin's own");
+#ifdef __METAL_VERSION__
+    auto over(const float3 bare, const Surface_location root, const float footprint, const float own) const -> float3;
+#endif
+} material_marking;
+
 #ifdef __METAL_VERSION__
 
 struct Skin_place {
@@ -93,14 +138,11 @@ struct Skin_place {
     Surface_location at;
     Dual<2> along;
     Dual<2> across;
-    Dual<2> tilt;
     Dual<2> counted;
     Dual<2> width;
     Dual<2> belly;
     Dual<2> neck;
     Dual<2> pixel;
-
-    auto kept() const -> Dual<2> { return min(squared(width), 1.0F); }
 
     auto drawn(const Dual<2> x, const Dual<2> y) const -> Skin_place;
 };
@@ -117,21 +159,43 @@ struct Row_member {
     }
 };
 
-struct Row_element {
-    Dual<2> along;
-    Dual<2> across;
-    Dual<2> edge;
-    float2 half_extent;
-    Dual<2> rear;
-    Dual<2> rise;
-    float4 draw;
-    uint element;
+struct Row_borders {
+    float falling MEANING("Power by which a farther border stops counting");
+    float least = INFINITY;
+    Dual<2> mass = 0.0F;
+    Dual<2> weighed = 0.0F;
+
+    static auto of(const float rounding) -> Row_borders { return {metal::exp2(3.0F - 2.0F * rounding)}; }
+
+    MEANING("All of them joined into one, so that no line shows where a farther member comes or goes") [[gnu::always_inline]] auto met(const Dual<2> away, const float weight = 1.0F) const
+        -> Row_borders {
+        const float next = metal::min(least, away.value);
+        const float kept = mass.value > 0.0F ? metal::powr(next / least, falling) : 0.0F;
+        const Dual<2> share = powr(away / next, -falling);
+        return {falling, next, mass * kept + share, weighed * kept + share * weight};
+    }
+
+    auto away() const -> Dual<2> { return powr(mass, -1.0F / falling) * least; }
+
+    auto weight() const -> Dual<2> { return weighed / mass; }
 };
 
 struct Crease_relief {
     Dual<2> depth = 0.0F;
     Dual<2> edge MEANING("Meters to the nearest crease, negative inside a cell") = -FLT_MAX;
     Dual<2> openness MEANING("Share of the face inside a crease") = 0.0F;
+};
+
+struct Marking_shares {
+    float marked = 0.0F;
+    float beside = 0.0F;
+    float within = 0.0F;
+
+    friend auto operator+(const Marking_shares a, const Marking_shares b) -> Marking_shares {
+        const float marked = metal::max(a.marked, b.marked);
+        const float within = metal::max(a.within, b.within) * (1.0F - marked);
+        return {marked, metal::max(a.beside, b.beside) * (1.0F - marked - within), within};
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -204,7 +268,6 @@ inline auto material_anatomy::mapped(const Surface_location at, const uint seed)
         laid,
         lengthwise,
         aside,
-        turned / secant,
         side * counted,
         width,
         breadth + transition > 0.0F ? max(smoothstep(0.0F, 1.0F, lowered), lie.gathered) : lie.gathered,
@@ -255,118 +318,6 @@ inline auto material_rows::around(const Skin_place& skin, const uint seed, const
     });
 }
 
-template <typename Size>
-inline auto material_rows::nearest(const Skin_place& skin, const float corner, const float overlap, const uint seed, const Size size) const -> Row_element {
-    constexpr uint stacked = 4U;
-    constexpr float shortest = 1.0F / 3.0F;
-
-    struct Contour {
-        Dual<2> along;
-        Dual<2> across;
-        Dual<2> radius;
-        Dual_vector<2, 2> outward;
-    };
-
-    struct Candidate {
-        Row_member member;
-        float radius;
-        float2 outward;
-    };
-
-    struct Boundary {
-        uint neighbor;
-        float gap = INFINITY;
-    };
-
-    struct Pile {
-        uint home = 0U;
-        Dual<2> clear = 1.0F;
-        Dual<2> rise = 0.0F;
-        float shown = 0.0F;
-    };
-
-    const auto members = around(skin, seed);
-    const float2 point(skin.along.value, skin.counted.value);
-    const Dual<2> open = 1.0F - squareness * skin.kept();
-    const Dual<2> power = 2.0F / open;
-    const float lengthened = 1.0F / metal::max((1.0F - nesting) * (1.0F - overlap), shortest);
-    const auto contour = [&](const Row_member own) __attribute__((always_inline)) {
-        const auto place = own.apart(skin);
-        const Dual<2> u = place[0] / own.half_extent.x;
-        const Dual<2> v = place[1] / own.half_extent.y;
-        const bool across = metal::abs(v.value) > metal::abs(u.value);
-        const Dual<2> major = across ? v : u;
-        const Dual<2> ratio = safe_div(across ? u : v, major);
-        const Dual<2> side = power.value == 2.0F ? ratio : ratio.value != 0.0F ? ratio * exp((power - 2.0F) * log(abs(ratio))) : Dual<2>();
-        const Dual<2> sum = 1.0F + ratio * side;
-        const Dual<2> norm = exp(0.5F * open * log(sum));
-        const Dual<2> primary = metal::sign(major.value) * norm / sum;
-        const Dual<2> secondary = primary * side;
-        return Contour{place[0], place[1], abs(major) * norm, {{{(across ? secondary : primary) / own.half_extent.x, (across ? primary : secondary) / own.half_extent.y}}}};
-    };
-    const auto cells = collected<row_neighbors>([&](const uint index) {
-        const Row_member own = members[index];
-        const float2 grown = own.half_extent * float2(lengthened, 1.0F) * size(point - own.offset, unit_draws(own.words).z);
-        const Row_member member = with<&Row_member::half_extent>(own, grown);
-        const Contour shape = contour(member);
-        return Candidate{member, shape.radius.value, shape.outward.value()};
-    });
-    const auto measured = [&](const Dual<2> level, const Dual_vector<2, 2> rate) { return safe_div(level, length(rate[0], rate[1] + rate[0] * skin.tilt)); };
-    const auto steepness = [&](const float2 rate) { return metal::length(float2(rate.x, rate.y + rate.x * skin.tilt.value)); };
-    const auto closest = [&](const auto gap) {
-        return unrolled<0, int(row_neighbors)>(Boundary{0U}, [&](const int index, const Boundary best) {
-            const float distance = gap(cells[uint(index)]);
-            return distance < best.gap ? Boundary{uint(index), distance} : best;
-        });
-    };
-    const auto described = [&](const Row_member own, const Contour home, const Dual<2> edge, const Dual_vector<2, 2> facing, const Dual<2> rise) {
-        return Row_element{home.along, home.across, edge, own.half_extent, safe_div(facing[0], length(facing)), rise, unit_draws(pcg(own.words)), own.words.x};
-    };
-    const Candidate inner = cells[closest([](const Candidate cell) { return cell.radius; }).neighbor];
-    const auto abutting = [&] {
-        const auto apart = [&](const Candidate cell) { return safe_div(cell.radius - inner.radius, steepness(inner.outward - cell.outward), INFINITY); };
-        const Boundary next = closest(apart);
-        const Boundary second = closest([&](const Candidate cell) { return apart(cell) > next.gap ? apart(cell) : INFINITY; });
-        const Contour home = contour(inner.member);
-        const Contour beside = contour(cells[next.neighbor].member);
-        const Contour behind = contour(cells[second.neighbor].member);
-        const auto parting = home.outward - beside.outward;
-        const float blend = 0.5F * corner * metal::min(inner.member.half_extent.x, inner.member.half_extent.y);
-        const Dual<2> border = smooth_minimum(measured(beside.radius - home.radius, parting), measured(behind.radius - home.radius, home.outward - behind.outward), blend);
-        const Dual<2> rim = measured(exp(0.5F * M_LN2_F * open * (1.0F - 2.0F * nesting - corner * open)) - home.radius, home.outward);
-        const bool drawn_back = corner > 0.0F && inner.radius > 0.0F && rim.value < border.value;
-        return described(inner.member, home, drawn_back ? rim : border, drawn_back ? home.outward : parting, 0.0F);
-    };
-    const auto shingled = [&] {
-        const auto outside = [&](const Candidate cell) { return safe_div(cell.radius - 1.0F, steepness(cell.outward), -1.0F); };
-        const Ranking<stacked> order = unrolled<0, int(row_neighbors)>(Ranking<stacked>{}, [&](const int index, const Ranking<stacked> held) {
-            const Candidate cell = cells[uint(index)];
-            return outside(cell) < 0.5F * skin.pixel.value ? held.met(-cell.member.offset.x, uint(index)) : held;
-        });
-        const Pile pile = unrolled<0, int(stacked)>(Pile{}, [&](const int rank, const Pile held) {
-            const auto covered = [&] {
-                const uint index = order.visit(uint(rank));
-                const Contour shape = contour(cells[index].member);
-                const Dual<2> area = shape_coverage(measured(shape.radius - 1.0F, shape.outward));
-                const Dual<2> shown = held.clear * area;
-                const Dual<2> lifted = saturate(0.5F + 0.5F * shape.along / cells[index].member.half_extent.x);
-                return Pile{shown.value > held.shown ? index : held.home, held.clear * (1.0F - area), held.rise + shown * lifted, metal::max(shown.value, held.shown)};
-            };
-            return metal::isfinite(order.order(uint(rank))) && held.clear.value > 0.0F ? covered() : held;
-        });
-        const Candidate cell = pile.shown > 0.0F ? cells[pile.home] : inner;
-        const Contour home = contour(cell.member);
-        const Dual<2> rim = measured(1.0F - home.radius, home.outward);
-        const Boundary above = closest([&](const Candidate other) { return other.member.offset.x > cell.member.offset.x && other.radius > 1.0F ? outside(other) : INFINITY; });
-        const auto beneath = [&] {
-            const Contour front = contour(cells[above.neighbor].member);
-            return described(cell.member, home, measured(front.radius - 1.0F, front.outward), front.outward * -1.0F, pile.rise);
-        };
-        return above.gap < rim.value ? beneath() : described(cell.member, home, rim, home.outward, pile.rise);
-    };
-    return overlap > 0.0F ? shingled() : abutting();
-}
-
 // --- [CREASES]
 
 MEANING("Mean of a crease over its half width, then the square of its slope over a depth of 1, both summed across it") static inline auto crease_moments(const float power) -> float2 {
@@ -394,8 +345,8 @@ static inline auto sample_creases(const material_creases& set, const Skin_place&
     const material_fractures cracks{.network = lines};
     const Dual<2> pixel = max(skin.at.pixel(), FLT_MIN);
     const float tail = 0.5F * metal::powr(halvings, 1.0F / metal::max(set.fullness, sharpest)) * lines.aperture * metal::exp(lines.aperture_spread);
-    const Fracture_frame frame = framed(cracks, skin.at, tail, 0.5F * lines.finest);
-    const Crease_relief found = fractures(lines, frame, Crease_relief{}, [&](const Fracture_approach near, const float radius, const Crease_relief& held) {
+    const Fracture_frame frame = Fracture_frame::of(cracks, skin.at, tail, 0.5F * lines.finest);
+    const auto creased = [&](const Fracture_frame::Approach near, const float radius, const Crease_relief& held) {
         const Fractured line = opened(cracks, frame, near, radius, Fractured{.stock = skin.at});
         const auto pressed = [&] {
             const Dual<2> away = max(line.edge + line.opening, 0.0F);
@@ -405,7 +356,8 @@ static inline auto sample_creases(const material_creases& set, const Skin_place&
             return Crease_relief{held.depth + squared(squared(depth)), smooth_maximum(held.edge, -away, radius), max(held.openness, bared)};
         };
         return metal::isfinite(line.edge.value) && line.presence.value * line.opening.value > 0.0F ? pressed() : held;
-    }).state;
+    };
+    const Crease_relief found = frame.fractures(lines, Crease_relief{}, creased).state;
     const auto unseen = [&](const float width, const float apart) { return width > 0.0F ? metal::min(width / apart, 1.0F) * (1.0F - frequency_clamp(pixel.value / width)) : 0.0F; };
     const float youngest = lines.divides() ? lines.aperture * metal::powr(lines.finest / metal::sqrt(lines.spacing * lines.length), lines.scaling) : 0.0F;
     const float crowd = fold(Steps<material_fracture_sheets>(lines.sheets), unseen(youngest, 0.5F * lines.finest), [&](const uint generation, const float held) {
@@ -416,6 +368,86 @@ static inline auto sample_creases(const material_creases& set, const Skin_place&
     const Dual<2> steep = deepened * set.steepness;
     const float lost = 0.5F * crowd * frame.gathered.value * lines.share * steep.value * steep.value * crease_moments(set.fullness).y / (1.0F + lines.taper);
     return {sqrt(sqrt(found.depth)) * steep + skin.at.hidden(lost), found.edge, found.openness * min(abs(steep) / opened_up, 1.0F)};
+}
+
+// --- [CORIUM]
+
+MEANING("Shows it wherever wear went through the layer over it, or a grinder that took those meters off") inline auto material_corium::beneath(
+    const Surface_state grown, const uint seed, const Dual<2> ground) const -> Surface_state {
+    const auto bared = [&] {
+        const Dual<2> layer = (1.0F + rough(grown.stock, reach, brownian, seed) * spread) * depth;
+        const auto through = [&](const Dual<2> left) { return grown.surroundings.pierced(left, metal::sqrt(12.0F * left.variance)); };
+        const Dual<2> gone = max(through(layer), through(layer - ground));
+        const Strand_sample bundles = fibers.sampled<4U * material_strand_visits>(straight_guide(grown.stock, 0.0F, grown.period));
+        const float fibrous = float(fibers.active());
+        const auto matter =
+            with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz>(body.surface(grown.surface), body.roughness, float4(metal::sqrt(float3(body.color)), fuzz));
+        return grown.replaced(matter, gone, grown.constituent, fibrous)
+            .raised(bundles.height * gone)
+            .with<&Surface_state::wear, &Surface_state::local_visibility>(
+                grown.wear * (1.0F - gone.value), grown.local_visibility * metal::mix(1.0F, 0.5F + 0.5F * bundles.coverage(), gone.value * fibrous));
+    };
+    return depth > 0.0F && (grown.surroundings.worn.value > 0.0F || ground.value > -INFINITY) ? bared() : grown;
+}
+
+// --- [MARKINGS]
+
+inline auto material_marking_pattern::shares(const Surface_location root, const float footprint, const float own) const -> Marking_shares {
+    const float2 pitch(patches.pitch);
+    const float narrow = metal::min(pitch.x, pitch.y);
+    const Surface_location wide = root.widened(safe_div(footprint, root.footprint(), 1.0F));
+    const float2 radius = pitch * metal::sqrt(-metal::log(1.0F - share) * M_1_PI_F);
+    const auto classed = [&](const float depth, const float softness, const float width) -> Marking_shares {
+        const float inside = depth - scatter * normal_quantile(own);
+        const auto beyond = [&](const float level) { return softness > 0.0F ? normal_survival((level - inside) / softness) : float(inside > level); };
+        const float whole = beyond(0.0F);
+        const float within = border > 0.0F ? beyond(width) : 0.0F;
+        return {whole - within, rim_width > 0.0F ? beyond(-rim_width) - whole : 0.0F, within};
+    };
+    const auto lined = [&] {
+        constexpr float farthest = 4.0F;
+        const Fractured found = fractures(material_fractures{.network = lines}, wide, 1.0F, band + rim_width + farthest * scatter);
+        return classed(0.5F * band * metal::sqrt(found.presence.value) - found.edge.value, 0.0F, border);
+    };
+    const auto patched = [&]() -> Marking_shares {
+        const float smallest = metal::min(radius.x, radius.y);
+        const float seen = frequency_clamp(footprint / narrow);
+        const float hollow = border > 0.0F ? metal::max(1.0F - border / smallest, 0.0F) : 0.0F;
+        const auto near = [&]() -> Marking_shares {
+            const auto spots = patches.around(Skin_place{.at = wide, .along = root.point.x, .counted = root.point.y, .width = 1.0F}, branch(seed, 2U));
+            const auto strayed = [&](const float amount, const uint lane) {
+                return amount > 0.0F ? 1.0F + amount * rough<4U>(wide, patch_wavelength * narrow, brownian, branch(seed, lane)).value : 1.0F;
+            };
+            const float outline = strayed(0.5F * raggedness, 1U);
+            const float depth = unrolled<0, int(row_neighbors)>(-FLT_MAX, [&](const int index, const float deepest) {
+                const Row_member spot = spots[uint(index)];
+                const float size = 0.75F + 0.5F * unit_draws(spot.words).z;
+                return metal::max(deepest, (size * outline - metal::length(spot.offset / radius)) * smallest);
+            });
+            return classed(depth, 0.0F, border * metal::max(strayed(breaking, 4U), 0.0F));
+        };
+        const Marking_shares held = seen > 0.0F ? near() : Marking_shares{};
+        const float inner = share * hollow * hollow;
+        return {metal::mix(share - inner, held.marked, seen), held.beside * seen, metal::mix(inner, held.within, seen)};
+    };
+    const auto striped = [&]() -> Marking_shares {
+        constexpr float repeats = 2.0F;
+        const Wavelets<Steady_heading, 3U> waves{.frequency = repeats, .spread = breaking, .impulses = 3U, .heading = {turn}};
+        const Dual<2> level = gabor_noise(waves, branch(seed, 3U)).repeating(root.tile(), float2(repeats * stripe))(root.point.xy, footprint);
+        const float number = math_tau / stripe;
+        const float run = metal::rsqrt(metal::length_squared(level.slope) + number * number * (level.value * level.value + level.variance) + FLT_MIN);
+        return classed((level.value + normal_quantile(share)) * run, metal::sqrt(level.variance) * run, border);
+    };
+    return (band > 0.0F ? lined() : Marking_shares{}) + (share * narrow > 0.0F ? patched() : Marking_shares{}) + (share * stripe > 0.0F ? striped() : Marking_shares{});
+}
+
+inline auto material_marking::over(const float3 bare, const Surface_location root, const float footprint, const float own) const -> float3 {
+    const auto painted = [&] {
+        const Marking_shares held = pattern.shares(root, footprint, own);
+        const float3 hollowed = metal::mix(bare, float3(middle), held.within * middle_strength);
+        return metal::mix(metal::mix(hollowed, float3(rim), held.beside * rim_strength), float3(color), held.marked * strength);
+    };
+    return pattern.drawn() ? painted() : bare;
 }
 
 #endif

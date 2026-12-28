@@ -43,8 +43,8 @@ typedef struct SUBJECT(motion) effect_lightning_flash {
     uint32_t strokes PARAMETER(parameter_unit_one, 1, effect_lightning_stroke_limit, "Times it strikes down the same channel") USUAL(1, 6);
     float pause PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time from one stroke to the next") USUAL(0.02F, 0.4F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Spread of those times and of the light of each stroke, as an exponent. 0 repeats them alike") USUAL(0.0F, 1.0F);
-    float decay PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time in which the light of a stroke falls to 1/e") USUAL(0.001F, 0.2F);
-    float repeat PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of each stroke over that of the one before it") USUAL(0.4F, 1.0F);
+    float decay PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time in which the light of a stroke falls to 1/e") USUAL(1.0e-4F, 0.2F);
+    float repeat PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of each later stroke over that of the first") USUAL(0.2F, 1.0F);
     float afterglow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the channel keeps after a stroke, over that of the stroke") USUAL(0.0F, 0.3F);
     float cooling PARAMETER(parameter_unit_second, 0.0F, 60.0F, "Time in which that light falls to 1/e") USUAL(0.02F, 1.0F);
     float leader PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of the leader on its way over that of the first stroke") USUAL(0.0F, 0.1F);
@@ -85,7 +85,7 @@ typedef struct SUBJECT(form) effect_lightning {
     effect_lightning_channel channel;
     effect_lightning_flash flash;
     effect_lightning_gas gas;
-    float light PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, __FLT_MAX__, "Light of the core at the peak of the first stroke, in the light of the picture") USUAL(1.0F, 1000.0F);
+    float light PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, __FLT_MAX__, "Light of the core at the peak of the first stroke, in the light of the picture") USUAL(1.0F, 1.0e+5F);
     float glow PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light at the edge of the core over that of the core, 0 for a bare channel") USUAL(0.0F, 1.0F);
     float air PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which the air lets 1/e of that light through") USUAL(0.1F, 100.0F);
     float brightening PARAMETER(parameter_unit_stop, -24.0F, 24.0F, "Stops of light the whole picture gains at the peak") USUAL(0.0F, 2.0F);

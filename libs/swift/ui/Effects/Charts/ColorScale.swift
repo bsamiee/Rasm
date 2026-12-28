@@ -89,9 +89,9 @@ extension ColorScale {
         return .plan(
             Pass.Plan(reading: reading.mapValues { texture in texture.map { texture in .texture(texture) } }, writing: [.picture: .texture(target)], library: .bundle(EffectLibrary.bundle)) {
                 [ranks] request, storage, size, refusal in
-                unsafe knots.withUnsafeBufferPointer { knots in
+                knots.withUnsafeBufferPointer { knots in
                     let drawing = unsafe chart_scaled_drawing(scaled: scaled, ranks: UInt32(clamping: ranks), reserved: 0, knots: knots.baseAddress, knot_count: knots.count)
-                    return unsafe withUnsafePointer(to: drawing) { drawing in unsafe chart_scaled_plan(drawing, request, storage, size, refusal) }
+                    return withUnsafePointer(to: drawing) { drawing in unsafe chart_scaled_plan(drawing, request, storage, size, refusal) }
                 }
             })
     }

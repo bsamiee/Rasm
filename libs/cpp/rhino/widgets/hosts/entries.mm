@@ -597,7 +597,8 @@ auto parse_value(const List& list, const Rows& rows, std::uint32_t component, st
     suffix.TrimLeftAndRight();
     ON_wString typed = text;
     typed.TrimLeftAndRight();
-    const bool share = values::view_of(typed).ends_with(L'%') && !values::view_of(suffix).ends_with(L'%');
+    const auto in_percent = [](const ON_wString& written) static { return values::view_of(written).ends_with(L'%') || values::view_of(written).ends_with(L'\u066A'); };
+    const bool share = in_percent(typed) && !in_percent(suffix);
     const Scale scale = scale_of(stated);
     const auto relative = [&](double percent) {
         const double initial = list.values[component].initial;
@@ -606,8 +607,8 @@ auto parse_value(const List& list, const Rows& rows, std::uint32_t component, st
         const bool bounded = range.Min() < range.Max() && std::isfinite(range.Min()) && std::isfinite(range.Max());
         return stated.whole != 0.0 ? fraction * stated.whole : bounded ? std::lerp(range.Min(), range.Max(), fraction) : fraction * initial;
     };
-    constexpr rhino_format plain_number{
-        .factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = 0, .dimension = 0, .kind = rhino_format_kind_number, .angle = {}, .reserved = {}
+    const rhino_format plain_number{
+        .factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = 0, .dimension = 0, .kind = rhino_format_kind_number, .angle = {}, .reserved = {}, .zero = format.zero
     };
     return parse(rows, share ? plain_number : format, share ? typed.Left(typed.Length() - 1) : typed, document, space).transform([&](double value) { return share ? relative(value) : value; });
 }

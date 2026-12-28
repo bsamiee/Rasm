@@ -4,15 +4,14 @@
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/crests.h"
+#include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/structure/shrinkage.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/metals/alloys.h"
-#include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"

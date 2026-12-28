@@ -39,7 +39,7 @@ auto occluded(const Scene& scene, std::initializer_list<Supplied> supplied) -> s
     const viewport_occlusion occlusion{
         .camera = scene.camera(),
         .occlusion = {.radius = 0.8F, .thickness = 0.8F, .power = 1, .slices = 16, .steps = 32, .seed = 7, .frame = 0},
-        .filter = {.smoothing = 0.2F, .normal_power = 8, .stride = 1}
+        .filter = {.smoothing = 0.2F, .normal_power = 8, .stride = 1, .pixel = 1}
     };
     return scene.stage.picture(viewport_occlusion_plan, occlusion, viewport_occlusion_role_shares, supplied);
 }

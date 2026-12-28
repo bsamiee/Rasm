@@ -432,7 +432,7 @@ extension MTLSize {
     static let one = Self(width: 1, height: 1, depth: 1)
 
     var sides: SIMD3<Int> { SIMD3(width, height, depth) }
-    fileprivate var count: Double { Double(width) * Double(height) * Double(depth) }
+    var count: Double { Double(width) * Double(height) * Double(depth) }
     fileprivate var nonempty: Self? { all(sides .> .zero) ? self : nil }
 
     func isCountable(by group: Self = .one) -> Bool { all(sides .> .zero) && all(group.sides .> .zero) && all(sides .<= SIMD3(repeating: Int(UInt32.max)) / group.sides) }

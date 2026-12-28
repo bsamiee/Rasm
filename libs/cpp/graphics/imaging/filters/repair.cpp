@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <ranges>
 #include <vector>
 
@@ -21,8 +20,10 @@ namespace graphics::imaging {
 
 namespace {
 
+using scheduling::around;
 using scheduling::as_role;
 using scheduling::every;
+using scheduling::everywhere;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
 using scheduling::Plan;
@@ -73,10 +74,6 @@ auto carried(const Picture_repair& settings, const scheduling_request& request) 
 
 // --- [SPREAD]
 
-constexpr auto square(std::uint16_t side) -> Reach { return {.across = side, .down = side}; }
-
-constexpr auto everywhere = square(std::numeric_limits<std::uint16_t>::max());
-
 auto compared(const Donors& donors, Resource picture, Resource holes) -> Reads {
     Reads reads{.resources = {picture, holes}, .records = {Record{donors.repair}}, .reach = {Reach{}, Reach{}}};
     reads.resources.append_range(donors.images);
@@ -90,10 +87,10 @@ auto spread_out(Plan& plan, const Donors& donors, Resource picture, Resource hol
     levels.resize(widest > 0.0F ? std::min(levels.size(), to_middle) : levels.size());
     Spread spread{.known = {plan.run({.function = "imaging_repair_differences"}, content, compared(donors, picture, holes))}, .joined = {}};
     std::ranges::for_each(levels | std::views::drop(1),
-        [&](const scheduling_resource& level) { spread.known.push_back(plan.run({.function = "imaging_spread_reduced"}, level, {.resources = {spread.known.back()}, .reach = {square(2U)}})); });
+        [&](const scheduling_resource& level) { spread.known.push_back(plan.run({.function = "imaging_spread_reduced"}, level, {.resources = {spread.known.back()}, .reach = {around(2U)}})); });
     spread.joined = std::vector(levels.size(), spread.known.back());
     std::ranges::for_each(std::views::indices(levels.size() - 1U) | std::views::reverse, [&](std::size_t level) {
-        const Reads levels_beside{.resources = {spread.known[level], spread.joined[level + 1U]}, .reach = {square(1U), square(1U)}};
+        const Reads levels_beside{.resources = {spread.known[level], spread.joined[level + 1U]}, .reach = {around(1U), around(1U)}};
         spread.joined[level] = plan.run({.function = "imaging_spread_joined"}, levels[level], levels_beside);
     });
     return spread;
@@ -154,7 +151,7 @@ auto found_places(Plan& plan, const Picture_repair& settings, const Spread& spre
             filled = joined(filled);
         });
     });
-    return {.places = places, .reach = told ? square(texels(settings.widest + std::ldexp(static_cast<float>(search.radius), static_cast<int>(coarsest)))) : everywhere};
+    return {.places = places, .reach = told ? around(texels(settings.widest + std::ldexp(static_cast<float>(search.radius), static_cast<int>(coarsest)))) : everywhere};
 }
 
 // --- [PICTURE]
@@ -167,7 +164,7 @@ auto planned(const Picture_repair& settings, const scheduling_request& request) 
         const auto holes = plan.supplied(imaging_repair_role_holes);
         auto smooth = settings.repair;
         smooth.donors = 0U;
-        const Donors around{.repair = smooth, .images = {}, .reach = {}};
+        const Donors alone{.repair = smooth, .images = {}, .reach = {}};
         const auto repaired = [&](const Donors& donors, Resource source, Resource marks, Resource before, bool last) {
             const auto spread = spread_out(plan, donors, source, marks, differences, settings.widest);
             auto reads = compared(donors, source, marks);
@@ -195,20 +192,20 @@ auto planned(const Picture_repair& settings, const scheduling_request& request) 
                 .evidence = repair_evidence_copied
             };
             const auto [places, across_hole] = plan.holds(imaging_repair_role_places)
-                                                   ? Found{.places = plan.supplied(imaging_repair_role_places), .reach = square(1U)}
-                                                   : found_places(plan, settings, spread_out(plan, around, picture, holes, differences, settings.widest), differences);
+                                                   ? Found{.places = plan.supplied(imaging_repair_role_places), .reach = around(1U)}
+                                                   : found_places(plan, settings, spread_out(plan, alone, picture, holes, differences, settings.widest), differences);
             auto repair = settings.repair;
             repair.donor[1] = repair.donor[0];
             repair.donor[0] = beside;
             repair.donors += 1U;
-            return Donors{.repair = repair, .images = {picture, images[0], places, images[2]}, .reach = {sought(settings.search, 1U, 1.0F), first, across_hole, square(1U)}};
+            return Donors{.repair = repair, .images = {picture, images[0], places, images[2]}, .reach = {sought(settings.search, 1U, 1.0F), first, across_hole, around(1U)}};
         };
         const auto filled = [&](const Donors& donors) {
             const auto given = repaired(donors, picture, holes, Resource::none, false);
-            return repaired(around, given[0], given[1], given[1], true);
+            return repaired(alone, given[0], given[1], given[1], true);
         };
-        const auto donated = [&] { return filled(settings.searches != 0U ? searched() : Donors{.repair = settings.repair, .images = images, .reach = {first, second, square(1U), square(1U)}}); };
-        settings.repair.donors + settings.searches > 0U ? donated() : repaired(around, picture, holes, Resource::none, true);
+        const auto donated = [&] { return filled(settings.searches != 0U ? searched() : Donors{.repair = settings.repair, .images = images, .reach = {first, second, around(1U), around(1U)}}); };
+        settings.repair.donors + settings.searches > 0U ? donated() : repaired(alone, picture, holes, Resource::none, true);
         return plan;
     });
 }

@@ -65,7 +65,7 @@ public import VectorLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension value_scale { fileprivate var strongest: Float { max(abs(lowest), abs(highest), .leastNormalMagnitude) } }
+extension value_scale { fileprivate var strongest: Float { max(abs(lowest), abs(highest)) } }
 
 extension FlowField {
     private func axes(on frame: ChartFrame, over area: CGRect) -> SIMD2<Double> {
@@ -104,9 +104,9 @@ extension FlowField {
         nonisolated(unsafe) let trails = unsafe trails
         let reading = Dictionary(uniqueKeysWithValues: factors + [(.vectors, .texture(vectors.texture))]).mapValues(Optional.some)
         return Pass.Plan(size: size, reading: reading, writing: writing, library: .bundle(EffectLibrary.bundle)) { request, storage, bytes, refusal in
-            unsafe knots.withUnsafeBufferPointer { knots in
+            knots.withUnsafeBufferPointer { knots in
                 let drawing = unsafe chart_flow_drawing(flow: flow, width: width, height: height, trails: trails, knots: knots.baseAddress, knot_count: knots.count)
-                return unsafe withUnsafePointer(to: drawing) { drawing in unsafe chart_flow_plan(drawing, request, storage, bytes, refusal) }
+                return withUnsafePointer(to: drawing) { drawing in unsafe chart_flow_plan(drawing, request, storage, bytes, refusal) }
             }
         }
     }
@@ -187,7 +187,7 @@ extension TrailLayer {
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
         let stated = unsafe stated
         let fields = [density, thickness, strength].compactMap(\.follows).flatMap(\.field.refusals)
-        return unsafe stated.flow.refusals + stated.trails.refusals + fields + stroke.style.refusals + paper.tooth.refusals
+        return unsafe stated.flow.refusals + stated.trails.refusals + fields + stroke.style.refusals + (medium?.refusals ?? []) + paper.tooth.refusals
     }
 
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] { page.isNumbered ? [] : try drawn(on: page, graph: &graph) }

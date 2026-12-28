@@ -24,13 +24,6 @@ enum : uint32_t { imaging_tile_threads = 1U << 10U, imaging_tile_most_pixels = 1
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Sample_region {
-    int32_t left;
-    int32_t top;
-    int32_t right;
-    int32_t bottom;
-} Sample_region;
-
 // --- [ROLES]
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_measurement_role : uint32_t {
@@ -99,8 +92,8 @@ typedef struct Imaging_measured {
     uint32_t stops MEANING("1 for the base-2 logarithm of every lane that is no cosine or sine");
     float floor MEANING("Least value a logarithm is taken of");
     packed_float2 limits MEANING("A channel is clipped below the first and from the second on");
-    Sample_region region MEANING("Pixels measured");
-    Sample_region center MEANING("Pixels that keep their whole weight");
+    Sample_region region MEANING("Pixels measured, all 0 for every one");
+    Sample_region center MEANING("Pixels that keep their whole weight, all 0 for every one");
     float surround MEANING("Share of the weight taken from the rest of the region");
     Measured_band band;
     float low;
@@ -250,7 +243,6 @@ typedef struct imaging_measurement {
 } imaging_measurement;
 #endif
 
-static_assert(sizeof(Sample_region) == 16U && alignof(Sample_region) == 4U);
 static_assert(sizeof(Imaging_measured) == 140U && alignof(Imaging_measured) == 4U);
 static_assert(sizeof(Imaging_followed) == 24U && alignof(Imaging_followed) == 4U);
 static_assert(__builtin_offsetof(imaging_palette, gamut) == 16U && sizeof(imaging_tiles) == 16U && sizeof(imaging_patches) == 88U && alignof(imaging_patches) == 4U);

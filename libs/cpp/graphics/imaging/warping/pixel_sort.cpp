@@ -31,6 +31,8 @@ using scheduling::within_limits;
 
 constexpr auto band_texels = 1U << 24U;
 constexpr auto heading_cell = 4U;
+constexpr auto pair_of_levels = 0U;
+constexpr auto pair_of_headings = 1U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -58,7 +60,7 @@ auto levels_of(Plan& plan, const imaging_sort& sort, const imaging_sort_frame& f
         };
     };
     const auto steadied = [&] {
-        const auto kept = plan.kept(imaging_sort_pair_levels, as_kept(imaging_sort_role_levels, content));
+        const auto kept = plan.kept(pair_of_levels, as_kept(imaging_sort_role_levels, content));
         plan.update(pass, kept.next, read(kept.previous), scheduling_access_written);
         return kept.next;
     };
@@ -70,7 +72,7 @@ auto headings_of(Plan& plan, const imaging_sort& sort, const imaging_sort_frame&
     const auto cells = [](std::uint32_t pixels) static { return (pixels + heading_cell - 1U) / heading_cell; };
     const auto content = plane(scheduling_format_rgba16_float, cells(frame.width), cells(frame.height));
     const scheduling_pass pass{.function = "imaging_sort_headings", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all};
-    const auto kept = plan.kept(imaging_sort_pair_headings, content);
+    const auto kept = plan.kept(pair_of_headings, content);
     plan.update(pass, kept.next, {.resources = {motion, kept.previous}, .records = {Record{*sort.motion}, Record{frame}}}, scheduling_access_written);
     return kept.next;
 }

@@ -260,6 +260,7 @@ struct Standing {
     const metal::texture3d<float> skins [[texture(8)]],
     const metal::texture3d<float> earlier [[texture(9)]],
     const metal::texture3d<float> velocity [[texture(10)]],
+    const metal::texture3d<float, metal::access::read> air [[texture(11)]],
     const device simulation_fluid_part* const parts [[buffer(0)]],
     constant simulation_fluid_frame& step [[buffer(1)]],
     const device uchar* const rows [[buffer(2)]]) {
@@ -269,7 +270,8 @@ struct Standing {
     const float interval = step.interval;
     const int3 cell = int3(index);
     const float3 point = fine.center(cell);
-    const Standing standing{fine, gas, matter, {color, age}, faces, earlier, step.rebased};
+    const float changed_since = metal::is_null_texture(air) ? 0.0F : air.read(uint3(0U)).r - step.air.temperature;
+    const Standing standing{fine, gas, matter, {color, age}, faces, earlier, step.rebased + changed_since};
     const Stained stood = standing(cell);
     const Matter before = stood.matter;
     const simulation_fluid_numbers numbers = numbers_at(step, rows, fine, point, matter_followed != 0U);

@@ -176,6 +176,7 @@ public:
     std::vector<material_chain> histories{};
     std::map<std::string, glz::generic, std::less<>> chains{};
     std::map<std::string, std::array<double, 3U>, std::less<>> colors{};
+    std::set<std::string, std::less<>> lists{};
 
     auto read(const material_shaders& source) -> std::expected<Listed, scheduling::Failure>;
 

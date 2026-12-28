@@ -325,6 +325,17 @@ auto resolve_group(const Dispatch& dispatch, id<MTLComputePipelineState> _Nonnul
         .transform([group] { return group; });
 }
 
+auto filled(NSArray<id<MTLBinding>>* _Nullable slots, std::span<const Buffer_binding> buffers, std::span<const Texture_binding> textures, std::string_view entry)
+    -> std::expected<void, Compute_error> {
+    const auto empty = [slots indexOfObjectPassingTest:^(id<MTLBinding> slot, NSUInteger, BOOL*) {
+        const bool lacks_buffer = slot.type == MTLBindingTypeBuffer && !std::ranges::contains(buffers, slot.index, &Buffer_binding::index);
+        const bool lacks_texture = slot.type == MTLBindingTypeTexture && !std::ranges::contains(textures, slot.index, &Texture_binding::index);
+        return static_cast<BOOL>(slot.used && (lacks_buffer || lacks_texture));
+    }];
+    const id<MTLBinding> slot = slots != nil && empty != NSNotFound ? slots[empty] : nil;
+    return require(slot == nil, Compute_failure::binding, std::format("{} reads slot {}, which nothing fills", entry, slot.index));
+}
+
 auto table_of(id<MTLDevice> _Nonnull device, std::span<const Buffer_binding> buffers, std::span<const Texture_binding> textures) -> std::expected<id<MTL4ArgumentTable>, Compute_error> {
     MTL4ArgumentTableDescriptor* const slots = [MTL4ArgumentTableDescriptor new];
     slots.maxBufferBindCount = buffer_slots;
@@ -418,6 +429,12 @@ auto stitched_function(id<MTLLibrary> _Nonnull library, const Stitched_graph& st
         });
 }
 
+auto reflected() -> MTL4PipelineOptions* _Nonnull {
+    MTL4PipelineOptions* const options = [MTL4PipelineOptions new];
+    options.shaderReflection = MTL4ShaderReflectionBindingInfo;
+    return options;
+}
+
 auto make_descriptor(id<MTLLibrary> _Nonnull library, const Compute_program& program) -> std::expected<MTL4ComputePipelineDescriptor*, Compute_error> {
     const auto linked = [&] {
         return program.stitched
@@ -431,6 +448,7 @@ auto make_descriptor(id<MTLLibrary> _Nonnull library, const Compute_program& pro
             MTL4StaticLinkingDescriptor* const linking = [MTL4StaticLinkingDescriptor new];
             linking.functionDescriptors = functions;
             MTL4ComputePipelineDescriptor* const descriptor = [MTL4ComputePipelineDescriptor new];
+            descriptor.options = reflected();
             descriptor.computeFunctionDescriptor = entry;
             descriptor.staticLinkingDescriptor = functions.count == 0U ? nil : linking;
             return descriptor;
@@ -442,6 +460,7 @@ auto make_descriptor(id<MTLLibrary> _Nonnull library, const Render_program& prog
     return library_function(library, program.vertex, program.constants).and_then([&](MTL4FunctionDescriptor* _Nonnull vertex) {
         return library_function(library, program.fragment, program.constants).transform([&](MTL4FunctionDescriptor* _Nonnull fragment) {
             MTL4RenderPipelineDescriptor* const descriptor = [MTL4RenderPipelineDescriptor new];
+            descriptor.options = reflected();
             descriptor.vertexFunctionDescriptor = vertex;
             descriptor.fragmentFunctionDescriptor = fragment;
             std::ranges::for_each(program.targets | std::views::enumerate, [&](const auto& row) {
@@ -558,11 +577,11 @@ auto Compute_harness::run(std::span<const Step> steps) const -> std::expected<vo
                 return require(nonempty(dispatch.threadgroups.value_or(dispatch.grid)), Compute_failure::grid, std::format("{} runs on an empty grid", dispatch.entry))
                     .and_then([&] { return cached(held.pipelines, program_of(dispatch), held.library, held.compiler).transform_error(named(dispatch.entry)); })
                     .and_then([&](id<MTLComputePipelineState> _Nonnull pipeline) {
-                        return resolve_group(dispatch, pipeline).transform([&](MTLSize group) -> Command {
-                            const bool placed = std::ranges::contains(dispatch.buffers, NSUInteger{grid_origin_slot}, &Buffer_binding::index);
-                            dispatch.buffers.insert(dispatch.buffers.end(), placed ? 0U : 1U, Buffer_binding{.index = grid_origin_slot, .buffer = held.origin});
-                            return Kernel{.pipeline = pipeline, .group = group, .dispatch = std::move(dispatch)};
-                        });
+                        const bool placed = std::ranges::contains(dispatch.buffers, NSUInteger{grid_origin_slot}, &Buffer_binding::index);
+                        dispatch.buffers.insert(dispatch.buffers.end(), placed ? 0U : 1U, Buffer_binding{.index = grid_origin_slot, .buffer = held.origin});
+                        return filled(pipeline.reflection.bindings, dispatch.buffers, dispatch.textures, dispatch.entry)
+                            .and_then([&] { return resolve_group(dispatch, pipeline); })
+                            .transform([&](MTLSize group) -> Command { return Kernel{.pipeline = pipeline, .group = group, .dispatch = std::move(dispatch)}; });
                     });
             },
             [&](const Render_pass& render) -> std::expected<Command, Compute_error> {
@@ -570,7 +589,11 @@ auto Compute_harness::run(std::span<const Step> steps) const -> std::expected<vo
                 return traverse(render.draws, [&](const Render_draw& draw) {
                     return cached(held.render_pipelines, program_of(draw, formats), held.library, held.compiler)
                         .transform_error(named(std::format("{} + {}", draw.vertex_entry, draw.fragment_entry)))
-                        .transform([&](id<MTLRenderPipelineState> _Nonnull pipeline) { return Compiled_draw{.pipeline = pipeline, .draw = draw}; });
+                        .and_then([&](id<MTLRenderPipelineState> _Nonnull pipeline) {
+                            return filled(pipeline.reflection.vertexBindings, draw.vertex_buffers, draw.vertex_textures, draw.vertex_entry)
+                                .and_then([&] { return filled(pipeline.reflection.fragmentBindings, draw.fragment_buffers, draw.fragment_textures, draw.fragment_entry); })
+                                .transform([&] { return Compiled_draw{.pipeline = pipeline, .draw = draw}; });
+                        });
                 }).transform([&](std::vector<Compiled_draw> draws) -> Command { return Compiled_render{.colors = render.colors, .draws = std::move(draws), .depth = render.depth}; });
             }
         };

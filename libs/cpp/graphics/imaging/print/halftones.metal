@@ -151,47 +151,6 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
     output.write(plate_lanes(process, position.z, 0.5F, exposed), position.xy, position.z);
 }
 
-[[kernel, required_threads_per_threadgroup(diffusion_tile_rows, 1, 1)]] void imaging_plate_diffusion(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> separation [[texture(1)]],
-    constant Plate_diffusion& settings [[buffer(0)]],
-    const uint2 tile [[threadgroup_position_in_grid]],
-    const uint lane [[thread_index_in_threadgroup]]) {
-    struct Trace {
-        float4 share;
-        float4 printed;
-    };
-
-    struct Carry {
-        Trace last;
-        Trace second;
-        float4 third;
-    };
-
-    constexpr uint steps = uint(diffusion_tile_span) + 2U * (uint(diffusion_tile_rows) - 1U);
-    const uint2 extent = texture_extent(output);
-    const float2 ratio = float2(texture_extent(separation)) / float2(extent);
-    const int2 first = int2(grid_group(tile, uint2(diffusion_tile_rows, 1U)) * uint2(diffusion_tile_width, diffusion_tile_height));
-    const int2 last = metal::min(first + int2(diffusion_tile_width, diffusion_tile_height), int2(extent));
-    const float sizes = float(metal::max(settings.sizes, 1U));
-    const auto down = [&](const float4 level) { return metal::select(float4(0.0F), metal::simd_shuffle_up(level, ushort(1)), lane > 0U); };
-    fold(Steps<steps>(), Carry{}, [&](const uint step, const Carry carry) {
-        const float4 owed = down(3.0F * carry.last.share + 5.0F * carry.second.share + carry.third) + 7.0F * carry.last.share;
-        const float4 above = down(carry.second.printed);
-        const int column = int(step) - 2 * int(lane);
-        const auto placed = [&] {
-            const int2 at = first + int2(column, int(lane)) - int(diffusion_tile_apron);
-            const float4 tone = area_average(separation, (float2(at) + 0.5F) * ratio, metal::max(ratio, 1.0F));
-            const float4 wanted = tone + owed;
-            const float4 pull = settings.clustering * (0.5F * (carry.last.printed + above) - tone);
-            const float4 drawn = settings.jitter > 0.0F ? settings.jitter * (unit_draws(int4(at + int2(settings.first_column, settings.first_row), 0, 0), settings.seed) - 0.5F) : float4(0.0F);
-            const float4 printed = metal::saturate(metal::ceil((wanted + pull + drawn) * sizes - 0.5F) / sizes);
-            each(Steps<1U>(uint(metal::all(at >= first && at < last))), [&](const uint) { output.write(metal::select(printed, tone, tone <= 0.0F || tone >= 1.0F), uint2(at)); });
-            return Trace{(wanted - printed) / 16.0F, printed};
-        };
-        return Carry{column >= 0 && column < int(diffusion_tile_span) ? placed() : Trace{}, carry.last, carry.second.share};
-    });
-}
-
 [[kernel]] void imaging_raster_marks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> raster [[texture(1)]],
     metal::texture2d<float, metal::access::read> places [[texture(2)]],

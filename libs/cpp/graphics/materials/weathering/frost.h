@@ -140,11 +140,7 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
             return with<&material_constituent::ior>(rimed, matter.ior).filling(iced, held.surface.thickness);
         };
         const auto sheeted = [&] { return shading::lit_through(iced, laid_over(shading::layer_light(Pigment::from(color, returning)), shading::sheet_light(held.surface))); };
-        const auto solid = [&] {
-            const auto ice = with<&metal_surface_properties::ior, &metal_surface_properties::opacity, &metal_surface_properties::fuzz>(
-                dielectric_surface(color, tone.roughness), matter.ior, held.surface.opacity, float4(color, matter.fuzz));
-            return phase_mixed(held.surface, ice, stopped);
-        };
+        const auto solid = [&] { return shade_deposit(held.surface, matter, {safe_div(returning, matter.scattering), front.age.value / hours_a_year, {}, 0.0F}); };
         const auto crystal = held.surface.thickness * held.surface.transmission.a > 0.0F ? seen_through() : held.surface.thin_wall > 0.0F ? sheeted() : solid();
         const Dual<2> rise = ((grown.ridge + grown.hidden) * thin * height + thinnest) * front.covered;
         const Dual<2> cover = front.covered * ((1.0F - (1.0F - dusted) * (1.0F - feathered)) * (1.0F - held.surroundings.bared(rise.value)));

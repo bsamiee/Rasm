@@ -9,6 +9,7 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/media.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
@@ -62,7 +63,8 @@
     constant Cloud_march& march [[buffer(1)]],
     constant effect_sky_medium& medium [[buffer(2)]],
     constant effect_sky_sight& sight [[buffer(3)]],
-    constant Cloud_frame& frame [[buffer(4)]]) {
+    constant Cloud_frame& frame [[buffer(4)]],
+    constant metal_light* lamps [[buffer(5)]]) {
     constexpr float growth = 2.0F;
     constexpr float faintest = 0.005F;
     constexpr float least_transport = 0.11F;
@@ -123,7 +125,18 @@
                 const float3 around = diffusion.redirected * segment.attenuated(diffusion.transport) * (above + below);
                 return around + (metal::any(daylight > 0.0F) ? direct() : float3(0.0F));
             };
-            return here.medium.scattering * fold(Steps<effect_sky_most_bodies>(sight.count), float3(0.0F), [&](const uint body, const float3 held) { return held + shone(body); });
+            const auto struck = [&](const uint index) {
+                const auto buried = [&](const float3 from, const float3 toward, const float distance) {
+                    const auto between = [&](const float along, const float width) { return clouds(from + toward * along, metal::max(width, clouds.footprint(segment.place))); };
+                    const Steps<effect_cloud_most_near_steps> steps(march.near_steps);
+                    return shading::Optical_depths<>{shading::optical_depth(clouds.path(from, toward, distance), steps, growth, segment.draw, between), float3(metal::min(upright.x, upright.y))};
+                };
+                const Turned_phase phase{[&](const float cosine) { return phase_of(here, 1U, cosine).toward; }, phase_of(here, 1U, 0.0F).lean};
+                const float2 drawn(golden_sequence(index, draws.x), golden_sequence(index, draws.y));
+                return shading::in_scattering(shading::Light{metal_light(lamps[index])}, phase, march.octaves, view, drawn, buried)(here.medium, segment);
+            };
+            const float3 lamplight = fold(Steps<effect_cloud_most_lamps>(march.lamps), float3(0.0F), [&](const uint index, const float3 held) { return held + struck(index); });
+            return lamplight + here.medium.scattering * fold(Steps<effect_sky_most_bodies>(sight.count), float3(0.0F), [&](const uint body, const float3 held) { return held + shone(body); });
         };
         return metal::any(here.medium.scattering > 0.0F) ? lit() : float3(0.0F);
     };
@@ -162,12 +175,11 @@
     metal::texture2d<float, metal::access::read> moments [[texture(3)]],
     metal::texture2d<float, metal::access::read> previous_moments [[texture(4)]],
     const device Cloud_frame& previous [[buffer(0)]],
-    constant metal_accumulation& stated [[buffer(1)]],
+    constant metal_accumulation& settings [[buffer(1)]],
     constant Cloud_frame& frame [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const float3 observed = moments.read(pixel).xyz;
     const Cloud_frame earlier = previous;
-    const metal_accumulation settings = with<&metal_accumulation::interval>(metal_accumulation(stated), metal::abs(frame.time - earlier.time));
     const auto reprojected = [&] {
         const Ray eye = world_ray(frame.lens.view, shading::sample_position(pixel));
         const float3 point = metal::fma(eye.direction, observed.x, eye.origin);
@@ -190,7 +202,7 @@
         };
         return projected.depth > 0.0F && present(projected.point) ? prior() : current.read(pixel);
     };
-    output.write(observed.x > 0.0F && settings.half_life > 0.0F ? reprojected() : current.read(pixel), pixel);
+    output.write(observed.x > 0.0F ? reprojected() : current.read(pixel), pixel);
 }
 
 [[kernel]] void effect_cloud_kept(device Cloud_frame& kept [[buffer(0)]], constant Cloud_frame& frame [[buffer(1)]]) { kept = frame; }

@@ -60,14 +60,13 @@ typedef struct imaging_noise_mask_pass {
 
 // --- [ROUNDING]
 
-typedef enum __attribute__((enum_extensibility(closed))) Dither_tile : uint32_t {
-    dither_tile_width = 48U,
-    dither_tile_apron = 8U,
-    dither_tile_height = 32U - dither_tile_apron,
-    dither_tile_reach = dither_tile_apron + 1U,
-    dither_tile_span = dither_tile_width + 2U * dither_tile_apron,
-    dither_tile_rows = dither_tile_height + dither_tile_apron
-} Dither_tile;
+typedef enum __attribute__((enum_extensibility(closed))) Diffusion_front : uint32_t {
+    diffusion_front_rows MEANING("Rows an error passes through before the front it runs in meets the next one") = 16U,
+    diffusion_front_run MEANING("Pixels of a row that pass errors on to each other") = 8U,
+    diffusion_front_line MEANING("Pixels that do so in the rows where fronts open and meet") = 32U
+} Diffusion_front;
+
+enum { imaging_dither_constant_plates = 1 };
 
 typedef enum __attribute__((enum_extensibility(closed))) Palette_limit {
     palette_limit_mixture = 8U,
@@ -88,17 +87,18 @@ typedef enum __attribute__((enum_extensibility(closed))) Threshold_code : uint32
 typedef struct SUBJECT(pattern) Dither_parameters {
     metal_table_texture thresholds MEANING("One screen of offsets around 0, or noise masks of 4 channels stacked by frame. Without it a step of a color program reads them in the first table behind "
                                            "its record, and the light of the colors it paints in, if any, in the second");
-    int32_t offset MEANING("Column of the pixel itself among the weights that pass its error on");
     uint32_t period MEANING("Frame of a noise, or draw of the place a screen starts at. 0 keeps a screen in its corner");
     uint32_t frames MEANING("Masks stacked down the thresholds");
     uint32_t doublings PARAMETER(parameter_unit_one, 0.0F, 11.0F, "Doublings of a dispersed screen from one pixel, 3 for the screen of 8 by 8");
     Threshold_code source MEANING("A supplied screen or noise mask, a dispersed screen, a sampling sequence or white noise");
     float cell PARAMETER(parameter_unit_one, 1.0F, 256.0F, "Side in pixels of the square that shares one threshold");
+    int32_t first_column SUPPLIED("Pixel of the whole picture the first one is, so windows drawn apart meet without a seam");
+    int32_t first_row SUPPLIED("Row of that pixel");
 
 #ifdef __METAL_VERSION__
     template <typename Screen>
     auto threshold(const uint2 position, const Screen screen) const -> float3 {
-        const uint2 at = uint2(shading::sample_position(position) / metal::max(cell, 1.0F));
+        const uint2 at = uint2(shading::sample_position(position + uint2(int2(first_column, first_row))) / metal::max(cell, 1.0F));
         const uint2 start = metal::select(uint2(0U), pcg(uint3(period, 0U, 0U)).xy >> 16U, period != 0U);
         switch (source) {
         case threshold_code_screen:
@@ -141,7 +141,7 @@ typedef struct SUBJECT(pattern) Quantized {
     template <typename Decode>
     auto operator()(const float3 color, const float3 offset, const Decode decode) const -> float3 {
         const float3 coded = quantized(color, max_code, lifted(color, max_code, offset), decode);
-        return kept_hue > 0.0F ? preserve_hue(color, coded, kept_hue) : coded;
+        return kept_hue > 0.0F ? Hue_preservation::applied(color, coded, kept_hue) : coded;
     }
 
     auto operator()(const float3 color, const float3 offset) const -> float3 {
@@ -150,18 +150,37 @@ typedef struct SUBJECT(pattern) Quantized {
 #endif
 } Quantized;
 
-typedef struct imaging_diffusion {
-    Quantized rounding;
-    uint32_t columns;
-    uint32_t rows;
-    float weights[palette_limit_weights];
-} imaging_diffusion;
+typedef struct SUBJECT(pattern) imaging_error_diffusion {
+    float weights PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of an error that each later neighbor takes, row by row. The first row starts with the pixels before this one and itself, as zeros. Shares below 1 in all lose the rest, which raises "
+        "the contrast")[palette_limit_weights];
+    uint32_t columns PARAMETER(parameter_unit_one, 0U, 16U, "Weights in a row. 0 passes nothing on and rounds by thresholds");
+    uint32_t offset PARAMETER(parameter_unit_one, 0U, 15U, "Column of the pixel itself among the weights");
+    float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Random part of the threshold, which breaks up worms") USUAL(0.0F, 0.4F);
+    float clustering PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Pull of a printed dot on its neighbors, which joins single dots into grains");
+    uint32_t seed SEED("Random part of the thresholds");
+} imaging_error_diffusion;
+
+typedef struct SUBJECT(pattern) imaging_dither {
+    Quantized rounding MEANING("Levels, strength and source of the thresholds. Its pictures are the roles");
+    imaging_error_diffusion errors MEANING("How errors pass on, in place of thresholds");
+    imaging_noise_mask mask MEANING("How a noise mask is made");
+    uint32_t mask_side PARAMETER(parameter_unit_one, 8U, 256U, "Pixels along a side of a noise mask that is made") USUAL(64U, 128U);
+} imaging_dither;
+
+typedef struct Diffusion_pass {
+    uint32_t distance MEANING("Rows from the line where a front opened to those this pass rounds");
+    uint32_t run MEANING("0 for the run that measures the error each place carries, 1 for the one that prints");
+    uint32_t rows MEANING("Rows the weights cover");
+} Diffusion_pass;
 
 static_assert(sizeof(imaging_noise_mask) == 20U && alignof(imaging_noise_mask) == 4U && sizeof(imaging_noise_mask_pass) == 28U && alignof(imaging_noise_mask_pass) == 4U);
-static_assert(sizeof(imaging_diffusion) == 552U && alignof(imaging_diffusion) == 8U);
-static_assert(sizeof(Dither_tile) == 4U && alignof(Dither_tile) == 4U && sizeof(Palette_limit) == 4U && sizeof(Threshold_code) == 4U);
-static_assert(sizeof(Dither_parameters) == 32U && alignof(Dither_parameters) == 8U);
-static_assert(sizeof(Quantized) == 288U && alignof(Quantized) == 8U && __builtin_offsetof(Quantized, dither) == 256U);
+static_assert(sizeof(imaging_error_diffusion) == 276U && alignof(imaging_error_diffusion) == 4U && sizeof(imaging_dither) == 600U && alignof(imaging_dither) == 8U);
+static_assert(sizeof(Diffusion_pass) == 12U && sizeof(Palette_limit) == 4U && sizeof(Threshold_code) == 4U);
+static_assert(sizeof(Dither_parameters) == 40U && alignof(Dither_parameters) == 8U);
+static_assert(sizeof(Quantized) == 296U && alignof(Quantized) == 8U && __builtin_offsetof(Quantized, dither) == 256U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -172,17 +191,6 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_dither_role : u
     imaging_dither_role_palette MEANING("Colors to paint in, one a texel. Without it each channel rounds to its own levels"),
     imaging_dither_role_thresholds MEANING("Screen, picture or noise mask the thresholds come from. A mask nobody supplies is made once and kept")
 } imaging_dither_role;
-
-typedef struct SUBJECT(pattern) imaging_dither {
-    Quantized rounding MEANING("Levels, strength and source of the thresholds. Its pictures are the roles");
-    const float* _Nullable weights
-        MEANING("Share of an error that each later neighbor takes, row by row, to pass errors on in place of thresholds. The first row starts with the pixels before this one and "
-                "itself, as zeros, and rounding.dither.offset is its own column");
-    size_t weight_count;
-    uint32_t columns MEANING("Weights in a row");
-    uint32_t mask_side PARAMETER(parameter_unit_one, 8U, 256U, "Pixels along a side of a noise mask that is made") USUAL(64U, 128U);
-    imaging_noise_mask mask MEANING("How a noise mask is made");
-} imaging_dither;
 
 [[gnu::nothrow]] MEANING("Rounds a picture to few levels or the colors of a palette and hides the steps in noise, a screen or passed-on errors") size_t imaging_dither_plan(
     const imaging_dither* _Nonnull dither, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

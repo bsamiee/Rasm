@@ -72,11 +72,6 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_sort_role : uin
     imaging_sort_role_picture
 } imaging_sort_role;
 
-typedef enum imaging_sort_pair : uint32_t {
-    imaging_sort_pair_levels MEANING("Levels of the frame before"),
-    imaging_sort_pair_headings MEANING("Headings of the frame before, for each cell of four pixels, as long as they are sure")
-} imaging_sort_pair;
-
 typedef struct SUBJECT(pattern) imaging_sort {
     Spans_parameters spans;
     const motion_field* _Nullable motion MEANING("What the picture of motion holds. Null for straight lines");

@@ -27,6 +27,7 @@ using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::constant;
+using scheduling::Control_name;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::Kept;
@@ -201,14 +202,18 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
     });
 }
 
-auto refined(const reconstruction_refinement& refinement, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within_limits(refinement).transform([&] {
+auto refined(reconstruction_refinement refinement, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    auto& part = refinement.part;
+    part = part.width != 0U && part.height != 0U ? part : reconstruction_region{.x = 0U, .y = 0U, .width = request.width, .height = request.height};
+    const auto inside = [](Control_name control, std::uint32_t first, std::uint32_t length, std::uint32_t whole) static { return within(control, std::uint64_t{first} + length, 1.0, whole); };
+    return every(within_limits(refinement), inside("part.width", part.x, part.width, request.width), inside("part.height", part.y, part.height, request.height)).transform([&] {
         Plan plan{request, refinement_role_picture};
         const auto drawn = any_size(plan.picture(scheduling_format_any));
         const auto light = plan.supplied(refinement_role_light, drawn);
         const auto moving = plan.required(refinement_role_moving, drawn);
-        const auto gathered = light != Resource::none ? plan.kept(refinement_role_gathered, as_role(refinement_role_gathered, plan.picture(scheduling_format_rgba32_uint))) : Kept{};
-        plan.update({.function = "reconstruction_refine", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
+        const auto held = as_role(refinement_role_gathered, scheduling::plane(scheduling_format_rgba32_uint, part.width, part.height));
+        const auto gathered = light != Resource::none ? plan.kept(refinement_role_gathered, held) : Kept{};
+        plan.update({.function = "reconstruction_refine", .grid = {part.width, part.height, 1U}, .origin = {part.x, part.y, 0U}, .cut = scheduling_axis_flags_all},
             std::array{plan.result(refinement_role_picture, plan.picture(scheduling_format_any)), gathered.next},
             {.resources = {moving, light, gathered.previous}, .records = {Record{refinement}}},
             scheduling_access_written);

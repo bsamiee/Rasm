@@ -239,7 +239,7 @@ template <typename Opening>
         return metal::is_null_texture(depth) ? here.radius : measured();
     };
     const auto finite = [](const float value) { return metal::isfinite(value) ? value : 0.0F; };
-    const float share = metal::is_null_texture(shares) ? 1.0F : metal::saturate(finite(shares.sample(linear, at / extent).r));
+    const float share = metal::is_null_texture(shares) ? 1.0F : metal::saturate(finite(shares.sample(linear, shading::sample_position(position) / float2(texture_extent(output))).r));
     const float radius = finite(metal::is_null_texture(radii) ? stated() : radii.read(position).r / extent.y);
     output.write(float4(metal::clamp(share * radius, -plain.limit, plain.limit) * extent.y), position);
 }

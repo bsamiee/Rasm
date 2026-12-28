@@ -48,6 +48,7 @@ IMAGING_PICTURE_STEPS(INSTANTIATE_COLOR_STEP)
 // --- [TABLES]
 
 [[kernel]] void imaging_aces_table(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Aces_rendering& rendering [[buffer(0)]]) {
+    const Aces_rendering held = rendering;
     const uint2 position = grid_position();
-    output.write(aces_table_entry(rendering, position, output.get_width()), position);
+    output.write(held.table_entry(position, output.get_width()), position);
 }

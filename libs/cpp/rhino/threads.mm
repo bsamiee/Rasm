@@ -16,11 +16,13 @@
 #include "arguments.hpp"
 #include "boundary.hpp"
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "errors.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::iterate;
+using data::outcomes::require;
 
 namespace rhino::values {
 

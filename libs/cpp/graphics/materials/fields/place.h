@@ -19,7 +19,11 @@ typedef struct SUBJECT(age) material_place {
     float since PARAMETER(parameter_unit_year, -100000.0F, 100000.0F, "Calendar year it came to stand there, that of its building in the first row, below 0 before the common era");
     float until PARAMETER(parameter_unit_year, -100000.0F, 100000.0F, "Calendar year it left, that in which it is seen in the last row. Moving that one ages all that still goes on");
     packed_float3 north PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction to the north in the coordinates of the object, 0 for a drawn wall, which takes its bearing");
-    float bearing PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Where a drawn wall looks, clockwise from north");
+    float bearing PARAMETER(parameter_unit_radian,
+        -6.2831853F,
+        6.2831853F,
+        "Where a drawn wall looks, clockwise from north. For a drawn floor it is the way its lower edge looks, for an object without a north the way from its x a quarter turn clockwise, as seen from "
+        "above");
     float shelter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the driven rain that what stands around keeps off, 0.6 in a town") USUAL(0.0F, 0.8F);
 } material_place;
 
@@ -104,7 +108,7 @@ extern "C" {
 [[gnu::nothrow]] MEANING("Makes the standings of a setting from its places") field_made material_setting_made(const void* _Nonnull setting, void* _Nullable bytes);
 
 [[gnu::nothrow]] MEANING("Gives the answer of a setting that is the same all over, and 0 where the face decides it: light by its relief, drying and rain on an object") uint32_t
-material_setting_constant(const void* _Nonnull setting, packed_float4 clock, packed_float4* _Nonnull value);
+material_setting_constant(const void* _Nonnull setting, const packed_float4* _Nullable inputs, packed_float4* _Nonnull value);
 
 #ifdef __cplusplus
 }
@@ -118,13 +122,11 @@ struct Face_bearings {
     float3 east;
 
     static auto of(const Surface_state held, const material_place place) -> Face_bearings {
-        const float3 up = held.surroundings.facing * float3(-1.0F, -1.0F, 1.0F);
+        const metal::float3x3 level = held.upright();
+        const float3 up = level[1];
         const auto drawn = [&] {
-            const float3 ahead = safe_normalize(float3(0.0F, 0.0F, 1.0F) - up * up.z);
-            const float2 turned = bearing(place.bearing);
-            const float rightward = held.surroundings.rightward;
-            const float3 north = ahead * turned.x + metal::cross(ahead, up) * (rightward * turned.y);
-            return Face_bearings{north, up, metal::cross(up, north) * rightward};
+            const float3 north = level * float3(bearing(place.bearing).y, 0.0F, bearing(place.bearing).x);
+            return Face_bearings{north, up, metal::cross(up, north) * held.surroundings.rightward};
         };
         const auto stood = [&] {
             const metal::float3x3 axes = surface_axes(held.site);

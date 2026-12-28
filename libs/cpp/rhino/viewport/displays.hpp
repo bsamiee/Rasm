@@ -262,6 +262,8 @@ auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass;
 
 auto pixel_scale_of(const CRhinoDisplayPipeline& pipeline) -> double;
 
+auto whole_port_of(const CRhinoDisplayPipeline& pipeline, const ON_4iRect& port) -> ON_4iRect;
+
 auto clip_to(CRhinoDisplayPipeline& pipeline, const ON_PlaneEquation& kept, std::invocable auto drawn) -> void {
     const auto prior = Clipping::of(pipeline);
     const boost::scope::scope_exit restored{[&] noexcept { values::contain([&] { prior.apply(pipeline); }); }};

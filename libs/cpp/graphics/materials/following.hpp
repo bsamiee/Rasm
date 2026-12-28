@@ -71,6 +71,8 @@ auto reads_picture(std::string_view stage, std::span<const std::byte> record) ->
 
 auto reads_of(std::span<const Node> fields, std::uint32_t number) -> Surface_reads;
 
+auto varies(std::span<const Node> fields, std::uint32_t number) -> bool;
+
 auto lays_out(std::string_view stage, std::size_t offset) -> bool;
 
 auto graph_of(std::span<const field_node> fields, std::span<const field_measurement> measurements = {}) -> field_graph;

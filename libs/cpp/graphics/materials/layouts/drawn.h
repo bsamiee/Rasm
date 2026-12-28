@@ -55,7 +55,7 @@ struct Drawn_outlines {
 
         const Path_tree outlines{tree};
         const float seam = tree->seam;
-        const Surface_location upright = place * float3(1.0F, -1.0F, 1.0F);
+        const Surface_location upright = place * wall_axes;
         const float2 squared(metal::length_squared(repeat[0]), metal::length_squared(repeat[1]));
         const bool2 repeated = squared > 0.0F;
         const float2 turns = metal::floor(safe_div((upright.point.xy - corner) * repeat, squared));
@@ -85,11 +85,9 @@ struct Drawn_unit {
         const float2 along = metal::any(float2(unit.along) != 0.0F) ? float2(unit.along) : float2(1.0F, 0.0F);
         const float4 draws = normal_draws(int4(int(unit.element), 0, 0, 0), cut.seed);
         const float3 laid = normal_draws(int4(int(unit.element), 1, 0, 0), cut.seed).xyz;
-        const auto turned = [](const metal::float2x2 frame, const Surface_location at) { return metal::float3x3(float3(frame[0], 0.0F), float3(frame[1], 0.0F), float3(0.0F, 0.0F, 1.0F)) * at; };
-        const Surface_location upright = place * float3(1.0F, -1.0F, 1.0F);
-        const Surface_location beside{upright.point + float3(copy - float2(unit.middle), 0.0F), upright.dx, upright.dy, upright.outward};
-        const Surface_location within = turned(metal::transpose(rotation(along)), beside);
-        const Surface_location raw = turned(rotation(cut.turn * draws.w), within) * float3(1.0F, -1.0F, 1.0F);
+        const Surface_location beside = (place * wall_axes).shifted(float3(copy - float2(unit.middle), 0.0F));
+        const Surface_location within = turned_by(metal::transpose(rotation(along)), beside);
+        const Surface_location raw = turned_by(rotation(cut.turn * draws.w), within) * wall_axes;
         const float3 size(float2(unit.size), unit.depth);
         return {
             {.own = {.element = unit.element, .place = unit.element, .kind = unit.kind, .lot = unit.lot, .standing = 0.5F + unit.standing},

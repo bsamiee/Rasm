@@ -1,8 +1,6 @@
 #include "followed_rows.hpp"
 
-#include <format>
 #include <iterator>
-#include <string_view>
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/shading/fields/field.h"
@@ -14,7 +12,6 @@ namespace graphics::simulation {
 namespace {
 
 using data::outcomes::borrowed;
-using scheduling::Cause;
 using scheduling::Failure;
 using scheduling::valid;
 
@@ -27,42 +24,14 @@ auto place_of(std::span<const field_picture_slot> known, const field_picture_slo
     return static_cast<std::size_t>(std::ranges::distance(known.begin(), std::ranges::find_if(known, same)));
 }
 
-auto reason_of(field_refusal refusal) -> std::string_view {
-    switch (refusal) {
-    case field_refusal_none:
-        return "is sound";
-    case field_refusal_type:
-        return "is of a kind field_kind does not list";
-    case field_refusal_order:
-        return "reads itself, one after it or one that is not there";
-    case field_refusal_steps:
-        return "takes more steps than one chain holds, and is best prepared as a volume";
-    case field_refusal_places:
-        return "holds more results at once than a chain has places for, and is best prepared as a volume";
-    case field_refusal_record:
-        return "states a list no shader can read";
-    case field_refusal_list:
-        return "varies from place to place, and drives a number that stands for a whole list";
-    case field_refusal_distribution:
-        return "answers at a share of a surface, which a flow does not have";
-    case field_refusal_picture:
-        return "reads one of its figures from a picture, and has none or a volume";
-    case field_refusal_capacity:
-    case field_refusal_memory:
-        return "takes more memory than there is";
-    }
-    __builtin_verbose_trap("simulation", "a chain is refused for a reason no case names");
-}
-
 }
 
 // --- [FIELDS]
 
 Kept_fields::Kept_fields(const simulation_fields& stated) {
     const auto nodes = held_.fields(borrowed(stated.fields, stated.field_count));
-    const std::array own{field_node{.type = field_kind_none, .control_count = static_cast<std::uint32_t>(stated.control_count), .record = nullptr, .controls = stated.controls}};
-    const auto& node = held_.hold(own, [](const field_node&) static { return 0UZ; }).front();
-    stated_ = {.fields = nodes.data(), .field_count = nodes.size(), .controls = node.controls, .control_count = node.control_count};
+    const auto controls = held_.controls(stated.controls, stated.control_count);
+    stated_ = {.fields = nodes.data(), .field_count = nodes.size(), .controls = controls.data(), .control_count = controls.size()};
 }
 
 auto Kept_fields::of(const simulation_fields& stated) -> std::expected<std::shared_ptr<const Kept_fields>, Failure> {
@@ -170,11 +139,8 @@ auto Bound_pictures::handles(const Rows& rows, std::size_t record) const -> std:
 
 // --- [REFUSALS]
 
-auto refusal_of(const field_lowered& lowered) -> Failure {
-    return {
-        .cause = Cause::invalid,
-        .message = lowered.field != 0U ? std::format("field {} of the scene {}", lowered.field, reason_of(lowered.refusal)) : "a shape names a field of the scene, counted from 1"
-    };
+auto refusal_of(scheduling::Control_name fields, const field_lowered& lowered) -> scheduling_refusal {
+    return {.control = fields.text, .value = static_cast<double>(lowered.refusal), .least = 0.0, .most = 0.0, .row = lowered.field, .reserved = 0U};
 }
 
 }

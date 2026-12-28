@@ -74,19 +74,6 @@ struct Color_reading {
     }
 };
 
-struct Pixel_bounds {
-    uint2 first;
-    uint2 end;
-
-    static auto of(const Sample_region region, const uint2 extent) -> Pixel_bounds {
-        const auto inside = [&](const int2 corner) { return metal::min(uint2(metal::max(corner, int2(0))), extent); };
-        const uint2 start = inside(int2(region.left, region.top));
-        return {start, metal::max(inside(int2(region.right, region.bottom)), start)};
-    }
-
-    auto holds(const uint2 at) const -> bool { return metal::all(at >= first && at < end); }
-};
-
 struct Measured_pixel {
     float4 value;
     float weight;

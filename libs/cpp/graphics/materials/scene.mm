@@ -323,7 +323,6 @@ struct material_scene {
         MTLPixelFormat format;
         bool filters;
         id<MTLTexture> _Nullable moving{};
-        id<MTLTexture> _Nullable finished{};
     };
 
     struct Drawn_shot {
@@ -467,7 +466,7 @@ auto repeats(const material_shape& shape, packed_float2 extent) -> bool {
 auto surrounded(const material_shape& shape, const material_environment& around, std::size_t slot) -> std::vector<std::byte> {
     const auto& passes = around.passes;
     const auto stated = [&] {
-        auto key = facts(passes.ground, passes.runoff, passes.rainfall, passes.hardness, passes.finest, around.supply_count);
+        auto key = facts(passes.finest, around.supply_count);
         key.append_range(std::as_bytes(data::outcomes::borrowed(around.supplies, around.supply_count)));
         const auto added = [&](const auto* _Nullable pass) {
             key.append_range(data::outcomes::borrowed(pass).transform([](const auto& held) static { return facts(true, held); }).value_or(facts(false)));
@@ -1864,8 +1863,7 @@ auto denoise(const Drawing& drawing, Schedule& schedule, const Moving_frame& fra
         return denoiser.guides.texture(static_cast<std::size_t>(std::ranges::distance(traced_planes.begin(), std::ranges::find(traced_planes, role, &Traced_plane::role))));
     };
     const bool whole = output.width == shown.width && output.height == shown.height;
-    const bool leads = denoiser.scaler == nullptr || frame.rested || !same(denoiser.enlarged, shown);
-    const bool delivers = !whole || (leads && !library.accepts(output, MTLTextureUsageShaderWrite));
+    const bool leads = !whole || denoiser.scaler == nullptr || frame.rested || !same(denoiser.enlarged, shown);
     auto inside = frame.view;
     inside.corner = {};
 
@@ -1921,48 +1919,36 @@ auto denoise(const Drawing& drawing, Schedule& schedule, const Moving_frame& fra
 
     // --- [FINISHING]
 
-    const auto kept = [&](id<MTLTexture> _Nullable __strong& held, MTLSize extent) {
-        const bool fits = held != nil && held.width == extent.width && held.height == extent.height;
-        const auto make = [&] {
-            return texture(library.queue->memory(), {.format = denoiser.format, .extent = extent, .usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget});
-        };
-        return (fits ? std::expected<id<MTLTexture>, Failure>{held} : make()).transform([&](id<MTLTexture> made) {
-            held = made;
-            return made;
-        });
-    };
-    const auto led = [&](id<MTLTexture> moving, id<MTLTexture> into) {
-        const reconstruction_refinement refinement{
-            .jitter = inside.view.jitter, .frame = frame.rested.value_or(0U), .samples = static_cast<float>(frame.samples), .settled = static_cast<float>(frame.settled)
-        };
-        const std::array given{Given{.role = refinement_role_moving, .image = moving}, Given{.role = refinement_role_light, .image = guide(history_role_light)}};
-        return run_plan<&reconstruction_refinement_plan>(
-            drawing, schedule, refinement, shown, std::span{given}.first(frame.rested ? 2U : 1U), {.role = refinement_role_picture, .image = into}, denoiser.frames);
-    };
-    const auto placed = [&](id<MTLTexture> from) {
-        const auto extent = MTLSizeMake(from.width, from.height, 1U);
-        const auto corner = MTLOriginMake(frame.view.corner.x, frame.view.corner.y, 0U);
-        const auto copy = [=](id<MTL4ComputeCommandEncoder> encoder) {
-            [encoder copyFromTexture:from
-                         sourceSlice:0U
-                         sourceLevel:0U
-                        sourceOrigin:MTLOriginMake(0U, 0U, 0U)
-                          sourceSize:extent
-                           toTexture:output
-                    destinationSlice:0U
-                    destinationLevel:0U
-                   destinationOrigin:corner];
-        };
-        return schedule.run(Command{.touched = {{.resource = from}, {.resource = output, .written = true}}, .encode = copy});
-    };
     const auto moving = [&] {
-        const auto scaled = [&](id<MTLTexture> made) { return enlarged(made).transform([=] { return made; }); };
-        return denoiser.scaler != nullptr ? kept(denoiser.moving, denoiser.enlarged).and_then(scaled) : std::expected<id<MTLTexture>, Failure>{guide(history_role_picture)};
+        const auto make = [&] {
+            return texture(
+                library.queue->memory(), {.format = denoiser.format, .extent = denoiser.enlarged, .usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget});
+        };
+        const auto scaled = [&](id<MTLTexture> made) {
+            denoiser.moving = made;
+            return enlarged(made).transform([=] { return made; });
+        };
+        return denoiser.scaler == nullptr ? std::expected<id<MTLTexture>, Failure>{guide(history_role_picture)}
+                                          : (denoiser.moving != nil ? std::expected<id<MTLTexture>, Failure>{denoiser.moving} : make()).and_then(scaled);
     };
-    const auto shown_in = [&](id<MTLTexture> into) { return leads ? moving().and_then([&](id<MTLTexture> made) { return led(made, into); }) : enlarged(into); };
-    return lit().and_then([&] { return denoiser.filters ? filtered() : std::expected<void, Failure>{}; }).and_then([&] {
-        return !delivers ? shown_in(output) : kept(denoiser.finished, shown).and_then([&](id<MTLTexture> tile) { return shown_in(tile).and_then([&] { return placed(tile); }); });
-    });
+    const auto led = [&](id<MTLTexture> made) {
+        const reconstruction_refinement refinement{
+            .part = {.x = frame.view.corner.x, .y = frame.view.corner.y, .width = static_cast<std::uint32_t>(shown.width), .height = static_cast<std::uint32_t>(shown.height)},
+            .jitter = inside.view.jitter,
+            .frame = frame.rested.value_or(0U),
+            .samples = static_cast<float>(frame.samples),
+            .settled = static_cast<float>(frame.settled)
+        };
+        const std::array reads{Given{.role = refinement_role_moving, .image = made}, Given{.role = refinement_role_light, .image = guide(history_role_light)}};
+        return run_plan<&reconstruction_refinement_plan>(drawing,
+            schedule,
+            refinement,
+            MTLSizeMake(output.width, output.height, 1U),
+            std::span{reads}.first(frame.rested ? 2U : 1U),
+            {.role = refinement_role_picture, .image = output},
+            denoiser.frames);
+    };
+    return lit().and_then([&] { return denoiser.filters ? filtered() : std::expected<void, Failure>{}; }).and_then([&] { return leads ? moving().and_then(led) : enlarged(output); });
 }
 
 // --- [REQUIREMENTS]
@@ -1971,6 +1957,7 @@ auto accepted(const Library& library, std::span<const material_shot> shots, std:
     -> std::expected<void, Failure> {
     const auto radiance = planes.front();
     const auto takes = [&](material_method method) { return std::ranges::contains(shots, method, [](const material_shot& shot) static { return shot.sampling.method; }); };
+    const auto takes_only = [&](material_method method) { return std::ranges::all_of(shots, [method](const material_shot& shot) { return shot.sampling.method == method; }); };
     const auto gathers = [&](id<MTLTexture> plane) {
         const auto format = plane.pixelFormat;
         return library.accepts(plane, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite)
@@ -1999,15 +1986,9 @@ auto accepted(const Library& library, std::span<const material_shot> shots, std:
                ? failure(Cause::invalid, "the picture takes one or more shots side by side, each of one width")
            : radiance.device != library.device()                 ? failure(Cause::invalid, "the picture and the scene use different devices")
            : reflected != nil && takes(material_method_denoised) ? failure(Cause::unsupported, "a denoised picture keeps no mirrored light apart")
-           : (picture.cleaned != nullptr) != (picture.cleaning != nullptr)
-                   || (picture.cleaning != nullptr
-                       && !std::ranges::all_of(
-                           shots, [](const material_shot& shot) static { return shot.sampling.method == material_method_traced; }))
+           : (picture.cleaned != nullptr) != (picture.cleaning != nullptr) || (picture.cleaning != nullptr && !takes_only(material_method_traced))
                ? failure(Cause::invalid, "a cleaned picture needs a filter and shots that are traced")
-           : (!std::ranges::all_of(
-                  shots, [](const material_shot& shot) static { return shot.sampling.method == material_method_denoised; })
-                 && !gathers(radiance))
-                   || (reflected != nil && !gathers(reflected))
+           : !(takes_only(material_method_denoised) ? written(radiance) : gathers(radiance)) || (reflected != nil && !gathers(reflected))
                ? failure(Cause::invalid, "light gathers in a readable and writable RGBA texture, of 32-bit floats for traced light and 16 or 32 for shaded")
            : !std::ranges::all_of(planes.subspan(first_guide, plane_count - first_guide - 1U), written) || !identified || !std::ranges::all_of(planes, matches)
                ? failure(Cause::invalid, "the planes beside the light must be writable at its size, floating point but for the RG32Uint identities")

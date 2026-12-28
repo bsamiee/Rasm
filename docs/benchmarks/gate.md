@@ -106,19 +106,20 @@ Each language records the production change that would slow each benchmark. Rust
 
 Decoders write one name per quantity in every language, `snake_case` with a unit suffix (`_ns`, `_bytes`, `_nj`), counts plural or `_count`:
 
-| [INDEX] | [METRIC]                              | [QUANTITY]                                         |
-| :-----: | :------------------------------------ | :------------------------------------------------- |
-|  [01]   | `wall_ns`, `cpu_ns`, `gpu_ns`         | Wall, CPU, or GPU time                             |
-|  [02]   | `encode_ns`, `cpu_wait_ns`            | Host time encoding GPU work, or waiting for it     |
-|  [03]   | `pass_<label>_ns`, `stage_<label>_ns` | GPU time of one pass or stage                      |
-|  [04]   | `cycles`, `energy_nj`                 | Processor cycles, energy                           |
-|  [05]   | `instructions`                        | Retired instructions                               |
-|  [06]   | `alloc_count`, `alloc_bytes`          | Heap allocations, bytes allocated                  |
-|  [07]   | `peak_bytes`, `live_bytes`            | Heap peak above entry, bytes retained              |
-|  [08]   | `footprint_bytes`                     | Physical footprint within the measured interval    |
-|  [09]   | `resident_peak_bytes`                 | Resident peak of the process                       |
-|  [10]   | `gpu_bytes`, `gpu_passes`             | Submission resource bytes and encoded GPU passes   |
-|  [11]   | `gpu_allocated_bytes`                 | Growth of device allocations across measured calls |
-|  [12]   | `gpu_created_bytes`                   | Bytes of allocations no earlier frame used         |
-|  [13]   | `pipeline_archive_bytes`              | Compiled pipelines of a case                       |
-|  [14]   | `library_bytes`                       | Shader library a case loads from                   |
+| [INDEX] | [METRIC]                      | [QUANTITY]                                              |
+| :-----: | :---------------------------- | :------------------------------------------------------ |
+|  [01]   | `wall_ns`, `cpu_ns`, `gpu_ns` | Wall, CPU, or GPU time                                  |
+|  [02]   | `schedule_ns`                 | Time the driver spends scheduling GPU work              |
+|  [03]   | `cycles`, `energy_nj`         | Processor cycles, energy                                |
+|  [04]   | `instructions`                | Retired instructions                                    |
+|  [05]   | `alloc_count`, `alloc_bytes`  | Heap allocations, bytes allocated                       |
+|  [06]   | `peak_bytes`, `live_bytes`    | Heap peak above entry, bytes retained                   |
+|  [07]   | `footprint_bytes`             | Physical footprint within the measured interval         |
+|  [08]   | `resident_peak_bytes`         | Resident peak of the process                            |
+|  [09]   | `gpu_peak_bytes`              | Most GPU memory the work held at once beyond its inputs |
+|  [10]   | `gpu_allocated_bytes`         | GPU memory held after the measured calls and not before |
+|  [11]   | `pass_<kernel>_ns`            | GPU time of one pass, reported alone                    |
+|  [12]   | `pipeline_archive_bytes`      | Compiled pipelines of a case                            |
+
+- `gpu_ns` runs from the start to the end of the GPU work of one call, as the GPU's own clock states them, less the gaps between its commands
+- Cases of the GPU are judged by `gpu_ns`. A display the machine draws moves `wall_ns`, which counts where a person waits for the call to return

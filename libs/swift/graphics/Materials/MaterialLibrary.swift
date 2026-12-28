@@ -118,7 +118,7 @@ public import ShadingLayout
     public var device: any MTLDevice { queue.device }
 
     public convenience init(
-        folder: URL, queue: any MTL4CommandQueue, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil, memory: scheduling_memory = scheduling_memory()
+        folder: URL, queue: any MTL4CommandQueue, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil, memory: scheduling_memory = unsafe scheduling_memory()
     ) throws(RenderingError) {
         let adjacent = folder.appending(component: "lib\(Self.name).dylib")
         let (binary, resources) =
@@ -134,7 +134,7 @@ public import ShadingLayout
 
     public init(
         binary: URL, shaders: [(library: URL, listing: URL)], queue: any MTL4CommandQueue, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil,
-        memory: scheduling_memory = scheduling_memory()
+        memory: scheduling_memory = unsafe scheduling_memory()
     ) throws(RenderingError) {
         let (module, resolve) =
             switch unsafe NativeLibrary.resolve("material_interface_resolve", as: material_interface_resolver.self, in: binary.path(percentEncoded: false), keepLoaded: true) {
@@ -273,7 +273,22 @@ extension MaterialLibrary.Channel {
 
 // --- [NATIVE] --------------------------------------------------------------------------
 
+protocol LibraryRecord {
+    associatedtype Record: BitwiseCopyable
+
+    @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> Record
+}
+
 extension RecordArena {
+    @unsafe func lowered<Value: LibraryRecord>(_ value: Value?, in library: MaterialLibrary) throws(RenderingError) -> UnsafePointer<Value.Record>? {
+        try unsafe stored(value.map { value throws(RenderingError) in try unsafe value.record(in: library, arena: self) })
+    }
+
+    @unsafe func lowered<Value: LibraryRecord>(_ values: [Value], in library: MaterialLibrary) throws(RenderingError) -> (first: UnsafePointer<Value.Record>?, count: Int) {
+        let records = try values.map { value throws(RenderingError) in try unsafe value.record(in: library, arena: self) }
+        return unsafe (buffer(records), records.count)
+    }
+
     @unsafe func copy<Value: BitwiseCopyable>(_ elements: some Collection<Value>) -> UnsafePointer<Value> {
         let count = elements.count
         let first = unsafe room(count * MemoryLayout<Value>.stride).bindMemory(to: Value.self, capacity: count)

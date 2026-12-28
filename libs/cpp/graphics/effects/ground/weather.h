@@ -165,7 +165,6 @@ struct Settled {
 struct Ground_weather {
     effect_ground ground;
 
-    static constexpr constant float gravity = 9.80665F;
     static constexpr constant float viscosity = 1.0e-6F;
     static constexpr constant float hour = 3.6e6F;
     static constexpr constant float lowest = -3.0F;
@@ -264,8 +263,8 @@ struct Ground_weather {
             const float filled = metal::max(before.stored, metal::min(before.stored + safe_div(rain * seconds, capacity, 1.0F), steady));
             const float excess = metal::fdim(rain, seepage) * metal::smoothstep(0.85F, 1.0F, filled);
             const float soaking = safe_div(metal::fdim(steady, before.stored) * capacity, rain);
-            const float running = metal::powr(3.0F * viscosity * excess * soil.run / (gravity * steep), 1.0F / 3.0F);
-            const float thinned = metal::rsqrt(1.0F / metal::max(before.film * before.film, FLT_MIN) + safe_div(gravity * steep * seconds, viscosity * soil.run));
+            const float running = metal::powr(3.0F * viscosity * excess * soil.run / (standard_gravity * steep), 1.0F / 3.0F);
+            const float thinned = metal::rsqrt(1.0F / metal::max(before.film * before.film, FLT_MIN) + safe_div(standard_gravity * steep * seconds, viscosity * soil.run));
 
             const float level = surface(before.pooled + excess * metal::max(seconds - soaking, 0.0F));
             const float losing = metal::fdim(seepage + air, rain);

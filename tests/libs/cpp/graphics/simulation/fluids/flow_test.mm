@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <numbers>
 #include <numeric>
@@ -55,12 +56,13 @@ auto away(const Setting& setting, std::size_t cell, packed_float3 point) -> floa
 // --- [FLOW]
 
 TEST_CASE_METHOD(Library, "a projected flow carries as much into every free cell as out of it", "[native][gpu][simulation]") {
-    constexpr std::array steps{1UZ, 32UZ, 1024UZ};
-    const auto [solver, blocked] = GENERATE(table<simulation_solver, bool>({{simulation_solver_transform, false}, {simulation_solver_multigrid, false}, {simulation_solver_automatic, true}}));
-    const auto setting = plume(solver, blocked);
+    const auto [solver, blocked, side] = GENERATE(table<simulation_solver, bool, std::uint32_t>(
+        {{simulation_solver_transform, false, 32U}, {simulation_solver_multigrid, false, 32U}, {simulation_solver_multigrid, false, 60U}, {simulation_solver_automatic, true, 32U}}));
+    const std::array steps{1UZ, std::size_t{side}, std::size_t{side} * side};
+    const auto setting = plume(solver, blocked, side);
     const auto velocity = Fluid{*this, setting}.at(0.4, simulation_quantity_velocity);
     const auto gained = [&](std::size_t cell) {
-        const bool inner = std::ranges::all_of(steps, [&](std::size_t step) { return cell / step % 32U > 0U && cell / step % 32U < 31U; });
+        const bool inner = std::ranges::all_of(steps, [&](std::size_t step) { return cell / step % side > 0U && cell / step % side < side - 1U; });
         const bool free =
             std::ranges::all_of(setting.bodies, [&](const simulation_body& body) { return away(setting, cell, body.shape.center) >= body.shape.radius + 2.0F * setting.resolution.cell; });
         const auto through = [&](std::size_t axis) { return velocity[cell + steps[axis]][axis] - velocity[cell][axis]; };

@@ -18,6 +18,7 @@
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/primitives.h"
 #include "measurement.h"
+#include "pyramids.hpp"
 #include "scores.hpp"
 
 #pragma clang assume_nonnull begin

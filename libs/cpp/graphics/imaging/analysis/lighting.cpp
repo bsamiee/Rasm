@@ -442,14 +442,8 @@ auto answered(const imaging_lighting& settings, std::span<const float> table, st
 
 // --- [PASSES]
 
-auto part_of(const imaging_lighting& lighting, const scheduling_request& request) -> Sample_region {
-    const auto [left, top, right, bottom] = lighting.region;
-    return (left | top | right | bottom) == 0 ? Sample_region{.left = 0, .top = 0, .right = static_cast<std::int32_t>(request.width), .bottom = static_cast<std::int32_t>(request.height)}
-                                              : lighting.region;
-}
-
 auto accepted(const imaging_lighting& lighting, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    const auto [left, top, right, bottom] = part_of(lighting, request);
+    const auto [left, top, right, bottom] = region_of(lighting.region, request.width, request.height);
     const bool shaped =
         std::ranges::any_of(std::array{imaging_light_role_subject, imaging_light_role_normals, imaging_light_role_depth}, [&](imaging_light_role role) { return includes(request.held, role); });
     return sized(request)
@@ -520,7 +514,7 @@ auto light_alone(Imaging_measured row) -> Imaging_measured {
 
 auto planned(const imaging_lighting& lighting, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_light_role_readings};
-    const auto region = part_of(lighting, request);
+    const auto region = region_of(lighting.region, request.width, request.height);
     const auto [across, down] = region_extent(region);
     const auto halvings = static_cast<std::uint32_t>(std::bit_width((std::max(across, down) - 1U) / std::uint32_t{imaging_light_longest_side}));
     const auto width = pyramid_level_side(across, halvings);
@@ -533,10 +527,7 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
         const auto held = plan.supplied(role);
         const auto cut = [&] {
             const auto smaller = plan.scratch(plane(format, width, height));
-            const Imaging_pyramid settings{
-                .reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .origin = {static_cast<std::uint32_t>(region.left), static_cast<std::uint32_t>(region.top)}
-            };
-            fill_levels(plan, held, plane(format, across, down), {{.halvings = halvings, .target = smaller, .mip = 0U}}, settings);
+            fill_levels(plan, held, plane(format, across, down), {{.halvings = halvings, .target = smaller, .mip = 0U}}, {.reduction = pyramid_reduction_mean, .region = region});
             return smaller;
         };
         return kept || held == Resource::none ? held : cut();

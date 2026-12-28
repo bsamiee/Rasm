@@ -217,7 +217,7 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
     reporter.SetSynchronousProgressCallbackFunction(
         [](ON__UINT_PTR share, double fraction) static noexcept {
             const std::atomic_ref done{*std::bit_cast<double*>(share)};
-            done.store(std::max(done.load(), fraction));
+            done.store(std::max(done.load(std::memory_order::relaxed), fraction), std::memory_order::relaxed);
         },
         std::bit_cast<ON__UINT_PTR>(request.share));
     return values::Cancellation{request.cancellation}.run([&](ON_Terminator* stop) {

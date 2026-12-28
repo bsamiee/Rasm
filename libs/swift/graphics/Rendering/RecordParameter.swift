@@ -4,7 +4,10 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ListedRecord { static var listing: String { get } }
+public protocol ListedRecord: Ranged where Frame == Void {
+    static var listing: String { get }
+    static var layout: RecordLayout { get }
+}
 
 public struct RecordParameter: Equatable, Sendable {
     public enum Kind: String, Decodable, Sendable { case number, color, choice, part, picture, guide, response, rows, entry, surface, word, field }
@@ -82,9 +85,15 @@ extension ListedRecord where Self: BitwiseCopyable {
         return RecordLayout(of: Self.self).fields.first { field in field.offset == place }?.parameter
     }
 
-    public var refusals: [RenderingError.Refusal] {
+    public static func refusals(of number: some BinaryFloatingPoint, at member: KeyPath<Self, some FieldNumber>) -> [RenderingError.Refusal] {
+        [parameter(member)].compactMap(\.self).compactMap { parameter in parameter.refusal(of: Double(number), at: "\(String(describing: Self.self)).\(parameter.name)") }
+    }
+
+    public static var layout: RecordLayout { RecordLayout(of: Self.self) }
+
+    public func refusals(in _: Void) -> [RenderingError.Refusal] {
         var record = self
-        return RecordLayout(of: Self.self).hold(&record)
+        return Self.layout.hold(&record)
     }
 
     public var held: Self {

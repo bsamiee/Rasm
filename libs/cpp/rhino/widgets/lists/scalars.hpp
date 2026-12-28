@@ -32,6 +32,7 @@ struct Program_reads {
     std::uint64_t digest{};
     bool sights{};
     bool measures{};
+    bool pins{};
     bool varies{};
 };
 

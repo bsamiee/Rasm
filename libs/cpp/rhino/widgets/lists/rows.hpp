@@ -106,6 +106,7 @@ struct Part_facts {
     bool responsive{};
     bool field{};
     bool picture{};
+    bool pinned{};
 
     auto strokes_on(std::uint32_t copy) const& noexcept [[clang::lifetimebound]] -> std::span<const std::uint32_t> { return copy == 0U ? strokes : repeated; }
 

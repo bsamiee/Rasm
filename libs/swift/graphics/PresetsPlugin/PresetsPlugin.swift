@@ -52,8 +52,8 @@ extension Target {
                 return !isListed
                     ? nil
                     : try command(
-                        "Generate the looks and controls of \(layout.name)", layout, "\(layout.name)Presets.swift",
-                        settings: ["LISTING_IMPORTS=\(imports.joined(separator: "\n"))", "LISTING_PROTOCOLS=NativeRecord ListedRecord"], lenders: [lender])
+                        "Generate the looks, controls and choices of \(layout.name)", layout, "\(layout.name)Presets.swift",
+                        settings: ["LISTING_IMPORTS=\(imports.joined(separator: "\n"))", "LISTING_PROTOCOLS=NativeRecord ListedRecord NativeChoice"], lenders: [lender])
             }
         }
         return try (target as? ClangSourceModuleTarget).map { layout in [try command("Generate the limits of \(layout.name)", layout, "limits.cpp")] } ?? presets()

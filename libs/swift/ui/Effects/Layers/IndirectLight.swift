@@ -17,27 +17,27 @@ public import SwiftUI
 
     private func light(in frame: EffectFrame, over pixel: CGFloat) -> effect_indirect_light {
         var sent = light
-        (sent.reach, sent.falloff) = (Float(max(frame.points(reach), 0) / Double(pixel)), Float(max(0, falloff * pixel)))
+        (sent.reach, sent.falloff) = (Float(frame.points(reach) / Double(pixel)), Float(falloff * pixel))
         sent.tint = packed_float3(SIMD3(light.tint.x, light.tint.y, light.tint.z) * max(gain, 0))
         return sent
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         var light = light(in: frame, over: 1)
-        let (reads, levels) = (frame.reads(), light.levels == 0 ? 2 : Int(light.levels))
+        let held = light.held
+        let (reads, levels) = (frame.reads(), held.levels == 0 ? 2 : Int(held.levels))
         let rays = max(1, min(1 << (2 * levels), reads / 4, Int(effect_indirect_light_ray_limit)))
-        let steps = min(Float(reads / rays), Float(effect_indirect_light_step_limit), max(1, (light.reach / Float(max(light.spacing, 1))).rounded(.up)))
+        let steps = min(Float(reads / rays), Float(effect_indirect_light_step_limit), (held.reach / Float(held.spacing)).rounded(.up))
         (light.rays, light.steps) = (UInt32(rays), UInt32(steps))
-        return EffectDraw(light, reach: .square(light.reach))
+        return EffectDraw(light, reach: .square(held.reach))
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (source, destination, space) = (try textures.content(), textures.destination, frame.context.destination)
         try destination.requireExtent(of: [source])
         var light = light(in: frame, over: frame.context.pixelLength)
-        light.reach = max(1, light.reach)
         (light.source, light.destination) = (space.stored(in: source.pixelFormat).displayEncoding, space.stored(in: destination.pixelFormat).displayEncoding)
-        try graph.encode(light.plan(of: source, into: [.picture: destination]))
+        try graph.encode(light.held.plan(of: source, into: [.picture: destination]))
     }
 }
 

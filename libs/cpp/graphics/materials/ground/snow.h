@@ -129,8 +129,10 @@ MEANING("Meters a leaf or a grain of grit stands over the snow beneath it, as mu
         const float3 inclusions = float3(grains.scattering) * settled;
         const float inside = metal::dot(inclusions, float3(1.0F / 3.0F));
         const float forward = metal::mix(asymmetry, grains.asymmetry, safe_div(inside, inside + boundaries));
-        const auto body = grains.attenuating(absorption, inclusions + boundaries, forward).filling(face.surface, metal::max(standing.value, 0.0F));
-        const auto lit = with<&metal_surface_properties::transmission>(recolored(body, body.subsurface.rgb * face.surface.base.rgb), float4(body.transmission.rgb, 0.0F));
+        const float depth = metal::max(standing.value, 0.0F);
+        const material_constituent pack = grains.attenuating(absorption, inclusions + boundaries, forward).solved();
+        const auto body = pack.filling(face.surface, depth);
+        const auto lit = with<&metal_surface_properties::transmission>(recolored(body, pack.over(surface_color(ground.surface), depth) * face.surface.base.rgb), float4(body.transmission.rgb, 0.0F));
         const auto beneath = with<&metal_surface_properties::roughness, &metal_surface_properties::ior, &metal_surface_properties::haze>(ground.surface, lit.roughness, lit.ior, lit.haze);
         const float crystal = metal::max(0.5F * hoar, grain);
         const float facets = hoar > 0.0F ? grown : metal::saturate(faceted / grain);

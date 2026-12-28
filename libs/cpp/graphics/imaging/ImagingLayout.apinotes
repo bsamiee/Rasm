@@ -2,7 +2,6 @@
 Name: ImagingLayout
 Tags:
     - { Name: Print_limit, EnumKind: CFClosedEnum }
-    - { Name: Diffusion_tile, EnumKind: CFClosedEnum }
     - { Name: Screen_tile, EnumKind: CFClosedEnum }
     - { Name: Mark_outline, EnumKind: CFClosedEnum }
     - { Name: Screen_layout, EnumKind: CFClosedEnum }
@@ -20,25 +19,16 @@ Tags:
     - { Name: Measured_column, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reduction, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reading, EnumKind: CFClosedEnum }
-    - { Name: Channel_source_code, EnumKind: CFClosedEnum }
-    - { Name: Lut_interpolation_code, EnumKind: CFClosedEnum }
-    - { Name: Dither_tile, EnumKind: CFClosedEnum }
-    - { Name: Palette_limit, EnumKind: CFClosedEnum }
-    - { Name: Threshold_code, EnumKind: CFClosedEnum }
-    - { Name: Tone_curve_white, EnumKind: CFClosedEnum }
     - { Name: film_stage_code, EnumKind: CFClosedEnum }
     - { Name: film_image_code, EnumKind: CFClosedEnum }
     - { Name: film_light_code, EnumKind: CFClosedEnum }
     - { Name: Film_damage_limit, EnumKind: CFClosedEnum }
     - { Name: film_mark_code, EnumKind: CFClosedEnum }
     - { Name: film_place_code, EnumKind: CFClosedEnum }
-    - { Name: Hatch_layer, SwiftConformsTo: Swift.Equatable }
     - { Name: Video_color_system, EnumKind: CFClosedEnum }
     - { Name: Video_wiring, EnumKind: CFClosedEnum }
     - { Name: Video_scan_mode, EnumKind: CFClosedEnum }
     - { Name: Video_drive, EnumKind: CFClosedEnum }
-    - { Name: Noise_mask_domain_code, EnumKind: CFClosedEnum }
-    - { Name: Noise_mask_limit, EnumKind: CFClosedEnum }
     - { Name: Transport_code, EnumKind: CFClosedEnum }
 Enumerators:
     - { Name: sort_view_run, SwiftName: Spans_parameters.viewRun }

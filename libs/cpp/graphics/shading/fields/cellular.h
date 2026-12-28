@@ -1011,7 +1011,7 @@ static inline auto walled(const Cells<Euclidean_norm, Ranked> cells, const Cell_
     constexpr int N = At::variables;
     const float share = walls.share(cells.weight);
     const auto standing = [&](const uint index, const Walled_cell<N> held) -> Walled_cell<N> {
-        const float size = metal::powr(ratio, float(index));
+        const float size = index > 0U ? metal::powr(ratio, float(index)) : 1.0F;
         const auto place = at.scaled(1.0F / size).branched(index);
         const auto found = cells.nearest()(place);
         const Dual<N> own = found.face(walls);
@@ -1033,7 +1033,7 @@ static inline auto walled(const Cells<Euclidean_norm, Ranked> cells, const Cell_
         };
         return index > 0U ? nested() : Walled_cell<N>{shown, covered, draw};
     };
-    return fold(Steps<most + 1U>(1U + metal::min(sets, most)), Walled_cell<N>{0.0F, 1.0F, 0.0F}, [&](const uint index, const Walled_cell<N> held) {
+    return fold(Steps<most + 1U>(1U + (ratio > 0.0F ? metal::min(sets, most) : 0U)), Walled_cell<N>{0.0F, 1.0F, 0.0F}, [&](const uint index, const Walled_cell<N> held) {
         return held.covered.value > 0.0F ? standing(index, held) : held;
     });
 }

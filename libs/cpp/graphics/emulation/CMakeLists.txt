@@ -1,4 +1,4 @@
-project(rasm-emulation VERSION 0.1.0 DESCRIPTION "Metal shaders compiled as C++ and run on a processor")
+project(rasm-emulation VERSION 0.1.0 DESCRIPTION "Compile Metal shaders as C++ and run them on a processor, without a Mac or a GPU")
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 

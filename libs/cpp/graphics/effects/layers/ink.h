@@ -30,7 +30,7 @@ typedef struct SUBJECT(form) effect_layer_bleed {
     float grain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Ink the hollows of the page keep beyond that, and its hills lose") USUAL(0.0F, 1.0F);
     float depletion PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Ink the middle of a stroke loses to its edge") USUAL(0.0F, 1.0F);
     effect_layer_outline_source source MEANING("Outline the ink is laid in");
-    float flow MEANING("Points over which regions run together");
+    float flow PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points over which regions run together") USUAL(0.0F, 32.0F);
     uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
     uint32_t seed;
     uint32_t reserved[3];

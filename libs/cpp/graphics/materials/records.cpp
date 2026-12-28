@@ -15,6 +15,7 @@
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "following.hpp"
+#include "graphics/shading/fields/paths.h"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
@@ -632,7 +633,26 @@ auto response_members(Response& held, const material_parameter& parameter, std::
     };
 }
 
-auto spelled(const Definition& part, const glz::generic& value) -> std::optional<glz::generic> {
+auto traced(const std::string& path, const std::string& place) -> std::expected<glz::generic, Refusal> {
+    std::vector<field_waypoint> rows(field_path_read(path.data(), path.size(), nullptr, 0U).count);
+    const auto reading = field_path_read(path.data(), path.size(), rows.data(), static_cast<std::uint32_t>(rows.size()));
+    const auto lanes = [](packed_float3 at) static { return glz::generic(glz::generic::array_t{glz::generic(double{at.x}), glz::generic(double{at.y}), glz::generic(double{at.z})}); };
+    const auto listed = [&](const field_waypoint& row) {
+        glz::generic::object_t made{};
+        made["position"] = lanes(row.position);
+        made["facing"] = lanes(row.facing);
+        made["pressure"] = glz::generic(double{row.pressure});
+        made["from"] = glz::generic(static_cast<double>(row.from));
+        made["smoothness"] = glz::generic(double{row.smoothness});
+        return glz::generic(std::move(made));
+    };
+    return reading.stopped == 0U
+               ? std::expected<glz::generic, Refusal>{glz::generic(rows | std::views::transform(listed) | std::ranges::to<glz::generic::array_t>())}
+               : refused(material_refusal_unfit, place, std::format("is no SVG path data from letter {} on, {}", reading.stopped, quoted(path.substr(reading.stopped - 1U, longest_offer))));
+}
+
+auto spelled(const Definition& part, const glz::generic& value, const std::string& place) -> std::optional<std::expected<glz::generic, Refusal>> {
+    const auto* const path = part.name == "field_waypoint" ? value.get_if<std::string>() : nullptr;
     const auto* const rows = value.get_if<glz::generic::array_t>();
     const bool alone = rows != nullptr && !rows->empty() && part.parameters.size() == 1U;
     const bool drawn = alone && part.parameters.front().kind == material_parameter_kind_entry && std::ranges::all_of(*rows, &glz::generic::is_string);
@@ -646,8 +666,16 @@ auto spelled(const Definition& part, const glz::generic& value) -> std::optional
             return entry(glz::generic(letter | std::ranges::to<std::string>()));
         }) | std::ranges::to<glz::generic::array_t>();
     };
-    return drawn ? std::optional{glz::generic(*rows | std::views::transform(letters) | std::views::join | std::ranges::to<glz::generic::array_t>())}
-           : alone && std::ranges::all_of(*rows, &glz::generic::is_number) ? std::optional{glz::generic(*rows | std::views::transform(entry) | std::ranges::to<glz::generic::array_t>())}
+    const auto numbers = [&] {
+        const auto size = std::max(std::size_t{part.parameters.front().lanes}, 1UZ) * std::max(std::size_t{part.parameters.front().count}, 1UZ);
+        return std::views::stride(std::views::indices(rows->size()), static_cast<std::ptrdiff_t>(size)) | std::views::transform([&, size](std::size_t first) {
+            const auto held = std::span{*rows}.subspan(first, std::min(size, rows->size() - first));
+            return entry(size == 1UZ ? held.front() : glz::generic(held | std::ranges::to<glz::generic::array_t>()));
+        }) | std::ranges::to<glz::generic::array_t>();
+    };
+    return path != nullptr ? std::optional{traced(*path, place)}
+           : drawn         ? std::optional{std::expected<glz::generic, Refusal>{glz::generic(*rows | std::views::transform(letters) | std::views::join | std::ranges::to<glz::generic::array_t>())}}
+           : alone && std::ranges::all_of(*rows, &glz::generic::is_number) ? std::optional{std::expected<glz::generic, Refusal>{glz::generic(numbers())}}
                                                                            : std::nullopt;
 }
 
@@ -823,8 +851,8 @@ struct Record_decoder {
 
     auto entries(Value& owner, const material_parameter& parameter, const Definition& part, const glz::generic& stated, const std::string& place, const Value* _Nullable standing) const
         -> std::expected<void, Refusal> {
-        const auto drawing = spelled(part, stated);
-        const glz::generic& value = drawing ? *drawing : stated;
+        const auto drawing = spelled(part, stated, place);
+        const glz::generic& value = drawing && *drawing ? **drawing : stated;
         auto& held = std::get<std::vector<Record>>(owner.held);
         const auto* const usual = standing != nullptr ? std::get_if<std::vector<Record>>(&standing->held) : nullptr;
         const auto most = parameter.count > 0U ? std::size_t{parameter.count} : std::size_t{field_rows_limit};
@@ -856,13 +884,18 @@ struct Record_decoder {
             const auto twice = std::ranges::find_if(named, [&](const std::string& name) { return std::ranges::count(named, name) > 1; });
             return twice == named.end() ? accepted() : refused(material_refusal_repeated, joined(place, *twice), std::format("is named {} twice", quoted(*twice)));
         };
-        const auto outcome = value.is_null() ? restored(held, usual, place)
+        const bool named = !decoder.listed && (decoder.catalog.get().lists.contains(parameter.name) || std::ranges::any_of(part.parameters, is_title));
+        const auto name = [&] {
+            std::ranges::for_each(held, [&](Record& entry) { entry.name = named && entry.name.empty() && !std::ranges::contains(held, entry.base, &Record::name) ? entry.base : entry.name; });
+        };
+        const auto outcome = drawing && !*drawing ? std::expected<void, Refusal>{std::unexpected{drawing->error()}}
+                             : value.is_null()    ? restored(held, usual, place)
                              : row != nullptr && row->size() > most
                                  ? refused(material_refusal_outside, place, std::format("has {} entries and {} fit", row->size(), most), {0.0, static_cast<double>(most)})
                              : row != nullptr    ? replaced()
                              : object != nullptr ? change()
                                                  : refused(material_refusal_unfit, place, std::format("is {}, no list of {}", shown(value), part.name));
-        return outcome.and_then(distinct);
+        return outcome.and_then(distinct).transform(name);
     }
 
     // --- [RECORDS]
@@ -903,8 +936,7 @@ struct Record_decoder {
             const auto* const name = preset ? preset->get_if<std::string>() : nullptr;
             const auto found = name != nullptr && !decoder.listed ? preset_record(decoder.catalog, definition, *name) : std::nullopt;
             const auto lay = [&] {
-                const bool titled = std::ranges::any_of(definition.parameters, is_title);
-                auto kept = titled && held.name.empty() ? *name : std::exchange(held.name, {});
+                auto kept = std::exchange(held.name, {});
                 held = *found;
                 held.name = std::move(kept);
                 std::ranges::for_each(borrowed(standing != nullptr && standing->base == held.base ? standing : nullptr), [&](const Record& usual) { state_changes(held, usual); });
@@ -1067,8 +1099,8 @@ struct Writer {
                     return refused(material_refusal_unfit, spot, std::format("{}, and {} reads {}", needs, laid[reader - 1U].place, reading));
                 };
                 const auto measure = follower.response.measure;
-                return at.list != 0U && (number == 0U || laid[number - 1U].stage != constant_field)
-                           ? refused(material_refusal_unfit, field, "varies over the surface. One list serves the whole surface, so its controls follow a field_value")
+                return at.list != 0U && varies(laid, number)
+                           ? refused(material_refusal_unfit, field, "varies over the surface. One list serves the whole surface, so its controls follow what is the same all over")
                        : whole && reads.reader != 0U                         ? refuse("takes one number for the whole surface", reads.reader, "the surface or its pieces")
                        : once && reads.uneven != 0U                          ? refuse("takes one number for a whole piece", reads.uneven, "what changes inside one. Follow the field that formed it")
                        : measure == field_measure_piece                      ? refused(material_refusal_unfit, spot, "has a knot at a share of the pieces, which no bake counts yet")

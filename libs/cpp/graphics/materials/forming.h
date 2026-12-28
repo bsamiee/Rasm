@@ -16,6 +16,7 @@
 #include "loss.h"
 #include "sampling/pages.h"
 #include "stage.h"
+#include "texel.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -146,6 +147,7 @@ struct Material_host {
     Field_textures textures;
     Bake_pixel texel;
     Pages pages;
+    constant Material_supply* supplies;
     field_reach reach MEANING("field_reach_piece or field_reach_surface where a field is read once for either");
 
     auto once() const -> bool { return reach == field_reach_piece || reach == field_reach_surface; }
@@ -179,18 +181,19 @@ struct Material_host {
         return once() ? whole() : own;
     }
 
-    auto measured(const metal_table_texture map, const float4 absent) const -> Field_sample {
+    MEANING("A property its relief was measured for within a radius, with what is known of the object there. The sky holds the share open in its fourth lane") [[gnu::always_inline]] auto measured(
+        const metal_table_texture map, const uint property, const float radius) const -> Field_sample {
         const Surface_location site = places().site;
         const Raster_place seat = once() ? Raster_place::of(within(site, region), region) : raster_place(texel.pixel, site, region);
+        const bool opens = property == uint(material_property_sky);
         const auto over = [&] {
-            const auto lanes = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
-            return collected<4>([&](const uint lane) { return seat.seen(lanes[lane]); });
+            const auto held = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
+            return collected<4>([&](const uint lane) { return seat.seen(held[lane]) * (opens && lane == 1U ? -1.0F : 1.0F); });
         };
-        const auto found = [&]() -> Field_sample {
-            const auto lanes = material_has_points ? pages().seen(map, within(site, region)) : over();
-            return {lanes[0], lanes[1], lanes[2], lanes[3]};
-        };
-        return metal::is_null_texture(map) ? Field_sample(absent) : found();
+        const auto relief = metal::is_null_texture(map) ? held_lanes(opens ? float4(0.0F, 0.0F, 1.0F, 1.0F) : float4(0.0F)) : material_has_points ? pages().seen(map, within(site, region)) : over();
+        const Supplies known{supplies, seat, region};
+        const auto lanes = opens ? known.opened(relief, radius) : known.within(property, radius, relief);
+        return {lanes[0], lanes[1], lanes[2], lanes[3]};
     }
 };
 
@@ -326,13 +329,14 @@ template <typename... Type>
     const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]],
     constant Material_pages& table [[buffer(material_pages_buffer), function_constant(material_has_points)]],
     const device Material_listed* listed [[buffer(material_listed_buffer), function_constant(material_has_points)]],
-    const device uint* slots [[buffer(material_slots_buffer), function_constant(material_has_points)]]) {
+    const device uint* slots [[buffer(material_slots_buffer), function_constant(material_has_points)]],
+    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
     const Bake_pixel texel{region};
     const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
     const auto past = [&] { return Stage_history{history, texel.index}; };
     const auto run = [&]() __attribute__((always_inline)) {
         const Surface_state held = material_has_losses ? past().given(before[texel.index]) : before[texel.index];
-        const Material_host<decltype(pages)> host{held, surfaces, region, Field_textures::behind(chain, size_of(region)), texel, pages, reach};
+        const Material_host<decltype(pages)> host{held, surfaces, region, Field_textures::behind(chain, size_of(region)), texel, pages, supplies, reach};
         fields_taken(chain, Field_types<Type...>{}, Field_site(host.places().site), host, [&](const uint index, const Field_sample found) {
             after[index * region.stride * region.stride + texel.index] = host.once() ? Field_sample(found.value) : found;
         });

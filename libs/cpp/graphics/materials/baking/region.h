@@ -18,7 +18,7 @@
 
 enum { material_cut_columns = 1024, material_cut_rows = 64, material_reduction_texels = 1024 };
 
-enum { material_supplies_buffer = 13, material_supplies_constant = 5, material_supplies_most = 128 };
+enum { material_supplies_buffer = 13, material_supplies_constant = 5, material_supplies_most = 128, material_supply_lanes = 5 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,7 +40,7 @@ typedef struct Material_region {
     uint32_t margin;
     float spacing MEANING("Meters from one place of the cut to the next");
     float stretch MEANING("Most a regular spacing may change by to close the tile");
-    float finest MEANING("Smallest radius the shape of the relief is measured at, 0 for a flat surface");
+    float finest MEANING("Smallest of the radii a surface holds its convexity at, 0 where a pass measures none");
     uint32_t whole;
     uint32_t lane MEANING("Lane of the property water carried off");
     uint32_t windowed MEANING("1 where a map measured over a window is bound, 0 where it covers the whole domain");
@@ -54,17 +54,17 @@ typedef struct Material_region {
 } Material_region;
 
 typedef struct Material_supply {
-    metal_table_texture map;
-    uint32_t property MEANING("Rows of one property follow each other, the smallest radius first");
+    metal_table_texture map MEANING("A texture of whole numbers for an identity");
+    uint32_t property MEANING("Rows of one property follow each other, the smallest radius first and those of one radius as they were given");
     uint32_t finished MEANING("1 for the finished surface, 0 for the object alone");
     float radius MEANING("Meters it was measured within, 0 for no size");
-    uint32_t channels MEANING("Channel each lane of the property is read from, a byte for each");
-    float scale MEANING("Value of a lane for each unit stored, 0 for a lane no channel holds")[4];
-    float bias[4];
+    uint32_t channels MEANING("Channel each lane of the property is read from, then that of the share it covers, 4 bits for each");
+    float scale MEANING("Value of a lane for each unit stored, 0 for a lane no channel holds")[material_supply_lanes];
+    float bias[material_supply_lanes];
 } Material_supply;
 
 static_assert(sizeof(Material_region) == 184U && __builtin_offsetof(Material_region, rows) == 96U);
-static_assert(sizeof(Material_supply) == 56U);
+static_assert(sizeof(Material_supply) == 64U);
 
 #ifdef __METAL_VERSION__
 
@@ -169,61 +169,87 @@ static inline auto values_of(const metal::array<Dual<2>, 4> lanes) -> float4 { r
 
 // --- [SUPPLIES]
 
-static inline auto combine_curvatures(const float2 relief, const float2 object) -> float2 {
-    const float2 spans(relief.x - relief.y, object.x - object.y);
-    const float narrowing = safe_div(spans.x * spans.y, spans.x + spans.y + metal::length(spans));
-    return relief + object + float2(-narrowing, narrowing);
-}
-
-struct Supplied {
-    float4 value;
-    bool finished;
-};
-
-template <typename Read>
-struct Supplies {
-    constant Material_supply* rows;
-    Read read MEANING("Four channels of a map at the place in view");
-
-    auto lanes(const uint index) const -> metal::array<Dual<2>, 4> {
-        constant Material_supply& row = rows[index];
-        const auto held = read(row.map);
-        return collected<4>([&](const uint lane) { return held[row.channels >> (8U * lane) & 3U] * row.scale[lane] + row.bias[lane]; });
-    }
-
-    auto opens(const uint index) const -> bool { return index == 0U || rows[index - 1U].property != rows[index].property; }
-
-    auto within(const uint property, const float radius, const float4 absent) const -> Supplied {
-        constexpr uint none = ~0U;
-        const uint found = fold(Steps<material_supplies_most>(material_supply_count), none, [&](const uint index, const uint held) {
-            return rows[index].property == property && (held == none || rows[held].radius < radius) ? index : held;
-        });
-        return found != none ? Supplied{values_of(lanes(found)), rows[found].finished != 0U} : Supplied{absent, false};
-    }
-
-    auto sky(const float4 relief) const -> float4 {
-        const float3 square(0.0F, 0.0F, 1.0F);
-        const Supplied way = within(material_property_sky, 0.0F, float4(square, 0.0F));
-        const Supplied open = within(material_property_visibility, 0.0F, float4(1.0F));
-        const float3 toward = way.finished ? way.value.xyz : relief.xyz + way.value.xyz - square;
-        return float4(safe_normalize(toward), open.finished ? open.value.x : relief.w * open.value.x);
-    }
-
-    auto convexity(const float2 relief, const float radius) const -> float2 {
-        const Supplied object = within(material_property_convexity, radius, float4(0.0F));
-        return object.finished ? object.value.xy : combine_curvatures(relief, object.value.xy);
-    }
-};
-
-template <typename Read>
-Supplies(constant Material_supply*, Read) -> Supplies<Read>;
-
 static inline auto held_lanes(const float4 lanes) -> metal::array<Dual<2>, 4> {
     return collected<4>([&](const uint lane) { return Dual<2>(lanes[lane]); });
 }
 
-static inline auto supplied_over(constant Material_supply* const rows, const Raster_place seat, const constant Material_region& region) {
-    return Supplies{rows, [=, &region](const metal_table_texture map) { return spanning_duals(map, seat, region); }};
-}
+struct Supplied {
+    metal::array<Dual<2>, 4> lanes;
+    Dual<2> share MEANING("Share of the place it says something of") = 1.0F;
+};
+
+struct Supplies {
+    constant Material_supply* rows;
+    Raster_place seat;
+    constant Material_region& region;
+
+    // --- [READS]
+
+    MEANING("Nothing where it holds no number") auto lanes(const uint index) const -> Supplied {
+        constant Material_supply& row = rows[index];
+        const auto held = spanning_duals(row.map, seat, region);
+        const auto lane = [&](const uint at) { return held[row.channels >> (4U * at) & 3U] * row.scale[at] + row.bias[at]; };
+        const auto stated = collected<4>(lane);
+        return present(values_of(stated)) ? Supplied{stated, saturate(lane(4U))} : Supplied{{}, 0.0F};
+    }
+
+    auto name(const uint index) const -> uint {
+        constant Material_supply& row = rows[index];
+        const auto names = *reinterpret_cast<constant metal::texture2d<uint, metal::access::read>*>(&row.map);
+        const uint2 extent = texture_extent(names);
+        return names.read(Raster_place{seat.at * float2(extent) / float2(extent_of(region))}.texel(region.domain, extent))[row.channels & 3U];
+    }
+
+    // --- [JOINS]
+
+    MEANING("What a property is where the object alone has one value and the relief on it another") static auto joined(
+        const uint property, const metal::array<Dual<2>, 4> relief, const metal::array<Dual<2>, 4> object) -> metal::array<Dual<2>, 4> {
+        const auto bent = [&] {
+            const Dual<2> own = relief[0] - relief[1];
+            const Dual<2> other = object[0] - object[1];
+            const Dual<2> narrowing = safe_div(own * other, own + other + sqrt(squared(own) + squared(other)));
+            return metal::array<Dual<2>, 4>{{relief[0] + object[0] - narrowing, relief[1] + object[1] + narrowing, relief[2], relief[3]}};
+        };
+        return property == uint(material_property_sky)          ? collected<4>([&](const uint lane) { return relief[lane] + object[lane] - float(lane == 2U); })
+               : property == uint(material_property_visibility) ? collected<4>([&](const uint lane) { return relief[lane] * object[lane]; })
+               : property == uint(material_property_convexity)  ? bent()
+                                                                : object;
+    }
+
+    MEANING("A property within a radius, over what the relief alone has: between the supplies next below and above that size, the later over the earlier of one size, each where it covers") auto
+    within(const uint property, const float radius, const metal::array<Dual<2>, 4> relief) const -> metal::array<Dual<2>, 4> {
+        const Steps<material_supplies_most> count(material_supply_count);
+        const float2 sizes = fold(count, float2(-1.0F), [&](const uint index, const float2 held) {
+            const float own = rows[index].radius;
+            return rows[index].property == property ? metal::select(held, float2(own), bool2(held.x < 0.0F || own <= radius, held.y < radius)) : held;
+        });
+        const auto at = [&](const float size) {
+            return fold(count, relief, [&](const uint index, const metal::array<Dual<2>, 4> held) {
+                const auto laid = [&] {
+                    const Supplied own = lanes(index);
+                    const auto met = rows[index].finished != 0U ? own.lanes : joined(property, relief, own.lanes);
+                    return collected<4>([&](const uint lane) { return mix(held[lane], met[lane], own.share); });
+                };
+                return rows[index].property == property && rows[index].radius == size ? laid() : held;
+            });
+        };
+        const float share = sizes.x > 0.0F && sizes.y > sizes.x ? metal::log2(radius / sizes.x) / metal::log2(sizes.y / sizes.x) : float(sizes.y > sizes.x);
+        const auto between = [&] {
+            const auto narrow = at(sizes.x);
+            const auto wide = at(sizes.y);
+            return collected<4>([&](const uint lane) { return mix(narrow[lane], wide[lane], share); });
+        };
+        return share > 0.0F ? between() : at(sizes.x);
+    }
+
+    auto opened(const metal::array<Dual<2>, 4> relief, const float radius = INFINITY) const -> metal::array<Dual<2>, 4> {
+        const auto way = within(material_property_sky, radius, relief);
+        const auto open = within(material_property_visibility, radius, {{relief[3]}});
+        const float scale = safe_div(1.0F, metal::length(values_of(way).xyz));
+        return {{way[0] * scale, way[1] * scale, way[2] * scale, open[0]}};
+    }
+
+    auto convexity(const float2 relief, const float radius) const -> float2 { return values_of(within(material_property_convexity, radius, held_lanes(float4(relief, 0.0F, 0.0F)))).xy; }
+};
 
 #endif

@@ -22,6 +22,7 @@
 
 #include "arguments.hpp"
 #include "buffers.h"
+#include "data/outcomes/requirements.hpp"
 #include "errors.h"
 #include "errors.hpp"
 #include "sdk.h"

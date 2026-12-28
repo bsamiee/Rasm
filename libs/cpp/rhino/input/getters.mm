@@ -12,7 +12,6 @@
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <utility>
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/requirements.hpp"

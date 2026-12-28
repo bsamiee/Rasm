@@ -9,7 +9,43 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constant bool plates [[function_constant(imaging_dither_constant_plates)]];
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct Rounding_step {
+    float4 code;
+    float4 nearer;
+    float4 way;
+    float4 share;
+};
+
+struct Front_row {
+    int row;
+    int distance;
+    int way;
+    int length;
+    int phase;
+
+    static auto heading(const int row) -> int { return 1 - 2 * (row & 1); }
+
+    static auto of(const uint index, const Diffusion_pass pass, const int first_row) -> Front_row {
+        constexpr int rows = diffusion_front_rows;
+        const int distance = int(pass.distance);
+        const int shift = pass.run == 0U ? rows : 0;
+        const bool on_line = distance % rows == 0;
+        const int way = on_line ? 0 : 1 - 2 * int(index & 1U);
+        const int length = on_line ? diffusion_front_line : diffusion_front_run;
+        const int row = ((first_row + shift) & (-2 * rows)) - shift + 2 * rows * int(on_line ? index : index / 2U) + (on_line ? 1 : way) * distance;
+        return {row, distance, way, length, int(pcg(uint3(uint(row), pass.run, 0U)).x) & (length - 1)};
+    }
+
+    auto first_place(const int first_column, const int width) const -> int { return ((heading(row) > 0 ? first_column : 1 - first_column - width) + phase) & -length; }
+
+    auto column(const int place) const -> int { return heading(row) * (place - phase); }
+};
 
 struct Void_candidates {
     float4 density;
@@ -54,64 +90,142 @@ struct Void_candidates {
 
 // --- [ERROR_DIFFUSION]
 
-[[kernel, required_threads_per_threadgroup(dither_tile_rows, 1, 1)]] void imaging_diffused(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    metal::texture2d<float, metal::access::read> entries [[texture(2)]],
-    constant imaging_diffusion& diffusion [[buffer(0)]],
-    threadgroup metal::packed_float3* const carry [[threadgroup(0)]],
-    const uint2 group [[threadgroup_position_in_grid]],
-    const uint lane [[thread_index_in_threadgroup]]) {
+[[kernel]] void imaging_diffused(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read_write> errors [[texture(1)]],
+    metal::texture2d<float, metal::access::read> input [[texture(2)]],
+    metal::texture2d<float, metal::access::read> entries [[texture(3)]],
+    metal::texture2d<float, metal::access::sample> standing [[texture(4)]],
+    metal::texture2d<float, metal::access::read_write> laid [[texture(5)]],
+    constant imaging_dither& settings [[buffer(0)]],
+    constant Diffusion_pass& pass [[buffer(1)]],
+    const uint lane [[thread_index_in_threadgroup]],
+    const uint2 size [[threads_per_threadgroup]]) {
+    constexpr float sparse = 0.1F;
+    constexpr float opening_width = 0.5F;
+    constexpr float zero_code = 128.0F / 255.0F;
     threadgroup float4 cached[palette_limit_cached];
-    const Worker worker{lane, dither_tile_rows};
-    const Quantized held = diffusion.rounding;
-    const uint2 reach(diffusion.columns, diffusion.rows);
+    constant imaging_error_diffusion& spread = settings.errors;
+    const Quantized held = settings.rounding;
     const bool open = metal::is_null_texture(entries);
     const uint colors = open ? 0U : table_size(entries);
-    const auto known = cached_table(cached, entries, worker, [held](const float4 entry) { return float4(rgb_to_oklab(held.light(entry.rgb)), 0.0F); });
-    const metal::float2x3 limits(held.light(float3(0.0F)), held.light(float3(1.0F)));
-    const auto matched = [&](const float3 light) {
-        const float3 sought = rgb_to_oklab(light);
-        return table_entry(entries, nearest_entry(colors, [&](const uint at) { return metal::distance_squared(sought, known(at).rgb); })).rgb;
+    const auto known = cached_table(cached, entries, {lane, size.x * size.y}, [held](const float4 entry) { return float4(rgb_to_oklab(held.light(entry.rgb)), 0.0F); });
+    const auto lit = [&](const float4 code) { return plates ? code : float4(held.light(code.rgb), 0.0F); };
+    const float4 darkest = lit(float4(0.0F));
+    const float4 brightest = lit(float4(1.0F));
+    const auto between_levels = [&](const float4 light) {
+        const float4 bounded = metal::clamp(light, darkest, brightest);
+        const float4 scaled = held.max_code * metal::saturate(plates ? bounded : float4(transfer_encoded(bounded.rgb, held.curve), 0.0F));
+        const float4 below = metal::min(metal::floor(scaled), metal::max(held.max_code - 1.0F, 0.0F));
+        const float4 nearer = lit(below / held.max_code);
+        const float4 way = lit((below + 1.0F) / held.max_code) - nearer;
+        return Rounding_step{below / held.max_code, nearer, way, safe_div(light - nearer, way)};
     };
-    const uint2 extent = texture_extent(output);
-    const uint before = uint(held.dither.offset);
-    const uint2 start = grid_group(group, uint2(dither_tile_rows, 1U)) * uint2(dither_tile_width, dither_tile_height);
-    const uint2 end = metal::min(start + uint2(dither_tile_width, dither_tile_height), extent);
-    const uint2 origin = metal::subsat(start, uint2(dither_tile_apron));
-    const uint2 size = metal::min(uint2(end.x + dither_tile_apron, end.y), extent) - origin;
-    const uint lag = metal::clamp(reach.x, 1U, metal::min(size.x, uint(dither_tile_reach)));
-    const uint rows = metal::clamp(reach.y, 1U, size.y);
-    const auto slot = [&](const uint2 at) { return at.y % rows * size.x + at.x; };
-    each_share<dither_tile_span>(rows * size.x, worker, [&](const uint index) { carry[index] = metal::packed_float3(0.0F); });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const auto placed = [&](const uint2 local) {
-        const uint2 at = origin + local;
-        const float4 source = input.read(at);
-        const float coverage = association(source.a);
-        const auto rounded = [&] {
-            const float3 light = metal::clamp(held.light(metal::saturate(source.rgb / coverage)) + float3(carry[slot(local)]) / coverage, limits[0], limits[1]);
-            const float3 entry = open ? quantized(transfer_encoded(light, held.curve), held.max_code, float3(0.0F), [&](const float3 code) { return held.light(code); }) : matched(light);
-            return coverage * metal::float2x3(entry, light - held.light(entry));
+    const auto nearest = [&](const float4 light) {
+        const float3 sought = rgb_to_oklab(metal::clamp(light, darkest, brightest).rgb);
+        const float4 code = table_entry(entries, nearest_entry(colors, [&](const uint at) { return metal::distance_squared(sought, known(at).rgb); }));
+        return Rounding_step{code, lit(code), float4(0.0F), float4(0.0F)};
+    };
+    const auto between_entries = [&](const float4 light) {
+        const Rounding_step first = nearest(light);
+        const float3 away = light.rgb - first.nearer.rgb;
+        const float4 farther = fold(Steps<palette_limit_entries>(colors), float4(0.0F), [&](const uint at, const float4 best) {
+            const float3 way = held.light(table_entry(entries, at).rgb) - first.nearer.rgb;
+            const float share = safe_div(metal::dot(way, away), metal::length_squared(way));
+            return share > best.w ? float4(way, share) : best;
+        });
+        return Rounding_step{first.code, first.nearer, float4(farther.rgb, 0.0F), float4(farther.w)};
+    };
+    const auto rounded = [&](const float4 light) {
+        const auto leveled = [&] {
+            const Rounding_step step = between_levels(light);
+            const float4 up = float4(step.share >= 0.5F);
+            return Rounding_step{step.code + up / held.max_code, step.nearer + up * step.way, float4(0.0F), float4(0.0F)};
         };
-        const metal::float2x3 coded = source.a > 0.0F ? rounded() : metal::float2x3(source.rgb, float3(0.0F));
-        const float3 error = held.amount * coded[1];
-        carry[slot(local)] = metal::packed_float3(0.0F);
-        metal::all(at >= start && at < end) ? output.write(float4(coded[0], source.a), at) : void();
-        each(Steps<palette_limit_weights>(metal::any(error != 0.0F) ? reach.x * metal::min(rows, size.y - local.y) : 0U), [&](const uint tap) {
-            const uint2 step(tap % reach.x, tap / reach.x);
-            const uint first = step.y == 0U ? before + 1U : metal::subsat(before, local.x);
-            const auto spread = [&] {
-                threadgroup metal::packed_float3& target = carry[slot(local + step - uint2(before, 0U))];
-                target = metal::packed_float3(float3(target) + error * diffusion.weights[tap]);
+        return open ? leveled() : nearest(light);
+    };
+    const uint2 extent = texture_extent(errors);
+    const float2 ratio = float2(texture_extent(input)) / float2(extent);
+    const int2 origin(held.dither.first_column, held.dither.first_row);
+    const uint2 thread = grid_position();
+    const Front_row row = Front_row::of(thread.y, pass, origin.y);
+    const bool opens = row.distance == 0;
+    const int first_place = row.first_place(origin.x, int(extent.x)) + int(thread.x) * row.length;
+    const uint own = spread.offset + 1U;
+    const uint ahead = spread.columns - own;
+    const uint later = spread.columns * (pass.rows - 1U);
+    const auto weighed = [&](const uint from, const uint count) {
+        return fold(Steps<palette_limit_weights>(count), 0.0F, [&](const uint tap, const float sum) { return sum + spread.weights[from + tap]; });
+    };
+    const float whole = held.amount * weighed(own, ahead + later);
+    const float across = weighed(spread.columns, metal::min(later, spread.columns * uint(int(diffusion_front_rows) - row.distance)));
+    const auto inside = [&](const int2 at) { return metal::all(at >= 0) && metal::all(at < int2(extent)); };
+    const auto placed = [&](const uint place) { return int2(row.column(first_place + int(place)), row.row) - origin; };
+    const auto stored = [](const float4 error) { return plates ? 0.25F * error + zero_code : error; };
+    const auto restored = [](const float4 kept) { return plates ? 4.0F * (kept - zero_code) : kept; };
+    const auto arriving = [&](const int2 at) {
+        return fold(Steps<2U>(), float4(0.0F), [&](const uint side, const float4 other) {
+            const int back = 2 * int(side) - 1;
+            const auto taken = [&](const uint tap, const float4 sum) {
+                const int step = int(tap / spread.columns) + 1;
+                const int source = at.y + back * step;
+                const int2 from(at.x - Front_row::heading(source + origin.y) * (int(tap % spread.columns) - int(spread.offset)), source);
+                const bool passes = inside(from) && (opens ? pass.run > 0U : step <= row.distance);
+                return passes ? sum + spread.weights[spread.columns + tap] * restored(errors.read(uint2(from))) : sum;
             };
-            (step.x >= first && step.x < size.x + before - local.x) ? spread() : void();
+            return fold(Steps<palette_limit_weights>(row.way == back ? 0U : later), other, taken);
         });
     };
-    each(Steps<dither_tile_span + dither_tile_reach*(dither_tile_rows - 1U)>(size.x + lag * (size.y - 1U)), [&](const uint step) {
-        const uint first = metal::subsat(step + lag, size.x) / lag;
-        each_share<1U>(metal::subsat(metal::min(size.y, step / lag + 1U), first), worker, [&](const uint row) { placed(uint2(step - lag * (first + row), first + row)); });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    });
+    const auto diffuse = [&] {
+        const Steps<diffusion_front_line> places(uint(row.length));
+        metal::array<float4, diffusion_front_line> passed;
+        const auto mean = [&] {
+            const float count = fold(places, 0.0F, [&](const uint place, const float sum) { return sum + float(inside(placed(place))); });
+            return fold(places, float4(0.0F), [&](const uint place, const float4 sum) { return sum + passed[place]; }) / metal::max(count, 1.0F);
+        };
+        each(places, [&](const uint place) {
+            const int2 at = placed(place);
+            passed[place] = inside(at) ? arriving(at) : float4(0.0F);
+        });
+        const float4 handed = opens ? mean() : float4(0.0F);
+        const float4 phases = unit_draws(uint(row.row), spread.seed);
+        const auto round_pixel = [&](const uint place, const int2 at, const float4 beside) {
+            const float4 source = plates ? area_average(input, shading::sample_position(uint2(at)) * ratio, metal::max(ratio, 1.0F)) : input.read(uint2(at));
+            const float coverage = plates ? 1.0F : association(source.a);
+            const float4 tone = plates ? source : lit(metal::saturate(source / coverage));
+            const Rounding_step step = open ? between_levels(tone) : between_entries(tone);
+            const float4 rarity = metal::saturate(metal::min(step.share, 1.0F - step.share)) / sparse;
+            const float4 width = metal::max(1.0F - rarity, metal::max(spread.jitter, opens ? opening_width : 0.0F));
+            const float4 even = lanes_of<4, float>([&](const int channel) { return golden_sequence(uint(at.x + origin.x), phases[channel]); });
+            const float4 draws = (opens ? even : unit_draws(int4(at + origin, 0, 0), spread.seed)) - 0.5F;
+            const float4 along = fold(
+                Steps<palette_limit_weights>(metal::min(ahead, place)), float4(0.0F), [&](const uint tap, const float4 sum) { return sum + spread.weights[own + tap] * passed[place - 1U - tap]; });
+            const float4 arrived = opens ? metal::saturate(1.0F - 0.5F * rarity) * (passed[place] - handed) : passed[place];
+            const float4 settled =
+                (metal::is_null_texture(standing) ? float4(0.0F) : restored(standing.sample(edge_linear, shading::sample_position(uint2(at)) / float(diffusion_front_rows)))) / coverage;
+            const float4 wanted = metal::clamp(tone + settled + (along + arrived) / coverage, 2.0F * darkest - brightest, 2.0F * brightest - darkest);
+            const int2 behind = at - int2(0, row.way == 0 ? 1 : row.way);
+            const float4 above = opens || metal::is_null_texture(laid) || !inside(behind) ? tone : laid.read(uint2(behind));
+            const float4 pull = spread.clustering * (0.5F * ((place == 0U ? tone : beside) + above) - tone);
+            const Rounding_step shown = rounded(wanted + width * (open ? draws : draws.xxxx) * step.way + pull);
+            const bool covered = plates || source.a > 0.0F;
+            const float onward = weighed(own, metal::min(ahead, uint(row.length) - 1U - place));
+            passed[place] = covered ? safe_div(whole * coverage, onward + across) * (wanted - settled - shown.nearer) : float4(0.0F);
+            const float4 finished = plates ? metal::select(shown.code, tone, tone <= 0.0F || tone >= 1.0F) : covered ? float4(shown.code.rgb * coverage, source.a) : source;
+            metal::is_null_texture(output) ? void() : output.write(finished, uint2(at));
+            metal::is_null_texture(laid) ? void() : laid.write(shown.nearer, uint2(at));
+            return shown.nearer;
+        };
+        fold(places, float4(0.0F), [&](const uint place, const float4 beside) {
+            const int2 at = placed(place);
+            return inside(at) ? round_pixel(place, at, beside) : beside;
+        });
+        const float4 halved = opens ? 0.5F * mean() : float4(0.0F);
+        each(places, [&](const uint place) {
+            const int2 at = placed(place);
+            inside(at) ? errors.write(stored(passed[place] - halved), uint2(at)) : void();
+        });
+    };
+    inside(int2(0, row.row - origin.y)) ? diffuse() : void();
 }
 
 // --- [RANKING]

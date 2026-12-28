@@ -510,7 +510,7 @@ auto Motion_start::at(const Reader& reader, const rhino_motion& motion, std::spa
     const ON_Plane plane = local ? held() : motion.kind == rhino_motion_kind_outward ? station_of(reader, motion) : frame_at(reader, motion);
     Motion_axes frame{.plane = plane, .directions = axes_of(plane), .slots = {}, .count = static_cast<std::size_t>(std::popcount(motion.axes))};
     std::ranges::copy(std::views::indices(frame.slots.size()) | std::views::filter([axes = motion.axes](std::size_t axis) { return (axes & (1U << axis)) != 0U; }), frame.slots.begin());
-    auto track = motion.kind == rhino_motion_kind_along ? track_of(reader, motion.rail).transform([](const Track& rail) static { return rail; }) : std::nullopt;
+    auto track = motion.kind == rhino_motion_kind_along ? track_of(reader.in_world(), motion.rail).transform([](const Track& rail) static { return rail; }) : std::nullopt;
     const auto length = track.and_then([](const Track& rail) {
         double measured{};
         return rail.by_length && rail.curve->GetLength(&measured) && std::isnormal(measured) ? std::optional{measured} : std::nullopt;

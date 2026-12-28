@@ -12,7 +12,7 @@ internal struct HeldRecord<Record: BitwiseCopyable>: Sendable {
     init(_ record: Record) { bytes = withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) } }
 
     var record: Record {
-        get { bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } }
+        get { unsafe bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } }
         set { self = Self(newValue) }
     }
 }
@@ -34,9 +34,7 @@ internal struct SkyTextures: Sendable {
         return UInt32(place + 1)
     }
 
-    mutating func followed<Record: BitwiseCopyable>(
-        _ form: Record, _ members: [FieldMember<Record>], at time: Double, on device: (any MTLDevice)?
-    ) throws(RenderingError) -> Followed? {
+    mutating func followed<Record: BitwiseCopyable>(_ form: Record, _ members: [FieldMember<Record>], at time: Double, on device: (any MTLDevice)?) throws(RenderingError) -> Followed? {
         switch (members.isEmpty, device) {
         case (true, _): return nil
         case (false, nil): throw .unmet(.requiredInput)
@@ -78,13 +76,16 @@ internal struct SkyTextures: Sendable {
 
     public var decks: [Deck]
     public var textures: [any MTLTexture]
+    public var lamps: [metal_light] = []
 
     @safe public var drawing: effect_cloud_drawing {
         get { unsafe held.record }
         set { unsafe held.record = newValue }
     }
 
-    @safe public init(_ decks: [Deck], drawn drawing: effect_cloud_drawing = unsafe .live, reading textures: [any MTLTexture] = []) { unsafe (self.decks, held, self.textures) = (decks, HeldRecord(drawing), textures) }
+    @safe public init(_ decks: [Deck], drawn drawing: effect_cloud_drawing = unsafe .live, reading textures: [any MTLTexture] = []) {
+        unsafe (self.decks, held, self.textures) = (decks, HeldRecord(drawing), textures)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -94,10 +95,8 @@ internal struct SkyTextures: Sendable {
 extension Clouds.Deck: @unsafe FieldFollower {
     public func formed(by levels: [shading_weather_level], deriving derived: effect_cloud_derived_flags = .all) -> Self {
         var deck = self
-        deck.form = unsafe levels.withUnsafeBufferPointer { levels in
-            unsafe levels.baseAddress.map { first in
-                unsafe withUnsafePointer(to: form) { form in unsafe effect_cloud_formed(form, first, levels.count, derived) }
-            } ?? form
+        unsafe deck.form = levels.withUnsafeBufferPointer { levels in
+            unsafe levels.baseAddress.map { first in unsafe withUnsafePointer(to: form) { form in unsafe effect_cloud_formed(form, first, levels.count, derived) } } ?? form
         }
         return deck
     }
@@ -111,17 +110,18 @@ extension Clouds.Deck: @unsafe FieldFollower {
         var record = unsafe form
         unsafe (record.paint.inks, record.paint.glow) = (rows(inks), rows(glow))
         switch unsafe form.body {
-        case .streaks:
-            unsafe record.streaks.path = effect_cloud_station_rows(first: arena.list(path).map { first in unsafe UnsafePointer(first) }, count: UInt32(clamping: path.count), offset: 0)
+        case .streaks: unsafe record.streaks.path = effect_cloud_station_rows(first: arena.list(path).map { first in unsafe UnsafePointer(first) }, count: UInt32(clamping: path.count), offset: 0)
         case .updrafts, .sheet, .volume, .noise: ()
         }
-        return unsafe record
+        return unsafe record.held
     }
 }
 
 // --- [DRAWINGS]
 
 extension Clouds {
+    internal var refusals: [RenderingError.Refusal] { unsafe drawing.refusals + decks.flatMap { deck in unsafe deck.form.refusals } }
+
     internal var isMoving: Bool { unsafe drawing.half_life > 0 || decks.contains(where: \.isMoving) }
 
     internal func bound(at time: Double, on device: (any MTLDevice)?, among textures: inout SkyTextures) throws(RenderingError) -> [SkyTextures.Followed?] {
@@ -131,7 +131,7 @@ extension Clouds {
         return rows
     }
 
-    @unsafe internal func withDrawing<Answer>(_ rows: [SkyTextures.Followed?], at time: Double, _ read: (UnsafePointer<effect_cloud_drawing>) -> Answer) -> Answer {
+    @unsafe internal func withDrawing<Answer>(_ rows: [SkyTextures.Followed?], at time: Double, after interval: Double, _ read: (UnsafePointer<effect_cloud_drawing>) -> Answer) -> Answer {
         let arena = RecordArena()
         let records = unsafe decks.map { deck in unsafe deck.record(in: arena) }
         let follows = unsafe zip(decks, rows).map { deck, row in
@@ -144,7 +144,8 @@ extension Clouds {
         let steps = Int64(exactly: (240 * time).rounded()) ?? 0
         var stated = unsafe drawing
         unsafe (stated.decks, stated.following) = (arena.list(records).map { first in unsafe UnsafePointer(first) }, arena.list(follows).map { first in unsafe UnsafePointer(first) })
-        unsafe (stated.count, stated.frame) = (UInt32(clamping: decks.count), stated.frame &+ UInt32(truncatingIfNeeded: steps))
-        return unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: stated, read) }
+        unsafe (stated.count, stated.frame, stated.interval) = (UInt32(clamping: decks.count), stated.frame &+ UInt32(truncatingIfNeeded: steps), Float(interval))
+        unsafe (stated.lamps, stated.lamp_count) = (arena.list(lamps).map { first in unsafe UnsafePointer(first) }, UInt32(clamping: lamps.count))
+        return withExtendedLifetime(arena) { unsafe withUnsafePointer(to: stated.held, read) }
     }
 }

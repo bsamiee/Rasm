@@ -14,9 +14,9 @@ extension Hatching {
         let fields = owned.merging(guides.roles(from: imaging_hatching_role.guides).merging(pictures) { guide, _ in guide }.mapValues(Optional.some)) { ground, _ in ground }
         return Pass.Plan(reading: fields.mapValues { field in field.map { .texture($0) } }, writing: [.drawing: .texture(drawing)], stream: stream, step: step, library: .imaging) {
             request, storage, size, refusal in
-            unsafe layers.withUnsafeBufferPointer { rows in
+            layers.withUnsafeBufferPointer { rows in
                 let work = unsafe imaging_hatching_work(hatching: self, layers: rows.baseAddress, layer_count: UInt32(rows.count))
-                return unsafe withUnsafePointer(to: work) { work in unsafe imaging_hatching_plan(work, request, storage, size, refusal) }
+                return withUnsafePointer(to: work) { work in unsafe imaging_hatching_plan(work, request, storage, size, refusal) }
             }
         }
     }

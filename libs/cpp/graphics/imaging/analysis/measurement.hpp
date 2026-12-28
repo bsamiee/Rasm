@@ -3,8 +3,6 @@
 #include "measurement.h"
 
 #ifndef __METAL_VERSION__
-#include <algorithm>
-#include <array>
 #include <cstdint>
 #include <span>
 
@@ -64,10 +62,6 @@ struct Measured_pictures {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-constexpr auto region_extent(const Sample_region& region) -> std::array<std::uint32_t, 2> {
-    return {static_cast<std::uint32_t>(std::max(region.right - region.left, 0)), static_cast<std::uint32_t>(std::max(region.bottom - region.top, 0))};
-}
 
 inline auto rank_table(const imaging_ranks& ranks) -> scheduling_resource { return scheduling::plane(scheduling_format_rgba32_float, static_cast<std::uint32_t>(ranks.count), 1U); }
 

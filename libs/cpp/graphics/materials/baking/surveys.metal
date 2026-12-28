@@ -10,33 +10,15 @@
 #include "graphics/shading/textures.h"
 #include "region.h"
 
-namespace {
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto supplied_under(constant Material_supply* const rows, const Relief_domain domain, constant metal_grid_origin* const raster, const uint2 pixel) {
-    const uint2 extent(raster[1].x, raster[1].y);
-    const float2 at = shading::sample_position((uint2(raster[0].x, raster[0].y) + pixel) % extent) / float2(extent);
-    return Supplies{rows, [=](const metal_table_texture map) { return held_lanes(bilinear(map, at * float2(texture_extent(map)), domain.across, domain.down)); }};
-}
-
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void material_supplied(metal::texture2d<float, metal::access::read_write> map [[texture(0)]],
-    constant float2& measured [[buffer(0)]],
-    constant Relief_domain& domain [[buffer(1)]],
-    constant metal_grid_origin* raster [[buffer(2)]],
+[[kernel]] void material_open_sky(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> relief [[texture(1)]],
+    constant Material_region& region [[buffer(2)]],
     constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
     const uint2 pixel = grid_position();
-    const float4 relief = map.read(pixel);
-    const auto known = supplied_under(supplies, domain, raster, pixel);
-    const auto opened = [&] {
-        const float4 sky = known.sky(float4(raster_up(relief.xyz), relief.w));
-        return float4(raster_up(sky.xyz), sky.w);
-    };
-    map.write(measured.x > 0.0F ? opened() : float4(known.convexity(relief.xy, measured.y), relief.zw), pixel);
+    const Supplies known{supplies, Raster_place{shading::sample_position(pixel)}, region};
+    output.write(float4(known.opened(held_lanes(relief.read(pixel)))[3].value), pixel);
 }
 
 [[kernel]] void material_surrounded(metal::texture2d<float, metal::access::sample> sky [[texture(0)]],
@@ -64,32 +46,26 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
         const auto nearest = [&](const float2 at, const Relief_domain domain, const auto image) { return Raster_place{at}.texel(domain, texture_extent(image)); };
         const auto spread = [&](const auto image) { return spanning_duals(image, seat, region); };
         const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
+        const Supplies known{supplies, seat, region};
         const auto measured = [&] {
-            const auto around = supplied_over(supplies, seat, region);
             const float2 pitch = material_has_points ? float2(1.0F) : float2(region.domain.texel_size);
             return fold(Steps<material_shape_scales>(), held.surroundings.shapes, [&](const uint scale, metal::array<Surface_shape, material_shape_scales> shapes) {
                 const float radius = metal::ldexp(region.finest, int(material_shape_octaves * scale));
                 const Dual<2> relief = material_has_points ? pages().relief(heights, within(held.site, region), radius) : relief_dual(heights, region.measured, windowed, radius);
-                shapes[scale] = {safe_div(relief.slope, pitch), around.convexity(principal_curvature(relief, pitch).convexity, radius)};
+                shapes[scale] = {safe_div(relief.slope, pitch), known.convexity(principal_curvature(relief, pitch).convexity, radius)};
                 return shapes;
             });
         };
         const auto opened = [&] {
-            struct Opening {
-                float3 sky;
-                Differential visibility;
-            };
-
-            const auto paged = [&]() -> Opening {
-                const auto lanes = pages().seen(sky, within(held.site, region));
-                return {safe_normalize(values_of(lanes).xyz), lanes[3]};
-            };
-            const auto over = [&]() -> Opening {
+            const auto& around = held.surroundings;
+            const auto over = [&] {
                 const float4 found = sky.read(nearest(windowed, region.measured, sky));
                 const float2 rate = 0.5F * central_difference([&](const float2 at) { return domain_sample(sky, region.measured, at, 0.0F).w; }, windowed, 1.0F);
-                return {raster_up(found.xyz), seat.seen(Dual<2>(found.w, rate))};
+                const auto lanes = held_lanes(float4(raster_up(found.xyz), 0.0F));
+                return metal::array<Dual<2>, 4>{{lanes[0], lanes[1], lanes[2], seat.seen(Dual<2>(found.w, rate))}};
             };
-            return metal::is_null_texture(sky) ? Opening{held.surroundings.sky, held.surroundings.visibility} : material_has_points ? paged() : over();
+            const auto joined = [&] { return known.opened(material_has_points ? pages().seen(sky, within(held.site, region)) : over()); };
+            return metal::is_null_texture(sky) ? metal::array<Dual<2>, 4>{{around.sky.x, around.sky.y, around.sky.z, around.visibility.field()}} : joined();
         }();
         const auto carried = [&] { return material_has_points ? values_of(spread(washed)) : washed.read(nearest(windowed, region.measured, washed)); };
         const auto named = [&] { return regions.read(nearest(seat.at * float2(texture_extent(regions)) / float2(extent_of(region)), region.domain, regions)).x; };
@@ -102,16 +78,18 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
                 &Surface_surroundings::visibility,
                 &Surface_surroundings::shapes,
                 &Surface_surroundings::finest,
+                &Surface_surroundings::narrowest,
                 &Surface_surroundings::runoff,
                 &Surface_surroundings::loose,
                 &Surface_surroundings::water,
                 &Surface_surroundings::worn,
                 &Surface_surroundings::washed,
                 &Surface_surroundings::region>(held.surroundings,
-                opened.sky,
-                opened.visibility,
+                values_of(opened).xyz,
+                opened[3],
                 region.finest > 0.0F ? measured() : held.surroundings.shapes,
                 region.finest > 0.0F ? region.finest : held.surroundings.finest,
+                region.finest > 0.0F ? region.finest : held.surroundings.narrowest,
                 metal::is_null_texture(runoff) ? held.surroundings.runoff : flowing(),
                 loose,
                 water,

@@ -13,7 +13,7 @@ public import VectorLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @safe public final class MaterialProgram: Sendable {
-    @MemberwiseInit(.public) public struct Domain: Sendable {
+    @MemberwiseInit(.public) public struct Domain: @unsafe LibraryRecord, Sendable {
         public var placement: material_placement
         public var width: Int
         public var height: Int
@@ -43,13 +43,13 @@ public import VectorLayout
         }
     }
 
-    @MemberwiseInit(.public) public struct Supply: Sendable {
+    @MemberwiseInit(.public) public struct Supply: @unsafe LibraryRecord, Sendable {
         @Init(label: "_") public var texture: any MTLTexture
         @Init(label: "as") public var lanes: MaterialLanes
         @Init(label: "within") public var radius: Float = 0
         public var basis: material_supply_basis = .finished
 
-        @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_supply {
+        @unsafe func record(in library: MaterialLibrary, arena _: RecordArena) throws(RenderingError) -> material_supply {
             let stated = try lanes.record
             return try unsafe material_supply(texture: library.opaque(texture), lanes: stated.lanes, lane_count: stated.count, radius: radius, basis: basis, reserved: 0)
         }
@@ -73,13 +73,13 @@ public import VectorLayout
         public var flatness: Float = 0
     }
 
-    @MemberwiseInit(.public) public struct Outline: Sendable {
+    @MemberwiseInit(.public) public struct Outline: @unsafe LibraryRecord, Sendable {
         public enum Source: Equatable, Sendable { case mask(Mask), drawing(Drawing) }
 
         @Init(label: "_") public var source: Source
         public var stock: Region_stock = Region_stock()
 
-        @unsafe fileprivate func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_outline {
+        @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_outline {
             var outline = unsafe material_outline()
             unsafe outline.stock = stock
             switch source {
@@ -98,7 +98,7 @@ public import VectorLayout
         }
     }
 
-    @MemberwiseInit(.public) public struct Environment: Sendable {
+    @MemberwiseInit(.public) public struct Environment: @unsafe LibraryRecord, Sendable {
         public var supplies: [Supply] = []
         public var relaxation: Relief_relaxation? = nil
         public var exposure: Relief_sky_view? = nil
@@ -106,19 +106,14 @@ public import VectorLayout
         public var wash: material_wash? = nil
         public var grouping: material_grouping? = nil
         public var outline: Outline? = nil
-        public var ground: (any MTLTexture)? = nil
-        public var runoff: (any MTLTexture)? = nil
-        public var rainfall: (any MTLTexture)? = nil
-        public var hardness: (any MTLTexture)? = nil
         public var finest: Float = 0
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_environment {
             let passes = try unsafe material_passes(
                 relaxation: arena.stored(relaxation), exposure: arena.stored(exposure), weathering: arena.stored(weathering), wash: arena.stored(wash), grouping: arena.stored(grouping),
-                outline: arena.stored(outline.map { outline throws(RenderingError) in try unsafe outline.record(in: library, arena: arena) }), ground: ground.map(library.opaque), runoff: runoff.map(library.opaque),
-                rainfall: rainfall.map(library.opaque), hardness: hardness.map(library.opaque), finest: finest, reserved: 0)
-            let stated = try unsafe supplies.map { supply throws(RenderingError) in try unsafe supply.record(in: library) }
-            return unsafe material_environment(supplies: arena.buffer(stated), supply_count: stated.count, passes: passes)
+                outline: arena.lowered(outline, in: library), finest: finest, reserved: 0)
+            let stated = try unsafe arena.lowered(supplies, in: library)
+            return unsafe material_environment(supplies: stated.first, supply_count: stated.count, passes: passes)
         }
     }
 
@@ -235,8 +230,9 @@ extension MaterialProgram.Environment: Equatable {
             case (nil, _?), (_?, nil): false
             }
         }
-        return one.supplies == other.supplies && same(one.relaxation, other.relaxation) && same(one.exposure, other.exposure) && same(one.weathering, other.weathering) && same(one.wash, other.wash)
-            && same(one.grouping, other.grouping) && one.outline == other.outline && one.finest == other.finest
-            && [one.ground, one.runoff, one.rainfall, one.hardness].elementsEqual([other.ground, other.runoff, other.rainfall, other.hardness], by: ===)
+        let passes: [Bool] = [
+            same(one.relaxation, other.relaxation), same(one.exposure, other.exposure), same(one.weathering, other.weathering), same(one.wash, other.wash), same(one.grouping, other.grouping)
+        ]
+        return passes.allSatisfy(\.self) && one.finest == other.finest && one.supplies == other.supplies && one.outline == other.outline
     }
 }

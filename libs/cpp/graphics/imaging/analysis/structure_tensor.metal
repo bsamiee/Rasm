@@ -9,7 +9,6 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant uint stated_source [[function_constant(structure_constant_source)]];
-constant uint structure_source = is_function_constant_defined(stated_source) ? stated_source : uint(structure_source_picture);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -17,6 +16,7 @@ constant uint structure_source = is_function_constant_defined(stated_source) ? s
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> outlines [[texture(2)]]) {
     constexpr float strongest = 4096.0F;
+    const uint structure_source = is_function_constant_defined(stated_source) ? stated_source : uint(structure_source_picture);
     const uint2 position = grid_position();
     const float2 at = shading::sample_position(position);
     const float2 extent = float2(texture_extent(source));

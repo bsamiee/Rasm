@@ -9,6 +9,6 @@ extension imaging_foreground {
 
     public func plan(of picture: any MTLTexture, matte: any MTLTexture, giving role: imaging_foreground_role = .cutout, into colors: any MTLTexture) -> Pass.Plan {
         let reading: [imaging_foreground_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .matte: .texture(matte)]
-        return Pass.Plan(imaging_foreground_plan, self, reading: reading, writing: [role: .texture(colors)], library: .imaging)
+        return Pass.Plan(unsafe imaging_foreground_plan, self, reading: reading, writing: [role: .texture(colors)], library: .imaging)
     }
 }

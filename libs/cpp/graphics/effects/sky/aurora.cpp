@@ -27,12 +27,13 @@ using scheduling::every;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
+using scheduling::standing_whole;
 using scheduling::within;
 using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto heights_table = plane(scheduling_format_rgba32_float, 64U, 256U);
+constexpr auto heights_table = standing_whole(plane(scheduling_format_rgba32_float, 64U, 256U));
 constexpr packed_float3 green_light{.x = 5.66e-2F, .y = 2.559e-1F, .z = -3.23e-2F};
 constexpr packed_float3 red_light{.x = 3.679e-1F, .y = -3.08e-2F, .z = -3.6e-3F};
 constexpr packed_float3 nitrogen_light{.x = 3.449e-1F, .y = -6.66e-2F, .z = 4.105e-1F};
@@ -90,17 +91,17 @@ auto planned(const effect_aurora& aurora, const scheduling_request& request) -> 
     Plan plan{request, effect_aurora_role_picture};
     return drawable(aurora, plan.holds(effect_aurora_role_current)).transform([&] {
         const auto drawing = drawing_of(aurora, request);
-        const auto painted = [&](effect_aurora_role role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };
+        const auto painted = [&](effect_aurora_role role) { return plan.supplied(role, standing_whole(plane(scheduling_format_any, 0U, 0U))); };
         const auto output = [&](effect_aurora_role role, scheduling_format format) { return plan.wants(role) ? as_role(role, plan.picture(format)) : scheduling_resource{}; };
         const auto footprint = plan.run({.function = "effect_aurora_footprint", .weight = 8.0F},
-            as_role(effect_aurora_role_footprint, plane(scheduling_format_rgba16_float, aurora.resolution, aurora.resolution)),
+            as_role(effect_aurora_role_footprint, standing_whole(plane(scheduling_format_rgba16_float, aurora.resolution, aurora.resolution))),
             {.resources = {painted(effect_aurora_role_current), painted(effect_aurora_role_energy)}, .records = {curtains_of(aurora, drawing)}});
         const auto heights = plan.prepared(effect_aurora_role_heights, heights_table, [](Plan& made) static {
             return made.run({.function = "effect_aurora_heights", .weight = 64.0F}, as_role(effect_aurora_role_heights, heights_table));
         });
         plan.output({.function = "effect_aurora", .weight = static_cast<float>(aurora.samples)},
             std::array{output(effect_aurora_role_picture, scheduling_format_any), output(effect_aurora_role_light, scheduling_format_rgba16_float)},
-            {.resources = {footprint, heights, plan.supplied(effect_aurora_role_depth), plan.supplied(effect_aurora_role_scene)}, .records = {Record{drawing}}});
+            {.resources = {footprint, heights, plan.supplied(effect_aurora_role_depth), plan.supplied(effect_aurora_role_scene)}, .records = {Record{drawing}}, .reach = {scheduling::Reach{}}});
         return std::move(plan);
     });
 }

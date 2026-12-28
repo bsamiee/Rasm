@@ -247,7 +247,11 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
             const float4 draws = unit_draws(words);
             const float own = unit_draws(uint2(words.x << 16U)).x;
             const float2 center = lattice.cell * (cell + 0.5F + straying * (draws.xy - 0.5F));
-            const Dual<2> inside = area.field != 0U ? area(Surface_location{float3(center, 0.0F), float3(sides[0], 0.0F), float3(sides[1], 0.0F)}) : Dual<2>(1.0F);
+            const auto over = [&] {
+                return area(with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy, &Surface_location::curvature>(
+                    at, float3(center, 0.0F), float3(sides[0], 0.0F), float3(sides[1], 0.0F), metal::float3x3(0.0F)));
+            };
+            const Dual<2> inside = area.field != 0U ? over() : Dual<2>(1.0F);
             const float2 inward = inside.slope / size;
             const float beside = bordering && metal::any(inward != 0.0F) ? metal::precise::atan2(-inward.x, inward.y) : 0.0F;
             const float turned = swing * (2.0F * draws.z - 1.0F) + turn.mean(center, sides) + beside;

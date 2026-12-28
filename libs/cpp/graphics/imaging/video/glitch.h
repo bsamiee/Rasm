@@ -111,7 +111,17 @@ typedef struct SUBJECT(age) Glitch {
 
 static_assert(sizeof(Glitch) == 456U && alignof(Glitch) == 8U);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Whether its blocks change anything of the picture") [[gnu::always_inline]] static inline bool imaging_glitch_breaks(const Glitch glitch) {
+    const bool bends = glitch.stops != 0.0F && (glitch.luma != 0.0F || glitch.chroma != 0.0F);
+    const bool moves = glitch.shift.x != 0.0F || glitch.shift.y != 0.0F || glitch.freeze.x != 0.0F || glitch.freeze.y != 0.0F;
+    return bends || moves || glitch.wraps != 0.0F || glitch.carried != 0.0F;
+}
+
 #ifndef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(open))) imaging_glitch_role : uint32_t {
     imaging_glitch_role_picture MEANING("Picture before the damage, in display code values, premultiplied"),
@@ -135,6 +145,10 @@ static_assert(sizeof(imaging_glitch) == 464U && alignof(imaging_glitch) == 8U);
 
 [[gnu::nothrow]] MEANING("Pass that breaks a picture into moved blocks, torn lines, split channels and bent signal") size_t imaging_glitch_plan(
     const imaging_glitch* glitch, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Whether a pixel of a picture this wide and high can visit every place its scattered blocks ask for. Past that blocks would go missing. "
+                         "Where not, the refusal names the control to change, its value and the nearest one that passes. imaging_glitch_plan refuses the same way") bool
+imaging_glitch_fits(const Glitch* glitch, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 
@@ -196,9 +210,7 @@ template <typename Read, typename Drag>
         const Scatter_numbers there = read(blocks, middle);
         return levels > 0U && chance.x < there.density ? broken(whole, draws(cell.size, 2), at - middle, there.gain, 1.0F) : whole;
     };
-    const bool bends = stops != 0.0F && metal::any(float2(luma, chroma) != 0.0F);
-    const bool breaks = bends || wraps != 0.0F || carried != 0.0F || metal::any(float4(shift, freeze) != 0.0F);
-    const Damage damage = !breaks ? Damage{float4(0.0F), 0.0F} : layout == imaging_glitch_layout_nested ? nested() : scattered();
+    const Damage damage = !imaging_glitch_breaks(*this) ? Damage{float4(0.0F), 0.0F} : layout == imaging_glitch_layout_nested ? nested() : scattered();
 
     // --- [LINES]
 

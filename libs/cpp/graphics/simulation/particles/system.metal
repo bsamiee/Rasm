@@ -34,11 +34,6 @@ struct Particle_fields {
     auto placed(const Field_site at, const field_basis basis) const -> Field_site { return within.placed(at, basis); }
 
     auto surface(const uint number) const { return within.surface(number); }
-
-    template <typename Map>
-    auto measured(const Map map, const float4 otherwise) const -> Field_sample {
-        return within.measured(map, otherwise);
-    }
 };
 
 static inline auto textures_of(const thread Particle_fields& host) -> Field_textures { return host.within.textures; }

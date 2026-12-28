@@ -474,7 +474,7 @@ auto release_selected(CRhinoDoc& doc, const CRhinoMorphControl& control, std::sp
     const auto serial = control.RuntimeSerialNumber();
     const auto release = [&](const ON_SimpleArray<const CRhinoObject*>& targets) {
         auto selection = selected_in(document, [](auto selected) static { return selected | std::views::transform(selection_of) | std::ranges::to<std::vector>(); });
-        selection.append_range(targets | std::views::transform(borrowed<const CRhinoObject>) | std::views::join | std::views::filter([](const CRhinoObject& target) static {
+        selection.append_range(targets | values::present_objects | std::views::filter([](const CRhinoObject& target) static {
             return target.IsSelected(true) == 0 && target.IsHighlighted(true) != 0;
         }) | std::views::transform(selection_of));
         const auto restore = boost::scope::make_scope_exit([&] noexcept { values::contain([&] { restore_selection(document, selection); }); });

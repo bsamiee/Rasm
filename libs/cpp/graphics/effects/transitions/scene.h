@@ -77,7 +77,7 @@ typedef struct SUBJECT(motion) effect_transition_frame {
     uint32_t taps PARAMETER(parameter_unit_one, 1U, effect_transition_limit_taps, "Moments and lens points one pixel averages") USUAL(1U, 32U);
     uint32_t seed SEED("Draw of every random choice");
     uint32_t index SUPPLIED("Number of the shown frame, so noise moves between frames");
-    uint32_t mirrored MEANING("1 to run the change from right to left, with the pictures upright");
+    uint32_t mirrored PARAMETER(parameter_unit_one, 0U, 1U, "Runs the change from right to left, with the pictures upright");
     uint32_t reserved[3];
 } effect_transition_frame;
 
@@ -144,8 +144,8 @@ typedef struct SUBJECT(motion) effect_transition_wipe {
     float cell_angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of the first side of that hole") USUAL(-3.1415927F, 3.1415927F);
     float influence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the guide against the outline");
     packed_float2 light PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of the first picture, by its sRGB level, that changes first and last. Equal numbers read the guide picture instead");
-    uint32_t hexagonal MEANING("Six-sided pieces in place of squares");
-    uint32_t inverted MEANING("Runs the wipe from its end");
+    uint32_t hexagonal PARAMETER(parameter_unit_one, 0U, 1U, "Six-sided pieces in place of squares");
+    uint32_t inverted PARAMETER(parameter_unit_one, 0U, 1U, "Runs the wipe from its end");
     uint32_t reserved;
 } effect_transition_wipe;
 

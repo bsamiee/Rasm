@@ -21,6 +21,9 @@
         "zincite": { "fresh": { "color": [0.42, 0.43, 0.44], "roughness": 0.5 }, "aged": { "color": [0.3, 0.31, 0.32], "roughness": 0.6 }, "turning": 1.0, "scattering": 60000.0, "porosity": 0.1, "ior": 2.0 },
         "brass_oxide": { "fresh": { "color": [0.24, 0.13, 0.05], "roughness": 0.42 }, "aged": { "color": [0.1, 0.06, 0.03], "roughness": 0.4 }, "turning": 6.0, "scattering": 120000.0, "porosity": 0.08, "ior": 2.35 },
         "salt": { "fresh": { "color": [0.85, 0.85, 0.82], "roughness": 0.9 }, "aged": { "color": [0.72, 0.71, 0.66], "roughness": 0.95 }, "turning": 10.0, "scattering": 60000.0, "porosity": 0.7, "ior": 1.49, "fuzz": 0.2 },
+        "limescale": { "source": "Calcite in crystals near 1 um. Its light is estimated so that 6 um hide a face", "fresh": { "color": [0.72, 0.71, 0.68], "roughness": 1.0 }, "scattering": 500000.0, "porosity": 0.5, "ior": 1.59 },
+        "kitchen_grease": { "source": "Cooking fat set by heat and air. Index of a drying oil, its color and its light estimated", "fresh": { "color": [0.62, 0.42, 0.14], "roughness": 0.35 }, "aged": { "color": [0.3, 0.16, 0.045], "roughness": 0.45 }, "turning": 4.0, "scattering": 12000.0, "ior": 1.47 },
+        "skin_grease": { "source": "Drops of fat and sweat with air between them. Estimated to turn back 7% of the light under a full ridge", "fresh": { "color": [0.75, 0.72, 0.66], "roughness": 0.42 }, "scattering": 100000.0, "porosity": 0.5, "ior": 1.46 },
         "ice_crystals": { "fresh": { "color": [0.9, 0.94, 0.97], "roughness": 0.4 }, "scattering": 6666.6667, "ior": 1.3098 },
         "house_dust": { "source": "100 m2 of shadow a kilogram and 500 kg in a cubic meter", "fresh": { "color": [0.33, 0.29, 0.25], "roughness": 1.0 }, "scattering": 50000.0, "porosity": 0.811321, "ior": 1.5 },
         "city_grit": { "source": "45 m2 of shadow a kilogram and 700 kg in a cubic meter", "fresh": { "color": [0.16, 0.145, 0.13], "roughness": 1.0 }, "scattering": 31500.0, "porosity": 0.735849, "ior": 1.5 }
@@ -33,15 +36,12 @@
             "fall": 54.0,
             "years": 0.076,
             "settling": 0.8,
-            "gathering": 1.6,
-            "reach": 0.004,
+            "preference": { "pit": 1.6, "reach": 0.004, "clustering": 0.7, "cluster": 0.12 },
             "grain": 0.00022,
             "specks": 0.35,
-            "unevenness": 0.7,
-            "patch": 0.12,
             "seed": 8
         },
-        "city_sill": { "synonyms": ["dirty", "grimy", "sooty"], "base": "household", "lint": { "density": 0.002 }, "matter": "city_grit", "fall": 150.0, "years": 10.0, "settling": 0.95, "reach": 0.008, "grain": 0.0003, "specks": 0.5, "unevenness": 0.4, "patch": 0.05, "seed": 9 },
+        "city_sill": { "synonyms": ["dirty", "grimy", "sooty"], "base": "household", "lint": { "density": 0.002 }, "matter": "city_grit", "fall": 150.0, "years": 10.0, "settling": 0.95, "preference": { "reach": 0.008, "clustering": 0.4, "cluster": 0.05 }, "grain": 0.0003, "specks": 0.5, "seed": 9 },
         "open_ledge": { "synonyms": ["street dust"], "base": "city_sill", "rains": 110.0, "washed": 0.98, "blown": 10.0, "seed": 11 },
         "road_salt": {
             "synonyms": ["salt stain", "dried brine", "white road", "salt residue"],
@@ -50,15 +50,23 @@
             "fall": 20000.0,
             "years": 0.00274,
             "settling": 0.3,
-            "gathering": 2.0,
-            "reach": 0.004,
+            "preference": { "pit": 2.0, "reach": 0.004, "clustering": 1.0, "cluster": 0.3 },
             "grain": 0.0003,
             "specks": 0.4,
-            "unevenness": 1.0,
-            "patch": 0.3,
             "seed": 12
         },
-        "attic_beam": { "base": "household", "fall": 10.0, "years": 60.0, "unevenness": 0.5, "seed": 10 }
+        "kitchen_grease": {
+            "synonyms": ["grease film", "sticky wall", "wall behind a stove"],
+            "source": "Fumes of cooking that settle on every face alike. How much is an estimate",
+            "matter": "kitchen_grease",
+            "fall": 100.0,
+            "years": 3.0,
+            "preference": { "reach": 0.004, "clustering": 0.5, "cluster": 0.15 },
+            "grain": 0.0004,
+            "specks": 0.1,
+            "seed": 13
+        },
+        "attic_beam": { "base": "household", "fall": 10.0, "years": 60.0, "preference": { "clustering": 0.5 }, "seed": 10 }
     },
     "material_wiping": { "fingertip": { "synonyms": ["smudge", "smear"], "width": 0.013, "margin": 0.0015, "left": 0.05, "streak": 0.0005, "streaking": 0.6, "heaped": 0.5, "seed": 1 }, "cloth": { "width": 0.1, "margin": 0.01, "left": 0.12, "streak": 0.003, "streaking": 0.9, "heaped": 0.05, "seed": 2 } },
     "material_fingerprints": {
@@ -80,8 +88,8 @@
             "margin": 0.24,
             "strain": 0.0002,
             "unevenness": 0.25,
-            "grease": { "color": [0.75, 0.72, 0.66], "roughness": 0.42 },
-            "hiding": 0.1,
+            "matter": "skin_grease",
+            "thickness": 7e-7,
             "seed": 3
         }
     }
