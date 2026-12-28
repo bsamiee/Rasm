@@ -155,9 +155,7 @@ public static unsafe class AttributeSteps {
     private static Step<ObjectAttributes> Choice<TSource, T>(
         Sourced<TSource, T> choice, TSource own, Func<ObjectAttributes, (TSource Source, T Value)> read, Action<ObjectAttributes, (TSource Source, T Value)> write)
         where TSource : struct, Enum where T : notnull
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => choice.Over(read(staged), own)).Bind(next => IO.lift(() => write(staged, next)))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => choice.Matches(read(row), own)),
-        };
+        => Step.Write<ObjectAttributes>(staged => IO.lift(() => choice.Over(read(staged), own)).Bind(next => IO.lift(() => write(staged, next)))) with { Holds = row => choice.Matches(read(row), own) };
 
     public static Step<ObjectAttributes> Linetype(RhinoDoc doc, LinetypeRef linetype)
         => Step.Write<ObjectAttributes>(staged => linetype.Apply(doc, staged));
@@ -166,9 +164,7 @@ public static unsafe class AttributeSteps {
         => Step.Write<ObjectAttributes>(staged => style.Apply(doc, staged));
 
     public static Step<ObjectAttributes> Hatch(HatchAppearance appearance)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => appearance.Apply(staged))) with {
-            Holds = Some(appearance.Matches),
-        };
+        => Step.Write<ObjectAttributes>(staged => IO.lift(() => appearance.Apply(staged))) with { Holds = appearance.Matches };
 
     public static Step<ObjectAttributes> Material(RhinoDoc doc, ObjectMaterial material)
         => Step.Write<ObjectAttributes>(staged => material.Apply(doc, staged));
@@ -186,9 +182,7 @@ public static unsafe class AttributeSteps {
             .Bracket());
 
     public static Step<ObjectAttributes> RemoveMaterial(Guid plugIn)
-        => Step.Of<ObjectAttributes>(staged => staged.MaterialRefs.Remove(plugIn)) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(staged => !staged.MaterialRefs.ContainsKey(plugIn)),
-        };
+        => Step.Of<ObjectAttributes>(staged => staged.MaterialRefs.Remove(plugIn)) with { Holds = staged => !staged.MaterialRefs.ContainsKey(plugIn) };
 
     public static Step<ObjectAttributes> Decals(DecalEdit edit)
         => Step.Write<ObjectAttributes>(staged => Attributes.EditDecal(staged, edit).Map(unit));
@@ -207,9 +201,7 @@ public static unsafe class AttributeSteps {
         Guid wanted = Conversions.Unset(id);
         return Step.Write<ObjectAttributes>(staged => Native.Available
             ? IO.lift(() => Attributes.Edit(staged, wanted, new() { kind = rhino_attributes_edit_kind.markup, data = new() { markup = wanted } })).Map(unit)
-            : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(MarkupId)))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => row.MarkupId == wanted),
-        };
+            : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(MarkupId)))) with { Holds = row => row.MarkupId == wanted };
     }
 
     public static Step<ObjectAttributes> Groups(Seq<int> groupIndices) {
@@ -218,9 +210,7 @@ public static unsafe class AttributeSteps {
             staged.RemoveFromAllGroups();
             wanted.Iter(staged.AddToGroup);
             return unit;
-        }))) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(row => toSeq(row.GetGroupList() ?? []) == wanted),
-        };
+        }))) with { Holds = row => toSeq(row.GetGroupList() ?? []) == wanted };
     }
 
     public static Step<ObjectAttributes> Text(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
@@ -254,7 +244,7 @@ public static unsafe class AttributeSteps {
                     None: () => id == Guid.Empty
                         ? IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(DisplayMode)))
                         : IO.lift(() => staged.RemoveDisplayModeOverride(id))))
-            .Bracket().OnMainThread) with { Holds = Some(Holds) };
+            .Bracket().OnMainThread) with { Holds = Holds };
 
         static bool SameAfterRemove(ObjectAttributes original, ObjectAttributes copy, Guid viewportId) {
             using ObjectAttributes held = copy;
@@ -271,7 +261,7 @@ public static unsafe class AttributeSteps {
             _ = (Hidden(staged) - wanted).Iter(id => _ = staged.RemoveHideInDetailOverride(id));
             _ = (wanted - Hidden(staged)).Iter(id => _ = staged.AddHideInDetailOverride(id));
             return Fault.Unless(Holds(staged), RhinoReason.Declined, wanted);
-        })) with { Holds = Some(Holds) };
+        })) with { Holds = Holds };
     }
 
     public static Step<ObjectAttributes> ActiveIn(Seq<Guid> viewports, bool active)
