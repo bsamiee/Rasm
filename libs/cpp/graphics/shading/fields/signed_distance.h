@@ -540,13 +540,16 @@ struct Shape_program {
     const device uchar* instructions;
     metal_field_program_parameters extent;
 
+    template <typename Slots, typename Number>
+    [[gnu::always_inline]] auto walked(const Number x, const Number y) const -> Shape_sample<Number> {
+        const Shape_walk<Shape_stack<Number, Slots>> start{instructions};
+        const auto step = [&](const uint, const Shape_walk<Shape_stack<Number, Slots>> held) __attribute__((always_inline)) { return held.stepped(x, y); };
+        return fold(Steps<metal_field_limit_instructions>(extent.count), start, step).stack.samples[0];
+    }
+
     template <typename Number>
     [[gnu::always_inline]] auto operator()(const Number x, const Number y) const -> Shape_sample<Number> {
-        const auto walked = [&](const auto stack) __attribute__((always_inline)) {
-            const auto stepped = [&](const uint, const auto held) __attribute__((always_inline)) { return held.stepped(x, y); };
-            return fold(Steps<metal_field_limit_instructions>(extent.count), Shape_walk<decltype(stack)>{instructions}, stepped).stack.samples[0];
-        };
-        return extent.depth <= 2U ? walked(Shape_stack<Number, metal::make_integer_sequence<ushort, 2>>{}) : walked(Shape_stack<Number>{});
+        return extent.depth <= 2U ? walked<metal::make_integer_sequence<ushort, 2>>(x, y) : walked<metal::make_integer_sequence<ushort, metal_field_limit_stack>>(x, y);
     }
 };
 
