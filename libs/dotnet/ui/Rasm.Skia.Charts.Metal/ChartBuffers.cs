@@ -66,7 +66,7 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
         => axis switch {
             Axis.Continuous { Mapping.IsSome: true } or Axis.Continuous { Scale.Curve: ScaleCurve.SymmetricLog } => None,
             Axis.Continuous continuous => new PlotScale(axis.Domain.From, axis.Domain.To) { Curve = continuous.Scale.Curve },
-            _ => new PlotScale(axis.Domain.From, axis.Domain.To),
+            Axis.Band or Axis.Time => new PlotScale(axis.Domain.From, axis.Domain.To),
         };
 
     // --- [COLUMNS]
@@ -78,7 +78,7 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
            from sizes in points.Sizes.Traverse(Column).As()
            from opacity in points.Opacity.Traverse(Column).As()
            from colors in (from values in points.Values from axis in color select (values, axis)).Match(
-               Some: pair => Colored(pair.values, pair.axis, tint.W), None: () => Fin.Succ(PlotResponse.Color(tint)))
+               Some: pair => Colored(pair.values, pair.axis, tint.W), None: () => PlotResponse.Color(tint))
            select new PlotColumns(points.At.Count, across, up) {
                Radius = sizes.Map(values => new PlotResponse(values) { Scale = new PlotScale(0f, 2f / icon) }).IfNone(() => PlotResponse.Number(width / 2f)),
                Opacity = opacity.Map(static values => new PlotResponse(values)).IfNone(() => PlotResponse.Number(1f)), Color = colors,
