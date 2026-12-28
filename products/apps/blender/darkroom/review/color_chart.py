@@ -13,7 +13,7 @@ from rasm.addons.layout.buttons import Button
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import EditorRegion
-from rasm.compositing.effects.color.channel_mixer import ChannelMixer
+from rasm.compositing.effects.color.primary import ChannelMixer
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import combined, Outcome
 from rasm.review.calibration.charts import Calibrated, ChartCalibration

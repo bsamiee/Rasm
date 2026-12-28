@@ -83,12 +83,12 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(extension: Ext
     assert_pixels_close(leveled[..., :3], expected_levels[..., :3], rtol=0.0, atol=2e-4, label="levels-affine")
 
     uniform = numpy.full((16, 16, 4), (0.18, 0.18, 0.18, 1.0), dtype=numpy.float32)
-    local_neutral = place_effect(camera_scene, extension.module("rasm.compositing.effects.filters.local_exposure").local_exposure)
+    local_neutral = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.exposure").local_exposure)
     assert_pixels_close(sampler((local_neutral,), uniform), uniform, rtol=0.0, atol=2e-3, label="local-exposure-constant")
 
     step_plane = numpy.full((16, 16, 4), (0.12, 0.12, 0.12, 1.0), dtype=numpy.float32)
     step_plane[:, 8:, :3] = 0.30
-    local_clarity = place_effect(camera_scene, extension.module("rasm.compositing.effects.filters.local_exposure").local_exposure, values={"clarity": 1.8, "smoothing": 0.5})
+    local_clarity = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.exposure").local_exposure, values={"clarity": 1.8, "smoothing": 0.5})
     boosted = sampler((local_clarity,), step_plane)
     assert float(boosted[8, 9, 0] - boosted[8, 6, 0]) > float(step_plane[8, 9, 0] - step_plane[8, 6, 0])
     assert_pixels_close(boosted[..., 3], step_plane[..., 3], rtol=0.0, atol=1e-5, label="local-exposure-alpha")
@@ -117,7 +117,7 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     assert_pixels_close(primary_out[0, :, :3], expected_primary, rtol=1e-3, atol=2e-3, label="primary-vs-ocio")
     assert_pixels_close(primary_out[0, :, 3], plane[0, :, 3], rtol=0.0, atol=1e-6, label="primary-alpha")
 
-    saturation = extension.module("rasm.compositing.effects.color.saturation").saturation
+    saturation = extension.module("rasm.compositing.effects.color.primary").saturation
     sat_zero = place_effect(camera_scene, saturation, values={"saturation": 0.0, "vibrance": 0.0})
     desat = sampler((sat_zero,), plane)
     to_xyz = PyOpenColorIO.GroupTransform([
@@ -135,7 +135,7 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     assert muted_gain > 1.0
     assert muted_gain > vivid_gain
 
-    zones_entry = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.tonal_zones").tonal_zones, values={"contrast": 1.35, "midtones_master": 1.2})
+    zones_entry = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.primary").tonal_zones, values={"contrast": 1.35, "midtones_master": 1.2})
     zones_out = sampler((zones_entry,), plane)
     ocio_tone = PyOpenColorIO.GradingToneTransform(style=PyOpenColorIO.GRADING_LIN)
     gt = PyOpenColorIO.GradingTone(PyOpenColorIO.GRADING_LIN)
@@ -145,7 +145,7 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
     expected_zones = ocio_rgb(ocio_config, ocio_tone, plane[0, :3, :3])
     assert_pixels_close(zones_out[0, :3, :3], expected_zones, rtol=2e-3, atol=3e-3, label="zones-vs-ocio")
 
-    gamut_mod = extension.module("rasm.compositing.effects.color.gamut_compression")
+    gamut_mod = extension.module("rasm.compositing.effects.color.colorspace")
     rgc_entry = place_effect(camera_scene, gamut_mod.gamut_compression)
     rgc_plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.4, 0.3, 0.25, 1.0), (2.0, -0.3, -0.2, 1.0)), dtype=numpy.float32), (4, 1, 1))
     rgc_out = sampler((rgc_entry,), rgc_plane)
@@ -196,7 +196,7 @@ def test_cdl_and_lut_match_ocio(
     extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """`CDL` matches OCIO's `CDLTransform` in the color timing space, and `LUT` applies a `.cube` file, on its own and between two spaces."""
-    lut_mod = extension.module("rasm.compositing.effects.color.lut")
+    lut_mod = extension.module("rasm.compositing.effects.color.colorspace")
     plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.6, 0.25, 0.1, 1.0), (0.05, 0.4, 0.8, 1.0)), dtype=numpy.float32), (4, 1, 1))
 
     slope, offset, power, sat = ((1.15, 0.95, 1.05), (0.02, -0.01, 0.03), (1.1, 0.9, 1.0), 0.85)
@@ -311,7 +311,8 @@ def test_tony_reads_the_published_table_at_its_own_nodes(
     stimulus = numpy.array([[node / (47.0 - node) for node in nodes] for nodes in ((16, 4, 40), (24, 24, 24))], dtype=numpy.float32)
     entering = ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=rec709, dst=PyOpenColorIO.ROLE_SCENE_LINEAR), stimulus)
     out = sampler(
-        (place_effect(camera_scene, extension.module("rasm.compositing.effects.color.tone").tony),), numpy.tile(numpy.asarray(tuple((*map(float, rgb), 1.0) for rgb in entering), dtype=numpy.float32), (4, 1, 1))
+        (place_effect(camera_scene, extension.module("rasm.compositing.effects.color.tone").tony),),
+        numpy.tile(numpy.asarray(tuple((*map(float, rgb), 1.0) for rgb in entering), dtype=numpy.float32), (4, 1, 1)),
     )
     formed = ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=rec709), out[0, :, :3])
     published = numpy.array([[0.3076745, 0.35129821, 0.97265989], [0.56936544, 0.56936777, 0.56936604]], dtype=numpy.float32)

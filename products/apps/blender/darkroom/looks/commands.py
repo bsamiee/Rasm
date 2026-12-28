@@ -27,8 +27,8 @@ from rasm.addons.panels import Panel, Subpanel
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color.baking import bake_chain_lut, Baking, closing, extension, LutExport, selected, ToneView
+from rasm.compositing.effects.color.colorspace import LUT, lut
 from rasm.compositing.effects.color.display import current_view, displays, encoding, reformed, view_transform, ViewTransform
-from rasm.compositing.effects.color.lut import LUT, lut
 from rasm.compositing.effects.film.stocks import FilmStock, STOCKS
 from rasm.compositing.effects.presets import Valued
 from rasm.compositing.effects.records import Entry

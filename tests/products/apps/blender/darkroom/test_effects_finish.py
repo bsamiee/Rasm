@@ -40,7 +40,7 @@ def test_pixelate_posterize_and_halftone_keep_means_levels_hues_and_tones(extens
     checker[..., 3] = 1.0
     checker[0::2, 0::2, :3] = 1.0
     checker[1::2, 1::2, :3] = 1.0
-    blocks = place_effect(camera_scene, extension.module("rasm.compositing.effects.painting.pixelate").pixelate, values={"structure": "Blocks", "size": 0.25})
+    blocks = place_effect(camera_scene, extension.module("rasm.compositing.effects.painting.mosaics").pixelate, values={"structure": "Blocks", "size": 0.25})
     assert_pixels_close(sampler((blocks,), checker)[..., :3], numpy.full((16, 16, 3), 0.5, dtype=numpy.float32), rtol=0.0, atol=3e-2, label="blocks-checker-mean")
 
     posterize = extension.module("rasm.compositing.effects.color.posterize").posterize

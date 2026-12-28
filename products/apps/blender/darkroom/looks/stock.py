@@ -11,10 +11,7 @@ from rasm.compositing.color import grading
 from rasm.compositing.effects.camera.glare import Bloom, bloom
 from rasm.compositing.effects.camera.lens import Vignette, vignette, VignetteFalloff
 from rasm.compositing.effects.color.exposure import Exposure
-from rasm.compositing.effects.color.primary import PrimaryGrade
-from rasm.compositing.effects.color.saturation import Saturation
-from rasm.compositing.effects.color.tonal_zones import TonalZones
-from rasm.compositing.effects.color.white_balance import White, WhiteBalance
+from rasm.compositing.effects.color.primary import PrimaryGrade, Saturation, TonalZones, White, WhiteBalance
 from rasm.compositing.effects.film.grain import film_grain, FilmGrain
 from rasm.compositing.effects.film.halation import Halation, halation
 from rasm.compositing.effects.film.stocks import FilmStock, STOCKS
