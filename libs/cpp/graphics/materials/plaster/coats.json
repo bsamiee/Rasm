@@ -153,7 +153,7 @@
                         "seed": 151
                     }
                 },
-                "exposure": { "cut": 0.003, "recess": 0.0, "debonding": 0.85, "residue": 0.5 }
+                "exposure": { "cut": 0.003, "recess": 0.0, "debonding": 0.85 }
             },
             "tool": { "marks": "nail_board", "pass": [0.16, 0.1], "overlap": 0.35, "swing": 3.1416, "bow": 14.0, "feather": 0.02, "seed": 152 },
             "thickness": 0.01,
@@ -332,8 +332,8 @@
         "cracked_render": {
             "base": "cement_render",
             "synonyms": ["worn cracked plaster", "map cracking", "old cracked wall", "dirty cracks in render"],
-            "source": "studies/evidence/references/concrete-and-ground.md 14: a net closed over the whole wall, cracks 68 to 72 mm apart along a line, dirt washed into them and into the plaster beside them. How wide they stand is an estimate",
-            "coats": { "undercoat": { "cracks": { "loss": 0.0 } }, "finish": { "cracks": { "pattern": { "network": { "seed": 148 }, "filling": "washed_in_dirt" }, "depth": 0.0, "spacing": 0.0875, "loss": 0.006 } } }
+            "source": "studies/evidence/references/concrete-and-ground.md 14: a net closed over the whole wall, cracks 68 to 72 mm apart along a line, which plates 96 mm wide give, as a line crosses a net of them every 0.73 of their width. Dirt washed into them and into the plaster beside them. How wide they stand is an estimate",
+            "coats": { "undercoat": { "cracks": { "loss": 0.0 } }, "finish": { "cracks": { "pattern": { "network": { "seed": 148 }, "filling": "washed_in_dirt" }, "depth": 0.0, "spacing": 0.12, "loss": 0.0044 } } }
         },
         "scraped_render": {
             "synonyms": ["Kratzputz", "Edelkratzputz", "scratch render", "scraped stucco"],
