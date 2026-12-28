@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
@@ -61,7 +62,7 @@ public closed record Figure : IInterpolated<Figure> {
         [Description("A mark for each row of two columns")]
         public Points(Samples across, Samples up) : this(toSeq(across.Items.Zip(up.Items, static (x, y) => new Vector2(x, y))).Strict()) { }
 
-        public bool Equals(Points? other)
+        public bool Equals([NotNullWhen(true)] Points? other)
             => other is not null && base.Equals(other) && Same(At, other.At) && (Values, Intensity, Sizes, Opacity, Marker) == (other.Values, other.Intensity, other.Sizes, other.Opacity, other.Marker);
 
         public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), At, Values, Intensity, Sizes, Opacity, Marker);
@@ -252,7 +253,7 @@ public closed record Figure : IInterpolated<Figure> {
         public Option<Samples> Widths { get; init; }
         public Seq<Seq<Vector2>> Holes { get; init; }
 
-        public bool Equals(Path? other)
+        public bool Equals([NotNullWhen(true)] Path? other)
             => other is not null && base.Equals(other) && Same(Vertices, other.Vertices) && (Closed, Interpolation, Straight, Start, End, Widths, Holes)
                 == (other.Closed, other.Interpolation, other.Straight, other.Start, other.End, other.Widths, other.Holes);
 
@@ -448,7 +449,7 @@ public closed record Figure : IInterpolated<Figure> {
 
     private protected virtual Option<(Samples Values, Option<Axis> Scale)> Colors => None;
 
-    private Option<Samples> Recorded => this is Field field ? Some(field.Values) : Sampled.Map(static held => held.Values);
+    private Option<Samples> Recorded => this is Field grid ? Some(grid.Values) : Sampled.Map(static held => held.Values);
 
     [Description("The figure with the values that color it read on this scale, where it states none of its own")]
     public Figure Colored(Axis scale)
