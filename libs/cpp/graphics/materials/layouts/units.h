@@ -604,10 +604,10 @@ public:
                 const auto drawn = [&] { return units.match == material_match_continuous ? seat : seat.shifted((pose.slab - 0.5F) * float3(units.cut)); };
                 const auto paired = [&] {
                     const Matched_piece piece = Matched_piece::of(units.match, float2(int2(found.address[1], found.address[0])), units.leaves);
-                    const float2 facing = piece.facing.yx;
+                    const float2 signs = piece.facing.yx;
                     const float side = piece.turned();
                     const float3 block = (unit_draws(int4(int2(piece.block), units.match == material_match_box ? 0 : found.address[1], 0), units.seed ^ object).xyz - 0.5F) * float3(units.cut);
-                    const auto turned_over = [&](const float3 step) { return float3(facing * step.xy, side * step.z); };
+                    const auto turned_over = [&](const float3 step) { return float3(signs * step.xy, side * step.z); };
                     return (within * wall_axes).mapped(turned_over, 1.0F).shifted(block + float3(0.0F, 0.0F, -piece.depth(units.feed, units.kerf, side)));
                 };
                 return matched ? paired() : drawn();
