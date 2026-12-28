@@ -253,6 +253,7 @@ internal static class PictureOperations {
                 output = deband.Curve.Parameters(deband.Working), origin = deband.Origin.Parameters(),
             }, imaging_restoration_role.restored, [(imaging_restoration_role.picture, deband.Picture)]),
             SurfacePicture drawn => Surfaces.Stated(drawn, textures),
+            ProceduralField.DepthVeil veil => LocalContrast.Stated(veil),
             ProceduralField.FilmTable table => PlannedOperation.Of(nameof(Planners.imaging_film_table_plan), table.Process.Parameters(table.Working), imaging_film_role.table),
             ProceduralField.Flare flare => Flares.Stated(flare),
             ProceduralField.Spread spread => Lenses.Stated(spread),
@@ -284,7 +285,7 @@ internal static class PictureOperations {
             ProceduralField.NoiseMask mask => PlannedOperation.Of(nameof(Planners.imaging_noise_mask_plan), new imaging_noise_mask {
                 domain = mask.Domain, frames = (uint)mask.Frames, seed = mask.Seed, spread = mask.Deviation, persistence = mask.Persistence,
             }, imaging_noise_mask_role.mask),
-            Finishing or DrawnIsolines or Matching or Printing or Tiling or VectorView or ProceduralField.DepthVeil or ProceduralField.DepthMeters or ProceduralField.UnitNormals
+            Finishing or DrawnIsolines or Matching or Printing or Tiling or VectorView or ProceduralField.DepthMeters or ProceduralField.UnitNormals
                 or ProceduralField.PaintedFlame or ProceduralField.Slice or ProceduralField.Starfield or ProceduralField.ScatterSites or ProceduralField.PopulationLayer or ProceduralField.ReferencePicture
                 or ProceduralField.DensityLayer or ProceduralField.ColorFieldLayer or ProceduralField.DamagedSignal or ProceduralField.STMap or SurfacePlane => Fault.Of(ImagingReason.Unsupported, field.GetType()),
         };
@@ -305,9 +306,18 @@ internal static class LocalContrast {
             return Work.Operation((Filter: filter, Input: input, Tables: tables), input, static (held, _, _) => Stated(held.Filter, held.Input, [local_tone_role.picture], held.Tables));
         });
 
-    internal static unsafe PlannedOperation Stated(ImageFilter.LocalTone filter, Picture input, Seq<local_tone_role> written, Seq<(local_tone_role Role, Picture Table)> tables = default) {
-        Option<Picture> given = filter.Haze.Bind(static removal => removal.Veil);
-        return PlannedOperation.Of(nameof(Planners.imaging_local_tone_plan), pins => new Tone_by_area {
+    [Description("Share of the light that comes from the air before each surface, by the distance to it")]
+    internal static PlannedOperation Stated(ProceduralField.DepthVeil veil)
+        => PlannedOperation.Of(nameof(Planners.imaging_local_tone_plan), pins => Settings(new ImageFilter.LocalTone([], Gamut.StandardRgb), pins) with { density = veil.Density }, local_tone_role.veil,
+            [(local_tone_role.depth, veil.Distances)]);
+
+    internal static PlannedOperation Stated(ImageFilter.LocalTone filter, Picture input, Seq<local_tone_role> written, Seq<(local_tone_role Role, Picture Table)> tables = default)
+        => PlannedOperation.Of(nameof(Planners.imaging_local_tone_plan), pins => Settings(filter, pins), written, [
+            (local_tone_role.scene, input), (local_tone_role.veil, filter.Haze.Bind(static removal => removal.Veil)), .. tables.Map(static row => (row.Role, new PlannedSource(row.Table))),
+        ]).Asking(prepared: filter.Surveys ? Seq(local_tone_role.curves, local_tone_role.air) : []);
+
+    private static unsafe Tone_by_area Settings(ImageFilter.LocalTone filter, PinnedMemory pins)
+        => new() {
             tone = new Local_tone {
                 light = filter.Working.Weights, pivot = float.Log2(filter.Pivot), contrast = filter.Contrast, lift = filter.Lift, reach = filter.Reach,
                 detail = filter.Detail, edge = filter.Edge, noise = filter.Noise, darkest = filter.Range.Low, brightest = filter.Range.High,
@@ -315,10 +325,8 @@ internal static class LocalContrast {
                 haze = filter.Haze.Map(static removal => removal.Parameters(removal.Air.IfNone(Vector3.One))).IfNone(default(Haze)),
             },
             gains = pins.Of<Detail_gain>(filter.Gains.Map(static band => new Detail_gain { width = band.Width, gain = band.Gain }).ToArray()), gain_count = (nuint)filter.Gains.Count,
-            area = filter.Area, veil = filter.Haze.Bind(static removal => removal.VeilWidth).IfNone(given.IsSome ? 0f : 1f / 64f),
+            area = filter.Area, veil = filter.Haze.Bind(static removal => removal.VeilWidth).IfNone(filter.Haze.Exists(static removal => removal.Veil.IsSome) ? 0f : 1f / 64f),
             measures_air = filter.Haze.Exists(static removal => removal.Air.IsNone).Flag,
             origin = filter.Whole.Map(static whole => (whole.Extent, whole.Origin)).Corner, whole = filter.Whole.Map(static whole => (whole.Extent, whole.Origin)).Size,
-        }, written, [(local_tone_role.scene, input), (local_tone_role.veil, given), .. tables.Map(static row => (row.Role, new PlannedSource(row.Table)))])
-            .Asking(prepared: filter.Surveys ? Seq(local_tone_role.curves, local_tone_role.air) : []);
-    }
+        };
 }
