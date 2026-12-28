@@ -494,6 +494,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 In a versioned project, `package.cmake` packages each interface, static or shared library publishing headers or sources in a file set.
 
 - Each packaged target installs every set in `INTERFACE_HEADER_SETS` and `INTERFACE_SOURCE_SETS`, and the `.metallib` `target_metallib` builds for it
+- Component `Symbols` holds the `.metallibsym` of each shader library, embedded ones included. A full install and the `TXZ` leave it out
 - Manifests install other runtime files themselves
 - Each shared library installs CPS through `install(PACKAGE_INFO)` as `<target>::<target>`
 - Other targets of a project share one CMake config under `<project>::`, so one project can hold both kinds on the systems that build them
@@ -510,7 +511,7 @@ In a versioned project, `package.cmake` packages each interface, static or share
 
 CMake’s File API lists binaries for dependents under `artifacts`. The separate `install` entry describes the destinations of install rules.
 
-- .NET reads `xcode` and `xcode-asan` dylibs from the library's folder under the preset’s output directory. The cached `build` supplies them
+- .NET reads `xcode` and `xcode-asan` libraries on macOS and `release` ones elsewhere from the library's folder under the preset’s output directory. The cached `build` supplies them
 - `rasm-denoising` holds the Open Image Denoise libraries it loads beside its own. Windows arm64 reads `vec0.dll` from the `llvm` install
 - `.config/dotnet/ClangSharp.targets` runs `digest.cmake` in script mode for the `InterfaceDigest` a C# binding compares at load
 - Bindings fail their build on a built `.digest` that differs from the headers they read
