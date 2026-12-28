@@ -25,7 +25,7 @@ PRESET Screen_mark screen_mark_diamond = {.outline = mark_outline_star, .size = 
 PRESET Screen_mark screen_mark_triangle = {.outline = mark_outline_star, .size = {1.3F, 1.3F}, .growth = {1.0F, 1.0F}, .sides = 3.0F};
 PRESET Screen_mark screen_mark_star = {.outline = mark_outline_star, .size = {1.4F, 1.4F}, .growth = {1.0F, 1.0F}, .sides = 5.0F, .inset = 0.5F};
 PRESET Screen_mark screen_mark_cross = {.outline = mark_outline_cross, .size = {1.2F, 1.2F}, .growth = {1.0F, 1.0F}, .inset = 0.65F};
-PRESET Screen_mark screen_mark_ring = {.outline = mark_outline_ellipse, .size = {1.0F, 1.0F}, .growth = {1.0F, 1.0F}, .ring = 0.6F};
+PRESET Screen_mark screen_mark_annulus = {.outline = mark_outline_ellipse, .size = {1.0F, 1.0F}, .growth = {1.0F, 1.0F}, .ring = 0.6F};
 PRESET Screen_mark screen_mark_line = {.outline = mark_outline_box, .size = {4.0F, 1.0F}, .growth = {0.0F, 1.0F}};
 PRESET Screen_mark screen_mark_crossed_lines = {.outline = mark_outline_box, .size = {4.0F, 1.0F}, .growth = {0.0F, 1.0F}, .crossing = 0.6F};
 PRESET Screen_mark screen_mark_dash = {.outline = mark_outline_box, .size = {1.0F, 0.16F}, .growth = {1.0F, 0.0F}, .roundness = 1.0F};
