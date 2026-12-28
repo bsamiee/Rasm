@@ -158,12 +158,12 @@ extension ColorStep {
 
     public static func vignette(
         _ strength: Float = 0.45, reach: Float = 2.2, color: PerceptualColor = .black, center: SIMD2<Float> = SIMD2(repeating: 0.5), roundness: Float = 1, highlights: Float = 0, barrel: Float = 0,
-        _ members: FieldMember<Lens_vignette>...
+        _ members: FieldMember<imaging_vignette>...
     ) -> Self {
         var lens = Lens()
         (lens.projection.center, lens.projection.size, lens.pupil.barrel) = (SIMD2(0.5 - center.x, center.y - 0.5), SIMD2(1, max(roundness, .ulpOfOne)), barrel)
         let light = color.linearRGBA(.sRGB)
-        let record = Lens_vignette(color: .init(), lens: lens, opacity: strength * light.w, strength: reach, highlights: highlights)
+        let record = imaging_vignette(color: .init(), shape: .init(), lens: lens, falloff: 0, opacity: strength * light.w, strength: reach, highlights: highlights)
         return Self(record, tables: [ColorTable([[SIMD4(SIMD3(light.x, light.y, light.z), 1)]])], members)
     }
 }
@@ -393,7 +393,7 @@ extension ColorStep: Codable {
             Hue_curve_parameters.self, Imaging_selective_grade.self, Imaging_color_moves.self, Selective_color_parameters.self, Ramp_parameters.self, Cube_parameters.self,
             Channel_curve_parameters.self, Night_sight.self, Gamut_compression_parameters.self, Imaging_gamut_fit.self, Eetf_parameters.self, Aces_parameters.self, Imaging_transfer.self,
             Tone_curve_sigmoid_parameters.self, Tone_curve_rational_parameters.self, Tone_curve_segmented_parameters.self, Tone_curve_logarithmic_parameters.self, Tone_curve_parameters.self,
-            Color_fill.self, imaging_screen_key.self, Threshold_matte.self, Quantized.self, Channels_parameters.self, Film_parameters.self, Lens_vignette.self
+            Color_fill.self, imaging_screen_key.self, Threshold_matte.self, Quantized.self, Channels_parameters.self, Film_parameters.self, imaging_vignette.self
         ] as [any (ColorStepRecord & BitwiseCopyable).Type]).map { record in (record.function, record) })
 
     public init(from decoder: any Decoder) throws(any Error) {
@@ -470,7 +470,7 @@ extension Threshold_matte: ColorStepRecord { public static let code = imaging_co
 extension Quantized: ColorStepRecord { public static let code = imaging_color_step_code.quantized }
 extension Channels_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.channels }
 extension Film_parameters: ColorStepRecord { public static let code = imaging_color_step_code.film }
-extension Lens_vignette: ColorStepRecord { public static let code = imaging_color_step_code.lens_vignette }
+extension imaging_vignette: ColorStepRecord { public static let code = imaging_color_step_code.vignette }
 
 // --- [VALUES] --------------------------------------------------------------------------
 

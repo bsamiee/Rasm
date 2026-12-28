@@ -53,7 +53,7 @@ typedef struct effect_flare {
     uint32_t lamps PARAMETER(parameter_unit_one, 0U, imaging_lamp_limit, "Rows of effect_flare_lamp after the record. The rows of imaging_flare_element of all lamps follow them");
 } effect_flare;
 
-static_assert(sizeof(effect_defocus) == 304U && alignof(effect_defocus) == 4U && __builtin_offsetof(effect_defocus, depth) == 300U);
+static_assert(sizeof(effect_defocus) == sizeof(imaging_defocus) + 4U && alignof(effect_defocus) == 4U && __builtin_offsetof(effect_defocus, depth) == sizeof(imaging_defocus));
 static_assert(sizeof(effect_glare) == 308U && alignof(effect_glare) == 4U && __builtin_offsetof(effect_glare, from) == 300U);
 static_assert(sizeof(effect_shafts) == 244U && alignof(effect_shafts) == 4U && __builtin_offsetof(effect_shafts, from) == 240U);
 static_assert(sizeof(effect_flare_lamp) == sizeof(imaging_flare) + 188U && alignof(effect_flare_lamp) == 4U && __builtin_offsetof(effect_flare_lamp, lamp) == sizeof(imaging_flare)

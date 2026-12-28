@@ -35,7 +35,8 @@ typedef struct Lens_pupil {
     float coma PARAMETER(parameter_unit_one, -0.3F, 0.3F, "Share of the blur by which a ring of the opening lands away from its middle at a corner, which draws a point out to a comet")
         USUAL(-0.1F, 0.1F);
     float astigmatism PARAMETER(parameter_unit_one, -0.8F, 0.8F, "Share by which the blur grows along the line to the middle of the picture and shrinks across it at a corner") USUAL(-0.3F, 0.3F);
-    float barrel PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radii by which the barrel shifts over the opening at a corner of the picture");
+    float barrel PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Radii of the opening by which the barrel shifts over it at a corner of the picture") USUAL(0.0F, 1.0F);
+    float barrel_radius PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Radius of the barrel over that of the opening, by which a lens clears its corners as it closes. 0 counts as 1") USUAL(1.0F, 4.0F);
     float swirl PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the opening at a corner of the picture");
 
 #ifdef __METAL_VERSION__
@@ -44,6 +45,7 @@ typedef struct Lens_pupil {
     static auto height(float4 landed, float aberration) -> float4;
     static auto density(float4 landed, float aberration) -> float4;
     static auto point(float2 landed, float2 field, float coma, float astigmatism) -> float3;
+    auto around() const -> float { return barrel_radius > 0.0F ? barrel_radius : 1.0F; }
 #endif
 } Lens_pupil;
 
@@ -72,6 +74,8 @@ typedef struct Lens {
     Lens_pupil pupil;
     Lens_glass glass MEANING("What the glass takes from the light on its way through the opening, which highlights, ghosts and stars all show");
     imaging_exposure exposure;
+    float widest PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Smallest f-number of the lens, at which its pupil and its glass are stated. 0 where they are stated at the one it has") USUAL(0.95F, 8.0F);
+    imaging_iris_closing closing MEANING("Shape and turn of the blades from stop to stop as measured on one lens. Without stops each blade keeps its curve, so the opening grows straighter as it closes");
 
 #ifdef __METAL_VERSION__
     auto axis(float2 extent) const -> float2;
@@ -96,12 +100,12 @@ typedef struct Lens_prescription {
 } Lens_prescription;
 
 static_assert(sizeof(Lens_focus) == 28U && alignof(Lens_focus) == 4U);
-static_assert(sizeof(Lens_pupil) == 60U && alignof(Lens_pupil) == 4U);
+static_assert(sizeof(Lens_pupil) == 64U && alignof(Lens_pupil) == 4U);
 static_assert(sizeof(Lens_glass) == 48U && alignof(Lens_glass) == 4U);
-static_assert(sizeof(Lens) == 240U && alignof(Lens) == 4U);
+static_assert(sizeof(Lens) == 396U && alignof(Lens) == 4U);
 static_assert(sizeof(Lens_face) == 40U && alignof(Lens_face) == 4U && sizeof(Lens_prescription) == 964U);
-static_assert(__builtin_offsetof(Lens, focus) == 72U && __builtin_offsetof(Lens, pupil) == 100U && __builtin_offsetof(Lens, glass) == 160U && __builtin_offsetof(Lens, exposure) == 208U
-              && __builtin_offsetof(Lens_face, blades) == 36U);
+static_assert(__builtin_offsetof(Lens, focus) == 72U && __builtin_offsetof(Lens, pupil) == 100U && __builtin_offsetof(Lens, glass) == 164U && __builtin_offsetof(Lens, exposure) == 212U
+              && __builtin_offsetof(Lens, closing) == 248U && __builtin_offsetof(Lens_face, blades) == 36U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -152,6 +156,41 @@ static inline float lens_reach(const Lens_pupil pupil) {
     const float bent = 1.0F + 3.0F * __builtin_fabsf(pupil.coma) + __builtin_fabsf(pupil.astigmatism);
     return bent * pupil.iris.circumradius / (pupil.iris.squeeze < 1.0F ? pupil.iris.squeeze : 1.0F);
 }
+
+MEANING("Factor by which the opening is narrower than the widest one of the lens") static inline float lens_narrowed(const float f_number, const float widest) {
+    return widest > 0.0F && f_number > widest ? f_number / widest : 1.0F;
+}
+
+#ifndef __METAL_VERSION__
+
+MEANING("The lens at its f-number before a picture so many pixels large. As it closes, its blades straighten, its corners clear, rings, spherical error and coma fade with the rim, and dust and vanes "
+        "stay where they lie. A view without a width spans the sensor at that focus") static inline Lens lens_stopped(Lens lens, const uint32_t width, const uint32_t height) {
+    const float narrowed = lens_narrowed(lens.focus.f_number, lens.widest);
+    const float around = lens.pupil.barrel_radius > 0.0F ? lens.pupil.barrel_radius : 1.0F;
+    const float rise = lens.focus.focal_length > 0.0F ? lens.focus.sensor_height / lens.focus.focal_length : 0.0F;
+    const float across = height > 0U ? STATIC_CAST(float, width) / STATIC_CAST(float, height) : 0.0F;
+    const packed_float2 shown = lens_breathing(lens.focus, lens.pupil.iris.squeeze > 0.0F ? lens.pupil.iris.squeeze : 1.0F);
+    const packed_float2 window = {across * rise * shown.x, rise * shown.y};
+    const bool spans = lens.projection.width == 0U;
+    lens.projection.size = spans ? window : lens.projection.size;
+    lens.projection.height = spans ? height : lens.projection.height;
+    lens.projection.width = spans ? width : lens.projection.width;
+    lens.pupil.iris.roundness /= lens.closing.count > 0U ? 1.0F : narrowed;
+    lens.pupil.iris = imaging_iris_closed(lens.pupil.iris, lens.closing, lens.focus.f_number);
+    lens.pupil.spherical /= narrowed * narrowed;
+    lens.pupil.coma /= narrowed;
+    lens.pupil.barrel *= narrowed;
+    lens.pupil.barrel_radius = around * narrowed;
+    lens.glass.rings /= narrowed;
+    lens.glass.density /= narrowed * narrowed;
+    lens.glass.speck *= narrowed;
+    lens.glass.vane_width *= narrowed;
+    lens.widest = 0.0F;
+    lens.closing.count = 0U;
+    return lens;
+}
+
+#endif
 
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/filters/downsampling.h"
@@ -301,7 +340,7 @@ template <typename Glass>
                weights = iris_weights(pupil.iris, 0.0F),
                outward = turn * field,
                bent = metal::any(field != 0.0F) && (pupil.coma != 0.0F || pupil.astigmatism != 0.0F),
-               passed = iris_cat_eye(pupil.iris, pupil.barrel * (turn * field)),
+               passed = iris_cat_eye(pupil.iris, pupil.barrel * (turn * field), pupil.around()),
                behind = pupil.channels(),
                before = pupil.channels(-1.0F)](const float2 offset, const float4 radii, const float side = 1.0F, const float softness = 0.0F) __attribute__((always_inline)) -> float4 {
         const float4 channels = side < 0.0F ? before : behind;
@@ -340,7 +379,7 @@ template <typename Glass>
 
 // --- [ILLUMINATION]
 
-static inline auto lens_illumination(const Lens lens, const float2 pixel, const float strength) -> float {
+[[gnu::always_inline]] static inline auto lens_illumination(const Lens lens, const float2 pixel, const float strength) -> float {
     const float2 extent = extent_of(lens.projection);
     const float3 sight = direction(lens.projection, pixel);
     const auto arriving = [&](const float3 facing) {
@@ -352,8 +391,12 @@ static inline auto lens_illumination(const Lens lens, const float2 pixel, const 
         return metal::sqrt(sensor * metal::sqrt(sensor * arriving(metal::normalize(float3(metal::tan(float2(lens.focus.tilt)), -1.0F)))));
     };
     const auto open = [&] {
-        const float shift = metal::saturate(lens.pupil.barrel * metal::length(lens.field(pixel, extent)));
-        return shift > 0.0F ? M_2_PI_F * (metal::acos(shift) - shift * metal::sqrt(1.0F - shift * shift)) : 1.0F;
+        const float narrowed = lens_narrowed(lens.focus.f_number, lens.widest);
+        const float shift = narrowed * lens.pupil.barrel * metal::length(lens.field(pixel, extent));
+        const float around = narrowed * lens.pupil.around();
+        const float met = metal::saturate(safe_div(around * around - 1.0F - shift * shift, 2.0F * shift, 1.0F));
+        const auto past = [](const float at) { return metal::acos(at) - at * metal::sqrt(1.0F - at * at); };
+        return met < 1.0F ? 1.0F + M_2_PI_F * (around * around * past(metal::min((met + shift) / around, 1.0F)) - past(met)) : 1.0F;
     };
     return present(sight) ? (strength > 0.0F ? natural() : 1.0F) * open() : 1.0F;
 }

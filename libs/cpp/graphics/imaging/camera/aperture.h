@@ -24,7 +24,7 @@ typedef struct SUBJECT(form) metal_iris_parameters {
 } metal_iris_parameters;
 
 typedef struct SUBJECT(form) imaging_iris_stop {
-    float f_number PARAMETER(parameter_unit_one, 0.5F, 128.0F, "Stop the opening was seen at") USUAL(1.2F, 22.0F);
+    float f_number PARAMETER(parameter_unit_one, 0.0F, 128.0F, "Stop the opening was seen at") USUAL(1.2F, 22.0F);
     float roundness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bend of each edge there");
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn the blades have made by then, which turns the spikes of a star as the lens closes") USUAL(-3.1415927F, 3.1415927F);
 } imaging_iris_stop;
@@ -61,9 +61,9 @@ imaging_iris_closed(metal_iris_parameters iris, const imaging_iris_closing closi
         to = to.f_number <= f_number ? next : to;
         from = next.f_number <= f_number ? next : from;
     }
-    const float share = to.f_number > from.f_number && f_number > from.f_number ? __builtin_log2f(f_number / from.f_number) / __builtin_log2f(to.f_number / from.f_number) : 0.0F;
+    const float share = from.f_number > 0.0F && to.f_number > from.f_number && f_number > from.f_number ? __builtin_log2f(f_number / from.f_number) / __builtin_log2f(to.f_number / from.f_number) : 0.0F;
     iris.roundness = closing.count > 0U ? from.roundness + share * (to.roundness - from.roundness) : iris.roundness;
-    iris.rotation += from.turn + share * (to.turn - from.turn);
+    iris.rotation += closing.count > 0U ? from.turn + share * (to.turn - from.turn) : 0.0F;
     iris.circumradius = imaging_iris_circumradius(iris.blades, iris.roundness);
     return iris;
 }
@@ -220,7 +220,7 @@ static inline auto iris_radii(const float radius, const float fringe) -> float3 
     return radius * float3(1.0F - metal::max(fringe, 0.0F), 1.0F - metal::abs(fringe) / 2.0F, 1.0F + metal::min(fringe, 0.0F));
 }
 
-[[gnu::always_inline]] static inline auto iris_cat_eye(const metal_iris_parameters iris, const float2 radial) {
+[[gnu::always_inline]] static inline auto iris_cat_eye(const metal_iris_parameters iris, const float2 radial, const float around) {
     const float2 axes = float2(iris.squeeze, 1.0F);
     const float2 direction = safe_normalize(radial * axes);
     const float clipping = metal::length(radial);
@@ -230,7 +230,7 @@ static inline auto iris_radii(const float radius, const float fringe) -> float3 
         const float4 shift = edge * clipping;
         const float4 distance = metal::sqrt(metal::fma(shift, shift + 2.0F * metal::abs(metal::dot(point, direction)), float4(metal::length_squared(point))));
         const float4 open = metal::saturate(edge + 0.5F - metal::length(point));
-        const float4 clipped = metal::saturate(edge + 0.5F - distance);
+        const float4 clipped = metal::saturate(around * edge + 0.5F - distance);
         return metal::select(metal::saturate(safe_div(clipped, open, float4(1.0F))), float4(1.0F), radii == 0.0F || clipping == 0.0F);
     };
 }

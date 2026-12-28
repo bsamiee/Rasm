@@ -25,7 +25,6 @@ internal import ShadingLayout
 
     @Init(label: "_") public var amount: Amount = .even(.share(0.006))
     public var look: imaging_defocus = .portrait
-    public var closing: imaging_iris_closing = .init()
     public var opening: FieldPicture? = nil
     public var behind: FieldPicture? = nil
     public var grain: FieldPicture? = nil
@@ -35,8 +34,7 @@ internal import ShadingLayout
 
     internal func record(over size: CGSize, in frame: EffectFrame, share: Double = 1) -> imaging_defocus {
         var record = look
-        record.lens = look.lens.filming(size, pixelLength: frame.context.pixelLength)
-        record.lens.pupil = look.lens.pupil.closed(to: look.lens.focus.f_number, as: closing)
+        record.lens = look.lens.stopped(over: size, pixelLength: frame.context.pixelLength)
         record.time = Float(frame.context.time)
         switch amount {
         case .even(let radius):

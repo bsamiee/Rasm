@@ -308,7 +308,8 @@ auto shaped(const imaging_defocus_shot& shot, const scheduling_request& request)
 }
 
 auto planned(imaging_defocus_shot shot, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    shot.defocus.lens.pupil.iris = opened(shot.defocus.lens.pupil.iris);
+    const auto whole = whole_of(shot, request);
+    shot.defocus.lens = lens_stopped(shot.defocus.lens, whole.x, whole.y);
     return Plan{request, imaging_defocus_role_picture}.wants(imaging_defocus_role_shapes) ? shaped(shot, request) : accepted(shot, request).transform([&] { return defocused(shot, request); });
 }
 

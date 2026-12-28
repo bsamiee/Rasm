@@ -14,11 +14,6 @@ namespace graphics::imaging {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto opened(metal_iris_parameters iris) -> metal_iris_parameters {
-    iris.circumradius = iris.circumradius > 0.0F ? iris.circumradius : imaging_iris_circumradius(iris.blades, iris.roundness);
-    return iris;
-}
-
 inline auto prepared_opening(scheduling::Plan& plan, const metal_iris_parameters& iris, const Lens_glass& glass, std::uint32_t aperture, std::uint32_t opening) -> scheduling::Resource {
     auto content = scheduling::standing_whole(scheduling::plane(scheduling_format_rgba16_float, lens_opening_side, lens_opening_side));
     content.levels = most_levels(content);
