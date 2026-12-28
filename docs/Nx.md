@@ -69,6 +69,8 @@ Workspace configuration and operations for Nx plugins.
 - `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
 - .NET builds use SDK scheduling
 - `@rasm/nx-cpp` reads projects, targets and edges from CMake list files and presets. Its tasks configure the preset they need
+- For a CMake project with `target_metal_archive`, `nx capture <project>` on a Mac writes the pipeline script beside its CMake list. Commit the script with the shaders it describes
+- `nx archive <project> -c release` compiles that script for every GPU. Mac releases of CPack packages, wheels, Blender extensions, NuGet packages and Yak plug-ins request the archive through `-c release`. An ordinary build, suite or install skips the step
 - Plugin `include` and `exclude` rows in `.config/nx.json` filter graph creation, and root `.gitignore` filters `nx affected`
 - `targetDefaults` rows accept `filter.projects` (`tag:release`) and merge into inferred targets without creating missing ones
 - Configuration options merge over target defaults, and outputs vary per configuration only through `{options.<name>}`

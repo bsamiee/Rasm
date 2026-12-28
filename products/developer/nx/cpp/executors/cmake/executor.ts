@@ -25,8 +25,8 @@ const cmakeExecutor = executor.batch(
             tasks.flatMap((task) => required(task).map((dependency) => [dependency, task] as const)),
         )
             .topo()
-            .flatMap((task) => task.options.steps.map((step) => ({ task, step, commands: task.options.commands ?? [], exit: Deferred.makeUnsafe<Exit.Exit<string, Error | readonly Error[]>>() })));
-        const shared = ({ task: { options, launch }, step, commands }: (typeof steps)[number]) => [options.tree, step, options.__unparsed__, launch.channels, commands.length > 0];
+            .flatMap((task) => task.options.steps.filter(({ targets }) => targets?.length !== 0).map((step) => ({ task, step, commands: task.options.commands ?? [], exit: Deferred.makeUnsafe<Exit.Exit<string, Error | readonly Error[]>>() })));
+        const shared = ({ task: { options, launch }, step, commands }: (typeof steps)[number]) => [options.tree, Struct.pick(step, ['configure', 'build']), options.__unparsed__, launch.channels, commands.length > 0];
         const groups = Array.reduce(steps, Array.empty<Array.NonEmptyArray<(typeof steps)[number]>>(), (grouped, unit) => {
             const after = grouped.findLastIndex((group) => group.some(({ task }) => required(unit.task).includes(task)));
             const first = unit.step.build === undefined || unit.commands.length > 0 ? after + 1 : after;
@@ -39,7 +39,7 @@ const cmakeExecutor = executor.batch(
             const configured = yield* new CMakeTree({ workspaceRoot: root, tree }).open(configure, build);
             const [members, absent] = Array.separate(
                 yield* Effect.forEach(group, (unit) =>
-                    configured.member(unit.task.project).pipe(
+                    configured.member(unit.task.project, unit.step).pipe(
                         Effect.map((member) => Result.succeed({ ...unit, ...member, later: unit.commands.length > 0 || member.fixesDirs.length > 0 })),
                         Effect.catchReason('NxError', 'Unsupported', (_, error) => Effect.succeed(Result.fail({ ...unit, error }))),
                     ),

@@ -115,7 +115,12 @@ const decodePools = Schema.String.pipe(Schema.decodeTo(Schema.Record(Schema.Stri
 
 class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tree: string; readonly environment?: Record.ReadonlyRecord<string, string> }> {
     static readonly benchmarkTargets: ReadonlySet<string> = new Set(['benchmark::benchmark', 'benchmark::benchmark_main']);
-    static readonly PresetStep = Schema.Struct({ configure: Schema.String.annotate({ description: 'Configure preset run first' }), build: Schema.Array(Schema.String).check(Schema.isMinLength(1)).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }) });
+    static readonly PresetStep = Schema.Struct({
+        configure: Schema.String.annotate({ description: 'Configure preset run first' }),
+        build: Schema.Array(Schema.String).check(Schema.isMinLength(1)).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }),
+        targets: Schema.optionalKey(Schema.Array(Schema.String)).annotate({ description: 'Build only these targets, skipping the step when empty' }),
+        exclude: Schema.optionalKey(Schema.Array(Schema.String)).annotate({ description: 'Project targets left for separate steps' }),
+    });
 
     get presets() {
         return readPresets(this.workspaceRoot, this.tree, { ...process.env, ...this.environment });
@@ -231,17 +236,17 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             return {
                 commandOptions,
                 ...configured,
-                member: ({ name, data: { root } }: ProjectGraphProjectNode) =>
+                member: ({ name, data: { root } }: ProjectGraphProjectNode, { targets: selected, exclude = [] }: Pick<typeof CMakeTree.PresetStep.Type, 'targets' | 'exclude'> = {}) =>
                     Effect.map(
                         Effect.fromOption(Option.fromUndefinedOr(directories.get(root)), () => NxError.of({ _tag: 'Unsupported', expected: `a preset providing ${root}`, actual: preset }, name)),
                         (directory) => {
-                            const own = targets.filter((target) => target.root === root);
+                            const own = targets.filter((target) => target.root === root && !exclude.includes(target.name));
                             const objects = own.map((target) => `${posix.join(target.paths?.build ?? '.', 'CMakeFiles', target.name)}.dir/`);
                             const locations = Array.dedupe([directory, ...own.flatMap(({ paths }) => Array.fromNullishOr(paths?.build)).map((buildPath) => resolve(folder, buildPath))]);
                             return {
                                 root,
                                 directory,
-                                units: analyzing ? compiled.filter((output) => objects.some((objectFolder) => output.startsWith(objectFolder))) : own.map(Struct.get('name')),
+                                units: analyzing ? compiled.filter((output) => objects.some((objectFolder) => output.startsWith(objectFolder))) : (selected ?? own.map(Struct.get('name'))),
                                 benchmarks: own.flatMap(Struct.get('executables')),
                                 fixesDirs: Array.dedupe(fixes.flatMap((fixesDir) => (isAbsolute(fixesDir) ? [fixesDir] : locations.map((location) => resolve(location, fixesDir))))),
                             };
@@ -269,12 +274,13 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
         });
     }
 
-    stage(project: ProjectGraphProjectNode, { configure, build }: typeof CMakeTree.PresetStep.Type, flags: readonly string[]) {
+    stage(project: ProjectGraphProjectNode, step: typeof CMakeTree.PresetStep.Type, flags: readonly string[]) {
         return Effect.gen({ self: this }, function* () {
             const fs = yield* FileSystem.FileSystem;
             const { values } = parseArgs({ args: [...flags], strict: false, options: { prefix: { type: 'string' } } });
+            const { configure, build } = step;
             const { commandOptions, configuration, installPrefix, ...configured } = yield* this.open(configure, build);
-            const member = yield* configured.member(project);
+            const member = yield* configured.member(project, step);
             const selected = String.isNonEmpty(configuration) ? ['--config', configuration] : [];
             yield* Effect.forEach(build === undefined || member.units.length === 0 ? [] : yield* configured.build([...build, ...selected], [member]), ({ exit }) => Effect.flatMap(exit, print), { discard: true });
             const prefix = resolve(commandOptions.cwd, Predicate.isString(values.prefix) ? values.prefix : yield* Effect.fromOption(installPrefix, () => NxError.of({ _tag: 'Missing', expected: 'CMAKE_INSTALL_PREFIX or --prefix' }, project.name)));
@@ -515,7 +521,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         generator: (name: string) => effective.get(name)?.generator,
         configurePresets: kinds.configure,
         cacheVariable,
-        outputs: (name: string) => Array.dedupe(['ARCHIVE', 'LIBRARY', 'RUNTIME'].flatMap((kind) => Array.fromNullishOr(cacheVariable(name, `CMAKE_${kind}_OUTPUT_DIRECTORY`)))).map((directory) => NxWorkspace.relativize(workspaceRoot, resolve(binaryDir(name), directory))),
+        outputs: (name: string, types: readonly string[] = ['ARCHIVE', 'LIBRARY', 'RUNTIME']) => Array.dedupe(types.flatMap((kind) => Array.fromNullishOr(cacheVariable(name, `CMAKE_${kind}_OUTPUT_DIRECTORY`)))).map((directory) => NxWorkspace.relativize(workspaceRoot, resolve(binaryDir(name), directory))),
         compileJobs: (name: string) => decodePools(cacheVariable(name, 'CMAKE_JOB_POOLS') ?? '').pipe(Effect.mapBoth({ onSuccess: (pools) => pools[cacheVariable(name, 'CMAKE_JOB_POOL_COMPILE') ?? ''], onFailure: NxError.undecodable(`CMAKE_JOB_POOLS of configure preset ${name}`) })),
         vcpkg,
         configuration: ([, preset = '']: readonly string[]) => presetField('build', preset, 'configuration'),

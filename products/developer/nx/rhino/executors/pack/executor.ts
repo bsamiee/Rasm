@@ -1,4 +1,4 @@
-import { extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { cloneFile } from '@rasm/files/clone-file';
 import { install } from '@rasm/nx/delivery/install';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
@@ -6,7 +6,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
-import { Cause, Effect, FileSystem, Option, PathFilter, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Option, PathFilter, Schema, Struct } from 'effect';
 import { findPlugInFolder } from '#/find-plug-in-folder';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -39,15 +39,25 @@ const packExecutor = executor(
     }).annotate({ description: "Builds Rhino Yak archives from the project's publish directory, with the same bytes for the same files" }),
     function* ({ source, outputPath, platform, __unparsed__ }, context) {
         const fs = yield* FileSystem.FileSystem;
-        const publishRoot = yield* findPlugInFolder(context, source);
+        const files = yield* Effect.cached(context.files);
+        const publishRoot = yield* findPlugInFolder({ ...context, files }, source);
         const destination = resolve(context.root, outputPath);
         const listed = yield* NxWorkspace.decodeOptionalFile(YakFiles, 'yak-files.json', { root: publishRoot });
-        const packages = Option.match(listed, { onNone: () => [[platform, undefined] as const], onSome: (files) => Struct.keys(files).map((system) => [system, files[system]] as const) });
+        const packages = Option.match(listed, { onNone: () => [[platform, undefined] as const], onSome: (lists) => Struct.keys(lists).map((system) => [system, lists[system]] as const) });
+        const outputs = context.configurationName === 'release' && Option.exists(listed, ({ mac }) => mac !== undefined) ? yield* files : [];
+        const archives = new Map<string, string>(outputs.filter((file) => extname(file) === '.mtl4archive').map((file) => [`lib${basename(file, '.mtl4archive')}.dylib`, resolve(context.root, file)] as const));
         const earlier = yield* fs.glob(YAK_ARCHIVES, { root: destination });
         const built = yield* Effect.forEach(
             packages,
             Effect.fnUntraced(function* ([system, paths]: (typeof packages)[number]) {
-                const stage = yield* paths === undefined ? stagePublish(publishRoot) : install.stage(paths.map((file) => [file, join(publishRoot, file)] as const));
+                const stage = yield* paths === undefined
+                    ? stagePublish(publishRoot)
+                    : install.stage(
+                          paths.flatMap((file) => {
+                              const beside = system === 'mac' ? Array.fromNullishOr(archives.get(basename(file))).map((archive) => [join(dirname(file), basename(archive)), archive] as const) : [];
+                              return [[file, join(publishRoot, file)] as const, ...beside];
+                          }),
+                      );
                 yield* runProcess(['yak', 'build', '--platform', system, ...__unparsed__], { cwd: stage });
                 const archive = yield* NxError.single(yield* fs.glob(YAK_ARCHIVES, { root: stage }), 'archive of yak build', context.project.name);
                 const name = yield* Effect.fromNullishOr(packageName(archive)).pipe(Effect.mapError(() => new Cause.IllegalArgumentError(`Invalid Yak archive filename: ${archive}`)));

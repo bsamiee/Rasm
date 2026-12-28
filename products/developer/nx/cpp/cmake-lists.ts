@@ -119,7 +119,11 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
                 return [...groups].flatMap(([name, body]) => (name === undefined ? [] : [[name, { file, commands: body, parameters: parameters[name] ?? [] }] as const]));
             }),
         );
-        const perform = ({ file, scope, commands }: Unit, active: readonly string[] = [], inherited: Record.ReadonlyRecord<string, string> = {}): readonly { readonly file: string; readonly name: string; readonly words: readonly string[]; readonly folder: string; readonly conditions: Enclosure['conditions'] }[] => {
+        const perform = (
+            { file, scope, commands }: Unit,
+            active: readonly string[] = [],
+            inherited: Record.ReadonlyRecord<string, string> = {},
+        ): readonly { readonly file: string; readonly name: string; readonly words: readonly string[]; readonly folder: string; readonly conditions: Enclosure['conditions']; readonly callers: readonly string[] }[] => {
             const [, calls] = Array.mapAccum(commands, inherited, (paths, { name, words: args, conditions }) => {
                 const words = args.map(expand(posix.dirname(file), scope, paths));
                 const [key = '', value = ''] = words;
@@ -130,7 +134,7 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
                 const body = active.includes(command) ? undefined : functions.get(command);
                 const enclosed = [...scope.conditions, ...conditions];
                 const nested = body === undefined ? [] : perform({ ...body, scope: { ...scope, conditions: enclosed } }, [...active, command], { ...paths, ...Record.fromEntries(Array.zip(body.parameters, given)) });
-                return [next, [{ file, name, words, folder: scope.folder, conditions: enclosed }, ...nested]] as const;
+                return [next, [{ file, name, words, folder: scope.folder, conditions: enclosed, callers: active }, ...nested]] as const;
             });
             return calls.flat();
         };

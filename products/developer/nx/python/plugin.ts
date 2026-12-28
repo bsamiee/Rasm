@@ -524,7 +524,7 @@ const plugin = Plugin({
                                   options: { commands: [wheelBuild, ...(isNative ? [platformWheel] : [])], cwd: root },
                                   ...(isNative && !here.includes(SHARED) && { configurations: { release: { commands: [platformWheel] } } }),
                                   cache: true,
-                                  ...(packed.length > 0 && { dependsOn: packed }),
+                                  ...(packed.length > 0 && { dependsOn: [...packed, ...(process.platform === 'darwin' && isNative ? [{ projects: Array.dedupe(packed.flatMap(Struct.get('projects'))), target: context.targetName('archive') }] : [])] }),
                                   inputs: [
                                       ...projectFiles,
                                       ...cacheKeys,

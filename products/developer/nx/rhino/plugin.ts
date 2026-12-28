@@ -1,8 +1,10 @@
 import { posix } from 'node:path';
+import { platform } from 'node:process';
 import { escapeGlob } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
-import { Effect, Predicate, Record, Schema, Struct } from 'effect';
+import { Traversal } from '@rasm/nx/traversal';
+import { Array, Effect, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -27,6 +29,7 @@ const plugin = Plugin({
         const { MSBuild } = yield* Effect.promise(() => import('@rasm/nx-dotnet/msbuild'));
         const { nodes, refuse, stamp } = yield* MSBuild.evaluate(context);
         const packName = context.targetName('pack');
+        const projects = new Map(nodes.map((node) => [posix.dirname(node.file), node] as const));
         const results = Record.fromIterableWith(nodes, (node) => {
             const { file, name, targetExt, publishable, version, platforms, declared, configurationPlatforms } = node;
             const root = posix.dirname(file);
@@ -34,6 +37,8 @@ const plugin = Plugin({
             const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');
             const source = options.source === undefined ? {} : { source: context.resolveOutput(options.source, root, name) };
             const hosts = YAK_HOSTS.filter((host) => platforms.length === 0 || platforms.includes(host));
+            const closure = publishable && platform === 'darwin' && hosts.includes('darwin') ? Traversal.from([node], (project) => project.references.filter(Struct.get('copied')).flatMap((reference) => Array.fromNullishOr(projects.get(reference.root)))) : [];
+            const archives = Array.dedupe(closure.filter((project) => project.nativeRuntimes.includes('darwin')).flatMap((project) => project.implicit.map(Struct.get('name'))));
             const target = { dependsOn: [context.targetName('build')], inputs: [{ dependentTasksOutputFiles: '**/*' }], configurations: Record.fromIterableWith(declared, ({ configuration }) => [configuration.toLowerCase(), {}] as const) };
             const pack = {
                 verb: 'pack',
@@ -41,7 +46,13 @@ const plugin = Plugin({
                 release: released,
                 platforms,
                 configurations: configurationPlatforms,
-                target: { ...target, executor: context.executor('pack'), options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? YAK_PLATFORMS[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), '[!.]*.yak')] }, metadata: { description: `Packs ${name} into Rhino Yak archives` } },
+                target: {
+                    ...target,
+                    dependsOn: [...target.dependsOn, ...(archives.length > 0 ? [{ projects: archives, target: context.targetName('archive') }] : [])],
+                    executor: context.executor('pack'),
+                    options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? YAK_PLATFORMS[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), '[!.]*.yak')] },
+                    metadata: { description: `Packs ${name} into Rhino Yak archives` },
+                },
             };
             const rhinoTargets = [
                 {
@@ -69,7 +80,7 @@ const plugin = Plugin({
                 ...(released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(file)], ...(options.yakSource !== undefined && { source: options.yakSource }) } } } }),
                 targets: [pack, ...(hosts.length > 0 ? rhinoTargets : []), ...(released ? [publish] : [])],
             };
-            return [file, { ...(publishable && YAK_EXTENSIONS.has(targetExt.toLowerCase()) && { projects: { [root]: project } }), ...stamp(node, file) }] as const;
+            return [file, { ...(publishable && YAK_EXTENSIONS.has(targetExt.toLowerCase()) && { projects: { [root]: project } }), ...stamp(node, file, { files: closure.flatMap((member) => [member.file, ...member.imports]) }) }] as const;
         });
         return (file: string) => results[file] ?? refuse(file);
     }),

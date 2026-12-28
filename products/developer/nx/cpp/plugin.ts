@@ -20,6 +20,7 @@ const TARGET_EDITS = /^(?:target_\w+|set_target_properties|add_dependencies)$/v;
 const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'gpu', CUDA: 'gpu', OpenCL: 'gpu', OpenGL: 'gpu' };
 const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '^(?:-framework\\s+)?(?:Metal(?:FX)?|AppKit|UIKit)$|\\.app/Contents/+(?:Frameworks|MacOS)(?:/|$)': 'metal' };
 const TEST_COMMANDS = /^(?:add_test|\w+_(?:add|discover)_tests)$/v;
+const METAL_ARCHIVE = 'target_metal_archive';
 const ARCHIVE_TIME = 946_684_800;
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
 
@@ -106,11 +107,18 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
         const applying = plans.filter(({ tidy }) => tidy.some(({ fixes }) => fixes));
         const linting = Array.difference(plans, [...compiling, ...applying]);
         const active = (call: (typeof cmakeLists.calls)[number]) => call.conditions.every((condition) => CMakeLists.supports(system, condition));
-        const declarations = cmakeLists.calls.filter(active).map((call) => {
-            const [first = '', ...rest] = call.words;
-            const references = Array.dedupe(rest.flatMap((word) => [word, ...word.split(/[\s",;<>]|(?<!:):(?!:)/v).filter(Boolean)]));
-            return { ...call, first, references, root: owner(call.folder) };
-        });
+        const directives = cmakeLists.calls.filter((call) => !call.callers.includes(METAL_ARCHIVE) && active(call));
+        const pipelines = Array.groupBy(
+            directives.filter(({ name }) => name === METAL_ARCHIVE),
+            ({ folder }) => owner(folder),
+        );
+        const declarations = directives
+            .filter(({ name }) => name !== METAL_ARCHIVE)
+            .map((call) => {
+                const [first = '', ...rest] = call.words;
+                const references = Array.dedupe(rest.flatMap((word) => [word, ...word.split(/[\s",;<>]|(?<!:):(?!:)/v).filter(Boolean)]));
+                return { ...call, first, references, root: owner(call.folder) };
+            });
         const calls = Array.groupBy(declarations, Struct.get('root'));
         const shaderRoots = new Set(declarations.filter(({ words }) => words.some((word) => word.endsWith('.metal'))).map(Struct.get('root')));
         const included = cmakeLists.projectIncludeCalls.filter(active);
@@ -190,6 +198,11 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                 const outputAt = (folder: string, fallback: string, part: string) => (options.outputPath === undefined ? posix.join(directory(folder), fallback) : posix.join(context.resolveOutput(options.outputPath, root, name), part));
                 const buildable = ownCalls.some(({ name: command, words: [, kind = ''] }) => command === 'add_executable' || command === 'add_custom_target' || (command === 'add_library' && !['ALIAS', 'IMPORTED', 'INTERFACE'].includes(kind)));
                 const packed = includesPack(ownCalls) || (versioned.has(root) && includesPack(included)) ? compiling.flatMap((plan) => Array.fromNullishOr(plan.package).map((archive) => ({ ...plan, archive }))) : [];
+                const libraries = system === 'darwin' ? Array.dedupe((pipelines[root] ?? []).flatMap(({ words }) => words.slice(0, 1))) : [];
+                const packaging = libraries.length > 0 ? packed : [];
+                const captures = libraries.map((library) => `${library}_capture`);
+                const archiveTargets = libraries.map((library) => `${library}_archive`);
+                const buildStep = (step: (typeof plans)[number]['step']) => (libraries.length === 0 ? step : { ...step, exclude: [...captures, ...archiveTargets] });
                 const stagedSubdirs = options.outputPath === undefined ? [...(packed.length > 0 ? ['packages/**'] : []), ...(benched && releases.length > 0 ? ['bench/**'] : [])] : [];
                 const nested = members.filter((each) => NxWorkspace.ancestors(each.binaryDir).includes(binaryDir)).map((each) => `${escapeGlob(posix.relative(binaryDir, each.binaryDir))}/**`);
                 const tidy = (verb: string, selected: typeof plans, target: Pick<TargetConfiguration, 'cache' | 'metadata' | 'parallelism'>) =>
@@ -202,7 +215,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                             {
                                 ...target,
                                 weight: buildWeight(workflows),
-                                ...configurationsOf(workflows, ({ step }) => ({ tree, steps: [step] })),
+                                ...configurationsOf(workflows, ({ step }) => ({ tree, steps: [buildStep(step)] })),
                                 inputs: [
                                     'default',
                                     ...toolchains(workflows),
@@ -230,10 +243,14 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                             dependsOn: [`^${targetName('build')}`],
                             ...configurationsOf(workflows, ({ configure, folder, step }) => ({
                                 tree,
-                                steps: [step],
+                                steps: [buildStep(step)],
                                 outputs: Array.match(presets.outputs(configure).filter(NxWorkspace.isContained), {
-                                    onEmpty: () => [posix.join(escapeGlob(directory(folder)), '**/*'), ...[...BUILDSYSTEM_FILES, ...nested, ...stagedSubdirs].map((pattern) => `!${posix.join(escapeGlob(directory(folder)), pattern)}`)],
-                                    onNonEmpty: (outputs) => outputs.map((output) => posix.join(escapeGlob(output), name)),
+                                    onEmpty: () => [posix.join(escapeGlob(directory(folder)), '**/*'), ...[...BUILDSYSTEM_FILES, ...nested, ...stagedSubdirs, ...(libraries.length > 0 ? ['*.mtl4archive'] : [])].map((pattern) => `!${posix.join(escapeGlob(directory(folder)), pattern)}`)],
+                                    onNonEmpty: (outputs) =>
+                                        outputs.flatMap((output) => {
+                                            const path = posix.join(escapeGlob(output), name);
+                                            return libraries.length === 0 ? [path] : [posix.join(path, '**/*'), `!${posix.join(path, '*.mtl4archive')}`];
+                                        }),
                                 }),
                             })),
                             inputs: scopedInputs(workflows),
@@ -274,7 +291,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                                 executor: context.executor('install'),
                                 weight: 1,
                                 cache: false,
-                                ...configurationsOf(workflows, ({ step }) => ({ tree, step })),
+                                ...configurationsOf(workflows, ({ step }) => ({ tree, step: buildStep(step) })),
                                 dependsOn: [...(buildable ? [targetName('build')] : []), ...(prerequisites.length > 0 ? [{ projects: prerequisites, target: targetName('install'), params: 'forward' as const }] : [])],
                                 inputs: scopedInputs(workflows),
                                 metadata: describe(`Installs ${name} under the install prefix of its configure preset or a --prefix argument`, 'cmake --install', '--prefix', 'stage'),
@@ -282,13 +299,31 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                             { local: true },
                         );
                     }),
+                    ...when(packaging, (workflows) => {
+                        const [{ step }] = workflows;
+                        return rowOf('capture', { cache: false, options: { tree, steps: [{ ...step, targets: captures }] }, metadata: describe(`Captures Metal pipeline scripts for ${name}`, 'cmake --build') });
+                    }),
+                    ...when(packaging, (workflows) => {
+                        const steps = workflows.map(({ step }) => ({ ...step, targets: archiveTargets }));
+                        const outputs = workflows.flatMap(({ configure, folder }) => {
+                            const [output] = presets.outputs(configure, ['RUNTIME']);
+                            return libraries.map((library) => NxWorkspace.fileset(output === undefined ? directory(folder) : posix.join(output, name), `${library}.mtl4archive`));
+                        });
+                        return rowOf('archive', {
+                            cache: true,
+                            options: { tree, steps: [{ ...workflows[0].step, targets: [] }], outputs: [] },
+                            configurations: { release: { steps, outputs } },
+                            inputs: scopedInputs(workflows),
+                            metadata: describe(`Compiles Metal pipeline archives for releases of ${name}`, 'cmake --build'),
+                        });
+                    }),
                     ...when(packed, (workflows) => {
                         const packageOptions = ({ archive, step, folder }: (typeof workflows)[number]) => {
                             const archives = outputAt(folder, 'packages', 'cpack');
                             const built = relativeFrom(folder, directory(folder));
                             return {
                                 tree,
-                                steps: [step],
+                                steps: [buildStep(step)],
                                 commands: [
                                     ['cmake', '-E', 'rm', '-rf', relativeFrom(tree, archives)],
                                     ['cmake', '-E', 'env', `SOURCE_DATE_EPOCH=${ARCHIVE_TIME}`, 'cpack', '--preset', archive, '--config', posix.join(built, 'CPackConfig.cmake'), '-B', built, '-D', `CPACK_OUTPUT_FILE_PREFIX=${relativeFrom(folder, archives)}`],
@@ -298,7 +333,14 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                         };
                         return rowOf(
                             'pack',
-                            { weight: buildWeight(workflows), cache: true, ...(workflows.length === 1 ? { options: packageOptions(workflows[0]) } : configurationsOf(workflows, packageOptions)), inputs: scopedInputs(workflows), metadata: describe(`Packages ${name} with CPack`, 'cpack --help', '--verbose') },
+                            {
+                                weight: buildWeight(workflows),
+                                cache: true,
+                                ...(workflows.length === 1 ? { options: packageOptions(workflows[0]) } : configurationsOf(workflows, packageOptions)),
+                                inputs: [...scopedInputs(workflows), ...(libraries.length > 0 ? [{ dependentTasksOutputFiles: '**/*.mtl4archive' }] : [])],
+                                ...(libraries.length > 0 && { dependsOn: [targetName('archive')] }),
+                                metadata: describe(`Packages ${name} with CPack`, 'cpack --help', '--verbose'),
+                            },
                             versioned.has(root) ? { release: true, systems: [system] } : undefined,
                         );
                     }),

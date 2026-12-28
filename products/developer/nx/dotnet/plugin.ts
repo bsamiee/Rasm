@@ -135,6 +135,7 @@ const plugin = Plugin({
                     const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
                     const produced = (paths: readonly string[]) => Array.match(Array.dedupe(paths), { onEmpty: Array.empty<{ dependentTasksOutputFiles: string; transitive: boolean }>, onNonEmpty: (globs) => [{ dependentTasksOutputFiles: globs.length === 1 ? globs[0] : `{${globs.join(',')}}`, transitive: true }] });
                     const nativeInputs = produced(closure.flatMap(Struct.get('nativeAssets')).map(literal));
+                    const archives = platform === 'darwin' && node.nativeRuntimes.includes('darwin') ? Array.dedupe(node.implicit.map(Struct.get('name'))) : [];
                     const packers = Array.intersection(['darwin', 'linux'] as const, node.nativeRuntimes).slice(0, 1);
                     const linked = projectReferencesOf.get(node) ?? [];
                     const compiles = compiled.reachable([node], 'outgoing', true);
@@ -338,11 +339,11 @@ const plugin = Plugin({
                                                   release: node.released,
                                                   platforms: packers,
                                                   target: {
-                                                      ...compile(assembleInputs('default', '{projectRoot}/README.md'), ({ configuration, packed }) => ({
+                                                      ...compile([...assembleInputs('default', '{projectRoot}/README.md'), ...(archives.length > 0 ? [{ dependentTasksOutputFiles: '**/*.mtl4archive' }] : [])], ({ configuration, packed }) => ({
                                                           command: ['msbuild', '-t:Pack', '-p:_IsPacking=true', '-p:NoBuild=true', `-p:Configuration=${configuration}`],
                                                           outputs: [posix.join(escapeGlob(packed || node.root), '*.nupkg')],
                                                       })),
-                                                      dependsOn: [buildName],
+                                                      dependsOn: [buildName, ...(archives.length > 0 ? [{ projects: archives, target: context.targetName('archive') }] : [])],
                                                       metadata: { description: `Packs ${node.name} into a NuGet package` },
                                                   },
                                               },
