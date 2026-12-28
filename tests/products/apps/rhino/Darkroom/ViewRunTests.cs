@@ -5,7 +5,7 @@ using System.Runtime.Versioning;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Output.Formats;
-using Darkroom.Queue.Frames;
+using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;

@@ -71,6 +71,9 @@ public closed record Matching : ProceduralField {
         public float Adaptation { get; init; } = 0.75f;
         public float Span { get; init; } = 1.25f;
         public float Clipping { get; init; } = 0.98f;
+
+        [Description("Light the table reaches. A brighter color changes as the brightest there does")]
+        public float Peak { get; init; } = 1f;
     }
 
     public sealed record Apply(Picture Source, Picture.Generated Transfer, Option<Picture> Kept) : Matching {

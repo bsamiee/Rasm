@@ -437,7 +437,7 @@ public static class Contents {
         => Calls.Accepted(() => content.SaveToFile(file.To(), embed)).OnMainThread;
 
     public static unsafe IO<Unit> Refresh(RenderContent content)
-        => IO.lift(() => Native.Value<byte>(content, _ => HostNative.rhino_content_refresh((void*)content.CppPointer), content)).Map(static _ => unit).OnMainThread;
+        => IO.lift(() => Native.Value<byte>(content, _ => HostNative.rhino_content_refresh((CRhRdkContent*)content.CppPointer), content)).Map(static _ => unit).OnMainThread;
 
     public static uint Hash(RenderContent content, CrcRenderHashFlags flags = CrcRenderHashFlags.Normal, Seq<string> excluded = default, Option<LinearWorkflow> workflow = default)
         => workflow.Match(

@@ -4,7 +4,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
-using Rasm.Geometry.Paths;
+using Rasm.Geometry.Curves;
 using Rasm.Traversals;
 using SkiaSharp;
 

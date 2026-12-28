@@ -3,7 +3,6 @@ using System.Numerics;
 using Darkroom.Filmstrips;
 using Darkroom.Grading;
 using Darkroom.Grading.Masks;
-using Darkroom.Lighting;
 using Darkroom.Output.Proofs;
 using Darkroom.Pictures;
 using Darkroom.Queue;
@@ -151,7 +150,7 @@ internal static class Overlays {
         => from control in session.Hover
            from effect in workspace.Stack.Effects.Find(effect => effect.On && EffectRows.ProofKey(effect) == control.Key)
            from panel in session.Stage.Panel
-           from spot in effect.Kind.Scale == EffectScale.Fine ? Some(workspace.View.Spot)
+           from spot in effect.Kind.Fine ? Some(workspace.View.Spot)
                : workspace.Picture.Reaches.Find(effect.Id).Filter(static reach => reach.Peak > 0f).Map(static reach => reach.Place)
            select (panel.Edge, control.Frame, spot);
 

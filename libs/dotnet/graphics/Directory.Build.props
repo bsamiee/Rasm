@@ -8,20 +8,26 @@
     </ItemGroup>
 
     <ItemGroup Label="Image Plans">
-        <ImagePlan Include="$(NativeSources)imaging/relief/measurement.h;$(NativeSources)imaging/relief/padding.h;$(NativeSources)imaging/filters/distance_plan.h;$(NativeSources)imaging/relighting.h;$(NativeSources)imaging/film/photograph.h;$(NativeSources)reconstruction/frames.h" />
+        <ImagePlan Include="$(NativeSources)imaging/relief/measurement.h;$(NativeSources)imaging/relief/padding.h;$(NativeSources)imaging/relighting.h;$(NativeSources)imaging/film/photograph.h;$(NativeSources)reconstruction/frames.h" />
     </ItemGroup>
 
     <ItemGroup Label="Image Records">
         <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
-        <ImageRecord Include="$(NativeSources)imaging/**/displays.h;$(NativeSources)imaging/**/emulsions.h;$(NativeSources)imaging/**/frame.h;$(NativeSources)imaging/**/panels.h;$(NativeSources)imaging/**/tubes.h;$(NativeSources)imaging/**/*signals.h;$(NativeSources)imaging/analysis/structure_tensor.h;$(NativeSources)imaging/painting/hatching.h;$(NativeSources)imaging/print/*.h" Exclude="$(NativeSources)imaging/print/plates.h;$(NativeSources)imaging/print/proof.h" MethodClassName="MediaTypes" />
-        <ImageRecord Include="$(NativeSources)imaging/print/plates.h" MethodClassName="PlateTypes" />
-        <ImageRecord Include="$(NativeSources)imaging/color/blue_noise.h;$(NativeSources)imaging/procedural/shapes.h" MethodClassName="ProceduralTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/**/emulsions.h;$(NativeSources)imaging/film/stocks.h;$(NativeSources)imaging/**/panels.h;$(NativeSources)imaging/**/tubes.h;$(NativeSources)imaging/**/*signals.h;$(NativeSources)imaging/analysis/structure_tensor.h;$(NativeSources)imaging/painting/hatching.h;$(NativeSources)imaging/print/*.h" Exclude="$(NativeSources)imaging/print/processes.h;$(NativeSources)imaging/print/proof.h" MethodClassName="MediaTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/video/displays.h" MethodClassName="DisplayTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/film/frame.h" MethodClassName="FilmTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/print/processes.h" MethodClassName="PlateTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/color/blue_noise.h;$(NativeSources)imaging/**/shapes.h" MethodClassName="ProceduralTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/color/measures.h" MethodClassName="MeasureTypes" />
         <ImageRecord Include="$(NativeSources)imaging/relief/*.h" Exclude="@(ImagePlan)" MethodClassName="ReliefTypes" />
         <ImageRecord Include="$(NativeSources)imaging/warping/poses.h" MethodClassName="WarpPoses" />
     </ItemGroup>
 
     <ItemGroup Label="Typed Records">
-        <RecordHeader Include="$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/sensors.h" Namespace="Rasm.Imaging.Cameras" />
+        <RecordHeader Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/sensors.h;$(NativeSources)shading/color/spectra.h" Namespace="Rasm.Imaging.Cameras" />
+        <RecordHeader Include="$(NativeSources)imaging/painting/glyphs.h;$(NativeSources)imaging/painting/mosaics.h;$(NativeSources)imaging/print/sheet_light.h" Namespace="Rasm.Imaging.Painting" />
+        <RecordHeader Include="$(NativeSources)imaging/film/burn.h;$(NativeSources)imaging/film/emulsions.h;$(NativeSources)imaging/film/frame.h;$(NativeSources)imaging/film/stocks.h" Namespace="Rasm.Imaging.Film" />
+        <RecordHeader Include="$(NativeSources)imaging/video/codecs.h" Namespace="Rasm.Imaging.Video" />
     </ItemGroup>
 
     <ItemGroup Label="Material Interface">

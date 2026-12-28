@@ -17,7 +17,7 @@ namespace Rasm.Imaging.Skies;
 
 public sealed record StarInstrument(
     [property: Description("Diameter of the pupil, from corner to corner when it has edges")] UnitsNet.Length Aperture,
-    [property: Description("Half width of the sky the spread of one star covers")] Angle Field) {
+    [property: Description("Half width of the sky the spread of one star covers")][property: Range(0d, 1d, MinimumIsExclusive = true, MaximumIsExclusive = true)] Angle Field) {
     public static StarInstrument Hubble { get; } = new(UnitsNet.Length.FromMeters(2.4d), Angle.FromDegrees(0.02d)) {
         Obstruction = 0.33f, Vanes = 4, VaneWidth = UnitsNet.Length.FromMillimeters(53d), VaneAngle = Angle.FromDegrees(45d),
     };
@@ -42,11 +42,11 @@ public sealed record StarInstrument(
     [Range(0, 12)]
     public int Vanes { get; init; }
 
-    public UnitsNet.Length VaneWidth { get; init; } = UnitsNet.Length.FromMillimeters(1d);
+    [Range(0d, double.PositiveInfinity)] public UnitsNet.Length VaneWidth { get; init; } = UnitsNet.Length.FromMillimeters(1d);
     public Angle VaneAngle { get; init; }
 
     [Description("Middle of the red, green and blue bands in nanometers")]
-    public Vector3 Bands { get; init; } = new(610f, 550f, 465f);
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public Vector3 Bands { get; init; } = new(610f, 550f, 465f);
 
     [Description("Width of a band as a share of its middle")]
     [Range(0d, 1d)]
@@ -63,10 +63,7 @@ public sealed record StarInstrument(
     internal double Fringe => 2d * double.Sqrt((1d - Obstruction) / ((1d + Obstruction) * double.Pi * double.Pi * double.Pi));
 
     internal Fin<Picture> Spread
-        => from valid in Fault.Unless(
-               this is { Obstruction: >= 0f and < 1f, Edges: 0 or (>= 3 and <= 16), Vanes: >= 0 and <= 12, Bandwidth: >= 0f and <= 1f, Resolution: >= 16 and <= 1024, Samples: >= 1 and <= 32 }
-               && (float)Aperture.Meters is > 0f and < float.PositiveInfinity && (float)Field.Radians is > 0f and < 1f && VaneWidth.Meters >= 0d && Vanes * VaneWidth.Meters < Aperture.Meters
-               && Vector3.GreaterThanAll(Bands, Vector3.Zero) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(Bands)), ImagingReason.Range, this)
+        => from open in Fault.Unless(Edges is 0 or >= 3 && Vanes * VaneWidth.Meters < Aperture.Meters, ImagingReason.Range, (Edges, Vanes, VaneWidth, Aperture))
            from tile in PixelExtent.Validated(Resolution, Resolution)
            select (Picture)new Picture.Generated(tile, new ProceduralField.InstrumentReach(new Picture.Generated(tile, new ProceduralField.InstrumentSpread(this))));
 }
@@ -168,13 +165,13 @@ public sealed record Starfield : IEffect<Starfield> {
     public Option<StarInstrument> Instrument { get; init; }
 
     [Description("Sky the short side of the frame covers")]
-    public Angle View { get; init; } = Angle.FromDegrees(40d);
+    [Range(0d, double.Pi, MinimumIsExclusive = true)] public Angle View { get; init; } = Angle.FromDegrees(40d);
 
     [Description("Angle of the middle of the frame from the zenith. Twinkling and the loss of light in air grow toward the horizon")]
     public Angle Zenith { get; init; }
 
     [Description("Optical depth of red, green and blue air at the zenith")]
-    public Vector3 AirOpacity { get; init; }
+    [Range(0d, double.PositiveInfinity)] public Vector3 AirOpacity { get; init; }
 
     [Description("Exposure adjustment in stops for the stars alone")]
     [Usual(-3d, 3d)] public float StarExposure { get; init; }
@@ -216,39 +213,39 @@ public sealed record Starfield : IEffect<Starfield> {
     public ShortSideLength SpikeLength { get; init; } = ShortSideLength.Create(0.006f);
 
     [Description("Width of a spike over that of the star")]
-    public float SpikeWidth { get; init; } = 1f;
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true), Usual(0.5d, 4d)] public float SpikeWidth { get; init; } = 1f;
 
     public Angle SpikeRotation { get; init; }
 
     [Description("Stops the light of a star swings by as it twinkles at the zenith")]
-    public float Twinkle { get; init; }
+    [Range(0d, double.PositiveInfinity), Usual(0d, 2d)] public float Twinkle { get; init; }
 
     [Description("Swings of a twinkling star each second")]
-    public float TwinkleRate { get; init; } = 3f;
+    [Range(0d, double.PositiveInfinity), Usual(0d, 12d)] public float TwinkleRate { get; init; } = 3f;
 
     [Description("How far the swings of red and blue part for each mass of air past the first")]
     [Range(0d, 1d)]
     public float TwinkleColor { get; init; } = 0.3f;
 
     [Description("Light under which a star ends")]
-    public float Floor { get; init; } = 1e-4f;
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public float Floor { get; init; } = 1e-4f;
 
     [Description("Stars of a level one pixel holds before it takes their mean, and 0 draws every star")]
-    public float Crowding { get; init; } = 4f;
+    [Range(0d, double.PositiveInfinity)] public float Crowding { get; init; } = 4f;
 
     public Angle Heading { get; init; }
 
     [Description("Short sides the brightest stars drift each second")]
-    public float Speed { get; init; }
+    [Usual(0d, 0.1d)] public float Speed { get; init; }
 
     [Description("Doublings of drift across one level, so fainter stars pass slower")]
-    public float Parallax { get; init; } = 0.5f;
+    [Usual(0d, 2d)] public float Parallax { get; init; } = 0.5f;
 
     [Description("Levels the view flies past each second, away from the center, each level one distance nearer than the one before it")]
     public float Flight { get; init; }
 
     [Description("Time the shutter stays open, drawing moving stars as streaks")]
-    public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(1d / 48d);
+    [Range(0d, double.PositiveInfinity)] public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(1d / 48d);
 
     public NoiseSource Nebula { get; init; } = NoiseSource.Default with {
         Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(6f, 0.56f, 2f, default), 0.6f).ThrowIfFail(),
@@ -272,9 +269,9 @@ public sealed record Starfield : IEffect<Starfield> {
     public Option<NoiseSource> DustNoise { get; init; }
     public Option<Coverage> NebulaCoverage { get; init; }
     public Option<Coverage> DustCoverage { get; init; }
-    public Vector2 DustBand { get; init; } = new(0.42f, 0.68f);
-    public Vector3 Extinction { get; init; } = new(0.8f, 1f, 1.3f);
-    public float NebulaPower { get; init; } = 2f;
+    [Usual(0d, 1d)] public Vector2 DustBand { get; init; } = new(0.42f, 0.68f);
+    [Range(0d, double.PositiveInfinity)] public Vector3 Extinction { get; init; } = new(0.8f, 1f, 1.3f);
+    [Range(0d, double.PositiveInfinity), Usual(0d, 6d)] public float NebulaPower { get; init; } = 2f;
     [Range(0f, 1f)] public float NebulaAlignment { get; init; } = 1f;
     [Range(0f, 1f)] public float DustAlignment { get; init; } = 1f;
 
@@ -306,17 +303,7 @@ public sealed record Starfield : IEffect<Starfield> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Dark ? Option<EffectResult>.None
-            : from valid in Fault.Unless(
-                  this is {
-                      Halo: >= 0f, HaloFalloff: > 1f and < float.PositiveInfinity, Spikes: >= 0f, Points: >= 0 and <= 64, SpikeWidth: > 0f and < float.PositiveInfinity,
-                      Twinkle: >= 0f and < float.PositiveInfinity, TwinkleRate: >= 0f and < float.PositiveInfinity, TwinkleColor: >= 0f and <= 1f,
-                      Floor: > 0f and < float.PositiveInfinity, Crowding: >= 0f, NebulaPower: >= 0f and < float.PositiveInfinity,
-                      NebulaAlignment: >= 0f and <= 1f, DustAlignment: >= 0f and <= 1f,
-                  }
-                  && Halo + Spikes <= 1f && View.Radians > 0d && double.IsFinite(SpikeRotation.Radians) && Shutter >= NodaTime.Duration.Zero
-                  && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(DustBand) & Vector2.IsFinite(Velocity))
-                  && Seq(AirOpacity, Extinction).ForAll(static depth => Vector3.GreaterThanOrEqualAll(depth, Vector3.Zero) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(depth))),
-                  ImagingReason.Range, this)
+            : from shared in Fault.Unless(Halo + Spikes <= 1f, ImagingReason.Range, (Halo, Spikes))
               from colors in StarColors.Match(Some: context.Ramp, None: () => Spectrum.Glow(context.Working, Warm))
               from noise in UsesNebulaNoise ? Nebula.Validated() : Nebula
               from dust in (Dust > 0f ? DustNoise : default).Traverse(static source => source.Validated()).As()

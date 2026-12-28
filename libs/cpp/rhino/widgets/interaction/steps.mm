@@ -17,8 +17,7 @@
 #include <utility>
 
 #include "data/outcomes/overloaded.hpp"
-#include "inversions.hpp"
-#include "magnets.hpp"
+#include "holds.hpp"
 #include "pointers.hpp"
 #include "rhino/identities.h"
 #include "rhino/widgets/lists.h"

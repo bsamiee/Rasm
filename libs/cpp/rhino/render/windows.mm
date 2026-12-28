@@ -80,7 +80,7 @@ auto view_of(const rhino_render_view& given) -> std::expected<ON_3dmView, values
             view.SetFocalBlurSampleCount(given.blur_samples);
             return view;
         },
-        values::present(static_cast<const ON_Viewport*>(given.viewport), values::Rhino_error::invalid),
+        values::present(given.viewport, values::Rhino_error::invalid),
         values::enumerator_of(static_cast<ON_FocalBlurModes>(given.blur)));
 }
 
@@ -111,9 +111,7 @@ extern "C" void rhino_render_window_destroy(rhino_uuid session) noexcept {
 
 extern "C" rhino_status rhino_render_window_view_read(rhino_uuid session, rhino_render_view* view) noexcept {
     return values::boundary(
-        [session](rhino_render_view& target) {
-            return window_of(session).and_then([&](const IRhRdkRenderWindow& window) { return read_camera(window.View(), borrowed(static_cast<ON_Viewport*>(target.viewport)), target); });
-        },
+        [session](rhino_render_view& target) { return window_of(session).and_then([&](const IRhRdkRenderWindow& window) { return read_camera(window.View(), borrowed(target.viewport), target); }); },
         borrowed(view));
 }
 
@@ -340,7 +338,8 @@ auto run_effects(IRhRdkRenderWindow& window, const rhino_effect_run& spec, const
 
 }
 
-extern "C" rhino_status rhino_post_effect_parameter_write(void* collection, rhino_post_effect_stage stage, rhino_uuid id, rhino_text name, rhino_text_pair parameter, bool on, bool shown) noexcept {
+extern "C" rhino_status rhino_post_effect_parameter_write(
+    ON_PostEffects* collection, rhino_post_effect_stage stage, rhino_uuid id, rhino_text name, rhino_text_pair parameter, bool on, bool shown) noexcept {
     return values::boundary(
         [&](ON_PostEffects& effects) {
             return values::build_from(
@@ -370,10 +369,10 @@ extern "C" rhino_status rhino_post_effect_parameter_write(void* collection, rhin
                 values::terminated_text(parameter.key),
                 values::terminated_text(parameter.value));
         },
-        borrowed(static_cast<ON_PostEffects*>(collection)));
+        borrowed(collection));
 }
 
-extern "C" rhino_status rhino_post_effect_parameters_restore(void* current, const void* prior, const void* applied, rhino_uuid id) noexcept {
+extern "C" rhino_status rhino_post_effect_parameters_restore(ON_PostEffects* current, const ON_PostEffects* prior, const ON_PostEffects* applied, rhino_uuid id) noexcept {
     return values::boundary(
         [identifier = std::bit_cast<ON_UUID>(id)](ON_PostEffects& live, const ON_PostEffects& before, const ON_PostEffects& written) {
             return values::build_from(restore_parameters,
@@ -381,9 +380,9 @@ extern "C" rhino_status rhino_post_effect_parameters_restore(void* current, cons
                 values::present(before.PostEffectFromId(identifier), values::Rhino_error::missing),
                 values::present(written.PostEffectFromId(identifier), values::Rhino_error::missing));
         },
-        borrowed(static_cast<ON_PostEffects*>(current)),
-        borrowed(static_cast<const ON_PostEffects*>(prior)),
-        borrowed(static_cast<const ON_PostEffects*>(applied)));
+        borrowed(current),
+        borrowed(prior),
+        borrowed(applied));
 }
 
 extern "C" rhino_status rhino_render_effects_run(rhino_uuid session, const rhino_effect_run* run, const rhino_pixels* pixels) noexcept {
@@ -393,11 +392,11 @@ extern "C" rhino_status rhino_render_effects_run(rhino_uuid session, const rhino
         borrowed(pixels));
 }
 
-extern "C" rhino_status rhino_post_effect_report(void* pipeline, int32_t rows, bool* proceed) noexcept {
+extern "C" rhino_status rhino_post_effect_report(IRhRdkPostEffectPipeline* pipeline, int32_t rows, bool* proceed) noexcept {
     return values::boundary(
         borrowed(proceed),
         [rows](IRhRdkPostEffectPipeline& running) { return values::require(rows >= 0, values::Rhino_error::out_of_range).transform([&] { return running.ReportProgress(rows); }); },
-        borrowed(static_cast<IRhRdkPostEffectPipeline*>(pipeline)));
+        borrowed(pipeline));
 }
 
 }

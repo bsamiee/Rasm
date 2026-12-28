@@ -11,6 +11,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Storage.Digests;
 using Rasm.Traversals;
 
 namespace Rasm.Materials.Maps;
@@ -329,9 +330,9 @@ public sealed record MaterialMaps {
     }
 
     public XxHash128 Digest(XxHash128 hash)
-        => hash.ExtentValue(Extent).Integer(Window.X).Integer(Window.Y).Integer(Window.Width).Integer(Window.Height)
-            .Bytes(MemoryMarshal.AsBytes([Values.Texel])).Sequence(toSeq(Values.Lanes.Order()), static (held, lane) => held.Integer(lane))
-            .Sequence(toSeq(Planes), static (held, plane) => plane.Digest(held.Integer((int)plane.Channel.Property)));
+        => hash.Integer(Extent.Width).Integer(Extent.Height).Integer(Window.X).Integer(Window.Y).Integer(Window.Width).Integer(Window.Height)
+            .Bytes(MemoryMarshal.AsBytes([Values.Texel])).Rows(toSeq(Values.Lanes.Order()), static (held, lane) => held.Integer(lane))
+            .Rows(toSeq(Planes), static (held, plane) => plane.Digest(held.Integer((int)plane.Channel.Property)));
 
     // --- [PICTURES]
 

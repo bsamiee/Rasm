@@ -26,8 +26,6 @@ public sealed partial class ParallelWires {
 
 [Description("What wires a graph may hold")]
 public sealed record GraphSchema {
-    public static GraphSchema Default { get; } = new();
-
     public bool Acyclic { get; init; }
     public bool SelfLoops { get; init; }
 
@@ -118,31 +116,20 @@ internal sealed record Slot(GraphNode Node, Port Port, bool Output, int Index) {
     Values of another kind are edited as one through the Snapshot of their editor: In reads the graph from the value, and writes back what Since finds changed
     """)]
 public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
-    private sealed class Lookup {
-        internal ILookup<Key, GraphNode> Nodes { get; }
-        internal ILookup<PortKey, Slot> Slots { get; }
-        internal ILookup<Key, Wire> Wires { get; }
-        internal ILookup<PortKey, Wire> WiresByPort { get; }
-        internal ILookup<Key, Wire> WiresByNode { get; }
-        internal HashMap<Key, uint> Types { get; }
-        internal Lazy<IBidirectionalGraph<Key, SEquatableEdge<Key>>> Topology { get; }
-        internal Lazy<bool> Acyclic { get; }
-
-        internal Lookup(Graph graph) {
-            Seq<Slot> slots = graph.Nodes.Bind(static node => node.Slots).Strict();
-            Nodes = graph.Nodes.ToLookup(static node => node.Key);
-            Slots = slots.ToLookup(static slot => slot.Key);
-            Wires = graph.Wires.ToLookup(static wire => wire.Identity);
-            WiresByPort = Incidence(graph.Wires, static port => port);
-            WiresByNode = Incidence(graph.Wires, static port => port.Node);
-            Types = toHashMap(slots.Map(static slot => slot.Port.Type).Distinct().Map(static (type, index) => (type, (uint)index)));
-            Topology = new(() => {
-                ILookup<Key, SEquatableEdge<Key>> edges = graph.Wires.Filter(wire => Nodes.Contains(wire.From.Node) && Nodes.Contains(wire.To.Node))
-                    .Map(static wire => new SEquatableEdge<Key>(wire.From.Node, wire.To.Node)).Distinct().ToLookup(static edge => edge.Source);
-                return graph.Nodes.Map(static node => node.Key).Distinct().ToBidirectionalGraph(key => edges[key], allowParallelEdges: false).ToArrayBidirectionalGraph();
-            });
-            Acyclic = new(() => Topology.Value.IsDirectedAcyclicGraph());
-        }
+    private sealed class Lookup(Graph graph) {
+        internal ILookup<Key, GraphNode> Nodes { get; } = graph.Nodes.ToLookup(static node => node.Key);
+        internal ILookup<PortKey, Slot> Slots { get; } = graph.Nodes.Bind(static node => node.Slots).ToLookup(static slot => slot.Key);
+        internal ILookup<Key, Wire> Wires { get; } = graph.Wires.ToLookup(static wire => wire.Identity);
+        internal ILookup<PortKey, Wire> WiresByPort { get; } = Incidence(graph.Wires, static port => port);
+        internal ILookup<Key, Wire> WiresByNode { get; } = Incidence(graph.Wires, static port => port.Node);
+        internal HashMap<Key, uint> Types { get; } = toHashMap(graph.Nodes.Bind(static node => node.Slots).Map(static slot => slot.Port.Type).Distinct()
+            .Map(static (type, index) => (type, (uint)index)));
+        internal Lazy<IBidirectionalGraph<Key, SEquatableEdge<Key>>> Topology { get; } = new(() => {
+            ILookup<Key, SEquatableEdge<Key>> edges = graph.Wires.Filter(wire => graph.FindNode(wire.From.Node).IsSome && graph.FindNode(wire.To.Node).IsSome)
+                .Map(static wire => new SEquatableEdge<Key>(wire.From.Node, wire.To.Node)).Distinct().ToLookup(static edge => edge.Source);
+            return graph.Nodes.Map(static node => node.Key).Distinct().ToBidirectionalGraph(key => edges[key], allowParallelEdges: false).ToArrayBidirectionalGraph();
+        });
+        internal Lazy<bool> Acyclic { get; } = new(() => graph.Topology.IsDirectedAcyclicGraph());
 
         private static ILookup<T, Wire> Incidence<T>(Seq<Wire> wires, Func<PortKey, T> end) where T : notnull
             => (from wire in wires
@@ -154,7 +141,7 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     public static Graph Empty { get; } = new([], []);
 
-    public GraphSchema Schema { get; init; } = GraphSchema.Default;
+    public GraphSchema Schema { get; init; } = new();
     public Seq<NodeFrame> Frames { get; init; }
 
     [Description("Corners of the nodes a person placed. The layout places the others and leaves these alone")]
@@ -167,19 +154,12 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     // --- [TOPOLOGY]
 
+    [Description("Which nodes feed which, for the graph algorithms of QuikGraph")]
     public IBidirectionalGraph<Key, SEquatableEdge<Key>> Topology => Held.Topology.Value;
 
     public bool IsAcyclic => Held.Acyclic.Value;
 
     public Seq<Seq<Key>> Islands => new UndirectedBidirectionalGraph<Key, SEquatableEdge<Key>>(Topology).Components;
-
-    public Seq<Key> Sources => toSeq(Topology.Vertices.Where(Topology.IsInEdgesEmpty)).Strict();
-
-    public Seq<Key> Sinks => toSeq(Topology.Vertices.Where(Topology.IsOutEdgesEmpty)).Strict();
-
-    public Fin<Seq<Key>> TopologicalOrder() => Topology.SourceFirst(static cycle => Fault.Of(GraphReason.Cycle, cycle));
-
-    public Fin<Seq<Seq<Key>>> Layers() => Topology.Layers(static cycle => Fault.Of(GraphReason.Cycle, cycle));
 
     // --- [READS]
 
@@ -276,9 +256,7 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
         return this with {
             Nodes = Nodes.Filter(node => !gone.Contains(node.Key)).Strict(),
             Wires = Wires.Filter(wire => !gone.Contains(wire.Identity) && !gone.Contains(wire.From.Node) && !gone.Contains(wire.To.Node)).Strict(),
-            Frames = Frames.Filter(frame => !gone.Contains(frame.Key))
-                .Map(frame => frame.Nodes.Exists(gone.Contains) ? frame with { Nodes = frame.Nodes.Filter(node => !gone.Contains(node)).Strict() } : frame)
-                .Filter(static frame => !frame.Nodes.IsEmpty || frame.Bounds.IsSome).Strict(),
+            Frames = Unframed(gone).Filter(frame => !gone.Contains(frame.Key)).Strict(),
             Placed = Placed.RemoveRange(keys),
             Collapsed = Collapsed.Except(gone),
         };
@@ -287,13 +265,11 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
     // --- [ARRANGING]
 
     [Description("Puts a frame around nodes, taking them out of the frames they were in")]
-    public Graph Framed(NodeFrame frame) {
-        HashSet<Key> taken = toHashSet(frame.Nodes);
-        return this with {
-            Frames = Frames.Filter(held => held.Key != frame.Key).Map(held => held with { Nodes = held.Nodes.Filter(node => !taken.Contains(node)).Strict() })
-                .Filter(static held => !held.Nodes.IsEmpty || held.Bounds.IsSome).Strict().Add(frame),
-        };
-    }
+    public Graph Framed(NodeFrame frame) => this with { Frames = Unframed(toHashSet(frame.Nodes)).Filter(held => held.Key != frame.Key).Strict().Add(frame) };
+
+    private Seq<NodeFrame> Unframed(HashSet<Key> nodes)
+        => Frames.Map(frame => frame with { Nodes = frame.Nodes.Filter(node => !nodes.Contains(node)).Strict() })
+            .Filter(static frame => !frame.Nodes.IsEmpty || frame.Bounds.IsSome);
 
     [Description("Collapses nodes and frames, or shows them whole")]
     public Graph Folded(bool collapsed, params Seq<Key> keys) => this with { Collapsed = collapsed ? Collapsed.Union(keys) : Collapsed.Except(keys) };

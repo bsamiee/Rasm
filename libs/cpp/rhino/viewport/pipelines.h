@@ -7,6 +7,7 @@
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/sdk.h"
 #include "rhino/views.h"
 
 #ifdef __cplusplus
@@ -28,7 +29,7 @@ typedef struct rhino_pipeline {
 } rhino_pipeline;
 
 typedef struct rhino_pipeline_stage {
-    void* pipeline;
+    CRhinoDisplayPipeline* pipeline;
     rhino_bounding_box* _Nullable bounds;
     rhino_pipeline_stage_flags stage;
     uint32_t reserved;

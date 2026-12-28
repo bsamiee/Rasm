@@ -6,7 +6,6 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
-using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -15,9 +14,8 @@ using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Render.Materials;
-using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.StockDialogs;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
@@ -153,13 +151,9 @@ internal static class MaterialFiles {
            select unit;
 
     private static IO<Unit> Streamed(RhinoDoc doc, MaterialFinish finish, int texels, FilePath file)
-        => from design in DesignMaterial.Resolve(finish.Design, doc)
-           from library in IO.lift(design.Library)
-           from extent in IO.lift(PixelExtent.Validated(texels, texels))
-           from saved in MaterialBake.InBackground((from program in use(library.Compile(design))
-                                                    from raster in use(program.Raster(new MaterialDomain.Tile(extent) { Width = Some(finish.Formed) }))
-                                                    from written in FilePublication.Write(file, stream => raster.Archive(stream), durability: Durability.Atomic)
-                                                    select written).Bracket())
+        => from forming in IO.lift(static () => DesignMaterial.Forming)
+           from design in DesignMaterial.Resolve(finish.Design, doc)
+           from saved in MaterialBake.InBackground(FilePublication.Write(file, stream => forming.Write(finish with { Design = design }, texels, stream), durability: Durability.Atomic))
            select saved;
 
     // --- [OBJECTS]
@@ -176,13 +170,13 @@ internal static class MaterialFiles {
     private static IO<Unit> Baked(StudioState state, OfferedFile offered, RhinoObject found, ComponentIndex part)
         => from format in IO.lift(offered.Format.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFormat))))
            from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Written)
-           from maps in ObjectMaps.Read(state.Document, found, part, state.Bench.Delivery)
-           from shape in ObjectMaps.Shape(state.Document, found)
+           from read in ObjectMaps.Read(state.Document, found, part, state.Bench.Delivery, format.Properties)
+           let shape = read.Shape
            from saved in MaterialBake.InBackground((format switch {
                GltfMaterials gltf => gltf with { Shape = shape },
                UsdMaterials usd => usd with { Shape = shape },
                _ => format,
-           }).Write(maps, file.To()))
+           }).Write(read.Maps, file.To()))
            from told in Notice.Tell(shape.IsSome && format is GltfMaterials or UsdMaterials
                ? $"{Path.GetFileName(file.To())} holds this object at its place in the model, with its maps."
                : $"{Path.GetFileName(file.To())} holds the maps of this object, in its own texture space.")
@@ -200,6 +194,7 @@ internal static class MaterialFiles {
     ];
 
     internal static Seq<Group<StudioState>> Groups { get; } = [
+        ViewCheck.Rows,
         BondDrawing.Rows,
         SampleSheet.Rows,
         new Group<StudioState>(

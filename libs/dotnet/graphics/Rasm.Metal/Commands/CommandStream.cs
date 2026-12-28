@@ -125,7 +125,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
         IO<Unit> Drawn(Present_color conversion) {
             KernelRecord step = KernelRecord.Stitched([KernelRecord.Of(conversion).Called(ShaderFunction.PixelConversion)]) with { Constants = Alpha(conversion) };
-            return KernelRecord.Draw(this, target, [(step, source, [])], coverage: Some(new MTLRegion(origin, size)));
+            return step.Draw(this, target, source, coverage: Some(new MTLRegion(origin, size)));
         }
 
         static Seq<(int Index, uint Value)> Alpha(Present_color conversion) => [(InternalMetalTypes.present_constant_alpha, (uint)conversion.destination.alpha)];

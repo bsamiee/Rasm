@@ -6,6 +6,7 @@ using Rasm.Editing.Properties;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
@@ -110,6 +111,24 @@ public sealed class TableTests(RasterFixture ui) {
         Assert.Equal(found, drawn.OfType<View.List>().Sum(static list => list.Keys.Count));
         Assert.Equal(found is 0, Texts(drawn).Exists(text => text.Contains("Nothing matches", StringComparison.Ordinal) && text.Contains(words, StringComparison.Ordinal)));
         Assert.Contains("Name", Texts(drawn), StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public void ARowMovesInItsTableWhateverFormTheTableHandsItOnIn() {
+        Seq<Key> keys = [new Key.Named("brick"), new Key.Named("slate"), new Key.Named("glass")];
+        Atom<Seq<(Seq<Key> Rows, Key Beside, Placement At)>> moved = Atom(Seq<(Seq<Key> Rows, Key Beside, Placement At)>());
+        CollectionView<Key> table = Tabled<Key>(keys, identity, [new Column<Key>(new Key.Named("name"), "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) }]) with {
+            Moved = Some<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>>((rows, beside, at) => Observe(moved)((rows, beside, at))),
+            Lifted = Some<Func<Seq<Seq<Key>>, DataTransfer>>(static _ => "brick"),
+        };
+        Mount mount = ui.Open(table, new SKSize(320f, 240f));
+        (SKRect from, SKRect to) = (Framed(mount, keys[0]), Framed(mount, keys[2]));
+        SKPoint below = new(to.MidX, to.Bottom - 1f);
+
+        _ = Dispatch(mount, (Pointer(EditPhase.Begin, new SKPoint(from.MidX, from.MidY)), 10, None), (Pointer(EditPhase.Preview, below), 40, None),
+            (Pointer(EditPhase.Commit, below), 70, None));
+
+        Assert.Equal((Seq(keys[0]), keys[2], Placement.After), Assert.Single(moved.Value));
     }
 
     [Fact]

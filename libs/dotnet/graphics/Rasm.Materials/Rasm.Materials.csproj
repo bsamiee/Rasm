@@ -4,7 +4,8 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Find procedural materials, compose them from stages, and read and write their maps as EXR, MaterialX and packed texture sets</Description>
+        <Description>Find, design, edit and compare procedural materials made of stages, and read and write their maps as EXR, MaterialX and packed texture sets</Description>
+        <ProcessorLibrary>rasm-materials-processor</ProcessorLibrary>
         <MaterialX>https://raw.githubusercontent.com/AcademySoftwareFoundation/MaterialX/v1.39.6/libraries</MaterialX>
     </PropertyGroup>
 
@@ -15,7 +16,9 @@
         <PackageReference Include="K4os.Compression.LZ4" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Json" />
+        <PackageReference Include="NodaTime" />
         <PackageReference Include="SharpGLTF.Core" />
+        <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="System.Numerics.Tensors" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
@@ -27,13 +30,25 @@
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
+        <ProjectReference Include="../../geometry/Rasm.Geometry.Meshes/Rasm.Geometry.Meshes.csproj" />
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
+    <ItemGroup Label="Friends">
+        <InternalsVisibleTo Include="Rasm.Materials.Metal" />
+    </ItemGroup>
+
+    <ItemGroup Label="Native Library">
+        <NativeLibrary Include="$(ProcessorLibrary)" NxImplicitDependency="rasm-materials" />
+    </ItemGroup>
+
     <ItemGroup Label="Bindings">
+        <InterfaceHeader Include="$(NativeSources)materials/**/*.h" />
+        <BindingHeader Include="@(MaterialInterface)" Exclude="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(ProcessorLibrary)" Presets="false" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
+        <BindingHeader Include="$(NativeSources)materials/scene.h" Access="Public" LibraryPath="$(ProcessorLibrary)" Using="Rasm.Geometry.Meshes;Rasm.Imaging;Rasm.Imaging.Relief;Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeSources)materials/**/*.h" Exclude="@(MaterialInterface)" MethodClassName="MaterialTypes" Access="Public" Bodies="true" Namespace="$(RootNamespace)" Using="Rasm.Imaging.Media;Rasm.Imaging.Relief;Rasm.Imaging.Shading;static Rasm.Imaging.Shading.ShadingTypes" Presets="false" />
     </ItemGroup>
 
@@ -66,7 +81,7 @@
         </ItemGroup>
         <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_MaterialPublished->'%(FullPath)')&quot; &quot;-Dinterface_root:PATH=$(RepositoryRoot)&quot; &quot;-Dinterface_include:PATH=$(NativeIncludeRoot)&quot; -Dinterface_output:STRING=materials.digest -Dinterface_content:STRING=@digest@ -P &quot;$(RepositoryRoot).config/cmake/digest.cmake&quot;" WorkingDirectory="$(IntermediateOutputPath)" />
         <Exec EnvironmentVariables="LISTING_DIGEST=$(IntermediateOutputPath)materials.digest" Command="bash &quot;$(NativeSources)shading/listing/listing.sh&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &quot;$(NativeIncludeRoot)&quot; graphics/materials graphics/shading" />
-        <Exec Command="jq --raw-output --from-file &quot;$(MSBuildProjectDirectory)/presets.jq&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &gt; &quot;$(IntermediateOutputPath)MaterialPresets.g.cs&quot;" />
+        <Exec Command="cat @(MaterialInterface->'&quot;%(FullPath)&quot;', ' ') | jq --raw-output --raw-input --slurp --slurpfile listing &quot;$(IntermediateOutputPath)materials.partial.json&quot; --from-file &quot;$(MSBuildProjectDirectory)/presets.jq&quot; &gt; &quot;$(IntermediateOutputPath)MaterialPresets.g.cs&quot;" />
         <Move SourceFiles="$(IntermediateOutputPath)materials.partial.json" DestinationFiles="$(IntermediateOutputPath)materials.json" />
     </Target>
 </Project>

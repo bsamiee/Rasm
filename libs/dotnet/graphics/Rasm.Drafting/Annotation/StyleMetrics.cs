@@ -1,5 +1,5 @@
+using Rasm.Drafting.Linework;
 using Rasm.Drafting.Sheets;
-using Rasm.Drafting.Scales;
 using UnitsNet;
 using UnitsNet.Units;
 
@@ -8,34 +8,42 @@ namespace Rasm.Drafting.Annotation;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record StyleMetrics {
-    public StyleMetrics(SheetSize size, DraftingConvention convention, DrawingScale scale, Option<LetteringForm> form = default)
-        : this(size, convention, scale, convention.Lettering.Height(size), form.IfNone(LetteringForm.TypeB), None) { }
+    public StyleMetrics(SheetSize size, DrawingScale scale, Option<DraftingConvention> convention = default)
+        : this(size, scale, convention.IfNone(size.Convention), None, None, None) { }
 
-    private StyleMetrics(SheetSize size, DraftingConvention convention, DrawingScale scale, UnitsNet.Length height, LetteringForm form,
+    private StyleMetrics(SheetSize size, DrawingScale scale, DraftingConvention convention, Option<UnitsNet.Length> height, Option<LetteringForm> form,
         Option<DimensionMetrics> dimensions) {
-        (Size, Convention, Scale, Form, Height) = (size, convention, scale, form, height);
+        (Size, Scale, Convention, Lines) = (size, scale, convention, convention.Lines.At(size));
+        (Height, Form) = (height.IfNone(convention.Lettering.Height.At(size)), form.IfNone(convention.Lettering.Form));
         LineThickness = Height / Form.Divisor;
         BaselineSpacing = LineThickness * Form.Pitch;
-        Dimensions = dimensions.IfNone(() => DimensionMetrics.From(convention.Terminator, Height, LineThickness, CharacterSpacing, BaselineSpacing));
+        Dimensions = dimensions.IfNone(() => DimensionMetrics.From(convention.Dimensions, Lines.Stroke(LineRole.Dimension).Width, Height, LineThickness, BaselineSpacing));
     }
 
     public SheetSize Size { get; }
-    public DraftingConvention Convention { get; }
     public DrawingScale Scale { get; }
+    public DraftingConvention Convention { get; }
+    public LineGroup Lines { get; }
     public LetteringForm Form { get; }
     public UnitsNet.Length Height { get; }
     public UnitsNet.Length LineThickness { get; }
     public UnitsNet.Length BaselineSpacing { get; }
+    public UnitsNet.Length TitleHeight => Convention.Lettering.TitleHeight.At(Size);
     public UnitsNet.Length LowercaseHeight => LineThickness * Form.Lowercase;
     public UnitsNet.Length DescenderHeight => Height - LowercaseHeight;
     public UnitsNet.Length CharacterSpacing => LineThickness * 2;
     public UnitsNet.Length WordSpacing => LineThickness * 6;
     public UnitsNet.Length Resolution => Scale.ToModel(LineThickness);
-    public UnitsNet.Length ModelHeight => Scale.ToModel(Height);
     public UnitsNet.Length MinimumParallelSpacing => UnitMath.Max(LineThickness * 2, UnitsNet.Length.FromMillimeters(0.7m));
 
     public DimensionMetrics Dimensions { get; }
-    public DimensionMetrics ModelDimensions => Dimensions.Scaled(Scale);
+
+    [MethodShape]
+    public static Fin<StyleMetrics> Validated(SheetSize size, DrawingScale scale, DraftingConvention convention, UnitsNet.Length height,
+        Option<LetteringForm> form = default, Option<DimensionMetrics> dimensions = default)
+        => Fault.Unless(SheetBounds.Positive(height), DraftingReason.Range, height).Map(_ => new StyleMetrics(size, scale, convention, height, form, dimensions));
+
+    // --- [PRECISION]
 
     public int DecimalPlaces(LengthUnit unit, int maximum = 8)
         => Enumerable.Range(0, int.Max(0, maximum))
@@ -52,19 +60,17 @@ public sealed record StyleMetrics {
             ? UnitsNet.Length.From(QuantityValue.FromTerms(1, FractionalDenominator(unit, maximum)), unit)
             : UnitsNet.Length.From(QuantityValue.FromPowerOfTen(1, -DecimalPlaces(unit, maximum)), unit);
 
-    public DimensionPlacement PlaceDimension(UnitsNet.Length modelSpan, UnitsNet.Length textWidth, Angle lineAngle, Option<TextOrientation> orientation = default)
-        => PlaceDimension(modelSpan, (textWidth, Height), lineAngle, orientation);
+    // --- [PLACEMENT]
 
-    public DimensionPlacement PlaceDimension(UnitsNet.Length modelSpan, (UnitsNet.Length Width, UnitsNet.Length Height) paperText,
-        Angle lineAngle, Option<TextOrientation> orientation = default) {
+    public (bool ArrowsOutside, bool TextOutside, Angle TextAngle, UnitsNet.Length TextOffset, UnitsNet.Length TailExtension) PlaceDimension(
+        UnitsNet.Length modelSpan, (UnitsNet.Length Width, UnitsNet.Length Height) paperText, Angle lineAngle, Option<TextOrientation> orientation = default) {
         UnitsNet.Length span = QuantityValue.IsFinite(modelSpan.Value)
             ? Scale.ToPaper(UnitsNet.Length.From(QuantityValue.Abs(modelSpan.Value), modelSpan.Unit))
             : UnitsNet.Length.Zero;
-        TextOrientation mode = orientation.IfNone(Convention.TextOrientation);
         Angle axis = ReadableAngle(lineAngle);
-        UnitsNet.Length width = DraftingConvention.Positive(paperText.Width) ? paperText.Width : UnitsNet.Length.Zero;
-        UnitsNet.Length height = DraftingConvention.Positive(paperText.Height) ? paperText.Height : UnitsNet.Length.Zero;
-        (Angle textAngle, UnitsNet.Length offset, UnitsNet.Length label) = mode switch {
+        UnitsNet.Length width = SheetBounds.Positive(paperText.Width) ? paperText.Width : UnitsNet.Length.Zero;
+        UnitsNet.Length height = SheetBounds.Positive(paperText.Height) ? paperText.Height : UnitsNet.Length.Zero;
+        (Angle textAngle, UnitsNet.Length offset, UnitsNet.Length label) = orientation.IfNone(Convention.Dimensions.TextOrientation) switch {
             TextOrientation.Aligned => (axis, height / 2 + Dimensions.TextGap, width),
             TextOrientation.Unidirectional => (Angle.Zero, UnitsNet.Length.Zero, axis.Degrees switch {
                 var degrees when degrees == QuantityValue.Zero => width,
@@ -74,20 +80,15 @@ public sealed record StyleMetrics {
         };
         UnitsNet.Length gap = Dimensions.TextGap * 2;
         UnitsNet.Length arrows = Dimensions.ArrowLength * (Dimensions.Start.Shape.InwardReach + Dimensions.End.Shape.InwardReach);
-        DimensionFit fit = (span >= arrows + label + gap, span >= label + gap, span >= arrows + gap) switch {
-            (true, _, _) => DimensionFit.Inside,
-            (false, true, _) => DimensionFit.ArrowsOutside,
-            (false, false, true) => DimensionFit.TextOutside,
-            (false, false, false) => DimensionFit.BothOutside,
+        (bool arrowsOutside, bool textOutside) = (span >= arrows + label + gap, span >= label + gap, span >= arrows + gap) switch {
+            (true, _, _) => (false, false),
+            (false, true, _) => (true, false),
+            (false, false, true) => (false, true),
+            (false, false, false) => (true, true),
         };
-        bool inverted = fit is DimensionFit.ArrowsOutside or DimensionFit.BothOutside;
-        return new(
-            fit,
-            textAngle,
-            offset,
-            inverted
-                ? Dimensions.ArrowLength + Dimensions.ExtensionOverrun
-                : Dimensions.Start.HasLineExtension || Dimensions.End.HasLineExtension ? Dimensions.ExtensionOverrun : UnitsNet.Length.Zero);
+        return (arrowsOutside, textOutside, textAngle, offset, arrowsOutside
+            ? Dimensions.ArrowLength + Dimensions.ExtensionOverrun
+            : Dimensions.Start.HasLineExtension || Dimensions.End.HasLineExtension ? Dimensions.ExtensionOverrun : UnitsNet.Length.Zero);
     }
 
     public static Angle ReadableAngle(Angle lineAngle, TextOrientation orientation = TextOrientation.Aligned)
@@ -101,10 +102,4 @@ public sealed record StyleMetrics {
                 }
                 : Angle.Zero,
         };
-
-    public static Fin<StyleMetrics> Validated(SheetSize size, DraftingConvention convention, DrawingScale scale, UnitsNet.Length height,
-        Option<LetteringForm> form = default, Option<DimensionMetrics> dimensions = default)
-        => (guard<Error>(DraftingConvention.Positive(height), () => new DraftingReason.LetteringHeight(height)).ToFin(),
-            dimensions.Traverse(static held => guard<Error>(held.Measured, () => new DraftingReason.DimensionLengths(held)).ToFin().Map(_ => held)).As())
-            .Apply((_, held) => new StyleMetrics(size, convention, scale, height, form.IfNone(LetteringForm.TypeB), held)).As();
 }

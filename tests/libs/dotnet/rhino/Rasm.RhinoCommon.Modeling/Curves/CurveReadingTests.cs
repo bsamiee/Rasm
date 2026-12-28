@@ -1,5 +1,5 @@
 using CsCheck;
-using Rasm.Geometry.Paths;
+using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rhino;
@@ -31,7 +31,7 @@ public sealed class CurveReadingTests {
                 double parameter = -3d + 8d * fraction;
                 CurveAddress address = (measure, measure.Map(parameter: parameter, normalizedParameter: fraction,
                     length: fraction * length, normalizedLength: fraction, nurbsForm: parameter));
-                CurvePoint station = line.At(address).ThrowIfFail();
+                Rasm.RhinoCommon.Modeling.Curves.CurvePoint station = line.At(address).ThrowIfFail();
                 Assert.Equal(parameter, station.Parameter, RhinoMath.SqrtEpsilon);
                 RhinoHost.PointsClose(start + fraction * length * tangent, station.Point, ModelGrid.Model.Absolute);
             });
@@ -40,8 +40,8 @@ public sealed class CurveReadingTests {
     public void EachSideOfAKinkReportsTheTangentOfItsOwnSegment() {
         using PolylineCurve corner = new([Point3d.Origin, new Point3d(1d, 0d, 0d), new Point3d(1d, 1d, 0d)]);
         CurveAddress kink = (CurveMeasure.Parameter, 1d);
-        CurvePoint below = corner.At(kink, side: CurveEvaluationSide.Below).ThrowIfFail();
-        CurvePoint above = corner.At(kink, side: CurveEvaluationSide.Above).ThrowIfFail();
+        Rasm.RhinoCommon.Modeling.Curves.CurvePoint below = corner.At(kink, side: CurveEvaluationSide.Below).ThrowIfFail();
+        Rasm.RhinoCommon.Modeling.Curves.CurvePoint above = corner.At(kink, side: CurveEvaluationSide.Above).ThrowIfFail();
         Assert.Equal((Some(Vector3d.XAxis), Vector3d.XAxis), (below.Tangent, below.Derivatives[0]));
         Assert.Equal((Some(Vector3d.YAxis), Vector3d.YAxis), (above.Tangent, above.Derivatives[0]));
     }
@@ -52,7 +52,7 @@ public sealed class CurveReadingTests {
             periodic: false, 3, [Point3d.Origin, new Point3d(1d / 3d, 0d, 0d), new Point3d(2d / 3d, 1d / 3d, 0d), new Point3d(1d, 1d, 1d)]);
         Assert.NotNull(cubic);
         cubic.Domain = new Interval(0d, 1d);
-        CurvePoint station = await RhinoHost.RunAsync(RhinoHost.Bound(IO.lift(() => cubic.At((CurveMeasure.Parameter, 0.5), 3))));
+        Rasm.RhinoCommon.Modeling.Curves.CurvePoint station = await RhinoHost.RunAsync(RhinoHost.Bound(IO.lift(() => cubic.At((CurveMeasure.Parameter, 0.5), 3))));
         RhinoHost.PointsClose(new Point3d(0.5, 0.25, 0.125), station.Point, RhinoMath.SqrtEpsilon);
         Assert.Equal(48d / 61d, Assert.Single(station.Torsion.ToSeq()), RhinoMath.SqrtEpsilon);
         Assert.Equal(32d * Math.Sqrt(61d) / Math.Pow(41d, 1.5), Assert.Single(station.Curvature.ToSeq()).Length, RhinoMath.SqrtEpsilon);

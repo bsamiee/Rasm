@@ -10,6 +10,20 @@ namespace Rasm.Masonry.Arches;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public readonly record struct RiseLimit(double Rise, Option<MasonryReason> Refusal = default) {
+    public static implicit operator RiseLimit(double rise) => new(rise);
+}
+
+public sealed record RiseRange(RiseLimit Low, RiseLimit High) {
+    public Seq<ArchName> Proportions { get; init; }
+
+    public bool Varies => Low.Rise < High.Rise;
+
+    public bool Holds(double rise) => Low.Rise <= rise && rise <= High.Rise;
+
+    public double Nearest(double rise) => double.Clamp(rise, Low.Rise, High.Rise);
+}
+
 public sealed record ArchShape {
     public const int MaximumLobes = 4096;
 
@@ -39,11 +53,11 @@ public sealed record ArchShape {
         ArchShape nearest = new(type, crown.IfNone(type.Crowns[0]), lobes.IfNone(type.Lobes.IfNone(1)), rise);
         double height = double.Abs(rise);
         return from risen in Fault.Unless(double.IsFinite(rise), MasonryReason.RiseMissing, rise)
-               from reached in Fault.Unless(double.Abs(height - double.Abs(nearest.Rise)) <= ArchProfile.Tolerance,
-                   type.Rises.Bind(range => (height < range.Low.Rise ? range.Low : range.High).Refusal).IfNone(MasonryReason.RiseFixed), rise)
                from crowned in Fault.Unless(crown.ForAll(nearest.Crown.Equals), MasonryReason.CrownFixed, crown)
                from lobed in Fault.Unless(lobes.ForAll(nearest.Lobes.Equals),
                    type.Lobes.IsNone ? MasonryReason.LobesFixed : lobes.Exists(static count => count < 2) ? MasonryReason.LobesFew : MasonryReason.LobesMany, lobes)
+               from reached in Fault.Unless(double.Abs(height - double.Abs(nearest.Rise)) <= ArchProfile.Tolerance,
+                   type.Rises.Bind(range => (height < range.Low.Rise ? range.Low : range.High).Refusal).IfNone(MasonryReason.RiseFixed), rise)
                select nearest;
     }
 
@@ -69,6 +83,14 @@ public sealed record ArchShape {
 
     public ArchShape Lobed(int lobes) => new(Type, Crown, lobes, Rise);
 
+    // --- [NAMES]
+
+    [Description("Arches whose curve lies within a share of the span of this one, the nearest first. An arch set out here has become each one named, and a measured arch takes a wider share")]
+    public Seq<(ArchName Name, ArchShape Shape, double Apart)> Named(double within = ArchProfile.Tolerance)
+        => toSeq(ArchName.All.Filter(row => double.Abs(row.Shape.Rise - double.Abs(Rise)) <= within)
+            .Map(row => (row.Name, row.Shape, Apart: toSeq(Range(1, 16)).Map(step => Complex.Abs(row.Shape.Profile.Line.At(step / 16d) - Profile.Line.At(step / 16d))).Max(0d)))
+            .Filter(row => row.Apart <= within).OrderBy(static row => row.Apart)).Strict();
+
     // --- [SETTING_OUT]
 
     private static bool OnAxis(Complex center) => double.Abs(center.Real) <= ArchProfile.Tolerance;
@@ -82,7 +104,7 @@ public sealed record ArchShape {
         => section.Aim.Map(aim => section.Beds.Map<Mark>((along, joint) => new Mark.Trace(section.Inner(along), aim) {
             Minor = joint > 0 && joint < section.Ring.Count, Whole = true,
         }) + Seq<Mark>(
-            new Mark.Point(aim) { Caption = "Every joint aims here", Whole = true },
+            new Mark.Point(aim) { Subject = MarkSubject.JointAim, Whole = true },
             new Mark.Trace(ArchProfile.Foot, -ArchProfile.Foot) { Line = MarkLine.Guide, Whole = true },
             new Mark.Angle(-ArchProfile.Foot, double.Pi, double.Pi + section.Ring.Slope) { Whole = true })).IfNone([]);
 

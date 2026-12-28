@@ -1,5 +1,4 @@
 #include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
@@ -250,7 +249,7 @@ auto draw_geometry(Scene& state,
         });
     };
     const bool faces = row.display == rhino_geometry_display_faces;
-    const bool patterned = faces && solid && visible(fill) && magic_enum::enum_flags_test(row.flags, rhino_geometry_primitive_flags_pattern);
+    const bool patterned = faces && solid && visible(fill) && row.pattern;
     const auto attached = [&](const List& list) { return state.lists.find(list.handle).transform([&list](const std::shared_ptr<List>& current) { return current.get() == &list; }).value_or(false); };
     const bool submitted = (patterned ? live : std::nullopt)
                                .transform([&](const List& list) {

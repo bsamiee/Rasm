@@ -23,7 +23,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "getters.hpp"
-#include "inversions.hpp"
+#include "holds.hpp"
 #include "pointers.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"

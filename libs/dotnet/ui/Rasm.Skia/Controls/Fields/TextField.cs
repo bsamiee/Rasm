@@ -100,7 +100,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             Rules = secret ? s_masked : StyleSheet.Empty,
             Behavior = Behavior.None with {
                 Lift = secret ? None : Some(Lift.Text(_ => Value.Value)),
-                Drop = Value.Settable ? Some(Drop.Of<DataTransfer.Text>((dropped, _, _) => editor.Validate(dropped.Value).Map(Apply))) : None,
+                Drop = Value.Settable ? Some(Drop.Of<string>((dropped, _, _) => editor.Validate(dropped).Map(Apply))) : None,
             },
         }.Drawn(culture);
 

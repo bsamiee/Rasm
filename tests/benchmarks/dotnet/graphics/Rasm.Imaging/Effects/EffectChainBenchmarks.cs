@@ -54,7 +54,7 @@ public class EffectChainBenchmarks {
         int sceneIndex = Stages - 3;
         double exposure = _context.Exposure + _chain.Effects.OfType<Effect<SceneExposure>>().Sum(static effect => (double)effect.State.Stops);
         double rounding = Stages * (double.BitIncrement(1d) - 1d);
-        DigestValidator.Require(nameof(Apply), edited.Effects.Count == Stages && _chain.Effects[sceneIndex].Mix is 1f
+        DigestValidator.Require(nameof(Apply), edited.Effects.Count == Stages && _chain.Effects[sceneIndex].Mix.Value is 1f
             && edited.Effects.Zip(_chain.Effects).Index().All(entry =>
                 entry.Item.First == (entry.Index == sceneIndex ? entry.Item.Second with { Mix = 0.5f } : entry.Item.Second)));
         DigestValidator.Require(nameof(Lower), graph.Steps.Count == Stages && graph.Context.DisplayReferred
@@ -64,7 +64,7 @@ public class EffectChainBenchmarks {
             && decoded.Effects.Map(static effect => effect.Id).SequenceEqual(_chain.Effects.Map(static effect => effect.Id))
             && JsonSerializer.SerializeToUtf8Bytes(decoded, EffectCatalog.Standard.Info).AsSpan().SequenceEqual(_json));
         return DigestValidator.HashSpan([
-            .. edited.Effects.Map(static effect => (double)effect.Mix),
+            .. edited.Effects.Map(static effect => (double)effect.Mix.Value),
             .. graph.Steps.Map(static step => step.Context.Exposure),
             .. decoded.Effects.Map(static effect => (double)effect.Kind.Stage.Key),
         ]);

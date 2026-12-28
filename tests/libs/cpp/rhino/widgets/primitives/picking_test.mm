@@ -72,16 +72,14 @@ TEST_CASE("A ruler is picked only on the copy that draws it while a path is pick
     test::Evaluated_list options{.scalars = {{}, {}, {}, end, {}, {}}};
     rhino_rail rail{};
     rail.to = end;
-    rail.places.count = static_cast<std::uint32_t>(options.scalars.size());
-    rail.degree = 1;
+    rail.path = {.places = {.first = 0U, .count = static_cast<std::uint32_t>(options.scalars.size())}, .degree = 1, .flags = rhino_curve_flags_none};
     options.rails = ruler ? std::vector{rail} : std::vector<rhino_rail>{};
     rhino_ruler measure{};
     measure.drawn_to = end;
     measure.spacing = 1.0;
     measure.tick_spacing = 1.0;
     rhino_path path{};
-    path.places = rail.places;
-    path.degree = rail.degree;
+    path.curve = rail.path;
     rhino_primitive primitive{};
     primitive.kind = ruler ? rhino_primitive_kind_ruler : rhino_primitive_kind_path;
     primitive.data = ruler ? rhino_primitive_data{.ruler = measure} : rhino_primitive_data{.path = path};

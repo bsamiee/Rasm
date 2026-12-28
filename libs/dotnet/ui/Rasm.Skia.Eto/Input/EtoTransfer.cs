@@ -18,7 +18,7 @@ public static class EtoTransfer {
     // --- [CLIPBOARD]
 
     public static Unit Copy(DataTransfer transfer) {
-        return UiThread.Run(() => transfer is DataTransfer.Files { Entries.IsEmpty: true }
+        return UiThread.Run(() => transfer is null or Seq<FileSystemInfo> { IsEmpty: true }
             ? Fault.Of(SkiaReason.Missing, transfer)
             : Publish(Clipboard.Instance)).ThrowIfFail();
 
@@ -51,7 +51,7 @@ public static class EtoTransfer {
         => (OperatingSystem.IsMacOS() ? ReadAppKit(source) : None)
             || LocalTransfer.Resolve(Optional(source.GetString(LocalTransfer.Format)), source is Clipboard)
             || ReadFiles(source)
-            || Optional(source.Text).Map(static DataTransfer (text) => new DataTransfer.Text(text));
+            || Optional(source.Text).Map(static DataTransfer (text) => text);
 
     [SupportedOSPlatform("macos")]
     private static Option<DataTransfer> ReadAppKit(IDataObject source)
@@ -103,10 +103,10 @@ public static class EtoTransfer {
     private static Unit Write(IDataObject target, DataTransfer transfer, Option<string> token) {
         token.Iter(identity => target.SetString(identity, LocalTransfer.Format));
         return transfer switch {
-            DataTransfer.Keys => unit,
-            DataTransfer.Text text => ignore(target.Text = text.Value),
-            DataTransfer.Files files => ignore(target.Uris = [.. files.Entries.Map(static entry => new Uri(entry.FullName))]),
-            DataTransfer.Color color => Colored(color.Value),
+            null or Seq<Seq<Key>> => unit,
+            string text => ignore(target.Text = text),
+            Seq<FileSystemInfo> files => ignore(target.Uris = [.. files.Map(static entry => new Uri(entry.FullName))]),
+            Unicolour color => Colored(color),
         };
 
         Unit Colored(Unicolour color) {

@@ -42,7 +42,7 @@ public closed record FrameImage {
         return Native.Sent(mode, id => Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows => {
             rhino_frame_image image = request;
             image.mode = id;
-            return HostNative.rhino_frame_image_read((void*)Interop.NativeNonConstPointer(pipeline), &image, *rows);
+            return HostNative.rhino_frame_image_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), &image, *rows);
         }, pipeline)).Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, this))).Bind(static result => result);
     }
 }

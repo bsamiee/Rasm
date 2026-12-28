@@ -23,12 +23,12 @@ internal abstract class SurveyPlugIn : IDefined<PlugInDefinition> {
 internal static class Stations {
     private static readonly Prompt<Seq<ObjRef>, Seq<Guid>> s_picked = Prompt.Of("Select curves", new ObjectRequest(ObjectType.Curve),
         static picks => IO.pure(picks.Map(static pick => pick.ObjectId).Strict()));
-    public static CommandDefinition Command { get; } = new("MarkStations", new CommandInput.Document(static run =>
-        from ids in s_picked.Ask(run.Document)
+    public static CommandDefinition Command { get; } = new("MarkStations", static run =>
+        from ids in run.Ask(s_picked)
         from units in DocumentUnits.Read(run.Document)
         from points in ids.MapM(id => Placed(run.Document, id, Quantities.As(UnitsNet.Length.FromMeters(5d), units.Length)))
         from _ in run.Commit("Mark stations", ObjectEdits.Add(run.Document, points.Flatten().Map(static at => new GeometryPair(new Rhino.Geometry.Point(at), None))))
-        select unit));
+        select unit);
     private static IO<Seq<Point3d>> Placed(RhinoDoc doc, Guid id, double spacing)
         => from held in Calls.Of(() => doc.Objects.FindId(id)?.Geometry as Curve).OnMainThread
            from parameters in Calls.Of(() => held.DivideByLength(spacing, includeEnds: true)).OnMainThread

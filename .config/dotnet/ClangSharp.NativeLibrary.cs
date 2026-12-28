@@ -12,7 +12,12 @@ internal static class BundledNativeLibrary {
     public static nint Export(string function) => NativeLibrary.GetExport(s_bundled.Value, function);
 
     public static void Register(Assembly assembly, string library, bool shared = false) {
-        s_bundled = new(() => assembly.Location switch {
+        s_bundled = new(() => Located(assembly, library, shared));
+        NativeLibrary.SetDllImportResolver(assembly, (name, _, _) => string.Equals(name, library, StringComparison.Ordinal) ? s_bundled.Value : 0);
+    }
+
+    public static nint Located(Assembly assembly, string library, bool shared = false)
+        => assembly.Location switch {
             "" => 0,
             var location when Path.GetDirectoryName(location) is var folder
                 && (OperatingSystem.IsMacOS() ? $"lib{library}.dylib" : OperatingSystem.IsWindows() ? $"{library}.dll" : $"lib{library}.so") is var file
@@ -21,7 +26,5 @@ internal static class BundledNativeLibrary {
             var location when AppContext.GetData("APP_CONTEXT_DEPS_FILES") is not null
                 && new AssemblyDependencyResolver(location).ResolveUnmanagedDllToPath(library) is { } component => NativeLibrary.Load(component),
             _ => 0,
-        });
-        NativeLibrary.SetDllImportResolver(assembly, (name, _, _) => string.Equals(name, library, StringComparison.Ordinal) ? s_bundled.Value : 0);
-    }
+        };
 }

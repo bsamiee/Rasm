@@ -256,7 +256,7 @@ internal sealed unsafe class DisplayList {
 
     private static rhino_status SetValues(rhino_session* session, rhino_handle list, ReadOnlySpan<double> values, rhino_transition transition) {
         fixed (double* data = values)
-            return HostNative.rhino_display_list_values_set(session, list, 0u, data, (nuint)values.Length, transition, sampled: null);
+            return HostNative.rhino_display_list_values_set(session, list, 0u, data, (nuint)values.Length, transition);
     }
 
     internal rhino_status Sampled(rhino_session* session, rhino_handle list, EditSamples.Stage stage, Seq<(Key Key, Seq<double> Values)> values) {
@@ -273,7 +273,7 @@ internal sealed unsafe class DisplayList {
                     EditSamples.Stage.Released => rhino_value_sample_kind.released,
                 },
             };
-            return HostNative.rhino_display_list_values_set(session, list, 0u, values: null, count: 0, default, &samples);
+            return HostNative.rhino_display_list_samples_set(session, list, &samples);
         }
     }
 

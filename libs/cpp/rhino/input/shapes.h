@@ -5,6 +5,7 @@
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -102,7 +103,7 @@ typedef struct rhino_shape_request {
         } circle;
 
         struct {
-            const void* _Nullable geometry;
+            const ON_Geometry* _Nullable geometry;
             bool accept_nothing;
             bool transparent_commands;
             uint8_t reserved[6];

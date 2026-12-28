@@ -81,9 +81,9 @@ public closed record Notation {
            }) with { Subunits = [], Stored = Stored };
 
     public static Notation Storing(UnitKey unit)
-        => Registered(unit).Map(static info => (Info: info, Based: info.UnitKey == info.QuantityInfo.BaseUnitInfo.UnitKey)).Map(held => ((held.Info.QuantityInfo.QuantityType, held.Based) switch {
-            (var quantity, _) when quantity == typeof(Ratio) => Scale.Percent.Notation,
-            (var quantity, true) when quantity == typeof(UnitsNet.Angle) => Scale.Angle.Notation,
+        => Registered(unit).Map(static info => (Info: info, Based: info.UnitKey == info.QuantityInfo.BaseUnitInfo.UnitKey)).Map(held => ((unit.UnitEnumType, held.Based) switch {
+            (var units, _) when units == typeof(RatioUnit) => Scale.Percent.Notation,
+            (var units, true) when units == typeof(AngleUnit) => Scale.Angle.Notation,
             (_, true) when s_spatial.TryGetValue(held.Info.QuantityInfo.BaseDimensions.Length, out UnitInfo? spatial) && spatial == held.Info => new Spatial(held.Info.QuantityInfo.BaseDimensions.Length),
             _ => Of(unit),
         }) with { Stored = held.Based ? None : Some(unit) }).IfNone(static () => new Number());
@@ -211,7 +211,7 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
     public (string Figure, Option<string> Unit) Parts(Notation notation, double value) {
         Notation shown = notation with { Stored = None };
         double amount = notation.Grounded(value / notation.Raised(SpatialFactor));
-        return Written(shown, amount).IfNone(() => shown switch {
+        return Written(shown, amount).Map(held => held with { Figure = Culture.WithDigits(held.Figure) }).IfNone(() => shown switch {
             Notation.Number number => (string.Concat(Figure(amount, number.Decimals, number.Signed), number.Suffix), None),
             Notation.Time { Smallest: var smallest } => (TimeText(smallest), None),
             Notation.Spatial spatial => Labeled(spatial, amount, spatial.Places),
@@ -221,12 +221,12 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
 
         string TimeText(NodaTime.Duration smallest)
             => amount > NodaTime.Duration.MinValue.TotalSeconds && amount < NodaTime.Duration.MaxValue.TotalSeconds
-                ? TimePattern.Format(NodaTime.Duration.FromSeconds(amount) is var span && smallest > NodaTime.Duration.Zero
+                ? Culture.WithDigits(TimePattern.Format(NodaTime.Duration.FromSeconds(amount) is var span && smallest > NodaTime.Duration.Zero
                     ? NodaTime.Duration.FromNanoseconds(BigInteger.Clamp(
                         QuantityValue.Round((QuantityValue)span.ToBigIntegerNanoseconds() / (QuantityValue)smallest.ToBigIntegerNanoseconds(), MidpointRounding.ToEven)
                             * smallest.ToBigIntegerNanoseconds(),
                         NodaTime.Duration.MinValue.ToBigIntegerNanoseconds(), NodaTime.Duration.MaxValue.ToBigIntegerNanoseconds()))
-                    : span)
+                    : span))
                 : Figure(amount, None);
     }
 
@@ -283,12 +283,12 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
     private string Figure(double value, Option<int> places, bool signed = false) {
         string format = places.Map(count => string.Create(CultureInfo.InvariantCulture, $"{(Grouped ? 'N' : 'F')}{int.Clamp(count, 0, -double.ILogB(double.Epsilon))}")).IfNone("G");
         string text = (value is 0d ? 0d : value).ToString(format, Culture);
-        return (signed || double.IsNegative(value)) && double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, Culture, out double shown) && double.IsFinite(shown)
+        return Culture.WithDigits((signed || double.IsNegative(value)) && double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, Culture, out double shown) && double.IsFinite(shown)
             ? shown switch {
                 0d when text.StartsWith(Culture.NumberFormat.NegativeSign, StringComparison.Ordinal) => text[Culture.NumberFormat.NegativeSign.Length..],
                 > 0d when signed => string.Concat(Culture.NumberFormat.PositiveSign, text),
                 _ => text,
-            } : text;
+            } : text);
     }
 
     // --- [READING]
@@ -362,7 +362,7 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
 
     private Fin<QuantityValue> Based(Notation notation, string input, string text, string original, Option<QuantityValue> around, int sign) {
         Option<UnitInfo> info = notation.UnitInfo;
-        Option<Fin<double>> offered = around.IsNone || info.ForAll(Notation.Additive) ? Parsed(notation, input) : None;
+        Option<Fin<double>> offered = around.IsNone || info.ForAll(Notation.Additive) ? Parsed(notation, DecimalDigits(input)) : None;
         return offered.Filter(static result => result.IsSucc).Map(Signed)
             .IfNone(() => info.Bind(unit => Measured(unit, text, original, around, sign))
                 .IfNone(() => Evaluated(text, original).Bind(Hosted)));
@@ -552,12 +552,4 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
 
     [GeneratedRegex("⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+", RegexOptions.CultureInvariant)]
     private static partial Regex Superscripts { get; }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class TextInfoLists {
-    extension(TextInfo text) {
-        public string Listed(Seq<string> items) => string.Join($"{text.ListSeparator} ", items);
-    }
 }

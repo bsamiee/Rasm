@@ -70,7 +70,7 @@ internal static class WarpMaps {
                sampling = warp.Sampler.Sampling.Code, reach = warp.Sampler.Sampling.Reach, across = warp.Sampler.Across.Code, down = warp.Sampler.Down.Code,
                share = warp.Share.Value, feather = warp.Seam, dispersion = warp.Dispersion, axis = warp.Fringe.Map(static lens => lens.Axis).IfNone(Vector2.Zero),
                fringe = warp.Fringe.Map(static lens => lens.Amount).IfNone(0f), fringe_power = warp.Fringe.Map(static lens => lens.Power).IfNone(0f), taps = (uint)warp.Taps,
-               shutter = warp.Shutter.Parameters, moments = (uint)warp.Moments.Count, frames = (uint)warp.Earlier.Count + 1u,
+               shutter = warp.Shutter.Parameters(), moments = (uint)warp.Moments.Count, frames = (uint)warp.Earlier.Count + 1u,
            }).Followed(chains).Following(warp.Share, static plane => plane,
                (int)Marshal.OffsetOf<Warp_sampling>(nameof(Warp_sampling.share)), (int)Marshal.OffsetOf<Warp_sampling>(nameof(Warp_sampling.fields)))
            select record;

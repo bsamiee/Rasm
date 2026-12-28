@@ -10,7 +10,6 @@ using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Storage.Files;
 using Rasm.Traversals;

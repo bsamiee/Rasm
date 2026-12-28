@@ -207,10 +207,10 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
         ValueTrack track = ValueTrack.Bar;
         int index = Primary.Filter(static held => held >= 0).Filter(held => measured.Values.ForAll(numbers => held < numbers.Count)).IfNone(0);
         Option<(Factor Pitch, Factor Spacing, Seq<Factor> Steps)> ladder = Ladder.Filter(static steps => !steps.Steps.IsEmpty);
-        Option<PointerTravel> travel =
+        Option<Func<Vector2, Vector2>> travel =
             from steps in ladder
             from start in measured.Values.Bind(numbers => numbers.At(index))
-            select (PointerTravel)new Func<Vector2, Vector2>(delta => scale.Scrubbed(start, delta.X, -delta.Y, steps.Pitch, steps.Spacing, steps.Steps)
+            select new Func<Vector2, Vector2>(delta => scale.Scrubbed(start, delta.X, delta.Y, steps.Pitch, steps.Spacing, steps.Steps)
                 .Map(step => PhysicalAxis.Horizontal.With(Vector2.Zero, (float)scale.Share(step.Value.At) - (float)scale.Share(start))).IfFail(Vector2.Zero));
         Interaction.Drag<T> drag = measured.Drag(number => track.At((float)scale.Share(number), (float)Fraction.Half),
             (at, size) => travel.IsSome && size != StepSize.Coarse ? scale.AtShare(track.Share(at)) : measured.At(track.Share(at), size), index);

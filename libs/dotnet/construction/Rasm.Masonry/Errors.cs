@@ -21,7 +21,11 @@ public sealed partial class MasonryReason : IFaultReason {
     public static readonly MasonryReason PastEquilateral = new("Higher than the equilateral, take Lancet");
     public static readonly MasonryReason HalfEllipse = new("Higher than a half circle, take Elliptical");
     public static readonly MasonryReason CrownLevel = new("Lower and the crown flattens to a level line");
-    public static readonly MasonryReason PersianPassed = new("Higher and it is the Persian arch");
+    public static readonly MasonryReason CentersLevel = new("Higher and the crown centers rise above the springing line");
+    public static readonly MasonryReason CrownTightens = new("Higher and the crown tightens to a point");
+    public static readonly MasonryReason PegPassed = new("Higher and the outer peg stands in the wall past the foot");
+    public static readonly MasonryReason LintelSunk = new("Lower and the lintel sits below its corbels");
+    public static readonly MasonryReason LintelRaised = new("Higher and the lintel breaks through the half circle over it");
     public static readonly MasonryReason StonesHang = new("Lower than level the stones hang");
     public static readonly MasonryReason CamberPassed = new("More camber and it is a segmental arch");
     public static readonly MasonryReason LobesFew = new("Two lobes is the fewest");

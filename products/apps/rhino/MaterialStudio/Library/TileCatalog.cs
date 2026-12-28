@@ -1,11 +1,81 @@
 using Rasm.Editing;
+using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Color;
 using Rasm.Materials;
-using Rasm.Materials.Metal;
+using Rasm.Materials.Designs;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Storage.Files;
+using Rasm.Traversals;
+using Rhino;
+using Wacton.Unicolour;
 
 namespace MaterialStudio.Library;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed class MaterialLooks(HashMap<object, Option<Fin<Appearance>>> measured) {
+    private const int Batch = 16;
+    private static readonly Ref<HashMap<object, Option<Fin<Appearance>>>> s_measured = Ref(HashMap<object, Option<Fin<Appearance>>>());
+
+    internal static IO<MaterialLooks> Read => s_measured.ValueIO.Map(static held => new MaterialLooks(held));
+
+    internal static HostEvent<Unit> Changed => HostEvent.Of(s_measured).Signal();
+
+    internal Option<Fin<Appearance>> Find(MaterialTile tile) => measured.Find(tile.Content).Bind(identity);
+
+    // --- [MEASURING]
+
+    internal static IO<Unit> Know(Seq<(object Content, Appearance Look)> looks)
+        => s_measured.Exchange(held => looks.Fold(held, static (rows, row) => rows.AddOrUpdate(row.Content, Some(Fin.Succ(row.Look))))).Map(static _ => unit);
+
+    internal static IO<Unit> Measure(RhinoDoc doc, Seq<MaterialTile> shown) {
+        Seq<MaterialTile> tiles = shown.Filter(static tile => tile.Given.IsNone).Strict();
+        return from prior in s_measured.Exchange(held => tiles.Fold(held, static (rows, tile) => rows.TryAdd(tile.Content, None)))
+               let missing = toSeq(tiles.Filter(tile => !prior.ContainsKey(tile.Content)).DistinctBy(static tile => tile.Content)).Strict()
+               from started in when(!missing.IsEmpty, IO.lift(() => ignore(Session.StartAsync(Measured(missing))))).As()
+               select unit;
+
+        IO<Unit> Measured(Seq<MaterialTile> missing)
+            => toSeq(missing.Chunk(Batch)).IterM(batch => toSeq(batch).MapM(One)
+                    .Bind(rows => s_measured.Exchange(held => rows.Fold(held, static (kept, row) => kept.AddOrUpdate(row.Content, Some(row.Look))))).Map(static _ => unit))
+                .Ensuring(s_measured.Exchange(held => missing.Fold(held, static (rows, tile) =>
+                    rows.Find(tile.Content).Exists(static look => look.IsNone) ? rows.Remove(tile.Content) : rows)).Map(static _ => unit));
+
+        IO<(object Content, Fin<Appearance> Look)> One(MaterialTile tile)
+            => (tile.Look(doc).Map(static look => Fin.Succ(look)) | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<Appearance>(error))))
+                .Map(look => (tile.Content, Look: look));
+    }
+}
+
+internal sealed record MaterialQuery {
+    internal static MaterialQuery Everything { get; } = new();
+
+    public Option<PhotoRegion> Photo { get; init; }
+    public Option<Appearance> Seen { get; init; }
+    public Option<Palette> Colors { get; init; }
+    public AppearanceSearch Likeness { get; init; } = AppearanceSearch.Default;
+
+    internal bool IsVisual => Photo.IsSome || Colors.IsSome;
+
+    internal Fin<Option<Appearance>> Look(Option<Photo> opened)
+        => Photo.Traverse(region => opened.Filter(photo => photo.File == region.File).Map(photo => photo.Look(region))
+                .IfNone(() => Seen.ToFin(Fault.Of(RhinoReason.Missing, region.File)))).As()
+            .Map(seen => seen.Map(look => Colors.Map(colors => look with { Palette = colors }).IfNone(look)) || Colors.Map(Appearance.Of));
+
+    // --- [CHOICES]
+
+    internal MaterialQuery By(Option<FilePath> photo) => this with { Photo = photo.Map(static file => new PhotoRegion(file)), Seen = None };
+
+    internal Fin<MaterialQuery> With(Palette colors) => With(Colors.ToSeq().Bind(static held => held.Colors) + colors.Colors);
+
+    internal Fin<MaterialQuery> With(Seq<PaletteColor> mix)
+        => mix.IsEmpty switch {
+            true => this with { Colors = None },
+            false => Palette.Of(mix.Map(static color => (color.Color, (double)color.Share))).Map(palette => this with { Colors = Some(palette) }),
+        };
+}
 
 internal sealed record FoundTiles(Seq<MaterialTile> Tiles) {
     internal HashMap<Key, MaterialMatch> Matches { get; init; }

@@ -47,9 +47,8 @@ public sealed class EffectLimitsTests {
     // --- [LIMITS]
 
     public static TheoryData<IEffect, IEffect> Limits => new() {
-        { CodecDamage.Default with { Quality = 1 }, CodecDamage.Default with { Quality = 0 } },
-        { CodecDamage.Default with { Quality = 100 }, CodecDamage.Default with { Quality = 101 } },
-        { CodecDamage.Default with { Generations = 0 }, CodecDamage.Default with { Generations = -1 } },
+        { Coded(100), Coded(101) },
+        { CodecStream.Default with { Saves = 0 }, CodecStream.Default with { Saves = -1 } },
         { Posterize.Default with { Levels = 2 }, Posterize.Default with { Levels = 1 } },
         { Posterize.Default with { DitherCell = ShortSideLength.Create(0.01f) }, Posterize.Default with { DitherCell = ShortSideLength.Create(0f) } },
         { Flashed(1f), Flashed(1.01f) },
@@ -71,7 +70,9 @@ public sealed class EffectLimitsTests {
         _ = Expect.FailedReason(Drawn(beyond).RunSafe(), ImagingReason.Range);
     }
 
-    private static FilmPhotograph Flashed(float share) => FilmPhotograph.Default with { Process = FilmProcess.Default with { Flash = share } };
+    private static FilmPhotograph Flashed(float share) => FilmPhotograph.Default with { Process = new FilmProcess(FilmProcess.Default.Camera with { Flash = share }) };
+
+    private static CodecStream Coded(int quality) => CodecStream.Default with { Correction = CodecStream.Default.Correction with { Quality = quality } };
 
     private static Starfield Lit(double kelvins)
         => Starfield.Default with { Spectrum = new Blackbody(UnitsNet.Temperature.FromKelvins(kelvins), UnitsNet.Temperature.FromKelvins(6200d)) };

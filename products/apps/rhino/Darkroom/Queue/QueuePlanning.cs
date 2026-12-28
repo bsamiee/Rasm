@@ -1,6 +1,5 @@
 using Darkroom.Cameras;
 using Darkroom.Output.Delivery;
-using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using Darkroom.Styles;

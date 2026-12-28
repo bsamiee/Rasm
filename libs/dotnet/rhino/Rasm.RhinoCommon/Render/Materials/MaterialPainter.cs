@@ -6,6 +6,7 @@ using Metal;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
@@ -143,9 +144,11 @@ public sealed class MaterialPainter : ISurfacePainter {
 
     private IO<Unit> Followed(Wanted wanted)
         => Scopes.Clear(_finer) >> wanted.Subject.Match(
-            Some: subject => +(Painted(subject, wanted.Views) | @catch(static error => !error.Is(Errors.Cancelled),
-                error => IO.lift(() => Session.Failed(error, nameof(MaterialPainter))) >> _shading.Set([]))),
+            Some: subject => Reported(Painted(subject, wanted.Views)),
             None: () => Forgotten(HashMap<Guid, ulong>()) >> Scopes.Clear(_former));
+
+    private IO<Unit> Reported(IO<Unit> work)
+        => +(work | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, nameof(MaterialPainter))) >> Clear));
 
     private IO<Unit> Forgotten(HashMap<Guid, ulong> kept)
         => toSeq(_looks.Value.Keys).Filter(view => !kept.ContainsKey(view)).Strict().IterM(view => Scopes.Clear(_looks, view))
@@ -154,10 +157,10 @@ public sealed class MaterialPainter : ISurfacePainter {
     private IO<Unit> Painted(Subject subject, HashMap<Guid, ulong> views)
         => from forgotten in Forgotten(views)
            from former in Formed(subject)
-           from lit in IO.lift(subject.Design.Library).Bind(Lit)
+           from lit in MetalMaterials.For(subject.Design).Bind(Lit)
            from first in toSeq(views.AsIterable()).Filter(row => !_shown.Value.Find(row.Key).Exists(held => held.Generation == row.Value && held.Subject == subject)).Strict()
                .IterM(row => Present(Opened(former, row.Key, row.Value).Bind(look => Passed(former, subject, look))))
-           from finer in Scopes.Replace(_finer, Scopes.Forked(Refined(former, subject, toSeq(views.Keys).Strict())))
+           from finer in Scopes.Replace(_finer, Scopes.Forked(Reported(Refined(former, subject, toSeq(views.Keys).Strict()))))
            select unit;
 
     private IO<Unit> Refined(Former former, Subject subject, Seq<Guid> views)
@@ -170,7 +173,7 @@ public sealed class MaterialPainter : ISurfacePainter {
         => _former.Value.Map(static held => held.Value).Filter(held => held.Domain == subject.Domain).Match(
             Some: held => unless(held.Sampler.Design == subject.Design, held.Sampler.Edit(subject.Design)).As().Map(_ => held),
             None: () => Scopes.Replace(_former,
-                from library in IO.lift(subject.Design.Library)
+                from library in MetalMaterials.For(subject.Design)
                 from device in IO.lift(library.Device.ToFin(Fault.Of(RhinoReason.Unavailable, nameof(library.Device))))
                 from renderer in use(MetalRenderer.For(device))
                 from program in use(library.Compile(subject.Design))
@@ -179,7 +182,7 @@ public sealed class MaterialPainter : ISurfacePainter {
 
     // --- [LIGHT]
 
-    private IO<Unit> Lit(MaterialLibrary library)
+    private IO<Unit> Lit(MetalMaterials library)
         => (from gamma in MaterialBake.Decoding(Some(_document))
             from environment in RenderSettingsSource.Read(_document, settings => IO.lift(() => Optional(_document.RenderEnvironments.Find(
                 settings.RenderEnvironmentId(RenderSettings.EnvironmentUsage.Reflection, RenderSettings.EnvironmentPurpose.Standard))))).OnMainThread

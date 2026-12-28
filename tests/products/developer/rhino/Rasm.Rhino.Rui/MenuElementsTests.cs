@@ -15,10 +15,10 @@ public sealed class MenuElementsTests {
 
     [Fact]
     public void FilteringOutEntireGroupsLeavesOneSeparatorBetweenSurvivingCommandsAndNoneAtTheEnds() {
-        CommandItem<Macro>.Run hidden = new(new CommandPresentation("Plot") { Platforms = HostPlatforms.Windows }, new Macro("Print", []));
-        CommandItem<Macro>.Run open = new("Open", new Macro("Open", []));
-        CommandItem<Macro>.Run close = new("Close", new Macro("Close", []));
-        MenuExtension extension = MenuExtension.Of(["Tools", "File"], [[hidden], [open], [hidden], [close], [hidden]]).ThrowIfFail() with { Platforms = HostPlatforms.Mac };
+        CommandItem<Macro> hidden = new(new CommandPresentation("Plot") { Platforms = HostPlatforms.Windows }, new Macro("Print"));
+        CommandItem<Macro> open = new("Open", new Macro("Open"));
+        CommandItem<Macro> close = new("Close", new Macro("Close"));
+        MenuExtension extension = new(["Tools", "File"], [[hidden], [open], [hidden], [close], [hidden]]) { Platforms = HostPlatforms.Mac };
 
         XDocument document = RuiDocument.Of(typeof(MenuElementsTests).Assembly, new RuiFile { Extensions = [extension] }, []).ThrowIfFail();
 
@@ -30,16 +30,16 @@ public sealed class MenuElementsTests {
 
     [Fact]
     public void ASubmenuCannotConcealALinkToAnExternalToolbar() {
-        CommandItem<Macro>.Link external = new("Output", Guid.NewGuid(), Guid.NewGuid());
-        CommandItem<Macro>.Menu tools = new("Tools", [[new CommandItem<Macro>.Menu("Files", [[external]])]]);
+        CommandItem<Macro> external = new("Output") { Link = Some((Guid.NewGuid(), Guid.NewGuid())) };
+        CommandItem<Macro> tools = new("Tools") { Groups = [[new("Files") { Groups = [[external]] }]] };
 
         Expect.FailedReason(RuiDocument.Of(typeof(MenuElementsTests).Assembly, new RuiFile { Menus = [tools] }, []), RuiReason.Linked);
     }
 
     [Fact]
     public void IdenticalDeclarationsPublishOneMenuForRhinoToUpdate() {
-        CommandItem<Macro>.Run open = new("Open", new Macro("Open", []));
-        RuiFile file = new() { Menus = [new("Files", [[open]]), new("Files", [[open]])] };
+        CommandItem<Macro> open = new("Open", new Macro("Open"));
+        RuiFile file = new() { Menus = [new("Files") { Groups = [[open]] }, new("Files") { Groups = [[open]] }] };
 
         XElement menu = Assert.Single(RuiDocument.Of(typeof(MenuElementsTests).Assembly, file, []).ThrowIfFail().Descendants("menu"));
 
@@ -48,9 +48,9 @@ public sealed class MenuElementsTests {
 
     [Fact]
     public void ConflictingMenusCannotShareTheIdentifierRhinoUsesForUpdates() {
-        CommandItem<Macro>.Run open = new("Open", new Macro("Open", []));
-        CommandItem<Macro>.Run close = new("Close", new Macro("Close", []));
-        RuiFile file = new() { Menus = [new("Files", [[open]]), new("Files", [[close]])] };
+        CommandItem<Macro> open = new("Open", new Macro("Open"));
+        CommandItem<Macro> close = new("Close", new Macro("Close"));
+        RuiFile file = new() { Menus = [new("Files") { Groups = [[open]] }, new("Files") { Groups = [[close]] }] };
 
         Assert.Equal("Files", Expect.FailedReason(RuiDocument.Of(typeof(MenuElementsTests).Assembly, file, []), RuiReason.Repeated).Subject);
     }
@@ -60,8 +60,8 @@ public sealed class MenuElementsTests {
     [Fact]
     public void TheLastCommandOfAChainedMacroMustAlsoBeRegistered() {
         CommandDefinition missing = new("Publish", static _ => unitIO);
-        CommandItem<Macro>.Run chain = new("Output", new Macro("Save", []) { Then = Some(Macro.Of(missing)) });
-        RuiFile file = new() { Menus = [new("Files", [[chain]])] };
+        CommandItem<Macro> chain = new("Output", new Macro("Save") { Then = Some(Macro.Of(missing)) });
+        RuiFile file = new() { Menus = [new("Files") { Groups = [[chain]] }] };
 
         Assert.Equal("Publish", Expect.FailedReason(RuiDocument.Of(typeof(MenuElementsTests).Assembly, file, []), RuiReason.Unregistered).Subject);
     }
@@ -70,11 +70,9 @@ public sealed class MenuElementsTests {
     public void AnOldMacroCannotAssignAnOptionRemovedFromTheRegisteredCommand() {
         Property<Placement, bool> centered = Property.Of(static (Placement state) => state.Centered);
         CommandDefinition registered = new("Place", static _ => unitIO);
-        CommandDefinition previous = registered with {
-            Input = registered.Input with { Properties = CommandProperties.Of(Some(new Placement(DayOfWeek.Friday, Centered: false)), centered) },
-        };
-        CommandItem<Macro>.Run place = new("Center", Macro.Of(previous, MacroStep.Of(centered, value: true)));
-        RuiFile file = new() { Menus = [new("Placement", [[place]])] };
+        CommandDefinition previous = registered.Offering(centered);
+        CommandItem<Macro> place = new("Center", Macro.Of(previous, MacroStep.Of(centered, value: true)));
+        RuiFile file = new() { Menus = [new("Placement") { Groups = [[place]] }] };
 
         Expect.FailedReason(RuiDocument.Of(typeof(MenuElementsTests).Assembly, file, [registered]), RuiReason.Refused);
     }

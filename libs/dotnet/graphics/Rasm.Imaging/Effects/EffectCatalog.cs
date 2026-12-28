@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Text.Json.Serialization.Metadata;
 using Rasm.Imaging.Cameras;
@@ -9,7 +10,6 @@ using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Painting;
-using Rasm.Imaging.Particles;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Reconstruction;
@@ -83,7 +83,7 @@ public sealed class EffectCatalog {
         Registered<Liquify>("liquify", EffectStage.SceneLight, EffectFamily.Warping, ["push", "smudge", "forward warp", "brush"]),
         Registered("edge-curl", EffectStage.SceneLight, EffectFamily.Warping,
             ["scroll", "roll", "curled paper"], static (EdgeCurl state) => state.Curl),
-        Registered<MapDisplacement>("map-displacement", EffectStage.SceneLight, EffectFamily.Warping, ["displace", "stmap", "uv map", "refract", "motion", "datamosh", "optical flow"]),
+        Registered<MapDisplacement>("map-displacement", EffectStage.SceneLight, EffectFamily.Warping, ["displace", "stmap", "uv map", "refract", "motion", "optical flow", "slit scan"]),
         Registered("glass", EffectStage.SceneLight, EffectFamily.Warping,
             ["raindrops", "frosted", "refraction", "wet"], static (Glass state) => state.Strength),
         Registered("kaleidoscope", EffectStage.SceneLight, EffectFamily.Warping, ["mirror", "symmetry", "prism"], static (RadialWarp state) => state.Mirrors) with {
@@ -102,9 +102,8 @@ public sealed class EffectCatalog {
             ["lift gamma gain", "shadows", "grade"], static (ColorWheels state) => state.Wheels.Global.Master),
         Registered("color-decision-list", EffectStage.SceneLight, EffectFamily.Grading,
             ["cdl", "asc cdl", "slope offset power"], static (ColorDecisionList state) => state.Correction.Saturation),
-        Registered("contrast-grade", EffectStage.SceneLight, EffectFamily.Grading,
-            ["contrast", "punch", "saturation", "vibrance"], static (ContrastGrade state) => state.Amount),
-        Registered("levels", EffectStage.SceneLight, EffectFamily.Grading, ["black point", "white point", "clipping"], static (Levels state) => state.White),
+        Registered("primary-grade", EffectStage.SceneLight, EffectFamily.Grading,
+            ["contrast", "punch", "saturation", "vibrance", "levels", "black point", "white point", "clipping"], static (PrimaryGrade state) => state.Contrast),
         Registered("tone-zones", EffectStage.SceneLight, EffectFamily.Grading,
             ["highlights", "shadows", "blacks", "whites"], static (ToneZones state) => state.Zones.SContrast),
         Registered("point-curve-grade", EffectStage.SceneLight, EffectFamily.Grading,
@@ -117,22 +116,22 @@ public sealed class EffectCatalog {
         Registered<ReferenceGamutCompression>("reference-gamut-compression", EffectStage.SceneLight, EffectFamily.Grading, ["gamut", "aces", "out of gamut"]),
         Registered<ColorLut>("color-lut", EffectStage.SceneLight, EffectFamily.Grading, ["lut", "cube", "3dl", "film look"]),
         Registered("sharpen", EffectStage.SceneLight, EffectFamily.Detail,
-            ["crisp", "unsharp", "focus", "detail"], static (Sharpen state) => state.Sharpness) with { Scale = EffectScale.Fine },
+            ["crisp", "unsharp", "focus", "detail"], static (Sharpen state) => state.Sharpness) with { Fine = true },
         Registered("film-grain", EffectStage.SceneLight, EffectFamily.Film,
-            ["grain", "35mm", "analog", "film"], static (FilmGrain state) => state.Intensity) with { Scale = EffectScale.Fine },
+            ["grain", "35mm", "analog", "film"], static (FilmGrain state) => state.Intensity) with { Fine = true },
         Registered("film-photograph", EffectStage.SceneLight, EffectFamily.Film,
-            ["negative", "print", "halation", "stock", "push", "scan"], static (FilmPhotograph state) => state.Process.Exposure),
+            ["negative", "print", "halation", "stock", "push", "scan"], static (FilmPhotograph state) => state.Process.Camera.Stops),
         Registered("sensor-noise", EffectStage.SceneLight, EffectFamily.Optics,
             ["iso", "noise", "low light", "photon", "infrared", "night vision", "thermal", "digicam"], static (SensorCapture state) => state.Exposure.Sensitivity) with {
-            Scale = EffectScale.Fine,
+            Fine = true,
             Preset = "Camera Sensor",
         },
         Registered("local-tone", EffectStage.SceneLight, EffectFamily.Detail,
             ["clarity", "texture", "structure", "shadows", "highlights", "local contrast", "detail bands"], static (LocalTone state) => state.Clarity),
         Registered("equalize", EffectStage.SceneLight, EffectFamily.Detail, ["clahe", "histogram", "adaptive contrast"], static (Equalize state) => state.Amount),
-        Registered("noise-removal", EffectStage.SceneLight, EffectFamily.Detail, ["denoise", "grain", "iso", "chroma noise"], static (NoiseRemoval state) => state.Luminance) with { Scale = EffectScale.Fine },
-        Registered("dust-removal", EffectStage.SceneLight, EffectFamily.Detail, ["dust", "scratches", "spots", "restore"], static (DustRemoval state) => state.Threshold) with { Scale = EffectScale.Fine },
-        Registered("defringe", EffectStage.SceneLight, EffectFamily.Detail, ["purple fringe", "chromatic aberration"], static (Defringe state) => state.Amount) with { Scale = EffectScale.Fine },
+        Registered("noise-removal", EffectStage.SceneLight, EffectFamily.Detail, ["denoise", "grain", "iso", "chroma noise"], static (NoiseRemoval state) => state.Luminance) with { Fine = true },
+        Registered("dust-removal", EffectStage.SceneLight, EffectFamily.Detail, ["dust", "scratches", "spots", "restore"], static (DustRemoval state) => state.Threshold) with { Fine = true },
+        Registered("defringe", EffectStage.SceneLight, EffectFamily.Detail, ["purple fringe", "chromatic aberration"], static (Defringe state) => state.Amount) with { Fine = true },
         Registered("ink-adjustment", EffectStage.SceneLight, EffectFamily.Grading, ["cmyk", "ink", "hue families", "whites", "blacks"], static (InkAdjustment state) => state.Amount),
         Registered("monochrome", EffectStage.SceneLight, EffectFamily.Grading, ["black and white", "red filter", "panchromatic"], static (Monochrome state) => state.Amount),
         Registered("color-vision", EffectStage.SceneLight, EffectFamily.Grading, ["color blind", "protanopia", "deuteranopia", "tritanopia", "daltonize"], static (ColorVision state) => state.Severity),
@@ -142,12 +141,12 @@ public sealed class EffectCatalog {
         Registered("depth-relight", EffectStage.SceneLight, EffectFamily.Grading,
             ["relight", "fill light", "rim light", "depth", "normal"], static (DepthRelight state) => state.Light.Intensity),
         Registered("camera-motion-blur", EffectStage.SceneLight, EffectFamily.Optics,
-            ["shutter", "motion blur", "walkthrough", "camera movement"], static (CameraMotionBlur state) => state.Shutter.Exposure),
+            ["shutter", "motion blur", "walkthrough", "camera movement"], static (CameraMotionBlur state) => state.Shutter.Seconds),
         Registered("ambient-occlusion", EffectStage.SceneLight, EffectFamily.Patterns,
             ["ambient", "ao", "contact", "clay"], static (AmbientOcclusion state) => state.Strength),
         Registered("sun-shadow", EffectStage.SceneLight, EffectFamily.Patterns, ["sunlight", "shade", "daylight"], static (SunShadow state) => state.Strength),
         Registered<GainMap>("gain-map", EffectStage.SceneLight, EffectFamily.Formation, ["HDR", "headroom", "ISO 21496"]),
-        Registered("light-leak", EffectStage.SceneLight, EffectFamily.Film, ["light leak", "film burn", "flare"], static (LightLeak state) => state.Strength),
+        Registered("light-leak", EffectStage.SceneLight, EffectFamily.Film, ["light leak", "flare"], static (LightLeak state) => state.Strength),
         Registered<ImageFormation>("image-formation", EffectStage.Formation, EffectFamily.Formation,
             ["tone map", "agx", "aces", "filmic"]) with { Mixes = false, Initial = true },
         Registered<ColorLut>("display-lut", EffectStage.Display, EffectFamily.Grading, ["display lut", "cube", "print lut"]),
@@ -160,7 +159,7 @@ public sealed class EffectCatalog {
         Registered("halftone", EffectStage.Display, EffectFamily.Print, ["newspaper", "cmyk", "dots", "risograph"], static (Halftone state) => state.Size),
         Registered<InkPrint>("ink-print", EffectStage.Display, EffectFamily.Print,
             ["newsprint", "offset", "risograph", "letterpress", "linocut", "engraving", "photocopy", "scan", "torn", "crumpled", "poster"]),
-        Registered("glyph-cells", EffectStage.Display, EffectFamily.Print, ["ascii", "text art", "typewriter", "matrix"], static (GlyphCells state) => state.Size),
+        Registered("glyph-cells", EffectStage.Display, EffectFamily.Print, ["ascii", "text art", "typewriter", "matrix"], static (GlyphPage state) => state.Size),
         Registered("pixel-sort", EffectStage.Display, EffectFamily.Video, ["smear", "streak", "glitch sort", "melt"], static (PixelSort state) => state.High),
         Registered("painterly", EffectStage.Display, EffectFamily.Detail,
             ["kuwahara", "oil paint", "brush", "paint"], static (Painterly state) => state.Size.Value),
@@ -169,12 +168,15 @@ public sealed class EffectCatalog {
             ["wireframe", "toon", "cel", "contour", "pen"], static (GeometryOutline state) => state.Outer.Width.Value) with { Exposure = 0f },
         Registered("film-damage", EffectStage.Display, EffectFamily.Film,
             ["dust", "scratches", "hairs", "vintage"], static (FilmDamage state) => state.Wear.Amount),
+        Registered("film-burn", EffectStage.Display, EffectFamily.Film,
+            ["burning", "projector", "stuck film", "melt", "blisters", "hole"], static (FilmBurn state) => state.Lamp.Pace),
         Registered("codec-damage", EffectStage.Display, EffectFamily.Video,
-            ["jpeg", "compression", "artifacts", "lowres"], static (CodecDamage state) => state.Quality) with { Scale = EffectScale.Fine },
+            ["jpeg", "compression", "artifacts", "lowres"], static (CodecStream state) => state.Correction.Quality) with { Fine = true, Preset = nameof(CodecDamage), State = CodecStream.SavedAgain },
+        Registered("datamosh", EffectStage.Display, EffectFamily.Video,
+            ["torn clip", "motion", "packet loss", "video codec", "pixel bleeding"], static (CodecStream state) => state.Damage.CorrectionsLight) with { Preset = nameof(CodecStream.Datamosh), State = CodecStream.Datamosh },
         Registered("glitch", EffectStage.Display, EffectFamily.Video,
-            ["datamosh", "rgb split", "tear", "corrupt"], static (Glitch state) => state.Blocks.Density.Value),
-        Registered("analog-video", EffectStage.Display, EffectFamily.Video,
-            ["vhs", "tape", "ntsc", "pal", "secam", "tracking", "static", "antenna"], static (AnalogVideo state) => state.Copies),
+            ["rgb split", "tear", "corrupt"], static (Glitch state) => state.Blocks.Density.Value),
+        Registered<AnalogVideo>("analog-video", EffectStage.Display, EffectFamily.Video, ["vhs", "tape", "ntsc", "pal", "secam", "tracking", "static", "antenna"]),
         Registered("screen-display", EffectStage.Display, EffectFamily.Video,
             ["crt", "scanlines", "phosphor", "tv", "retro", "monitor", "terminal", "lcd", "oled", "led wall", "e-ink", "dot matrix", "handheld", "segment digits", "subpixels"],
             static (ScreenDisplay state) => state.View.zoom),
@@ -193,19 +195,19 @@ public sealed class EffectCatalog {
             ["petals", "leaves", "confetti", "glitter"], static (Flakes state) => state.Elements.Density.Value) with { Exposure = 0f },
         Registered<Letterbox>("letterbox", EffectStage.Display, EffectFamily.Patterns, ["cinema", "bars", "crop", "aspect", "matte"]) with { Exposure = 0f },
         Registered("deband", EffectStage.Display, EffectFamily.Detail,
-            ["banding", "gradient", "sky", "quantization"], static (Deband state) => state.Threshold) with { Scale = EffectScale.Fine },
+            ["banding", "gradient", "sky", "quantization"], static (Deband state) => state.Threshold) with { Fine = true },
         Registered("edge-antialias", EffectStage.Display, EffectFamily.Detail,
-            ["jaggies", "aliasing", "smoothing"], static (EdgeAntialias state) => state.Threshold) with { Scale = EffectScale.Fine },
-        Registered("line-engraving", EffectStage.Display, EffectFamily.Print,
-            ["etch", "banknote", "crosshatch"], static (LineEngraving state) => state.Spacing) with { Scale = EffectScale.Fine },
+            ["jaggies", "aliasing", "smoothing"], static (EdgeAntialias state) => state.Threshold) with { Fine = true },
+        Registered("hatching", EffectStage.Display, EffectFamily.Print,
+            ["pen", "engraving", "etch", "banknote", "crosshatch", "woodcut", "scraperboard"], static (HatchedDrawing state) => state.Spacing) with { Fine = true },
         Registered("surface-print", EffectStage.Display, EffectFamily.Print,
-            ["hatching", "crosshatch", "stipple", "dots", "pencil"], static (SurfacePrint state) => state.Spacing) with { Scale = EffectScale.Fine },
+            ["hatching", "crosshatch", "stipple", "dots", "pencil"], static (SurfacePrint state) => state.Spacing) with { Fine = true },
         Registered("isolines", EffectStage.Display, EffectFamily.Print,
             ["topography", "elevation bands", "contour lines", "level lines"], static (Isolines state) => state.Interval),
         Registered("color-match", EffectStage.Display, EffectFamily.Grading,
             ["reference photo", "match palette", "color transfer", "colour match"], static (ColorMatch state) => state.Strength),
         Registered("output-dither", EffectStage.Display, EffectFamily.Formation,
-            ["dither", "banding", "blue noise", "8-bit"], static (OutputDither state) => state.Amount) with { Initial = true, Scale = EffectScale.Fine }).ThrowIfFail();
+            ["dither", "banding", "blue noise", "8-bit"], static (OutputDither state) => state.Amount) with { Initial = true, Fine = true }).ThrowIfFail();
 
     [MethodShape]
     public static Fin<EffectCatalog> Validated(params Seq<EffectKind> kinds)
@@ -214,6 +216,14 @@ public sealed class EffectCatalog {
                .Traverse(static repeated => Fin.Fail<Unit>(Fault.Of(ImagingReason.Repeated, repeated.Key))).As()
            from initial in EffectChain.Validated(kinds.Filter(static kind => kind.Initial).Map(static kind => kind.First))
            select new EffectCatalog(kinds, initial);
+
+    public Fin<EffectCatalog> With(params Seq<EffectKind> kinds) => Validated(Kinds + kinds);
+
+    [Description("Effects by their settings alone, each as its kind stands in the catalog")]
+    public Fin<EffectChain> Chain(params Seq<IEffect> effects)
+        => effects.Map(static (effect, index) => (Effect: effect, Id: new Guid(index + 1, 0, 0, new byte[8])))
+            .Traverse(row => row.Effect.Placed(this, row.Id).ToFin(Fault.Of(ImagingReason.Missing, row.Effect.GetType()))).As()
+            .Bind(static placed => EffectChain.Validated(placed));
 
     public Option<EffectKind> Find(string key) => _byKey.TryGetValue(key, out EffectKind? kind) ? Some(kind) : None;
 

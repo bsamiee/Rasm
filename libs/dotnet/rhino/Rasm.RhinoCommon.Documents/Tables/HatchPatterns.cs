@@ -1,8 +1,11 @@
 using System.Drawing;
 using System.Numerics;
+using Rasm.Drafting;
 using Rasm.Drafting.Linework;
+using Rasm.Drafting.Materials;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
@@ -69,15 +72,33 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
 
     public static string Name(LineGroup lines) => StyleSets.Sized("ISO 128-50", lines.Stroke(LineRole.Hatching).Width);
 
-    public static RowSpec<HatchPattern> Standard(LineGroup lines)
-        => new(Name(lines), [Step.Write<HatchPattern>(pattern =>
-            (from hatch in IO.pure(lines.Hatching)
-             from line in use(() => new HatchLine { Angle = hatch.Angle.Radians.ToDouble(), Offset = new Vector2d(0d, hatch.Spacing.Millimeters.ToDouble()) })
+    public static string Name(SectionMaterial material, DrawingScale scale) => $"{material.Name} {scale}";
+
+    public static RowSpec<HatchPattern> Standard(LineGroup lines) => Filled(Name(lines), lines.Hatching().Families, HatchPatternFillType.Lines);
+
+    public static Option<RowSpec<HatchPattern>> Standard(SectionMaterial material, DrawingScale scale, LineWidth pen)
+        => material.At(scale, pen).Bind(fill => fill switch {
+            HatchFill.Tinted => Some(Filled(Name(material, scale), [], HatchPatternFillType.Solid)),
+            HatchFill.Lined lined => Some(Filled(Name(material, scale), lined.Families, HatchPatternFillType.Lines)),
+            HatchFill.Spanning => None,
+        });
+
+    private static RowSpec<HatchPattern> Filled(string name, Seq<LineFamily> families, HatchPatternFillType fill)
+        => new(name, [Step.Write<HatchPattern>(pattern =>
+            (from lines in families.MapM(family => use(() => {
+                 HatchLine line = new() {
+                     Angle = family.Angle.Radians.ToDouble(),
+                     BasePoint = new Point2d(family.Origin.X.Millimeters.ToDouble(), family.Origin.Y.Millimeters.ToDouble()),
+                     Offset = new Vector2d(family.Step.Along.Millimeters.ToDouble(), family.Step.Across.Millimeters.ToDouble()),
+                 };
+                 line.SetDashes(family.Dashes.Map(static dash => dash.Millimeters.ToDouble()));
+                 return line;
+             }))
              from stated in IO.lift(() => {
-                 (pattern.FillType, pattern.PatternUnitSystem, pattern.AlwaysModelDistances, pattern.Description) = (HatchPatternFillType.Lines, UnitSystem.Millimeters, false, "");
+                 (pattern.FillType, pattern.PatternUnitSystem, pattern.AlwaysModelDistances, pattern.Description) = (fill, UnitSystem.Millimeters, false, "");
                  pattern.DeleteAllUserStrings();
              })
-             from lined in IO.lift(Fault.Unless(pattern.SetHatchLines([line]) is 1, RhinoReason.Declined, nameof(HatchPattern.SetHatchLines)))
+             from lined in IO.lift(() => Fault.Unless(pattern.SetHatchLines(lines) == lines.Count, RhinoReason.Declined, nameof(HatchPattern.SetHatchLines)))
              select lined).Bracket())]);
 
     public static IO<int> FromDefaults(RhinoDoc doc, string name)

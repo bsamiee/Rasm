@@ -127,7 +127,7 @@ public readonly ref struct MetalFrame {
 
     public static unsafe IO<MetalFrameInfo> Read(DisplayPipeline pipeline, double tolerance)
         => IO.lift(() => Native.Value<(rhino_frame Facts, rhino_frame_pass Pass)>(pipeline,
-                read => HostNative.rhino_frame_read((void*)Interop.NativeNonConstPointer(pipeline), tolerance, &read->Facts, &read->Pass), pipeline)
+                read => HostNative.rhino_frame_read((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), tolerance, &read->Facts, &read->Pass), pipeline)
             .Map(static read => new MetalFrameInfo(read.Facts, read.Pass))).OnMainThread;
 
     public static unsafe Fin<T> Draw<T>(DisplayPipeline pipeline, double tolerance, Func<MetalFrame, Fin<T>> draw) {
@@ -139,7 +139,7 @@ public readonly ref struct MetalFrame {
                     ( { } device, { } queue, { } encoder) => draw(new MetalFrame(new MetalFrameInfo(facts, pass), device, queue, encoder, (nint)facts.print_info)),
                     _ => Fault.Of(RhinoReason.Missing, pass.viewport),
                 }).Run())));
-        return Native.Value<Unit>(pipeline, _ => HostNative.rhino_frame_draw((void*)Interop.NativeNonConstPointer(pipeline), tolerance, new rhino_frame_drawer {
+        return Native.Value<Unit>(pipeline, _ => HostNative.rhino_frame_draw((CRhinoDisplayPipeline*)Interop.NativeNonConstPointer(pipeline), tolerance, new rhino_frame_drawer {
             context = (void*)GCHandle<object>.ToIntPtr(context), on = &Drawing,
         }), pipeline).Bind(_ => result.IfNone(() => Fault.Of(RhinoReason.Missing, pipeline)));
     }

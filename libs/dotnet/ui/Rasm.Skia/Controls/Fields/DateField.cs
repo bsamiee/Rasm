@@ -111,7 +111,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
                 YearMonthPattern heading = YearMonthPattern.Create("G", culture, shown);
                 return new Flex(PhysicalAxis.Vertical,
                     new Flex(PhysicalAxis.Horizontal,
-                        Year(-1), new Text(shown.Year.ToString(culture)) { Role = TypeRole.Title }.Stretched(PhysicalAxis.Horizontal), Year(1)) { Align = UnitPoint.Center },
+                        Year(-1), new Text(culture.Figure(shown.Year)) { Role = TypeRole.Title }.Stretched(PhysicalAxis.Horizontal), Year(1)) { Align = UnitPoint.Center },
                     Choices<YearMonth>.Of(month, toSeq(Range(1, calendar.GetMonthsInYear(shown.Year))).Map(slot => new YearMonth(shown.Year, slot, calendar)).Filter(Fits),
                         held => new Item<YearMonth>(labels.Format(held)), culture, Some<Func<YearMonth, Key>>(held => new Key.Named(YearMonthPattern.Iso.Format(held))))
                         .Picking(Search.Everything, month.Value, chosen => month.Write(EditPhase.Commit, chosen))) { Gap = Gap.Row };
@@ -161,7 +161,7 @@ file sealed record Clock<TDate>(
         Option<LocalDate> minDay = from days in Days from low in min select days.Get(low);
         Option<LocalDate> maxDay = from days in Days from high in max select days.Get(high);
         IPattern<TDate> pattern = patterns((bound.Value || bound.Reference || bound.Default).IfNone(seed));
-        string Display(TDate held) => pattern.Format(held);
+        string Display(TDate held) => context.Format.Culture.WithDigits(pattern.Format(held));
         TextField entry = TextField.Projected(bound, Display, (held, typed) => patterns(held.IfNone(seed)).Parse(QuantityFormat.DecimalDigits(typed)) switch {
             { Success: true } parsed => (normalize?.Invoke(parsed.Value) ?? parsed.Value)
                 .Bind<TDate>(value => Fits(value) ? value : Fault.Of(SkiaReason.Range, typed)),
@@ -235,7 +235,7 @@ file sealed record Clock<TDate>(
                     : int.Sign(next.ToYearMonth().CompareTo(day.ToYearMonth())) == sign);
             return Clock.Navigation(bound, held, sign, year, context,
                 current => Target(days.Get(current)).Bind(day => bounded(days.Set(day, current))),
-                current => headerPattern.Format(days.Get(current).ToYearMonth()));
+                current => culture.WithDigits(headerPattern.Format(days.Get(current).ToYearMonth())));
         }
 
         Interaction.Choose choose = new(enabled.Map(static cell => cell.Key), Keyed.Chosen(bound, current => Some<Key>(DayKey(days.Get(current))),
@@ -249,7 +249,7 @@ file sealed record Clock<TDate>(
         });
         View Cell(Func<View, Key, View> member, int row, int column, Key key, LocalDate date) {
             bool selectable = byKey.ContainsKey(key);
-            View cell = new View.Text(date.Day.ToString(culture)) {
+            View cell = new View.Text(culture.Figure(date.Day)) {
                 Key = key,
                 Role = TypeRole.Body,
                 Style = new(StyleRole.Cell) {
@@ -259,7 +259,7 @@ file sealed record Clock<TDate>(
                 },
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.GridCell,
-                    Label = spokenPattern.Format(date),
+                    Label = culture.WithDigits(spokenPattern.Format(date)),
                     Grid = new AccessGrid { RowIndex = row + 1, ColumnIndex = column },
                 },
             };
@@ -280,7 +280,7 @@ file sealed record Clock<TDate>(
             new View.Flex(PhysicalAxis.Horizontal,
                 Nav(-1, year: true),
                 Nav(-1, year: false),
-                new View.Text(headerPattern.Format(month)) { Role = TypeRole.Title, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
+                new View.Text(culture.WithDigits(headerPattern.Format(month))) { Role = TypeRole.Title, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
                 Nav(1, year: false),
                 Nav(1, year: true)) {
                 Align = UnitPoint.Center,

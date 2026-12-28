@@ -111,7 +111,7 @@ public:
                                         return borrowed(pipeline.DisplayAttrs());
                                     });
                                 event.view = &shown;
-                                event.viewport = static_cast<const ON_Object*>(&viewport);
+                                event.viewport = &viewport;
                                 event.viewport_id = std::bit_cast<rhino_uuid>(viewport.ViewportId());
                                 event.mode = std::bit_cast<rhino_uuid>(attributes.transform(&CDisplayPipelineAttributes::Id).value_or(ON_nil_uuid));
                                 event.document = document.RuntimeSerialNumber();
@@ -241,8 +241,8 @@ public:
     auto UpdateDynamicMesh(const ON_Mesh& mesh, const ON_Material& material) -> void override {
         DisplayMode::UpdateDynamicMesh(mesh, material);
         notify(rhino_realtime_event_kind_dynamic_mesh, [&](rhino_realtime_event& event) {
-            event.mesh = static_cast<const ON_Object*>(&mesh);
-            event.material = static_cast<const ON_Object*>(&material);
+            event.mesh = &mesh;
+            event.material = &material;
         });
     }
 
@@ -481,10 +481,9 @@ auto Realtime_modes::show(const rhino_realtime_state& stated, rhino_handle mode,
         modes_.copy(mode));
 }
 
-extern "C" rhino_status rhino_realtime_copy(const void* source, void* copy) noexcept {
-    return values::boundary([](const ON_Object& given, ON_Object& target) static { return values::require(target.CopyFrom(&given), values::Rhino_error::mismatched); },
-        borrowed(static_cast<const ON_Object*>(source)),
-        borrowed(static_cast<ON_Object*>(copy)));
+extern "C" rhino_status rhino_realtime_copy(const ON_Object* source, ON_Object* copy) noexcept {
+    return values::boundary(
+        [](const ON_Object& given, ON_Object& target) static { return values::require(target.CopyFrom(&given), values::Rhino_error::mismatched); }, borrowed(source), borrowed(copy));
 }
 
 }

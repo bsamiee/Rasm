@@ -21,8 +21,8 @@ public sealed record BakeItem(Site Site, IPear Pear) {
     internal Option<ITypeAssistant> Assistant { get; init; }
 
     public Seq<ModelPart> Shapes()
-        => Assistant.Map(held => Optional(held as IModelParts).Bind(declared => declared.PartsOf(Pear))
-            .IfNone(() => Conversions.Rows(held.ToGeometry(Pear)).Map(static shape => new ModelPart(shape)).Strict())).IfNone([]);
+        => Assistant.Map(held => held is IModelParts declared ? declared.PartsOf(Pear)
+            : Conversions.Rows(held.ToGeometry(Pear)).Map(static shape => new ModelPart(shape)).Strict()).IfNone([]);
 }
 
 public sealed record BakeResult(Seq<Guid> Objects) {

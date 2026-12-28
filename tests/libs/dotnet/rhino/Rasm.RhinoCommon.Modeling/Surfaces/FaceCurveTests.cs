@@ -9,10 +9,12 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
 public sealed class FaceCurveTests {
     [Fact]
-    public async Task ARefinementWithNoAnchorsReportsThatTheSurfaceSolverDeclined() {
+    public async Task APathRunsThroughTheFootOfEveryPointEvenOneBesideTheSurface() {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 5));
-        FaceCurve.Fitted path = new([]) { Refinement = Some((4, 1, 0d)) };
-        _ = await Expect.FailReasonAsync(path.Run(ModelGrid.Model, surface), RhinoReason.Declined);
+        const double Beside = 0.01d;
+        using Curve path = await RhinoHost.RunAsync(new FaceCurve.Through(new Point3d(0, 1, Beside), new Point3d(4, 4, Beside), new Point3d(8, 1, Beside)).Single(ModelGrid.Model, surface));
+        Assert.True(path.ClosestPoint(new Point3d(4, 4, 0), out double at));
+        RhinoHost.PointsClose(new Point3d(4, 4, 0), path.PointAt(at), ModelGrid.Model.Absolute);
     }
 
     [Fact]

@@ -124,7 +124,12 @@ public sealed class ArchProfileTests {
     [InlineData(nameof(ArchType.BasketHandle), 2)]
     [InlineData(nameof(ArchType.Depressed), 2)]
     [InlineData(nameof(ArchType.PseudoElliptical), 3)]
-    [InlineData(nameof(ArchType.Persian), 2)]
+    [InlineData(nameof(ArchType.PanjOHaft), 2)]
+    [InlineData(nameof(ArchType.Kofteh), 3)]
+    [InlineData(nameof(ArchType.HashtOPanj), 2)]
+    [InlineData(nameof(ArchType.KashaniThird), 2)]
+    [InlineData(nameof(ArchType.Shabdari), 2)]
+    [InlineData(nameof(ArchType.Sasanian), 2)]
     [InlineData(nameof(ArchType.Tudor), 2)]
     public void ChangingCompassCentersLeavesNoCornerBetweenTheSpringingAndTheCrown(string type, int centers) {
         Seq<CircularArc> half = ArchShape.First(ArchType.Get(type)).Profile.Line.Arcs;

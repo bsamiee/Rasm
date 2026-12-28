@@ -96,7 +96,8 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
                 .Filter(static held => held.Frame.Width > 0f)
                 .ToFin(Fault.Of(RhinoReason.Missing, settings)))
             from behind in use(BitmapImages.Of(captured))
-            from picture in Session.Picture(Some(seat.Key), captured.Width / seat.Frame.Width, Some(behind))
+            from still in Session.Renderer(Some(seat.Key))
+            from picture in (still with { Behind = Some(behind) }).Image(scale: captured.Width / seat.Frame.Width)
             select picture).Bracket().OnMainThread;
 
     public void Dispose() => Interlocked.Exchange(ref _scope, value: null)?.Dispose();

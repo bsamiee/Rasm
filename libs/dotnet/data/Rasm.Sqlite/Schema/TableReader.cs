@@ -1,7 +1,6 @@
 using System.Globalization;
 using LinqToDB;
 using LinqToDB.Mapping;
-using Rasm.Sqlite.Search;
 using Rasm.Storage.Records;
 
 namespace Rasm.Sqlite.Schema;

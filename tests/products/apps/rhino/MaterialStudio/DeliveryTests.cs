@@ -56,7 +56,7 @@ public sealed class DeliveryTests {
             new MaterialSlot(TextureType.PBR_BaseColor, [], Textured: true),
             new MaterialSlot(TextureType.PBR_Metallic, [1f, 1f, 1f], Textured: false),
             new MaterialSlot(TextureType.PBR_Emission, [0.5f, 0.5f, 0.5f], Textured: false),
-        ], HashMap((TextureType.PBR_BaseColor, colors)), emission: 200d).ThrowIfFail();
+        ], HashMap((TextureType.PBR_BaseColor, colors)), emission: 200d, relief: 0d).ThrowIfFail();
 
         Assert.Equal(new Vector4(0.4f, 0.3f, 0.1f, 1f), maps.Sample(new System.Drawing.Point(1, 0), material_property.conductor));
         Assert.Equal(new Vector4(0.5f, 0.5f, 0.5f, 200f), maps.Range(material_property.emission).Most);
@@ -86,6 +86,6 @@ public sealed class DeliveryTests {
 
         _ = Expect.FailedReason(ObjectMaps.Joined([
             new MaterialSlot(TextureType.PBR_BaseColor, [], Textured: true), new MaterialSlot(TextureType.PBR_Roughness, [], Textured: true),
-        ], pictures, emission: 1d), RhinoReason.Mismatched);
+        ], pictures, emission: 1d, relief: 0d), RhinoReason.Mismatched);
     }
 }

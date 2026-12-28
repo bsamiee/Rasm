@@ -9,6 +9,7 @@
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,13 +46,14 @@ typedef struct rhino_depth_hit {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_depth_read(void* pipeline, int32_t frame_height, rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest);
+[[gnu::nothrow]] rhino_status rhino_depth_read(
+    CRhinoDisplayPipeline* pipeline, int32_t frame_height, rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest);
 
-[[gnu::nothrow]] rhino_status rhino_depth_client_read(void* viewport, rhino_screen_point client, rhino_depth_hit* hit);
+[[gnu::nothrow]] rhino_status rhino_depth_client_read(const CRhinoViewport* viewport, rhino_screen_point client, rhino_depth_hit* hit);
 
 [[gnu::nothrow]] rhino_status rhino_depth_view_sample(uint32_t document, rhino_uuid viewport, const rhino_depth_view* request, rhino_rows snapshots);
 
-[[gnu::nothrow]] rhino_status rhino_visible_points_read(void* pipeline, const rhino_point* points, bool* visible, size_t count);
+[[gnu::nothrow]] rhino_status rhino_visible_points_read(CRhinoDisplayPipeline* pipeline, const rhino_point* points, bool* visible, size_t count);
 
 #pragma clang assume_nonnull end
 

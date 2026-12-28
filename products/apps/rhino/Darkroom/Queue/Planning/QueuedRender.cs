@@ -139,7 +139,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
            select resolved.Job with {
                Camera = camera,
                Tiles = Conversions.Present((Region, source) is (RenderRegion.Full, not RenderView.Snapshot),
-                   RenderTiles.Within(memory / 4, new ChannelRequest.Listed(GradedFrame.CaptureChannels.Map(static channel => channel.Id)))),
+                   PictureTiles.Within(memory / 4, GradedFrame.BytesPerPixel)),
            };
 
     internal IO<RenderView> Source(RhinoDoc doc)

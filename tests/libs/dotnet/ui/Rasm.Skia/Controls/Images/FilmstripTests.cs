@@ -5,6 +5,7 @@ using Rasm.Editing.Properties;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
@@ -91,11 +92,11 @@ public sealed class FilmstripTests(RasterFixture raster) {
         Mount cancelled = Dispatch(start, (Pointer(EditPhase.Begin, at), 1, None), (Pointer(EditPhase.Cancel, at), 2, None));
         Mount opened = Dispatch(cancelled, (new InputEvent.Perform(InputAction.ShowMenu, new EventTarget.At(at)), 3, None));
         Assert.Empty(activated.Value);
-        MountedPane menu = Assert.Single(opened.Panes, static pane => !pane.Pane.Equals(RasterFixture.Pane));
-        Seq<AccessibilityNode> commands = opened.Spoken[menu.Pane].Flattened;
+        PresentedPane menu = Assert.Single(opened.Panes, static pane => !pane.Key.Equals(RasterFixture.Pane));
+        Seq<AccessibilityNode> commands = opened.Spoken[menu.Key].Flattened;
         Assert.DoesNotContain(commands, node => node.Spoken.Label == Some(rows[0].Code));
         AccessibilityNode command = Assert.Single(commands, node => node.Spoken.Label == Some(rows[1].Code));
-        Dispatch invoked = opened.Receive(menu.Pane, new InputEvent.Perform(InputAction.Press, new EventTarget.Element(command.Key)), NodaTime.Duration.FromMilliseconds(4)).Dispatch;
+        Dispatch invoked = opened.Receive(menu.Key, new InputEvent.Perform(InputAction.Press, new EventTarget.Element(command.Key)), NodaTime.Duration.FromMilliseconds(4)).Dispatch;
         invoked.Effects.Iter(static effect => effect.Run());
         Assert.Equal(rows[1], Assert.Single(activated.Value));
     }

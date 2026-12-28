@@ -30,11 +30,11 @@ public static class MaterialSampling {
 
     private static readonly Seq<Channel> s_channels = [
         new(TextureType.PBR_BaseColor, material_property.color, "albedo", "diffuse", "basecolor", "basemap", "diff", "col", "colour") {
-            Read = static (_, sample) => sample.AsVector3(),
+            Folded = [material_property.haze, material_property.haze_within], Read = static (_, sample) => sample.AsVector3(),
         },
         new(TextureType.PBR_Metallic, material_property.base_metalness, "metallic", "metalness", "metal"),
         new(TextureType.PBR_Roughness, material_property.joined_roughness, "roughness", "specularroughness", "rough") {
-            Folded = [material_property.haze, material_property.haze_roughness], Reason = OneHighlight,
+            Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_within], Reason = OneHighlight,
         },
         new(TextureType.PBR_Specular, material_property.specular, "specular") {
             Sources = [material_property.specular, material_property.specular_ior], Floating = true, Kept = 0b1000u,
@@ -42,10 +42,10 @@ public static class MaterialSampling {
         },
         Tint(TextureType.PBR_SpecularTint, material_property.specular, "speculartint"),
         new(TextureType.PBR_Anisotropic, material_property.joined_direction, "anisotropy", "anisotropic", "specularroughnessanisotropy") {
-            Stated = material_property.anisotropy, Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy], Reason = OneHighlight,
+            Stated = material_property.anisotropy, Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy, material_property.haze_within], Reason = OneHighlight,
         },
         new(TextureType.PBR_Anisotropic_Rotation, material_property.joined_direction, "anisotropicrotation", "anisotropyrotation") {
-            Stated = material_property.anisotropy, Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy], Reason = OneHighlight,
+            Stated = material_property.anisotropy, Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy, material_property.haze_within], Reason = OneHighlight,
             Read = static (_, sample) => new Vector3(sample.Y / float.Tau),
         },
         Weight(TextureType.PBR_Sheen, material_property.fuzz, "sheen", "fuzzweight"),
@@ -69,7 +69,7 @@ public static class MaterialSampling {
         new(TextureType.Opacity, material_property.transmission, "pbropacity") { Kept = 0b1000u, Reason = "Rhino colors what shines through by the base color", Read = static (_, sample) => new Vector3(1f - sample.W) },
         new(TextureType.PBR_OpacityIor, material_property.specular_ior, "ior", "opacityior", "refractionior") { Floating = true },
         new(TextureType.PBR_OpacityRoughness, material_property.joined_roughness, "opacityroughness", "transmissionroughness") {
-            Folded = [material_property.haze, material_property.haze_roughness], Reason = OneHighlight,
+            Folded = [material_property.haze, material_property.haze_roughness, material_property.haze_within], Reason = OneHighlight,
         },
         Normal(TextureType.Bump, material_property.geometry_normal, "bump", "normal", "normalgl", "nor", "norgl", "norm", "nrm", "nrmgl", "normalopengl"),
         new(TextureType.PBR_Displacement, material_property.coat_height, "displacement", "disp", "height", "heightmap"),

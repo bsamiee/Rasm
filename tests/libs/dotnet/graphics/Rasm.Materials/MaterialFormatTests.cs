@@ -195,6 +195,19 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         Expect.Close([0.1f, 0.5f, 0.6f], [apart.roughness, apart.haze[3], apart.haze_roughness], 5e-3f);
     }
 
+    [Fact]
+    public async Task AReaderWithOneHighlightShowsTheFlashInsideABodyInItsColor() {
+        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty.With(material_property.@base, [0.5f, 0.5f, 0.5f, 1f]).With(material_property.specular_roughness, [0.1f])
+            .With(material_property.haze, [1f, 0.5f, 0.25f, 0.4f]).With(material_property.haze_roughness, [0.6f]).With(material_property.haze_within, [1f])).ThrowIfFail();
+        MaterialFormat[] single = [new TextureSet(), new MaterialX { Profile = TextureProfile.Unreal }];
+
+        foreach (MaterialFormat format in single) {
+            material_texel texel = Sampled((await ReturnedAsync(format, maps, $"maple{format.Extensions[0]}")).Maps, 0);
+            Expect.Close(new(0.5f, 0.4f, 0.35f, 1f), texel.Values(material_property.color), 5e-3f);
+            Expect.Close([0.1f, 0f], [texel.surface.roughness, texel.surface.haze[3]], 5e-3f);
+        }
+    }
+
     // --- [MATERIALX]
 
     [Fact]

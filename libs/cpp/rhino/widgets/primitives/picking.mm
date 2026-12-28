@@ -269,7 +269,7 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
         bool inside = false;
         return box.IsValid() && box.Transform(placed) && world.PickBox(box, &inside) ? std::optional{inside} : std::nullopt;
     };
-    const auto traced = [&](const CRhinoPickContext& local, std::optional<rhino_path_flags> path = {}) {
+    const auto traced = [&](const CRhinoPickContext& local, std::optional<const rhino_path&> path = {}) {
         const bool gradient_stroke = !interiors && !built.fill && ramp_of(built, style).has_value();
         const auto stroke_hit = [&](Stroke& stroke) {
             const auto sample = [&] {
@@ -281,7 +281,7 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
         };
         const auto outline = [&] { return pick_sequence(built.strokes, local, stroke_hit); };
         const auto filled = [&] {
-            const bool covered = interiors && ((path && magic_enum::enum_flags_test(*path, rhino_path_flags_screen_rectangle)) || fills(built, style));
+            const bool covered = interiors && ((path && path->screen_rectangle) || fills(built, style));
             const bool background = interiors && !covered && path && !built.gradient && !visible(style.fill) && !visible(style.stroke);
             const auto interior = background || covered ? fill_hit(local, *built.fill) : std::nullopt;
             return background ? interior.transform([](Pick_sample hit) static {
@@ -368,7 +368,7 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
                     });
                 });
             },
-            [&](const rhino_path& path) { return near() ? copy.local().and_then([&](const CRhinoPickContext& local) { return traced(local, path.flags); }) : std::nullopt; },
+            [&](const rhino_path& path) { return near() ? copy.local().and_then([&](const CRhinoPickContext& local) { return traced(local, path); }) : std::nullopt; },
             [&](const values::One_of<rhino_sector, rhino_ruler, rhino_shape> auto&) { return near() ? copy.local().and_then(traced) : std::nullopt; }
         });
     };

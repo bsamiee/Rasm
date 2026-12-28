@@ -32,26 +32,24 @@ internal sealed record TextureLayout(MaterialPlacement At, Seq<GeometryBase> Sha
 }
 
 internal sealed record MaterialSurfaces(MaterialAppearance Appearance, bool Raised, Seq<(SurfacePiece Piece, Transform Motion, Option<TextureLayout> Layout)> Surfaces) {
-    private sealed record Sheet(MaterialPlacement At, Option<GeometryBase> Alone, Option<(Guid Output, Option<PartBlock> Block, Option<string> Worn)> Joined);
+    private sealed record Sheet(MaterialPlacement At, Either<GeometryBase, (Guid Output, Option<PartBlock> Block, Option<string> Body)> Over);
 
-    private sealed record Row(PlacedShape Shape, SurfacePiece Piece, MaterialAppearance Appearance, bool Raised, bool Shown, Option<Sheet> Sheet) {
-        internal Option<UnitsNet.Length> Width { get; } = Sheet.Bind(static sheet => sheet.At.Width) || Appearance.Repeat || Shape.Repeat;
+    private sealed record Row(PlacedShape Shape, SurfacePiece Piece, PartMaterial Material, bool Raised, bool Shown, Option<Sheet> Sheet) {
+        internal Option<UnitsNet.Length> Width { get; } = Shape.Part.Width(Material);
     }
 
     internal Seq<TextureLayout> Layouts => Surfaces.Choose(static surface => surface.Layout).Distinct().Strict();
 
     internal static Seq<MaterialSurfaces> Of(Seq<(PlacedShape Shape, Guid Output, bool Raised, bool Shown)> shapes) {
         Seq<Row> rows = shapes.Bind(static row => {
-            Option<Sheet> sheet = row.Shape.Placement.Map(at => at.JoinsShapes
-                ? new Sheet(at, None, Some((row.Output, row.Shape.Block, row.Shape.Worn)))
-                : new Sheet(at, Some(row.Shape.Shape), None));
+            Option<Sheet> sheet = row.Shape.Part.Sheet.Map(stated => new Sheet(stated.At, stated.At.JoinsShapes ? (row.Output, row.Shape.Block, stated.Body) : row.Shape.Shape));
             return row.Shape.Surfaces().Map(surface => new Row(
-                row.Shape, new SurfacePiece(row.Shape.Shape, surface.Faces), surface.Material.Appearance, row.Raised || !row.Shape.HasMaterial, row.Shown, sheet));
+                row.Shape, new SurfacePiece(row.Shape.Shape, surface.Faces), surface.Material, row.Raised || !row.Shape.HasMaterial, row.Shown, sheet));
         }).Strict();
         HashMap<(Option<Sheet> Sheet, Option<UnitsNet.Length> Width), TextureLayout> layouts = toHashMap(
             toSeq(rows.GroupBy(static row => row.Sheet)).Bind(static sheet => sheet.Key.ToSeq().Bind(laid => Laid(laid, toSeq(sheet).Strict()))
                 .Map(layout => ((sheet.Key, layout.At.Width), layout))));
-        return toSeq(rows.Filter(static row => row.Shown).GroupBy(static row => (row.Appearance, HasPlacement: row.Sheet.IsSome, row.Width, row.Raised)))
+        return toSeq(rows.Filter(static row => row.Shown).GroupBy(static row => (row.Material.Appearance, HasPlacement: row.Sheet.IsSome, row.Width, row.Raised)))
             .Map(worn => new MaterialSurfaces(
                 worn.Key.HasPlacement ? worn.Key.Appearance.Mapped(TextureLayout.Channel, worn.Key.Width) : worn.Key.Appearance, worn.Key.Raised,
                 toSeq(worn).Map(row => (row.Piece, row.Shape.Motion, layouts.Find((row.Sheet, row.Width)))).Strict())).Strict();

@@ -69,15 +69,15 @@ auto same_group(const Rows& prior, std::uint32_t from, const Rows& next, std::ui
 }
 
 auto same(const Rows& prior, const rhino_rail& from, const Rows& next, const rhino_rail& to) -> bool {
-    return from.degree == to.degree && from.flags == to.flags && from.path_flags == to.path_flags && identical(from.curve, to.curve) && same_scalar(prior, from.from, next, to.from)
-           && same_scalar(prior, from.to, next, to.to) && same_scalars(prior, from.places, next, to.places)
+    return from.path.degree == to.path.degree && from.path.flags == to.path.flags && from.by_length == to.by_length && identical(from.curve, to.curve) && same_scalar(prior, from.from, next, to.from)
+           && same_scalar(prior, from.to, next, to.to) && same_scalars(prior, from.path.places, next, to.path.places)
            && std::ranges::equal(slice(prior.rail_maps, from.mappings),
                slice(next.rail_maps, to.mappings),
                [&](const rhino_rail_map& before, const rhino_rail_map& after) {
                    return identical(before.curve, after.curve) && identical(before.domain, after.domain) && same_scalar(prior, before.from, next, after.from)
                           && same_scalar(prior, before.to, next, after.to);
                })
-           && (from.places.count != 0U || prior.geometries[from.geometry] == next.geometries[to.geometry]);
+           && (from.path.places.count != 0U || prior.geometries[from.geometry] == next.geometries[to.geometry]);
 }
 
 auto same(const Rows& prior, const rhino_motion& from, const Rows& next, const rhino_motion& to) -> bool {

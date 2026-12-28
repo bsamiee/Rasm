@@ -189,14 +189,14 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
     const auto form = [&](const auto& row) { digest = std::ranges::fold_left(words_of(row), digest, mixed); };
     const auto geometry = [&](std::uint32_t index) { add(rows.geometries[index].content()); };
     const auto rail = [&](const rhino_rail& track) {
-        add(track.degree,
-            track.flags,
-            track.path_flags,
+        add(track.path.degree,
+            track.by_length,
+            track.path.flags,
             track.curve.kind,
             track.curve.parameter,
             track.mappings.count,
-            track.places.count,
-            track.places.count == 0U ? rows.geometries[track.geometry].content() : 0U);
+            track.path.places.count,
+            track.path.places.count == 0U ? rows.geometries[track.geometry].content() : 0U);
         std::ranges::for_each(slice(rows.rail_maps, track.mappings), [&](const rhino_rail_map& map) { add(map.curve.kind, map.curve.parameter, map.domain.t0, map.domain.t1); });
     };
     const Scalar_walk walk{rows, [&](const rhino_scalar& scalar) { add(scalar.constant, programs.reads.at(std::bit_cast<std::uint64_t>(scalar.program)).digest); }};
@@ -216,7 +216,7 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
     };
     const Overloaded shape_of{
         [&](const rhino_geometry_primitive& shape) {
-            add(shape.display, shape.flags, shape.lighting, shape.gloss, shape.feature_angle);
+            add(shape.display, shape.pattern, shape.lighting, shape.gloss, shape.feature_angle);
             geometry(shape.geometry);
             text(shape.texture);
         },
@@ -225,7 +225,7 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
             form(shape.plane);
             add(shape.start_arrow, shape.end_arrow);
         },
-        [&](const rhino_path& shape) { add(shape.degree, shape.start_arrow, shape.end_arrow, shape.flags, shape.places.count, shape.samples.count); },
+        [&](const rhino_path& shape) { add(shape.curve.degree, shape.curve.flags, shape.start_arrow, shape.end_arrow, shape.screen_rectangle, shape.curve.places.count, shape.samples.count); },
         [&](const rhino_ruler& shape) {
             form(shape.plane);
             form(shape.across);
@@ -246,7 +246,7 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
         },
         [&](const values::One_of<rhino_shape, rhino_uuid> auto& shape) { form(shape); },
         [&](const rhino_label& shape) {
-            add(shape.flags, shape.priority, shape.most);
+            add(shape.leads, shape.priority, shape.most);
             placements(shape.places);
             label_runs(shape.readout);
             std::ranges::for_each(slice(rows.rails, shape.rail), rail);

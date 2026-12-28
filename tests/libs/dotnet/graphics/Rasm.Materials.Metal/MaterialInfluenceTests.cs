@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
 using Rasm.Metal.Textures;
@@ -18,14 +19,14 @@ public sealed class MaterialInfluenceTests : IDisposable {
     private static readonly UnitsNet.Length s_width = UnitsNet.Length.FromMeters(0.5);
 
     private readonly MetalRenderer _renderer;
-    private readonly MaterialLibrary _library;
+    private readonly MetalMaterials _library;
     private readonly MaterialDesign _wall;
     private readonly MaterialProgram _program;
     private readonly MaterialRaster _raster;
 
     public MaterialInfluenceTests() {
         IMTLDevice device = Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false);
-        (_renderer, _library) = (MetalRenderer.For(device).Run(), MaterialLibrary.Open(Some(device)).Run());
+        (_renderer, _library) = (MetalRenderer.For(device).Run(), MetalMaterials.Open(Some(device)).Run());
         _wall = MaterialDesign.Of("wall", MaterialPresets.material_fired_clay_extruded, _library).Bind(static wall => wall.Edit(
             MaterialEdit.Add("pointing", MaterialPresets.material_pointing_cement),
             MaterialEdit.Set("pointing.smear", 0d),

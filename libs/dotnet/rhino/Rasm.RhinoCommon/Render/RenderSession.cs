@@ -145,7 +145,7 @@ public sealed unsafe record RenderSession {
         => (from document in IO.lift(() => Document.ToFin(Fault.Of(RhinoReason.Missing, _document)))
             from viewport in use(static () => new ViewportInfo())
             from view in IO.lift(() => Native.Value<rhino_render_view>(Id, read => {
-                read->viewport = (void*)Interop.NativeNonConstPointer(viewport);
+                read->viewport = (ON_Viewport*)Interop.NativeNonConstPointer(viewport);
                 return HostNative.rhino_render_window_view_read(Id, read);
             }, viewport))
             from size in Frame.Size

@@ -1,11 +1,14 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Text.Json;
 using CommunityToolkit.HighPerformance;
 using MathNet.Numerics.Statistics;
-using Rasm.Imaging.Files;
+using Rasm.Editing.Properties;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -134,7 +137,55 @@ public closed record QuantizationScheme {
         public float Evenness { get; init; }
     }
 
-    public sealed record Jpeg(JpegCodec Codec, int Generations, Option<PixelExtent> Coded, Transfer Encoding) : QuantizationScheme {
-        public Option<PixelExtent> Shown { get; init; }
-    }
+    [Description("A picture in display code values as JPEG files give it back, each saved from the one before")]
+    public sealed record Jpeg(Seq<Video.JpegSave> Saves) : QuantizationScheme;
+}
+
+public sealed record OutputDither(Dither Method, [property: Range(0f, 2f), Usual(0d, 2d)] float Amount = 1f) : IEffect<OutputDither> {
+    public static OutputDither Default { get; } = new(Dither.BlueNoise);
+
+    [Description("0 keeps the mean light of every level, 1 gives every level noise of equal strength")]
+    public float Evenness { get; init; }
+
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    private bool Refreshed => Amount is not 0f && Method.Pattern is not (DitherPattern.Rounding or DitherPattern.Diffusion);
+
+    public EffectNeeds Needs => Refreshed ? Clock.Reseeding : EffectNeeds.None;
+
+    public Option<EffectReach> Reach(EffectContext context) => Amount is 0f ? new EffectReach(0) : Method.Pattern.Repeat.Map(static pixels => new EffectReach(0, pixels));
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => context.Depth.Bind(static depth => depth.Levels).Map(EffectResult (levels) => new Picture.Quantized(input, new QuantizationScheme.Uniform(
+            levels, Method, Amount, Refreshed ? Clock.At(context).Period : 0u) { Encoding = context.Signal, Evenness = Evenness }));
+}
+
+public sealed record Posterized : QuantizationScheme {
+    public Quantizer Levels { get; }
+    public float Amount { get; }
+    public float PreserveHue { get; }
+    public float Cell { get; }
+    public Transfer Encoding { get; init; } = new Transfer.Linear();
+
+    private Posterized(Quantizer levels, float amount, float preserveHue, float cell) => (Levels, Amount, PreserveHue, Cell) = (levels, amount, preserveHue, cell);
+
+    [MethodShape]
+    public static Fin<Posterized> Validated(Quantizer levels, float amount, float preserveHue, float cell)
+        => Fault.Unless(cell > 0f && TensorPrimitives.IsFiniteAll([cell, amount, preserveHue]), ImagingReason.Range,
+            (amount, preserveHue, cell)).Map(_ => new Posterized(levels, amount, preserveHue, cell));
+}
+
+public sealed record Posterize(
+    [property: Description("Levels each color channel rounds to")][property: Range(2d, double.PositiveInfinity), Usual(2d, 24d)] int Levels = 9,
+    [property: Description("0 posterizes each channel alone, 1 keeps the hue of each light")] float RetainHue = 0f,
+    [property: Description("Ordered dither added before rounding, in steps of one level")] float DitherStrength = 0f) : IEffect<Posterize> {
+    public static Posterize Default { get; } = new();
+
+    [Description("Side of one ordered dither cell, one pixel unless set")]
+    public Option<ShortSideLength> DitherCell { get; init; }
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => from levels in Quantizer.Validated(Levels)
+           from scheme in Posterized.Validated(levels, DitherStrength, RetainHue, DitherCell.Map(cell => (float)cell.Pixels(context.Canvas)).IfNone(1f))
+           select Some<EffectResult>(new Picture.Quantized(input, scheme with { Encoding = context.Signal }));
 }

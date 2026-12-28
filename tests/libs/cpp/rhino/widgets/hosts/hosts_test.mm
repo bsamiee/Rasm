@@ -5,7 +5,7 @@
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/session.h"
-#include "rhino/widgets/hosts/attachments.h"
+#include "rhino/widgets/hosts/hosts.h"
 #include "rhino/widgets/lists.h"
 #include "rhino_host/headless_document.hpp"
 #include "rhino_host/library_session.hpp"
@@ -25,11 +25,20 @@ TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "A refused attachment publ
     };
     const test::Library_session library;
     const auto list = register_list(library);
-    const rhino_host overlay{.data = {.overlay = {.viewport = {}, .owner = library.product, .document = serial()}}, .kind = rhino_host_kind_overlay, .flags = rhino_host_flags_none};
+    const rhino_host overlay{
+        .data = {.user_interface_object = {.viewport = {}, .owner = library.product, .document = serial()}},
+        .lists = nullptr,
+        .list_count = 0U,
+        .kind = rhino_host_kind_user_interface_object,
+        .grips_deletable = false,
+        .reserved = {}
+    };
     auto* const session = library.ownership.get();
-    const auto expect_refusal = [session](rhino_handle source, const rhino_host& attachment, rhino_status reason) {
+    const auto expect_refusal = [session](rhino_handle source, rhino_host attachment, rhino_status reason) {
         rhino_handle host{.index = 1U, .generation = 2U, .pool = 3U};
-        CHECK(rhino_host_add(session, source, &attachment, &host) == reason);
+        attachment.lists = &source;
+        attachment.list_count = 1U;
+        CHECK(rhino_host_add(session, &attachment, &host) == reason);
         CHECK(host == rhino_handle{});
     };
     SECTION("A headless document refuses an overlay") { expect_refusal(list.handle(), overlay, rhino_status_unsupported); }
@@ -42,8 +51,11 @@ TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "A refused attachment publ
     SECTION("A positive widget association count requires rows") {
         const rhino_host widget{
             .data = {.widget = {.associated = nullptr, .attributes = {}, .associated_count = 1U, .document = serial(), .follows = false, .reserved = {}}},
+            .lists = nullptr,
+            .list_count = 0U,
             .kind = rhino_host_kind_widget,
-            .flags = rhino_host_flags_none
+            .grips_deletable = false,
+            .reserved = {}
         };
         expect_refusal(list.handle(), widget, rhino_status_invalid);
     }

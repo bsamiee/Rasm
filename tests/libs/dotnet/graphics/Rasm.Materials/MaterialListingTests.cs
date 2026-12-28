@@ -82,6 +82,25 @@ public sealed class MaterialListingTests {
     }
 
     [Fact]
+    public void AFinishHasTheColorsItBringsAndNoneOfTheGroundUnderIt() {
+        MaterialListing listing = MaterialListing.Read("""
+            { "records": [
+                { "name": "paint", "title": "Paint", "size": 4, "role": "finish", "presets": [{ "name": "limewash", "title": "Limewash" }, { "name": "varnish", "title": "Varnish" }] },
+                { "name": "slab", "title": "Slab", "size": 4, "role": "substance", "presets": [{ "name": "gray", "title": "Gray" }] }] }
+            """u8, """
+            { "ground": [0.125, 0.125, 0.125], "stages": {
+                "paint": {
+                    "limewash": { "appearance": { "colors": [0.9, 0, 0, 0.75, 0.5, 0, 0, 0.25], "octaves": [], "finest": 1, "width": 1 }, "picture": "limewash.webp", "extent": [1, 1] },
+                    "varnish": { "appearance": { "colors": [0.49, 0, 0, 1], "octaves": [], "finest": 1, "width": 1 }, "picture": "varnish.webp", "extent": [1, 1] } },
+                "slab": { "gray": { "appearance": { "colors": [0.5, 0, 0, 1], "octaves": [], "finest": 1, "width": 1 }, "picture": "gray.webp", "extent": [1, 1] } } } }
+            """u8);
+
+        Assert.Equal([("limewash", 0.9f, 1f), ("gray", 0.5f, 1f)], listing.Records.Bind(static record => record.Presets)
+            .Bind(static preset => preset.Appearance.ToSeq().Bind(static look => look.Palette.Colors).Map(color => (preset.Name, float.Round(color.Oklab.X, 3), color.Share))));
+        Assert.All(listing.Records.Bind(static record => record.Presets), static preset => Assert.True(preset.Picture.IsSome));
+    }
+
+    [Fact]
     public void EveryValueEveryPresetStatesHasAPlaceInItsRecord()
         => Assert.Empty(MaterialListing.Current.Records.Bind(static record => record.Presets.Bind(preset => toSeq(preset.Values.Keys)
             .Filter(path => MaterialListing.Current.Place(record, path).IsNone).Map(path => $"{record.Name}/{preset.Name}: {path}"))));

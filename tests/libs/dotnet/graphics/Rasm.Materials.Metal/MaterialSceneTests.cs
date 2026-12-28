@@ -16,7 +16,7 @@ namespace Rasm.Materials.Metal.Tests;
 public sealed class MaterialSceneTests : IDisposable {
     private static readonly PixelExtent s_extent = PixelExtent.Validated(32, 32).ThrowIfFail();
 
-    private readonly MaterialLibrary _library = MaterialLibrary.Open(Some(Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false))).Run();
+    private readonly MetalMaterials _library = MetalMaterials.Open(Some(Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false))).Run();
 
     public void Dispose() => _library.Dispose();
 

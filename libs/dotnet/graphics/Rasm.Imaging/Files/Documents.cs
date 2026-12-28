@@ -70,8 +70,8 @@ internal static class Documents {
     internal static IO<ImageFile.Document> Read(Stream stream, string path)
         => Opened(stream, path, (tiff, headers) =>
             from directory in IO.lift(headers.ToFin(Fault.Of(ImagingReason.Missing, SourceField.Tag)))
-            from pixels in TiffFiles.Pixels(tiff, path)
-            from merged in IO.lift(pixels.ToFin(Fault.Of(ImagingReason.Unsupported, TiffTag.ICCPROFILE)))
+            from pixels in IO.lift(TiffFiles.Pixels(tiff, path, new()).Bind(static held => held.ToFin(Fault.Of(ImagingReason.Unsupported, TiffTag.ICCPROFILE))))
+            from merged in pixels.Cut()
             from layers in IO.lift(Fin<Seq<DocumentLayer>> (environment) => directory.Decoded(merged, environment.Token))
             select new ImageFile.Document(directory.Depth, layers, merged));
 

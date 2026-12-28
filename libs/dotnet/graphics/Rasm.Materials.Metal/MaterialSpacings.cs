@@ -3,6 +3,7 @@ using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
 using UnitsNet;
 
 namespace Rasm.Materials.Metal;
@@ -53,14 +54,14 @@ public sealed unsafe class MaterialSpacing {
 
     public SpacingFit Fit(MaterialDomain.Tile tile)
         => _all.Read(tile, stated => {
-            material_spacing_fit fit = MaterialLibrary.Table->spacing_fit_read((material_spacing*)_address, stated);
+            material_spacing_fit fit = MetalMaterials.Interface->spacing_fit_read((material_spacing*)_address, stated);
             return new SpacingFit(fit.spacing, fit.lean, fit.change, (pattern_side_flags)fit.closes);
         });
 
     [Description("For each control, the value nearest its own that leaves this pattern the least to change")]
     public Seq<SpacingValue> Closing(MaterialDomain.Tile tile)
         => Controls.Map((control, index) => _all.Read(tile, stated => {
-            material_spacing_value value = MaterialLibrary.Table->spacing_value_read((material_spacing*)_address, (nuint)index, stated);
+            material_spacing_value value = MetalMaterials.Interface->spacing_value_read((material_spacing*)_address, (nuint)index, stated);
             return new SpacingValue(control.Place, toSeq(Enumerable.Range(0, (int)value.count)).Map(lane => value.lanes[lane]).Strict(), value.change);
         })).Strict();
 }
@@ -82,7 +83,7 @@ public sealed unsafe class MaterialSpacings {
         => MaterialLibrary.Apart(_ => program.Native.Retained(address => program.Library.Called((_, error) => {
             material_spacing* rows = null;
             nuint count = 0;
-            material_status status = MaterialLibrary.Table->program_spacings_read((material_program*)address, &rows, &count, error);
+            material_status status = MetalMaterials.Interface->program_spacings_read((material_program*)address, &rows, &count, error);
             return (status, (Rows: (nint)rows, Count: (int)count));
         }, nameof(MaterialSpacings))).Map(found => new MaterialSpacings(program, found.Rows, found.Count)));
 
@@ -90,11 +91,11 @@ public sealed unsafe class MaterialSpacings {
 
     [Description("Widths nearest that of the tile at which every pattern closes. With a stretch of 0 none of them changes")]
     public (Option<Length> Shorter, Option<Length> Longer) Widths(MaterialDomain.Tile tile)
-        => Read(tile, stated => Sizes(MaterialLibrary.Table->spacings_across_read((material_spacing*)_rows.DangerousGetHandle(), (nuint)Patterns.Count, stated)));
+        => Read(tile, stated => Sizes(MetalMaterials.Interface->spacings_across_read((material_spacing*)_rows.DangerousGetHandle(), (nuint)Patterns.Count, stated)));
 
     [Description("Heights, as the widths")]
     public (Option<Length> Shorter, Option<Length> Longer) Heights(MaterialDomain.Tile tile)
-        => Read(tile, stated => Sizes(MaterialLibrary.Table->spacings_down_read((material_spacing*)_rows.DangerousGetHandle(), (nuint)Patterns.Count, stated)));
+        => Read(tile, stated => Sizes(MetalMaterials.Interface->spacings_down_read((material_spacing*)_rows.DangerousGetHandle(), (nuint)Patterns.Count, stated)));
 
     private static (Option<Length> Shorter, Option<Length> Longer) Sizes(material_tile_sizes sizes) {
         return (Side(sizes.shorter), Side(sizes.longer));

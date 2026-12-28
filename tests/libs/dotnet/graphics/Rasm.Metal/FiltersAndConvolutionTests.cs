@@ -153,7 +153,7 @@ public sealed class FiltersAndConvolutionTests {
         Vector4 far = new(8f, 0f, 0f, 1f);
         Vector4[] colors = PixelSamples.Create(extent.Width, extent.Height, p => p.X < 12 ? near : far);
         Vector4[] signedRadii = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X < 12 ? -1f : 6f, 0f, 0f, 1f));
-        Iris iris = Iris.Create(8, 0d, 1d, 0d, 1d);
+        Iris iris = Iris.Round with { Blades = 8 };
         Picture source = TextureSamples.Pass(colors, extent);
         Picture radii = TextureSamples.Pass(signedRadii, extent);
         ImageFilter.BokehGather gather = new(new BokehShape(iris), radii, Smoothing: 0d, Cap: 6d);

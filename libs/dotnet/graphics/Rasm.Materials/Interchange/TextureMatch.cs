@@ -33,8 +33,7 @@ public sealed record TextureMatch(string Path, string Material) {
     internal IO<TexturePicture> Opened => Picture(File.Exists(static file => file.Color)).Map(values => new TexturePicture(this, values));
 
     private IO<PixelFrame> Picture(bool color)
-        => Data.Match(Some: data => ImageFile.Read(data, Path, Layer, values: !color), None: () => ImageFile.Read(Path, Layer, values: !color))
-            .Map(pixels => MaterialMaps.Measured(pixels, color, ColorEncoding.Srgb));
+        => ImageFile.Read(new(Path, Data), Layer, values: !color).Map(pixels => MaterialMaps.Measured(pixels, color, ColorEncoding.Srgb));
 
     // --- [RECOGNITION]
 
@@ -62,11 +61,10 @@ public sealed record TextureMatch(string Path, string Material) {
         });
 
     private IO<Seq<TextureMatch>> Layers
-        => from layers in !Path.EndsWith(ImageFormat.Exr.Extension, StringComparison.OrdinalIgnoreCase) ? IO.pure(Seq<string>())
-               : Data.Match(Some: data => ImageFile.Layers(data, Path), None: () => ImageFile.Layers(Path))
-           from metadata in Data.Match(Some: data => ImageFile.Metadata(data, Path), None: () => ImageFile.Metadata(Path))
-           let match = this with { Metadata = metadata }
-           select layers.Count > 1 ? layers.Map(layer => match with { Layer = Some(layer) }).Strict() : Seq(match);
+        => ImageFile.Open(new(Path, Data), image =>
+            from layers in Path.EndsWith(ImageFormat.Exr.Extension, StringComparison.OrdinalIgnoreCase) ? image.Layers : IO.pure(Seq<string>())
+            let match = this with { Metadata = image.Metadata }
+            select layers.Count > 1 ? layers.Map(layer => match with { Layer = Some(layer) }).Strict() : Seq(match));
 
     private static Seq<TextureMatch> Named(Seq<TextureMatch> matches) {
         Seq<(TextureMatch Match, TextureName Name)> read = matches.Map(static match => (match, TextureName.Of(match.Layer.IfNone(() => System.IO.Path.GetFileNameWithoutExtension(match.Path))))).Strict();

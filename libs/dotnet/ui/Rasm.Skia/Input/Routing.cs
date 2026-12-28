@@ -190,7 +190,7 @@ internal static class Routing {
         private Mount Copied(Gesture gesture, Reply reply)
             => gesture switch {
                 Gesture.Perform { Action: var act } when act == InputAction.Copy || act == InputAction.Cut => reply.Track.Bind(static track => track.Lifted)
-                    .Map(lifted => mount.Lifting(lifted.Map(static HostRequest (transfer) => new HostRequest.Copy(transfer)))).IfNone(mount),
+                    .Map(lifted => mount.Lifting(lifted.Transfer.Map(static HostRequest (transfer) => new HostRequest.Copy(transfer)))).IfNone(mount),
                 Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Perform or Gesture.Text or Gesture.EditText => mount,
             };
 

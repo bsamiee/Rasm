@@ -34,7 +34,7 @@ public class ViewBenchmarks : IDisposable {
             Mount start = panel.Mount.Show(Inspector(Rows, revision: 0u), NodaTime.Duration.Zero).ThrowIfFail().Next;
             _start = start;
             _contents = Inspector(Rows, revision: 1u);
-            (Mount next, Dispatch output) = Drawn().ThrowIfFail();
+            (Mount next, Dispatch output) = Shown();
             Seq<SKRect> damage = toSeq(output.Damaged.Values).Bind(static damage => damage.Areas).Strict();
             bool confined = damage.Head.Map(first => damage.Tail.Fold(first, SKRect.Union))
                 .Exists(static union => !union.IsEmpty && union.Height < MountedPanel.Viewport.Height / 4f);
@@ -49,12 +49,14 @@ public class ViewBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public Fin<(Mount Next, Dispatch Dispatch)> Drawn() => DigestValidator.Required(_start).Show(_contents, NodaTime.Duration.Zero);
+    public int Drawn() => Shown().Next.Panes.Count;
+
+    private (Mount Next, Dispatch Dispatch) Shown() => DigestValidator.Required(_start).Show(_contents, NodaTime.Duration.Zero).ThrowIfFail();
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(nameof(Drawn), _expected, MountedPanel.LayoutDigest(Drawn().ThrowIfFail()));
+            DigestValidator.RequireEqual(nameof(Drawn), _expected, MountedPanel.LayoutDigest(Shown()));
         } finally {
             Dispose();
         }

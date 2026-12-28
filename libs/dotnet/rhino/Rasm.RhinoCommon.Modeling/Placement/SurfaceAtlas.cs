@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -13,6 +14,7 @@ public sealed record AtlasMesh(Mesh Mesh, Seq<int> Faces, Seq<int> Charts, (int 
     public override Seq<GeometryBase> Geometry => [Mesh];
 }
 
+[Description("Gives every spot of a mesh a place in one picture, at its true size. Each flat or smoothly curved piece is a chart of its own that keeps up as up")]
 public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxValue)] double Texel) : IOperation<Mesh, AtlasMesh> {
     public Option<Seq<int>> Faces { get; init; }
 
@@ -93,20 +95,33 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
             .Where(piece => piece.Sum() > tolerances.Angle).Select(static piece => piece.Key)).Strict();
     }
 
-    private static IO<Option<Point2d[]>> Unwrapped(Mesh part, int[] faces)
+    private IO<Option<Point2d[]>> Unwrapped(Mesh part, int[] faces)
         => (from piece in Scopes.Acquired(Calls.Of(() => Meshed(faces.Select(face => part.Faces[face]).SelectMany(static face => Seq(face.A, face.B, face.C)), part.Vertices.Point3dAt).Mesh))
             from accepted in use(() => new MeshUnwrapper([piece])).Bind(unwrapper => IO.lift(() => unwrapper.Unwrap(MeshUnwrapMethod.ARAP)))
-            select Conversions.Present(accepted && piece.Faces.Count == faces.Length && piece.TextureCoordinates.Count == piece.Vertices.Count, piece).Bind(static made => {
+            select Conversions.Present(accepted && piece.Faces.Count == faces.Length && piece.TextureCoordinates.Count == piece.Vertices.Count, piece).Bind(made => {
                 Point3d[] points = made.Vertices.ToPoint3dArray();
-                Point2d[] corners = [.. made.Faces.SelectMany(face => Seq(face.A, face.B, face.C)).Select(vertex => new Point2d(made.TextureCoordinates[vertex].X, made.TextureCoordinates[vertex].Y))];
+                int[] vertices = [.. made.Faces.SelectMany(static face => Seq(face.A, face.B, face.C))];
+                Point2d[] corners = [.. vertices.Select(vertex => new Point2d(made.TextureCoordinates[vertex].X, made.TextureCoordinates[vertex].Y))];
                 double signed = Enumerable.Range(0, made.Faces.Count).Sum(face => {
                     (Vector2d along, Vector2d across) = (corners[3 * face + 1] - corners[3 * face], corners[3 * face + 2] - corners[3 * face]);
                     return (along.X * across.Y - along.Y * across.X) / 2d;
                 });
                 double scale = double.Sqrt(made.Faces.Sum(face => Vector3d.CrossProduct(points[face.B] - points[face.A], points[face.C] - points[face.A]).Length) / 2d / double.Abs(signed));
-                return Conversions.Present(scale is > 0d and < double.PositiveInfinity,
-                    corners.Select(corner => new Point2d(double.CopySign(scale, signed) * corner.X, scale * corner.Y)).ToArray());
+                return Conversions.Present(scale is > 0d and < double.PositiveInfinity, Upright(
+                    [.. corners.Select(corner => new Point2d(double.CopySign(scale, signed) * corner.X, scale * corner.Y))],
+                    [.. vertices.Select(vertex => (points[vertex] - points[0]) * Up / Up.Length)], scale * scale * double.Abs(signed)));
             })).Bracket();
+
+    private static Point2d[] Upright(Point2d[] corners, double[] heights, double area) {
+        const double Level = 1e-3d;
+        Vector2d rise = Enumerable.Range(0, corners.Length).Aggregate(Vector2d.Zero, (held, corner) => {
+            int face = corner - corner % 3;
+            Vector2d across = corners[face + (corner + 2) % 3] - corners[face + (corner + 1) % 3];
+            return held + heights[corner] / 2d * new Vector2d(-across.Y, across.X);
+        });
+        Vector2d up = rise / rise.Length;
+        return rise.Length > Level * area ? [.. corners.Select(corner => new Point2d(corner.X * up.Y - corner.Y * up.X, corner.X * up.X + corner.Y * up.Y))] : corners;
+    }
 
     // --- [PACKING]
 
@@ -118,15 +133,14 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
             BoundingBox box = new(faces.SelectMany(face => corners[(3 * face)..(3 * face + 3)]).Select(static corner => new Point3d(corner.X, corner.Y, 0d)));
             return (faces, new Point2d(box.Min), Texels(box.Max.X - box.Min.X), Texels(box.Max.Y - box.Min.Y));
         }).OrderByDescending(static chart => int.Max(chart.Item3, chart.Item4))];
-        int width = int.Max(charts.Max(static chart => int.Min(chart.Width, chart.Height)), checked((int)double.Ceiling(double.Sqrt(charts.Sum(static chart => (double)chart.Width * chart.Height)))));
-        SkylineBinPack bin = new(width, int.MaxValue, useWasteMap: true);
+        int width = int.Max(charts.Max(static chart => chart.Width), checked((int)double.Ceiling(double.Sqrt(charts.Sum(static chart => (double)chart.Width * chart.Height)))));
+        MaxRectsBinPack bin = new(width, int.MaxValue, allowRotations: false);
         ((int[] Faces, Point2d Least, int Width, int Height) Chart, Rect Place)[] placed =
-            [.. charts.Select(chart => (chart, bin.Insert(chart.Width, chart.Height, SkylineBinPack.LevelChoiceHeuristic.LevelBottomLeft)))];
+            [.. charts.Select(chart => (chart, bin.Insert(chart.Width, chart.Height, FreeRectChoiceHeuristic.RectBottomLeftRule)))];
         int height = placed.Max(static row => row.Place.Bottom);
         FrozenDictionary<int, Point2d> laid = placed.SelectMany(row => row.Chart.Faces.SelectMany(static face => Enumerable.Range(3 * face, 3)).Select(corner => {
             Vector2d at = (corners[corner] - row.Chart.Least) / Texel + new Vector2d(Gutter + 0.5d, Gutter + 0.5d);
-            Vector2d turned = row.Place.Width == row.Chart.Width ? at : new Vector2d(at.Y, row.Chart.Width - at.X);
-            return KeyValuePair.Create(corner, new Point2d((row.Place.X + turned.X) / width, (row.Place.Y + turned.Y) / height));
+            return KeyValuePair.Create(corner, new Point2d((row.Place.X + at.X) / width, (row.Place.Y + at.Y) / height));
         })).ToFrozenDictionary();
         return ([.. Enumerable.Range(0, corners.Length).Select(corner => laid[corner])], (width, height));
     }

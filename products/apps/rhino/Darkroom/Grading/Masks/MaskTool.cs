@@ -190,7 +190,7 @@ internal static class MaskTool {
             });
         Seq<(CoverageLayer Layer, int Index)> matching = Matches(mask, tool.By).Strict();
         Seq<Row<Workspace>> sources = matching.Count > 1 ? matching.Map<Row<Workspace>>((held, at) =>
-            Row.Run<Workspace>(string.Join(" · ", (at + 1).ToString(culture), Title(workspace, new Coverage(held.Layer), brief: true)),
+            Row.Run<Workspace>(string.Join(" · ", culture.Figure(at + 1), Title(workspace, new Coverage(held.Layer), brief: true)),
                 state => Select(state, tool.By, at)) with { Emphasis = at == tool.Occurrence ? Emphasis.Primary : Emphasis.Standard }) : [];
         Option<CoverageLayer> present = Occurrence(mask, tool).Map(static held => held.Layer);
         Row<Workspace> Changed(string key, bool chosen, Func<CoverageLayer, CoverageLayer> change)

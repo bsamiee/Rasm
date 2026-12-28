@@ -15,6 +15,12 @@
 #include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
 
+namespace graphics::scheduling {
+
+struct Failure;
+
+}
+
 namespace rhino::viewport {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -90,6 +96,8 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto draw_in_pass(CRhinoDisplayPipeline& pipeline, const std::function<std::expected<void, values::Rhino_error>(const Pass&)>& draw) -> std::expected<void, values::Rhino_error>;
+
+auto refusal_of(const graphics::scheduling::Failure& failure) -> values::Rhino_error;
 
 auto library_of(id<MTLDevice> _Nonnull device) -> std::expected<id<MTLLibrary>, values::Rhino_error>;
 

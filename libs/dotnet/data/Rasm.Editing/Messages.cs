@@ -30,7 +30,6 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
         private static readonly MessageFormatter s_literals = new(useCache: false);
         private static readonly ICache<string, Template> s_templates = new ConcurrentLruBuilder<string, Template>()
             .WithKeyComparer(StringComparer.Ordinal).WithAtomicGetOrAdd().Build();
-        private static readonly string[] s_asciiDigits = NumberFormatInfo.InvariantInfo.NativeDigits;
 
         CustomValueFormatter? IMessageFormatter.CustomValueFormatter => null;
 
@@ -52,9 +51,7 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
             string rendered = arguments.TryGetValue(request.Variable, out object? value) || !format.VariableMustExist
                 ? format.Format(culture, request, arguments, value, this)
                 : throw new VariableNotFoundException(request.Variable);
-            string[] digits = value is not string && format is BaseValueFormatter or VariableFormatter ? culture.NumberFormat.NativeDigits : s_asciiDigits;
-            return digits.AsSpan().SequenceEqual(s_asciiDigits) ? rendered
-                : string.Concat(rendered.Select(character => char.IsAsciiDigit(character) ? digits[character - '0'] : char.ToString(character)));
+            return value is not string && format is BaseValueFormatter or VariableFormatter ? culture.WithDigits(rendered) : rendered;
         }
 
         private static string Decode(string literal)

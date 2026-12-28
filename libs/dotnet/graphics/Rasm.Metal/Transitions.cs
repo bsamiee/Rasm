@@ -55,7 +55,7 @@ public static class Transitions {
         => (transition.geometry is effect_transition_geometry.morph ? Seq(effect_transition_role.motion, effect_transition_role.returning) : [])
            + (transition.scene.flow.sampled > 0f ? Seq(effect_transition_role.motion) : [])
            + (transition.scene.camera.parallax != Vector2.Zero ? Seq(effect_transition_role.first_depth, effect_transition_role.second_depth) : [])
-           + (transition.scene.wipe is { influence: > 0f, guide.kind: not shader_coverage_kind.light } ? Seq(effect_transition_role.guide) : []);
+           + (transition.scene.wipe is { influence: > 0f } wipe && wipe.light.X == wipe.light.Y ? Seq(effect_transition_role.guide) : []);
 
     private static Fin<(ShaderFunction Function, Option<KernelRows> Rows)> Sheet(effect_transition transition)
         => transition.geometry switch {

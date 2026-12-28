@@ -1,5 +1,3 @@
-#include "inversions.hpp"
-
 #include <algorithm>
 #include <array>
 #include <bit>

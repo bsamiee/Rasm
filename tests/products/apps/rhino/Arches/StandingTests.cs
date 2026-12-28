@@ -9,8 +9,8 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Geometry.Statics;
+using Rasm.Masonry;
 using Rasm.Masonry.Arches;
-using Rasm.Masonry.Stability;
 using Xunit;
 
 namespace Arches.Tests;

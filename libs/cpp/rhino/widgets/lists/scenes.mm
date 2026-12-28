@@ -29,7 +29,7 @@
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/views.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/hosts/attachments.hpp"
+#include "rhino/widgets/hosts/hosts.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/primitives/primitives.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
@@ -95,7 +95,7 @@ auto redraw_hint(const Scene& state, const List& list, const CRhinoViewport& vie
 
 auto redraw(const List& list) -> void {
     const auto state = list.state.lock();
-    const bool hosted = state && std::ranges::contains(state->hosts.entries() | std::views::values, list.handle, &Host::list);
+    const bool hosted = state && !host_handles(*state, list.handle).empty();
     const auto hint_of = [&](const CRhinoViewport& port) -> std::optional<unsigned int> {
         const auto drawn = std::bind_back(drawn_on, std::cref(port));
         const auto former = [&] {
@@ -175,30 +175,29 @@ auto define_list(Scene& state, rhino_handle handle, const rhino_display_list& sp
 
 // --- [QUERIES]
 
-auto read_list_bounds(const Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error> {
-    return state.lists.copy(handle).transform([now](const std::shared_ptr<List>& list) { return std::bit_cast<rhino_bounding_box>(bounds_of(*list, std::nullopt, now)); });
+auto read_bounds(Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid viewport, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error> {
+    const auto in_model = [now](const std::shared_ptr<List>& list) { return std::bit_cast<rhino_bounding_box>(bounds_of(*list, std::nullopt, now)); };
+    return ON_UuidIsNil(std::bit_cast<ON_UUID>(viewport))
+               ? state.lists.copy(handle).transform(in_model)
+               : values::build_from(
+                     [&](const std::shared_ptr<List>& list, const CRhinoViewport& view) {
+                         const auto pipeline = screen_pipeline_of(view).and_then([&](const CRhinoDisplayPipeline& target) {
+                             const auto* const source = target.GeometrySource();
+                             return borrowed(source == nullptr || source->RuntimeSerialNumber() == view.DocumentRuntimeSerialNumber() ? &target : nullptr);
+                         });
+                         const bool visible = host_handles(state, handle).empty() || hosted(state, handle, view, &Host::shows);
+                         return values::present(visible ? pipeline : std::nullopt, values::Rhino_error::missing).and_then([&](const CRhinoDisplayPipeline& target) {
+                             const ON_BoundingBox box = bounds_of(*list, target, now);
+                             return values::require(box.IsValid(), values::Rhino_error::missing).transform([&] { return std::bit_cast<rhino_bounding_box>(box); });
+                         });
+                     },
+                     state.lists.copy(handle),
+                     viewport::resolve_viewport(document, viewport));
 }
 
-auto read_view_bounds(Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid id, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error> {
+auto read_presentation(const Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid viewport) -> std::expected<rhino_display_presentation, values::Rhino_error> {
     return values::build_from(
-        [&](const std::shared_ptr<List>& list, const CRhinoViewport& view) {
-            const auto pipeline = screen_pipeline_of(view).and_then([&](const CRhinoDisplayPipeline& target) {
-                const auto* const source = target.GeometrySource();
-                return borrowed(source == nullptr || source->RuntimeSerialNumber() == view.DocumentRuntimeSerialNumber() ? &target : nullptr);
-            });
-            const bool visible = !std::ranges::contains(state.hosts.entries() | std::views::values, handle, &Host::list) || hosted(state, handle, view, &Host::shows);
-            return values::present(visible ? pipeline : std::nullopt, values::Rhino_error::missing).and_then([&](const CRhinoDisplayPipeline& target) {
-                const ON_BoundingBox box = bounds_of(*list, target, now);
-                return values::require(box.IsValid(), values::Rhino_error::missing).transform([&] { return std::bit_cast<rhino_bounding_box>(box); });
-            });
-        },
-        state.lists.copy(handle),
-        viewport::resolve_viewport(document, id));
-}
-
-auto read_view_presentation(const Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid id) -> std::expected<rhino_display_presentation, values::Rhino_error> {
-    return values::build_from(
-        [](const std::shared_ptr<List>& list, const CRhinoViewport& view) static { return presentation(*list, view); }, state.lists.copy(handle), viewport::resolve_viewport(document, id));
+        [](const std::shared_ptr<List>& list, const CRhinoViewport& view) static { return presentation(*list, view); }, state.lists.copy(handle), viewport::resolve_viewport(document, viewport));
 }
 
 // --- [RELEASE]
@@ -218,7 +217,10 @@ auto release(Scene& state, rhino_handle handle) -> std::expected<void, values::R
             return state.lists.take(handle).transform([&](const std::shared_ptr<List>& list) {
                 list->registration.retire();
                 list->pending.reset();
-                std::ranges::for_each(attached, [&state](rhino_handle host) { return state.hosts.take(host).transform(values::Protected_region::end); });
+                const auto live = [&state](rhino_handle other) { return state.lists.find(other).has_value(); };
+                const auto serves = [&live](const std::shared_ptr<Host>& host) { return host->acts_alone() || std::ranges::any_of(host->lists(), live); };
+                const auto idle = [&](rhino_handle host) { return !state.hosts.copy(host).transform(serves).value_or(false); };
+                std::ranges::for_each(attached | std::views::filter(idle), [&state](rhino_handle host) { return state.hosts.take(host).transform(values::Protected_region::end); });
                 retire_and_redraw(list);
             });
         });

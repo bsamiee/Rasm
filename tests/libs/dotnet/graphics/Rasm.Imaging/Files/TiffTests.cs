@@ -233,6 +233,61 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         Assert.Equal(PixelSamples.Create(11, 2, static at => new(at.X % 3 == at.Y ? 1f : 0f)).Select(static sample => (double)sample.X), report.Pixels.Select(dot => dot / white));
     }
 
+    // --- [STACKS]
+
+    [Fact]
+    public async Task EachPageOfAStackReadsAlone() {
+        string path = await fixtures.PathAsync("stack.tif");
+        using (Tiff tiff = Tiff.Open(path, "w")) {
+            foreach (int page in Enumerable.Range(0, 3)) {
+                Assert.True(tiff.SetField(TiffTag.IMAGEWIDTH, page + 1));
+                Assert.True(tiff.SetField(TiffTag.IMAGELENGTH, 1));
+                Assert.True(tiff.SetField(TiffTag.BITSPERSAMPLE, 8));
+                Assert.True(tiff.SetField(TiffTag.SAMPLESPERPIXEL, 1));
+                Assert.True(tiff.SetField(TiffTag.PHOTOMETRIC, Photometric.MINISBLACK));
+                Assert.True(tiff.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG));
+                Assert.True(tiff.SetField(TiffTag.SOFTWARE, $"Scanner {page}"));
+                Assert.True(tiff.WriteScanline([.. Enumerable.Repeat((byte)(51 * page), page + 1)], 0));
+                Assert.True(tiff.WriteDirectory());
+            }
+        }
+
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        ImageLocation third = new(path) { Page = 2 };
+
+        Assert.Equal(3, await ImageFile.Open(path, static image => image.Pages).RunAsync(cancellation));
+        Assert.Equal(Some("Scanner 2"), (await ImageFile.Metadata(third).RunAsync(cancellation)).Software);
+        Assert.Equal(Enumerable.Repeat(new Vector4(0.4f, 0.4f, 0.4f, 1f), 3), MemoryMarshal.Cast<float, Vector4>((await ImageFile.Read(third).RunAsync(cancellation)).Block).ToArray());
+        _ = await Expect.FailReasonAsync(ImageFile.Read(third with { Page = 3 }), ImagingReason.NoSamples);
+    }
+
+    [Fact]
+    public async Task ABrokenStripLeavesTheRowsAroundItReadable() {
+        PixelExtent extent = PixelExtent.Validated(300, 400).ThrowIfFail();
+        PixelFrame frame = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Opaque, ColorEncoding.Linear(Gamut.StandardRgb)),
+            PixelSamples.Fill(extent.Width, extent.Height, static at => new(at.X, at.Y, 1f, 1f)));
+        string path = await fixtures.PathAsync("scratched.tif");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Tiff(frame, OutputDepth.Float32, Alpha: false).Write(FileMetadata.Empty, stream).RunAsync(cancellation);
+        (long offset, int rows) = Strip(path, 1);
+        await using (FileStream stream = File.OpenWrite(path)) {
+            stream.Position = offset;
+            await stream.WriteAsync(Enumerable.Repeat(byte.MaxValue, 16).ToArray(), cancellation);
+        }
+
+        PixelFrame read = await ImageFile.Read(path, partial: true).RunAsync(cancellation);
+
+        Assert.Equal([new Rectangle(0, rows, extent.Width, rows)], read.Damage.Map(static held => held.Area));
+        Assert.Equal((new Vector4(7f, rows - 1f, 1f, 1f), Vector4.Zero, new Vector4(7f, 2f * rows, 1f, 1f)), (read.View.Span[rows - 1, 7], read.View.Span[rows, 7], read.View.Span[2 * rows, 7]));
+        _ = await Expect.FailReasonAsync(ImageFile.Read(path), ImagingReason.Damaged);
+
+        static (long Offset, int Rows) Strip(string path, int strip) {
+            using Tiff tiff = Tiff.Open(path, "r");
+            return ((long)Assert.IsType<ulong[]>(tiff.GetField(TiffTag.STRIPOFFSETS)[0].Value)[strip], tiff.GetField(TiffTag.ROWSPERSTRIP)[0].ToInt());
+        }
+    }
+
     // --- [INKS]
 
     [Fact]

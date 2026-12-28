@@ -73,13 +73,13 @@ public sealed record ObjectLook(ObjectScope Scope) {
     public Option<Color> EdgeColor { get; init; }
     public Option<Color> SilhouetteColor { get; init; }
 
-    internal unsafe Seq<rhino_look_effect> Effects => Seq(
-        Conversions.Present(Hidden, new rhino_look_effect { kind = rhino_look_kind.hidden }),
-        Motion.Map(static motion => new rhino_look_effect { kind = rhino_look_kind.placed, data = new() { pose = motion } }),
-        Material.Map(static material => new rhino_look_effect { kind = rhino_look_kind.shaded, data = new() { material = (void*)Native.ConstPointer(material) } }),
-        Transparency.Map(static amount => new rhino_look_effect { kind = rhino_look_kind.dithered, data = new() { dither = (float)amount } }),
-        Wireframe.Map(static wireframe => new rhino_look_effect {
-            kind = rhino_look_kind.wireframe,
+    internal unsafe Seq<rhino_display_attribute> Effects => Seq(
+        Conversions.Present(Hidden, new rhino_display_attribute { kind = rhino_display_attribute_kind.hidden }),
+        Motion.Map(static motion => new rhino_display_attribute { kind = rhino_display_attribute_kind.placed, data = new() { pose = motion } }),
+        Material.Map(static material => new rhino_display_attribute { kind = rhino_display_attribute_kind.shaded, data = new() { material = (ON_Material*)Native.ConstPointer(material) } }),
+        Transparency.Map(static amount => new rhino_display_attribute { kind = rhino_display_attribute_kind.dither_transparency, data = new() { dither = (float)amount } }),
+        Wireframe.Map(static wireframe => new rhino_display_attribute {
+            kind = rhino_display_attribute_kind.wireframe,
             data = new() {
                 wireframe = new() {
                     wire = Native.Argb(wireframe.Color), width = wireframe.Width, face_opacity = (float)wireframe.FaceOpacity,
@@ -87,35 +87,35 @@ public sealed record ObjectLook(ObjectScope Scope) {
                 },
             },
         }),
-        Colored(Tint, rhino_look_kind.tinted), Colored(EdgeColor, rhino_look_kind.edged), Colored(SilhouetteColor, rhino_look_kind.outlined),
-        Fade.Map(static fade => new rhino_look_effect {
-            kind = rhino_look_kind.faded, data = new() { fade = new() { toward = Native.Argb(fade.Toward), amount = (float)fade.Amount } },
+        Colored(Tint, rhino_display_attribute_kind.tinted), Colored(EdgeColor, rhino_display_attribute_kind.edged), Colored(SilhouetteColor, rhino_display_attribute_kind.outlined),
+        Fade.Map(static fade => new rhino_display_attribute {
+            kind = rhino_display_attribute_kind.color_fade, data = new() { fade = new() { toward = Native.Argb(fade.Toward), amount = (float)fade.Amount } },
         }),
-        Hatch.Map(static hatch => new rhino_look_effect {
-            kind = rhino_look_kind.hatched, data = new() { hatch = new() { strength = (float)hatch.Strength, width = (float)hatch.Width } },
+        Hatch.Map(static hatch => new rhino_display_attribute {
+            kind = rhino_display_attribute_kind.diagonal_hatch, data = new() { hatch = new() { strength = (float)hatch.Strength, width = (float)hatch.Width } },
         })).Somes().Strict();
 
-    private static Option<rhino_look_effect> Colored(Option<Color> stated, rhino_look_kind kind)
-        => stated.Map(color => new rhino_look_effect { kind = kind, data = new() { color = Native.Argb(color) } });
+    private static Option<rhino_display_attribute> Colored(Option<Color> stated, rhino_display_attribute_kind kind)
+        => stated.Map(color => new rhino_display_attribute { kind = kind, data = new() { color = Native.Argb(color) } });
 
-    internal static unsafe T Rows<T>(Seq<ObjectLook> looks, Func<ReadOnlySpan<rhino_object_look>, T> written) {
-        Seq<(ObjectScope Scope, Seq<rhino_look_effect> Effects)> stated = looks.Map(static look => (look.Scope, look.Effects)).Strict();
+    internal static unsafe T Rows<T>(Seq<ObjectLook> looks, Func<ReadOnlySpan<rhino_object_display_attributes>, T> written) {
+        Seq<(ObjectScope Scope, Seq<rhino_display_attribute> Effects)> stated = looks.Map(static look => (look.Scope, look.Effects)).Strict();
         Guid[] objects = [.. stated.Bind(static look => look.Scope.Objects)];
-        rhino_look_effect[] effects = [.. stated.Bind(static look => look.Effects)];
+        rhino_display_attribute[] effects = [.. stated.Bind(static look => look.Effects)];
         fixed (Guid* ids = objects)
-        fixed (rhino_look_effect* entries = effects) {
+        fixed (rhino_display_attribute* entries = effects) {
             (nint firstObject, nint firstEffect) = ((nint)ids, (nint)entries);
-            rhino_object_look[] rows = [.. stated.Zip(
+            rhino_object_display_attributes[] rows = [.. stated.Zip(
                 stated.Scan((Object: 0, Effect: 0), static (at, look) => (at.Object + look.Scope.Objects.Count, at.Effect + look.Effects.Count)),
-                (look, at) => new rhino_object_look {
+                (look, at) => new rhino_object_display_attributes {
                     scope = new() {
                         objects = (Guid*)firstObject + at.Object,
                         count = (nuint)look.Scope.Objects.Count,
                         geometry = look.Scope.Geometry,
                         selection = (rhino_selection_scope)look.Scope.Selection,
                     },
-                    effects = (rhino_look_effect*)firstEffect + at.Effect,
-                    effect_count = (nuint)look.Effects.Count,
+                    attributes = (rhino_display_attribute*)firstEffect + at.Effect,
+                    attribute_count = (nuint)look.Effects.Count,
                 })];
             T result = written(rows);
             GC.KeepAlive(looks);

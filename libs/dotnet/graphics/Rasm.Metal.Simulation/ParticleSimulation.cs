@@ -21,13 +21,17 @@ public sealed unsafe class ParticleSimulation : SimulationSolver {
             (native, particles, error) => NativeMethods.simulation_particles_create(native, capacity, particles, error), particles => new ParticleSimulation(renderer, library, particles, domain));
 
     public IO<Unit> Advance(particle_step step, FluidSource source, float births, Option<(FluidSimulation Flow, SimulationFrame Frame)> air = default)
-        => source.Bound(Renderer, _domain.Origin, FluidMedium.Air).Bind(born => IO.lift(() => Read(particles => Read(air.Map(static carrier => carrier.Flow), fluid => At(air, frame => SimulationLibrary.Called(error => {
+        => Plain(source).Bind(given => IO.lift(() => Read(particles => Read(air.Map(static carrier => carrier.Flow), fluid => At(air, frame => SimulationLibrary.Called(error => {
             particle_step stated = step with { domain = _domain.Record };
-            simulation_fluid_source given = born.Record;
-            scheduling_status status = NativeMethods.simulation_particles_advance((simulation_particles*)particles, &stated, &given, births, (simulation_fluid*)fluid, (simulation_frame*)frame, Pace, error);
-            GC.KeepAlive(born);
-            return status;
+            simulation_fluid_source born = given;
+            return NativeMethods.simulation_particles_advance((simulation_particles*)particles, &stated, &born, births, (simulation_fluid*)fluid, (simulation_frame*)frame, Pace, error);
         }, nameof(ParticleSimulation)))))));
+
+    private static IO<simulation_fluid_source> Plain(FluidSource source) {
+        (simulation_fluid_source record, Seq<FollowedNumber> follows) = source.Stated(FluidMedium.Air);
+        return IO.lift(Fault.Unless(source.Shape.Field.IsNone && follows.IsEmpty, MetalReason.Unsupported, nameof(SimulationField))
+            .Map(_ => record with { shape = source.Shape.Record(new BoundFields([], [], [])) }));
+    }
 
     private static T At<T>(Option<(FluidSimulation Flow, SimulationFrame Frame)> air, Func<nint, T> read) => air.Match(Some: carrier => carrier.Frame.Read(read), None: () => read(0));
 }

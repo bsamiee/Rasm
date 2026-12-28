@@ -3,6 +3,7 @@ using System.Runtime.Intrinsics;
 using Metal;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Materials.Designs;
 using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
@@ -17,7 +18,7 @@ public sealed class MaterialSamplerTests : IDisposable {
     private static readonly PixelExtent s_view = PixelExtent.Validated(32, 16).ThrowIfFail();
     private static readonly MaterialDomain.Tile s_wall = new(s_view) { Width = UnitsNet.Length.FromMeters(Texel * s_view.Width), Edges = (WrapMode.Clamp, WrapMode.Clamp) };
 
-    private readonly MaterialLibrary _library = MaterialLibrary.Open(Some(Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false))).Run();
+    private readonly MetalMaterials _library = MetalMaterials.Open(Some(Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false))).Run();
 
     public void Dispose() => _library.Dispose();
 

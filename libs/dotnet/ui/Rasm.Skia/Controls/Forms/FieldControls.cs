@@ -57,7 +57,7 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
 
     public override (View Control, Option<View> Link) Read<T>(Items<TState, T> items) {
         Option<TState> target = State.Targets.Head;
-        return (new CollectionView<T>(items.Member.In(State), Face(items.Face),
+        CollectionView<T> list = new(items.Member.In(State), Face(items.Face),
             items.Identity.IfNone(static () => static item => Item.KeyOf(item))) {
             Key = items.Member.Key,
             Arrangement = (Form.Results || items.Arrangement).IfNone(static () => new Arrangement.List()),
@@ -72,12 +72,14 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
             Activated = Bind(items.Activated),
             Renamed = target.Bind(head => items.Renamed.Map(rename => par(rename, head))),
             Viewed = Bind(items.Viewed),
+            Carried = Bind(items.Carried),
             Ordered = items.Ordered,
             Removable = items.Removable,
             Added = items.Added.Bind(command => CommandState.Resolve(command, State, items.Member).Action),
             Chosen = items.Selected.Bind(selected => selected.Read(new ChosenReader(State))),
             Behavior = Behavior.None with { Menu = Actions },
-        }, None);
+        };
+        return (target.Fold(list, (made, head) => RowAppearance.Of(items).Lists.Fold(made, (held, change) => change is ListChange<TState, T> own ? own.Change(head, held) : held)), None);
 
         Option<Func<TInput, TResult>> Bind<TInput, TResult>(Option<Func<TState, TInput, TResult>> action)
             => from head in target from run in action select par(run, head);
@@ -166,7 +168,7 @@ internal sealed record FieldControls {
             Behavior = control.Behavior with {
                 Lift = masked ? None : control.Behavior.Lift || Some(Lift.Text(_ => bound.Text)),
                 Drop = control.Behavior.Drop || (bound.Settable
-                    ? Some(Drop.Of<DataTransfer.Text>((pasted, _, _) => Dropped(bound, pasted.Value.Trim())))
+                    ? Some(Drop.Of<string>((pasted, _, _) => Dropped(bound, pasted.Trim())))
                     : None),
             },
             Spoken = control.Spoken with {

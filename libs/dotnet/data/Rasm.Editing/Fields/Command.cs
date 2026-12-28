@@ -57,6 +57,8 @@ public abstract record Command<TState> : Row<TState> where TState : notnull {
 
     public Emphasis Emphasis { get; init; } = Emphasis.Standard;
 
+    private Command() { }
+
     public abstract Func<TState, Fin<Unit>> Ready { get; }
 
     public abstract TResult Read<TResult>(CommandReader<TState, TResult> reader);

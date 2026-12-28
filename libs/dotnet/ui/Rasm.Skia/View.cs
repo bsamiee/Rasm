@@ -13,6 +13,7 @@ using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Rendering;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
@@ -171,6 +172,11 @@ public closed record View {
             },
             Spoken = Spoken.Describing(value),
         };
+
+    // --- [RENDERING]
+
+    [Description("Lays the view out without a window. A side that is infinite takes its length from the content")]
+    public Fin<ViewRenderer> Renderer(SolvedTheme theme, SKSize offered, Option<Tier> tier = default) => ViewRenderer.Of(this, theme, offered, tier.IfNone(Tier.Body));
 
     // --- [PROJECTIONS]
 

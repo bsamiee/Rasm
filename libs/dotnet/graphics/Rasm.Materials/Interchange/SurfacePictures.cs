@@ -14,11 +14,11 @@ internal sealed record SurfacePicture(string Suffix, Seq<material_property> Sour
     internal static Seq<material_property> Coated { get; } = [material_property.coat, material_property.coat_ior, material_property.coat_darkening];
     internal static Seq<material_property> Substrate { get; } = [
         material_property.@base, material_property.conductor, material_property.conductor_weight, material_property.subsurface, material_property.subsurface_scatter_anisotropy,
-        material_property.geometry_thin_walled, material_property.transmission, material_property.transmission_depth, .. Coated,
+        material_property.geometry_thin_walled, material_property.transmission, material_property.transmission_depth, material_property.haze, material_property.haze_within, .. Coated,
     ];
     internal static Seq<material_property> Highlight { get; } = [
         material_property.specular_roughness, material_property.slope_variance, material_property.anisotropy, material_property.slope_covariance, material_property.haze,
-        material_property.haze_roughness, material_property.haze_anisotropy, material_property.coat, material_property.coat_roughness, material_property.coat_slope_variance,
+        material_property.haze_roughness, material_property.haze_anisotropy, material_property.haze_within, material_property.coat, material_property.coat_roughness, material_property.coat_slope_variance,
     ];
 
     internal bool Color { get; init; }
