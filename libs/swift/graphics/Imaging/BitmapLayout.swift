@@ -1,7 +1,7 @@
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import Foundation
-@unsafe @preconcurrency package import Metal
+@unsafe @preconcurrency internal import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

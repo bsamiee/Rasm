@@ -21,8 +21,10 @@ private struct FieldRefusal: Error {
             case .steps, .places, .list, .visits, .capacity: .unfit
             case .none, .distribution, .picture, .memory: .missing
             }
-        let facts = [("reason", reason), ("entry", entry), ("part", part)].filter { _, number in number > 0 }.map { name, number in "\(name) \(number)" }.joined(separator: ", ")
-        let message = [cause.meaning ?? "No memory was left to lower the fields", facts].filter { text in !text.isEmpty }.joined(separator: ": ")
+        let stated: [(name: String, number: UInt32)] = [("reason", reason), ("entry", entry), ("part", part)]
+        let facts: [String] = stated.compactMap { (fact: (name: String, number: UInt32)) -> String? in fact.number > 0 ? "\(fact.name) \(fact.number)" : nil }
+        let meaning: String = cause.meaning ?? "No memory was left to lower the fields"
+        let message: String = facts.isEmpty ? meaning : "\(meaning): \(facts.joined(separator: ", "))"
         return .refused(.init(kind, at: field?.record.name, stating: message))
     }
 }
