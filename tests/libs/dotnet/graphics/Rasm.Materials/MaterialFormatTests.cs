@@ -121,6 +121,18 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         Expect.Close([2f * Relief], [read.Maps.Range(material_property.height).Most.X], 0.05f * Relief);
     }
 
+    [Fact]
+    public async Task AFolderTellsWhenTheWidthOfItsReliefWasAssumed() {
+        string folder = await FolderAsync(
+            ("Brick_Normal", new PixelContent.Values(), static (x, y) => new((Vector3.Normalize(new(-Slope(x, y), 1f)) + Vector3.One) / 2f, 1f)),
+            ("Brick_Height", new PixelContent.Values(), static (x, y) => new((Raised(x, y) / Relief + 1f) / 2f)));
+        MaterialImport assumed = await OpenedAsync(new TextureSet(), folder);
+        MaterialImport stated = await OpenedAsync(new TextureSet { Width = UnitsNet.Length.FromMeters(2d) }, folder);
+
+        Assert.Equal((Some(UnitsNet.Length.FromMeters(1d)), Option<UnitsNet.Length>.None), (assumed.AssumedWidth, stated.AssumedWidth));
+        Expect.Close([2f * Relief, 4f * Relief], [assumed.Maps.Range(material_property.height).Most.X, stated.Maps.Range(material_property.height).Most.X], 0.1f * Relief);
+    }
+
     [Theory]
     [InlineData("Wall_BaseMap", "color.0", "color.1", "color.2")]
     [InlineData("Wall_MaskMap", "base_metalness", "visibility", "wear", "-resolved_roughness")]

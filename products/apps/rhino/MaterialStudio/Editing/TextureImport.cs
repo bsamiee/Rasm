@@ -1,10 +1,13 @@
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging.Files;
 using Rasm.Materials.Interchange;
+using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
@@ -44,11 +47,22 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
             [] => unitIO,
             var images => MaterialBake.InBackground(TextureSet.Match(images.Map(static file => file.To())).Bind(static matches => Converts(matches)
                     ? new TextureSet().Read(matches).Map(static read => read.Head) : IO.pure(Option<MaterialImport>.None))).Bind(read => read.Match(
-                Some: import => MaterialBake.Import(import.Maps, Some(state.Document)).Bind(material => add
-                    ? state.Mapped(current => current.WithTextures(import.Maps, material))
-                    : StudioState.Draft(state.Document, material, Some(import.Name))),
+                Some: import => import.AssumedWidth.Match(
+                    Some: width => StudioPanel.Interface.Ask(state.Document, Sized(width), real => MaterialBake.InBackground(IO.lift(() => import.Maps.At(real))).Bind(maps => Laid(state, import.Name, maps, add))),
+                    None: () => Laid(state, import.Name, import.Maps, add)),
                 None: () => StudioPanel.Interface.Ask(state.Document, Plan(images, add), chosen => chosen.Create(state, add)))),
         });
+
+    private static IO<Unit> Laid(StudioState state, string name, MaterialMaps maps, bool add)
+        => MaterialBake.Import(maps, Some(state.Document)).Bind(material => add
+            ? state.Mapped(current => current.WithTextures(maps, material)) : StudioState.Draft(state.Document, material, Some(name)));
+
+    private static Question<UnitsNet.Length> Sized(UnitsNet.Length assumed)
+        => new("Size of the images", assumed, new Group<UnitsNet.Length>(Row.Of<UnitsNet.Length, double>(
+            "Repeat width", static width => Some(width.Meters.ToDouble()), static (_, meters) => UnitsNet.Length.FromMeters(Quantities.Exact(meters)),
+            static _ => new Domain<double>.Measured(Scale.Length.Above(double.Epsilon))) with {
+            Help = "The images don't say how wide they are. Their relief grows with the width.",
+        })) { Accept = "Use Width" };
 
     private static bool Converts(Seq<TextureMatch> matches)
         => matches.ForAll(static match => match.File.IsSome) && matches.Exists(static match => match.Evidence is TextureEvidence.Stated

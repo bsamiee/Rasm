@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Materials.Maps;
 using Rasm.Storage.Files;
 
@@ -5,7 +6,10 @@ namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record MaterialImport(string Name, MaterialMaps Maps, Seq<string> Unread);
+public sealed record MaterialImport(string Name, MaterialMaps Maps, Seq<string> Unread) {
+    [Description("Width of a repeat the relief in meters was worked out for, where the source states none. Ask for the real one and lay the maps at it")]
+    public Option<UnitsNet.Length> AssumedWidth { get; init; }
+}
 
 public abstract record MaterialFormat {
     public static Seq<MaterialFormat> Listed => [new MaterialX(), new GltfMaterials(), new UsdMaterials(), new MaterialExr(), new TextureSet()];

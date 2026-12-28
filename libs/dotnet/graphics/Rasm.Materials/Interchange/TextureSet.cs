@@ -119,23 +119,25 @@ public sealed record TextureSet : MaterialFormat {
     private IO<Option<MaterialImport>> Read(string name, (Seq<TextureMatch> Kept, Seq<TextureMatch> Left) files)
         => files.Kept.IsEmpty ? IO.pure(Option<MaterialImport>.None)
             : from pictures in files.Kept.MapM(static match => match.Opened)
-              from maps in IO.lift(() => Assembled(pictures))
-              let flat = pictures.Filter(picture => picture.Holds(material_property.height) && !maps.States(material_property.height)).Map(static picture => picture.Match)
-              select Some(new MaterialImport(name, maps, (files.Left + flat).Map(static match => match.Label).Strict()));
+              from read in IO.lift(() => Assembled(pictures))
+              let flat = pictures.Filter(picture => picture.Holds(material_property.height) && !read.Maps.States(material_property.height)).Map(static picture => picture.Match)
+              select Some(new MaterialImport(name, read.Maps, (files.Left + flat).Map(static match => match.Label).Strict()) { AssumedWidth = read.Assumed });
 
-    private Fin<MaterialMaps> Assembled(Seq<TexturePicture> pictures) {
+    private Fin<(MaterialMaps Maps, Option<UnitsNet.Length> Assumed)> Assembled(Seq<TexturePicture> pictures) {
         PixelFrame largest = pictures.Map(static picture => picture.Values).Fold(pictures[0].Values, static (held, next) => (long)next.Size.Width * next.Size.Height > (long)held.Size.Width * held.Size.Height ? next : held);
         Map<string, string> fields = pictures.Fold(Map<string, string>(), static (held, picture) => held.AddOrUpdateRange(picture.Match.Metadata.Fields.ToSeq()));
         return from description in MaterialExr.Read(fields.Filter(static (key, value) => key is not LayoutField && !string.Equals(key, s_luminance, StringComparison.Ordinal)
                    && !(key.StartsWith(RangePrefix, StringComparison.Ordinal) && Span(value).IsSome)))
                let share = Relief.IsSome || pictures.Exists(static picture => picture.Match.Evidence is TextureEvidence.Stated && picture.Holds(material_property.height))
                    ? Option<float>.None : PictureReading.Relief(pictures)
-               let width = Width || description.Pitch.Map(pitch => pitch * largest.Extent.Width) || share.Map(static _ => s_repeat)
+               let stated = Width || description.Pitch.Map(pitch => pitch * largest.Extent.Width)
+               let assumed = share.Filter(_ => stated.IsNone).Map(static _ => s_repeat)
+               let width = stated || assumed
                let relief = Relief.Map(static height => Raised((float)height.Meters)) || share.Bind(ratio => width.Map(across => Raised(ratio * (float)across.Meters)))
                let edges = (description.Across.IfNone(WrapMode.Periodic), description.Down.IfNone(WrapMode.Periodic))
                let parts = toSeq((pictures.Bind(picture => picture.Parts(largest.Size, edges, relief)) + pictures.Bind(picture => picture.Cutout(largest.Size, edges))).DistinctBy(static part => part.Lane.Address)).Strict()
                from laid in Formed(parts, description, fields.Find(s_luminance).Bind(MaterialExpression.Parsed).Map(static value => value.X), largest)
-               select laid.Placement is MapPlacement.Tile tile ? laid with { Placement = tile with { Width = width } } : laid;
+               select laid.Placement is MapPlacement.Tile tile ? (laid with { Placement = tile with { Width = width } }, assumed) : (laid, Option<UnitsNet.Length>.None);
 
         static LevelRange Raised(float height) => height < 0f ? new LevelRange(-height, 0f) : new LevelRange(0f, height);
     }
