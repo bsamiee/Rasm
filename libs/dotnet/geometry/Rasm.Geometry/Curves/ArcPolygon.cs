@@ -52,7 +52,10 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
 
     private static Seq<Side> Turned(Seq<Side> ring) => ring.Rev().Map(static side => side with { Arc = side.Arc.Reversed() }).Strict();
 
-    private static Seq<ArcVertex> Wound(Seq<ArcVertex> ring, double sense) => Measured(Sided(ring)) * sense < 0d ? Vertices(Turned(Sided(ring))) : ring.Strict();
+    private static Seq<ArcVertex> Wound(Seq<ArcVertex> ring, double sense) {
+        Seq<Side> sides = Sided(ring);
+        return Measured(sides) * sense < 0d ? Vertices(Turned(sides)) : ring.Strict();
+    }
 
     // --- [CREATION]
 
@@ -131,11 +134,11 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
         Seq<Seq<Side>> own = Edges;
         Seq<Seq<Side>> others = other.Edges.Map(ring => ring.Map(side => side with { IsCut = side.IsCut || enclosed }).Strict()).Strict();
         Seq<Seq<Side>> all = (own + others).Strict();
-        Seq<(int Ring, double At)> met = toSeq(from first in Enumerable.Range(0, all.Count)
-                                               from second in Enumerable.Range(first + 1, all.Count - first - 1)
-                                               from hit in Met(all[first], all[second], tolerance)
-                                               from station in Seq((first, hit.Here), (second, hit.There))
-                                               select station).Strict();
+        ILookup<int, double> met = (from first in Enumerable.Range(0, all.Count)
+                                    from second in Enumerable.Range(first + 1, all.Count - first - 1)
+                                    from hit in Met(all[first], all[second], tolerance)
+                                    from station in Seq((first, hit.Here), (second, hit.There))
+                                    select station).ToLookup(static station => station.Item1, static station => station.Item2);
         Seq<Seq<Side>> kept = own.Map((ring, index) => Stretches(ring, index,
             station => Held(others, Beside(ring, station, enclosed ? 1d : -1d)) == within)).Flatten().Strict();
         Seq<Seq<Side>> added = others.Map((ring, index) => Stretches(ring, own.Count + index,
@@ -153,7 +156,7 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
         }
 
         Seq<Seq<Side>> Stretches(Seq<Side> ring, int index, Func<double, bool> keeps) {
-            Seq<double> stops = toSeq(met.Filter(hit => hit.Ring == index).Map(hit => hit.At % ring.Count).Order())
+            Seq<double> stops = toSeq(met[index].Select(at => at % ring.Count).Order())
                 .Fold(Seq<double>(), (held, at) => held.Last.Exists(prior => Complex.Abs(Reached(prior) - Reached(at)) <= tolerance) ? held : held.Add(at));
             Seq<(double From, double To)> spans = stops.Zip(stops.Tail + stops.Take(1).Map(at => at + ring.Count)).Strict();
             return spans.IsEmpty ? keeps(0.5d) ? [ring] : []

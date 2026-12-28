@@ -12,8 +12,9 @@ public sealed record Bounds {
     public Vector3D<double> HalfSize => Max / 2d - Min / 2d;
     public Vector3D<double> Size => Max - Min;
 
-    public double SurfaceArea
-        => Size is { IsFinite: true } size ? 2d * (size.X * size.Y + size.Y * size.Z + size.Z * size.X) : double.PositiveInfinity;
+    public double SurfaceArea => Area(Size);
+
+    internal static double Area(Vector3D<double> size) => size.IsFinite ? 2d * (size.X * size.Y + size.Y * size.Z + size.Z * size.X) : double.PositiveInfinity;
 
     public double Volume => Size is { IsFinite: true } size ? size.X * size.Y * size.Z : double.PositiveInfinity;
 
@@ -69,8 +70,10 @@ public sealed record Bounds {
             Fault.Unless(points.ForAll(static point => point.IsFinite), GeometryReason.OutOfRange, points))
             .Apply((_, _) => FiniteExtent(points)).As();
 
-    internal static Bounds FiniteExtent(Seq<Vector3D<double>> points)
-        => points.Tail.Fold(Of(points[0], points[0]), static (box, point) => Of(box.Min.Lower(point), box.Max.Upper(point)));
+    internal static Bounds FiniteExtent(Seq<Vector3D<double>> points) {
+        (Vector3D<double> min, Vector3D<double> max) = points.Tail.Fold((Min: points[0], Max: points[0]), static (box, point) => (box.Min.Lower(point), box.Max.Upper(point)));
+        return new(min, max);
+    }
 
     internal static Bounds Of(Vector3D<double> min, Vector3D<double> max) => new(min, max);
 

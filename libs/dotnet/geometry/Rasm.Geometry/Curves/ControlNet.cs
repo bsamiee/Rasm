@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.Intrinsics;
 using CommunityToolkit.HighPerformance.Buffers;
+using Rasm.Traversals;
 
 namespace Rasm.Geometry.Curves;
 
@@ -43,16 +44,7 @@ public sealed partial class KnotVector {
 
     public int Multiplicity(double knot) => Knots.Count(held => held == knot);
 
-    internal int SpanAt(double at) {
-        ReadOnlySpan<double> knots = Knots.AsSpan();
-        (int low, int high) = (Degree, Count);
-        while (high - low > 1) {
-            int middle = low + (high - low) / 2;
-            (low, high) = knots[middle] <= at ? (middle, high) : (low, middle);
-        }
-
-        return low;
-    }
+    internal int SpanAt(double at) => Degree + Knots.AsSpan()[(Degree + 1)..Count].UpperBound(at);
 
     internal int Basis<T>(T at, Span<T> weights, Span<T> slopes) where T : unmanaged, IFloatingPointIeee754<T> {
         ReadOnlySpan<double> knots = Knots.AsSpan();
@@ -85,10 +77,7 @@ public sealed partial class KnotVector {
         return span - Degree;
     }
 
-    internal KnotVector Inserted(double knot) {
-        int span = SpanAt(knot);
-        return new(Degree, (Knots.Take(span + 1).Add(knot) + Knots.Skip(span + 1)).Strict());
-    }
+    internal KnotVector Inserted(int span, double knot) => new(Degree, (Knots.Take(span + 1).Add(knot) + Knots.Skip(span + 1)).Strict());
 }
 
 [ComplexValueObject(SkipFactoryMethods = true)]
@@ -286,7 +275,7 @@ public sealed partial class ControlNet {
             };
         }
 
-        return new(Axes.Map((held, index) => index == axis ? along.Inserted(knot) : held).Strict(), toSeq(controls));
+        return new(Axes.Map((held, index) => index == axis ? along.Inserted(span, knot) : held).Strict(), toSeq(controls));
     }
 
     // --- [CONTROLS]

@@ -210,7 +210,7 @@ public closed record ParametricCurve {
             _turning = toSeq(_curvature.Integrate().Coefficients).Strict();
             _anchors = toSeq(Enumerable.Range(0, panels)).Map(panel => Swept(first + step * panel, first + step * (panel + 1)))
                 .Scan(Complex.Zero, static (sum, chord) => sum + new Complex(chord.X, chord.Y)).Strict();
-            (double x, double y, _) = Reached(0d);
+            (double x, double y) = Reached(0d);
             _origin = new(x, y);
         }
 
@@ -227,14 +227,14 @@ public closed record ParametricCurve {
         public override double Length(Option<ParameterSpan> within = default, double relativeAccuracy = 1e-10d) => within.IfNone(Domain).Length;
 
         public override Vector3D<T> At<T>(T parameter) {
-            (T x, T y, _) = Reached(parameter);
+            (T x, T y) = Reached(parameter);
             return new(x - T.CreateChecked(_origin.Real), y - T.CreateChecked(_origin.Imaginary), T.Zero);
         }
 
-        private (T X, T Y, int Anchor) Reached<T>(T parameter) where T : unmanaged, IFloatingPointIeee754<T> {
+        private (T X, T Y) Reached<T>(T parameter) where T : unmanaged, IFloatingPointIeee754<T> {
             int anchor = int.Clamp(int.CreateSaturating(double.Round((double.CreateChecked(parameter) - _first) / _step, MidpointRounding.ToEven)), 0, _anchors.Count - 1);
             (T x, T y) = Swept(T.CreateChecked(_first + _step * anchor), parameter);
-            return (x + T.CreateChecked(_anchors[anchor].Real), y + T.CreateChecked(_anchors[anchor].Imaginary), anchor);
+            return (x + T.CreateChecked(_anchors[anchor].Real), y + T.CreateChecked(_anchors[anchor].Imaginary));
         }
 
         private (T X, T Y) Swept<T>(T start, T end) where T : unmanaged, IFloatingPointIeee754<T> {
@@ -499,7 +499,7 @@ public closed record ParametricCurve {
         public Seq<ParametricCurve> Pieces { get; }
 
         private Joined(Seq<ParametricCurve> pieces, Seq<double> starts)
-            : base(ParameterSpan.Of(0d, starts[^1]), pieces.Zip(starts).Bind(static row => row.First.Joins.Map(join => row.Second + (join - row.First.Domain.Start))))
+            : base(ParameterSpan.Of(0d, starts[^1]), pieces.Zip(starts).Bind(static row => row.First.Joins.Tail.Map(join => row.Second + (join - row.First.Domain.Start))))
             => (Pieces, _starts) = (pieces, starts);
 
         [MethodShape]
@@ -544,8 +544,12 @@ public closed record ParametricCurve {
 
     public virtual double Length(Option<ParameterSpan> within = default, double relativeAccuracy = 1e-10d) {
         ParameterSpan span = within.IfNone(Domain);
-        Seq<double> stops = span.Start.Cons(Joins.Filter(join => join > span.Start && join < span.End)).Add(span.End).Strict();
-        return stops.Zip(stops.Tail).Sum(panel => Integrate.GaussKronrod(Speed, panel.First, panel.Second, relativeAccuracy));
+        Seq<double> stops = within.IsNone ? Joins : span.Start.Cons(Joins.Filter(join => join > span.Start && join < span.End)).Add(span.End).Strict();
+        return stops.Zip(stops.Tail).Sum(panel => PanelLength(panel.First, panel.Second, relativeAccuracy));
+    }
+
+    private double PanelLength(double start, double end, double relativeAccuracy) {
+        return this is Intrinsic ? end - start : Integrate.GaussKronrod(Speed, start, end, relativeAccuracy);
 
         double Speed(double at) {
             Vector3D<DScalar1<double>> jet = At(DScalar1<double>.Variables(at));
@@ -556,7 +560,7 @@ public closed record ParametricCurve {
     public Fin<Seq<CurvePoint>> AtLengths(Seq<double> lengths, double relativeAccuracy = 1e-10d)
         => lengths.Map(static (length, index) => Fault.Unless(double.IsFinite(length), GeometryReason.OutOfRange, length, index)).Traverse(identity).As()
             .Map(_ => {
-                Seq<double> reached = Joins.Zip(Joins.Tail).Scan(0d, (sum, panel) => sum + Length(ParameterSpan.Of(panel.First, panel.Second), relativeAccuracy)).Strict();
+                Seq<double> reached = Joins.Zip(Joins.Tail).Scan(0d, (sum, panel) => sum + PanelLength(panel.First, panel.Second, relativeAccuracy)).Strict();
                 return lengths.Map(length => Evaluate(Located(reached, length, relativeAccuracy))).Strict();
             });
 
@@ -571,7 +575,7 @@ public closed record ParametricCurve {
             : Brent.TryFindRoot(Missed, 0d, 1d, 1e-13d, 64, out double share) ? double.Lerp(start, end, share)
             : double.Lerp(start, end, rest / whole);
 
-        double Missed(double guess) => guess <= 0d ? -rest : (Length(ParameterSpan.Of(start, double.Lerp(start, end, guess)), relativeAccuracy) - rest) / whole;
+        double Missed(double guess) => guess <= 0d ? -rest : (PanelLength(start, double.Lerp(start, end, guess), relativeAccuracy) - rest) / whole;
     }
 
     // --- [SAMPLING]

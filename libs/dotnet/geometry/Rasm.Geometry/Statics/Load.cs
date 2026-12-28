@@ -3,6 +3,7 @@ using MathNet.Numerics.Integration;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Strtree;
 using Rasm.Geometry.Curves;
+using Rasm.Traversals;
 
 namespace Rasm.Geometry.Statics;
 
@@ -33,14 +34,15 @@ public sealed record Load(Complex At, Complex Force) {
            let level = Level(pull)
            let origin = region.Shell[0].Position
            let local = region.Placed(-origin * Complex.Conjugate(level), Complex.Conjugate(level))
-           from sized in Fault.Unless(local.Area is > 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, region.Shell)
+           let area = local.Area
+           from sized in Fault.Unless(area is > 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, region.Shell)
            let box = local.Bounds
            let reach = level.Dot(origin)
            from shaped in (Fault.Unless(IsSimple(local, 1e-4d * Complex.Abs(box.Size.Planar)), GeometryReason.Shape, region.Shell),
                    Fault.Unless(!revolved || box.Min.X + reach >= 0d || box.Max.X + reach <= 0d, GeometryReason.OutOfRange, (box.Min.X + reach, box.Max.X + reach)))
                .Apply(static (_, _) => unit).As()
            let mass = Massed(local, revolved ? (double.Abs(reach), double.Sign(box.Center.X + reach)) : (1d, 0))
-           from load in Weight(revolved ? mass.Volume : local.Area, origin + level * mass.Centroid, density, pull)
+           from load in Weight(revolved ? mass.Volume : area, origin + level * mass.Centroid, density, pull)
            select load;
 
     private static bool IsSimple(ArcPolygon region, double tolerance) {
@@ -88,9 +90,12 @@ public sealed record Load(Complex At, Complex Force) {
     private static Seq<(int Block, double Volume, Complex Moment)> Columns(Seq<(int Block, Complex Start, Complex End)> floors, Seq<(double At, double Height, double Depth)> crest) {
         STRtree<(int Block, Complex Start, Complex End)> index = new();
         floors.Iter(floor => index.Insert(new Envelope(floor.Start.Real, floor.End.Real, 0d, 0d), floor));
-        Seq<double> stops = toSeq((floors.Bind(static floor => Seq(floor.Start.Real, floor.End.Real)) + crest.Map(static station => station.At)).Distinct().Order()).Strict();
-        return stops.Zip(stops.Tail).Bind(slab => crest.Zip(crest.Tail).Find(strip => strip.First.At <= slab.First && strip.Second.At >= slab.Second).ToSeq()
-            .Bind(strip => Between(slab.First, slab.Second, strip.First, strip.Second))).Strict();
+        Seq<double> stations = crest.Map(static station => station.At).Strict();
+        Seq<double> stops = toSeq(floors.Bind(static floor => Seq(floor.Start.Real, floor.End.Real)).AsEnumerable().Union(stations).Order()).Strict();
+        return stops.Zip(stops.Tail).Bind(slab => {
+            int next = stations.AsSpan().UpperBound(slab.First);
+            return next > 0 && next < crest.Count ? Between(slab.First, slab.Second, crest[next - 1], crest[next]) : [];
+        }).Strict();
 
         Seq<(int Block, double Volume, Complex Moment)> Between(double from, double to, (double At, double Height, double Depth) first, (double At, double Height, double Depth) last) {
             (double enter, double leave) = ((from - first.At) / (last.At - first.At), (to - first.At) / (last.At - first.At));

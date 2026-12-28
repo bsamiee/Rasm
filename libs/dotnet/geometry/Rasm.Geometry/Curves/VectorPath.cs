@@ -48,7 +48,10 @@ public sealed record EllipticalArc(
 public closed record VectorSegment(Complex End) {
     internal const double Roundoff = 1e-12d;
 
-    private sealed record Trace(Func<double, Complex> At, Func<double, Complex> Slope, Seq<double> Turns);
+    private sealed class Trace(Func<double, Complex> at, Func<double, Complex> slope, Seq<double> turns) {
+        internal double Length => Integrate.GaussKronrod(share => Complex.Abs(slope(share)), 0d, 1d, 1e-10d);
+        internal Seq<Complex> Extremes => turns.Map(at);
+    }
 
     public sealed record Line(Complex End) : VectorSegment(End);
 
@@ -121,15 +124,9 @@ public closed record VectorSegment(Complex End) {
 
     // --- [MEASURES]
 
-    internal double Length(Complex start) {
-        Func<double, Complex> slope = Traced(start).Slope;
-        return this is Line ? Complex.Abs(End - start) : Integrate.GaussKronrod(share => Complex.Abs(slope(share)), 0d, 1d, 1e-10d);
-    }
+    internal double Length(Complex start) => this is Line ? Complex.Abs(End - start) : Traced(start).Length;
 
-    internal Seq<Complex> Extremes(Complex start) {
-        Trace trace = Traced(start);
-        return trace.Turns.Map(trace.At).Add(End);
-    }
+    internal Seq<Complex> Extremes(Complex start) => this is Line ? [End] : Traced(start).Extremes.Add(End);
 
     private Trace Traced(Complex start) {
         return this is Quadratic quadratic ? Conic(quadratic.Control, quadratic.Weight) : (this is Arc arc ? arc.Centered(start) : None).Match(

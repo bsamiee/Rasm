@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Geometry.Curves;
@@ -25,7 +24,7 @@ public closed record ScalarField {
     public sealed record Implicit(Func<Vector3D<DScalar3<double>>, DScalar3<double>> Formula) : ScalarField {
         public override double Distance(Vector3D<double> point) => Evaluate(point) switch {
             (0d, _) => 0d,
-            (var value, var gradient) => gradient.Norm is 0d ? value : value / gradient.Norm,
+            (var value, var gradient) => gradient.Norm switch { 0d => value, var norm => value / norm },
         };
 
         public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d)
@@ -492,14 +491,11 @@ internal readonly record struct Nearest(double First, double Second, ScalarField
 internal sealed class FieldTree {
     private readonly record struct Node(Vector3D<double> Min, Vector3D<double> Max, double Steepness, ScalarField? Field, int Right);
 
-    private static readonly ImmutableArray<Func<Vector3D<double>, double>> s_axes = [static at => at.X, static at => at.Y, static at => at.Z];
-
     private readonly Node[] _nodes;
 
     public FieldTree((ScalarField Field, Bounds Extent)[] leaves) {
-        List<Node> nodes = [with(2 * leaves.Length)];
-        Grow(leaves, nodes);
-        _nodes = [.. nodes];
+        _nodes = new Node[2 * leaves.Length - 1];
+        Grow(leaves, 0);
     }
 
     public Nearest Search(Vector3D<double> point, Nearest held, double blend)
@@ -529,7 +525,7 @@ internal sealed class FieldTree {
         };
     }
 
-    private static void Grow(Span<(ScalarField Field, Bounds Extent)> leaves, List<Node> nodes) {
+    private void Grow(Span<(ScalarField Field, Bounds Extent)> leaves, int index) {
         (Vector3D<double> low, Vector3D<double> high) = (leaves[0].Extent.Min, leaves[0].Extent.Max);
         (Vector3D<double> least, Vector3D<double> most, double steepness) = (leaves[0].Extent.Center, leaves[0].Extent.Center, leaves[0].Field.Steepness);
         foreach ((ScalarField field, Bounds extent) in leaves[1..]) {
@@ -538,19 +534,20 @@ internal sealed class FieldTree {
         }
 
         if (leaves.Length is 1) {
-            nodes.Add(new(low, high, steepness, leaves[0].Field, 0));
+            _nodes[index] = new(low, high, steepness, leaves[0].Field, 0);
             return;
         }
 
         Vector3D<double> spread = most / 2d - least / 2d;
-        Func<Vector3D<double>, double> axis = s_axes.Select(along => (Along: along, Length: along(spread))).MaxBy(static row => row.Length).Along;
-        leaves.Sort((left, right) => axis(left.Extent.Center).CompareTo(axis(right.Extent.Center)));
+        leaves.Sort(spread.X >= double.Max(spread.Y, spread.Z)
+            ? static (left, right) => left.Extent.Center.X.CompareTo(right.Extent.Center.X)
+            : spread.Y >= spread.Z ? static (left, right) => left.Extent.Center.Y.CompareTo(right.Extent.Center.Y)
+            : static (left, right) => left.Extent.Center.Z.CompareTo(right.Extent.Center.Z));
         int split = Divided(leaves);
-        int index = nodes.Count;
-        nodes.Add(default);
-        Grow(leaves[..split], nodes);
-        nodes[index] = new(low, high, steepness, Field: null, nodes.Count);
-        Grow(leaves[split..], nodes);
+        int right = index + 2 * split;
+        _nodes[index] = new(low, high, steepness, Field: null, right);
+        Grow(leaves[..split], index + 1);
+        Grow(leaves[split..], right);
     }
 
     private static int Divided(ReadOnlySpan<(ScalarField Field, Bounds Extent)> leaves) {
@@ -558,13 +555,13 @@ internal sealed class FieldTree {
         (Vector3D<double> low, Vector3D<double> high) = (leaves[^1].Extent.Min, leaves[^1].Extent.Max);
         for (int index = leaves.Length - 1; index > 0; index--) {
             (low, high) = (low.Lower(leaves[index].Extent.Min), high.Upper(leaves[index].Extent.Max));
-            after.Span[index] = (leaves.Length - index) * Bounds.Of(low, high).SurfaceArea;
+            after.Span[index] = (leaves.Length - index) * Bounds.Area(high - low);
         }
 
         (int middle, double cost, int split) = (leaves.Length / 2, double.PositiveInfinity, leaves.Length / 2);
         (low, high) = (leaves[0].Extent.Min, leaves[0].Extent.Max);
         for (int index = 1; index < leaves.Length; index++) {
-            double total = index * Bounds.Of(low, high).SurfaceArea + after.Span[index];
+            double total = index * Bounds.Area(high - low) + after.Span[index];
             (cost, split) = total < cost || (total == cost && int.Abs(index - middle) < int.Abs(split - middle)) ? (total, index) : (cost, split);
             (low, high) = (low.Lower(leaves[index].Extent.Min), high.Upper(leaves[index].Extent.Max));
         }

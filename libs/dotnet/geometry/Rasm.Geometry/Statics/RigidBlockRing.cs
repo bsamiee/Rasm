@@ -21,9 +21,8 @@ public sealed record Block(Joint Start, Joint End, ArcPolygon Face) {
            let spans = shares.Zip(shares.Tail).Map((pair, block) => (
                Start: pair.First * length + (block is 0 ? 0d : gap / 2d), End: pair.Second * length - (block == last ? 0d : gap / 2d))).Strict()
            from open in spans.Map(static (span, block) => Fault.Unless(span.Start < span.End, GeometryReason.OutOfRange, span, block)).Traverse(identity).As()
-           from starts in edge.AtLengths(spans.Map(static span => span.Start).Strict())
-           from ends in edge.AtLengths(spans.Map(static span => span.End).Strict())
-           select starts.Zip(ends).Map(cut => Between(edge, cut.First.Parameter, cut.Second.Parameter, depth, chordTolerance, aim)).Strict();
+           from cuts in edge.AtLengths(spans.Bind(static span => Seq(span.Start, span.End)))
+           select spans.Map((_, index) => Between(edge, cuts[2 * index].Parameter, cuts[2 * index + 1].Parameter, depth, chordTolerance, aim)).Strict();
 
     private static Block Between(ParametricCurve edge, double first, double last, double depth, double tolerance, Option<Complex> aim) {
         Seq<double> stations = first.Cons(edge.Joins.Filter(join => join > first && join < last)).Add(last).Strict();
@@ -146,13 +145,14 @@ public sealed record RigidBlockRing {
                .Map(joint => Orientation((joint.Span / Complex.Abs(joint.Span)).Cross(bed.Second / Complex.Abs(bed.Second))))).Distinct().Strict()
            from sense in Fault.Unless(senses is [-1 or 1], GeometryReason.Shape, senses).Map(_ => senses[0])
            let span = hoops.Head.Match(Some: static hoop => -Orientation(hoop.Force.Real), None: () => Orientation((middles[^1] - middles[0]).Real))
-           let weight = blocks.Flatten().Sum(static load => Complex.Abs(load.Force))
+           let loads = blocks.Flatten().Strict()
+           let weight = loads.Sum(static load => Complex.Abs(load.Force))
            let length = (joints + faces.Flatten()).Max(joint => double.Max(Complex.Abs(joint.Intrados - middles[0]), Complex.Abs(joint.Extrados - middles[0])))
            from loaded in (Fault.Unless(span is not 0, GeometryReason.Degenerate, (middles[0], middles[^1])),
                    Fault.Unless(weight is > 0d and < double.PositiveInfinity, GeometryReason.Degenerate, weight),
                    Fault.Unless(length is > 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, length))
                .Apply(static (_, _, _) => unit).As()
-           let loading = new Loading(blocks.Flatten().Strict(), middles[0], length, weight)
+           let loading = new Loading(loads, middles[0], length, weight)
            let ring = new RigidBlockRing(joints.Strict(), blocks.Map(static block => block.Strict()).Strict(), faces.Map(static row => row.Strict()).Strict(),
                tolerance, friction, hoops.Strict(), loading, (sense, span))
            from finite in Fault.Unless(loading.Carried.ForAll(static row => Complex.IsFinite(row.Force) && double.IsFinite(row.Moment)) && ring._sections.ForAll(static section => section.IsFinite),
@@ -333,7 +333,8 @@ public sealed record RigidBlockRing {
 
     private (RigidBlockRing Ring, State State) Carrying(Seq<Seq<Load>> added, State state) {
         Seq<Seq<Load>> blocks = Blocks.Zip(added, static (own, more) => (own + more).Strict()).Strict();
-        Loading loading = new(blocks.Flatten().Strict(), _loading.Origin, _loading.Length, blocks.Flatten().Sum(static load => Complex.Abs(load.Force)));
+        Seq<Load> loads = blocks.Flatten().Strict();
+        Loading loading = new(loads, _loading.Origin, _loading.Length, loads.Sum(static load => Complex.Abs(load.Force)));
         return (new(Joints, blocks, Faces, Tolerance, Friction, Hoops, loading, _sides), state.Scaled(_loading.Weight / loading.Weight));
     }
 
@@ -344,7 +345,7 @@ public sealed record RigidBlockRing {
     private Fin<ThrustLine> Resolved(State state) {
         (RigidBlockRing ring, State held) = Pushed(state);
         Seq<(JointThrust Joint, int Before)> joints = ring.Crossings(held);
-        Loading loading = new(ring._loading.Loads.Take(joints[^1].Before).Strict(), ring._loading.Origin, ring._loading.Length, ring._loading.Weight);
+        Loading loading = ring.Hoops.IsEmpty ? ring._loading : new(ring._loading.Loads.Take(joints[^1].Before).Strict(), ring._loading.Origin, ring._loading.Length, ring._loading.Weight);
         return from compressed in Fault.Unless(joints.ForAll(static crossing => crossing.Joint.Contacts.ForAll(static contact => contact.IsCompressed)),
                    StaticsReason.Unsolved, Joints.Count)
                from polygon in Funicular.Balanced(loading, joints[0].Joint.At, joints[^1].Joint.At, held.Reaction, held.Moment)

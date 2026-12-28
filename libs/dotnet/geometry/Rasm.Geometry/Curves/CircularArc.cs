@@ -169,18 +169,16 @@ public sealed record CircularArc {
     internal double Travel(Complex from, Complex to)
         => IsLine ? Tangent(0d).Dot(to - from) : ((to - Center) / (from - Center)).Phase * double.Sign(Sweep) * Radius;
 
-    private double Ahead(Complex at) => Travel(Start, at) is < 0d and var behind && !IsLine ? behind + double.Tau * Radius : Travel(Start, at);
+    private double Ahead(double travel) => travel < 0d && !IsLine ? travel + double.Tau * Radius : travel;
 
-    public Option<double> Parameter(Complex at, double tolerance)
-        => (Length, Distance(at) <= tolerance) switch {
-            ( > 0d and < double.PositiveInfinity and var length, true) => (Travel(Start, at), Ahead(at)) switch {
-                (var behind, _) when double.Abs(behind) <= tolerance => 0d,
-                (_, var ahead) when double.Abs(ahead - length) <= tolerance => 1d,
-                (_, > 0d and var ahead) when ahead < length => ahead / length,
-                _ => None,
-            },
-            _ => None,
-        };
+    public Option<double> Parameter(Complex at, double tolerance) {
+        double length = Length;
+        if (length is not (> 0d and < double.PositiveInfinity) || !(Distance(at) <= tolerance)) return None;
+        double travel = Travel(Start, at);
+        double ahead = Ahead(travel);
+        return double.Abs(travel) <= tolerance ? 0d : double.Abs(ahead - length) <= tolerance ? 1d
+            : ahead > 0d && ahead < length ? ahead / length : None;
+    }
 
     internal Seq<double> ParametersAt(Complex at, double tolerance) {
         double period = double.Tau / double.Abs(Sweep);
@@ -190,11 +188,12 @@ public sealed record CircularArc {
     }
 
     public (double Parameter, Complex Point, double Distance) Closest(Complex point) {
-        double t = (Ahead(point) / Length) switch {
+        double t = (Ahead(Travel(Start, point)) / Length) switch {
             > 0d and < 1d and var inside => inside,
             _ => Complex.Abs(point - Start) <= Complex.Abs(point - End) ? 0d : 1d,
         };
-        return (t, At(t), Complex.Abs(point - At(t)));
+        Complex hit = At(t);
+        return (t, hit, Complex.Abs(point - hit));
     }
 
     // --- [CROSSINGS]
