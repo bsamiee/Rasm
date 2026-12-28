@@ -22,7 +22,7 @@ extern "C" {
 
 // --- [RELIEF]
 
-typedef enum imaging_relief_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_relief_role : uint32_t {
     imaging_relief_role_heights MEANING("Heights in meters, NaN where the picture has none. A caller without them holds normals or levels") = 0U,
     imaging_relief_role_normals MEANING("Unit normals of those heights, y up, and 1 in alpha where there is a height. A caller without heights holds these, and the plan finds the heights from them") =
         1U,
