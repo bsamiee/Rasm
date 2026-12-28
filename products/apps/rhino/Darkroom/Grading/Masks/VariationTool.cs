@@ -151,7 +151,7 @@ internal static class VariationTool {
     private static Seq<Row<Workspace>> ScatterRows(Guid id, Seq<Property<Effect, float>> fields)
         => fields.Map(Row<Workspace> (property) => new Field<Workspace, float>(property.Under<Workspace>(
             workspace => workspace.Stack.Find(id),
-            (workspace, next) => workspace.Stack.Applied(new EffectEdit.Replace(next)).Map(stack => workspace with { Stack = stack }))));
+            static (workspace, next) => workspace.Edited(next.Id, _ => next))));
 
     private static Seq<Row<Workspace>> EndpointRows(Guid id, Key setting)
         => Seq<Row<Workspace>>(new Field<Workspace, double>(Endpoint(id, setting, 0)), new Field<Workspace, double>(Endpoint(id, setting, 1)));

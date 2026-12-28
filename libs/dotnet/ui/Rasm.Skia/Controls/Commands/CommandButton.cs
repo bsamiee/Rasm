@@ -44,14 +44,14 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
         }
 
         View Grouped(Group<TState> group, Seq<Row<TState>> members)
-            => Lead(members).Match(Some: lead => Held(group, lead.Command, members, Action(lead.Command, lead.State)), None: () => Opened(group, members));
+            => (group.Folded ? None : Lead(members)).Match(Some: lead => Held(group, lead.Command, members, Action(lead.Command, lead.State)), None: () => Opened(group, members));
     }
 
     internal View Action(Row<TState> row, CommandState<TState> resolved, Option<string> badge = default) {
         HashSet<StyleState> states = CommandAppearance.Emphasized(row);
-        Accessible spoken = CommandAppearance.Spoken(row, resolved is CommandState<TState>.Offered || row is Group<TState> ? AccessRole.MenuButton : AccessRole.Button,
-            badge, resolved.Refusal);
-        View face = Faced(row, badge);
+        bool opens = resolved is CommandState<TState>.Offered || row is Group<TState>;
+        Accessible spoken = CommandAppearance.Spoken(row, opens ? AccessRole.MenuButton : AccessRole.Button, badge, resolved.Refusal);
+        View face = Faced(row, badge, opens ? Some(CommandAppearance.Chevron(90f)) : None);
         View control = resolved switch {
             CommandState<TState>.Offered { Choices: var choices } => new View.Opening(face, () => Menu(choices)),
             CommandState<TState>.Executable or CommandState<TState>.Refused => new View.Layers(face),
@@ -83,10 +83,10 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
 
     // --- [FACES]
 
-    private View Faced(Row<TState> row, Option<string> badge) {
+    private View Faced(Row<TState> row, Option<string> badge, Option<View> disclosure = default) {
         View face = CommandAppearance.Faced(CommandAppearance.Caption(row, static name => new View.Text(name) {
             Role = TypeRole.Label, MaxLines = 1, VerticalAlignment = Fraction.Half,
-        }), IconOnly);
+        }), IconOnly, disclosure);
         return badge.Map<View>(mark => new View.Layers(face, CommandAppearance.Overlay(mark))).IfNone(face);
     }
 
@@ -99,12 +99,12 @@ internal static class CommandAppearance {
     internal static Seq<View> Caption<TState>(Row<TState> row, Func<string, View> label) where TState : notnull
         => row.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq() + row.Name.Map(label).ToSeq();
 
-    internal static View Faced(Seq<View> parts, Option<bool> iconOnly) {
+    internal static View Faced(Seq<View> parts, Option<bool> iconOnly, Option<View> disclosure = default) {
         return parts.Strict() is [var icon, _, ..] and var caption
             ? iconOnly.Match(Some: only => Line(only ? Seq(icon) : caption), None: () => new View.Fitted(Line(caption), Line([icon])) { Along = PhysicalAxis.Horizontal })
             : Line(parts);
 
-        static View Line(Seq<View> views) => new View.Flex(PhysicalAxis.Horizontal, views) { Align = UnitPoint.Center };
+        View Line(Seq<View> views) => new View.Flex(PhysicalAxis.Horizontal, views + disclosure.ToSeq()) { Align = UnitPoint.Center };
     }
 
     internal static HashSet<StyleState> Emphasized(Emphasis emphasis)

@@ -20,7 +20,6 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
@@ -424,8 +423,8 @@ internal static class Overlays {
                     PictureTool.Vary vary => workspace.Stack.Find(vary.Effect).Map(effect => VariationTool.Rows(workspace, vary, effect)),
                     PictureTool.HuePick pick => Some(Seq<Row<Workspace>>(Said(Wording.Write(culture, "Picture.PickHue"),
                         workspace.Stack.Find(pick.Effect).Map(static effect => effect.Kind.Name)), Done(culture))),
-                    PictureTool.Compare compare => Some(CompareControls.Rows(workspace, compare, state)),
-                    PictureTool.Frame frame => Some(FrameControls.Rows(workspace, frame, state)),
+                    PictureTool.Compare compare => Some(CompareControls.Rows(workspace, compare, culture)),
+                    PictureTool.Frame frame => Some(FrameControls.Rows(workspace, frame, culture)),
                     PictureTool.Light or PictureTool.Stops or PictureTool.Layers => None,
                 }).IfNone(() => RenderRows.ActiveRender(workspace, culture)),
             });
@@ -435,25 +434,6 @@ internal static class Overlays {
         => Row.Show<Workspace>(caption, _ => new View.Flex(PhysicalAxis.Horizontal, Seq<View>(new View.Text(caption) { Role = TypeRole.Body, MaxLines = 1 })
             + detail.Map<View>(static text => new View.Text(text) { Role = TypeRole.Body, Style = StyleRole.Caption, MaxLines = 1 }).ToSeq()) {
             Align = UnitPoint.Center, Gap = Gap.Inset,
-        });
-
-    internal static Display<Workspace> MenuFor(Key key, string label, Seq<Row<Workspace>> choices, Snapshot<Workspace> state,
-        Option<string> detail = default)
-        => Row.Show<Workspace>(key.Identifier, _ => new View.Opening(
-            new View.Flex(PhysicalAxis.Horizontal, [
-                new View.Text(label) { Role = TypeRole.Label, MaxLines = 1 },
-                .. detail.Map<View>(static note => new View.Text(note) { Role = TypeRole.Body, Style = StyleRole.Caption, MaxLines = 1 }).ToSeq(),
-                new View.Layers {
-                    Style = new(StyleRole.Chevron) { Transform = SKMatrix.CreateRotationDegrees(90f) },
-                    BoxSizing = new BoxSizing(PanelInterface.Fixed(10f), PanelInterface.Fixed(10f)),
-                },
-            ]) {
-                Style = StyleRole.Button, Align = UnitPoint.Center, Gap = Gap.Inner,
-                Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = label },
-            },
-            new Lazy<View>(() => new Menu<Workspace>(choices, state))) {
-            Side = UnitPoint.Top,
-            Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = label },
         });
 
     internal static Command<Workspace>.Change Done(CultureInfo culture) => Row.Change<Workspace>(Wording.Write(culture, "Pill.Done"), static workspace => workspace.Tooled(None));

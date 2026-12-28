@@ -18,7 +18,6 @@ using Rasm.Metal.Passes;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Styling;
@@ -171,17 +170,15 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
             }).IfNone(field);
     }
 
-    private static View.Opening EffectLooks(Workspace workspace, Effect target) {
+    private static View EffectLooks(Workspace workspace, Effect target) {
         CultureInfo culture = LocalText.Culture;
-        string label = Wording.Write(culture, "Picture.ApplyEffectLook");
-        return new View.Opening(new View.Text(label) { Role = TypeRole.Label },
-            new Lazy<View>(() => new Menu<Unit>(workspace.Looks.Fitting(target.Kind).Map(look => (Row<Unit>)Row.Run<Unit>(
-                Wording.Write(culture, "Command.LookChoice", ("name", look.DisplayName(culture)), ("place", Wording.Place(look.Place, culture))),
-                _ => LookLibrary.Apply(workspace.Document, look, target.Id, Wording.AppliedLook(look.DisplayName(culture), culture)))),
-                new Snapshot<Unit>(Seq(unit), static (_, _) => unitIO)))) {
+        return Form.Button(new Group<Unit>(workspace.Looks.Fitting(target.Kind).Map<Row<Unit>>(look => Row.Run<Unit>(
+            Wording.Write(culture, "Command.LookChoice", ("name", look.DisplayName(culture)), ("place", Wording.Place(look.Place, culture))),
+            _ => LookLibrary.Apply(workspace.Document, look, target.Id, Wording.AppliedLook(look.DisplayName(culture), culture))))) {
             Key = new Key.Named(nameof(EffectLooks)).Under(PanelInterface.KeyOf(target.Id)),
-            Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = label },
-        };
+            Name = Wording.Write(culture, "Picture.ApplyEffectLook"),
+            Folded = true,
+        }, new Snapshot<Unit>(Seq(unit), static (_, _) => unitIO));
     }
 
     private static Field<Effect, bool> AllLight()
