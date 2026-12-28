@@ -218,12 +218,12 @@ inline auto reflection_light() -> Spectral_sample { return with<&shading_spectru
         const metal::float2x4 front(float4(1.0F), float4(0.0F));
         const metal::array<metal::float2x4, 2> pupils{{cylindrical() ? pupil_of(0U) : front, cylindrical() ? pupil_of(1U) : front}};
         const auto centered = [&](const uint own, const metal::float2x4 clip) {
-            const float4 height = clip[0] / pupils[uint(own)][0];
-            return metal::float2x4(height, clip[1] - height * pupils[uint(own)][1]);
+            const float4 height = clip[0] / pupils[own][0];
+            return metal::float2x4(height, clip[1] - height * pupils[own][1]);
         };
         const auto bounded = [&](const uint own, const float4 clips) {
-            const float2 height = safe_div(clips.xz, float2(mean(pupils[uint(own)][0])));
-            return float4(height, clips.yw - height * mean(pupils[uint(own)][1])).xzyw;
+            const float2 height = safe_div(clips.xz, float2(mean(pupils[own][0])));
+            return float4(height, clips.yw - height * mean(pupils[own][1])).xzyw;
         };
 
         // --- [BENDS]
