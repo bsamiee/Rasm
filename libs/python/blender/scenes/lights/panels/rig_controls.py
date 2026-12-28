@@ -43,8 +43,7 @@ from rasm.image_data.color import working_space
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.images import read_image
 from rasm.image_data.settings import ImageSettings
-from rasm.lighting_design.references.photographs import fitted_lighting
-from rasm.lighting_design.references.setups import DISTRIBUTIONS, GELS, read_setup, ReferenceLighting, REFERENCES
+from rasm.lighting_design.references.setups import DISTRIBUTIONS, fitted_lighting, GELS, read_setup, ReferenceLighting, REFERENCES
 from rasm.lighting_design.rigs.placement import Matched, Rig, RIGS
 from rasm.lights.placement import match_rig, place_rig, remove_rig, RIG_EMPTY, rig_frame, RIG_OWNERSHIPS, RigAxes, RigFocus, StandingRig
 from rasm.rasters.color.processors import REC709_SCENE, space_processor

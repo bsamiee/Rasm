@@ -224,7 +224,7 @@ def test_matched_rig_delivers_irradiance_and_optional_world(ocio_config: PyOpenC
     assert (math.hypot(*key.light.location(key.distance)), math.hypot(*fill.light.location(fill.distance))) == pytest.approx((6.0, 6.0))
     assert (key.irradiance, fill.irradiance) == pytest.approx((8.0, 4.0))
     world = placed.sky
-    assert (() if world is None else (world.strength, *world.sky.color)) == pytest.approx(world_radiance, abs=1e-6)
+    assert (() if world is None else (placed.strength, *world.color)) == pytest.approx(world_radiance, abs=1e-6)
 
 
 def test_stated_rig_places_a_lamp_in_radii_and_stops(ocio_config: PyOpenColorIO.Config) -> None:
@@ -286,8 +286,8 @@ def test_every_preset_rig_places_finite_lights_and_power(ocio_config: PyOpenColo
 def _outdoors(degrees: float, config: PyOpenColorIO.Config, **air: float) -> tuple[float, float]:
     placed = settled(Rig.daylight(math.radians(degrees), **air).place(1.0, config))
     assert placed.sky is not None
-    assert placed.sky.sky.level is not None
-    return LUMENS_PER_WATT * math.sin(math.radians(degrees)) * placed.lights[0].irradiance, LUMENS_PER_WATT * placed.sky.strength * placed.sky.sky.level
+    assert placed.sky.level is not None
+    return LUMENS_PER_WATT * math.sin(math.radians(degrees)) * placed.lights[0].irradiance, LUMENS_PER_WATT * placed.strength * placed.sky.level
 
 
 @pytest.mark.parametrize("degrees, lux", [(5.0, 1_276.0), (10.0, 6_851.0), (30.0, 41_940.0), (60.0, 86_660.0)])

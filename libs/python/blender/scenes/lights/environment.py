@@ -21,7 +21,7 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.lighting_design.rigs.emitters import Angle
-from rasm.lighting_design.rigs.placement import LUMENS_PER_WATT, PlacedSky
+from rasm.lighting_design.rigs.placement import LUMENS_PER_WATT
 from rasm.lighting_design.rigs.skies import CLEAR_HAZE, ClearSky, haze_light, OvercastSky, PhotographedSky
 from rasm.lighting_design.solar import SunPosition
 from rasm.lights.emitters import TEMPERATURE, tinted
@@ -31,7 +31,6 @@ from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.settings.images import image_texture
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.camera.panoramas import Equirectangular
-from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
@@ -188,11 +187,11 @@ def world_output(surface: Expr, /) -> Expr:
 # --- [SKIES]
 
 
-def sky_surface(placed: PlacedSky, frame: Matrix, /) -> Expr:
+def sky_surface(sky: ClearSky | OvercastSky | PhotographedSky, strength: float, frame: Matrix, /) -> Expr:
     """Builds the shader that shows the sky of a placed rig in the turn of the rig, the axes of `frame` its right, away from the camera and up."""
     generated = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector)
-    light = sky_light(placed.sky, vector_rotate(generated, tuple(frame.to_euler()), None, inverted=True))
-    return background(elementwise("MULTIPLY", light, (*placed.sky.color, 1.0)), placed.strength)
+    light = sky_light(sky, vector_rotate(generated, tuple(frame.to_euler()), None, inverted=True))
+    return background(elementwise("MULTIPLY", light, (*sky.color, 1.0)), strength)
 
 
 def sky_light(sky: ClearSky | OvercastSky | PhotographedSky, ray: Expr, /, *, key: str = "sky") -> Expr:
@@ -221,10 +220,9 @@ def sky_light(sky: ClearSky | OvercastSky | PhotographedSky, ray: Expr, /, *, ke
 
 def sun_numbers(sky: ClearSky, /) -> NDArray[numpy.float64]:
     """Returns what a clear sky takes from its sun, as rows of three numbers in the order of `SUN_NUMBERS`: the way to it, and what the Sky Texture and the light of the haze are multiplied by for the lux of the sky."""
-    (right, up, back), light = sky.sun.direction, sky.light[1]
-    air = numpy.exp([numpy.interp(math.degrees(sky.sun.elevation), AIR_LIGHT[:, 0], numpy.log(primary)) for primary in AIR_LIGHT[:, 1:].T])
-    share = (1.0 - sky.haze_share) * sky.level / float(air @ BT709_RGB_TO_XYZ[1])
-    return numpy.stack(((right, -back, up), numpy.full(3, share * math.exp(max(sky.altitude, 0.0) / 10_300.0)), numpy.maximum(light - share * air, 0.0) / sky.haze_level))
+    right, up, back = sky.sun.direction
+    air, haze = sky.scattered(numpy.exp([numpy.interp(math.degrees(sky.sun.elevation), AIR_LIGHT[:, 0], numpy.log(primary)) for primary in AIR_LIGHT[:, 1:].T]))
+    return numpy.stack(((right, -back, up), numpy.full(3, air * math.exp(max(sky.altitude, 0.0) / 10_300.0)), haze))
 
 
 def sky_texture(settings: Mapping[str, Value], vector: Input = None, /) -> Expr:

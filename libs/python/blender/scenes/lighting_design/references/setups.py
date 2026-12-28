@@ -1,4 +1,4 @@
-"""Light of a scene as a picture without a subject, in the form every host saves: setups, the ranges a seed draws them from, and the stock ones by name."""
+"""Light of a scene as a picture without a subject, in the form every host saves: setups, the ranges a seed draws them from, those with the light of a photograph, and the stock ones by name."""
 
 from bisect import bisect
 from collections.abc import Callable, Mapping
@@ -15,11 +15,19 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.rasters.color.colorimetry import Rgb
+from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, Rgb
+from rasm.rasters.files.buffers import fitted
 from rasm.records.faults import converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Finite, NonNegative, Unit
 from rasm.records.files import atomic_write, read_bytes
 from rasm.records.names import label
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_SHARPNESS: Final = 2.0 ** numpy.arange(-3.0, 6.5, 0.5)
+_GLARE: Final = 16.0
+_LUMINANCE: Final = BT709_RGB_TO_XYZ[1]
+_TRACE: Final = 0.02
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -70,6 +78,12 @@ class Dapples(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
     intensity: NonNegative
     intensity_spread: NonNegative
 
+    def highlights(self, gel: Gel, /) -> tuple[Highlight, ...]:
+        """Returns its spots as lamps behind a gel."""
+        drawn = ((drawn_words(self.seed, 4 * self.count) >> 8).reshape(-1, 4) * 2.0**-24).tolist()
+        spots = (((2.0 * x - 1.0, 2.0 * y - 1.0), self.sharpness + sharp * self.sharpness_spread, self.intensity + bright * self.intensity_spread) for x, y, sharp, bright in drawn)
+        return tuple(Highlight(center=center, sharpness=sharpness, intensity=intensity, gel=gel) for center, sharpness, intensity in spots)
+
 
 class ReferenceLighting(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
     """Even light, its slope and vignette, and the lamps, rim, blinds and dapples over them."""
@@ -96,14 +110,6 @@ class ReferenceLighting(msgspec.Struct, frozen=True, kw_only=True, forbid_unknow
         def glow(x: float, y: float, sharpness: float) -> NDArray[numpy.float64]:
             return numpy.asarray(numpy.exp(-numpy.square((xs - x) * math.sqrt(sharpness))) * numpy.exp(-numpy.square((ys - y) * math.sqrt(sharpness))))
 
-        def dappled(spots: Dapples) -> NDArray[numpy.float64]:
-            drawn = (drawn_words(spots.seed, 4 * spots.count) >> 8).reshape(-1, 4) * 2.0**-24
-            shone = (
-                (spots.intensity + intensity * spots.intensity_spread) * glow(2.0 * x - 1.0, 2.0 * y - 1.0, spots.sharpness + sharpness * spots.sharpness_spread)
-                for x, y, sharpness, intensity in drawn
-            )
-            return sum(shone, start=numpy.zeros(numpy.broadcast_shapes(xs.shape, ys.shape)))
-
         def shaded(light: NDArray[numpy.float64], blinds: Blinds) -> NDArray[numpy.float64]:
             period = numpy.remainder(blinds.slats * ys, 2.0)
             return numpy.asarray(light * (blinds.shade + (1.0 - blinds.shade) * ((period > 0.0) & (period < 1.0)))[..., None])
@@ -112,8 +118,9 @@ class ReferenceLighting(msgspec.Struct, frozen=True, kw_only=True, forbid_unknow
         @numpy.errstate(over="raise", divide="raise", invalid="raise")
         def formed() -> NDArray[numpy.float32]:
             reach, rim = numpy.hypot(xs, ys), self.rim
-            even = self.level + numpy.maximum((self.gradient[0] * (xs + 1.0) + self.gradient[1] * (ys + 1.0)) / 2.0, 0.0) + (0.0 if self.dapples is None else dappled(self.dapples))
-            lit = sum((glow(*lamp.center, lamp.sharpness)[..., None] * lamp.intensity * lamp.gel.color for lamp in self.highlights), start=even[..., None] * self.tint.color)
+            lamps = (*self.highlights, *(() if self.dapples is None else self.dapples.highlights(self.tint)))
+            even = self.level + numpy.maximum((self.gradient[0] * (xs + 1.0) + self.gradient[1] * (ys + 1.0)) / 2.0, 0.0)
+            lit = sum((glow(*lamp.center, lamp.sharpness)[..., None] * lamp.intensity * lamp.gel.color for lamp in lamps), start=even[..., None] * self.tint.color)
             light = shaded(lit, self.blinds) if self.blinds is not None and self.blinds.slats else lit
             edge = 0.0 if rim is None else (rim.amount * numpy.where(reach > rim.radius, numpy.maximum(reach - rim.radius, 0.0) ** rim.falloff, 0.0))[..., None] * rim.gel.color
             return numpy.ascontiguousarray((light + edge) * (1.0 - self.vignette * numpy.minimum(numpy.square(reach), 1.0))[..., None], dtype=numpy.float32)
@@ -203,6 +210,122 @@ def drawn_words(seed: int, count: int, /) -> NDArray[numpy.uint32]:
     return mixed(mixed(numpy.asarray([seed], dtype=numpy.uint32)) + numpy.arange(count, dtype=numpy.uint32))
 
 
+# --- [PHOTOGRAPHS]
+
+
+class _Fit(msgspec.Struct, frozen=True):
+    glows: tuple[tuple[int, int, int], ...]
+    shares: NDArray[numpy.float64]
+    left: NDArray[numpy.float64]
+    error: float
+
+
+def fitted_lighting(plane: NDArray[numpy.float32], /, *, lamps: Annotated[int, msgspec.Meta(ge=0, le=16)] = 3) -> Outcome[ReferenceLighting]:
+    """Returns the even light of a picture and up to `lamps` that each change it by more than a trace: suns from the brightest, then the lamp that changes it most. An `ABSENT` fault is a picture that covers nothing.
+
+    The picture is linear Rec.709 light of shape `(height, width, 3)`, or 4 with the coverage last and the light multiplied by it, as Blender and EXR hold it.
+    """
+    wide = plane.shape[1] >= plane.shape[0]
+    return (
+        fitted(numpy.ascontiguousarray(plane, dtype=numpy.float32), (96, 32) if wide else (32, 96), filtername="box")
+        .filter_with(lambda swatch: swatch.shape[2] < 4 or bool((swatch[..., 3] > 0.0).any()), lambda _: Fault.of(Reason.ABSENT, "photograph", member="covered pixels"))
+        .map(lambda swatch: _setup(swatch.astype(numpy.float64), lamps))
+    )
+
+
+def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
+    rows, columns = swatch.shape[:2]
+    covered = numpy.maximum(swatch[..., 3], 0.0) if swatch.shape[2] > 3 else numpy.ones((rows, columns))
+    shone = numpy.divide(numpy.maximum(swatch[..., :3], 0.0), covered[..., None], out=numpy.zeros((rows, columns, 3)), where=covered[..., None] > 0.0)
+    light = numpy.nan_to_num(shone, nan=0.0, posinf=float(numpy.finfo(numpy.float16).max))
+    level, cover = light @ _LUMINANCE, float(covered.sum())
+    usual = float((level * covered).sum()) / cover
+    trace = _TRACE * usual * cover
+    for _ in range(16):
+        usual = float((numpy.minimum(level, _GLARE * usual) * covered).sum()) / cover
+    held = numpy.minimum(1.0, _GLARE * usual / numpy.maximum(level, 2.0**-30))[..., None]
+    glare, light = light * (1.0 - held), light * held
+    weight = covered / numpy.square(numpy.minimum(level, _GLARE * usual) + max(usual, 2.0**-30))
+    whole = float(weight.sum())
+    xs, ys = (2.0 * numpy.arange(columns) + 1.0) / columns - 1.0, 1.0 - (2.0 * numpy.arange(rows) + 1.0) / rows
+    down, across = (numpy.exp(-_SHARPNESS[:, None, None] * numpy.square(places[:, None] - places)) for places in (ys, xs))
+
+    def colored(share: NDArray[numpy.float64]) -> tuple[Gel, float]:
+        most = float(share.max())
+        red, green, blue = map(float, share / most) if most > 0.0 else (1.0, 1.0, 1.0)
+        return Gel(color=(red, green, blue)), most
+
+    def suns(places: NDArray[numpy.float64], shone: NDArray[numpy.float64], count: int) -> tuple[Highlight, ...]:
+        if not (count and shone.size):
+            return ()
+        levels = shone @ _LUMINANCE
+        near = numpy.square(places - places[levels.argmax()]).sum(axis=1) < 0.09
+        total = float(levels[near].sum())
+        if total <= trace:
+            return suns(places[~near], shone[~near], count)
+        x, y = map(float, levels[near] @ places[near] / total)
+        spread = float(levels[near] @ numpy.square(places[near] - (x, y)).sum(axis=1)) / total
+        sharpness = 1.0 / max(spread, 1.0 / float(_SHARPNESS[-1]))
+        glow = numpy.outer(numpy.exp(-sharpness * numpy.square(ys - y)), numpy.exp(-sharpness * numpy.square(xs - x)))
+        gel, intensity = colored(shone[near].sum(axis=0) / float((glow * covered).sum()))
+        return (Highlight(center=(x, y), sharpness=sharpness, intensity=intensity, gel=gel), *suns(places[~near], shone[~near], count - 1))
+
+    def seen(rising: NDArray[numpy.float64], plane: NDArray[numpy.float64], crossing: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+        return numpy.asarray(rising.transpose(0, 2, 1) @ plane @ crossing)
+
+    power = numpy.maximum(seen(numpy.square(down), weight, numpy.square(across)) - numpy.square(seen(down, weight, across)) / whole, 1e-6 * whole)
+
+    def solved(*glows: tuple[int, int, int]) -> _Fit:
+        shapes = numpy.stack((numpy.ones((rows, columns)), *(numpy.outer(down[scale, :, row], across[scale, :, column]) for scale, row, column in glows)))
+        weighted = shapes * weight
+        shared = numpy.einsum("aij,bij->ab", weighted, shapes)
+        shares = numpy.stack([_shared(shared + 1e-9 * shared[0, 0] * numpy.eye(len(shapes)), held) for held in numpy.einsum("aij,ijc->ca", weighted, light)], axis=-1)
+        left = light - numpy.einsum("aij,ac->ijc", shapes, shares)
+        return _Fit(glows, shares, left, float((weight[..., None] * numpy.square(left)).sum()))
+
+    def brightest(fit: _Fit) -> tuple[int, int, int]:
+        gain = sum(numpy.square(numpy.maximum(seen(down, fit.left[..., lane] * weight, across), 0.0)) for lane in range(3)) / power
+        scale, row, column = numpy.unravel_index(int(numpy.argmax(gain)), power.shape)
+        return int(scale), int(row), int(column)
+
+    def settled(fit: _Fit) -> _Fit:
+        for _ in range(4):
+            before = fit.glows
+            for lamp in range(len(before)):
+                first, last = fit.glows[:lamp], fit.glows[lamp + 1 :]
+                fit = solved(*first, brightest(solved(*first, *last)), *last)
+            if fit.glows == before:
+                break
+        return fit
+
+    outshining = numpy.nonzero((glare @ _LUMINANCE) * covered)
+    found_suns = suns(numpy.stack((xs[outshining[1]], ys[outshining[0]]), axis=1), (glare * covered[..., None])[outshining], lamps)
+    fit = solved()
+    least = _TRACE * fit.error
+    for _ in range(lamps - len(found_suns)):
+        found = settled(solved(*fit.glows, brightest(fit))) if fit.error > 0.0 else fit
+        if fit.error - found.error <= least:
+            break
+        fit = found
+    (tint, even), *lit = map(colored, fit.shares)
+    glows = (
+        Highlight(center=(float(xs[column]), float(ys[row])), sharpness=float(_SHARPNESS[scale]), intensity=intensity, gel=gel)
+        for (scale, row, column), (gel, intensity) in zip(fit.glows, lit, strict=True)
+        if intensity > 0.0
+    )
+    return ReferenceLighting(tint=tint, level=even, highlights=(*found_suns, *glows))
+
+
+def _shared(shared: NDArray[numpy.float64], held: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
+    """Solves the share of each shape, dropping the most negative until none is."""
+    kept = numpy.arange(held.size)
+    while (found := numpy.linalg.solve(shared[numpy.ix_(kept, kept)], held[kept])).min() < 0.0 and kept.size > 1:
+        kept = numpy.delete(kept, found.argmin())
+    shares = numpy.zeros_like(held)
+    shares[kept] = numpy.maximum(found, 0.0)
+    return shares
+
+
 # --- [LOOKS]
 
 
@@ -236,11 +359,8 @@ def read_setup(path: Path, /) -> Outcome[tuple[str, ReferenceLighting]]:
     def named(saved: object) -> Outcome[tuple[str, ReferenceLighting]]:
         name, look = (saved["Name"], saved["Value"]) if isinstance(saved, dict) and saved.keys() >= {"Name", "Value"} else (path.stem, saved)
         stated = {key: value for key, value in look.items() if key != "name"} if isinstance(look, dict) else look
-        return (
-            catch(laid, exception=KeyError)(LOOKS, _LIGHTING, stated)
-            .map_error(lambda error: Fault.of(Reason.ABSENT, path, member=error.args[0]))
-            .bind(lambda whole: converted_value(tuple[str, ReferenceLighting], path, (name, whole)))
-        )
+        whole = catch(laid, exception=KeyError)(LOOKS, _LIGHTING, stated).map_error(lambda error: Fault.of(Reason.ABSENT, path, member=error.args[0]))
+        return whole.bind(lambda held: converted_value(tuple[str, ReferenceLighting], path, (name, held)))
 
     return read_bytes(path).bind(lambda data: catch(msgspec.json.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.UNREADABLE, path))).bind(named)
 
@@ -250,7 +370,7 @@ def write_setup(path: Path, lighting: ReferenceLighting, /) -> Outcome[Path]:
     return atomic_write(path, msgspec.json.format(msgspec.json.encode(lighting), indent=4))
 
 
-# --- [VALUES] ---------------------------------------------------------------------------
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
 LOOKS: Final = msgspec.json.decode(files().joinpath("reference_lighting.json").read_bytes(), type=dict[str, dict[str, dict[str, Any]]])
 _LIGHTING: Final = "imaging_reference_lighting"
@@ -284,6 +404,7 @@ __all__ = [
     "ReferenceDistribution",
     "ReferenceLighting",
     "Rim",
+    "fitted_lighting",
     "read_setup",
     "write_setup",
 ]

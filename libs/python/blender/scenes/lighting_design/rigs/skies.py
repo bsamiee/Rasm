@@ -61,10 +61,7 @@ class OvercastSky(Case, frozen=True, kw_only=True):
 
 
 class ClearSky(Case, frozen=True, kw_only=True):
-    """Scattered light of a sun, `stops` the exposure it alone gives a level card against the rig's.
-
-    `haze` is the optical depth of dust and mist straight up: 0.02 on a high mountain, 0.15 on a summer day, 0.45 over a city. `altitude` is meters above the sea.
-    """
+    """Scattered light of a sun, `stops` the exposure it alone gives a level card against the rig's, `haze` the optical depth of dust and mist straight up, 0.02 on a high mountain, 0.15 on a summer day and 0.45 over a city, and `altitude` meters above the sea."""
 
     file: ClassVar[None] = None
     sun: Angle = Angle(elevation=math.pi / 4.0)
@@ -85,24 +82,20 @@ class ClearSky(Case, frozen=True, kw_only=True):
         """Lux it puts on a level card."""
         return float(self.light[1] @ BT709_RGB_TO_XYZ[1])
 
-    @property
-    def haze_share(self) -> float:
-        """Share of that light which haze scatters, molecules giving the rest."""
-        return self.haze / (self.haze + 0.05)
-
-    @property
-    def haze_level(self) -> float:
-        """What `haze_light` puts on a level card."""
+    def scattered(self, air: NDArray[numpy.float64], /) -> tuple[float, NDArray[numpy.float64]]:
+        """Returns what a host multiplies its own air without haze by, and by primary what it multiplies `haze_light` by, for the lux of this sky. `air` is what the first puts on a level card by primary."""
         rises, height = PLACES[:, None], self.sun.elevation
         toward = math.sin(height) * rises + math.cos(height) * numpy.sqrt(1.0 - rises**2) * numpy.cos(PLACES * math.pi)
-        return 2.0 * math.pi * float((SHARES * PLACES) @ haze_light(toward, rises, ARRAYS) @ SHARES)
+        level = 2.0 * math.pi * float((SHARES * PLACES) @ haze_light(toward, rises, ARRAYS) @ SHARES)
+        clear = 0.05 / (self.haze + 0.05) * self.level / float(air @ BT709_RGB_TO_XYZ[1])
+        return clear, numpy.maximum(self.light[1] - clear * air, 0.0) / level
 
 
 class PhotographedSky(Case, frozen=True, kw_only=True):
     """Panorama of a sky with its surroundings, `stops` the exposure it alone gives a level card against the rig's.
 
-    `sun` is where its brightest light, a sun or a glow, stands around the target, and `bearing` where that light stands in the picture, from its middle toward its right.
-    `white_balance` is the temperature it was developed at. Light above `brightest`, in the picture's own units, is cut there, as a sun a lamp stands for. `level` is what the rest puts on a level card in those units, read from the file when a rig that leaves it out is placed.
+    `sun` is where its brightest light, a sun or a glow, stands around the target, and `bearing` where that light stands in the picture, from its middle toward its right. `white_balance` is the temperature it was developed at.
+    Light above `brightest`, in the picture's own units, is cut, as that of a sun a lamp stands for. `level` is what the rest puts on a level card in those units, read from the file when a rig that leaves it out is placed.
     """
 
     file: str
@@ -132,30 +125,22 @@ class PhotographedSky(Case, frozen=True, kw_only=True):
         def seen(plane: NDArray[numpy.float32], weights: NDArray[numpy.float64]) -> SkyPicture:
             (rows, columns), values = plane.shape[:2], numpy.nan_to_num(plane[..., :3].astype(numpy.float64), posinf=float(numpy.finfo(numpy.float16).max))
             across, up = numpy.meshgrid((numpy.arange(columns) + 0.5) / columns, (rows - numpy.arange(rows) - 0.5) / rows)
-            *ray, held = self.projection.to_ray((across, up, numpy.ones_like(across)), ARRAYS)
-            rays = numpy.stack(ray, axis=-1)
+            right, over, back, held = self.projection.to_ray((across, up, numpy.ones_like(across)), ARRAYS)
+            rays = numpy.stack((right, over, -back), axis=-1)
             down, beside = numpy.gradient(rays, axis=(0, 1))
             solid = numpy.linalg.norm(numpy.cross(beside, down), axis=-1) * held * (rays[..., 1] > 0.0)
             return SkyPicture(rays=rays, light=numpy.maximum(values, 0.0), solid=solid, weights=weights * self.balance)
 
-        plane = read_file(Path(self.file), config).bind(
-            lambda file: (
-                space_processor(config, file.colorspace, PyOpenColorIO.ROLE_SCENE_LINEAR)
-                .map(lambda cpu: file.transformed(cpu, PyOpenColorIO.ROLE_SCENE_LINEAR).rgba())
-                .bind(lambda pixels: fitted(pixels, (2048, 2048), filtername="box"))
-            )
-        )
-        return combined(plane, luma(config)).map(seen)
+        linear = PyOpenColorIO.ROLE_SCENE_LINEAR
+        pixels = read_file(Path(self.file), config).bind(lambda file: space_processor(config, file.colorspace, linear).map(lambda cpu: file.transformed(cpu, linear).rgba()))
+        return combined(pixels.bind(lambda plane: fitted(plane, (2048, 2048), filtername="box")), luma(config)).map(seen)
 
 
 type Sky = OvercastSky | ClearSky | PhotographedSky
 
 
 class SkyPicture(ArrayRecord, frozen=True, kw_only=True, eq=False):
-    """Light of a photographed sky by pixel: rays to the right, up and back from its middle, light, solid angle above the horizon, and what each primary weighs in luminance.
-
-    Angles count from the middle of the picture toward its right and from the horizon up.
-    """
+    """Light of a photographed sky by pixel: rays to the right, up and into its middle, which its angles count from, light, solid angle above the horizon, and what each primary weighs in luminance."""
 
     rays: NDArray[numpy.float64]
     light: NDArray[numpy.float64]
@@ -165,7 +150,7 @@ class SkyPicture(ArrayRecord, frozen=True, kw_only=True, eq=False):
     @property
     def glow(self) -> Angle:
         """Way to the middle of its light."""
-        return _way(self._middle(self.light @ self.weights))
+        return Angle.toward(*self._middle(self.light @ self.weights).tolist())
 
     def level(self, brightest: float | None) -> float:
         """Returns the light it puts on a level card with nothing brighter than a limit."""
@@ -179,7 +164,7 @@ class SkyPicture(ArrayRecord, frozen=True, kw_only=True, eq=False):
         apart = numpy.where(self.solid > 0.0, numpy.arccos(numpy.clip(self.rays @ toward, -1.0, 1.0)), math.pi)
         disc, ring = apart < math.radians(1.2), numpy.abs(apart - math.radians(1.6)) <= math.radians(0.4)
         beside = numpy.median(self.light[ring], axis=0) if ring.any() else numpy.zeros(3)
-        found = _way(toward), numpy.asarray(self.solid[disc] @ (self.light[disc] - beside), dtype=numpy.float64), float(beside.max())
+        found = Angle.toward(*toward.tolist()), numpy.asarray(self.solid[disc] @ (self.light[disc] - beside), dtype=numpy.float64), float(beside.max())
         return Some(found).filter(lambda _: float(luminance[disc].max(initial=0.0)) > contrast * float(beside @ self.weights))
 
     def _middle(self, luminance: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
@@ -190,19 +175,8 @@ class SkyPicture(ArrayRecord, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _way(ray: NDArray[numpy.float64], /) -> Angle:
-    right, up, back = ray.tolist()
-    return Angle.toward(right, up, -back)
-
-
 def haze_light[V: Elementwise, B](toward: V, rise: V, ns: Namespace[V, B], /) -> V:
-    """Returns the light haze scatters by direction, in units of its own: both lobes AERONET reads over cities and what is scattered more than once, longer toward the horizon as the way through it is.
-
-    Args:
-        toward: Cosine of the angle between the direction and the sun.
-        rise: Sine of the height, above zero.
-        ns: Namespace of the values, numpy or that of a node graph.
-    """
+    """Returns the light haze scatters by the cosine of the angle to the sun and the sine of the height, in units of its own: both lobes AERONET reads over cities and what is scattered more than once, more toward the horizon as the way through it is longer."""
 
     def lobe(share: float, anisotropy: float) -> V:
         apart = (1.0 + anisotropy**2) - 2.0 * anisotropy * toward

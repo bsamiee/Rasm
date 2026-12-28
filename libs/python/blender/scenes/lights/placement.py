@@ -180,7 +180,7 @@ def place_rig(
 
         kept = {RIG_LIGHTS: len(placed.lights), RIG_CARDS: len(placed.cards)}
         stale = tuple(item for row, count in kept.items() for item, tag in row.blocks(namespace, source=middle) if tag.slot is None or tag.slot >= count)
-        surface = None if placed.sky is None else sky_surface(placed.sky, at @ UPRIGHT.inverted())
+        surface = None if placed.sky is None else sky_surface(placed.sky, placed.strength, at @ UPRIGHT.inverted())
         parts = combined(
             accumulated(starmap(place_light, enumerate(placed.lights))), accumulated(starmap(place_card, enumerate(placed.cards))), place_sky(scene, surface, middle, namespace, scope=rollback)
         )
