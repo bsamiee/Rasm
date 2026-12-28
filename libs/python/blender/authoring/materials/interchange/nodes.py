@@ -109,10 +109,6 @@ def _smooth_minimum(a: Input, b: Input, distance: Input, /) -> Input:
     return arithmetic("MINIMUM", a, b) - share * share * share * arithmetic("MULTIPLY", distance, 1.0 / 6.0)
 
 
-def _snapped(value: Input, step: Input, /) -> Input:
-    return arithmetic("MULTIPLY", arithmetic("FLOOR", arithmetic("DIVIDE", value, step)), step)
-
-
 def _wrapped(value: Input, high: Input, low: Input, /) -> Input:
     span = arithmetic("SUBTRACT", high, low)
     return arithmetic("SUBTRACT", value, arithmetic("MULTIPLY", span, arithmetic("FLOOR", arithmetic("DIVIDE", arithmetic("SUBTRACT", value, low), span))))
@@ -125,7 +121,7 @@ _ARITHMETIC: Final[Mapping[str, Callable[..., Input]]] = MappingProxyType({
     "INVERSE_SQRT": lambda a: math("DIVIDE", 1.0, math("SQRT", a)),
     "COMPARE": lambda a, b, c: 1.0 - math("GREATER_THAN", abs(math("SUBTRACT", a, b)), math("MAXIMUM", c, 1e-5)),
     "TRUNC": _truncated,
-    "SNAP": _snapped,
+    "SNAP": lambda a, b: arithmetic("MULTIPLY", arithmetic("FLOOR", arithmetic("DIVIDE", a, b)), b),
     "WRAP": _wrapped,
     "MODULO": lambda a, b: arithmetic("SUBTRACT", a, arithmetic("MULTIPLY", b, _truncated(arithmetic("DIVIDE", a, b)))),
     "PINGPONG": lambda a, b: abs(math("FRACT", math("SUBTRACT", a, b) / math("MULTIPLY", b, 2.0)) * math("MULTIPLY", b, 2.0) - b),
@@ -213,14 +209,8 @@ def _shifted(given: Mapping[str, Input], _expr: Expr, /) -> Input:
 
 
 def _brightened(given: Mapping[str, Input], _expr: Expr, /) -> Input:
-    contrast = given["Contrast"]
-    gain, offset = math("ADD", contrast, 1.0), math("SUBTRACT", given["Bright"], math("MULTIPLY", contrast, 0.5))
+    gain, offset = math("ADD", given["Contrast"], 1.0), math("SUBTRACT", given["Bright"], math("MULTIPLY", given["Contrast"], 0.5))
     return vector_math("MAXIMUM", vector_math("ADD", vector_math("SCALE", given["Color"], gain), offset), (0.0, 0.0, 0.0))
-
-
-def _inverted(given: Mapping[str, Input], _expr: Expr, /) -> Input:
-    color = given["Color"]
-    return _blend(given["Fac"], color, vector_math("SUBTRACT", (1.0, 1.0, 1.0), color), bpy.types.NodeSocketColor)
 
 
 def _ramped(given: Mapping[str, Input], expr: Expr, /) -> Input:
@@ -247,7 +237,6 @@ def _ramped(given: Mapping[str, Input], expr: Expr, /) -> Input:
 def _curved(points: tuple[tuple[float, float], ...], value: Input, /, *, extended: bool) -> Input:
     """States a curve of straight segments as the sum of what each adds."""
     slopes = tuple((right - left) / (end - start) for (start, left), (end, right) in pairwise(points))
-    (origin, base), *_ = points
 
     def climbed(held: Input, row: tuple[int, float], /) -> Expr:
         index, slope = row
@@ -255,7 +244,7 @@ def _curved(points: tuple[tuple[float, float], ...], value: Input, /, *, extende
         high = 1e9 if extended and index == len(slopes) - 1 else points[index + 1][0]
         return arithmetic("ADD", held, arithmetic("SUBTRACT", _bounded(value, low, high), points[index][0]) * slope)
 
-    return reduce(climbed, enumerate(slopes), base) if slopes and origin is not None else base
+    return reduce(climbed, enumerate(slopes), points[0][1])
 
 
 def _drawn(given: Mapping[str, Input], expr: Expr, /) -> Input:
@@ -318,19 +307,11 @@ def _tilted(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out Normal Map strength and a DirectX green channel as a plain OpenGL normal."""
     if expr.members["space"] != "TANGENT":
         return None
-    signed = vector_math(
-        "SUBTRACT", vector_math("MULTIPLY", given["Color"], (2.0, -2.0 if expr.members["convention"] == "DIRECTX" else 2.0, 2.0)), (1.0, -1.0 if expr.members["convention"] == "DIRECTX" else 1.0, 1.0)
-    )
-    strength = given["Strength"]
-    flat = _bounded(strength, 0.0, 1.0)
-    lanes = (signed["X"] * strength, signed["Y"] * strength, 1.0 + (signed["Z"] - 1.0) * flat)
-    return Expr.of(
-        bpy.types.ShaderNodeNormalMap,
-        1.0,
-        vector_math("ADD", vector_math("SCALE", combine_xyz(*lanes), 0.5), (0.5, 0.5, 0.5)),
-        members={**expr.members, "convention": "OPENGL"},
-        socket_type=bpy.types.NodeSocketVector,
-    )
+    strength, up = given["Strength"], -1.0 if expr.members["convention"] == "DIRECTX" else 1.0
+    signed = vector_math("SUBTRACT", vector_math("MULTIPLY", given["Color"], (2.0, 2.0 * up, 2.0)), (1.0, up, 1.0))
+    lanes = combine_xyz(signed["X"] * strength, signed["Y"] * strength, 1.0 + (signed["Z"] - 1.0) * _bounded(strength, 0.0, 1.0))
+    plain = vector_math("ADD", vector_math("SCALE", lanes, 0.5), (0.5, 0.5, 0.5))
+    return Expr.of(bpy.types.ShaderNodeNormalMap, 1.0, plain, socket_type=bpy.types.NodeSocketVector, members=expr.members, convention="OPENGL")
 
 
 # --- [TEXTURES]
@@ -362,18 +343,8 @@ def _offset(seed: float, axes: int, /) -> tuple[float, float, float]:
 
 def fractal(point: Input, octaves: int, roughness: Input, lacunarity: Input, /, *, dimensions: str) -> Expr:
     """Places plain fractal noise, the sum both hosts compute alike."""
-    return Expr.of(
-        bpy.types.ShaderNodeTexNoise,
-        point,
-        1.0,
-        float(octaves - 1),
-        roughness,
-        lacunarity,
-        0.0,
-        socket="Fac",
-        socket_type=bpy.types.NodeSocketFloat,
-        members={"noise_dimensions": dimensions, "noise_type": "FBM", "normalize": False},
-    )
+    given, plain = (point, 1.0, float(octaves - 1), roughness, lacunarity, 0.0), {"noise_dimensions": dimensions, "noise_type": "FBM", "normalize": False}
+    return Expr.of(bpy.types.ShaderNodeTexNoise, *given, socket="Fac", socket_type=bpy.types.NodeSocketFloat, members=plain)
 
 
 def _noise(point: Input, detail: float, roughness: Input, lacunarity: Input, /, *, dimensions: str, normalize: bool) -> Expr:
@@ -444,11 +415,7 @@ def _waved(given: Mapping[str, Input], expr: Expr, /) -> Input:
 
 def _swirled(given: Mapping[str, Input], expr: Expr, /) -> Input:
     """Writes out Magic Texture, one trigonometric step for each level of its depth."""
-    point = (
-        vector_math("FLOORED_MODULO", vector_math("SCALE", given["Vector"], given["Scale"]), (2.0 * pi,) * 3)
-        if is_vector_operation("FLOORED_MODULO")
-        else vector_math("SCALE", given["Vector"], given["Scale"])
-    )
+    point = vector_math("SCALE", given["Vector"], given["Scale"])
     x, y, z = (point[axis] for axis in ("X", "Y", "Z"))
     gain, depth = given["Distortion"], int(expr.members["turbulence_depth"])
     a, b, c = math("SINE", (x + y + z) * 5.0), math("COSINE", (y - x - z) * 5.0), -math("COSINE", (z - x - y) * 5.0)
@@ -508,10 +475,8 @@ def _checked(given: Mapping[str, Input], expr: Expr, /) -> Input:
 
 def _facing(normal: Input, /) -> Expr:
     """Reads the cosine between the view and a normal, the shading normal unless one is linked."""
-    geometry = Expr.of(bpy.types.ShaderNodeNewGeometry, socket_type=bpy.types.NodeSocketVector)
-    return abs(
-        vector_math("DOT_PRODUCT", geometry.at("Incoming", bpy.types.NodeSocketVector), geometry.at("Normal", bpy.types.NodeSocketVector) if normal is None else vector_math("NORMALIZE", normal))
-    )
+    geometry = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Normal", socket_type=bpy.types.NodeSocketVector)
+    return abs(vector_math("DOT_PRODUCT", geometry.at("Incoming", bpy.types.NodeSocketVector), geometry if normal is None else vector_math("NORMALIZE", normal)))
 
 
 def _reflected(cosine: Expr, index: Input, /) -> Input:
@@ -632,7 +597,7 @@ COMPOSITES: Final[Mapping[type[bpy.types.Node], Composite]] = MappingProxyType({
     bpy.types.ShaderNodeMix: Composite(_blended),
     bpy.types.ShaderNodeHueSaturation: Composite(_shifted),
     bpy.types.ShaderNodeBrightContrast: Composite(_brightened),
-    bpy.types.ShaderNodeInvert: Composite(_inverted),
+    bpy.types.ShaderNodeInvert: Composite(lambda given, _: _blend(given["Fac"], given["Color"], vector_math("SUBTRACT", (1.0, 1.0, 1.0), given["Color"]), bpy.types.NodeSocketColor)),
     bpy.types.ShaderNodeValToRGB: Composite(_ramped),
     bpy.types.ShaderNodeFloatCurve: Composite(_drawn),
     bpy.types.ShaderNodeRGBCurve: Composite(_drawn),

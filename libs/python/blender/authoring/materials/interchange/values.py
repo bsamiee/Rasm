@@ -636,14 +636,7 @@ def placed_chart(coordinates: PortValue, /, *, scale: tuple[float, ...], locatio
     if numpy.allclose((*scale, *location, turn), (1.0, 1.0, 0.0, 0.0, 0.0), atol=1e-7):
         return coordinates
     at = uv_frame("")[0] if coordinates.term is None else coordinates.term
-    mapping = Expr(
-        kind=bpy.types.ShaderNodeMapping,
-        inputs=(("Vector", at), ("Location", (*location, 0.0)), ("Rotation", (0.0, 0.0, turn)), ("Scale", (*scale, 1.0))),
-        members={"vector_type": "POINT"},
-        socket="Vector",
-        socket_type=bpy.types.NodeSocketVector,
-    )
-    return PortValue(mapping)
+    return PortValue(Expr.of(bpy.types.ShaderNodeMapping, at, (*location, 0.0), (0.0, 0.0, turn), (*scale, 1.0), socket_type=bpy.types.NodeSocketVector, vector_type="POINT"))
 
 
 def widths(_scene: Scene, _node: Node, _kind: str, inputs: Inputs, /) -> PortValue:

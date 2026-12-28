@@ -269,7 +269,7 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
 
     def completed(context: HookContext, /) -> bool:
         stage = context.get_stage()
-        created = {path for path, blocks in context.get_prim_map().items() if any(isinstance(block, bpy.types.Material) for block in blocks)}
+        created = {path: held for path, blocks in context.get_prim_map().items() if (held := tuple(block for block in blocks if isinstance(block, bpy.types.Material)))}
 
         def outcome(path: object, /) -> Outcome[tuple[Fault, ...]]:
             if (held := installed.get(path)) is not None:
@@ -277,7 +277,17 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
             skipped = planned(shade.Material(usd.Stage.GetPrimAtPath(stage, path)))
             return skipped.bind(lambda _: Error(Fault.of(Reason.FAILED, str(path), "Blender kept its own reading of this material")))
 
-        seq.iter(lambda path: report(str(path), outcome(path)))(created | installed.keys())
+        def relit(path: object, material: bpy.types.Material, /) -> None:
+            """Restates the light of a Preview Surface Blender read itself, where the file states what 1 stands for."""
+            surface, *_ = shade.Material(usd.Stage.GetPrimAtPath(stage, path)).ComputeSurfaceSource()
+            light = surface.GetInput("emissiveColor") if surface else None
+            candela = light.GetAttr().GetCustomDataByKey(CANDELA) if light else None
+            for node in material.node_tree.nodes if candela is not None and material.node_tree is not None else ():
+                if isinstance(node, bpy.types.ShaderNodeBsdfPrincipled):
+                    node.inputs["Emission Strength"].default_value *= candela / REFERENCE_WHITE
+
+        seq.iter(lambda held: relit(*held))((path, material) for path, materials in created.items() if path not in installed for material in materials)
+        seq.iter(lambda path: report(str(path), outcome(path)))(created.keys() | installed.keys())
         return True
 
     return _hook(addon.name(bpy.types.USDHook, "materialx_import"), "MaterialX Import", material_import_poll=poll, on_material_import=install, on_import=completed)
