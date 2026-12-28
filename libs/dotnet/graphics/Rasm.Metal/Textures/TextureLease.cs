@@ -11,7 +11,7 @@ namespace Rasm.Metal.Textures;
 
 public readonly record struct TextureShape(PixelExtent Extent, MTLPixelFormat Format, MTLTextureUsage Usage);
 
-internal sealed class ResourceHold<T> : IDisposable where T : class, IMTLResource {
+internal sealed class ResourceHold<T> where T : class, IMTLResource {
     private readonly record struct Count(int Prior, int Current, bool Reusable);
 
     private readonly Func<T, bool, Unit>? _ended;
@@ -27,15 +27,15 @@ internal sealed class ResourceHold<T> : IDisposable where T : class, IMTLResourc
     internal static ResourceHold<T> Lent(T resource, IDisposable? owner)
         => new(resource, owner is null ? null : (_, _) => fun(owner.Dispose)());
 
-    internal ResourceHold<T>? Retained()
+    internal Option<ResourceHold<T>> Retained()
         => Volatile.Read(ref _released) is 0 && _count.Swap(static count => count.Current is > 0 and < int.MaxValue
                 ? count with { Prior = count.Current, Current = count.Current + 1 }
                 : count with { Prior = 0 }).Prior > 0
-            ? new ResourceHold<T>(Resource, _ended, _count)
-            : null;
+            ? Some(new ResourceHold<T>(Resource, _ended, _count))
+            : None;
 
-    internal T UsedBy(GpuCommands commands) {
-        ResourceHold<T> user = Retained() ?? throw new ObjectDisposedException(typeof(T).Name);
+    internal T UsedBy<TLease>(GpuCommands commands, Option<TLease> lease) where TLease : IDisposable {
+        TLease user = lease.IfNone(static () => throw new ObjectDisposedException(typeof(T).Name));
         try {
             ignore(commands.Keep(user));
             return Resource;
@@ -50,7 +50,7 @@ internal sealed class ResourceHold<T> : IDisposable where T : class, IMTLResourc
             ? Resource
             : throw new ObjectDisposedException(typeof(T).Name);
 
-    public void Dispose()
+    internal void Release()
         => ignore(Interlocked.Exchange(ref _released, 1) is 0
             && _count.Swap(static count => count with { Prior = count.Current, Current = count.Current - 1 }) is { Prior: 1, Reusable: var reusable }
                 ? _ended?.Invoke(Resource, reusable) ?? unit
@@ -80,7 +80,7 @@ public sealed class TextureLease : IGpuResource, IDisposable {
         => new(ResourceHold<IMTLTexture>.Lent(texture, owner),
             new TextureShape(texture.Dimensions.ThrowIfFail(), texture.PixelFormat, texture.Usage), digest);
 
-    public Option<TextureLease> Retain() => Optional(_hold.Retained()).Map(hold => new TextureLease(hold, Shape, Digest));
+    public Option<TextureLease> Retain() => _hold.Retained().Map(hold => new TextureLease(hold, Shape, Digest));
 
     [Description("Rows of a mapped texture, which the CPU reads and writes in place while no command uses it. A row holds whole texels, or their lanes one by one where T is one lane")]
     public unsafe Span2D<T> Texels<T>() where T : unmanaged {
@@ -89,12 +89,12 @@ public sealed class TextureLease : IGpuResource, IDisposable {
     }
 
     [Description("The texture, kept out of its pool until these commands end")]
-    public IMTLTexture UsedBy(GpuCommands commands) => _hold.UsedBy(commands);
+    public IMTLTexture UsedBy(GpuCommands commands) => _hold.UsedBy(commands, Retain());
 
     [Description("The texture, for commands that retain it and nobody can wait for. Its pool lets go of it with the last lease and never reuses it")]
     public IMTLTexture Detached() => _hold.Detached();
 
-    public void Dispose() => _hold.Dispose();
+    public void Dispose() => _hold.Release();
 }
 
 public sealed class BufferLease : IGpuResource, IDisposable {
@@ -114,13 +114,13 @@ public sealed class BufferLease : IGpuResource, IDisposable {
     public static BufferLease Lent(IMTLBuffer buffer, Option<UInt128> digest = default, IDisposable? owner = null)
         => new(ResourceHold<IMTLBuffer>.Lent(buffer, owner), buffer.Length, digest);
 
-    public Option<BufferLease> Retain() => Optional(_hold.Retained()).Map(hold => new BufferLease(hold, Length, Digest));
+    public Option<BufferLease> Retain() => _hold.Retained().Map(hold => new BufferLease(hold, Length, Digest));
 
     [Description("The buffer, kept out of its pool until these commands end")]
-    public IMTLBuffer UsedBy(GpuCommands commands) => _hold.UsedBy(commands);
+    public IMTLBuffer UsedBy(GpuCommands commands) => _hold.UsedBy(commands, Retain());
 
     [Description("The buffer, for commands that retain it and nobody can wait for. Its pool lets go of it with the last lease and never reuses it")]
     public IMTLBuffer Detached() => _hold.Detached();
 
-    public void Dispose() => _hold.Dispose();
+    public void Dispose() => _hold.Release();
 }
