@@ -254,7 +254,7 @@ public closed record Healing : IEffect<Healing> {
         [Description("Direction of the courses patches are taken from, as of brick")] public Angle Course { get; init; } = Angle.Zero;
         [Description("Distance a patch may lie beside its own course. Everywhere within reach when unset")] public Option<ShortSideLength> Aside { get; init; }
         [Description("Pixels from the middle of a patch to its side")][Range(1, 4)] public int Radius { get; init; } = 3;
-        [Description("How freely patches that fit less well are mixed in")][Range(0f, 16f)] [Usual(0.2d, 1d)] public float Spread { get; init; } = 0.5f;
+        [Description("How freely patches that fit less well are mixed in")][Range(0f, 16f)][Usual(0.2d, 1d)] public float Spread { get; init; } = 0.5f;
         [Description("Rounds of search at each size")][Range(1, 8)] public int Rounds { get; init; } = 3;
         [Description("Where patches may be taken from")] public Coverage Source { get; init; } = Coverage.Whole;
         public int Seed { get; init; }
@@ -433,7 +433,7 @@ public closed record Deblurring : IEffect<Deblurring> {
     public sealed record Shake : Deblurring {
         public ShortSideLength Length { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(12d));
         [Description("Way it moved, clockwise from the right")] public Angle Direction { get; init; } = Angle.Zero;
-        [Description("Turn of the camera about the middle of the picture in that time, clockwise")][Range(-0.5d, 0.5d)] [Usual(-0.02d, 0.02d)] public Angle Turn { get; init; } = Angle.Zero;
+        [Description("Turn of the camera about the middle of the picture in that time, clockwise")][Range(-0.5d, 0.5d)][Usual(-0.02d, 0.02d)] public Angle Turn { get; init; } = Angle.Zero;
     }
 
     [Description("A lens sharp in the middle and soft in the corners, as a curved field of focus leaves it")]
@@ -443,8 +443,8 @@ public closed record Deblurring : IEffect<Deblurring> {
 
     [Description("A blur seen in the picture itself, as a cut around what became of one lamp or star")]
     public sealed record Pictured([property: Description("Picture of what became of one point of light, no more than 255 pixels a side")] Option<string> Path = default) : Deblurring, IDomains<Pictured> {
-        [Description("Areas across the picture whose blurs lie side by side in that one, as a chart of lamps shows them")][Range(1, 64)] [Usual(1d, 9d)] public int Columns { get; init; } = 1;
-        [Description("Areas down the picture")][Range(1, 64)] [Usual(1d, 9d)] public int Rows { get; init; } = 1;
+        [Description("Areas across the picture whose blurs lie side by side in that one, as a chart of lamps shows them")][Range(1, 64)][Usual(1d, 9d)] public int Columns { get; init; } = 1;
+        [Description("Areas down the picture")][Range(1, 64)][Usual(1d, 9d)] public int Rows { get; init; } = 1;
 
         public static Seq<DomainRule<Pictured>> Domains { get; } = [DomainRule.Of(static (Pictured state) => state.Path, static _ => EffectFiles.Picture)];
     }
@@ -573,10 +573,13 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
            let grounds = color.Map(Picture (texel) => new Picture.Filtered(new Picture.Positional(texel, new PositionalOperation.AlphaConversion(AlphaConvention.Associated)), new ImageFilter.Scale(context.Extent, Resampling.Nearest))).ToSeq()
                + image.Map(frame => new PictureSequence(frame.Extent, 1d, _ => Picture.Of(frame, context.Encoding)).Covering(0, context.Extent)).ToSeq()
            let scene = grounds.Head.Map(ground => grounds.Tail.Fold(ground, static (below, layer) => BlendingMode.Normal.Composite(below, layer, 1f, [])))
-           from shown in context.Playback.Filter(_ => Steady).Match(
+           from shown in context.Playback.Filter(_ => Steady).Match<Fin<Option<Picture>>>(
                Some: shot => Streamed(input, shot.Rate, context).Bind(found => found.Traverse(frame => Shown(input, frame.Settings, parts => context.Generated(frame with { Settings = parts }), scene, context)).As()),
-               None: () => Parted(input, context).Bind(found => found.Traverse((ForegroundFilter settings) => Shown(input, settings, (ForegroundFilter parts) => new Picture.Filtered(input, parts), scene, context)).As()))
+               None: () => Still(input, scene, context))
            select shown.Map(static picture => (EffectResult)picture);
+
+    private Fin<Option<Picture>> Still(Picture input, Option<Picture> scene, EffectContext context)
+        => Parted(input, context).Bind(found => found.Traverse(settings => Shown(input, settings, parts => new Picture.Filtered(input, parts), scene, context)).As());
 
     private Fin<Option<ForegroundFilter>> Parted(Picture input, EffectContext context) => Matte.Plane(input, context).Map(plane => plane.Map(matte => new ForegroundFilter(matte, Edge)));
 
