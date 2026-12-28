@@ -1,6 +1,5 @@
 """Cryptomatte EXR finishing and layered document assembly."""
 
-from collections.abc import Callable
 import functools
 import itertools
 from pathlib import Path
@@ -15,7 +14,7 @@ from numpy.typing import NDArray
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason
 from rasm.rasters.files.buffers import Depth, unassociated
-from rasm.rasters.files.cryptomatte import Matte
+from rasm.rasters.files.cryptomatte import Matte, Ranks
 from rasm.rasters.files.documents import Document, LayerGroup, PixelLayer
 from rasm.rasters.files.formats import Deflate, Storage
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
@@ -48,14 +47,14 @@ def exported(scene: bpy.types.Scene, file: Written, addon: Addon) -> Outcome[Non
             .map(str)
             .filter_with(lambda target: target != file.path, lambda target: Fault.of(BlenderReason.TAKEN, target, member=file.path))
             .bind(
-                lambda target: matte.sampler().bind(
-                    lambda coverage: Multilayer.written(
+                lambda target: matte.read().bind(
+                    lambda ranks: Multilayer.written(
                         Path(target),
                         tuple((Pass(layer=name, channels=("R", "G", "B", "A"), role=PassRole.COLOR),) for name in known),
                         Storage(depth=Depth.HALF, compression=Some(Deflate())),
                         (spec.width, spec.height),
                         addon.manifest.stamp,
-                        lambda held: Ok(coverage(frozenset({held.layer}))[..., None] * numpy.asarray((*known[held.layer], 1.0), dtype=numpy.float32)),
+                        lambda held: Ok(ranks.coverage({held.layer})[..., None] * numpy.asarray((*known[held.layer], 1.0), dtype=numpy.float32)),
                     )
                 )
             )
@@ -89,11 +88,9 @@ def document(_addon: Addon, scene: bpy.types.Scene, frame: Multilayer, depth: De
             )
 
         def covered(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> Outcome[tuple[LayerGroup, Option[NDArray[numpy.float32]]]]:
-            def assembled(coverage: Callable[[frozenset[str]], NDArray[numpy.float32]]) -> Outcome[tuple[LayerGroup, Option[NDArray[numpy.float32]]]]:
+            def assembled(ranks: Ranks) -> Outcome[tuple[LayerGroup, Option[NDArray[numpy.float32]]]]:
                 rows = tuple(
-                    (name, (shown.r, shown.g, shown.b), coverage(frozenset({name})))
-                    for name, _, color in named_entities(layer, entity)
-                    for shown in (mathutils.Color(color).from_scene_linear_to_srgb(),)
+                    (name, (shown.r, shown.g, shown.b), ranks.coverage({name})) for name, _, color in named_entities(layer, entity) for shown in (mathutils.Color(color).from_scene_linear_to_srgb(),)
                 )
                 return accumulated(itertools.starmap(layered, rows)).map(
                     lambda layers: (
@@ -104,7 +101,7 @@ def document(_addon: Addon, scene: bpy.types.Scene, frame: Multilayer, depth: De
                     )
                 )
 
-            return matte.sampler().bind(assembled)
+            return matte.read().bind(assembled)
 
         return located_matte(scene, matte).bind(lambda pair: covered(*pair))
 
