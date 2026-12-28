@@ -58,15 +58,19 @@ constant uint material_absent [[function_constant(2)]];
 template <typename Stage>
 struct Stage_controls {
     const device Stage& record;
-    constant material_following& following;
+    constant material_following* following MEANING("Null where no control follows a field, as its buffer is not bound then");
     uint texel;
 
+    auto controls() const -> Steps<field_controls_limit> { return Steps<field_controls_limit>(material_is_varied ? following->controls.count : 0U); }
+
+    auto carried() const -> uint { return material_is_varied && material_is_carried ? following->followed.count : 0U; }
+
     auto sampled(const uint entry) const -> Field_sample {
-        const material_followed followed = following.followed.first[entry];
+        const material_followed followed = following->followed.first[entry];
         return followed.samples[followed.each * texel];
     }
 
-    auto level(const uint entry) const -> Dual<2> { return sampled(entry).lane(following.followed.first[entry].lane); }
+    auto level(const uint entry) const -> Dual<2> { return sampled(entry).lane(following->followed.first[entry].lane); }
 
     static auto change(const Dual<2> level) -> float { return metal::sqrt(metal::length_squared(level.slope) + level.slope_variance()); }
 
@@ -75,69 +79,61 @@ struct Stage_controls {
         return metal::max(change(level), least_change * metal::abs(level.value));
     }
 
-    auto carried() const -> uint { return material_is_carried ? following.followed.count : 0U; }
-
     auto hidden_share() const -> float {
-        return fold(Steps<field_controls_limit>(following.controls.count), 0.0F, [&](const uint index, const float held) {
-            const field_control control = following.controls.first[index];
+        return fold(controls(), 0.0F, [&](const uint index, const float held) {
+            const field_control control = following->controls.first[index];
             const auto found = [&] { return control.hidden(sampled(control.field - 1U), [&](const uint knot) { return control.response.knots.first[knot]; }); };
             return control.offset == __builtin_offsetof(Stage, share) && control.rows == 0U ? found() : held;
         });
     }
 
-    [[gnu::always_inline]] auto at(const uint moved, const float step) const -> Stage {
-        Stage own = record;
+    MEANING("Writes what its fields say here into a copy of the record, the controls of one of them moved on by a step of it") auto follow(thread Stage& own, const uint moved, const float step) const
+        -> void {
         thread uchar* const bytes = reinterpret_cast<thread uchar*>(&own);
-        each(Steps<field_controls_limit>(following.controls.count), [&](const uint index) {
-            const field_control control = following.controls.first[index];
+        each(controls(), [&](const uint index) {
+            const field_control control = following->controls.first[index];
             const uint entry = control.field - 1U;
             const Field_sample sample = sampled(entry);
             const auto knots = [&](const uint knot) { return control.response.knots.first[knot]; };
             const bool moves = entry == moved && (control.scalar == parameter_scalar_float32 || control.scalar == parameter_scalar_float16);
             control.store(control(sample, knots, moves ? step : 0.0F), bytes);
         });
-        return own;
     }
 };
 
-struct Surface_places {
-    Surface_location site;
-    Surface_location stock;
-    Surface_location within;
+MEANING("Where a surface is read: at its texel, or in the middle of the piece there or of the whole, by steps as wide as either. The whole of an object is read at its origin") struct Read_place {
+    const thread Surface_state& held;
+    constant material_region& region;
+    field_reach reach;
 
-    MEANING("Where a surface is read: at its texel, or in the middle of the piece there or of the whole, by steps as wide as either. The whole of an object is read at its origin")
-    [[gnu::always_inline]] static auto
-    of(const thread Surface_state& held, const field_reach reach, const constant material_region& region) -> Surface_places {
-        const Surface_location within = held.unit.within;
+    auto once() const -> bool { return reach == field_reach_piece || reach == field_reach_surface; }
+
+    auto site() const -> Surface_location { return over(held.site); }
+
+    auto stock() const -> Surface_location { return over(held.stock); }
+
+    auto within() const -> Surface_location { return once() && !pieced() ? whole() * float3(1.0F, -1.0F, 1.0F) : over(held.unit.within); }
+
+private:
+    auto pieced() const -> bool { return reach == field_reach_piece && present(float3(held.unit.half_extent).xy); }
+
+    auto over(const Surface_location& at) const -> Surface_location { return pieced() ? middle(at) : once() ? whole() : at; }
+
+    auto middle(const Surface_location& at) const -> Surface_location {
         const float2 half_extent = float3(held.unit.half_extent).xy;
-        const auto piece = [&]() __attribute__((always_inline)) -> Surface_places {
-            const metal::float2x3 rates = reciprocal_steps(within);
-            const float2 back = within.point * rates;
-            const float2 along = 2.0F * half_extent.x * float2(rates[0].x, rates[1].x);
-            const float2 up = 2.0F * half_extent.y * float2(rates[0].y, rates[1].y);
-            const float2 down = metal::determinant(metal::float2x2(along, up)) < 0.0F ? -up : up;
-            const auto over = [&](const Surface_location at) __attribute__((always_inline)) {
-                const metal::float2x3 steps(at.dx, at.dy);
-                return with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy>(at, at.point - steps * back, steps * along, steps * down);
-            };
-            return {over(held.site), over(held.stock), over(within)};
-        };
-        const auto surface = [&]() __attribute__((always_inline)) -> Surface_places {
-            const bool solid = region.solid != 0U || held.surroundings.rightward * held.site.outward < 0.0F;
-            const float2 size = solid ? float2(0.0F) : size_of(region);
-            const Surface_location whole = tiled(placed(planar(float3(0.5F * size, 0.0F), size), region), region);
-            return {whole, whole, whole * float3(1.0F, -1.0F, 1.0F)};
-        };
-        switch (reach) {
-        case field_reach_piece:
-            return present(half_extent) ? piece() : surface();
-        case field_reach_surface:
-            return surface();
-        case field_reach_texel:
-        case field_reach_element:
-        case field_reach_strand:
-            return {held.site, held.stock, within};
-        }
+        const metal::float2x3 rates = reciprocal_steps(held.unit.within);
+        const float2 back = held.unit.within.point * rates;
+        const float2 along = 2.0F * half_extent.x * float2(rates[0].x, rates[1].x);
+        const float2 up = 2.0F * half_extent.y * float2(rates[0].y, rates[1].y);
+        const float2 down = metal::determinant(metal::float2x2(along, up)) < 0.0F ? -up : up;
+        const metal::float2x3 steps(at.dx, at.dy);
+        return with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy>(at, at.point - steps * back, steps * along, steps * down);
+    }
+
+    auto whole() const -> Surface_location {
+        const bool solid = region.solid != 0U || held.surroundings.rightward * held.site.outward < 0.0F;
+        const float2 size = solid ? float2(0.0F) : size_of(region);
+        return tiled(placed(planar(float3(0.5F * size, 0.0F), size), region), region);
     }
 };
 
@@ -152,22 +148,22 @@ struct Material_host {
     constant material_supply_row* supplies;
     field_reach reach MEANING("field_reach_piece or field_reach_surface where a field is read once for either");
 
-    auto once() const -> bool { return reach == field_reach_piece || reach == field_reach_surface; }
+    auto place() const -> Read_place { return {held, region, reach}; }
+
+    auto once() const -> bool { return place().once(); }
 
     auto extent() const -> float2 { return textures.extent(); }
 
     auto picture(const uint slot) const -> Texture_picture { return textures.picture(slot); }
 
-    [[gnu::always_inline]] auto places() const -> Surface_places { return Surface_places::of(held, reach, region); }
-
-    [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site {
+    [[gnu::always_inline]] auto placed(const Field_site& at, const field_basis basis) const -> Field_site {
         switch (basis) {
         case field_basis_site:
             return at;
         case field_basis_stock:
-            return Field_site(places().stock, at.time, at.shutter);
+            return Field_site(place().stock(), at.time, at.shutter);
         case field_basis_piece:
-            return Field_site(places().within, at.time, at.shutter);
+            return Field_site(place().within(), at.time, at.shutter);
         case field_basis_frame:
         case field_basis_side:
             return textures.placed(Field_site(within(at.location(), region), at.time, at.shutter), basis);
@@ -175,36 +171,36 @@ struct Material_host {
     }
 
     [[gnu::always_inline]] auto surface(const uint number) const -> Surface_state {
-        const Surface_state own = number != 0U ? surfaces[number - 1U].texels[texel.index] : held;
-        const auto whole = [&]() __attribute__((always_inline)) {
-            const Surface_places there = Surface_places::of(own, reach, region);
-            return own.with<&Surface_state::site, &Surface_state::stock, &Surface_state::unit>(there.site, there.stock, with<&Surface_unit::within>(own.unit, there.within));
-        };
-        return once() ? whole() : own;
+        return by_reference([&]() -> Surface_state {
+            Surface_state own = number != 0U ? surfaces[number - 1U].texels[texel.index] : held;
+            once() ? seat(own) : void();
+            return own;
+        });
     }
 
-    MEANING("A property its relief was measured for within a radius, with what is known of the object there. The sky holds the share open in its fourth lane. Once for a piece it is the mean over it")
-    [[gnu::always_inline]] auto
+    MEANING("A property its relief was measured for within a radius, with what is known of the object there. The sky holds the share open in its fourth lane. Once for a piece it is the mean over "
+            "it") auto
     measured(const shading_texture_table map, const shading_texture_table pieces, const uint property, const float radius) const -> Field_sample {
         const bool opens = property == uint(material_property_sky);
         const bool counted = once() && !metal::is_null_texture(pieces);
         const Supplied whole = counted ? Piece_means{pieces}.of(reach == field_reach_piece && present(float3(held.unit.half_extent).xy) ? held.element : 0U) : Supplied{{}, 0.0F};
         const auto read = [&]() __attribute__((always_inline)) {
-            const Surface_location site = places().site;
+            const Surface_location site = place().site();
             const Surface_location there = within(site, region);
             const bool middle = once() && region.solid == 0U;
             const Raster_place seat = middle ? Raster_place::of(there, region) : raster_place(texel.pixel, site, region);
-            const auto beside = [&] {
+            const auto beside = [&]() __attribute__((always_inline)) {
                 const auto found = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
                 return collected<4>([&](const uint lane) { return seat.seen(found[lane]); });
             };
-            const auto over = [&] {
+            const auto over = [&]() __attribute__((always_inline)) {
                 const auto found = middle ? spanning_duals(map, seat, region) : beside();
                 return collected<4>([&](const uint lane) { return found[lane] * (opens && lane == 1U ? -1.0F : 1.0F); });
             };
-            const auto paged = [&] {
+            const auto paged = [&]() __attribute__((always_inline)) {
                 const uint side = once() ? 4U : 1U;
-                return mean_over(side, [&](const float2 apart) { return pages().seen(map, there.shifted(there.dx * apart.x + there.dy * apart.y).widened(1.0F / float(side))); });
+                return mean_over(
+                    side, [&](const float2 apart) __attribute__((always_inline)) { return pages().seen(map, there.shifted(there.dx * apart.x + there.dy * apart.y).widened(1.0F / float(side))); });
             };
             const auto relief = metal::is_null_texture(map) ? held_lanes(flat_relief(property)) : material_has_points() ? paged() : over();
             return Supplies{supplies, seat, region}.measured(property, radius, relief);
@@ -212,15 +208,27 @@ struct Material_host {
         const auto lanes = whole.share.value > 0.0F ? whole.lanes : read();
         return {lanes[0], lanes[1], lanes[2], lanes[3]};
     }
+
+private:
+    MEANING("Moves a surface to the middle it is read at") auto seat(thread Surface_state& own) const -> void {
+        const Read_place there{own, region, reach};
+        const Surface_location site = there.site();
+        const Surface_location stock = there.stock();
+        own.unit.within = there.within();
+        own.site = site;
+        own.stock = stock;
+    }
 };
 
 template <typename Pages>
 Material_host(const thread Surface_state&, const device material_held_surface*, constant material_region&, Field_textures, Bake_pixel, Pages, constant material_supply_row*, field_reach)
     -> Material_host<Pages>;
 
-struct Carried_relief {
-    Dual<2> height;
+struct Followed_relief {
+    Dual<2> height MEANING("What the fields that change here add to the height of the body");
     Dual<2> coat;
+    bool leans MEANING("Whether the stage states its slope itself, so that no field adds to it") = false;
+    bool counts MEANING("Whether it states itself what lies on the ground after it") = false;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -228,78 +236,84 @@ struct Carried_relief {
 template <typename Pages>
 [[gnu::always_inline]] static inline auto sited_once(const thread Material_host<Pages>& host, const Field_site at, const field_reach reach) -> Sited_host<Material_host<Pages>> {
     const auto own = with<&Material_host<Pages>::reach>(host, field_reach(metal::max(uint(host.reach), uint(reach))));
-    return {own, Field_site(own.places().site, at.time, at.shutter)};
+    return {own, Field_site(own.place().site(), at.time, at.shutter)};
 }
 
-template <auto... Part, typename Stage>
-[[gnu::always_inline]] static inline auto stated(Stage own) -> Stage {
+// --- [STAGES]
+
+template <typename Stage>
+static inline auto leaning(const Stage& own, const int) -> decltype(own.leans()) {
+    return own.leans();
+}
+
+template <typename Stage>
+static inline auto leaning(const Stage&, const long) -> bool {
+    return false;
+}
+
+template <typename Stage>
+static inline auto counting(const Stage& own, const int) -> decltype(own.counts()) {
+    return own.counts();
+}
+
+template <typename Stage>
+static inline auto counting(const Stage&, const long) -> bool {
+    return false;
+}
+
+MEANING("Clears the parts of a record that do nothing, beside the text that runs it, so that the compiler drops them there") template <auto... Part, typename Stage>
+static inline auto clear([[maybe_unused]] thread Stage& own) -> void {
     [[maybe_unused]] uint left = is_function_constant_defined(material_absent) ? material_absent : 0U;
     ((void((left & 1U) != 0U ? void(own.*Part = {}) : void()), left >>= 1U), ...);
-    return own;
 }
 
-template <typename Own>
-[[gnu::always_inline]] static inline auto leaning(const Own own, const int) -> decltype(own().leans()) {
-    return own().leans();
-}
-
-template <typename Own>
-[[gnu::always_inline]] static inline auto leaning(const Own, const long) -> bool {
-    return false;
-}
-
-MEANING("Whether a stage states itself what lies on the ground after it") template <typename Own>
-[[gnu::always_inline]] static inline auto counting(const Own own, const int) -> decltype(own().counts()) {
-    return own().counts();
-}
-
-template <typename Own>
-[[gnu::always_inline]] static inline auto counting(const Own, const long) -> bool {
-    return false;
-}
-
-template <typename Stage, typename Form>
-[[gnu::always_inline]] static inline auto formed_following(const Stage_controls<Stage> controls, device Surface_state& after, const Form form) -> void {
-    const bool leans = leaning([&] { return controls.at(~0U, 0.0F); }, 0);
-    const uint moves = leans ? 0U : controls.carried();
-    const Carried_relief carried = fold(Steps<field_controls_limit + 1U>(moves + 1U), Carried_relief{}, [&](const uint round, const Carried_relief held) __attribute__((always_inline)) {
-        const uint entry = round - 1U;
-        const Dual<2> level = round > 0U ? controls.level(entry) : Dual<2>();
-        const float step = controls.step(level);
-        const auto moved = [&]() __attribute__((always_inline)) -> Carried_relief {
-            const Surface_state found = form(controls.at(entry, step));
-            const auto settled = [&]() -> Carried_relief {
-                const Dual<2> height = after.height;
-                const Dual<2> coat = after.coat;
-                const bool same = found.element == after.element && found.constituent == after.constituent;
-                const float2 rate = float(same) * float2(found.height.value - height.value, found.coat.value - coat.value) / step;
-                return {held.height + level.mapped(0.0F, rate.x), held.coat + level.mapped(0.0F, rate.y)};
+MEANING("Runs a stage once by the record its fields state here, then once more for each field that changes here, with that field moved on by a step. Every round has a record of its own to "
+        "change") template <typename Stage, typename State, typename Round, typename... Continue>
+static inline auto fold_followed(const Stage_controls<Stage> controls, const State start, const Round run, const Continue... continuing) -> State {
+    return fold(
+        Steps<field_controls_limit + 1U>(controls.carried() + 1U),
+        start,
+        [&](const uint round, const State held) {
+            const uint entry = round - 1U;
+            const Dual<2> level = round > 0U ? controls.level(entry) : Dual<2>();
+            const float step = controls.step(level);
+            const auto moved = [&] {
+                Stage own = controls.record;
+                material_is_varied ? controls.follow(own, entry, step) : void();
+                return run(own, round, level, step, held);
             };
-            const auto kept = [&]() -> Carried_relief {
-                after = found;
-                return held;
-            };
-            return round > 0U ? settled() : kept();
+            return round == 0U || controls.change(level) > 0.0F ? moved() : held;
+        },
+        continuing...);
+}
+
+MEANING("Forms a stage into its texel, and tells whether it states itself what lies on the ground after it") template <auto... Part, typename Stage, typename Form>
+static inline auto formed_following(const Stage_controls<Stage> controls, device Surface_state& after, const Form form) -> bool {
+    const auto formed = [&](thread Stage& own, const uint round, const Dual<2> level, const float step, const Followed_relief held) -> Followed_relief {
+        clear<Part...>(own);
+        const Surface_state found = form(own);
+        const auto settled = [&]() -> Followed_relief {
+            const Dual<2> height = after.height;
+            const Dual<2> coat = after.coat;
+            const bool same = found.element == after.element && found.constituent == after.constituent;
+            const float2 rate = float(same) * float2(found.height.value - height.value, found.coat.value - coat.value) / step;
+            return {held.height + level.mapped(0.0F, rate.x), held.coat + level.mapped(0.0F, rate.y), held.leans, held.counts};
         };
-        return round == 0U || controls.change(level) > 0.0F ? moved() : held;
-    });
+        const auto kept = [&]() -> Followed_relief {
+            after = found;
+            return {Dual<2>(), Dual<2>(), leaning(own, 0), counting(own, 0)};
+        };
+        return round > 0U ? settled() : kept();
+    };
+    const Followed_relief carried = fold_followed(controls, Followed_relief{}, formed, [](const Followed_relief held) { return !held.leans; });
     const auto carry = [&] {
         const Dual<2> height = after.height;
         const Dual<2> coat = after.coat;
         after.height = height + carried.height;
         after.coat = coat + carried.coat;
     };
-    moves > 0U ? carry() : void();
-}
-
-template <auto... Part, typename Stage>
-[[gnu::always_inline]] static inline auto depth_following(const Stage_controls<Stage> controls, const Surface_state held, const Dual<2> depth) -> Dual<2> {
-    return fold(Steps<field_controls_limit>(controls.carried()), depth, [&](const uint entry, const Dual<2> sum) __attribute__((always_inline)) {
-        const Dual<2> level = controls.level(entry);
-        const float step = controls.step(level);
-        const auto moved = [&]() __attribute__((always_inline)) { return sum + level.mapped(0.0F, (stated<Part...>(controls.at(entry, step)).lost(held).depth.value - depth.value) / step); };
-        return controls.change(level) > 0.0F ? moved() : sum;
-    });
+    controls.carried() > 0U && !carried.leans ? carry() : void();
+    return carried.counts;
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -312,28 +326,26 @@ template <bool Loses, typename Stage, auto... Part>
     const device Surface_state* second [[buffer(5)]],
     constant material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]]) {
     const uint index = Bake_pixel{region}.index;
+    const Stage_controls<Stage> controls{record, material_is_varied ? &following : nullptr, index};
     const auto past = [&] { return Stage_history{history, index}; };
-    const auto run = [&]() __attribute__((always_inline)) {
+    const auto run = [&] {
         const Surface_location stock = state[index].stock;
         const Dual<2> ground = state[index].coat;
         const Dual<2> bed = state[index].bed;
         const Surface_state held = material_has_losses ? past().given(state[index]) : state[index];
         const auto form = [&](const Stage& own) __attribute__((always_inline)) {
-            const Stage whole = stated<Part...>(own);
             if constexpr (Loses) {
-                return finished(whole, held, past());
+                return finished(own, held, past());
             } else if constexpr (Stage::surfaces == 2U) {
-                const float hidden = material_is_varied ? Stage_controls<Stage>{record, following, index}.hidden_share() : 0.0F;
                 const bool spans = material_has_losses ? history.second_level != nullptr : false;
-                const auto evened = [&]() __attribute__((always_inline)) { return broadened(whole, held, second[index], history.level[index], history.second_level[index], 0); };
-                return whole(held, spans ? evened() : second[index], with<&Dual<2>::variance>(Dual<2>(whole.share), hidden));
+                const auto evened = [&]() __attribute__((always_inline)) { return broadened(own, held, second[index], history.level[index], history.second_level[index], 0); };
+                return own(held, spans ? evened() : second[index], with<&Dual<2>::variance>(Dual<2>(own.share), controls.hidden_share()));
             } else {
-                return whole(held);
+                return own(held);
             }
         };
-        material_is_varied ? formed_following(Stage_controls<Stage>{record, following, index}, state[index], form) : void(state[index] = form(record));
-        const auto followed = [&]() -> Stage { return material_is_varied ? Stage_controls<Stage>{record, following, index}.at(~0U, 0.0F) : Stage(record); };
-        Loses || counting(followed, 0) ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
+        const bool counts = formed_following<Part...>(controls, state[index], form);
+        Loses || counts ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
         material_has_losses ? past().settle(stock, ground, held.stock, state[index]) : void();
     };
     const bool skips = material_has_losses ? past().skipped() : false;
@@ -348,11 +360,18 @@ template <typename Stage, auto... Part>
     device material_stored_loss* losses [[buffer(4)]],
     device Surface_location* places [[buffer(5)]]) {
     const uint index = Bake_pixel{region}.index;
+    const Stage_controls<Stage> controls{record, material_is_varied ? &following : nullptr, index};
     const Surface_state held = before[index];
-    const auto controls = [&] { return Stage_controls<Stage>{record, following, index}; };
-    const Surface_loss loss = material_is_varied ? stated<Part...>(controls().at(~0U, 0.0F)).lost(held) : stated<Part...>(Stage(record)).lost(held);
-    losses[index] = material_stored_loss::of(material_is_varied ? depth_following<Part...>(controls(), held, loss.depth) : loss.depth, loss.struck);
-    Stage::moves ? void(places[index] = loss.site) : void();
+    losses[index] =
+        fold_followed(controls, material_stored_loss{}, [&](thread Stage& own, const uint round, const Dual<2> level, const float step, const material_stored_loss taken) -> material_stored_loss {
+            clear<Part...>(own);
+            const Surface_loss loss = own.lost(held);
+            const auto begun = [&] {
+                Stage::moves ? void(places[index] = loss.site) : void();
+                return material_stored_loss::of(loss.depth, loss.struck);
+            };
+            return round > 0U ? material_stored_loss::of(taken.field() + level.mapped(0.0F, (loss.depth.value - taken.depth.x) / step), taken.struck) : begun();
+        });
 }
 
 template <typename... Type>
@@ -371,10 +390,10 @@ template <typename... Type>
     const Bake_pixel texel{region};
     const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
     const auto past = [&] { return Stage_history{history, texel.index}; };
-    const auto run = [&]() __attribute__((always_inline)) {
+    const auto run = [&] {
         const Surface_state held = material_has_losses ? past().given(before[texel.index]) : before[texel.index];
         const Material_host host{held, surfaces, region, Field_textures::behind(chain, size_of(region)), texel, pages, supplies, reach};
-        fields_taken(chain, Field_types<Type...>{}, Field_site(host.places().site), host, [&](const uint index, const Field_sample found) {
+        fields_taken(chain, Field_types<Type...>{}, Field_site(host.place().site()), host, [&](const uint index, const Field_sample found) {
             const uint samples = reach == field_reach_surface ? 1U : region.stride * region.stride;
             after[index * samples + texel.index] = host.once() ? Field_sample(found.value) : found;
         });

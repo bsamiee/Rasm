@@ -190,18 +190,20 @@ MEANING("Mean of a map over a square of places in one texel, each named by its d
 
 template <typename Texture>
 [[gnu::always_inline]] static inline auto spanning_duals(const Texture map, const Raster_place seat, const constant material_region& region) -> metal::array<Dual<2>, 4> {
-    const float2 scale = float2(texture_extent(map)) / float2(extent_of(region));
-    const metal::float2x2 steps(seat.steps[0] * scale, seat.steps[1] * scale);
-    const uint side = uint(metal::clamp(metal::ceil(0.5F * metal::max(metal::length(steps[0]), metal::length(steps[1]))), 1.0F, float(material_spanned_side)));
-    const auto lanes = mean_over(side, [&](const float2 apart) { return image_duals(map, region.domain, seat.at * scale + steps * apart); });
-    return collected<4>([&](const uint lane) { return lanes[lane].pulled_back(steps); });
+    return by_reference([&]() -> metal::array<Dual<2>, 4> {
+        const float2 scale = float2(texture_extent(map)) / float2(extent_of(region));
+        const metal::float2x2 steps(seat.steps[0] * scale, seat.steps[1] * scale);
+        const uint side = uint(metal::clamp(metal::ceil(0.5F * metal::max(metal::length(steps[0]), metal::length(steps[1]))), 1.0F, float(material_spanned_side)));
+        const auto lanes = mean_over(side, [&](const float2 apart) __attribute__((always_inline)) { return image_duals(map, region.domain, seat.at * scale + steps * apart); });
+        return collected<4>([&](const uint lane) { return lanes[lane].pulled_back(steps); });
+    });
 }
 
-static inline auto values_of(const metal::array<Dual<2>, 4> lanes) -> float4 { return float4(lanes[0].value, lanes[1].value, lanes[2].value, lanes[3].value); }
+[[gnu::always_inline]] static inline auto values_of(const metal::array<Dual<2>, 4> lanes) -> float4 { return float4(lanes[0].value, lanes[1].value, lanes[2].value, lanes[3].value); }
 
 // --- [SUPPLIES]
 
-static inline auto held_lanes(const float4 lanes) -> metal::array<Dual<2>, 4> {
+[[gnu::always_inline]] static inline auto held_lanes(const float4 lanes) -> metal::array<Dual<2>, 4> {
     return collected<4>([&](const uint lane) { return Dual<2>(lanes[lane]); });
 }
 
@@ -221,7 +223,7 @@ struct Supplies {
 
     // --- [READS]
 
-    MEANING("Nothing where it holds no number") auto lanes(const uint index) const -> Supplied {
+    MEANING("Nothing where it holds no number") [[gnu::always_inline]] auto lanes(const uint index) const -> Supplied {
         constant material_supply_row& row = rows[index];
         const auto held = spanning_duals(row.map, seat, region);
         const auto lane = [&](const uint at) { return held[row.channels >> (4U * at) & 3U] * row.scale[at] + row.bias[at]; };
@@ -237,9 +239,9 @@ struct Supplies {
 
     // --- [JOINS]
 
-    MEANING("What a property is where the object alone has one value and the relief on it another") static auto joined(
+    MEANING("What a property is where the object alone has one value and the relief on it another") [[gnu::always_inline]] static auto joined(
         const uint property, const metal::array<Dual<2>, 4> relief, const metal::array<Dual<2>, 4> object) -> metal::array<Dual<2>, 4> {
-        const auto bent = [&] {
+        const auto bent = [&]() __attribute__((always_inline)) {
             const Dual<2> own = relief[0] - relief[1];
             const Dual<2> other = object[0] - object[1];
             const Dual<2> narrowing = safe_div(own * other, own + other + sqrt(squared(own) + squared(other)));
@@ -251,45 +253,53 @@ struct Supplies {
                                                                 : object;
     }
 
-    MEANING("A property within a radius, over what the relief alone has: between the supplies next below and above that size, the later over the earlier of one size, each where it covers") auto
+    MEANING("A property within a radius, over what the relief alone has: between the supplies next below and above that size, the later over the earlier of one size, each where it covers")
+    [[gnu::always_inline]] auto
     within(const uint property, const float radius, const metal::array<Dual<2>, 4> relief) const -> metal::array<Dual<2>, 4> {
-        const Steps<material_supplies_most> count(material_supply_count());
-        const float2 sizes = fold(count, float2(-1.0F), [&](const uint index, const float2 held) {
-            const float own = rows[index].radius;
-            return rows[index].property == property ? metal::select(held, float2(own), bool2(held.x < 0.0F || own <= radius, held.y < radius)) : held;
-        });
-        const auto at = [&](const float size) {
-            return fold(count, relief, [&](const uint index, const metal::array<Dual<2>, 4> held) {
-                const auto laid = [&] {
-                    const Supplied own = lanes(index);
-                    const auto met = rows[index].finished != 0U ? own.lanes : joined(property, relief, own.lanes);
-                    return collected<4>([&](const uint lane) { return mix(held[lane], met[lane], own.share); });
-                };
-                return rows[index].property == property && rows[index].radius == size ? laid() : held;
+        return by_reference([&]() -> metal::array<Dual<2>, 4> {
+            const Steps<material_supplies_most> count(material_supply_count());
+            const float2 sizes = fold(count, float2(-1.0F), [&](const uint index, const float2 held) {
+                const float own = rows[index].radius;
+                return rows[index].property == property ? metal::select(held, float2(own), bool2(held.x < 0.0F || own <= radius, held.y < radius)) : held;
             });
-        };
-        const float share = sizes.x > 0.0F && sizes.y > sizes.x ? metal::log2(radius / sizes.x) / metal::log2(sizes.y / sizes.x) : float(sizes.y > sizes.x);
-        const auto between = [&] {
-            const auto narrow = at(sizes.x);
-            const auto wide = at(sizes.y);
-            return collected<4>([&](const uint lane) { return mix(narrow[lane], wide[lane], share); });
-        };
-        return share > 0.0F ? between() : at(sizes.x);
+            const float share = sizes.x > 0.0F && sizes.y > sizes.x ? metal::log2(radius / sizes.x) / metal::log2(sizes.y / sizes.x) : float(sizes.y > sizes.x);
+            metal::array<Dual<2>, 4> narrow = relief;
+            material_supply_count() > 0U ? lay(property, sizes.x, relief, narrow) : void();
+            const auto between = [&]() __attribute__((always_inline)) {
+                metal::array<Dual<2>, 4> wide = relief;
+                lay(property, sizes.y, relief, wide);
+                return collected<4>([&](const uint lane) { return mix(narrow[lane], wide[lane], share); });
+            };
+            return share > 0.0F ? between() : narrow;
+        });
     }
 
-    auto opened(const metal::array<Dual<2>, 4> relief, const float radius = INFINITY) const -> metal::array<Dual<2>, 4> {
+    [[gnu::always_inline]] auto opened(const metal::array<Dual<2>, 4> relief, const float radius = INFINITY) const -> metal::array<Dual<2>, 4> {
         const auto way = within(material_property_sky, radius, relief);
         const auto open = within(material_property_visibility, radius, {{relief[3]}});
         const float scale = safe_div(1.0F, metal::length(values_of(way).xyz));
         return {{way[0] * scale, way[1] * scale, way[2] * scale, open[0]}};
     }
 
-    MEANING("A property measured on relief, the sky with the share open in its fourth lane") auto measured(const uint property, const float radius, const metal::array<Dual<2>, 4> relief) const
-        -> metal::array<Dual<2>, 4> {
+    MEANING("A property measured on relief, the sky with the share open in its fourth lane") [[gnu::always_inline]] auto measured(
+        const uint property, const float radius, const metal::array<Dual<2>, 4> relief) const -> metal::array<Dual<2>, 4> {
         return property == uint(material_property_sky) ? opened(relief, radius) : within(property, radius, relief);
     }
 
     auto convexity(const float2 relief, const float radius) const -> float2 { return values_of(within(material_property_convexity, radius, held_lanes(float4(relief, 0.0F, 0.0F)))).xy; }
+
+private:
+    MEANING("Lays the supplies of one size over what is held") auto lay(const uint property, const float size, const metal::array<Dual<2>, 4>& relief, thread metal::array<Dual<2>, 4>& held) const
+        -> void {
+        each(Steps<material_supplies_most>(material_supply_count()), [&](const uint index) {
+            const auto laid = [&] {
+                const Supplied own = lanes(index);
+                const auto met = rows[index].finished != 0U ? own.lanes : joined(property, relief, own.lanes);
+                held = collected<4>([&](const uint lane) { return mix(held[lane], met[lane], own.share); });
+            };
+            (rows[index].property == property && rows[index].radius == size) ? laid() : void();
+        });
+    }
 };
 
 // --- [PIECES]
@@ -303,7 +313,7 @@ MEANING("Entry of a table of pieces that is asked at each turn, past the first, 
 MEANING("Means of a measured property over each piece of a surface, a square of entries with the pieces at the left and their means at the right") struct Piece_means {
     shading_texture_table table;
 
-    MEANING("Nothing for a piece past the room of the table, which a texel then reads for itself") auto of(const uint key) const -> Supplied {
+    MEANING("Nothing for a piece past the room of the table, which a texel then reads for itself") [[gnu::always_inline]] auto of(const uint key) const -> Supplied {
         const uint side = table.get_height();
         const auto texel = [&](const uint entry) { return uint2(entry % side, entry / side); };
         const auto holder = [&](const uint entry) {
