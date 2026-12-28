@@ -29,7 +29,6 @@ members = [
     "rasm-bench-fonts",
     "rasm-bench-records",
     "rasm-bindings",
-    "rasm-bindings-tests",
     "rasm-cli",
     "rasm-cli-tests",
     "rasm-fonts",
@@ -7780,19 +7779,6 @@ metal = [
 build = [
     { name = "hatchling" },
     { name = "packaging" },
-]
-
-[[package]]
-name = "rasm-bindings-tests"
-version = "0.1.0"
-source = { virtual = "tests/libs/python/graphics/bindings" }
-dependencies = [
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "pytest" },
-    { name = "rasm-bindings" },
-    { name = "rasm-records" },
-    { name = "rasm-testing" },
 ]
 
 [[package]]
