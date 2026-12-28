@@ -12,6 +12,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/primitives.h"
@@ -37,7 +38,7 @@ constexpr packed_float3 nitrogen_light{.x = 3.449e-1F, .y = -6.66e-2F, .z = 4.10
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto drawing_of(const effect_aurora& aurora) -> effect_aurora_drawing {
+auto drawing_of(const effect_aurora& aurora, const scheduling_request& request) -> effect_aurora_drawing {
     const auto& axis = aurora.axis;
     const auto& curtains = aurora.curtains;
     const auto tinted = [&](const packed_float3& light, const packed_float3& tint) {
@@ -45,7 +46,7 @@ auto drawing_of(const effect_aurora& aurora) -> effect_aurora_drawing {
     };
     const auto phase = [&](float life) { return life > 0.0F ? static_cast<float>(aurora.seconds / double{life}) : 0.0F; };
     return {
-        .view = aurora.view,
+        .view = shading_camera_part(aurora.view, {}, request.width, request.height),
         .curtains = curtains,
         .light = {tinted(green_light, aurora.green), tinted(red_light, aurora.red), tinted(nitrogen_light, aurora.nitrogen)},
         .area = aurora.area,
@@ -101,7 +102,7 @@ auto drawable(const effect_aurora& aurora, bool painted) -> std::expected<void, 
 auto planned(const effect_aurora& aurora, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, effect_aurora_role_picture};
     return drawable(aurora, plan.holds(effect_aurora_role_current)).transform([&] {
-        const auto drawing = drawing_of(aurora);
+        const auto drawing = drawing_of(aurora, request);
         const auto painted = [&](effect_aurora_role role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };
         const auto output = [&](effect_aurora_role role, scheduling_format format) { return plan.wants(role) ? as_role(role, plan.picture(format)) : scheduling_resource{}; };
         const auto footprint = plan.run({.function = "effect_aurora_footprint", .weight = 8.0F},
