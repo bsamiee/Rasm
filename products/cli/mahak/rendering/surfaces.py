@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from itertools import batched
 import math
 from pathlib import Path
-from typing import Final
+from typing import Final, Self
 
 import msgspec
 import numpy
@@ -25,7 +25,8 @@ from rasm.textures.materials.texture_sets import TextureSet
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-WITHIN: Final = ("transmission_depth", "scattering", "transmission_scatter_anisotropy", "dispersion")
+CLEAREST: Final = 1e-5
+"""Least of a band Cycles takes a medium to pass at its depth."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -88,6 +89,45 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         maps, lanes = self.baked(((0, columns), (0, rows)), self.plots.values()), {Channel.COLOR: numpy.s_[..., :3]}
         held = {channel: maps.values[name][lanes.get(channel, numpy.s_[..., 0])] for channel, name in self.plots.items()}
         return {channel: numpy.broadcast_to(plane, (rows, columns, *plane.shape[2:])) for channel, plane in held.items()}
+
+
+class Inside(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """What light crosses within a body, one matter throughout, as a renderer reads no picture in there.
+
+    - `depth`: Meters down to the back, 0 for a body without one
+    - `absorbed`, `scattered`: What every place takes at least and what most turn aside, per meter and band. A body without a back takes what most places do
+    - `anisotropy`: Way that light is turned, from backward to forward
+    - `dispersion`: Reciprocal of the Abbe number
+    """
+
+    depth: float
+    absorbed: tuple[float, float, float]
+    scattered: tuple[float, float, float]
+    anisotropy: float
+    dispersion: float
+
+    @classmethod
+    def of(cls, maps: MaterialMaps, depth: float, /) -> Self:
+        """Reads it from the texels that pass at least half as much light as the clearest."""
+        passed = maps["transmission_color"][..., 3]
+        clear = passed >= 0.5 * passed.max()
+
+        def among(plane: Plane, /) -> Plane:
+            extent = numpy.broadcast_shapes(plane.shape[:2], clear.shape)
+            return numpy.broadcast_to(plane, (*extent, plane.shape[-1]))[numpy.broadcast_to(clear, extent)]
+
+        _, *lost = crossed(maps)
+        taken, turned = (among(plane * (passed.max() > 0.0)) for plane in lost)
+        forward, spread = (float(numpy.median(among(maps[name]))) for name in ("transmission_scatter_anisotropy", "dispersion"))
+        (red, green, blue), (warm, middle, cold) = numpy.quantile(taken, 0.5 * (depth == 0.0), axis=0).tolist(), numpy.median(turned, 0).tolist()
+        return cls(depth=depth, absorbed=(red, green, blue), scattered=(warm, middle, cold), anisotropy=forward, dispersion=spread)
+
+    def under(self, maps: MaterialMaps, /) -> MaterialMaps:
+        """Leaves to the face of a body the color its texels have beyond that, over the whole depth, and keeps the tint of those with no body to cross."""
+        (body, taken, _), color, none = crossed(maps), maps["transmission_color"], numpy.zeros((1, 1, 3), numpy.float32)
+        tint = numpy.where(body, numpy.exp(numpy.minimum(numpy.array(self.absorbed, numpy.float32) - taken, 0.0) * self.depth), color[..., :3])
+        held = {"transmission_color": beside(tint, color[..., 3:]), "transmission_depth": none[..., :1], "scattering": none, "dispersion": none[..., :1] + self.dispersion}
+        return msgspec.structs.replace(maps, values={**maps.values, **held})
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -161,27 +201,24 @@ def faced(maps: MaterialMaps, /) -> MaterialMaps:
     return msgspec.structs.replace(maps, values={**{name: plane for name, plane in maps.values.items() if name not in {"slope", "coat_slope"}}, **facings})
 
 
+def thinned(maps: MaterialMaps, /) -> MaterialMaps:
+    """Takes a texel here and there, enough to know what most of a surface is like."""
+    step = max(1, 4 * min(maps.extent) // CELLS)
+    held = {name: plane[::step, ::step] for name, plane in maps.varying.items()}
+    return msgspec.structs.replace(maps, values={**maps.values, **held}, shape=None, pitch=None if maps.pitch is None else step * maps.pitch)
+
+
 def settled(maps: MaterialMaps, /) -> MaterialMaps:
-    """States the clean face of the same matter, one texel of it: every property at its median, and what light crosses inside at that of the texels that pass at least half as much as the clearest."""
-    thinned = 2 * (slice(None, None, max(1, 4 * min(maps.extent) // CELLS)),)
-    color = maps["transmission_color"][thinned]
-    clear = color[..., 3] >= 0.5 * color[..., 3].max()
-
-    def middle(plane: Plane, among: NDArray[numpy.bool], /) -> Plane:
-        extent = numpy.broadcast_shapes(plane.shape[:2], among.shape)
-        return numpy.median(numpy.broadcast_to(plane, (*extent, plane.shape[-1]))[numpy.broadcast_to(among, extent)], 0).astype(numpy.float32)[None, None]
-
-    whole = {name: middle(plane[thinned], numpy.ones((1, 1), numpy.bool)) for name, plane in maps.varying.items()}
-    inside = {name: middle(maps[name][thinned], clear) for name in WITHIN}
-    crossed = beside(middle(color, clear)[..., :3], middle(color, numpy.ones((1, 1), numpy.bool))[..., 3:])
-    return msgspec.structs.replace(maps, values={**maps.values, **whole, **inside, "transmission_color": crossed}, shape=None)
+    """States the clean face of the same matter by one texel, every property at its median."""
+    middle = {name: numpy.median(plane, (0, 1), keepdims=True).astype(numpy.float32) for name, plane in maps.varying.items()}
+    return msgspec.structs.replace(maps, values={**maps.values, **middle}, shape=None)
 
 
-def steeped(maps: MaterialMaps, clean: MaterialMaps, /) -> MaterialMaps:
-    """Takes the inside of a body as its clean face states it, as a renderer reads no picture in there. One without depth keeps the tint of each texel."""
-    deep, tint = clean["transmission_depth"].max() > 0.0, maps["transmission_color"]
-    inside = {**{name: clean[name] for name in WITHIN}, "transmission_color": beside(clean["transmission_color"][..., :3], tint[..., 3:])} if deep else {"dispersion": clean["dispersion"]}
-    return msgspec.structs.replace(maps, values={**maps.values, **inside})
+def crossed(maps: MaterialMaps, /) -> tuple[Plane, Plane, Plane]:
+    """Tells which texels have a body to cross, none that are a wall of no depth, and what that takes of light and turns aside, per meter and band."""
+    depth = maps["transmission_depth"] * (maps["geometry_thin_walled"] < 0.5)
+    lost = numpy.where(depth > 0.0, -numpy.log(numpy.clip(maps["transmission_color"][..., :3], CLEAREST, 1.0)) / numpy.maximum(depth, numpy.finfo(numpy.float32).tiny), 0.0)
+    return depth > 0.0, lost * (1.0 - maps["scattering"]), lost * maps["scattering"]
 
 
 def picked(maps: MaterialMaps, counts: tuple[int, int], lead: float, /) -> MaterialMaps:
