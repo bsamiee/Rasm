@@ -163,10 +163,10 @@ public sealed class RingSection {
     private MasonryUnit Stone(int stone) {
         (RingDistance low, RingDistance high) = Bearing(stone);
         (UnitKind kind, int before) = Ring.Keystone && Middle == Some(stone) ? (UnitKind.Key, 0) : (UnitKind.Voussoir, _courses[_first].Before);
-        return Cut(kind, new UnitAddress(stone - Ring.Count / 2, before, _courses[_first].Layer), Ends(stone), low, high, Drawn);
+        return Cut(kind, new UnitAddress(stone - Ring.Count / 2, before, _courses[_first].Layer), Flanks(stone), low, high, Drawn);
     }
 
-    private (RingBed From, RingBed To, int FromPoint) Ends(int stone)
+    private (RingBed From, RingBed To, int FromPoint) Flanks(int stone)
         => (_lines.Bed(Spans[stone].From), _lines.Bed(Spans[stone].To), Middle.IsSome ? 1 : stone - Ring.Count / 2);
 
     private MasonryUnit Cut(UnitKind kind, UnitAddress address, (RingBed From, RingBed To, int FromPoint) ends, RingDistance low, RingDistance high, double tolerance) {
@@ -281,8 +281,8 @@ public sealed class RingSection {
         (double girth, Func<double, RingBed> at) = _lines.Beds(course.Headers[0].Low);
         return index == _first
             ? Spans.Map((_, stone) => key == Some(stone)
-                ? Seq(Cut(UnitKind.Key, new UnitAddress(0, 0, course.Layer), Ends(stone), RingDistance.Soffit, _back.Raised(Raised(stone)), tolerance))
-                : Pieces(stone - Ring.Count / 2, stone, Ends(stone))).Flatten()
+                ? Seq(Cut(UnitKind.Key, new UnitAddress(0, 0, course.Layer), Flanks(stone), RingDistance.Soffit, _back.Raised(Raised(stone)), tolerance))
+                : Pieces(stone - Ring.Count / 2, stone, Flanks(stone))).Flatten()
             : key.Match(
                 Some: stone => {
                     double side = _lines.Laid(course.Headers[0].Low, Beds[stone]);
