@@ -91,19 +91,8 @@ typedef struct material_strands {
 
 #ifdef __METAL_VERSION__
 
-struct Tooled_relief {
-    Dual<2> height;
-    float3 spread;
-
-    Tooled_relief(const Dual<2> relief = 0.0F, const float3 lost = 0.0F)
-        : height(relief), spread(lost) {}
-
-    friend auto operator+(const Tooled_relief a, const Tooled_relief b) -> Tooled_relief { return {a.height + b.height, a.spread + b.spread}; }
-};
-
 struct Strand_contact {
     Dual<2> height;
-    float3 spread = 0.0F;
     float clear = 1.0F;
     float2 edge = 0.0F;
 
@@ -133,7 +122,6 @@ struct Smooth_strand {
 
 struct Strand_sample {
     Dual<2> height = 0.0F;
-    float3 spread = 0.0F;
     float clear = 1.0F;
     float2 place = 0.0F;
     metal::float2x2 gradient = metal::float2x2(0.0F);
@@ -393,31 +381,26 @@ template <typename Sample, typename Finish>
         const float2 tilt = (rise.value * whole_ends.value / radius.value) * grade.value();
         const auto formed = [&]() __attribute__((always_inline)) -> Sample {
             const Dual<2> height = rise * seen.height * share * weight.seen + hidden(lost * outer(tilt, tilt));
-            if constexpr (metal::is_same_v<Sample, Tooled_relief>) {
-                return {height};
+            const Dual<2> area = min(1.0F, weight.seen * min(1.0F, share * seen.width));
+            if constexpr (metal::is_same_v<Sample, Strand_contact>) {
+                return {.height = height, .clear = 1.0F - area.value, .edge = area.slope};
             } else {
-                const Dual<2> area = min(1.0F, weight.seen * min(1.0F, share * seen.width));
-                if constexpr (metal::is_same_v<Sample, Strand_contact>) {
-                    return {.height = height, .clear = 1.0F - area.value, .edge = area.slope};
-                } else {
-                    const Dual<2> offset = beside / stretch;
-                    const Strand_texture texture = finish(offset, chord.half_length * travel, 2.0F * breadth, chord.key);
-                    return {
-                        height,
-                        0.0F,
-                        1.0F - area.value,
-                        float2(travel.value, offset.value),
-                        metal::float2x2(travel.slope, offset.slope),
-                        weight.order,
-                        chord.key,
-                        area.slope,
-                        chord.half_length,
-                        travel.curvature,
-                        offset.curvature,
-                        area * squared(1.0F - squared(travel)),
-                        Strand_texture{}.over(texture, area)
-                    };
-                }
+                const Dual<2> offset = beside / stretch;
+                const Strand_texture texture = finish(offset, chord.half_length * travel, 2.0F * breadth, chord.key);
+                return {
+                    height,
+                    1.0F - area.value,
+                    float2(travel.value, offset.value),
+                    metal::float2x2(travel.slope, offset.slope),
+                    weight.order,
+                    chord.key,
+                    area.slope,
+                    chord.half_length,
+                    travel.curvature,
+                    offset.curvature,
+                    area * squared(1.0F - squared(travel)),
+                    Strand_texture{}.over(texture, area)
+                };
             }
         };
         const Sample own = formed();
@@ -452,6 +435,23 @@ template <typename Finish>
     return active() && metal::abs(travel.value) < 1.0F ? met(chord, Strand_shape::of(*this), Strand_weight{}, Strand_sample{}, finish) : Strand_sample{};
 }
 
+[[gnu::always_inline]] static inline auto forked(const Strand_sample first, const Strand_sample second, const float parting) -> Strand_sample {
+    const bool raised = second.height.value > first.height.value;
+    const Strand_sample front = raised ? second : first;
+    const Strand_sample back = raised ? first : second;
+    const Dual<2> apart = smoothstep(0.0F, metal::max(parting, FLT_MIN), abs(first.offset() - second.offset()));
+    const Dual<2> reach = (0.5F * apart) * (first.height + second.height).without_unresolved_variance();
+    const Dual<2> valley = (front.height - back.height).without_unresolved_variance();
+    const Dual<2> web = valley.value < reach.value ? 0.25F * reach * squared(1.0F - valley / reach) : Dual<2>();
+    const bool wider = first.clear < second.clear;
+    const Strand_sample most = wider ? first : second;
+    const Strand_sample least = wider ? second : first;
+    const Dual<2> area = min(most.area() + least.area() * apart.value, 1.0F);
+    const float bared = safe_div(area.value - most.coverage(), least.coverage());
+    return with<&Strand_sample::height, &Strand_sample::clear, &Strand_sample::edge, &Strand_sample::loft>(
+        front, front.height + web + back.height * bared, 1.0F - area.value, area.slope, max(first.loft, second.loft));
+}
+
 // --- [MANY_STRANDS]
 
 inline auto material_strands::mean(const Strand_guide guide, const Strand_shape shape, const float covering, const float shown) const -> Strand_mean {
@@ -475,9 +475,7 @@ inline auto material_strands::mean(const Strand_guide guide, const Strand_shape 
 template <typename Sample>
 static inline auto strand_ground(const Strand_mean blurred, const Dual<2> left, const Dual<2> clear) -> Sample {
     const Dual<2> height = hidden(blurred.slopes * left.value);
-    if constexpr (metal::is_same_v<Sample, Tooled_relief>) {
-        return {height};
-    } else if constexpr (metal::is_same_v<Sample, Strand_contact>) {
+    if constexpr (metal::is_same_v<Sample, Strand_contact>) {
         return {.height = height, .clear = clear.value, .edge = -clear.slope};
     } else {
         return {.height = height, .clear = clear.value, .edge = -clear.slope, .loft = (8.0F / 15.0F) * (1.0F - clear)};
@@ -486,13 +484,8 @@ static inline auto strand_ground(const Strand_mean blurred, const Dual<2> left, 
 
 template <typename Sample>
 static inline auto strand_total(const Sample sum, const Dual<2> raised) -> Sample {
-    const Dual<2> height = sum.height + raised;
-    if constexpr (metal::is_same_v<Sample, Tooled_relief>) {
-        return {height};
-    } else {
-        const Dual<2> area = saturate(sum.area());
-        return with<&Sample::height, &Sample::clear, &Sample::edge>(sum, height, 1.0F - area.value, area.slope);
-    }
+    const Dual<2> area = saturate(sum.area());
+    return with<&Sample::height, &Sample::clear, &Sample::edge>(sum, sum.height + raised, 1.0F - area.value, area.slope);
 }
 
 // --- [STRANDS_AT_A_PITCH]
@@ -777,7 +770,7 @@ template <uint Visits, typename Sample, typename Finish>
 
 template <uint Visits>
 [[gnu::always_inline]] inline auto material_strands::relief(const Strand_guide guide) const -> Dual<2> {
-    return gathered<Visits, Tooled_relief>(guide, Smooth_strand{}).height;
+    return contact<Visits>(guide).height;
 }
 
 template <uint Visits>
