@@ -29,10 +29,6 @@ if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_COLORS_PER_ICON: Final = 8
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Icon = rna_enums.IconItems | Path | bpy.types.ID | int
@@ -88,7 +84,7 @@ class LayoutIcon:
 
 
 class _PackagedIcons:
-    """Preview collection of one extension's SVG files, each in the colors it was last drawn in."""
+    """Preview collection of one extension's SVG files, each in the last eight colors it was drawn in."""
 
     __slots__ = ("alpha", "collection", "drawn", "folder")
 
@@ -119,7 +115,7 @@ class _PackagedIcons:
                 raise
             drawn[name] = preview.icon_id
         drawn.move_to_end(name)
-        for oldest in tuple(drawn)[:-_COLORS_PER_ICON]:
+        for oldest in tuple(drawn)[:-8]:
             del drawn[oldest], self.collection[oldest]
         return drawn[name]
 
