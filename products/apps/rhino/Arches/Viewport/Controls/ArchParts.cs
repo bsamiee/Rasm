@@ -557,6 +557,9 @@ internal static class ArchParts {
         },
         Typed(ArchParameters.KeyProjection) with { Offered = static state => state.Arch.Ring.Exists(static ring => int.IsOddInteger(ring.Count)) },
         Typed(ArchParameters.KeyWidth) with { Offered = static state => state.Arch.Ring.Exists(static ring => ring.Keystone) },
+        Typed(ArchParameters.KeyDrop) with { Offered = static state => state.Arch.Ring.Exists(static ring => ring.Keystone) },
+        Typed(ArchParameters.KeyProud) with { Offered = static state => state.Arch.Ring.Exists(static ring => ring.Keystone) },
+        Typed(ArchParameters.KeySteps) with { Offered = static state => state.Arch.Ring.Exists(static ring => ring.Keystone && ring.Count > 3) },
         Left, Right,
         Part(ArchParameters.Tilt, Turning) with {
             Offered = static state => state.Arch.Span.Tilt.IsSome,

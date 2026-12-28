@@ -101,7 +101,7 @@ internal static class ArchPlacement {
 
     private static readonly Property<PlacementSession, ArchRing> s_ring = Property.Of(static (PlacementSession placing) => placing.Ring.Share);
     private static readonly HashSet<Key> s_derivedDimensions = HashSet(
-        Property.Of(static (ArchRing ring) => ring.Foot).Key, Property.Of(static (ArchRing ring) => ring.KeyProjection).Key);
+        Property.Of(static (ArchRing ring) => ring.Foot).Key, Property.Of(static (ArchRing ring) => ring.KeyProjection).Key, Property.Of(static (ArchRing ring) => ring.KeyDrop).Key);
 
     // --- [PROMPTS]
 

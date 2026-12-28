@@ -52,6 +52,7 @@ public sealed partial class MasonryReason : IFaultReason {
     public static readonly MasonryReason JointClosed = new("Narrower and the stones run into each other");
     public static readonly MasonryReason JointsWide = new("Wider and a joint is thicker than its stones");
     public static readonly MasonryReason KeystoneSunk = new("A keystone ends level with the ring");
+    public static readonly MasonryReason KeystoneHangs = new("Lower and more of the keystone hangs than holds");
     public static readonly MasonryReason KeystoneNarrow = new("Half a stone is the narrowest keystone");
     public static readonly MasonryReason KeystoneWide = new("Two stones is the widest keystone");
     public static readonly MasonryReason AbutmentFlat = new("Flatter and the end stones break off");

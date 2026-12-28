@@ -541,6 +541,16 @@ internal static class ArchParameters {
             };
         });
 
+    public static Property<ArchState, double> KeyDrop { get; } = Length(
+        Stone(static ring => ring.KeyDrop, static (ring, drop) => ring with { Drop = drop / ring.Crown }),
+        static state => Scale.Length.Within(0d, Limit.Of(state.Ring, MasonryReason.KeystoneHangs)) with { Detents = [new(0d, "Level with the others"), new(state.Ring / 4d, "Quarter of the ring")] });
+
+    public static Property<ArchState, double> KeyProud { get; } = Length(Stone(static ring => ring.KeyProud), static state =>
+        Scale.Length.Above(0d) with { Detents = [new(0d, "Level with the wall"), new(state.Ring / 4d, "Quarter of the ring")] });
+
+    public static Property<ArchState, int> KeySteps { get; } = Ruled(Stone(static ring => ring.KeySteps), static state =>
+        Scale.Count.Within(0d, Limit.Of(int.Max(0, state.Stone.Count / 2 - 1), MasonryReason.KeystoneAlone)));
+
     private static readonly Scale s_keyWidths = new(new Notation.Number { Suffix = " ×" }) {
         Low = Limit.Of(0.5, MasonryReason.KeystoneNarrow), High = Limit.Of(2d, MasonryReason.KeystoneWide), Step = 0.05,
         Detents = [new(1d, "As the others"), new(1.5, "Half as wide again")],

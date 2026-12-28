@@ -23,6 +23,7 @@ public sealed class RingSection {
     private readonly RingLines _lines;
     private readonly Seq<Course> _courses;
     private readonly int _first;
+    private readonly int _steps;
     private readonly RingDistance _back;
     private readonly (RingDistance Low, RingDistance High) _bearing;
     private readonly Lazy<Seq<(double At, Joint Joint)>> _sections;
@@ -63,7 +64,9 @@ public sealed class RingSection {
         Spans = passed.Zip(passed.Tail).Map((pair, stone) => (From: _lines.Reached(pair.First + (stone is 0 ? 0d : gap)),
             To: _lines.Reached(pair.Second - (stone == count - 1 ? 0d : gap)))).Strict();
         Middle = int.IsOddInteger(count) ? Some(count / 2) : None;
-        KeystoneLimit = Middle.Map(stone => Profile.ThickestFrom(Spans[stone].From)).IfNone(double.PositiveInfinity);
+        _steps = ring.Keystone ? int.Min(ring.KeySteps, count / 2 - 1) : 0;
+        KeystoneLimit = Middle.Map(stone => toSeq(Range(0, _steps + 1)).Map(away =>
+            ring.Crown + (Profile.ThickestFrom(Spans[stone - away].From) - ring.Crown) / (1d - away / (_steps + 1d))).Min(double.PositiveInfinity)).IfNone(double.PositiveInfinity);
         Ring = ring.Keystone && ring.Crown + ring.KeyProjection > KeystoneLimit
             ? ring with { Projection = double.Max(0d, KeystoneLimit / ring.Crown - 1d) }
             : ring;
@@ -118,6 +121,8 @@ public sealed class RingSection {
             { Keystone: true, KeyWidth: > 2d } => Fault.Of(MasonryReason.KeystoneWide, ring.KeyWidth),
             { Keystone: true, Projection: not >= 0d } => Fault.Of(MasonryReason.KeystoneSunk, ring.KeyProjection),
             { Keystone: true, Projection: double.PositiveInfinity } => Fault.Of(MasonryReason.HollowPassed, ring.KeyProjection),
+            { Keystone: true, Drop: not (>= 0d and <= 1d) } => Fault.Of(MasonryReason.KeystoneHangs, ring.KeyDrop),
+            { Keystone: true, KeyProud: not (>= 0d and < double.PositiveInfinity) } => Fault.Of(MasonryReason.BrickUnmeasured, ring.KeyProud),
             _ when flat && !(ring.Slope > 0d) => Fault.Of(MasonryReason.AbutmentFlat, ring.Slope),
             _ when flat && ring.Slope >= double.Pi / 2d => Fault.Of(MasonryReason.AbutmentSteep, ring.Slope),
             { Level: not (>= 0d and < 1d) } => Fault.Of(MasonryReason.CoursesLevel, ring.Level),
@@ -151,7 +156,10 @@ public sealed class RingSection {
     public Joint Across(double along) => new(Inner(along), Outer(along));
 
     [Description("How far a stone stands above the back of the ring")]
-    public double Raised(int stone) => Middle == Some(stone) ? Ring.KeyProjection : 0d;
+    public double Raised(int stone) => Ring.KeyProjection * Keyed(stone);
+
+    [Description("How much of the shape of the keystone a stone takes: all of it in the middle, less with each step down from there")]
+    private double Keyed(int stone) => Ring.Keystone ? Middle.Map(middle => double.Max(0d, 1d - int.Abs(stone - middle) / (_steps + 1d))).IfNone(0d) : 0d;
 
     private (RingDistance Low, RingDistance High) Bearing(int stone) => Raised(stone) is > 0d and var raised ? (_bearing.Low, _back.Raised(raised)) : _bearing;
 
@@ -234,11 +242,12 @@ public sealed class RingSection {
         return new(floor > haunch.Imaginary ? double.Lerp(ArchProfile.Foot.Real, haunch.Real, floor / haunch.Imaginary) : haunch.Real, floor);
     }
 
-    private Seq<(double From, double To, double Raised)> RoofParts
-        => Middle.Filter(stone => Raised(stone) > 0d).Map(stone => {
-            (double from, double to) = Spans[stone];
-            return Seq((From: 0d, To: from, Raised: 0d), (From: from, To: to, Raised: Raised(stone)), (From: to, To: 2d, Raised: 0d));
-        }).IfNone([(0d, 2d, 0d)]);
+    private Seq<(double From, double To, double Raised)> RoofParts {
+        get {
+            Seq<(double From, double To, double Raised)> raised = Spans.Map((span, stone) => (span.From, span.To, Raised: Raised(stone))).Filter(static part => part.Raised > 0d).Strict();
+            return raised is [var first, ..] ? (Seq((From: 0d, To: first.From, Raised: 0d)) + raised + Seq((From: raised[^1].To, To: 2d, Raised: 0d))).Strict() : [(0d, 2d, 0d)];
+        }
+    }
 
     [Description("The back of the ring from foot to foot, up and over a raised keystone")]
     public Seq<Complex> Roof => _roof.Value;
@@ -287,11 +296,14 @@ public sealed class RingSection {
         (double girth, Func<double, RingBed> at) = _lines.Beds(course.Headers[0].Low);
         bool whole = course.Order is { Strip: true, Length.IsNone: true };
         Seq<MasonryUnit> laid = index == _first
-            ? Spans.Map((_, stone) => key == Some(stone)
-                ? Seq(Cut(UnitKind.Key, new UnitAddress(0, 0, course.Layer), Flanks(stone), RingDistance.Soffit, _back.Raised(Raised(stone)), tolerance))
+            ? Spans.Map((_, stone) => key.IsSome && Keyed(stone) is > 0d and var share
+                ? Seq(Cut((key == Some(stone) ? UnitKind.Key : UnitKind.Voussoir) with { Projection = Ring.KeyProud * share },
+                    new UnitAddress(stone - Ring.Count / 2, key == Some(stone) ? 0 : course.Before, course.Layer), Flanks(stone),
+                    RingDistance.Soffit.Raised(key == Some(stone) ? -Ring.KeyDrop : 0d), _back.Raised(Raised(stone)), tolerance))
                 : Pieces(stone - Ring.Count / 2, stone, Flanks(stone))).Flatten()
             : key.Match(
-                Some: stone => {
+                Some: middle => {
+                    int stone = middle - _steps;
                     double side = _lines.Laid(course.Headers[0].Low, Beds[stone]);
                     double stones = stone * side / _lines.Laid(RingDistance.Soffit, Beds[stone]);
                     return Between(0d, side, stones, static count => -count) + Between(girth - side, girth, stones, static _ => 1);

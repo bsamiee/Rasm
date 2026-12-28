@@ -112,6 +112,20 @@ public sealed record ArchRing(
     [Display(Name = "Above the ring")]
     public double KeyProjection => Keystone ? Crown * Projection : 0d;
 
+    [Description("How far the keystone hangs below the soffit, as a share of the crown")]
+    public double Drop { get; init; }
+
+    [JsonIgnore]
+    [Display(Name = "Keystone drop")]
+    public double KeyDrop => Keystone ? Crown * Drop : 0d;
+
+    [Display(Name = "Keystone out of the wall")]
+    public double KeyProud { get; init; }
+
+    [Display(Name = "Stones stepping up")]
+    [Description("Stones on each side of the keystone that rise and stand out toward it in equal steps, as in a triple keystone")]
+    public int KeySteps { get; init => field = int.Max(0, value); }
+
     // --- [JAMBS]
 
     [Display(Name = "Jamb")]
@@ -135,6 +149,7 @@ public sealed record ArchRing(
         Crown = Crown * up,
         Joint = Joint * along,
         Depth = Depth * through,
+        KeyProud = KeyProud * through,
         Orders = Orders.Map(order => order with {
             Kind = order.Kind with { Projection = order.Kind.Projection * through },
             Proud = order.Proud * through,
