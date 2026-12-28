@@ -15,7 +15,7 @@ from rasm.blender_host.compositing import EffectPreview
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.scenes import emission_plane, use_cycles
 from rasm.compositing.effects.camera.flares import LensFlare, LightSource, SourceKind
-from rasm.compositing.effects.camera.glare import aperture_diffraction, ApertureDiffraction
+from rasm.compositing.effects.camera.glare import aperture_diffraction, ApertureDiffraction, Bloom, Glare
 from rasm.compositing.effects.camera.lens import Defocus, defocus, FocusMode, lens_distortion, LensDistortion, Vignette, VignetteFalloff
 from rasm.compositing.effects.catalog import EffectCatalog, Phase, SceneEffects
 from rasm.compositing.effects.color.exposure import LATER
@@ -23,6 +23,8 @@ from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.effects.filters.detail import Denoise, DenoisingGuides, Sharpen
 from rasm.compositing.effects.fog import Fog
 from rasm.compositing.effects.patterns.fractal_noise import FractalNoise
+from rasm.compositing.effects.patterns.shapes import Shape
+from rasm.compositing.effects.video import AnalogDamage, DigitalGlitch
 from rasm.compositing.effects.warping.transform import CornerPin, Perspective, Transform
 from rasm.compositing.operations.masks import MaskShape
 from rasm.compositing.operations.optics import Iris
@@ -221,3 +223,39 @@ def test_an_effect_waits_for_a_camera_that_can_show_it(shown: EffectPreview, cam
     assert not camera_scene.compositor_effects
     camera.type = "PERSP"
     settled(effects.place(Entry(record)))
+
+
+# --- [COVERAGE]
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param(Sharpen(sharpness=1.5, radius=0.05), id="sharpen"),
+        pytest.param(Bloom(scatter=0.25), id="bloom"),
+        pytest.param(Glare(), id="glare"),
+        pytest.param(LensDistortion(distortion=0.0, axial=0.05), id="axial-fringe"),
+        pytest.param(DigitalGlitch(coverage=0.0, dispersion=0.05), id="parted-colors"),
+        pytest.param(AnalogDamage(reception=replace(AnalogDamage().reception, noise=0.0, chroma_noise=0.0, ringing=1.0), tube=replace(AnalogDamage().tube, use=False)), id="signal"),
+        pytest.param(
+            AnalogDamage(
+                reception=replace(AnalogDamage().reception, use=False),
+                tube=replace(AnalogDamage().tube, curvature=0.0, scanlines=replace(AnalogDamage().tube.scanlines, use=False), glow=replace(AnalogDamage().tube.glow, use=True, radius=0.05)),
+            ),
+            id="tube-glow",
+        ),
+    ],
+)
+def test_a_soft_white_figure_is_lost_against_white(shown: EffectPreview, record: CompositorRecord) -> None:
+    """A white disc that fades out, laid over white after the effect, leaves no rim and no mark beside it. Colors that part keep their mean."""
+    covered = numpy.clip((0.3 - numpy.hypot(*(numpy.indices((64, 64)) - 31.5)) / 64.0) * 8.0, 0.0, 1.0)
+    lit = shown(numpy.repeat(covered[..., None], 4, axis=-1).astype(numpy.float32), record)
+    numpy.testing.assert_allclose(lit[..., :3].mean(axis=-1) + 1.0 - lit[..., 3], 1.0, atol=1e-2)
+
+
+def test_a_drawn_shape_leaves_the_picture_around_it(shown: EffectPreview) -> None:
+    """A white ellipse covers the middle, and the corners show the picture it was drawn on."""
+    plane = _even(16, 0.2, 0.4, 0.6)
+    drawn = shown(plane, Shape())
+    assert_pixels_close(drawn[8, 8], numpy.ones(4, dtype=numpy.float32), atol=2e-3, label="ellipse")
+    assert_pixels_close(drawn[0, 0], plane[0, 0], atol=2e-3, label="corner")

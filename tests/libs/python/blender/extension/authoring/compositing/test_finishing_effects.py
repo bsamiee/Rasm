@@ -175,20 +175,22 @@ def test_film_without_wear_is_the_picture_and_a_gate_passes_one_share_of_any(cam
 
 
 def test_a_saved_picture_loses_less_at_higher_quality_and_keeps_its_coverage(camera_scene: bpy.types.Scene) -> None:
-    """Two crossing gradients under rising coverage, saved twice."""
+    """Two crossing gradients under rising coverage, saved twice, and a white figure whose soft edge stays white."""
     picture = _even(32, 0.0, 0.0, 0.0)
     picture[..., 0], picture[..., 1] = numpy.linspace(0.05, 0.95, 32)[None, :], numpy.linspace(0.95, 0.05, 32)[:, None]
     picture[..., 2], picture[..., 3] = (picture[..., 0] + picture[..., 1]) / 2.0, numpy.linspace(0.4, 1.0, 32)[:, None]
     picture[..., :3] *= picture[..., 3:]
 
-    def saved(quality: int) -> NDArray[numpy.float32]:
-        image = _prepared(JPEGDamage(quality=quality, generations=2, coded_width=0), picture, camera_scene)
+    def saved(quality: int, plane: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
+        image = _prepared(JPEGDamage(quality=quality, generations=2, coded_width=0), plane, camera_scene)
         assert isinstance(image, OpenImageIO.ImageBuf)
         return numpy.asarray(image.get_pixels(OpenImageIO.FLOAT))
 
-    poor, fine = saved(15), saved(95)
+    poor, fine = saved(15, picture), saved(95, picture)
     assert_pixels_close(poor[..., 3], picture[..., 3], atol=1e-6, label="alpha")
     assert numpy.linalg.norm(poor - picture) > numpy.linalg.norm(fine - picture)
+    white = numpy.repeat(numpy.clip((10.0 - numpy.hypot(*(numpy.indices((32, 32)) - 15.5))) / 6.0, 0.0, 1.0)[..., None], 4, axis=-1).astype(numpy.float32)
+    assert_pixels_close(saved(15, white), white, atol=1.0 / 128.0, label="white figure")
 
 
 def test_particles_light_a_picture_in_their_color_and_none_leaves_it(camera_scene: bpy.types.Scene) -> None:

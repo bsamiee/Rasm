@@ -18,12 +18,12 @@ from rasm.blender_host.compositing import EffectPreview
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.compositing.color.transforms import from_ycc, st2084, ycc
 from rasm.compositing.effects.color.cdl import CDL
-from rasm.compositing.effects.color.colorspace import CompressionLimits, GamutCompression, LUT
+from rasm.compositing.effects.color.colorspace import CompressionLimits, ConvertColorspace, GamutCompression, LUT
 from rasm.compositing.effects.color.curves import Curves, HueCurves
 from rasm.compositing.effects.color.display import HDRPeakMapping, ViewTransform
 from rasm.compositing.effects.color.exposure import Exposure, gain, LATER, LocalExposure
 from rasm.compositing.effects.color.primary import ChannelMixer, Contrast, Gain, LiftGammaGain, Linear, Log, PrimaryGrade, Saturation, Shift, Strength, Style, TonalZones, Zone
-from rasm.compositing.effects.color.tone import Curve, Drago, Hable, KhronosPBRNeutral, Reinhard, Sigmoid, ToneCurve, Tony
+from rasm.compositing.effects.color.tone import Curve, Drago, Hable, KhronosPBRNeutral, Photoreceptor, Reinhard, Sigmoid, ToneCurve, Tony
 from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.effects.film.stocks import FilmStock, STOCKS
 from rasm.compositing.effects.filters.detail import Sharpen
@@ -237,6 +237,15 @@ def test_a_grade_works_on_the_color_under_the_coverage_and_lights_nothing_withou
     graded = shown(plane, PrimaryGrade(linear=Linear(offset=Shift(master=-0.1), gain=Gain(stops=-1.0))))
     assert_pixels_close(graded[..., :3], (plane[..., :3] - 0.1 * plane[..., 3:]) * 0.5, atol=2e-4)
     assert_pixels_close(graded[..., 3], plane[..., 3], atol=1e-6, label="alpha")
+
+
+def test_a_view_a_tone_map_and_a_conversion_work_on_the_color_under_the_coverage(shown: EffectPreview, camera_scene: bpy.types.Scene) -> None:
+    """Half a pixel holds half the color a whole one gets, and an empty one stays empty, where a log space writes black as a value above zero."""
+    plane = _swatches((0.6, 0.3, 0.1), (0.3, 0.15, 0.05, 0.5), (0.0, 0.0, 0.0, 0.0))
+    for record in (ViewTransform(display_view=display_view(camera_scene)), Photoreceptor(), ConvertColorspace(source=LINEAR, target=TIMING)):
+        whole, half, empty = shown(plane, record)[0]
+        assert_pixels_close(half[:3], whole[:3] * 0.5, atol=2e-3, label=type(record).__name__)
+        assert not empty.any(), type(record).__name__
 
 
 def test_vibrance_strengthens_muted_colors_more_than_vivid_ones(shown: EffectPreview) -> None:
