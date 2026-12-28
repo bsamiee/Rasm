@@ -61,6 +61,8 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_marbling {
     float drift PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of the distance currents carry the paint before the first comb meets it") USUAL(0.0F, 0.02F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between two such currents") USUAL(0.02F, 0.3F);
     float strength PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Paint the sheet lifts, in full coats") USUAL(0.5F, 1.5F);
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.0002F, "Thickness of one full coat, which a rub or a scratch goes through before it meets the sheet, 0 for ink that sank in")
+        USUAL(0.0F, 0.00001F);
     float rocking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that paint which gathers in bands, where the sheet was rocked as it was laid down") USUAL(0.0F, 0.6F);
     float band PARAMETER(parameter_unit_meter, 0.001F, 1.0F, "Distance from band to band") USUAL(0.005F, 0.04F);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the bands run in");
@@ -264,7 +266,7 @@ inline auto material_marbling::operator()(const Surface_state held) const -> Sur
             return bath.paint.open > spent;
         }).paint;
 
-    const auto lifted = [&] {
+    const auto lifted = [&]() -> Surface_state {
         const float4 mean = paint.color / paint.painted;
         const Dual<2> rocked =
             rocking > 0.0F ? cospi((plane_axis(at, float2(-metal::sin(direction), metal::cos(direction))) + undulation(at, float3(2.0F * band), branch(seed, 1U)) * (0.2F * band)) * (2.0F / band))
@@ -274,11 +276,14 @@ inline auto material_marbling::operator()(const Surface_state held) const -> Sur
             const float4 shown = metal::max(band_color, 0x1p-10F);
             return metal::mix(-0.5F * metal::log(shown), kubelka_munk_ratio(shown) * covering, mean.a);
         };
-        const Pigment coat = Pigment{seen.mapped(absorbed), covering * mean.a} * (strength * (1.0F + rocking * rocked.value));
+        const float coats = strength * (1.0F + rocking * rocked.value);
+        const Dual<2> left = max(thickness * coats - held.surroundings.worn, 0.0F);
+        const Pigment coat = Pigment{seen.mapped(absorbed), covering * mean.a} * (thickness > 0.0F ? left.value / thickness : coats);
         const shading::Sheet bare = shading::sheet_light(held.surface);
-        return shading::lit_through(held.surface, bare * (1.0F - paint.painted) + laid_over(shading::layer_light(coat), bare) * paint.painted);
+        const auto marbled = shading::lit_through(held.surface, bare * (1.0F - paint.painted) + laid_over(shading::layer_light(coat), bare) * paint.painted);
+        return held.with<&Surface_state::surface>(marbled).raised(left * paint.painted);
     };
-    return paint.painted > 0.0F ? held.with<&Surface_state::surface>(lifted()) : held;
+    return paint.painted > 0.0F ? lifted() : held;
 }
 
 #endif

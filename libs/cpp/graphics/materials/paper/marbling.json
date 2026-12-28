@@ -71,11 +71,18 @@
         }
     },
     "material_marbling": {
-        "stone": { "source": "Order of throwing from the trade, a dark ground color first and the widest spots last. Colors, sizes and shares estimated", "throws": ["indigo_ground", "madder_spots", "ochre_spots", "slate_spots"], "drift": 0.0022, "reach": 0.018, "strength": 1.0 },
-        "nonpareil": { "source": "Rijksmuseum RP-D-00-49, colors in rows 78 mm from set to set", "throws": ["lake_ground", "verdigris_rows", "lake_rows", "gall_rows", "smalt_rows"], "combs": ["rake", "rake_back", "fine_comb"], "strength": 1.0, "seed": 1 },
-        "uneven_nonpareil": { "source": "Rijksmuseum RP-D-00-33. Shares of its colors estimated", "throws": ["lake_ground", "ochre_spots", "slate_spots", { "base": "chalk_spots", "drops": [{ "base": "gall", "size": 0.018 }] }], "combs": ["rake", "rake_back", "uneven_comb"], "strength": 1.0, "seed": 2 },
+        "stone": { "source": "Order of throwing from the trade, a dark ground color first and the widest spots last. Colors, sizes, shares and thickness estimated", "throws": ["indigo_ground", "madder_spots", "ochre_spots", "slate_spots"], "drift": 0.0022, "reach": 0.018, "strength": 1.0, "thickness": 4e-6 },
+        "nonpareil": { "source": "Rijksmuseum RP-D-00-49, colors in rows 78 mm from set to set", "throws": ["lake_ground", "verdigris_rows", "lake_rows", "gall_rows", "smalt_rows"], "combs": ["rake", "rake_back", "fine_comb"], "strength": 1.0, "thickness": 4e-6, "seed": 1 },
+        "uneven_nonpareil": {
+            "source": "Rijksmuseum RP-D-00-33. Shares of its colors estimated",
+            "throws": ["lake_ground", "ochre_spots", "slate_spots", { "base": "chalk_spots", "drops": [{ "base": "gall", "size": 0.018 }] }],
+            "combs": ["rake", "rake_back", "uneven_comb"],
+            "strength": 1.0,
+            "thickness": 4e-6,
+            "seed": 2
+        },
         "peacock": { "synonyms": ["bouquet"], "base": "uneven_nonpareil", "source": "Bouquet comb drawn through a close nonpareil. Sizes estimated", "combs": ["rake", "rake_back", "close_comb", "bouquet", "bouquet_second_row"], "seed": 1 },
-        "turkish_flowers": { "synonyms": ["hatip", "ebru"], "source": "Drops let fall into one another on a stone ground, then drawn into petals. Sizes estimated", "throws": [{ "base": "slate_spots", "cover": 0.9 }, "poppies"], "combs": ["petals"], "strength": 1.0, "seed": 3 },
+        "turkish_flowers": { "synonyms": ["hatip", "ebru"], "source": "Drops let fall into one another on a stone ground, then drawn into petals. Sizes estimated", "throws": [{ "base": "slate_spots", "cover": 0.9 }, "poppies"], "combs": ["petals"], "strength": 1.0, "thickness": 4e-6, "seed": 3 },
         "spanish": { "base": "stone", "rocking": 0.45, "band": 0.014, "direction": 0.6, "seed": 4 },
         "suminagashi": { "source": "Ink and clear drops let fall in turn at one place, then moved by breath. Sizes estimated", "throws": ["ink_and_water"], "drift": 0.02, "reach": 0.09, "strength": 0.6, "seed": 3 }
     }
