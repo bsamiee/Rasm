@@ -77,10 +77,14 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
         }
     }
 
-    // --- [LIBRARIES]
+    // --- [BITMAPS]
 
-    @Test func functionsALibraryLacksAreNamed() throws {
-        let library = try PipelineLibrary.loadEffectsLibrary(device: GPU.current.device)
-        #expect(throws: RenderingError.functionNotFound(["missing"])) { try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["vector_resolve_plain", "missing"]) }
+    @Test(arguments: [(.bgra8Unorm, 8), (.bgr10a2Unorm, 16), (.rgba16Float, 16), (.rgba32Float, 32)] as [(MTLPixelFormat, Int)]) func aBitmapHoldsTheDepthOfItsDrawable(
+        format: MTLPixelFormat, bits: Int
+    ) async throws {
+        let contract = PixelContract(drawablePixelFormat: format, colorSpace: .displayP3, dynamicRange: .sdr)
+        let queue = try ImagingQueue(device: GPU.current.device, depth: .double, colorContract: contract)
+        let bitmap = try await queue.createCGImage(from: CIImage(color: .white).cropped(to: CGRect(x: 0, y: 0, width: 2, height: 1)), role: .drawable)
+        expectNoDifference([bitmap.width, bitmap.height, bitmap.bitsPerComponent], [2, 1, bits])
     }
 }
