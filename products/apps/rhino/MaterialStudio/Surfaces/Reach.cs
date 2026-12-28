@@ -49,7 +49,7 @@ internal sealed partial class Reach {
         Wires = new WidgetStyle {
             Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1.5d), HaloWidth = 1.5d, Depth = WidgetDepth.Visible, Reveal = WidgetReveal.Always,
         },
-        Silhouette = Some(WidgetStyle.Empty),
+        SilhouetteStyle = Some(WidgetStyle.Empty),
     };
 
     private string Tally { get; }

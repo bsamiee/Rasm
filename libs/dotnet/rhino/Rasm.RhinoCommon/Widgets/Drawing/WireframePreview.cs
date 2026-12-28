@@ -48,7 +48,7 @@ public sealed record WireframePreview {
     public WidgetStyle Faces { get; init; } = WidgetStyle.Empty;
     public Option<WidgetMaterial> Material { get; init; }
     public Option<GrasshopperDisplayMaterial> Pattern { get; init; }
-    public Option<WidgetStyle> Silhouette { get; init; }
+    public Option<WidgetStyle> SilhouetteStyle { get; init; }
 
     public Widget Of(params Seq<GeometryBase> geometry)
         => Of(new WidgetPart(geometry.Map<Primitive>(static shape => new Primitive.Geometry(shape)).Strict()));
@@ -61,7 +61,7 @@ public sealed record WireframePreview {
         Seq<(rhino_geometry_display Channel, WidgetStyle Style)> layers = Seq(
             face.Map(fill => (rhino_geometry_display.faces, s_faces.Combine(Faces) with { Fill = Some(fill) })),
             Conversions.Present(Edges != WireframeEdges.None, (Edges.Display, Wires with { Fill = Some(WidgetPaint.Transparent) })),
-            Silhouette.Map(style => (rhino_geometry_display.silhouette, (Wires with { Depth = WidgetDepth.Visible, Fill = Some(WidgetPaint.Transparent) }).Combine(style)))).Somes();
+            SilhouetteStyle.Map(style => (rhino_geometry_display.silhouette, (Wires with { Depth = WidgetDepth.Visible, Fill = Some(WidgetPaint.Transparent) }).Combine(style)))).Somes();
         return layers.IsEmpty ? Widget.Empty : source.Scoped().Project(widget => {
             Seq<WidgetPart> projected = widget.Parts.Bind(Layers).Strict();
             return new Widget(projected.Exists(static part => !part.Primitives.IsEmpty) || !widget.Samples.IsEmpty ? projected : []) {
@@ -195,7 +195,7 @@ public sealed record WireframePreview {
             _ => [],
         } : [];
 
-        Seq<Curve> Projected(GeometryBase geometry) => toSeq(Rhino.Geometry.Silhouette.Compute(geometry,
+        Seq<Curve> Projected(GeometryBase geometry) => toSeq(Silhouette.Compute(geometry,
                 SilhouetteType.Projecting | SilhouetteType.Tangent | SilhouetteType.TangentProjects | SilhouetteType.Crease | SilhouetteType.Boundary,
                 eye, tolerances.Absolute, tolerances.Angle)).Choose(static result => Optional(result.Curve)).Strict();
     }

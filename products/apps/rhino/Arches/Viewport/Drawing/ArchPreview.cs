@@ -53,14 +53,14 @@ internal static class ArchPreview {
 
     internal static WireframePreview Relief { get; } = new() {
         Edges = WireframeEdges.None,
-        Silhouette = s_beds with { Stroke = Some<WidgetPaint>(GuideDrawing.Ink), HaloWidth = 0d },
+        SilhouetteStyle = s_beds with { Stroke = Some<WidgetPaint>(GuideDrawing.Ink), HaloWidth = 0d },
         Material = Some(WidgetMaterial.Shaded),
         Pattern = Some(new GrasshopperDisplayMaterial(System.Drawing.Color.FromArgb(51, 151, 161, 171))),
     };
 
     private static readonly WireframePreview s_section = Relief with {
         Face = GuideDrawing.Wash(GuideDrawing.Ink, 0.055d, 0.085d),
-        Silhouette = None,
+        SilhouetteStyle = None,
     };
 
     private static readonly WidgetStyle s_ink = new WidgetStyle { Reveal = WidgetReveal.Always, HaloWidth = 0d }.Stroked(GuideDrawing.Ink, 1.15d);
