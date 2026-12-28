@@ -115,8 +115,9 @@ internal static class Placement {
 
     private static Option<(double Joint, int Count, bool Fits)> Between(StudioState state)
         => from bed in Beds(state)
-           where bed.Held.Met.Count(static edge => edge.IsLevel) > 1
-           from upper in toSeq(bed.Held.Met.Filter(static edge => edge.IsLevel).OrderByDescending(static edge => edge.At)).Head
+           let levels = bed.Held.Met.Filter(static edge => edge.IsLevel).Strict()
+           where levels.Count > 1
+           from upper in toSeq(levels.OrderByDescending(static edge => edge.At)).Head
            from fit in bed.Held.Fitted(bed.Bond, (upper.At, upper.Ends))
            let joint = Meters(bed.Held, fit.Joint) / bed.Finish.Scale
            select (joint, fit.Count, bed.Scale.Nearest(joint).Refusal.IsNone);

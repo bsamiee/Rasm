@@ -144,10 +144,8 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
             select kept.Bind(identity) || run).Bracket().OnMainThread;
 
     private static Option<SettingOut> Joined(Seq<WallFace> flats, DocumentUnits units) {
-        return LaidRun.Chains(flats, static (face, next) => face.Meets(next)) switch {
-            [var run, .. var others] => Some(Set(run, others.Flatten().Strict())),
-            _ => None,
-        };
+        Seq<Seq<WallFace>> chains = LaidRun.Chains(flats, static (face, next) => face.Meets(next));
+        return chains.Head.Map(run => Set(run, chains.Tail.Flatten().Strict()));
 
         SettingOut Set(Seq<WallFace> run, Seq<WallFace> apart) {
             Vector3d up = flats[0].Frame.YAxis;
