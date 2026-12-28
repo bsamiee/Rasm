@@ -26,12 +26,14 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     // --- [OBJECTS]
 
     public static int AvailableChannel(params Seq<RhinoObject> owners)
-        => Enumerable.Range(2, int.MaxValue - 1).Except(owners.Bind(static owner => toSeq(owner.GetTextureChannels())
-            + Contents.Materials(owner).Bind(Contents.Tree).Choose(static content => content switch {
-                RenderTexture texture when texture.GetProjectionMode() is TextureProjectionMode.MappingChannel => Some(texture.GetMappingChannel()),
-                IAppearanceContent material => material.MappingChannel,
-                _ => None,
-            })).Add(ObjectAttributes.OCSMappingChannelId)).First();
+        => Enumerable.Range(2, int.MaxValue - 1).Except(owners.Bind(static owner => Conversions.Rows(owner.GetTextureChannels()) + InUse(owner)).Add(ObjectAttributes.OCSMappingChannelId)).First();
+
+    private static Seq<int> InUse(RhinoObject owner)
+        => Contents.Materials(owner).Bind(Contents.Tree).Choose(static content => content switch {
+            RenderTexture texture when texture.GetProjectionMode() is TextureProjectionMode.MappingChannel => Some(texture.GetMappingChannel()),
+            IAppearanceContent material => material.MappingChannel,
+            _ => None,
+        });
 
     public static IO<Seq<TexturePlacement>> Read(RhinoObject rhinoObject)
         => IO.lift(() => toSeq(rhinoObject.GetTextureChannels())).Bind(channels => channels.MapM(channel =>
@@ -84,8 +86,10 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     public static IO<Unit> Framed(RhinoDoc doc, string label, Seq<RhinoObject> objects)
         => Commits.Commit(doc, label, objects.IterM(static found => Framed(found, found.ObjectFrame()))).Map(static _ => unit);
 
-    public static IO<Unit> Cleared(RhinoDoc doc, string label, Seq<RhinoObject> objects, int channel)
-        => Commits.Commit(doc, label, objects.IterM(found => Calls.Accepted(() => found.SetTextureMapping(channel, tm: null) is not 0))).Map(static _ => unit);
+    public static IO<Unit> Cleared(RhinoDoc doc, string label, Seq<RhinoObject> objects, int channel, bool unusedOnly = false)
+        => Commits.Commit(doc, label, objects.IterM(found =>
+            unusedOnly && (!Conversions.Rows(found.GetTextureChannels()).Exists(held => held == channel) || InUse(found).Exists(held => held == channel))
+                ? unitIO : Calls.Accepted(() => found.SetTextureMapping(channel, tm: null) is not 0))).Map(static _ => unit);
 
     // --- [COORDINATES]
 

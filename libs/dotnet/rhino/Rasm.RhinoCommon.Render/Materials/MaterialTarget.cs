@@ -254,7 +254,7 @@ public closed record MaterialTarget {
                 bool whole = named.Contains(item.Id) || (item.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromObject && change.Materials.Contains(item.Attributes.MaterialIndex));
                 Seq<ComponentIndex> chosen = change.Faces.Find(item.Id).IfNone([]);
                 Seq<ComponentIndex> faces = Conversions.Rows(item.SubobjectMaterialComponents).Filter(face => (whole && change.ClearsFaces)
-                    || chosen.Exists(part => part == face) || change.Materials.Contains(item.GetMaterial(face).Index)).Strict();
+                    || chosen.Exists(part => part == face) || (change.Materials.Count > 0 && change.Materials.Contains(item.GetMaterial(face).Index))).Strict();
                 return faces.Map(face => new SurfaceTarget(item.Id, face))
                     + Conversions.Present(whole && item.Attributes.MaterialSource is not ObjectMaterialSource.MaterialFromLayer, SurfaceTarget.Whole(item.Id)).ToSeq();
             }).Strict()
@@ -267,34 +267,33 @@ public closed record MaterialTarget {
 
     private static IO<Unit> Cleared(RhinoDoc doc, Seq<SurfaceTarget> rows, Seq<PlacedObject> pieces, Seq<int> layers, bool ground) {
         Step<ObjectAttributes> inherit = AttributeSteps.Material(doc, ObjectMaterialSource.MaterialFromLayer);
+        ILookup<Guid, ComponentIndex> targets = rows.ToLookup(static row => row.Object, static row => row.Face);
         return from before in IO.lift(() => (rows.Map(row => (Owner: row.Object, Part: Option<ComponentIndex>.None, Material: doc.Objects.FindId(row.Object)?.GetRenderMaterial(row.Face)))
                     + pieces.Map(static piece => (Owner: piece.Owner.Id, piece.Part, Material: piece.Object.GetRenderMaterial(frontMaterial: true))))
                 .Choose(static row => row.Material is IAppearanceContent { Follows.IsSome: true } held
                     ? Some((row.Owner, row.Part, row.Material.Id, held.MappingChannel)) : None).Distinct().Strict())
                let own = before.Map(static row => row.Id).Distinct().Strict()
                from changed in unless(pieces.IsEmpty, Instances.Edit(doc, pieces, _ => [inherit])).As()
-               from owners in rows.Map(static row => row.Object).Distinct().Strict().MapM(id => Calls.Of(() => doc.Objects.FindId(id)))
+               from owners in toSeq(targets).MapM(group => Calls.Of(() => doc.Objects.FindId(group.Key)))
                let definitions = owners.Exists(static owner => owner.IsInstanceDefinitionGeometry)
                from objects in owners.Filter(static owner => !owner.IsInstanceDefinitionGeometry).Strict().IterM(owner => ClearObject(owner, owner.Id))
                from blocks in definitions ? Definitions.Live(doc) : IO.pure(Seq<InstanceDefinition>())
                let members = blocks.Bind(static block => Conversions.Rows(block.GetObjectIds()).Map((id, index) => (id, block, index))).ToFrozenDictionary(static row => row.id)
-               from varied in blocks.Filter(block => !block.IsLinkedType && !block.IsReference && Conversions.Rows(block.GetObjectIds()).Exists(id => rows.Exists(row => row.Object == id))).Strict()
+               from varied in blocks.Filter(block => !block.IsLinkedType && !block.IsReference && Conversions.Rows(block.GetObjectIds()).Exists(targets.Contains)).Strict()
                    .IterM(block => Members(block).Bracket())
                from bared in layers.IterM(index => Layers.Table.Put(doc, index, [LayerSteps.Material(doc, None)]).Map(unit))
                from reset in when(ground, Grounded(doc, Guid.Empty)).As()
                from freed in before.IterM(row => (members.TryGetValue(row.Owner, out var member)
                    ? Calls.Of(() => member.block.Object(member.index))
                    : Instances.Current(doc, row.Owner, row.Part).Map(static piece => piece.Object)).Bind(item => row.MappingChannel
-                   .Filter(channel => Conversions.Rows(item.GetTextureChannels()).Exists(held => held == channel) && !Contents.Materials(item).Exists(material => material.Id == row.Id))
-                   .Traverse(channel => TexturePlacement.Cleared(doc, "Clear Material", [item], channel)).As().Map(unit)))
+                   .Traverse(channel => TexturePlacement.Cleared(doc, "Clear Material", [item], channel, unusedOnly: true)).As().Map(unit)))
                from purged in unless(own.IsEmpty, Contents.Purge(doc, RenderContentKind.Material, Some(own)).Map(unit)).As()
                select unit;
 
         IO<Unit> ClearObject(RhinoObject owner, Guid source) {
             Guid id = owner.Id;
-            Seq<SurfaceTarget> targets = rows.Filter(row => row.Object == source).Strict();
-            bool whole = targets.Exists(static row => !row.Face.IsSet);
-            Seq<ComponentIndex> faces = targets.Map(static row => row.Face).Filter(static face => face.IsSet).Strict();
+            bool whole = targets[source].Any(static face => !face.IsSet);
+            Seq<ComponentIndex> faces = toSeq(targets[source]).Filter(static face => face.IsSet).Strict();
             Seq<ComponentIndex> kept = Conversions.Rows(owner.SubobjectMaterialComponents).Filter(face => !faces.Exists(part => part == face)).Strict();
             ObjectTarget.Ids target = new([id]);
             IO<Unit> layer = ObjectEdits.Attributes(doc, target, _ => [inherit], Some(ObjectModes.Ignored)).Map(unit);
@@ -314,7 +313,7 @@ public closed record MaterialTarget {
 
         IO<Unit> Members(InstanceDefinition block)
             => from members in IO.lift(() => Conversions.Rows(block.GetObjects()).Strict())
-               from copies in members.Filter(item => rows.Exists(row => row.Object == item.Id && row.Face.IsSet)).Strict().MapM(item =>
+               from copies in members.Filter(item => targets[item.Id].Any(static face => face.IsSet)).Strict().MapM(item =>
                    from attributes in use(Calls.Of(item.Attributes.Duplicate))
                    from fresh in IO.lift(() => { attributes.ObjectId = Guid.Empty; attributes.Mode = ObjectMode.Normal; })
                    from added in ObjectEdits.Add(doc, [new GeometryPair(item.Geometry, Some(attributes))])
@@ -325,7 +324,7 @@ public closed record MaterialTarget {
                let made = copies.ToFrozenDictionary(static row => row.Id, static row => row.Copy)
                from written in Definitions.EditMembers(doc, block.Id, item => made.TryGetValue(item.Id, out RhinoObject? copy)
                        ? [Step.Set(static (ObjectAttributes staged) => staged.MaterialIndex, copy.Attributes.MaterialIndex), Step.Set(static (ObjectAttributes staged) => staged.MaterialSource, copy.Attributes.MaterialSource)]
-                       : rows.Exists(row => row.Object == item.Id) ? [inherit] : [],
+                       : targets.Contains(item.Id) ? [inherit] : [],
                    Some<Func<RhinoObject, Seq<Step<GeometryBase>>>>(item => made.TryGetValue(item.Id, out RhinoObject? copy) ? [Step.Then<GeometryBase>(_ => Calls.Copied(copy.Geometry))] : []))
                from removed in unless(copies.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(copies.Map(static row => row.Copy.Id).Strict()), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
                select unit;

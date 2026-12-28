@@ -169,8 +169,9 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                 from freed in held.IterM(row =>
                     from design in row.Material.Restored(doc)
                     from piece in IO.lift(() => Conversions.Required(pieces.Find(piece => piece.Owner.Id == row.Owner && piece.Part == row.Part), subject: row.Owner))
-                    from cleared in row.Material.MappingChannel.Traverse(channel => TexturePlacement.Cleared(doc, design.Name, [piece.Object], channel)).As()
                     from assigned in new MaterialTarget.Surfaces(Targets(row.Faces, piece.Object.Id)).Assign(doc, new StoredMaterial(design))
+                    from cleared in row.Material.MappingChannel.Traverse(channel => Instances.Current(doc, row.Owner, row.Part)
+                        .Bind(current => TexturePlacement.Cleared(doc, design.Name, [current.Object], channel, unusedOnly: true))).As()
                     select unit)
                 from removed in Contents.Purge(doc, RenderContentKind.Material, Some(own))
                 select own.Count - removed.Count)
