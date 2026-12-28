@@ -202,6 +202,12 @@ internal static partial class NativeFiles {
             _ => Identified(StatxHandle(handle, "", AtEmptyPath, StatxBasicMask, out LinuxStatx stat), stat, subject, missingAllowed: false),
         };
 
+    [Description("Identity of the file the name leads to on the server, as a network drive answers a status by name from memory for seconds")]
+    internal static Fin<Option<(ulong VolumeId, ulong FileId)>> Reopened(FilePath path) {
+        using SafeFileHandle handle = Opened(path).Handle;
+        return handle.IsInvalid ? Option<(ulong VolumeId, ulong FileId)>.None : Identity(handle, path);
+    }
+
     private static Fin<Option<(ulong VolumeId, ulong FileId)>> Identified<TStat>(int result, TStat stat, object subject, bool missingAllowed) where TStat : struct, IFileStatus
         => (result is 0 ? 0 : Marshal.GetLastPInvokeError()) switch {
             0 => Some((stat.VolumeId, stat.FileId)).Filter(_ => (stat.Mode & FileTypeMask) is RegularFile),
@@ -299,9 +305,14 @@ internal static partial class NativeFiles {
             }, subject, durability: true);
 
     internal static Fin<Unit> Flush(FolderPath folder) {
-        (int descriptor, int error) = Retried(() => Open(folder, OperatingSystem.IsMacOS() ? DarwinCloseOnExec : LinuxCloseOnExec));
-        using SafeFileHandle handle = new(descriptor, ownsHandle: true);
-        return Settled((descriptor, error), folder, durability: true).Bind(_ => Settled(Retried(() => Fsync(handle)), folder, durability: true));
+        (SafeFileHandle opened, (int Result, int Error) answer) = Opened(folder);
+        using SafeFileHandle handle = opened;
+        return Settled(answer, folder, durability: true).Bind(_ => Settled(Retried(() => Fsync(handle)), folder, durability: true));
+    }
+
+    private static (SafeFileHandle Handle, (int Result, int Error) Answer) Opened(string path) {
+        (int Result, int Error) answer = Retried(() => Open(path, OperatingSystem.IsMacOS() ? DarwinCloseOnExec : LinuxCloseOnExec));
+        return (new SafeFileHandle(answer.Result, ownsHandle: true), answer);
     }
 
     // --- [IMPORTS]

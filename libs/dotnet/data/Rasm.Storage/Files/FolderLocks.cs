@@ -16,7 +16,7 @@ internal sealed class StageLock(FilePath path, FileStream stream, bool unlink) :
         })).Transferring(held => OperatingSystem.IsWindows()
             ? IO.pure(new StageLock(path, held, unlink: false))
             : from handle in FilePublication.Identity(held.SafeFileHandle, path)
-              from linked in FilePublication.Identity(path)
+              from linked in IO.lift(() => NativeFiles.Reopened(path))
               from matched in IO.lift(Fault.Unless(handle.IsSome && handle == linked, StorageReason.Contended, path))
               select new StageLock(path, held, unlinkOnDispose))));
 
