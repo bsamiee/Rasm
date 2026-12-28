@@ -482,8 +482,8 @@ public sealed partial class LutFormat {
                let range = parts.Curve.Map(static curve => (Low: curve.DomainMinimum.X, High: curve.DomainMaximum.X)).IfNone((0f, 1f))
                let form = (parts.Curve.IsSome, parts.Lattice.IsSome) switch {
                    (true, true) => (Version: 3, Type: "3D+1D"),
-                   (_, true) => (2, "3D"),
-                   _ => (1, parts.Curve.Exists(Neutral) ? "C" : "RGB"),
+                   (_, true) => (Version: 2, Type: "3D"),
+                   _ => (Version: 1, Type: parts.Curve.Exists(Neutral) ? "C" : "RGB"),
                }
                let lengths = parts.Lattice.Map(static lattice => lattice.Size).ToSeq() + parts.Curve.Map(static curve => curve.Length).ToSeq()
                let head = string.Create(CultureInfo.InvariantCulture,
