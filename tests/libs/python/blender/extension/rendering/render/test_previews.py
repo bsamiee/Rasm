@@ -12,7 +12,7 @@ from rasm.blender_host.addons import Registered
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render.previews.feeds import PictureFeed
 from rasm.render.previews.fingerprints import content_fingerprint
-from rasm.render.previews.queue import PreviewQueue
+from rasm.render.previews.queue import PreviewFeed, PreviewQueue
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -87,5 +87,6 @@ def test_a_feed_makes_each_request_once_and_shows_nothing_for_a_refused_one(regi
 
     asked.clear()
     with feed.declarations(active) as (producer,):
+        assert isinstance(producer, PreviewFeed)
         refused(producer.feed(active, bpy.context), Reason.UNMET)
     assert feed.shown(active, "left") == NOTHING

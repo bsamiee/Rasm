@@ -10,6 +10,8 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
+from rasm.blender_host.scenes import assign
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -38,7 +40,7 @@ class Window:
         (region,) = (region for region in area.regions if region.type == "UI")
         region.tag_redraw()
         self.step()
-        region.active_panel_category = tab
+        assign(region, active_panel_category=tab)
         region.tag_redraw()
         return region
 

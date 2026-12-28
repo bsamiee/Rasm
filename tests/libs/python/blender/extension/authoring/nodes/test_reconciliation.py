@@ -199,9 +199,8 @@ def test_a_group_of_a_library_stays_while_it_is_current_and_gives_way_once_it_is
     saved, path = node.node_tree, str(tmp_path / "groups.blend")
     assert saved is not None
     bpy.data.libraries.write(path, {saved}, fake_user=True)
-    with bpy.data.libraries.load(path, link=True) as (_, wanted):
-        wanted.node_groups = [saved.name]
-    (linked,) = wanted.node_groups
+    assert bpy.ops.wm.link(directory=f"{path}/NodeTree/", filename=saved.name) == {"FINISHED"}
+    linked = bpy.data.node_groups[saved.name, path]
     assert isinstance(linked, bpy.types.GeometryNodeTree)
     node.node_tree = linked
     bpy.data.node_groups.remove(saved)

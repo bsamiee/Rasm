@@ -65,7 +65,8 @@ def eval_graph(extension: Extension, scene: bpy.types.Scene) -> Callable[[Callab
                 term = graph(shell)
                 return Ok(term) if isinstance(term, Expr) else term
 
-        preview, effect = PreviewScene(), CompositorEffect(GraphSample, mix=mix)
+        preview = PreviewScene()
+        effect: CompositorEffect = CompositorEffect(GraphSample, mix=mix)
         with Registration(extension.package, (preview, effect.ownership), log=Telemetry).opened() as opened, ExitStack() as scope:
             addon = settled(opened)
             catalog = EffectCatalog(phases=(Phase(key="sample", members=(effect,)),))
