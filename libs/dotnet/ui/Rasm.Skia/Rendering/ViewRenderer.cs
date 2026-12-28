@@ -47,7 +47,7 @@ public sealed record ViewRenderer {
     internal static Fin<ViewRenderer> Of(View view, SolvedTheme theme, SKSize offered, Tier tier) {
         LayoutPass pass = new([], [], theme.Host.Fonts, theme.Host.Format, tier, offered.Width) { Height = offered.Height };
         SKSize natural = float.IsFinite(offered.Width) && float.IsFinite(offered.Height) ? offered
-            : Layouts.Preferred(pass, Layouts.Built(pass, Cascade.Root(theme, theme.Over(tier, None), tier), Seq(s_pane), view, None, Some(offered)), offered);
+            : Layouts.Preferred(pass, Layouts.Built(pass, Cascade.Root(theme, theme.Over(tier, None), tier), Seq(s_pane), theme.Grounded(tier, view), None, Some(offered)), offered);
         SKRect bounds = SKRect.Create(float.IsFinite(offered.Width) ? offered.Width : natural.Width, float.IsFinite(offered.Height) ? offered.Height : natural.Height);
         return from sized in Fault.Unless(bounds is { Width: > 0f, Height: > 0f }, SkiaReason.Refused, offered)
                from shown in Mount.Over(new Stage(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) }, theme, theme.Host.Fonts)

@@ -29,10 +29,10 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
     private static readonly Seq<InputAction> s_offered = toSeq(InputAction.Items).Filter(static act => act.Offered || act == InputAction.SelectAll).Strict();
     private static readonly Seq<InputAction> s_directions = toSeq(InputAction.Items).Filter(static act => act.Toward.IsSome).Strict();
 
-    private References Refs => field ??= ReferencesIn(tree.Layout);
+    private References Refs => field ??= ReferencesIn(tree.Content);
 
     internal Seq<AccessibilityNode> Project()
-        => Projected([tree.Layout], new Scope(None, [], Absorbed: false, Secret: false, AccessibilityProperties.Empty, [], [], [], [], None), []).Run();
+        => Projected([tree.Content], new Scope(None, [], Absorbed: false, Secret: false, AccessibilityProperties.Empty, [], [], [], [], None), []).Run();
 
     // --- [REFERENCES]
 
@@ -49,7 +49,9 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         HashSet<Key> wanted = toHashSet(links.Map(static pair => pair.Target));
         bool qualified = wanted.Exists(static key => key is Key.Path);
         HashMap<Key, Seq<(LayoutNode Layout, bool Secret)>> nodes = wanted.IsEmpty ? [] : toHashMap(visible.Bind(entry =>
-            Seq(entry.Layout.Path.Last, qualified ? Some<Key>(new Key.Path(entry.Layout.Path)) : None).Somes().Distinct().Filter(wanted.Contains)
+            Seq(entry.Layout.Path.Last, ReferenceEquals(entry.Layout, root) ? root.Path.Head : None,
+                qualified ? Some<Key>(new Key.Path(entry.Layout.Path)) : None,
+                qualified && root.Path.Count > 1 ? Some<Key>(new Key.Path(root.Path.Take(1) + entry.Layout.Path.Skip(root.Path.Count))) : None).Somes().Distinct().Filter(wanted.Contains)
                 .Map(key => (Key: key, Target: entry))).GroupBy(static held => held.Key, static held => held.Target)
             .Select(static group => (group.Key, toSeq(group).Strict())));
         return new(nodes, toHashMap(links.Choose(link => ResolveTarget(nodes, link.Source, link.Target).Map(held => (held.Layout.Path, link.Label)))
@@ -397,16 +399,19 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
         Lazy<HashMap<Key, AccessibilityNode>> Parents, Lazy<HashMap<Key, Seq<AccessibilityNode>>> Titles);
 
     private static readonly ConditionalWeakTable<AccessibilityTree, Index> s_indexes = [];
+    private Seq<Key> Content { get; init; }
 
     public static AccessibilityTree Empty { get; } = new([], new QuantityFormat(CultureInfo.InvariantCulture));
 
     internal static AccessibilityTree Of(HitMap map, PaneTree tree, HashSet<Seq<Key>> open)
         => new(map.Inert(tree.Pane) ? [] : new AccessibilityProjection(tree, open).Project(),
-            tree.Layout.Cascade.Theme.Host.Format);
+            tree.Layout.Cascade.Theme.Host.Format) { Content = tree.Content.Path };
 
     public Seq<AccessibilityNode> Flattened => Indexed.Nodes;
 
-    public Option<AccessibilityNode> Find(Key key) => FindByPath(key) || Optional(Indexed.ByKey.Value[key].TrySingle());
+    public Option<AccessibilityNode> Find(Key key)
+        => FindByPath(key) || (Content.Count > 1 && key.Within(Content[0])
+            ? FindByPath(new Key.Path(key is Key.Path path ? Content + path.Segments.Tail : Content)) : None) || Optional(Indexed.ByKey.Value[key].TrySingle());
 
     public Option<AccessibilityNode> FindByPath(Key fullPath) => Indexed.ByPath.Value.Find(fullPath);
 
