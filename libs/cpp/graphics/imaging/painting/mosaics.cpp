@@ -350,8 +350,10 @@ auto planned(const imaging_mosaic& work, const scheduling_request& request) -> s
         };
         const auto colors =
             plan.run({.function = "imaging_mosaic_colors"}, laid.table, set({table(imaging_mosaic_role_glasses), table(imaging_mosaic_role_borders), laid.tesserae, laid.contours, sums}));
-        plan.output({.function = "imaging_mosaic"}, as_role(imaging_mosaic_role_shown, order.image), set({order.picture, laid.pieces, laid.edges, colors}));
-        plan.output({.function = "imaging_mosaic_surface"}, as_role(imaging_mosaic_role_surface, plan.picture(scheduling_format_rgba16_float)), set({laid.pieces, laid.edges, colors}));
+        const auto wanted = [&](imaging_mosaic_role role, scheduling_format format) { return plan.wants(role) ? as_role(role, plan.picture(format)) : scheduling_resource{}; };
+        plan.output({.function = "imaging_mosaic"},
+            std::array{wanted(imaging_mosaic_role_shown, scheduling_format_any), wanted(imaging_mosaic_role_surface, scheduling_format_rgba16_float)},
+            set({order.picture, laid.pieces, laid.edges, colors}));
         return std::move(plan);
     });
 }

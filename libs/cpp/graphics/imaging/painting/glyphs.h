@@ -18,26 +18,11 @@ enum { imaging_glyph_areas = 4, imaging_glyph_side = 2048 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Glyph_coloring_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Glyph_coloring_code : uint32_t {
     glyph_coloring_code_input MEANING("Each character in the mean color of its cell"),
     glyph_coloring_code_text MEANING("Every character in the color of the text"),
     glyph_coloring_code_per_cell MEANING("A color drawn for each cell")
 } Glyph_coloring_code;
-
-typedef struct Glyph_alignment {
-    packed_float3 luminance;
-    float follow;
-} Glyph_alignment;
-
-typedef struct Glyph_tiles {
-    packed_float3 luminance;
-    Glyph_coloring_code coloring;
-    float saturation;
-    float jitter;
-    uint32_t side;
-    metal_seed_parameters seed;
-    metal_table_texture alignment;
-} Glyph_tiles;
 
 typedef struct imaging_glyph_page {
     packed_float3 text COLOR("Linear color of the characters");
@@ -70,9 +55,6 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_glyph_role : ui
     imaging_glyph_role_shown MEANING("The finished page, premultiplied with the coverage of the picture")
 } imaging_glyph_role;
 
-static_assert(sizeof(Glyph_alignment) == 16U && alignof(Glyph_alignment) == 4U);
-static_assert(sizeof(Glyph_tiles) == 48U && alignof(Glyph_tiles) == 8U);
-static_assert(__builtin_offsetof(Glyph_tiles, seed) == 28U);
 static_assert(sizeof(imaging_glyph_page) == 116U && alignof(imaging_glyph_page) == 4U);
 static_assert(__builtin_offsetof(imaging_glyph_page, size) == 68U && __builtin_offsetof(imaging_glyph_page, origin) == 100U);
 

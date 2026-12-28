@@ -1,7 +1,6 @@
 #pragma once
 
 #include "graphics/imaging/print/sheet_light.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -9,7 +8,6 @@
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/optics.h"
 #else
 #include "graphics/scheduling/plan.h"
@@ -24,19 +22,6 @@ extern "C" {
 enum { mosaic_constant_summed, imaging_mosaic_margin = 4, imaging_mosaic_lanes = 4, imaging_mosaic_strip = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct Mosaic_finish {
-    float grout;
-    float bevel;
-    packed_float2 light;
-} Mosaic_finish;
-
-typedef struct Mosaic_sites {
-    float pitch;
-    metal_noise_source_parameters cells;
-    metal_seed_parameters seed;
-    Mosaic_finish finish;
-} Mosaic_sites;
 
 // --- [ARRANGEMENTS]
 
@@ -178,9 +163,6 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_mosaic_role : u
     imaging_mosaic_role_shown MEANING("The finished mosaic, premultiplied with the coverage of the picture")
 } imaging_mosaic_role;
 
-static_assert(sizeof(Mosaic_finish) == 16U && alignof(Mosaic_finish) == 4U);
-static_assert(sizeof(Mosaic_sites) == 160U && alignof(Mosaic_sites) == 4U);
-static_assert(__builtin_offsetof(Mosaic_sites, seed) == 132U);
 static_assert(
     sizeof(imaging_mosaic_cuts) == 24U && sizeof(imaging_mosaic_fitting) == 12U && sizeof(imaging_mosaic_leading) == 12U && sizeof(imaging_mosaic_rows) == 52U && sizeof(imaging_mosaic_sum) == 32U);
 static_assert(sizeof(imaging_mosaic_laying) == 100U && alignof(imaging_mosaic_laying) == 4U && __builtin_offsetof(imaging_mosaic_laying, cuts) == 52U);
@@ -197,27 +179,6 @@ static_assert(__builtin_offsetof(imaging_mosaic_setting, stone) == 52U && __buil
 }
 #endif
 #else
-static inline auto mosaic_finish_reach(const Mosaic_finish finish) -> float { return 0.5F * finish.grout + metal::max(finish.bevel, finish.grout > 0.0F ? 0.5F : 0.0F); }
-
-static inline auto cell_seam(const float2 local, const float2 period) -> float3 {
-    const float2 edge = (0.5F - metal::abs(local)) * period;
-    return edge.x < edge.y ? float3(edge.x, metal::sign(local.x), 0.0F) : float3(edge.y, 0.0F, metal::sign(local.y));
-}
-
-template <typename Grout>
-static inline auto tiled_color(const float4 source, const float4 mean, const Grout grout, const float3 edge, const Mosaic_finish finish) -> float4 {
-    const float beyond = edge.x - 0.5F * finish.grout;
-    const float mortar = finish.grout > 0.0F ? metal::saturate(0.5F - beyond) : 0.0F;
-    const float rim = finish.bevel > 0.0F ? 1.0F - metal::smoothstep(0.0F, finish.bevel, beyond) : 0.0F;
-    const float exposure = (1.0F - mortar) * rim * metal::dot(edge.yz, float2(finish.light));
-    const float3 tile = unpremultiply(mean).rgb * metal::exp2(exposure);
-    const auto joint = [&] {
-        const float4 pigment = grout();
-        return metal::mix(tile, pigment.rgb, mortar * pigment.a);
-    };
-    return associated(float4(mortar > 0.0F ? joint() : tile, source.a));
-}
-
 // --- [PIECES]
 
 struct Mosaic_piece {
