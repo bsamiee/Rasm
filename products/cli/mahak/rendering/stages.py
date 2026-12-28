@@ -29,11 +29,11 @@ NAMESPACE: Final = "window"
 MOST: Final = 1024
 CHECKED: Final = 16
 BOUND: Final = 0.6 * NormalDist().inv_cdf(0.5 + 0.5 ** (10.0 / 9.0)) * (float(srgb_eotf(srgb_oetf(GRAY) + 1.0 / 255.0)) - GRAY) / math.sqrt(3.0 * GRAY)
-"""Threshold that leaves a mid gray with one step of eight bits of noise, 2 percent from pixel to pixel, which nobody sees and a photograph has too.
+"""Threshold for about one step of eight bits of noise at middle gray, rising to about one and a half at the bend of the sRGB curve and near white.
 
-Cycles takes the error of all three primaries over the root of their sum, and five times the threshold as its limit. It
-stops a pixel once that and its eight neighbors are within at the same time, as half of them are where the noise is 1.8
-times under the limit.
+Cycles divides the error of all three primaries by their sum above one and its square root below. It takes five
+times the threshold as its limit. With independent pixels and normal errors, half the squares of nine pixels
+fall within it together at this noise. Reaching the sample ceiling can leave more.
 """
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

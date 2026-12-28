@@ -61,13 +61,13 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def mesh(self) -> bpy.types.Mesh:
         """The same connected mesh for measurement and drawing, with the rim shared by the two faces of an object."""
         points, mesh = self.points.reshape(-1, 3), bpy.data.meshes.new("body")
-        match self.depth, self.bottom:
-            case 0.0, _:
+        match self.bottom:
+            case None if not self.depth:
                 vertices, faces = points, self.quads
-            case _, None:
+            case None:
                 vertices = numpy.vstack((points, points - (0.0, 0.0, self.depth)))
                 faces = numpy.vstack((self.quads, self.quads[:, ::-1] + len(points), self.walls))
-            case _, bottom:
+            case bottom:
                 inside = bottom[1:-1, 1:-1]
                 vertices, index = numpy.vstack((points, inside.reshape(-1, 3))), self.numbers.copy()
                 index[1:-1, 1:-1] = numpy.arange(len(points), len(vertices)).reshape(inside.shape[:2])

@@ -91,11 +91,11 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
 
             def stated(held: Mapping[Path, tuple[Path, Report]], /) -> Outcome[tuple[Files, Mapping[Path, Files]]]:
                 work = dict[Path, Window]()
-                for (ground, _), rows in grouped(((place.parent, frame.slope), (place.name, window, frame)) for place, window, frame in pictures if place not in held).items():
-                    frames = {name: copy.replace(shown(frame), source=name) for name, _, frame in rows}
+                for (ground, window), rows in grouped(((place.parent, window), (place.name, frame)) for place, window, frame in pictures if place not in held).items():
+                    frames = {name: copy.replace(shown(frame), source=name) for name, frame in rows}
                     folder = ground / content_hash(Job, ground.name, tuple(frames)).hex()
                     if not (folder / REPORT).is_file():
-                        work[folder] = copy.replace(rows[0][1], frames=tuple(frames.values()))
+                        work[folder] = copy.replace(window, frames=tuple(frames.values()))
                 seen = skies((frame.rig for window in work.values() for frame in window.frames), self.folder)
                 return combined(seen, jobs(drawing, work, scratch)).map(lambda skies, work: ({**drawing.files, **skies}, work))
 

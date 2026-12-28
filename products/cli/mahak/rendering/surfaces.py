@@ -21,13 +21,13 @@ from rasm.records.transactions import unwrap
 from rasm.textures.geometry import MeshPlacement, MeshScene, MeshShape, Openness, Rain
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import MaterialMaps, OpenPBR, Window
-from rasm.textures.materials.programs import Atlas, Program, Raster, RasterOptions, Supply, Tile
+from rasm.textures.materials.programs import Atlas, Program, Raster, Supply, Tile
 from rasm.textures.materials.surfaces import SurfaceLibrary
 from rasm.textures.materials.texture_sets import TextureSet
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-FORMING: Final[RasterOptions] = {"pace": {"share": 1.0}}
+PACE: Final[Mapping[str, float]] = {"share": 1.0}
 """All of the processor, as Blender waits while a surface is formed."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -117,7 +117,7 @@ def wrapped(former: Program, window: windows.Window, up: tuple[float, float, flo
         for part in Window.cut(atlas.shape, (CELLS, side)):
             band = part.texels()
             points[band], _, charts[band] = unwrap(atlas.texels(msgspec.structs.astuple(part)).position_sites())
-        return unwrap(former.raster(Atlas(points, charts, atlas.pitch, given=known(face)), origin=(x + 0.5 * across, y + 0.5 * across), **FORMING))
+        return unwrap(former.raster(Atlas(points, charts, atlas.pitch, given=known(face)), origin=(x + 0.5 * across, y + 0.5 * across), pace=PACE))
 
     return body, raster
 
@@ -148,7 +148,7 @@ def formed(former: SurfaceLibrary | Program, window: windows.Window, /) -> Surfa
         shifted = [xyz_to_oklab(color(window.pitch, 64, shift * window.pitch / 16.0) @ BT709_RGB_TO_XYZ.T)[..., 0] for shift in range(16)]
         return {"drift": float(numpy.ptp(means, 0).max() / max(float(means.mean()), 1e-4)), "flicker": float(numpy.std(shifted, 0).mean())}
 
-    laid = partial(former.raster, **FORMING) if isinstance(former, Program) else former.raster
+    laid = partial(former.raster, pace=PACE) if isinstance(former, Program) else former.raster
     match former, first.form:
         case Program(), Form.OBJECT:
             body, around = wrapped(former, window, up)

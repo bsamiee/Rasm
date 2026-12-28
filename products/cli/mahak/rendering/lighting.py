@@ -44,7 +44,9 @@ def _carded(rig: Rig, slope: float, /) -> Rgb:
     scene = staged("card")
     square(scene, "card", 1.0, Expr.of(bpy.types.ShaderNodeBsdfDiffuse, (GRAY, GRAY, GRAY, 1.0)))
     _stood(scene, msgspec.structs.replace(rig, cards=()), slope, 1.0, numpy.ones(3))
-    behind = rig.sky is None and all(light.elevation < 0.0 for light in rig.lights)
+    angle = math.radians(slope)
+    normal = 0.0, math.cos(angle), math.sin(angle)
+    behind = rig.sky is None and all(math.sumprod(normal, light.direction) < 0.0 for light in rig.lights)
     Camera(size=(16, 16), width=1.0, elevation=math.radians(-90.0 if behind else 90.0), target=(0.0, 0.0), away=3.0, nearness=0.0).placed(scene)
     light, _ = traced(scene, ((0, 16), (0, 16)))
     red, green, blue = numpy.maximum(light.mean((0, 1)) / GRAY, 1e-6).tolist()
@@ -60,6 +62,5 @@ def _stood(scene: bpy.types.Scene, rig: Rig, slope: float, radius: float, gain: 
     """
     red, green, blue = (2.0**rig.exposure * gain).tolist()
     unwrap(place_rig(scene, rig, namespace=NAMESPACE, radius=radius, pose=Matrix.Rotation(math.radians(90.0 - slope), 4, "X"), gel=(red, green, blue)))
-    match scene.world:
-        case bpy.types.World() as world:
-            unwrap(write(world, {"cycles.sampling_method": {OvercastSky: "NONE"}.get(type(rig.sky), "AUTOMATIC")}))
+    if rig.sky is not None and (world := scene.world) is not None:
+        unwrap(write(world, {"cycles.sampling_method": {OvercastSky: "NONE"}.get(type(rig.sky), "AUTOMATIC")}))
