@@ -14,7 +14,7 @@ enum { material_scratch_grades = 4, material_cutter_teeth = 32, material_spot_ov
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_waviness {
+typedef struct SUBJECT(relief) material_waviness {
     float amplitude PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Rise of a wave above the flat sheet") USUAL(0.0F, 0.0005F);
     float wavelength PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Distance between waves across the lay") USUAL(0.001F, 0.5F);
     float stretch PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Length of a wave along the lay over its width");
@@ -22,7 +22,7 @@ typedef struct material_waviness {
 
 ROWS(material_waviness);
 
-typedef struct material_cut {
+typedef struct SUBJECT(relief) material_cut {
     float feed PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Advance between passes of the edge, 0 cutting nothing") USUAL(0.00005F, 0.002F);
     float nose PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Radius at the tip of the edge") USUAL(0.0F, 0.6F);
     float flat PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the flat at that tip, as a chisel or a flat graver has") USUAL(0.0F, 0.01F);
@@ -62,7 +62,7 @@ typedef struct material_cut {
 #endif
 } material_cut;
 
-typedef struct material_scratch_pattern {
+typedef struct SUBJECT(relief) material_scratch_pattern {
     material_strands grooves MEANING("Widest grooves the grit leaves");
     float mesh PARAMETER(parameter_unit_one, 0.0F, 20000.0F, "Number of the mesh the grit passes, which sets the width and depth of those grooves, 0 where they state their own") USUAL(24.0F, 3000.0F);
     packed_float2 bite PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Width and depth of such a groove in marble or metal over the width of its grain. A round grain leaves twice the root of the depth")
@@ -95,7 +95,7 @@ typedef struct material_scratch_pattern {
 #endif
 } material_scratch_pattern;
 
-typedef struct material_lay {
+typedef struct SUBJECT(relief) material_lay {
     field_stroke path MEANING("Drawn line the tool follows ahead of every other way, its strokes in the order they are cut. Each is as wide as its waypoints say, and a line with no width as wide as "
                               "the tool cuts it");
     packed_float2 center PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of a round lay") USUAL(-1.0F, 1.0F);
@@ -113,7 +113,7 @@ typedef struct material_lay {
     uint32_t enclosed PARAMETER(parameter_unit_one, 0, 1, "1 to clear what a closed line has on its left, 0 to cut along the line");
 } material_lay;
 
-typedef struct material_tool_marks {
+typedef struct SUBJECT(relief) material_tool_marks {
     material_cut cut MEANING("Edge of a mill, lathe, knurl, saw, plane, gouge, chisel or graver");
     material_scratch_pattern grit MEANING("Grit of a belt, wheel, stone, pad, mop, brush or sole, or the grind a roll prints");
     material_lay lay MEANING("Path of the tool over the face");

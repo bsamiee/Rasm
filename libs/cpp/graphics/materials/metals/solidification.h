@@ -13,7 +13,7 @@ enum { material_pool_waves = 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.1F) material_grain_structure {
+typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_grain_structure {
     material_crystal_habit habit MEANING("Size, spread, outline and arms of a crystal. Side branches feather the border between its bright flank and its dull one");
     material_crystals growth MEANING("Lie of the crystals and the way they gather");
     material_dendrite dendrite MEANING("Ridges the arms leave, a ridge of 0 for smooth crystals");
@@ -30,7 +30,7 @@ typedef struct ROLE(finish, 0.1F) material_grain_structure {
     STAGE
 } material_grain_structure;
 
-typedef struct ROLE(finish, 0.3F) material_pool {
+typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_pool {
     material_grain_structure crystals MEANING("Crystals it sets into, seen where it has set");
     packed_float2 center PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of the pool");
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Width and height of the pool, cut away outside, 0 for metal without a rim");

@@ -13,7 +13,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_creases {
+typedef struct SUBJECT(relief) material_creases {
     material_fracture_network lines MEANING("Order the creases formed in, each ending on an older one. Their opening is the width of a crease at half its depth, closing by its taper toward an end "
                                             "and toward a line that stayed shut");
     float steepness PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Depth of a crease over half its width, none at 0 and a ridge below it") USUAL(0.1F, 1.5F);

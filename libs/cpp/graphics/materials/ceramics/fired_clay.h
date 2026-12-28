@@ -34,7 +34,7 @@ constexpr constant float heat_hurst = 0.7F;
 
 // --- [CLAY]
 
-typedef struct material_clay {
+typedef struct SUBJECT(form) material_clay {
     uint32_t name WORD("Name a lot or a figure finds it by");
     material_mix body MEANING("Fines, sand and grit it was mixed of, with the color, pores and hardness it fires to where its tint and its pores are 1");
     packed_float3 band TINT("Color of the thin band between its rim and a heart starved of air, over that of the rim, black for none");
@@ -67,7 +67,7 @@ typedef struct material_clay {
 
 ROWS(material_clay);
 
-typedef struct material_clay_figure {
+typedef struct SUBJECT(color) material_clay_figure {
     material_motif motif MEANING("Drawing it follows, the whole face where that follows no field");
     uint32_t clay WORD("Clay it was filled or coated with, none for a stamp or a mold that shaped the body alone");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth that clay reaches into the raw body, worn through where more than that is gone") USUAL(0.0005F, 0.006F);
@@ -80,7 +80,7 @@ typedef struct material_clay_figure {
 
 ROWS(material_clay_figure);
 
-typedef struct material_perforations {
+typedef struct SUBJECT(form) material_perforations {
     material_fixings holes MEANING("Where they were pierced, none for solid stock");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width and height of each opening") USUAL(0.01F, 0.05F);
     float corner PARAMETER(parameter_unit_meter, 0.0F, 0.25F, "Radius at the corners of each opening, half its width for a round one") USUAL(0.0F, 0.02F);
@@ -90,7 +90,7 @@ typedef struct material_perforations {
 
 // --- [KILN]
 
-typedef struct material_fired_lot {
+typedef struct SUBJECT(variation) material_fired_lot {
     uint32_t name WORD("Lot or kind of piece in the layout it answers for. The first entry named after either fires a piece, and the first of all where none is");
     uint32_t clay WORD("Clay it was made of, the first where none is named");
     uint32_t forming WORD("Way it was shaped, the first where none is named");
@@ -108,7 +108,7 @@ typedef struct material_fired_lot {
 
 ROWS(material_fired_lot);
 
-typedef struct material_flame {
+typedef struct SUBJECT(color) material_flame {
     material_piece_selection pieces MEANING("Pieces and sides it came by");
     material_patches licked MEANING("Places it reached on such a side, their share the mean over all of them");
     float between PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that variation that lies between pieces, 0 where it reached every one alike and 1 where it reached each wholly or not at all")
@@ -126,7 +126,7 @@ typedef struct material_flame {
 
 ROWS(material_flame);
 
-typedef struct material_kiss_marks {
+typedef struct SUBJECT(pattern) material_kiss_marks {
     material_piece_selection pieces MEANING("Pieces others lay across in the setting, and the sides they touched");
     float band PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width each one covered, 0 where none lay on another") USUAL(0.04F, 0.12F);
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from one to the next, 0 where they touched") USUAL(0.06F, 0.25F);
@@ -134,7 +134,7 @@ typedef struct material_kiss_marks {
     float skew PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Standard deviation of their turn from straight across") USUAL(0.0F, 0.1F);
 } material_kiss_marks;
 
-typedef struct material_kiln {
+typedef struct SUBJECT(color) material_kiln {
     material_fired_lot_rows lots MEANING("What each lot of the layout was made of, how it was shaped and its place in the fire");
     float temperature PARAMETER(parameter_unit_kelvin, 800.0F, 2000.0F, "Peak in the middle of the setting, held for three hours. Each doubling of that time tells like 11 K more")
         USUAL(1100.0F, 1500.0F) PER_PIECE;

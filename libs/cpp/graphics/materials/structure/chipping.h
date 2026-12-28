@@ -23,7 +23,7 @@ constexpr constant float rarest_chip = 0x1p-8F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.3F) material_chipping {
+typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_chipping {
     float share PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of a border that broke away") USUAL(0.0F, 0.5F);
     float size PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Diameter of the largest chip") USUAL(0.004F, 0.04F);
     float slope PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Depth of a chip over its radius") USUAL(0.2F, 0.6F);

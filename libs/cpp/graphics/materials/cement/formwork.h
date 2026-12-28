@@ -29,7 +29,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_lifts {
+typedef struct SUBJECT(joints) material_lifts {
     float height PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Mean height placed at once, 0 for a single pour") USUAL(0.005F, 1.0F);
     float variation PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Spread of that height over the mean");
     float slump PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height of the swells along the top of a lift") USUAL(0.0F, 0.15F);
@@ -48,7 +48,7 @@ typedef struct material_lifts {
 #endif
 } material_lifts;
 
-typedef struct material_ties {
+typedef struct SUBJECT(pattern) material_ties {
     material_fixings fixings MEANING("Where they stood on the wall, whatever form it was pressed against");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius of the cone at the face") USUAL(0.0095F, 0.0225F);
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius at the bottom of the cone over that at the face");
@@ -72,7 +72,7 @@ typedef struct material_ties {
 #endif
 } material_ties;
 
-typedef struct material_formwork {
+typedef struct SUBJECT(form) material_formwork {
     float transfer PARAMETER(parameter_unit_one,
         0.0F,
         1.0F,

@@ -13,7 +13,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.3F) material_metal_leaf {
+typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_metal_leaf {
     metal_conductor metal MEANING("Measured index and extinction of the metal by wavelength");
     material_tarnish tarnish MEANING("Film the metal grows in air");
     material_units leaves MEANING("Part of each leaf the next ones leave bare, its breaks tearing the leaf along its laps");

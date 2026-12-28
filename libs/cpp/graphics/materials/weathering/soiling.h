@@ -7,7 +7,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 0.3F) material_dust {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_dust {
     packed_float3 color COLOR("Color of the dust, linear Rec.709");
     float fall PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 100000.0F, "Dust that settles in a day on a level face: 3 in a clean room, 350 by a works") USUAL(1.0F, 400.0F);
     float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time since the face was last cleaned") USUAL(0.01F, 10.0F);
@@ -29,7 +29,7 @@ typedef struct ROLE(wear, 0.3F) material_dust {
     STAGE
 } material_dust;
 
-typedef struct ROLE(wear, 0.1F) material_wiping {
+typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_wiping {
     material_guide path PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance from the middle of the way a finger, a cloth or a brush went, nothing wiped where it follows no field");
     float width PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Width it wiped, 0.013 for a fingertip and 0.1 for a cloth") USUAL(0.01F, 0.2F);
     float margin PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width over which its touch fades at the side") USUAL(0.0F, 0.005F);
@@ -43,7 +43,7 @@ typedef struct ROLE(wear, 0.1F) material_wiping {
 
 static_assert(sizeof(material_wiping) == 104U && alignof(material_wiping) == 8U);
 
-typedef struct ROLE(wear, 0.1F) material_fingerprints {
+typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_fingerprints {
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.001F, 0.1F, "Width and length of a print") USUAL(0.014F, 0.022F);
     float ridge PARAMETER(parameter_unit_meter, 0.0001F, 0.005F, "Distance between ridges") USUAL(0.0004F, 0.0006F);
     float spacing PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places touched");

@@ -44,7 +44,7 @@ struct Matrix_face {
 };
 #endif
 
-typedef struct ROLE(finish, 0.05F) material_spots {
+typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_spots {
     packed_float3 color COLOR("Color of the palest spot, linear Rec.709");
     packed_float3 dark COLOR("Color of the darkest spot, linear Rec.709");
     float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a spot that reflects as metal in the color of the palest");
@@ -67,7 +67,7 @@ typedef struct ROLE(finish, 0.05F) material_spots {
     STAGE
 } material_spots;
 
-typedef struct material_skin {
+typedef struct SUBJECT(relief) material_skin {
     packed_float3 tint TINT("Its color over that of the matter, black where it keeps that color");
     float thickness PARAMETER(parameter_unit_meter,
         0.0F,
@@ -78,7 +78,7 @@ typedef struct material_skin {
     float burnish PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the roughness and the open pores it closes") USUAL(0.0F, 0.75F);
 } material_skin;
 
-typedef struct ROLE(substance, 0.1F) material_matrix {
+typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_matrix {
     material_constituent body MEANING("Fines and binder once set and dry. Where none is stated there is no matrix and the surface beneath stays");
     material_skin skin MEANING("What the making of its face left over it, which wear opens from the crests down");
     float mottle PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of tone between places") USUAL(0.0F, 0.3F);

@@ -18,7 +18,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.3F) material_came {
+typedef struct ROLE(finish, 0.3F) SUBJECT(joints) material_came {
     material_constituent metal MEANING("Lead, zinc, brass or copper foil");
     material_constituent solder MEANING("Solder at a crossing");
     material_constituent cement MEANING("Cement brushed under the leaf");
@@ -36,7 +36,7 @@ typedef struct ROLE(finish, 0.3F) material_came {
     STAGE
 } material_came;
 
-typedef struct ROLE(finish, 1.0F) material_spacer {
+typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
     material_constituent bar MEANING("Bar that holds two panes apart");
     material_constituent seal MEANING("Sealant between the bar and the edge");
     float inset PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance from the edge of the pane to the bar") USUAL(0.003F, 0.012F);
@@ -48,7 +48,7 @@ typedef struct ROLE(finish, 1.0F) material_spacer {
     STAGE
 } material_spacer;
 
-typedef struct ROLE(finish, 1.0F) material_framing {
+typedef struct ROLE(finish, 1.0F) SUBJECT(form) material_framing {
     material_constituent body MEANING("Anodized or painted metal, or wood");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Breadth of its lip over the edge of each piece, 0 for none") USUAL(0.008F, 0.05F);
     float rise PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the lip above the glass") USUAL(0.001F, 0.02F);

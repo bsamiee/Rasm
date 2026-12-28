@@ -20,7 +20,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_liquid_constit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_foam {
+typedef struct SUBJECT(age) material_foam {
     packed_float3 color COLOR("Color of a dry raft of bubbles, linear Rec.709");
     float returned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that raft turns back");
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the liquid a raft covers at its edge, 0 for none");
@@ -36,7 +36,7 @@ typedef struct material_foam {
 #endif
 } material_foam;
 
-typedef struct ROLE(wear, 1.0F) material_liquid {
+typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_liquid {
     material_constituent body;
     material_foam foam;
     float level PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Height the liquid stands at over the same zero as the ground, adding to what flowed there");
@@ -51,7 +51,7 @@ typedef struct ROLE(wear, 1.0F) material_liquid {
     STAGE
 } material_liquid;
 
-typedef struct ROLE(wear, 0.1F) material_condensation {
+typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_condensation {
     float largest PARAMETER(parameter_unit_meter, 0.00001F, 0.05F, "Diameter of the largest drops. On an upright face one runs past about 5 mm on clean glass") USUAL(0.001F, 0.008F);
     uint32_t grades PARAMETER(parameter_unit_one, 1, material_condensation_grades, "Halvings from the largest drops to the finest");
     float coverage PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the free face drops of one size cover, each size in the gaps larger ones left") USUAL(0.2F, 0.6F);

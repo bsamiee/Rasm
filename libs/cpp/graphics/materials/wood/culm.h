@@ -25,7 +25,7 @@
 
 typedef enum __attribute__((enum_extensibility(closed))) material_stalk : uint32_t { material_stalk_internode, material_stalk_node, material_stalk_hollow } material_stalk;
 
-typedef struct material_culm_nodes {
+typedef struct SUBJECT(pattern) material_culm_nodes {
     packed_float3 color COLOR("Color of the tissue across a node, linear Rec.709");
     packed_float3 scar COLOR("Color of the rim the fallen sheath left and of a bud");
     packed_float3 bloom COLOR("Color of the wax that dusts the stalk below a node");
@@ -46,7 +46,7 @@ typedef struct material_culm_nodes {
 #endif
 } material_culm_nodes;
 
-typedef struct ROLE(substance, 0.3F) material_culm {
+typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_culm {
     packed_float3 skin COLOR("Color of the glassy skin, linear Rec.709");
     float skin_depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth it reaches, 0 for a peeled stalk") USUAL(0.0F, 0.0005F);
     float skin_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the skin") USUAL(0.15F, 0.5F);
@@ -72,7 +72,7 @@ typedef struct ROLE(substance, 0.3F) material_culm {
     STAGE
 } material_culm;
 
-typedef struct ROLE(finish, 0.5F) material_lashing {
+typedef struct ROLE(finish, 0.5F) SUBJECT(pattern) material_lashing {
     material_cord cord MEANING("Twine, rope, wire or peel that ties a row of poles");
     uint32_t turns PARAMETER(parameter_unit_one, 0, 64, "Turns laid side by side, 0 for none");
     uint32_t crossed PARAMETER(parameter_unit_one, 0, 1, "1 where as many turns cross back over the first");

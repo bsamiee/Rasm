@@ -8,7 +8,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_forging {
+typedef struct SUBJECT(pattern) material_forging {
     packed_float2 pieces PARAMETER(parameter_unit_meter,
         0.0F,
         1.0F,
@@ -28,7 +28,7 @@ typedef struct material_forging {
 #endif
 } material_forging;
 
-typedef struct ROLE(finish, 0.08F) material_pattern_weld {
+typedef struct ROLE(finish, 0.08F) SUBJECT(pattern) material_pattern_weld {
     material_layering billet MEANING("Two steels forged in alternating beds, folded and ground across. Laminae thinner than a bed alternate again inside it, reversing order between beds");
     material_forging forging MEANING("Bars and tiles the billet was cut into and welded from. Marks pressed or cut into its face and ground flat in earlier passes bend the layers as well");
     packed_float3 darkened COLOR("Share of the clean metal's light the steel an acid darkens keeps, however often it is etched, linear Rec.709");

@@ -11,7 +11,7 @@ enum { material_frost_orders = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 0.2F) material_frost {
+typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost {
     material_fronts growth MEANING("Nuclei and the reach of their crystals, the dose being hours of frost");
     float hours PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Hours of frost, 0 for none");
     float stems PARAMETER(parameter_unit_one, 1.0F, 12.0F, "Stems leaving a nucleus");

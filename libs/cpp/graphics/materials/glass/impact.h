@@ -27,7 +27,7 @@ enum { material_impact_plies = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_glass_blow {
+typedef struct SUBJECT(age) material_glass_blow {
     field_star_crack cracks MEANING("Place of the blow and the cracks that run out from it, as a hammer and a stone break one pane in two ways");
     float hole PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of what it knocked right through") USUAL(0.0F, 0.02F);
     float crater PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the shell it flaked off the near face") USUAL(0.0F, 0.02F);
@@ -46,7 +46,7 @@ typedef struct material_glass_blow {
 
 ROWS(material_glass_blow);
 
-typedef struct ROLE(wear, 0.3F) material_impact {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_impact {
     material_glass_blow_rows blows MEANING("Blows in the order they landed, the cracks of a later one ending on those of an earlier one");
     material_guide fallen PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pieces that fell out through every ply, read once for each piece, as a corner that left its putty");
     uint32_t pane MEANING("Element they landed on, 0 for a share of the panes, or for a surface that is one pane");

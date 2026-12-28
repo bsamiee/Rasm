@@ -19,7 +19,7 @@ enum { material_fixings_uphill = 16, material_fixings_cycle = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_fixings {
+typedef struct SUBJECT(pattern) material_fixings {
     packed_float2 spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between fixings along a unit and across it. 0 along for none, 0 across for one row down each side") USUAL(0.01F, 1.2F);
     packed_float2 margin PARAMETER(parameter_unit_meter,
         0.0F,

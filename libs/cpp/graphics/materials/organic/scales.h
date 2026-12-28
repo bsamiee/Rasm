@@ -20,7 +20,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_scales {
+typedef struct SUBJECT(pattern) material_scales {
     material_rows rows;
     float valley PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the fold between scales at half its depth, 0 for none") USUAL(0.0003F, 0.003F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth of that fold") USUAL(0.0001F, 0.002F);
@@ -42,7 +42,7 @@ typedef struct material_scales {
 #endif
 } material_scales;
 
-typedef struct ROLE(substance, 0.3F) material_scaled_skin {
+typedef struct ROLE(substance, 0.3F) SUBJECT(pattern) material_scaled_skin {
     material_constituent plate MEANING("Horn or enamel of a scale");
     material_constituent core MEANING("Inside of a scale that grinding bares, the plate itself where it states none");
     material_constituent hinge MEANING("Bare skin between scales");

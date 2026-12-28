@@ -9,7 +9,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_broken_face {
+typedef struct SUBJECT(relief) material_broken_face {
     packed_float3 core COLOR("Color of the body a broken face bares, linear Rec.709");
     float baring PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of ink, dye, coating and color a break takes, down to that body");
     float whitening PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Light that broken fibers, crazed film or a lifted coating scatter over the sound sheet") USUAL(0.0F, 1.0F);
@@ -23,7 +23,7 @@ typedef struct material_broken_face {
 #endif
 } material_broken_face;
 
-typedef struct material_split {
+typedef struct SUBJECT(joints) material_split {
     float width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Widest a fold has torn open, 0 for none") USUAL(0.0005F, 0.004F);
     float length PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Distance between one opening and the next along a fold") USUAL(0.01F, 0.06F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the folds torn open");
@@ -32,7 +32,7 @@ typedef struct material_split {
 #endif
 } material_split;
 
-typedef struct ROLE(finish, 0.3F) material_folding {
+typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_folding {
     Sheet_crease_rows folds MEANING("Folds in the order they were made, each with the angle it was folded to");
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Point those folds are measured from");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction they are measured along");

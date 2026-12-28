@@ -33,7 +33,7 @@ enum { material_follicle_kinds = 2, material_follicle_members = 8, material_grai
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_grain_pattern {
+typedef struct SUBJECT(relief) material_grain_pattern {
     material_rows rows MEANING("Rows the cells between creases stand in");
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the rows against the lie of the skin, as a board rolls them across it");
     float bend PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Bow of a crease between two junctions, over the size of a cell") USUAL(0.0F, 0.3F);
@@ -57,7 +57,7 @@ typedef struct material_grain_pattern {
 #endif
 } material_grain_pattern;
 
-typedef struct material_follicles {
+typedef struct SUBJECT(relief) material_follicles {
     material_rows groups MEANING("Rows the groups of hairs stand in");
     uint32_t members PARAMETER(parameter_unit_one, 0, material_follicle_members, "Hairs in a group, 0 for bare skin");
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Distance between hairs of a group");
@@ -80,7 +80,7 @@ typedef struct material_follicles {
     material_regions regions MEANING("Size of a mouth and the skin around it on the belly and the neck");
 } material_follicles;
 
-typedef struct ROLE(substance, 0.1F) material_hide {
+typedef struct ROLE(substance, 0.1F) SUBJECT(relief) material_hide {
     material_constituent body MEANING("Tanned fiber before any dye");
     material_anatomy anatomy MEANING("Cut of the animal the piece came from");
     material_grain_pattern grain MEANING("Creases the skin grew with");
@@ -98,7 +98,7 @@ typedef struct ROLE(substance, 0.1F) material_hide {
     STAGE
 } material_hide;
 
-typedef struct ROLE(finish, 0.05F) material_buffing {
+typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_buffing {
     material_nap nap MEANING("How the raised fibers lie");
     material_strands fibers MEANING("Bundles of fiber thick enough to see one by one");
     float matting PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Distance bundles stray from the lie of the nap over one clump") USUAL(0.0F, 0.0003F);
@@ -107,7 +107,7 @@ typedef struct ROLE(finish, 0.05F) material_buffing {
     STAGE
 } material_buffing;
 
-typedef struct ROLE(finish, 0.1F) material_currying {
+typedef struct ROLE(finish, 0.1F) SUBJECT(light) material_currying {
     float load PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores between fibers that wax or oil fills, which deepens the color");
     float ior PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Index of refraction of the wax or oil");
     float pull PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it bending drives out of strained creases, which pales them");
@@ -117,7 +117,7 @@ typedef struct ROLE(finish, 0.1F) material_currying {
     STAGE
 } material_currying;
 
-typedef struct ROLE(wear, 0.1F) material_scuffing {
+typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_scuffing {
     float share PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the face worn through the grain, 0 for sound leather") USUAL(0.0F, 0.3F);
     float patch PARAMETER(parameter_unit_meter, 0.001F, 1.0F, "Size of a worn place") USUAL(0.005F, 0.1F);
     float fraying PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Border over which the grain thins out, over the deviation between places") USUAL(0.05F, 0.6F);
@@ -131,7 +131,7 @@ typedef struct ROLE(wear, 0.1F) material_scuffing {
     STAGE
 } material_scuffing;
 
-typedef struct ROLE(wear, 0.1F) material_leather_wear {
+typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_leather_wear {
     float bending PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dye that opened creases lost, which pales them") USUAL(0.0F, 0.8F);
     float rubbing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dye hands and cloth wore from high domes") USUAL(0.0F, 0.7F);
     float abrasion PARAMETER(parameter_unit_meter, 0.0F, 0.0005F, "Thickness of the finish worn from both") USUAL(0.0F, 0.00005F);

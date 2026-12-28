@@ -19,7 +19,7 @@ enum { material_rock_minerals = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_slabs {
+typedef struct SUBJECT(pattern) material_slabs {
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width and height of a slab, 0 for one that covers the wall") USUAL(0.3F, 3.2F);
     material_match match;
     uint32_t leaves PARAMETER(parameter_unit_one, 0U, 1000000U, "Rows of slabs from one block before the next block, 0 for all of them");
@@ -37,7 +37,7 @@ typedef struct material_slabs {
     STAGE
 } material_slabs;
 
-typedef struct material_vein {
+typedef struct SUBJECT(pattern) material_vein {
     material_fractures fractures;
     material_grain grain MEANING("Crystals of its filling, long ones standing across the set, of size 0 where they are too fine to tell apart");
     uint32_t after PARAMETER(parameter_unit_one, 0, 65536, "Motions of the rock that were over when it opened, the later ones carrying it along") USUAL(0, 3);
@@ -45,7 +45,7 @@ typedef struct material_vein {
 
 ROWS(material_vein);
 
-typedef struct material_rock_mineral {
+typedef struct SUBJECT(color) material_rock_mineral {
     material_constituent body MEANING("Substance it is. Its free path says how deep into the stone the eye reaches through it");
     float rise PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Height it stands above the others on a worn face, below 0 where it goes first") USUAL(-0.0002F, 0.0002F);
     float gathering PARAMETER(
@@ -55,13 +55,13 @@ typedef struct material_rock_mineral {
     float flake PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Width of its flakes that mirror light one at a time, 0 for a mineral without them") USUAL(0.0F, 0.003F);
 } material_rock_mineral;
 
-typedef struct material_porosity {
+typedef struct SUBJECT(relief) material_porosity {
     float gathering PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the clouds, veils, strain and variety the pores follow");
     material_variation beds MEANING("Change of the pores from bed to bed");
     material_variation laminae MEANING("Change of the pores from lamina to lamina");
 } material_porosity;
 
-typedef struct material_stratum {
+typedef struct SUBJECT(pattern) material_stratum {
     uint32_t name WORD("Name of the kind, as crust, shrub or mud. Its beds stay where they are when the list is reordered");
     float share SHARE("Part of the rock its beds take against the other kinds");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Usual thickness of its beds, which it takes from the rhythm of the rock, 0 for beds of any thickness") USUAL(0.002F, 0.3F);
@@ -75,7 +75,7 @@ typedef struct material_stratum {
 
 ROWS(material_stratum);
 
-typedef struct material_parting {
+typedef struct SUBJECT(pattern) material_parting {
     material_seam seam;
     float openness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it left empty, a slit along the bed at 1 and a solid deposit at 0");
     uint32_t mineral ENTRY("minerals", "Mineral that fills it");
@@ -83,14 +83,14 @@ typedef struct material_parting {
 
 ROWS(material_parting);
 
-typedef struct material_inclusion_host {
+typedef struct SUBJECT(pattern) material_inclusion_host {
     uint32_t stratum ENTRY("strata", "Kind of bed that holds them");
     float content PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Number of them there over the one their packing states");
 } material_inclusion_host;
 
 ROWS(material_inclusion_host);
 
-typedef struct material_inclusion {
+typedef struct SUBJECT(pattern) material_inclusion {
     material_packing bodies MEANING("Their sizes, shape, crowding and volume, their thin axes turning toward the pole of the layers. Layers drape over them as far as its film reaches");
     float stretch PARAMETER(parameter_unit_one, 0.0F, 50.0F, "Length of a body across the layers over that of the packing, as stems and burrows stand upright, as packed up to 1") USUAL(1.0F, 20.0F);
     material_roughness outline MEANING("Wander of its outline, worn inward");
@@ -125,7 +125,7 @@ typedef struct material_inclusion {
 
 ROWS(material_inclusion);
 
-typedef struct material_ring_stain {
+typedef struct SUBJECT(age) material_ring_stain {
     material_rings rings;
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance the water soaked in from its joint, 0 for a rock it never stained") USUAL(0.0F, 0.5F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the rock the mineral takes at the rim of a ring");
@@ -133,7 +133,7 @@ typedef struct material_ring_stain {
     uint32_t mineral ENTRY("minerals", "Mineral that settled out of it");
 } material_ring_stain;
 
-typedef struct ROLE(substance, 1.5F) material_rock {
+typedef struct ROLE(substance, 1.5F) SUBJECT(pattern) material_rock {
     material_slabs slabs MEANING("How the saw met the block, and how neighboring slabs are matched");
     material_flow_rows motions MEANING("Motions of the rock after its layers formed, oldest first");
     material_vein_rows veins MEANING("Generations of cracks and veins, oldest first, each crossing and shifting what is older. One whose network arrests ends on the older ones that part the rock");

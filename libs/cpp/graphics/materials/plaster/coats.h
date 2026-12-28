@@ -32,7 +32,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_plaster_coat {
+typedef struct SUBJECT(relief) material_plaster_coat {
     material_mix mix MEANING("Binder with its sand and the lumps a thrown coat stands in, its spots the pits air left and its skin the fines a trowel brought up, which rain takes first. A stated "
                              "free path lets what "
                              "lies beneath show wherever the coat is thin");

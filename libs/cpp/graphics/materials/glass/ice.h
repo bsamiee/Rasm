@@ -15,7 +15,7 @@ enum { material_ice_layers = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.3F) material_ice_bubbles {
+typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_ice_bubbles {
     material_attitude growth MEANING("Lie of the ice sheet, which grew square to itself past them");
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between the places gas rose at, 0 for none") USUAL(0.01F, 1.0F);
     float diameter PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Median breadth of a bubble") USUAL(0.0005F, 0.4F);
@@ -31,7 +31,7 @@ typedef struct ROLE(finish, 0.3F) material_ice_bubbles {
     STAGE
 } material_ice_bubbles;
 
-typedef struct ROLE(finish, 0.05F) material_ice_tubes {
+typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_ice_tubes {
     uint32_t one_way PARAMETER(parameter_unit_one, 0, 1, "Front that moved through the piece one way at 1, or inward from every side of it at 0");
     material_attitude growth MEANING("Lie of a front that moved one way, square to itself");
     material_strands strands MEANING("Tubes of air drawn out behind the freezing front, along the way it moved");
@@ -41,7 +41,7 @@ typedef struct ROLE(finish, 0.05F) material_ice_tubes {
     STAGE
 } material_ice_tubes;
 
-typedef struct ROLE(wear, 0.3F) material_ice_candling {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_ice_candling {
     material_attitude growth MEANING("Lie of the ice sheet, its crystals grown square to it");
     float breadth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean breadth of a crystal across the way it grew") USUAL(0.005F, 0.1F);
     float disorder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Even crystals at 0 and strewn ones at 1");

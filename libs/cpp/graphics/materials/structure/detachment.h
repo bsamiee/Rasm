@@ -74,7 +74,7 @@ struct Layer_loss {
 
 #endif
 
-typedef struct material_blisters {
+typedef struct SUBJECT(relief) material_blisters {
     float spacing PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places where a layer can stand off its ground");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those places that lifted");
     float radius PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Radius of the largest place") USUAL(0.001F, 0.3F);
@@ -87,7 +87,7 @@ typedef struct material_blisters {
 #endif
 } material_blisters;
 
-typedef struct material_detachment {
+typedef struct SUBJECT(age) material_detachment {
     material_fronts fronts MEANING("Where bare places start and how far they spread in a year. Its preference names the borders, crests, hollows, damp and running water that hurry them");
     material_patches torn MEANING("Places torn away at once when its age began, by a form, a blow or frost, their border the width over which such a break thins out");
     float age PARAMETER(parameter_unit_year, 0.0F, 1000000.0F, "Time the layer has been letting go, 0 for one that holds") USUAL(0.0F, 60.0F);
@@ -126,7 +126,7 @@ typedef struct material_detachment {
 
 static_assert(sizeof(material_blisters) == 28U && sizeof(material_detachment) == sizeof(material_fronts) + sizeof(material_patches) + 64U && alignof(material_detachment) == 8U);
 
-typedef struct ROLE(wear, 0.5F) material_rind {
+typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_rind {
     packed_float3 tint TINT("Color of the outer skin that still stands, over that of the matter beneath");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Depth to which matter lets go, through every coat within it, baring what lies there") USUAL(0.0001F, 0.02F);
     material_detachment loss MEANING("How it goes, its plates those the cracks before it left");

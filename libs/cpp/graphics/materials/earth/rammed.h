@@ -22,7 +22,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_earth_mix {
+typedef struct SUBJECT(form) material_earth_mix {
     material_matrix soil MEANING("Clay, silt and sand packed in a form, its porosity that of the loose layer, its hardness that under the rammer and its skin the fines the form pressed over the "
                                  "face, which rain takes first");
     material_stones stones MEANING("Gravel in it, its recess the depth left open between stones where nothing was packed");
@@ -41,7 +41,7 @@ typedef struct material_earth_mix {
 
 ROWS(material_earth_mix);
 
-typedef struct ROLE(substance, 1.0F) material_rammed_earth {
+typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_rammed_earth {
     material_earth_mix_rows mixes MEANING("Earths the lifts are rammed from, in the order they go up where they state courses. No wall without one");
     material_lifts lifts MEANING("Layers rammed one on the other, their slump the dish the rammer left");
     material_formwork form MEANING("Contact with the boards or sheets the earth was rammed against, which are the surface beneath, a joint where each climb of the form ended. Their marks lie in the "

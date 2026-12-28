@@ -31,7 +31,7 @@
 
 // --- [SUBSTANCES]
 
-typedef struct material_lathe_checks {
+typedef struct SUBJECT(relief) material_lathe_checks {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance from one crack to the next across the grain, 0 for a sheet without") USUAL(0.0005F, 0.005F);
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of a thick sheet they run through from the face that lay on the knife") USUAL(0.3F, 0.9F);
     float thinnest PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of a sheet that bends off the log without a crack, one little over it cracking less deep") USUAL(0.0005F, 0.001F);
@@ -44,7 +44,7 @@ typedef struct material_lathe_checks {
 #endif
 } material_lathe_checks;
 
-typedef struct material_flaking {
+typedef struct SUBJECT(pattern) material_flaking {
     material_strands chips MEANING("Large flakes, their length along the turn of their ply. Below a density of about 3 the bed under them shows between");
     material_strands fines MEANING("Slivers they lie on, which show where no large one covers them");
     float splintering PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Farthest the end of a flake broke back along its grain, in steps a few bundles of fibers wide, 0 for a square cut")
@@ -55,7 +55,7 @@ typedef struct material_flaking {
     float raising PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Height damp adds to a flake, over the height it stands dry") USUAL(0.0F, 10.0F);
 } material_flaking;
 
-typedef struct material_pressed_fibers {
+typedef struct SUBJECT(pattern) material_pressed_fibers {
     material_constituent body MEANING("Fibers and binder, as a sanded face shows them");
     float face_density PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Density at both faces over that of water") USUAL(0.8F, 1.2F);
     float core_density PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Density in the middle over that of water") USUAL(0.5F, 1.0F);
@@ -85,7 +85,7 @@ ROWS(material_panel_substance);
 
 // --- [DAMP]
 
-typedef struct material_panel_damp {
+typedef struct SUBJECT(age) material_panel_damp {
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from a cut edge over which the damp it drank falls to 1/e, 0 for an edge that stayed dry") USUAL(0.005F, 0.05F);
     material_patches places MEANING("Places damp came through the face, as under a leak");
     float swelling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Thickness a soaked panel gains, over that of the dry one") USUAL(0.0F, 0.35F);

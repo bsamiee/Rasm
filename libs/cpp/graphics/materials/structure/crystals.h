@@ -29,7 +29,7 @@ constexpr constant float3 active_crystal_axes = float3(1.0F, 1.0F, float(Rank ==
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_crystal_habit {
+typedef struct SUBJECT(pattern) material_crystal_habit {
     float size PARAMETER(parameter_unit_meter, 0.000001F, 1.0F, "Median width of the ball or disc a crystal would fill") USUAL(0.0002F, 0.03F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of that width") USUAL(0.3F, 0.7F);
     float nucleation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the growth over which nuclei keep appearing, 0 starting all at once");
@@ -44,12 +44,12 @@ typedef struct material_crystal_habit {
     float mantle PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Mean share of the radius in the later-grown rim, up to twice that on a single crystal");
 } material_crystal_habit;
 
-typedef struct material_crystal_population {
+typedef struct SUBJECT(pattern) material_crystal_population {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share occupied by these crystals before enrichment");
     float affinity PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Change of the logarithm of its share per unit of enrichment");
 } material_crystal_population;
 
-typedef struct material_crystal_phase {
+typedef struct SUBJECT(pattern) material_crystal_phase {
     material_crystal_habit habit;
     material_crystal_population population;
     uint32_t overgrowth PARAMETER(parameter_unit_one, 0, material_crystal_phases - 1, "Phase forming the mantle");
@@ -57,7 +57,7 @@ typedef struct material_crystal_phase {
         parameter_unit_one, 0, material_crystal_phases - 1, "Order of growth, up to 4 phases of one generation competing for the same nuclei and earlier ones keeping their shape");
 } material_crystal_phase;
 
-typedef struct material_crystals {
+typedef struct SUBJECT(pattern) material_crystals {
     material_attitude attitude MEANING("Direction tabular crystals lie along, their pole square to it");
     float domain PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of a patch whose crystals share their enrichment and their fabric, 0 for one patch") USUAL(0.01F, 0.1F);
     float clustering PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the enrichment between patches");
@@ -70,7 +70,7 @@ typedef struct material_crystals {
 #endif
 } material_crystals;
 
-typedef struct material_grain {
+typedef struct SUBJECT(pattern) material_grain {
     float size PARAMETER(parameter_unit_meter, 0.000001F, 0.1F, "Median width of a crystal across the pole of the undeformed layers, crystals growing anew after the folds") USUAL(0.0001F, 0.003F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of that width, 0 for crystals of one size") USUAL(0.0F, 0.6F);
     float elongation PARAMETER(parameter_unit_one, 0.05F, 50.0F, "Length of a crystal along that pole over its width");
@@ -83,7 +83,7 @@ typedef struct material_grain {
 #endif
 } material_grain;
 
-typedef struct material_dendrite {
+typedef struct SUBJECT(pattern) material_dendrite {
     float ridge PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Distance between the ridges side branches leave, and between the planes that step a tilted crystal") USUAL(0.0001F, 0.001F);
     float relief PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Slope of the ridges on a crystal lying flat") USUAL(0.0F, 0.1F);
     float terrace PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Slope of the steps on a crystal standing upright") USUAL(0.05F, 0.5F);

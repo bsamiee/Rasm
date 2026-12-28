@@ -30,19 +30,19 @@ enum { material_cell_corners = 32, material_cell_units = 16, material_unit_divis
 
 typedef enum material_tessellation : uint32_t { material_tessellation_cell, material_tessellation_ashlar, material_tessellation_fan } material_tessellation;
 
-typedef struct material_cell_corner {
+typedef struct SUBJECT(pattern) material_cell_corner {
     packed_float4 reach PARAMETER(parameter_unit_one, -32.0F, 32.0F, "Place of the corner: lengths and heights of a unit across, then lengths and heights up");
     float bulge PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bulge of the side that leaves it: tangent of a quarter of its arc, 0 straight");
 } material_cell_corner;
 
-typedef struct material_cell_part {
+typedef struct SUBJECT(pattern) material_cell_part {
     uint32_t sides PARAMETER(parameter_unit_one, 0, material_cell_corners, "Corners the unit takes in turn, 2 spanning a rectangle and 0 for no unit");
     packed_float2 pitch PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Lengths and heights across after which the unit repeats by itself, as in courses of their own width, 0 to repeat with the cell");
     uint32_t kind WORD("Name of its kind, as header or dot, for stages that treat some pieces differently");
     float rise PARAMETER(parameter_unit_meter, -0.25F, 0.25F, "Face height above the course for a projecting or recessed unit");
 } material_cell_part;
 
-typedef struct material_cell {
+typedef struct SUBJECT(pattern) material_cell {
     material_cell_corner corners MEANING("Corners of each unit in turn, from x toward y")[material_cell_corners];
     material_cell_part parts MEANING("Units of the cell")[material_cell_units];
     packed_float4 along PARAMETER(parameter_unit_one, -32.0F, 32.0F, "First step after which the cell repeats, in the terms of the corners");
@@ -50,7 +50,7 @@ typedef struct material_cell {
     float ratio PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Heights a length must span for the pattern to close, joints widening around other units, 0 for any");
 } material_cell;
 
-typedef struct material_tolerance {
+typedef struct SUBJECT(variation) material_tolerance {
     simd_float2 shift PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a unit's place") USUAL(0.0F, 0.003F);
     simd_float2 size PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a unit's length and height") USUAL(0.0F, 0.004F);
     simd_float2 tilt PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Standard deviation of the slope of a unit's face") USUAL(0.0F, 0.04F);
@@ -66,7 +66,7 @@ typedef struct material_tolerance {
 #endif
 } material_tolerance;
 
-typedef struct material_edge_section {
+typedef struct SUBJECT(form) material_edge_section {
     material_chipping chips;
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance from the edge at which the face starts to fall") USUAL(0.0F, 0.01F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Fall of the face at the edge") USUAL(0.0F, 0.01F);
@@ -77,7 +77,7 @@ typedef struct material_edge_section {
 #endif
 } material_edge_section;
 
-typedef struct material_crown {
+typedef struct SUBJECT(form) material_crown {
     simd_float2 rise PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Rise of the middle of a unit over its sides, across its length and across its height, a trough below 0") USUAL(0.0F, 0.08F);
     float fullness PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Exponent of that section: 1 a ridge, 2 round, more flatter") USUAL(1.5F, 6.0F);
     float share PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Width of a roll over the distance to the next, less leaving flats between");
@@ -87,7 +87,7 @@ typedef struct material_crown {
 #endif
 } material_crown;
 
-typedef struct material_arch {
+typedef struct SUBJECT(pattern) material_arch {
     simd_float2 spring PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Midpoint of the springing line, to the right of the first unit and above it");
     float span PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Clear width between springings, 0 for no arch");
     float rise PARAMETER(parameter_unit_meter, 0.0F, 50.0F, "Rise of the intrados above the springing line, up to half the span");
@@ -97,7 +97,7 @@ typedef struct material_arch {
     uint32_t kind WORD("Name of the kind the bricks of the ring are");
 } material_arch;
 
-typedef struct ROLE(finish, 1.0F) material_units {
+typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     simd_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and height of a unit, or of one step in a pattern of many sizes, 0 for one undivided piece");
     simd_float2 joint PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between units beside each other and between units above each other") USUAL(0.0F, 0.02F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of that gap where nothing fills it") USUAL(0.002F, 0.05F);

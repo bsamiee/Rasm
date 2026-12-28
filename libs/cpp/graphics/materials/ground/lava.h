@@ -23,7 +23,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(substance, 1.0F) material_lava {
+typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
     material_matrix crust MEANING("Chilled skin, its spots the gas bubbles that broke through");
     material_roughness swell MEANING("Rise and fall of the sheet beneath its ropes");
     material_crests folds MEANING("Ropes the oldest skin wrinkled into, directed the way the lava ran, closer on a younger and thinner skin");

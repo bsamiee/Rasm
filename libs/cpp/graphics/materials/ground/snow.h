@@ -21,7 +21,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(substance, 1.0F) material_snow {
+typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_snow {
     material_matrix snow MEANING("Face of its grains with the specks of dirt on it, white where the snow is clean. Dark ground under thin snow adds to the water in its pores");
     material_roughness swell MEANING("Rise and fall of its face as it came to lie, before crests, feet and thaw");
     material_constituent ice MEANING("Ice inside the grains, whose faces scatter light by themselves");
@@ -41,7 +41,7 @@ typedef struct ROLE(substance, 1.0F) material_snow {
     STAGE
 } material_snow;
 
-typedef struct ROLE(wear, 1.0F) material_thaw {
+typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_thaw {
     material_figure cups MEANING("Bowls sun and wind melted deeper than the face around them, meeting in ridges");
     float melt PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth of water that ran out of dry, loose snow, so thin snow bares its ground first") USUAL(0.0F, 0.05F);
     float ripening PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Further share of that depth where water already fills the pores") USUAL(0.0F, 4.0F);

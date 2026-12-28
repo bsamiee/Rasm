@@ -11,7 +11,7 @@ enum { material_tide_years = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_capillary_rise {
+typedef struct SUBJECT(age) material_capillary_rise {
     float thickness PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Thickness of the wall. A thick one feeds its faces longer, so water climbs with the root of it") USUAL(0.1F, 1.0F);
     float suction PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of water dry wall draws up in its first minute: 0.0003 in dense limestone, 0.001 in brick and lime") USUAL(0.0001F, 0.003F);
     float water_content PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Share of its volume that water fills where it is soaked, near 0.85 of its open pores") USUAL(0.15F, 0.35F);
@@ -23,7 +23,7 @@ typedef struct material_capillary_rise {
 
 static_assert(sizeof(material_capillary_rise) == 36U && alignof(material_capillary_rise) == 4U);
 
-typedef struct ROLE(wear, 1.5F) material_rising_damp {
+typedef struct ROLE(wear, 1.5F) SUBJECT(age) material_rising_damp {
     material_capillary_rise wall MEANING("How the wall draws water and how the air takes it, which together set the height");
     material_deposit salt MEANING("Look of the dry salt");
     float years PARAMETER(parameter_unit_year, 0.0F, 10000.0F, "Time its foot stood in wet ground, each whole year ending in midwinter") USUAL(0.0F, 300.0F);

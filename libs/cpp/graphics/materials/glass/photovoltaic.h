@@ -17,7 +17,7 @@ typedef enum material_photovoltaic_constituent : uint32_t {
     material_photovoltaic_constituent_backing
 } material_photovoltaic_constituent;
 
-typedef struct material_electrode {
+typedef struct SUBJECT(form) material_electrode {
     packed_float3 color REFLECTANCE("Reflectance of the metal head-on, linear Rec.709");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the metal");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Width of a line, 0 for none") USUAL(0.00002F, 0.006F);
@@ -29,7 +29,7 @@ typedef struct material_electrode {
 #endif
 } material_electrode;
 
-typedef struct material_wafer {
+typedef struct SUBJECT(form) material_wafer {
     metal_conductor absorber MEANING("Measured index and extinction of the crystal or film that takes the light");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness its etched pyramids leave");
     float texture PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that meets the wafer twice between etched pyramids, 0 for a flat one");
@@ -48,7 +48,7 @@ typedef struct material_wafer {
 #endif
 } material_wafer;
 
-typedef struct material_module_wear {
+typedef struct SUBJECT(age) material_module_wear {
     float cracked PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cells with cracks through the wafer");
     field_star_crack cracks MEANING("Cracks a load on the glass sent through a wafer, its place counted from where it met the cell");
     float opening PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Width such a crack shows") USUAL(0.00002F, 0.0002F);
@@ -61,7 +61,7 @@ typedef struct material_module_wear {
     uint32_t seed SEED("Draw of the wear");
 } material_module_wear;
 
-typedef struct ROLE(substance, 1.0F) material_photovoltaic {
+typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_photovoltaic {
     material_units modules MEANING("Modules and the gaps between them, cells without end where no size is given");
     material_units cells MEANING("Cells and the gaps between them");
     uint32_t columns PARAMETER(parameter_unit_one, 0, 400, "Cells across a module, 0 without end");

@@ -36,7 +36,7 @@ typedef enum material_solid_constituent : uint32_t {
     material_solid_constituent_count
 } material_solid_constituent;
 
-typedef struct material_figure {
+typedef struct SUBJECT(light) material_figure {
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width and length of one cut, 0 wide for none and 0 long for one that runs on without end") USUAL(0.0F, 0.03F);
     float depth PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Rise of a crest above its seams, negative for hollows that meet in ridges") USUAL(-0.002F, 0.002F);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction across the cuts");
@@ -50,7 +50,7 @@ typedef struct material_figure {
 #endif
 } material_figure;
 
-typedef struct ROLE(finish, 0.2F) material_face {
+typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_face {
     material_figure figures MEANING("Cuts of a roller, a hammer, an acid or a blast, added to each other")[material_solid_figures];
     material_roughness swell MEANING("Waves left where the face set, stretched the way it was drawn");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness between the cuts");
@@ -61,7 +61,7 @@ typedef struct ROLE(finish, 0.2F) material_face {
 #endif
 } material_face;
 
-typedef struct ROLE(finish, 0.2F) material_zoning {
+typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_zoning {
     material_layering layers MEANING("Layers the body grew or was poured in");
     material_dispersion content MEANING("How the second substance gathers in layers, clouds, veils and strained places");
     material_constituent second MEANING("Substance dispersed in the body, or the body once it holds air");
@@ -78,7 +78,7 @@ typedef struct ROLE(finish, 0.2F) material_zoning {
     STAGE
 } material_zoning;
 
-typedef struct ROLE(finish, 0.1F) material_inclusions {
+typedef struct ROLE(finish, 0.1F) SUBJECT(light) material_inclusions {
     packed_float3 color COLOR("Color of a solid, linear Rec.709");
     float matter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it that is matter, 0 for gas");
     float content PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of the volume they take") USUAL(0.0F, 0.02F);
@@ -96,7 +96,7 @@ typedef struct ROLE(finish, 0.1F) material_inclusions {
     STAGE
 } material_inclusions;
 
-typedef struct ROLE(finish, 0.2F) material_clefts {
+typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_clefts {
     material_fractures cracks;
     float depth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth the cracks reach below the face, 0 for none, a set that states its own depth ending there where it is less");
     float air PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a crack that stayed open and turns light back");
@@ -113,14 +113,14 @@ typedef struct ROLE(finish, 0.2F) material_clefts {
     STAGE
 } material_clefts;
 
-typedef struct ROLE(finish, 0.5F) material_backing {
+typedef struct ROLE(finish, 0.5F) SUBJECT(form) material_backing {
     packed_float3 color COLOR("Color of what lies in a clear body or against its far face, as a gnat in amber, water under ice or paint behind glass, linear Rec.709");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light through the body that lands on it, 0 leaving the body clear to see through");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Depth it lies at below the near face, 0 against the far one") USUAL(0.0F, 0.05F);
     STAGE
 } material_backing;
 
-typedef struct ROLE(substance, 0.2F) material_solid {
+typedef struct ROLE(substance, 0.2F) SUBJECT(light) material_solid {
     material_constituent matrix;
     metal_colorant_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
     material_zoning zoning;

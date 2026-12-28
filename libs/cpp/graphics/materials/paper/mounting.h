@@ -7,7 +7,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(join, 0.3F) material_mounting {
+typedef struct ROLE(join, 0.3F) SUBJECT(joints) material_mounting {
     material_guide outline PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of the sheet, below 0 inside. It covers the whole face where it follows no field");
     material_blisters blisters MEANING("Places the paste or the thread missed or let go, where the sheet stands off");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area the sheet covers");

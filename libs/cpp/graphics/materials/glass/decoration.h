@@ -25,7 +25,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_glass_screen {
+typedef struct SUBJECT(pattern) material_glass_screen {
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between dots across and down, 0 for a whole face") USUAL(0.0F, 0.01F);
     packed_float2 diameter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Diameter of a dot where the grade starts and where it ends") USUAL(0.0F, 0.01F);
     packed_float2 grade PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Places down from the top edge of the pane where the grade starts and ends, or down the sheet where no pane is laid");
@@ -37,7 +37,7 @@ typedef struct material_glass_screen {
 #endif
 } material_glass_screen;
 
-typedef struct ROLE(finish, 0.2F) material_etching {
+typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_etching {
     material_glass_screen screen MEANING("Stencil the face is cut through");
     material_face face MEANING("Pits the acid or the grit leaves. At a roughness of 0 the body keeps its own");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the open stencil that is cut, 0 for a face left alone");
@@ -49,7 +49,7 @@ typedef struct ROLE(finish, 0.2F) material_etching {
     STAGE
 } material_etching;
 
-typedef struct ROLE(finish, 0.5F) material_glass_coating {
+typedef struct ROLE(finish, 0.5F) SUBJECT(form) material_glass_coating {
     material_glass_screen screen MEANING("Screen, mask or stencil it is laid through");
     material_detachment loss MEANING("Where damp gets behind it and it lets go");
     float halo PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the spoiled rim around a loss") USUAL(0.0F, 0.01F);
@@ -70,7 +70,7 @@ typedef struct ROLE(finish, 0.5F) material_glass_coating {
     STAGE
 } material_glass_coating;
 
-typedef struct ROLE(finish, 0.1F) material_glass_edge {
+typedef struct ROLE(finish, 0.1F) SUBJECT(light) material_glass_edge {
     material_bevel bevel MEANING("Arris or bevel cut on a free edge, past which no glass stands, and the shells broken from it");
     float lean PARAMETER(parameter_unit_radian, -1.2F, 1.2F, "Angle the edge leans from square, above 0 where its foot stands out past the face");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the wheel left on the edge and its bevel, 0 once polished to mirror the scene") USUAL(0.0F, 0.6F);

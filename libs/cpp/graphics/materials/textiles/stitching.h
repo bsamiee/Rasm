@@ -27,7 +27,7 @@ enum { material_laid_layers = 6 };
 
 // --- [LINES]
 
-typedef struct material_stitch_lines {
+typedef struct SUBJECT(pattern) material_stitch_lines {
     simd_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the straight lines of each direction, 0 for a direction without") USUAL(0.0002F, 0.15F);
     simd_float2 direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction those lines run in");
     simd_float2 stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Start of each line after the one before, in stitches") USUAL(0.0F, 0.5F);
@@ -49,14 +49,14 @@ typedef struct material_stitch_lines {
 
 // --- [LAID_WORK]
 
-typedef struct material_cord_run {
+typedef struct SUBJECT(pattern) material_cord_run {
     uint32_t cord ENTRY("cords", "Cord of the run, none for a gap as wide as its rows");
     uint32_t count PARAMETER(parameter_unit_one, 0, 65535, "Rows of it side by side");
 } material_cord_run;
 
 ROWS(material_cord_run);
 
-typedef struct ROLE(finish, 0.05F) material_laid_work {
+typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_laid_work {
     material_stitch_lines lines
         MEANING("Lines the cords lie along. Every other layer takes the second direction where one is stated. A stitch dives at both its ends, one of no length runs from edge to edge");
     material_cord_rows cords MEANING("Threads, cords, ropes or wires laid side by side, and those that mend them. The first is the one laid where no order names another");
@@ -80,13 +80,13 @@ private:
 
 // --- [STITCHES]
 
-typedef struct material_wadding {
+typedef struct SUBJECT(relief) material_wadding {
     float loft PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height between the seams, 0 for cloth sewn without") USUAL(0.002F, 0.02F);
     float fullness PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Section between them, round at 2 and flat on top above it");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from a seam at which it stands at its height, 0 for halfway to the next straight line") USUAL(0.01F, 0.08F);
 } material_wadding;
 
-typedef struct ROLE(finish, 0.05F) material_stitching {
+typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_stitching {
     material_stitch_lines lines;
     material_cord cord MEANING("Thread of the stitches, a diameter of 0 for a welded seam");
     material_course stitch
@@ -127,7 +127,7 @@ typedef struct ROLE(finish, 0.05F) material_drawn_cloth {
 
 // --- [BEADS]
 
-typedef struct material_trimming {
+typedef struct SUBJECT(form) material_trimming {
     packed_float3 color COLOR("Color of the body, or of its metal, linear Rec.709");
     float metallic PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light it mirrors as metal, plain plastic or glass at 0");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its polish") USUAL(0.05F, 0.4F);
@@ -139,7 +139,7 @@ typedef struct material_trimming {
 #endif
 } material_trimming;
 
-typedef struct ROLE(finish, 0.1F) material_beadwork {
+typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_beadwork {
     material_stitch_lines lines MEANING("Lines the pieces are sewn along, one to a stitch. A flat one hangs a quarter turn from its line, over the line below");
     material_trimming face MEANING("Bead, or the side of a sequin seen while it hangs");
     material_trimming back MEANING("Side of a sequin seen once it is brushed over");

@@ -10,7 +10,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_margin {
+typedef struct SUBJECT(form) material_margin {
     material_tool_marks_rows blades MEANING("Chisels that dressed it, their directions measured from the arris");
     float width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the band dressed along the edges of a block, 0 for none") USUAL(0.0F, 0.05F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Rise of the panel above it") USUAL(0.0F, 0.02F);
@@ -18,7 +18,7 @@ typedef struct material_margin {
     uint32_t reserved;
 } material_margin;
 
-typedef struct ROLE(finish, 0.3F) material_dressing {
+typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_dressing {
     material_tool_marks_rows blades MEANING("Saws, chisels, boasters and claws that went over the face, their marks crossing where two did");
     material_marks_rows blows MEANING("Points, bush hammers and picks, the deepest mark showing where two of them met");
     material_margin margin MEANING("Band along the edges the other tools leave out");
