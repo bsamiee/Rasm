@@ -187,10 +187,13 @@ internal static class Placement {
 
     internal static IO<LaidSurface> Surface(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached, Option<UnitsNet.Length> detail = default) {
         Option<SettingOut> set = state.Bench.SettingOut.Filter(held => held.Bonds.Find((finish.Design, finish.Formed)).ForAll(static bond => bond.IsSucc));
-        (Seq<ReachedSurface> covered, Seq<ReachedSurface> others) = reached.Partition(surface => set.Exists(held => held.Covers(surface)));
-        return from started in set.Filter(_ => !covered.IsEmpty).Traverse(held => Started(held).Map(surface => surface with {
-            Faces = surface.Faces.Filter(face => covered.Exists(row => row.Placed.Object.Id == face.Wall && (row.Faces.IsEmpty || !face.Face.Target.Face.IsSet || row.Faces.Exists(part => part == face.Face.Target.Face)))).Strict(),
-        })).As()
+        return from stones in IO.lift(() => WallArches.Stones(state.Document)).OnMainThread
+               let split = reached.Filter(surface => !stones.ContainsKey(surface.Placed.Object.Id)).Strict().Partition(surface => set.Exists(held => held.Covers(surface)))
+               let covered = split.First
+               let others = split.Second
+               from started in set.Filter(_ => !covered.IsEmpty).Traverse(held => Started(held).Map(surface => surface with {
+                   Faces = surface.Faces.Filter(face => covered.Exists(row => row.Placed.Object.Id == face.Wall && (row.Faces.IsEmpty || !face.Face.Target.Face.IsSet || row.Faces.Exists(part => part == face.Face.Target.Face)))).Strict(),
+               })).As()
                from worn in others.MapM(surface => (LaidSurface.Worn(state.Document, state.Units, finish, surface, detail).Map(static read => Some(read))
                    | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<LaidSurface>.None))).Map(read => (Surface: surface, Read: read)))
                let unworn = worn.Filter(static row => row.Read.IsNone).Map(static row => row.Surface).Strict()
@@ -239,6 +242,7 @@ internal static class Placement {
             Row.Run<StudioState>("Select These Walls", static state => new MaterialTarget.Surfaces(state.Stretched.Map(SurfaceTarget.Whole).Strict()).Select(state.Document).Map(static _ => unit))) {
             Name = "Cut elsewhere", Shown = static state => !state.Stretched.IsEmpty,
         },
+        WallArches.Rows,
         new Group<StudioState>(
             Row.Run<StudioState>("Set Out on the Selection", static state => Read(state)
                 .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(WallFace)))))

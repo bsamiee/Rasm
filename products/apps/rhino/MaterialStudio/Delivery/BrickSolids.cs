@@ -27,8 +27,6 @@ namespace MaterialStudio.Delivery;
 internal static class BrickSolids {
     private const double Sliver = 0.02;
 
-    private static readonly DictionaryCodec<Seq<Placed<MasonryOpening>>> s_openings = DictionaryCodec.Placed<MasonryOpening>(nameof(MasonryOpening), version: 1);
-
     private static readonly WallGeometry s_bricks = new("Bricks", "brick-of");
 
     internal static Group<StudioState> Rows { get; } = new(
@@ -63,7 +61,7 @@ internal static class BrickSolids {
     // --- [READING]
 
     private static IO<(string Wall, Seq<(MaterialPiece Piece, OutlineSolid Solid)> Bricks, int Left)> Read(StudioState state, MaterialFinish finish, PlacedObject placed)
-        => from openings in IO.lift(() => s_openings.Read(placed.Object).Map(static held => held.IfNone([]))).OnMainThread
+        => from openings in IO.lift(() => WallArches.Openings(placed.Object)).OnMainThread
            let chosen = state.Selected.Map(static row => row.Target).Filter(target => target.Face.IsSet && placed.Path == Seq(target.Object)).Map(static target => target.Face).Strict()
            from surface in Placement.Surface(state, finish, [new ReachedSurface(placed, chosen)])
            let lined = surface.Faces.Map(face => (Face: face, Openings: openings.Filter(opening => double.Abs(face.Face.Frame.DistanceTo(opening.Origin)) <= face.Face.Tolerance && opening.Z * face.Face.Frame.ZAxis < 0d).Strict())).Strict()
@@ -81,7 +79,7 @@ internal static class BrickSolids {
             .Fold(Seq(laid.Outline), (held, ring) => held.Bind(region => region.Difference(ring, laid.Slack)).Strict());
         Plane frame = new(laid.Standing * Point3d.Origin, laid.Standing * Vector3d.XAxis, laid.Standing * Vector3d.YAxis);
         double outward = double.Sign(frame.ZAxis * (placement * laid.Face.Frame.ZAxis)) * laid.PerMeter;
-        return regions.MapM(region => (laid with { Outline = region }).Laid(finish)).Map(read => read.Bind(static part => part.Pieces)
+        return regions.MapM(region => (laid with { Outline = region, Openings = [] }).Laid(finish)).Map(read => read.Bind(static part => part.Pieces)
             .Filter(static piece => piece.Outline.Area > Sliver * piece.Size.Length * piece.Size.Height)
             .Map(piece => (piece, new OutlineSolid(frame, new Interval(-outward * Inward(piece), outward * piece.Projection)) { Scale = laid.PerMeter })).Strict());
 

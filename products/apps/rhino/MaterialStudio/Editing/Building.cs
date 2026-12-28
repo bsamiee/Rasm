@@ -1,3 +1,4 @@
+using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -135,7 +136,7 @@ internal sealed class Building {
         => from site in Site(doc)
            from compass in Compass(doc)
            from measurement in IO.lift(() => site.On(doc, compass, s_forming.Measurement)).OnMainThread
-           select s_forming with { Measurement = measurement };
+           select s_forming with { Measurement = measurement, Settings = WallArches.Settings(doc) };
 
     internal static IO<Unit> Ask(RhinoDoc doc, Seq<SurfaceTarget> walls)
         => Of(doc)._asked.SwapMaybeIO(held => Conversions.Present(held != walls, walls)).Map(unit);

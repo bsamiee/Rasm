@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing;
+using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
@@ -13,6 +14,7 @@ using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Meshes;
 using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
@@ -31,8 +33,8 @@ internal sealed record LaidObject {
     private const int Margin = 3;
 
     [Description("What forms at once: one flat or smoothly curved piece, or every piece where the water of a storm runs on from one to the next. Of the texels that form together the window is kept")]
-    private sealed record Part(Rectangle Area, Rectangle Window, HashMap<string, Seq<field_waypoint>> Strokes, Seq<(VectorPath Outline, Seq<string> Words)> Pieces) {
-        internal bool IsBare => Strokes.IsEmpty && Pieces.IsEmpty;
+    private sealed record Part(Rectangle Area, Rectangle Window, HashMap<string, Seq<field_waypoint>> Strokes, Seq<(VectorPath Outline, Seq<string> Words)> Pieces, Seq<LayoutZone> Zones) {
+        internal bool IsBare => Strokes.IsEmpty && Pieces.IsEmpty && Zones.IsEmpty;
     }
 
     private readonly MeshBody _body;
@@ -49,21 +51,29 @@ internal sealed record LaidObject {
     internal MaterialFinish Finish { get; }
 
     private MaterialOverrides Overrides { get; }
+    private WallSetting Setting { get; }
 
     [Description("Changes when a face takes another place in the maps")]
     internal UInt128 Sheet { get; }
 
-    private LaidObject(MeasuredObject measured, MaterialFinish finish, MaterialOverrides overrides, UInt128 placement, float reach, double meters, ImmutableArray<Vector2> places) {
+    private LaidObject(MeasuredObject measured, MaterialFinish finish, MaterialOverrides overrides, WallSetting setting, UInt128 placement, float reach, double meters, ImmutableArray<Vector2> places) {
         MeshBody body = SurfaceMeasurement.Body(measured.Mesh, Transform.Identity, meters);
-        (Measured, Finish, Overrides, _reach, _meters, _body, _places) = (measured, finish, overrides, reach, meters, body, places);
+        (Measured, Finish, Overrides, Setting, _reach, _meters, _body, _places) = (measured, finish, overrides, setting, reach, meters, body, places);
         _stated = ContentKeys.Of("Overrides", hash => hash.Number(measured.Surface.Texel.Meters.ToDouble()).Number(finish.Scale).Single(reach));
         _lying = ContentKeys.Of("MaterialFinish", hash => Seq(finish.Formed.Meters.ToDouble(), finish.Scale, finish.MappedScale, finish.Across, finish.Up, finish.Rotation, meters)
-            .Fold(hash.Integer(overrides.Digest).Integer(placement).Flag(finish.IsMapped), static (rows, number) => rows.Number(number)));
+            .Fold(hash.Integer(overrides.Digest).Integer(placement).Flag(finish.IsMapped)
+                .Rows(setting.Zones, Hashed).Optional(setting.Stone, static (rows, stone) => Framed(Hashed(rows, stone.Side), stone.Face.Origin, stone.Face.XAxis, stone.Face.YAxis).Number(stone.Width)),
+                static (rows, number) => rows.Number(number)));
         ReadOnlyMemory<Vector2> sheet = body.Coordinates.Corners;
         _mirrored = [.. Enumerable.Range(0, places.Length / 3).Select(face => Turn(places.AsSpan(), face) * Turn(sheet.Span, face) > 0f)];
         Point3d middle = measured.Mesh.GetBoundingBox(accurate: false).Center;
         Sheet = ContentKeys.Of("Sheet", hash => hash.Number(middle.X).Number(middle.Y).Number(middle.Z).Bytes(MemoryMarshal.AsBytes(body.Positions.Span))
             .Bytes(MemoryMarshal.AsBytes(body.Coordinates.Values.Span)).Bytes(MemoryMarshal.AsBytes(body.Triangles.Span)));
+
+        static XxHash128 Hashed(XxHash128 rows, Placed<LayoutZone> zone) => Framed(rows.Integer(zone.Value.Digest), zone.Origin, zone.X, zone.Y);
+
+        static XxHash128 Framed(XxHash128 rows, Point3d origin, Vector3d x, Vector3d y)
+            => Seq(origin.X, origin.Y, origin.Z, x.X, x.Y, x.Z, y.X, y.Y, y.Z).Fold(rows, static (sum, number) => sum.Number(number));
     }
 
     private static float Turn(ReadOnlySpan<Vector2> corners, int face)
@@ -72,27 +82,31 @@ internal sealed record LaidObject {
     // --- [LAYING]
 
     [Description("The reach is that of the measuring. A distance to something farther away counts as that far")]
-    internal static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, UnitsNet.Length reach)
+    internal static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, UnitsNet.Length reach, Option<WallSetting> stated = default)
         => from units in DocumentUnits.Read(doc)
            from design in DesignMaterial.Resolve(finish.Design, doc)
-           from stated in new ObjectTarget.At(Seq(measured.Path)).Placed(doc).Bind(MaterialOverrides.Read)
-           from held in IO.lift(stated.Head.ToFin(Fault.Of(RhinoReason.Missing, measured.Path)))
+           from rows in new ObjectTarget.At(Seq(measured.Path)).Placed(doc).Bind(MaterialOverrides.Read)
+           from held in IO.lift(rows.Head.ToFin(Fault.Of(RhinoReason.Missing, measured.Path)))
            let standing = held.Placed with { Placement = measured.Placement }
+           let setting = stated.IfNone(static () => new WallSetting())
+           from wall in setting.Wall.Traverse(static found => MaterialOverrides.Read([found]).Map(static read => read.Head)).As()
+           let overrides = wall.Bind(identity).Map(row => held.Overrides.Within(row.Overrides, measured.Mesh.GetBoundingBox(measured.Placement))).IfNone(held.Overrides)
            from placement in (from laid in TexturePlacement.Of(standing, finish.MappingChannel) from digest in laid.Traverse(static found => found.Digest).As() select digest.IfNone(default(UInt128))).Bracket()
            let points = measured.Mesh.Vertices.ToPoint3dArray()
            let triangles = measured.Mesh.Faces.ToIntArray(asTriangles: true)
            from shares in finish.Repeats(doc, standing, toSeq(triangles).Map(corner => points[corner]).Strict())
            let repeat = finish.Formed.Meters.ToDouble()
-           select new LaidObject(measured, finish with { Design = design }, held.Overrides, placement, (float)reach.Meters, Quantities.From(1d, units.Length).Meters.ToDouble(),
+           select new LaidObject(measured, finish with { Design = design }, overrides, setting, placement, (float)reach.Meters, Quantities.From(1d, units.Length).Meters.ToDouble(),
                [.. shares.Map(share => new Vector2((float)(share.X * repeat), (float)((1d - share.Y) * repeat)))]);
 
     // --- [CHARTS]
 
     [Description("Largest picture with no side longer than this, at the size it was measured or larger. A texel keeps it from getting finer than that width on the object")]
-    internal Fin<PixelExtent> Extent(int side, Option<UnitsNet.Length> texel = default) {
-        PixelExtent measured = Measured.Surface.Coverage.Extent;
+    internal Fin<PixelExtent> Extent(int side, Option<UnitsNet.Length> texel = default) => Sized(Measured.Surface.Coverage.Extent, Measured.Surface.Texel, side, texel);
+
+    internal static Fin<PixelExtent> Sized(PixelExtent measured, UnitsNet.Length width, int side, Option<UnitsNet.Length> texel) {
         int finest = int.Max(1, int.Min(side, Largest) / int.Max(measured.Width, measured.Height));
-        int finer = texel.Map(width => int.Clamp(int.CreateSaturating(double.Ceiling((Measured.Surface.Texel.Meters / width.Meters).ToDouble() - 1e-6d)), 1, finest)).IfNone(finest);
+        int finer = texel.Map(asked => int.Clamp(int.CreateSaturating(double.Ceiling((width.Meters / asked.Meters).ToDouble() - 1e-6d)), 1, finest)).IfNone(finest);
         return PixelExtent.Validated(finer * measured.Width, finer * measured.Height);
     }
 
@@ -159,7 +173,7 @@ internal sealed record LaidObject {
            from shapes in Scopes.Acquired(MeshShape.Prepared([_body]), static made => IO.lift(() => made.Iter(static shape => shape.Dispose())))
            from atlas in Scopes.Acquired(shapes[0].Atlas(new Size(extent.Width, extent.Height), finer * Margin))
            from known in IO.lift(Given)
-           from raster in Raster(program, atlas, finer, new Part(whole, whole, [], []), known, Texel(extent))
+           from raster in Raster(program, atlas, finer, new Part(whole, whole, [], [], []), known, Texel(extent))
            select raster;
 
     [Description("A bake of one part, which lasts as long as the scope that asks")]
@@ -170,7 +184,7 @@ internal sealed record LaidObject {
            from onward in Written(atlas, finer, part.Area, points.Texels<Vector4>, charts.Texels<uint>)
            from supplies in known.MapM(plane => use(program.Library.Texture(plane.Values)).Map(texture => new MaterialSupply(texture, plane)))
            from raster in use(program.Raster(new MaterialDomain.Object(new MaterialAtlas(points, pitch) { Charts = Some(charts), Continuations = onward }) {
-               Instance = Overrides.On(new LayoutWall()) with { Strokes = part.Strokes },
+               Instance = Overrides.On(new LayoutWall { Zones = part.Zones }) with { Strokes = part.Strokes },
                Surroundings = new() {
                    Supplies = supplies,
                    Outline = Conversions.Present(!part.Pieces.IsEmpty, part.Pieces).Map<GivenOutline>(pieces => GivenOutline.Drawing.Of(Finish.Design, pieces, Overrides.Seed.To())),
@@ -180,18 +194,19 @@ internal sealed record LaidObject {
 
     private bool Joins => Finish.Design.Steps.Exists(static step => step.Record<material_weathering>().IsSome);
 
-    private Seq<Part> Parts(Seq<Rectangle> windows, PixelExtent extent) {
+    private Fin<Seq<Part>> Parts(Seq<Rectangle> windows, PixelExtent extent) {
         Rectangle whole = new(0, 0, extent.Width, extent.Height);
         Seq<int[]> faces = windows.Map(window => Faces(window, extent)).Strict();
-        Seq<Part> charts = windows.Zip(faces).Zip(Drawn(faces), (piece, pieces) => new Part(Joins ? whole : piece.First, piece.First, Stroked(piece.Second), pieces)).Strict();
-        return Joins ? new Part(whole, whole, [], []).Cons(charts.Filter(static part => !part.IsBare)).Strict() : charts;
+        return faces.Traverse(Zoned).As().Map(zones => windows.Zip(faces).Zip(Drawn(faces).Zip(zones),
+                (piece, laid) => new Part(Joins ? whole : piece.First, piece.First, Stroked(piece.Second), laid.First, laid.Second)).Strict())
+            .Map(charts => Joins ? new Part(whole, whole, [], [], []).Cons(charts.Filter(static part => !part.IsBare)).Strict() : charts);
     }
 
     private IO<UInt128> Identity(MeshAtlas atlas, int finer, Part part, Seq<MeasuredPlane> known)
         => from points in IO.lift(() => new Vector4[part.Area.Width * part.Area.Height])
            from charts in IO.lift(() => new uint[points.Length])
            from onward in Written(atlas, 1, part.Area, () => new Span2D<Vector4>(points, part.Area.Height, part.Area.Width), () => new Span2D<uint>(charts, part.Area.Height, part.Area.Width))
-           select ContentKeys.Of("LaidDomain", hash => hash.Integer(_stated).Integer((part.IsBare ? Overrides with { Strokes = [], Drawings = [] } : Overrides).Digest)
+           select ContentKeys.Of("LaidDomain", hash => hash.Integer(_stated).Integer((part.Strokes.IsEmpty && part.Pieces.IsEmpty ? Overrides with { Strokes = [], Drawings = [] } : Overrides).Digest).Rows(part.Zones, static (rows, zone) => rows.Integer(zone.Digest))
                .Bytes(MemoryMarshal.AsBytes<int>([
                    finer, part.Area.Width, part.Area.Height, part.Window.X - part.Area.X, part.Window.Y - part.Area.Y, part.Window.Width, part.Window.Height,
                ])).Bytes(MemoryMarshal.AsBytes(points.AsSpan())).Bytes(MemoryMarshal.AsBytes(onward.Span))
@@ -249,25 +264,70 @@ internal sealed record LaidObject {
         const double Flush = 1e-4;
         Seq<Func<Point3d, Vector3>> places = charts.Map(Placing);
         return Overrides.Drawings.Fold(charts.Map(static _ => Seq<(VectorPath Outline, Seq<string> Words)>()).Strict(), (held, drawing) => {
-            Seq<(Complex X, Complex Y, Complex Origin, double Away)> laid = places.Map(place => Under(drawing, place)).Strict();
+            Seq<Complex> corners = new VectorPath(drawing.Value.Pieces.Bind(static piece => piece.Outline.Subpaths).Strict()).Bounds
+                .Map(static box => Seq(new Complex(box.Min.X, box.Min.Y), new Complex(box.Max.X, box.Max.Y))).IfNone([]);
+            Seq<(Complex X, Complex Y, Complex Origin, double Away)> laid = places.Map(place => Under(drawing, corners, place)).Strict();
             double nearest = laid.Map(static row => row.Away).Min(double.MaxValue);
             return held.Zip(laid, (pieces, row) => row.Away > nearest + Flush ? pieces
                 : pieces + drawing.Value.Pieces.Map(piece => (piece.Outline.Transformed(row.X, row.Y, row.Origin), piece.Words)).Strict()).Strict();
         });
     }
 
-    [Description("Where the axes of a drawing lie in the material with y up, and how far it stands off the chart at most")]
-    private static (Complex X, Complex Y, Complex Origin, double Away) Under(Placed<PieceDrawing> drawing, Func<Point3d, Vector3> place) {
-        return new VectorPath(drawing.Value.Pieces.Bind(static piece => piece.Outline.Subpaths).Strict()).Bounds.Map(box => {
-            (Complex middle, double reach) = (new Complex(box.Center.X, box.Center.Y), double.Max(box.HalfSize.X, box.HalfSize.Y));
+    [Description("Where the axes of a drawing lie in the material with y up, and how far it stands off the chart at most between its corners")]
+    private static (Complex X, Complex Y, Complex Origin, double Away) Under<T>(Placed<T> drawing, Seq<Complex> corners, Func<Point3d, Vector3> place) {
+        return corners.IsEmpty ? (Complex.One, Complex.ImaginaryOne, Complex.Zero, double.MaxValue) : Laid(
+            new Complex(corners.Map(static at => at.Real).Min(double.MaxValue), corners.Map(static at => at.Imaginary).Min(double.MaxValue)),
+            new Complex(corners.Map(static at => at.Real).Max(double.MinValue), corners.Map(static at => at.Imaginary).Max(double.MinValue)));
+
+        (Complex X, Complex Y, Complex Origin, double Away) Laid(Complex low, Complex high) {
+            (Complex middle, double reach) = ((low + high) / 2d, double.Max(high.Real - low.Real, high.Imaginary - low.Imaginary) / 2d);
             (Vector3 center, Vector3 across, Vector3 up) = (At(middle), At(middle + reach), At(middle + (Complex.ImaginaryOne * reach)));
             (Complex x, Complex y) = ((Upright(across) - Upright(center)) / reach, (Upright(up) - Upright(center)) / reach);
             return (x, y, Upright(center) - (middle.Real * x) - (middle.Imaginary * y), (double)float.Max(float.Abs(center.Z), float.Max(float.Abs(across.Z), float.Abs(up.Z))));
-        }).IfNone((Complex.One, Complex.ImaginaryOne, Complex.Zero, double.MaxValue));
+        }
 
         Vector3 At(Complex at) => place(drawing.Origin + (at.Real * drawing.X) + (at.Imaginary * drawing.Y));
 
         static Complex Upright(Vector3 at) => new(at.X, -at.Y);
+    }
+
+    // --- [ZONES]
+
+    [Description("Openings and rings a chart takes, in the meters of the material. A wall has them where a chart lies flush with the plane of one, and a stone set into it on every side, so that each shows its brick")]
+    private Fin<Seq<LayoutZone>> Zoned(int[] faces) {
+        const double Flush = 1e-3;
+        return Setting.Zones.IsEmpty ? Seq<LayoutZone>() : Setting.Stone.Match(
+            Some: stone => {
+                (bool faced, Transform round) = Round(stone, faces);
+                return Laid(faced ? Setting.Zones : [stone.Side], round, double.PositiveInfinity);
+            },
+            None: () => Laid(Setting.Zones, Transform.Identity, Flush));
+
+        Fin<Seq<LayoutZone>> Laid(Seq<Placed<LayoutZone>> zones, Transform round, double away) {
+            Func<Point3d, Vector3> place = Placing(faces);
+            return zones.Map(zone => zone with { Origin = round * zone.Origin, X = round * zone.X, Y = round * zone.Y, Z = round * zone.Z })
+                .Map(zone => (zone.Value, Under: Under(zone, zone.Value.Soffit.Vertices.Map(static corner => corner.Position).Strict(), place)))
+                .Filter(row => row.Under.Away <= away)
+                .Traverse(static row => row.Value.Placed(row.Under.Origin, row.Under.X, row.Under.Y)).As().Map(static laid => laid.Strict());
+        }
+    }
+
+    [Description("Turns the face of a stone onto the side a chart is, its longer side along that of the chart it can follow, and into the wall otherwise. Where the side is broader than the brick, the brick grows with it. Says too whether the side is the face itself or the one behind it")]
+    private (bool Faced, Transform Round) Round(WallStone stone, int[] faces) {
+        const double Same = 0.999d;
+        Point3d[] points = [.. Measured.Mesh.Vertices.ToPoint3dArray().Select(point => Measured.Placement * point)];
+        int[] corners = Measured.Mesh.Faces.ToIntArray(asTriangles: true);
+        Seq<(Point3d A, Point3d B, Point3d C)> parts = toSeq(faces).Map(face => (A: points[corners[3 * face]], B: points[corners[(3 * face) + 1]], C: points[corners[(3 * face) + 2]])).Strict();
+        Seq<Vector3d> normals = parts.Map(static part => Vector3d.CrossProduct(part.B - part.A, part.C - part.A)).Strict();
+        Vector3d normal = normals.Fold(Vector3d.Zero, static (sum, part) => sum + part);
+        Point3d middle = Point3d.Origin + parts.Zip(normals).Fold(Vector3d.Zero, static (sum, part) => sum + (part.Second.Length / 3d * (Vector3d)(part.First.A + part.First.B + part.First.C))) / normals.Sum(static part => part.Length);
+        _ = normal.Unitize();
+        (double toward, Plane face) = (stone.Face.ZAxis * normal, new Plane(stone.Face.Origin, stone.Face.XAxis, Vector3d.CrossProduct(-stone.Face.ZAxis, stone.Face.XAxis)));
+        Vector3d along = double.Abs(stone.Face.XAxis * normal) < double.Sqrt(0.5d) ? stone.Face.XAxis : stone.Face.ZAxis;
+        Plane side = new(middle, along - (along * normal * normal), Vector3d.CrossProduct(normal, along));
+        double broad = 2d * parts.Bind(static part => Seq(part.A, part.B, part.C)).Map(point => double.Abs((point - middle) * side.YAxis)).Max(0d);
+        return (double.Abs(toward) > Same, toward < -Same ? Transform.Identity
+            : Transform.PlaneToPlane(face, side) * (toward > Same ? Transform.Identity : Transform.Scale(face.Origin, double.Max(1d, broad / stone.Width))));
     }
 
     // --- [ROWS]
@@ -307,4 +367,63 @@ internal sealed record LaidObject {
         ReadOnlySpan<Vector2> face = corners.Slice(3 * (int)site.triangle, 3);
         return face[0] + (site.weights.X * (face[1] - face[0])) + (site.weights.Y * (face[2] - face[0]));
     }
+}
+
+[Description("Objects that share one picture, each with its maps in a place of its own there, as the stones of an arch. One alone fills it")]
+internal sealed record LaidSheet {
+    private readonly PixelExtent _extent;
+
+    internal Seq<(LaidObject Object, Rectangle Place)> Rows { get; }
+
+    [Description("Changes when a face of one of them takes another place in the maps")]
+    internal UInt128 Number { get; }
+
+    private LaidSheet(Seq<(LaidObject Object, Rectangle Place)> rows, PixelExtent extent) {
+        (Rows, _extent) = (rows, extent);
+        Number = rows is [var only] ? only.Object.Sheet : ContentKeys.Of("LaidSheet", hash => hash.Rows(rows, static (held, row)
+            => held.Id(row.Object.Measured.Owner).Integer(row.Object.Sheet).Integer(row.Place.X).Integer(row.Place.Y)));
+    }
+
+    // --- [LAYING]
+
+    [Description("Lays them in rows of falling height, in the order they are given where heights are equal. All were measured in texels of one width")]
+    internal static Fin<LaidSheet> Of(Seq<LaidObject> objects) {
+        Seq<(LaidObject Object, PixelExtent Extent)> sized = objects.Map(static laid => (Object: laid, laid.Measured.Surface.Coverage.Extent)).Strict();
+        return sized is [var only] ? new LaidSheet([(only.Object, new Rectangle(0, 0, only.Extent.Width, only.Extent.Height))], only.Extent) : Stacked();
+
+        Fin<LaidSheet> Stacked() {
+            int width = int.Max(sized.Map(static row => row.Extent.Width).Max(1), (int)double.Ceiling(double.Sqrt(sized.Sum(static row => (double)row.Extent.Width * row.Extent.Height))));
+            (Point next, int shelf, Seq<(int Index, LaidObject Object, Rectangle Place)> laid) = toSeq(sized.Map(static (row, index) => (Index: index, row.Object, row.Extent)).OrderByDescending(static row => row.Extent.Height))
+                .Fold((Next: Point.Empty, Shelf: 0, Laid: Seq<(int Index, LaidObject Object, Rectangle Place)>()), (held, row) => {
+                    bool fits = held.Next.X + row.Extent.Width <= width;
+                    Point at = fits ? held.Next : new Point(0, held.Next.Y + held.Shelf);
+                    return (new Point(at.X + row.Extent.Width, at.Y), int.Max(fits ? held.Shelf : 0, row.Extent.Height), held.Laid.Add((row.Index, row.Object, new Rectangle(at.X, at.Y, row.Extent.Width, row.Extent.Height))));
+                });
+            return PixelExtent.Validated(width, next.Y + shelf).Map(extent => new LaidSheet(toSeq(laid.OrderBy(static row => row.Index)).Map(static row => (row.Object, row.Place)).Strict(), extent));
+        }
+    }
+
+    [Description("Takes a place in the maps of one object to the picture, both from the lower left")]
+    internal Point2d At(Rectangle place, Point2d at)
+        => new((place.X + (at.X * place.Width)) / _extent.Width, 1d - ((place.Y + ((1d - at.Y) * place.Height)) / _extent.Height));
+
+    // --- [MAPS]
+
+    internal Fin<PixelExtent> Extent(int side, Option<UnitsNet.Length> texel) => LaidObject.Sized(_extent, Rows[0].Object.Measured.Surface.Texel, side, texel);
+
+    [Description("Width of one texel on the objects, for a picture of this size")]
+    internal UnitsNet.Length Texel(PixelExtent extent) => Rows[0].Object.Measured.Surface.Texel * _extent.Width / extent.Width;
+
+    [Description("The maps of all, known by the numbers they had before edits that moved none of their values")]
+    internal IO<FinishMaps> Source
+        => Rows is [var only] ? only.Object.Source : Rows.MapM(static row => row.Object.Source.Map(maps => (row.Place, Maps: maps))).Map(rows => new FinishMaps(
+            ContentKeys.Of("LaidSheet", hash => hash.Integer(Number).Rows(rows, static (held, row) => held.Integer(row.Maps.Earlier.Last.IfNone(row.Maps.Identity)))),
+            (extent, properties) => Read(rows, extent, properties)));
+
+    private IO<MaterialMaps> Read(Seq<(Rectangle Place, FinishMaps Maps)> rows, PixelExtent extent, Seq<MaterialProperty> properties)
+        => from finer in IO.lift(Fault.Unless(extent.Width >= _extent.Width && extent.Width % _extent.Width is 0, RhinoReason.Mismatched, (extent, _extent)).Map(_ => extent.Width / _extent.Width))
+           from parts in rows.MapM(row => IO.lift(PixelExtent.Validated(finer * row.Place.Width, finer * row.Place.Height)).Bind(part => row.Maps.Read(part, properties))
+               .Map(maps => (Window: new Rectangle(finer * row.Place.X, finer * row.Place.Y, finer * row.Place.Width, finer * row.Place.Height), Part: maps)))
+           from laid in IO.lift(() => MaterialMaps.Laid(extent, parts[0].Part.Placement, parts))
+           select laid;
 }

@@ -1,11 +1,14 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO.Hashing;
 using System.Numerics;
 using System.Text;
 using Rasm.ClangSharp;
 using Rasm.Editing.Values;
+using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Materials.Designs;
+using Rasm.Storage.Digests;
 using static Rasm.Materials.MaterialTypes;
 
 namespace Rasm.Materials.Layouts;
@@ -131,6 +134,42 @@ public sealed record LayoutZone(
 
     [Description("Omit to let the wall run on inside the soffit")]
     public Option<LayoutFilling> Inside { get; init; }
+
+    [Description("The zone where another plane has it: its origin there, and its axes as long as a meter of it. A plane seen from behind mirrors it. Copies keep to the axes of the wall")]
+    public Fin<LayoutZone> Placed(Complex origin, Complex x, Complex y) {
+        (double scale, bool mirrored) = (Complex.Abs(x), x.Cross(y) < 0d);
+        return (mirrored ? Soffit.Mirrored(Complex.Zero, Complex.One) : Fin.Succ(Soffit)).Bind(line => line.Placed(origin, x)).Map(line => this with {
+            Soffit = mirrored && !line.IsClosed ? line.Reversed() : line,
+            Rings = Rings.Map(ring => ring with { Crown = Sized(ring.Crown), Springing = Sized(ring.Springing), Width = Sized(ring.Width) }).Strict(),
+            Aim = Sized(Aim),
+            Inside = Inside.Map<LayoutFilling>(filling => filling switch {
+                LayoutFilling.Opening { Jamb: var jamb } => new LayoutFilling.Opening(jamb * scale),
+                LayoutFilling.Panel panel => panel,
+            }),
+            Copies = Copies.Map(copies => copies with { Along = copies.Along * scale, Up = copies.Up * scale }),
+        });
+
+        Option<UnitsNet.Length> Sized(Option<UnitsNet.Length> length) => length.Map(held => held * scale);
+    }
+
+    [Description("One number for all of it, to tell whether a wall needs forming again")]
+    public UInt128 Digest {
+        get {
+            return ContentKeys.Of(nameof(LayoutZone), hash => Sized(hash, Aim).Optional(Name, Named)
+                .Rows(Soffit.Vertices, static (rows, corner) => rows.Number(corner.Position.Real).Number(corner.Position.Imaginary).Number(corner.Bulge))
+                .Rows(Rings, static (rows, ring) => Sized(Sized(Sized(rows, ring.Crown), ring.Springing), ring.Width).Integer(ring.Courses.IfNone(0)).Integer(ring.Voussoirs.IfNone(0))
+                    .Integer(ring.Headers.IfNone(0)).Integer(ring.Joint.IfNone(0)).Optional(ring.Kind, Named).Optional(ring.Key, Named).Optional(ring.Springers, Named).Optional(ring.Alternate, Named))
+                .Optional(Inside, static (rows, filling) => filling switch {
+                    LayoutFilling.Opening { Jamb: var jamb } => rows.Flag(value: true).Number(jamb.Meters.ToDouble()),
+                    LayoutFilling.Panel { Turn: var turn } => rows.Flag(value: false).Number(turn.Radians.ToDouble()),
+                })
+                .Optional(Copies, static (rows, copies) => rows.Integer(copies.Columns).Integer(copies.Rows).Number(copies.Along.Meters.ToDouble()).Number(copies.Up.Meters.ToDouble())));
+
+            static XxHash128 Sized(XxHash128 hash, Option<UnitsNet.Length> length) => hash.Optional(length, static (rows, held) => rows.Number(held.Meters.ToDouble()));
+
+            static XxHash128 Named(XxHash128 hash, LayoutEntry entry) => hash.Integer(entry.Number);
+        }
+    }
 
     internal unsafe material_zone Parameters(PinnedMemory pins) {
         ArcChain soffit = Soffit.SignedArea.Exists(static area => area > 0d) ? Soffit.Reversed() : Soffit;

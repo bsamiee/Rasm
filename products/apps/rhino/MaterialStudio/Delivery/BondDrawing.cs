@@ -53,7 +53,7 @@ internal static class BondDrawing {
         return (from reached in target.Reached(doc).Map(static rows => rows.Filter(static row => row.Placed.Shows()).Strict())
                 from run in Placement.Laid(state, finish, reached, Some(scale.ToModel(Pen.Width) / 2))
                 let middles = joints switch {
-                    JointLines.ByScale => !run.LacksArcs && scale.ToPaper(UnitsNet.Length.FromMeters(Quantities.Exact(run.Widest * finish.Scale))) < Pen.Width * 2,
+                    JointLines.ByScale => scale.ToPaper(UnitsNet.Length.FromMeters(Quantities.Exact(run.Widest * finish.Scale))) < Pen.Width * 2,
                     JointLines.BothEdges => false,
                     JointLines.Middle => true,
                 }
@@ -64,7 +64,6 @@ internal static class BondDrawing {
                 from written in Commits.Commit(doc, $"Joints at {scale}", s_lines.Replace(doc, reached.Map(static row => row.Placed.Owner.Id.ToString()), walls))
                 from told in Notice.Tell(LocalText.Write(middles ? "{count, number} joint lines are on the layer Joints, one down the middle of each joint at {scale}."
                         : "{count, number} joint lines are on the layer Joints, both edges of each joint at {scale}.", ("count", written), ("scale", DeliverySettings.Named(state.Units, scale)))
-                    + (middles && run.LacksArcs ? " Joints along an arc are missing. Both edges draws them." : "")
                     + (run.LacksShapes ? " Pieces shaped by a picture are drawn as rectangles." : "")
                     + LaidSurface.Told(run.Left, "nothing says how the bond runs over it"))
                 select unit).Bracket();

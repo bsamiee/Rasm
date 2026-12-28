@@ -6,11 +6,13 @@ using NetTopologySuite.Operation.Union;
 using Rasm.Editing;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
+using Rasm.Masonry;
 using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
@@ -30,6 +32,8 @@ namespace MaterialStudio.Surfaces;
 // --- [FACES]
 
 internal sealed record WallFace(SurfaceTarget Target, Plane Frame, ArcPolygon Outline, double Tolerance) {
+    internal Seq<Placed<MasonryOpening>> Arches { get; init; }
+
     private readonly Seq<(Complex From, Complex To)> _sides = Outline.Flattened(Tolerance).Bind(static line => line.Zip(line.Tail, static (from, to) => (from, to))).Strict();
 
     internal Interval Across { get; } = new(Outline.Bounds.Min.X, Outline.Bounds.Max.X);
@@ -75,7 +79,7 @@ internal sealed record WallFace(SurfaceTarget Target, Plane Frame, ArcPolygon Ou
             .Bind(level => Solid(level).Map<Primitive>(span => new Primitive.Path(Frame.PointAt(span.T0, level), Frame.PointAt(span.T1, level)))).Strict();
 
     internal WallFace Moved(double along, double up)
-        => new(Target, Frame with { Origin = Frame.PointAt(-along, -up) }, Outline.Placed(new Complex(along, up), Complex.One), Tolerance);
+        => new(Target, Frame with { Origin = Frame.PointAt(-along, -up) }, Outline.Placed(new Complex(along, up), Complex.One), Tolerance) { Arches = Arches };
 
     internal bool Meets(WallFace next) {
         Vector3d apart = next.Frame.PointAt(next.Across.T0, 0d) - Frame.PointAt(Across.T1, 0d);
@@ -92,7 +96,10 @@ internal sealed record WallFace(SurfaceTarget Target, Plane Frame, ArcPolygon Ou
     internal static IO<Seq<(GeometryBase Shape, Option<WallFace> Flat)>> Read(RhinoObject owner, SurfaceTarget target, double tolerance)
         => from shape in owner.Geometry.DuplicateFaces(target.Face.IsSet ? [target.Face] : [])
            from solid in shape is Extrusion extrusion ? Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: true))).Map(static brep => (GeometryBase)brep) : IO.pure(shape)
-           select solid is Brep brep ? toSeq(brep.Faces).Map(face => (Shape: (GeometryBase)face, Flat: Flat(face, target, tolerance))).Strict() : [(solid, None)];
+           from openings in IO.lift(() => WallArches.Openings(owner))
+           select solid is Brep brep ? toSeq(brep.Faces).Map(face => (Shape: (GeometryBase)face, Flat: Flat(face, target, tolerance).Map(flat => flat with {
+               Arches = openings.Filter(opening => double.Abs(flat.Frame.DistanceTo(opening.Origin)) <= tolerance && opening.Z * flat.Frame.ZAxis < 0d).Strict(),
+           }))).Strict() : [(solid, None)];
 
     private static Option<WallFace> Flat(BrepFace face, SurfaceTarget target, double tolerance) {
         Vector3d normal = face.NormalAt(face.Domain(0).Mid, face.Domain(1).Mid) * (face.OrientationIsReversed ? -1d : 1d);
@@ -118,6 +125,7 @@ internal sealed record LaidFace(WallFace Face, ArcPolygon Outline, Transform Sta
 
     internal Guid Wall { get; init; } = Face.Target.Object;
     internal Option<MaterialOverrides> Own { get; init; }
+    internal Seq<Placed<MasonryOpening>> Openings { get; init; }
     internal MaterialPieces Read { get; init; } = LaidSurface.Unread;
 
     internal Seq<MaterialPiece> Pieces => Read.Pieces;
@@ -131,7 +139,7 @@ internal sealed record LaidFace(WallFace Face, ArcPolygon Outline, Transform Sta
         return Conversions.Present(new BoundingBox(box.Min.X, box.Min.Y, 0d, box.Max.X, box.Max.Y, 0d).ClosestPoint(at).DistanceTo(at) <= Slack, new Complex(at.X, at.Y));
     }
 
-    internal IO<LaidFace> Laid(MaterialFinish finish) => MaterialPieces.Of(finish.Design, LaidSurface.Request(finish, Own, Outline)).Map(pieces => this with { Read = pieces });
+    internal IO<LaidFace> Laid(MaterialFinish finish) => MaterialPieces.Of(finish.Design, LaidSurface.Request(finish, Own, this)).Map(pieces => this with { Read = pieces });
 
     internal Seq<Polyline> Drawn(bool middles)
         => LaidSurface.Lines(Read, middles, Slack).Map(line => new Polyline(line.Map(at => Standing * new Point3d(at.Real, at.Imaginary, 0d)))).Strict();
@@ -142,7 +150,9 @@ internal sealed record LaidFace(WallFace Face, ArcPolygon Outline, Transform Sta
         bool even = Complex.Abs(up - turn * Complex.ImaginaryOne * across) <= Even * Complex.Abs(across);
         Seq<Seq<ArcVertex>> rings = (even ? face.Outline.Shell.Cons(face.Outline.Holes) : face.Outline.Flattened(face.Tolerance).Map(static line => line.Init.Map(static at => new ArcVertex(at))))
             .Map(ring => ring.Map(vertex => vertex with { Position = origin + vertex.Position.Real * across + vertex.Position.Imaginary * up, Bulge = turn * vertex.Bulge }).Strict()).Strict();
-        return to.TryGetInverse(out Transform back) ? Some(new LaidFace(face, new ArcPolygon(rings[0], rings.Tail), placement * back)) : None;
+        return to.TryGetInverse(out Transform back) ? Some(new LaidFace(face, new ArcPolygon(rings[0], rings.Tail), placement * back) {
+            Openings = face.Arches.Map(opening => opening with { Origin = to * opening.Origin, X = to * opening.X, Y = to * opening.Y }).Strict(),
+        }) : None;
 
         static Complex Flat(Vector3d at) => new(at.X, at.Y);
     }
@@ -202,7 +212,7 @@ internal sealed record LaidMesh(Guid Wall, Seq<LaidMesh.Facet> Facets, Envelope 
     internal double Area => Facets.Sum(static facet => facet.Area);
 
     internal IO<LaidMesh> Laid(MaterialFinish finish)
-        => MaterialPieces.Of(finish.Design, LaidSurface.Request(finish, Own, ArcPolygon.Rectangle(Box.MinX, Box.MinY, Box.MaxX, Box.MaxY))).Map(pieces => this with { Read = pieces, Order = Counted(pieces) });
+        => MaterialPieces.Of(finish.Design, LaidSurface.Request(finish, Own, new LayoutWall { Outlines = [ArcPolygon.Rectangle(Box.MinX, Box.MinY, Box.MaxX, Box.MaxY)] })).Map(pieces => this with { Read = pieces, Order = Counted(pieces) });
 
     internal Seq<Polyline> Drawn(bool middles) {
         NetTopologySuite.Index.Strtree.STRtree<LineString> lines = new();
@@ -293,12 +303,13 @@ internal sealed record LaidSurface(Seq<LaidFace> Faces, Seq<LaidMesh> Meshes, in
     internal static string Told(int left, string reason)
         => left is 0 ? "" : LocalText.Write(" {count, plural, one {One face is} other {{count, number} faces are}} left out, as {reason}.", ("count", left), ("reason", reason));
 
-    internal static LayoutRequest Request(MaterialFinish finish, Option<MaterialOverrides> own, params Seq<ArcPolygon> outlines) {
-        LayoutWall wall = new() { Outlines = outlines };
-        return own.Match(
+    internal static LayoutRequest Request(MaterialFinish finish, Option<MaterialOverrides> own, params Seq<LaidFace> faces)
+        => Request(finish, own, own.IsSome ? WallArches.Wall(finish, faces) : new LayoutWall { Outlines = faces.Map(static face => face.Outline).Strict() });
+
+    internal static LayoutRequest Request(MaterialFinish finish, Option<MaterialOverrides> own, LayoutWall wall)
+        => own.Match(
             Some: held => new LayoutRequest { Instance = held.On(wall) },
             None: () => new LayoutRequest { Instance = MaterialInstance.Of(wall), Tile = Some((finish.Formed, finish.Formed)) });
-    }
 
     internal static bool IsRounded(MaterialPieces read) => read.Pieces.Exists(static piece => piece.Outline.Shell.Exists(static side => !side.IsCut && side.Bulge is not 0d));
 
@@ -329,8 +340,6 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
     private Seq<MaterialPieces> Pieces => Faces.Map(static face => face.Read) + Meshes.Map(static mesh => mesh.Read);
 
     internal double Widest => Pieces.Bind(static read => read.Joints).Map(static joint => joint.Width).Max(0d);
-
-    internal bool LacksArcs => Pieces.Exists(static read => LaidSurface.IsRounded(read) && read.Joints.ForAll(static joint => joint.Line.IsLine));
 
     internal bool LacksShapes => Pieces.Exists(static read => read.Pieces.Exists(static piece => !piece.IsTraced));
 
@@ -410,7 +419,7 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
             let joint = Width(read.Bind(static face => face.Read.Joints).Strict(), beside: true)
             let least = UnitLayout.Of(finish.Design).Last.Bind(layout => layout.Least.Member.Read(finish.Design)).IfNone(0d)
             let runs = Chains(read, (face, next) => face.RunsOn(next, longest, joint))
-            from orders in runs.MapM(run => run is [var only] ? IO.pure(only.Read.Order) : MaterialOrder.Of(finish.Design, LaidSurface.Request(finish, run[0].Own, run.Map(static face => face.Outline).Strict())))
+            from orders in runs.MapM(run => run is [var only] ? IO.pure(only.Read.Order) : MaterialOrder.Of(finish.Design, LaidSurface.Request(finish, run[0].Own, run)))
             select new LaidRun(runs, meshes, (orders + meshes.Map(static mesh => mesh.Order)).Strict(),
                 (least * (longest + joint) - 5d * joint / 4d, longest / 2d - 3d * joint / 4d), joint) { Left = surface.Left }).OffMainThread;
 

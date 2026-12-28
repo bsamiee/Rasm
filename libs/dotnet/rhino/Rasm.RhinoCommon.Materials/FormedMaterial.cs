@@ -15,8 +15,8 @@ namespace Rasm.RhinoCommon.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Which object wears a design with maps of its own, or which faces of it, and where those maps lie")]
-internal sealed record FormedSurface(Guid Design, Guid Owner, Seq<ComponentIndex> Faces) {
+[Description("Which objects wear a design with maps of their own, or which faces of them, and where those maps lie. The first tells the material from a copy that came with a copied object")]
+internal sealed record FormedSurface(Guid Design, Seq<SurfaceTarget> Wearers) {
     [Description("Mapping channel that holds the place of each face in the maps")]
     public int Channel { get; init; }
 
@@ -26,22 +26,21 @@ internal sealed record FormedSurface(Guid Design, Guid Owner, Seq<ComponentIndex
     [Description("Changes when the faces take other places in the maps")]
     public UInt128 Sheet { get; init; }
 
-    internal bool Covers(ReachedSurface surface) => surface.Placed.Path == Seq(Owner) && surface.Faces == Faces;
+    internal bool Covers(Seq<SurfaceTarget> targets) => Wearers.Head.Exists(first => targets.Exists(target => target == first));
 }
 
-[Description("Material of one object, whose maps hold what the building does to it. The design stays in the DesignMaterial it names, so an edit there reaches every object formed from it")]
+[Description("Material of one object, or of the stones of one arch, whose maps hold what the building does to them. The design stays in the DesignMaterial it names, so an edit there reaches every object formed from it")]
 [Guid("c1d6a0f4-3b52-4e0c-9a57-7e1f28b4d963")]
 internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface>, IDefined<ContentDefinition<FormedSurface>>, IAppearanceContent {
     public static ContentDefinition<FormedSurface> Definition { get; } = new(
         "Procedural on One Object", "A procedural material with the shelter, rain and edges of the object that wears it",
-        new IconResource.Embedded(typeof(FormedMaterial).Assembly, "material.svg"), new FormedSurface(Guid.Empty, Guid.Empty, [])) {
+        new IconResource.Embedded(typeof(FormedMaterial).Assembly, "material.svg"), new FormedSurface(Guid.Empty, [])) {
         Fields = [
             ContentField.Of<FormedSurface, Guid>("source", static surface => surface.Design, static (surface, id) => surface with { Design = id }),
-            ContentField.Of<FormedSurface, Guid>("owner", static surface => surface.Owner, static (surface, id) => surface with { Owner = id }),
-            ContentField.Of<FormedSurface, string>("faces", static surface => string.Join(' ', surface.Faces.Map(static face => string.Create(CultureInfo.InvariantCulture, $"{(int)face.ComponentIndexType}:{face.Index}"))),
-                static (surface, text) => toSeq(text.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Traverse(static face => toSeq(face.Split(':')).Traverse(static part => parseInt(part)).As()
-                    .Bind(static parts => Conversions.Present(parts.Count is 2, parts)).Map(static parts => new ComponentIndex((ComponentIndexType)parts[0], parts[1]))).As()
-                    .ToFin(Fault.Of(RhinoReason.Unreadable, text)).Map(faces => surface with { Faces = faces.Strict() })),
+            ContentField.Of<FormedSurface, string>("wearers", static surface => string.Join(' ', surface.Wearers.Map(static wearer
+                    => string.Create(CultureInfo.InvariantCulture, $"{wearer.Object}:{(int)wearer.Face.ComponentIndexType}:{wearer.Face.Index}"))),
+                static (surface, text) => toSeq(text.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Traverse(Wearer).As()
+                    .ToFin(Fault.Of(RhinoReason.Unreadable, text)).Map(wearers => surface with { Wearers = wearers.Strict() })),
             ContentField.Of<FormedSurface, int>("channel", static surface => surface.Channel, static (surface, channel) => surface with { Channel = channel }),
             ContentField.Of<FormedSurface, double>("texel", static surface => surface.Texel.Meters.ToDouble(), static (surface, meters) => surface with { Texel = UnitsNet.Length.FromMeters(Quantities.Exact(meters)) }),
             ContentField.Of<FormedSurface, string>("sheet", static surface => surface.Sheet.ToString("x32", CultureInfo.InvariantCulture), static (surface, text) =>
@@ -49,6 +48,13 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
         ],
         Embedded = Pictures,
     };
+
+    private static Option<SurfaceTarget> Wearer(string text)
+        => from parts in Some(toSeq(text.Split(':'))).Filter(static parts => parts.Count is 3)
+           from owner in parseGuid(parts[0])
+           from kind in parseInt(parts[1])
+           from face in parseInt(parts[2])
+           select new SurfaceTarget(owner, new ComponentIndex((ComponentIndexType)kind, face));
 
     private bool _prepared;
 
@@ -85,7 +91,7 @@ internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurfa
     [Description("A material of its own for an object, with the maps formed for it and a copy of the design")]
     internal static IO<FormedMaterial> Create(RhinoDoc doc, FormedSurface surface, MaterialFinish finish, MaterialBake bake, string name)
         => Scopes.Transfer(Contents.Create(doc, new ContentSource.Type(typeof(FormedMaterial).GUID), Some(name)), content =>
-            from material in IO.lift(() => Conversions.Cast<FormedMaterial>(content, surface.Owner))
+            from material in IO.lift(() => Conversions.Cast<FormedMaterial>(content, surface.Design))
             from written in material.Write(surface, finish, bake)
             select material).OnMainThread;
 

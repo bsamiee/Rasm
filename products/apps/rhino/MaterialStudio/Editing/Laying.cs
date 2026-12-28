@@ -28,13 +28,14 @@ namespace MaterialStudio.Editing;
 internal sealed class LaidWall {
     private readonly Seq<LaidFace> _faces;
     private readonly HashSet<LayoutPlace> _places;
+    private readonly HashSet<Guid> _stones;
 
     internal Seq<Guid> Path { get; }
     internal MaterialOverrides Overrides { get; }
     internal Seq<MaterialPiece> Pieces { get; }
 
-    private LaidWall(Seq<Guid> path, MaterialOverrides overrides, Seq<LaidFace> faces) {
-        (Path, Overrides, _faces) = (path, overrides, faces);
+    private LaidWall(Seq<Guid> path, MaterialOverrides overrides, Seq<LaidFace> faces, HashSet<Guid> stones) {
+        (Path, Overrides, _faces, _stones) = (path, overrides, faces, stones);
         Pieces = faces.Map(static (face, index) => face.Pieces.Map(piece => piece with { Face = index })).Flatten().Strict();
         _places = toHashSet(Pieces.Map(static piece => piece.Place));
     }
@@ -43,10 +44,11 @@ internal sealed class LaidWall {
         => from surface in LaidSurface.Worn(state.Document, state.Units, finish, new ReachedSurface(placed, []))
            from flat in IO.lift(Fault.Unless(!surface.Faces.IsEmpty, RhinoReason.Unsupported, nameof(WallFace)))
            from laid in surface.Faces.MapM(face => (face with { Own = face.Own.Map(_ => overrides) }).Laid(finish)).OffMainThread
-           select new LaidWall(placed.Path, overrides, laid);
+           from stones in IO.lift(() => WallArches.Stones(state.Document)).OnMainThread
+           select new LaidWall(placed.Path, overrides, laid, toHashSet(toSeq(stones).Filter(row => row.Value.Wall.Id == placed.Object.Id).Map(static row => row.Key)));
 
     internal Option<(Complex At, MaterialPiece Piece)> Lands(FaceHit hit)
-        => hit.Piece.Path == Path
+        => hit.Piece.Path == Path || _stones.Contains(hit.Piece.Object.Id)
             ? _faces.Map((face, index) => from at in face.Lands(hit.At)
                                           from piece in face.Read.At(at)
                                           select (at, piece with { Face = index })).Somes().Head : None;
@@ -167,7 +169,7 @@ internal sealed record Laying {
                 from surface in LaidSurface.Worn(state.Document, state.Units, finish, new ReachedSurface(held.Placed, []))
                 from run in LaidRun.Read(finish, surface)
                 from found in run.Runs.IsEmpty ? IO.pure(Option<(Seq<LayoutLot> Lots, int Off)>.None) : MaterialOrder.Weighed(finish.Design,
-                    run.Runs.Map(faces => LaidSurface.Request(finish, Some(held.Overrides), faces.Map(static face => face.Outline).Strict())).Strict(), mix).OffMainThread.Map(static weighed => Some(weighed))
+                    run.Runs.Map(faces => LaidSurface.Request(finish, Some(held.Overrides), faces)).Strict(), mix).OffMainThread.Map(static weighed => Some(weighed))
                 select (held.Placed.Path, Found: found, surface.Left))
             from flat in IO.lift(Fault.Unless(walls.Exists(static wall => wall.Found.IsSome), RhinoReason.Unsupported, nameof(WallFace)))
             let lots = walls.Choose(static wall => wall.Found.Map(found => (wall.Path, found.Lots))).ToFrozenDictionary(static wall => wall.Path, static wall => wall.Lots)

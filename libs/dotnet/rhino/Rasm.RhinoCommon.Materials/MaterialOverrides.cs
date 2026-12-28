@@ -132,6 +132,15 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
 
     // --- [FORMING]
 
+    [Description("What a stone set into a wall takes of it: the draw, the kept units, the lots, and the strokes that come near the stone")]
+    internal MaterialOverrides Within(MaterialOverrides wall, BoundingBox stone)
+        => this with {
+            Stated = Some(wall.Seed),
+            Units = wall.Units,
+            Lots = wall.Lots,
+            Strokes = wall.Strokes.Filter(row => row.Stroke.Points.Exists(point => stone.ClosestPoint(point.At).DistanceTo(point.At) <= point.Width)) + Strokes,
+        };
+
     [Description("The wall with the number, the units and the lots of the object, as a design is laid on it")]
     public MaterialInstance On(LayoutWall wall) => MaterialInstance.Of(wall with { Object = Seed.To(), Choices = Units }) with { Lots = Lots };
 
