@@ -265,8 +265,9 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         metal, apart = maps["conductor"], maps.returned - maps["conductor"][..., :3] * maps["conductor_weight"]
         if "color" in self.properties and ((metal[..., 3:] > 0.0) & (metal[..., 3:] < 1.0) & (abs(apart) > 1.0 / 255.0)).any():
             lost(TextureReason.APPROXIMATED, "base_color", told("base"))
-        if self._joins and maps.reach("haze")[1, 3] > 0.0:
-            lost(TextureReason.APPROXIMATED, "haze", told("haze"))
+        for name, held in (("haze", maps.reach("haze")[1, 3] > 0.0 and maps.reach("haze_within")[0, 0] < 1.0), ("haze_within", maps.flashes)):
+            if self._joins and held:
+                lost(TextureReason.APPROXIMATED, name, told(name))
         if height is None and maps.outermost.shape[:2] != (1, 1):
             lost(TextureReason.OMITTED, "height", told(""))
         elif ("coat_height", 0) not in packed and not numpy.array_equal(maps.outermost, maps["height"]):

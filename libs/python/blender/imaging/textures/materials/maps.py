@@ -186,6 +186,11 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         color = body[..., :3] if (body[..., 3:] == 1.0).all() else body[..., :3] * body[..., 3:]
         return color * (1.0 - inside + inside * haze[..., :3]) if inside.any() else color
 
+    @property
+    def flashes(self) -> bool:
+        """Whether fibers or layers inside the body send light back along themselves anywhere on the surface."""
+        return bool(self.reach("haze_within")[1, 0] * self.reach("haze")[1, 3] > 0.0)
+
     @classmethod
     def of(cls, listing: Listing, values: Iterable[tuple[str, Plane]], /, *, pitch: float | None = None, uv_map: str | None = None) -> Self:
         """Takes planes one after the other and keeps one texel of every property that is the same everywhere."""
@@ -287,13 +292,13 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             for measure in ("weight", "luminance")
             if term.endswith(measure) and term not in {"base_weight", "specular_weight"} and not self.reach(name)[1, lanes].any()
         )
-        glowing = self.reach("haze_within")[1, 0] * self.reach("haze")[1, 3] > 0.0
-        carried = _WIRED | _RELIEF | {name for name, _ in fed.values()} | (frozenset() if share.any() else _HAZE)
+        flashes = self.flashes
+        carried = _WIRED | _RELIEF | {name for name, _ in fed.values()} | (frozenset() if share.any() or flashes else _HAZE)
         return OpenPBR(
             terms={term: numpy.asarray(plane, numpy.float32) for term, plane in terms.items() if not term.startswith(idle)},
             axes={"specular": along, "coat": across, "haze": crossed},
-            haze=beside(share, wide) if share.any() or glowing else numpy.zeros((1, 1, 4), numpy.float32),
-            flash=_flash(self) if glowing else numpy.zeros((1, 1, 7), numpy.float32),
+            haze=beside(share, wide) if share.any() or flashes else numpy.zeros((1, 1, 4), numpy.float32),
+            flash=_flash(self) if flashes else numpy.zeros((1, 1, 7), numpy.float32),
             omitted=tuple(name for name in self.listing.stored if name not in carried and (self.reach(name) != numpy.array(self.listing.channels[name].unformed, numpy.float32)).any()),
         )
 
