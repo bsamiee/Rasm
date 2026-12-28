@@ -26,6 +26,7 @@
 #include "rhino/errors.h"
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
+#include "rhino/threads.hxx"
 #include "rhino/viewport/passes.hxx"
 #include "surfaces.h"
 #include "surfaces.hxx"
@@ -59,6 +60,7 @@ struct Surface {
 struct Render_meshes {
     std::vector<std::shared_ptr<const ON_Mesh>> meshes;
     ON_COMPONENT_INDEX::TYPE face;
+    bool lent{};
 
     auto operator==(const Render_meshes&) const -> bool = default;
 };
@@ -74,12 +76,14 @@ struct Custom_meshes {
     ON__UINT32 hash;
     bool incomplete;
     bool turns;
+    bool recolored;
 
     auto operator==(const Custom_meshes& other) const -> bool { return hash == other.hash && vertices == other.vertices && incomplete == other.incomplete; }
 };
 
 struct Limit_mesh {
     ON_SubDMesh mesh;
+    ON_SubDRef faces;
 
     auto operator==(const Limit_mesh& other) const -> bool { return mesh.ContentSerialNumber() == other.mesh.ContentSerialNumber(); }
 };
@@ -88,6 +92,8 @@ struct Mesh_source : std::variant<Render_meshes, Custom_meshes, Limit_mesh> {
     using variant::variant;
 
     static auto of(const CRhinoObject& object, const CRhinoDisplayPipeline& pipeline) -> std::expected<Mesh_source, values::Rhino_error>;
+
+    auto lent() const -> bool;
 
     auto turns() const -> bool;
 };
@@ -112,12 +118,9 @@ class Workers {
 public:
     template <std::invocable Make>
     auto start(Make make) const -> std::shared_future<std::invoke_result_t<Make&>> {
-        auto task = std::make_unique<std::packaged_task<std::invoke_result_t<Make&>()>>(std::move(make));
-        auto made = task->get_future().share();
-        dispatch_group_async_f(group_, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0U), task.release(), [](void* _Nullable context) static noexcept {
-            const std::unique_ptr<std::packaged_task<std::invoke_result_t<Make&>()>> held{static_cast<std::packaged_task<std::invoke_result_t<Make&>()>*>(context)};
-            std::invoke(*held);
-        });
+        auto job = std::make_unique<Job<std::invoke_result_t<Make&>>>(Job<std::invoke_result_t<Make&>>{.task = std::packaged_task<std::invoke_result_t<Make&>()>{std::move(make)}});
+        auto made = job->task.get_future().share();
+        dispatch_group_async_f(group_, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0U), job.release(), Job<std::invoke_result_t<Make&>>::run);
         return made;
     }
 
@@ -134,13 +137,22 @@ public:
     }
 
 private:
+    template <typename Result>
+    struct Job {
+        std::packaged_task<Result()> task;
+
+        static auto run(void* _Nullable context) noexcept -> void {
+            const std::unique_ptr<Job, values::Release_on_main_thread<Job>> held{static_cast<Job*>(context)};
+            std::invoke(held->task);
+        }
+    };
+
     dispatch_group_t _Nonnull group_{dispatch_group_create()};
 };
 
 template <typename Made>
 struct Formed {
     std::shared_future<std::expected<Made, values::Rhino_error>> made;
-    std::uint64_t read{};
 
     auto ready() const -> bool { return made.wait_for(std::chrono::seconds::zero()) == std::future_status::ready; }
 };
@@ -151,20 +163,19 @@ public:
         Mesh_source source;
         id<MTLDevice> _Nonnull device;
         Formed<std::shared_ptr<const Mesh>> mesh;
-        std::map<ON__UINT32, Formed<id<MTLBuffer>>> mapped{};
+        std::map<ON__UINT32, std::weak_ptr<const Formed<id<MTLBuffer>>>> mapped{};
     };
 
-    auto find(const graphics::scheduling::Memory& memory, const CRhinoObject& object, const CRhinoDisplayPipeline& pipeline) -> std::expected<std::reference_wrapper<Entry>, values::Rhino_error>;
+    auto find(const graphics::scheduling::Memory& memory, const CRhinoObject& object, const CRhinoDisplayPipeline& pipeline) -> std::expected<std::shared_ptr<Entry>, values::Rhino_error>;
 
-    auto lay(const graphics::scheduling::Memory& memory, Entry& entry, const std::shared_ptr<const Mapping>& mapping) -> const Formed<id<MTLBuffer>>&;
+    auto lay(const graphics::scheduling::Memory& memory, Entry& entry, const std::shared_ptr<const Mapping>& mapping) -> std::shared_ptr<const Formed<id<MTLBuffer>>>;
 
-    auto drop_unread() -> void;
+    auto drop_released() -> void;
 
     auto workers() const [[clang::lifetimebound]] -> const Workers& { return workers_; }
 
 private:
-    std::uint64_t reading_{1U};
-    std::map<unsigned int, Entry> entries_{};
+    std::multimap<unsigned int, std::weak_ptr<Entry>> entries_{};
     Workers workers_{};
 };
 
@@ -205,12 +216,20 @@ struct Layout {
         std::uint32_t surface{};
     };
 
+    struct Form {
+        std::shared_ptr<Mesh_cache::Entry> entry;
+        std::shared_ptr<const Formed<id<MTLBuffer>>> coordinates{};
+
+        auto ready(const Surface& surface) const -> bool { return entry->mesh.ready() && (surface.mapping == nullptr || (coordinates != nullptr && coordinates->ready())); }
+    };
+
     Source source;
     ON_Xform seen_through;
     double meters{};
     bool turns{};
     bool whole{true};
     std::map<std::uint32_t, Slot> slots{};
+    std::vector<Form> forms{};
     std::vector<Part> parts{};
     std::vector<Instance> instances{};
     std::vector<std::vector<std::reference_wrapper<const CRhinoObject>>> paths{};
@@ -225,7 +244,7 @@ struct Layout {
     static auto of(const CRhinoDoc& document, const CRhinoDisplayPipeline& pipeline, const graphics::scheduling::Memory& memory, Source source, Mesh_cache& meshes, dispatch_time_t until)
         -> std::expected<std::shared_ptr<const Layout>, values::Rhino_error>;
 
-    auto serves(const Source& wanted, const CRhinoDisplayPipeline& pipeline) const -> bool;
+    auto serves(Source wanted, const CRhinoDisplayPipeline& pipeline) const -> bool;
 };
 
 struct Scene {
