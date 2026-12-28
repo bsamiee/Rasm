@@ -1,7 +1,7 @@
 #include "graphics/materials/program.h"
+#include "hairs.h"
 #include "knit.h"
 #include "weave.h"
-#include "yarn.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

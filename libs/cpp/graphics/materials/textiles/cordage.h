@@ -2,6 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+#include "sett.h"
 #include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

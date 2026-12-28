@@ -4,7 +4,9 @@
 #include "graphics/materials/structure/nap.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
+#include "hairs.h"
 #include "motif.h"
+#include "sett.h"
 #include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
