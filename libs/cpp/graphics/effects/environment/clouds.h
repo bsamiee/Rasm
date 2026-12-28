@@ -56,9 +56,9 @@ typedef struct metal_cloud_parameters {
     float interface PARAMETER(parameter_unit_meter, 1.0F, 500.0F, "Depth over which water rises from the edge of a billow to 63 % of what the parcel holds") USUAL(10.0F, 50.0F);
     float curl PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Turn of the eddies that wind shreds up") USUAL(0.1F, 0.4F);
     float stretch PARAMETER(parameter_unit_one, 1.0F, 40.0F, "Length of a shred along x over its height") USUAL(1.0F, 12.0F);
-    float condensate PARAMETER("kg/m⁴", 0.0F, 3.0e-6F, "Water gained for each meter above the base, up to 2.0e-6 in undiluted air") USUAL(0.5e-6F, 2.0e-6F);
-    float water PARAMETER("kg/m³", 0.0F, 5.0e-3F, "Most water the cloud holds") USUAL(0.02e-3F, 2.0e-3F);
-    float deficit PARAMETER("kg/m³", 0.0F, 5.0e-3F, "Water the surrounding air takes up before it is saturated") USUAL(0.02e-3F, 1.0e-3F);
+    float condensate PARAMETER(parameter_unit_kilogram_per_meter_to_the_fourth, 0.0F, 3.0e-6F, "Water gained for each meter above the base, up to 2.0e-6 in undiluted air") USUAL(0.5e-6F, 2.0e-6F);
+    float water PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 5.0e-3F, "Most water the cloud holds") USUAL(0.02e-3F, 2.0e-3F);
+    float deficit PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 5.0e-3F, "Water the surrounding air takes up before it is saturated") USUAL(0.02e-3F, 1.0e-3F);
     uint32_t seed MEANING("Draw of the population");
 
 #ifdef __METAL_VERSION__
@@ -71,11 +71,11 @@ typedef struct metal_cloud_layer {
     metal_cloud_parameters cloud;
     metal_march_parameters march;
     packed_float2 travel MEANING("Meters from the eye to the origin of the cloud along x and z, which wind and a moving camera change");
-    float diameter PARAMETER("m", 1.5e-6F, 50.0e-6F, "Width of a drop. Large ones narrow the silver rim") USUAL(8.0e-6F, 30.0e-6F);
-    float reach PARAMETER("m", 1.0F, 1.0e6F, "Farthest distance drawn") USUAL(20000.0F, 150000.0F);
-    uint32_t shadow_steps PARAMETER("1", 1, cloud_most_shadow_steps, "Steps through the whole cloud toward the light, for the stored depths") USUAL(12, 32);
-    uint32_t near_steps PARAMETER("1", 1, cloud_most_near_steps, "Steps toward the sun before the stored depths take over") USUAL(3, 6);
-    float shadow_growth PARAMETER("1", 0.125F, 8.0F, "Exponent of distance over the steps toward a light") USUAL(1.0F, 3.0F);
+    float diameter PARAMETER(parameter_unit_meter, 1.5e-6F, 50.0e-6F, "Width of a drop. Large ones narrow the silver rim") USUAL(8.0e-6F, 30.0e-6F);
+    float reach PARAMETER(parameter_unit_meter, 1.0F, 1.0e6F, "Farthest distance drawn") USUAL(20000.0F, 150000.0F);
+    uint32_t shadow_steps PARAMETER(parameter_unit_one, 1, cloud_most_shadow_steps, "Steps through the whole cloud toward the light, for the stored depths") USUAL(12, 32);
+    uint32_t near_steps PARAMETER(parameter_unit_one, 1, cloud_most_near_steps, "Steps toward the sun before the stored depths take over") USUAL(3, 6);
+    float shadow_growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over the steps toward a light") USUAL(1.0F, 3.0F);
     uint32_t frame MEANING("Index that moves every sample, so frames average");
     metal_seed_parameters seed;
 } metal_cloud_layer;

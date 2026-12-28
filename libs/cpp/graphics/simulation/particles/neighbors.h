@@ -18,8 +18,8 @@ enum { neighbor_grid_most_in_row = 128 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct neighbor_grid {
-    packed_float3 lower PARAMETER("m", -__FLT_MAX__, __FLT_MAX__, "First corner of the grid. Points beyond it join the nearest cell");
-    float reach PARAMETER("m", 0.0F, __FLT_MAX__, "Side of a cell, the farthest two neighbors can be apart");
+    packed_float3 lower PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "First corner of the grid. Points beyond it join the nearest cell");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a cell, the farthest two neighbors can be apart");
     uint32_t cells MEANING("Cells along each axis, one deep for a plane")[3];
     uint32_t stride MEANING("Floats from one point to the next. Nonfinite points follow the last cell in the order");
 } neighbor_grid;
