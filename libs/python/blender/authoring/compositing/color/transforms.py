@@ -87,9 +87,11 @@ def convert_to_display(image: Input, view: DisplayView, /, *, invert: Input = Fa
 
 
 def pointwise_color(key: Identifier, entering: Expr, operation: Callable[[Expr], Outcome[Expr]]) -> Outcome[Expr]:
-    """Applies an operation on straight color to associated RGB. Light at zero alpha goes through it as it is, and an empty pixel stays empty."""
-    lit = vector_math("LENGTH", entering) > 0.0
-    return operation(straight(entering)).map(lambda adjusted: associated_color(key, adjusted, entering["Alpha"], vector_math("SCALE", adjusted, lit)))
+    """Gives the operation opaque straight RGB and applies coverage once. Light at zero alpha goes through whole, and an empty pixel stays empty."""
+    alpha = entering["Alpha"]
+    uncovered = compare("EQUAL", alpha, 0.0, data_type=bpy.types.NodeSocketFloat, epsilon=0.0)
+    weight = where(uncovered, vector_math("LENGTH", entering) > 0.0, alpha)
+    return operation(set_alpha(straight(entering), 1.0)).map(lambda adjusted: set_alpha(set_alpha(adjusted, weight, mask=True), alpha).keyed(key))
 
 
 def associated_color(key: Identifier, adjusted: Expr, alpha: Expr, light: Expr, /) -> Expr:
