@@ -249,10 +249,7 @@ template <typename Read>
 
 inline auto field_combination::rates(const float4 a, const float4 b, const float4 hidden) const -> Joined_rates {
     const auto level = [&](const field_operation by, const float4 width = 0.0F) {
-        return float4(field_combination_joined(by, a.x, b.x, width.x),
-            field_combination_joined(by, a.y, b.y, width.y),
-            field_combination_joined(by, a.z, b.z, width.z),
-            field_combination_joined(by, a.w, b.w, width.w));
+        return lanes_of<4, float>([&](const int lane) { return field_combination_joined(by, a[lane], b[lane], width[lane]); });
     };
     const auto cornered = [&](const field_operation by, const float side) {
         constexpr float normal_mean = 8.0F / M_PI_F;

@@ -13,7 +13,7 @@
     },
     "material_culm_nodes": {
         "green": {
-            "source": "Moso, whose sheath leaves the one clear ring and whose ridge stands out only where a branch grew: McClure, USDA Agriculture Handbook 114. Rim: darkest hundredth of ambientCG Bamboo001A. Heights and wax estimated, the wax gray with age",
+            "source": "Moso, whose sheath leaves the one clear ring and whose ridge stands out only where a branch grew: McClure, USDA Agriculture Handbook 114. Colors, heights and wax estimated, the wax gray with age",
             "color": [0.24, 0.25, 0.06],
             "scar": [0.165, 0.146, 0.05],
             "spacing": 0.26,
@@ -113,7 +113,7 @@
         },
         "green": {
             "base": "moso",
-            "source": "Living stalk with its skin. Color: palest three fifths of ambientCG Bamboo001A",
+            "source": "Living stalk with its skin. Color estimated, yellower than the fresh moso measured for young",
             "skin": [0.365, 0.375, 0.048],
             "skin_depth": 0.0003,
             "skin_roughness": 0.28,

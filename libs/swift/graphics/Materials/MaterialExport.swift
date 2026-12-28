@@ -17,10 +17,48 @@ struct PropertyBand {
     let values: [material_property: [SIMD4<Float>]]
 }
 
+public enum MaterialFormat: CaseIterable, Sendable {
+    case gltf
+    case usd
+    case materialX
+    case properties
+
+    public var extensions: [String] {
+        switch self {
+        case .gltf: ["glb", "gltf"]
+        case .usd: ["usdz", "usda", "usdc"]
+        case .materialX: ["mtlx"]
+        case .properties: ["exr"]
+        }
+    }
+
+    public var delivery: String {
+        switch self {
+        case .gltf: "gltf"
+        case .usd: "preview_surface"
+        case .materialX: "open_pbr"
+        case .properties: "exr"
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialBake {
     @concurrent public func outcomes(in delivery: MaterialDelivery) async throws(RenderingError) -> [MaterialDelivery.Outcome] { delivery.outcomes(for: try await findings()) }
+
+    @concurrent public func write(to url: URL, on shape: MaterialShape = .sheet(), progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> [URL] {
+        let kind = url.pathExtension.lowercased()
+        let found = try await findings()
+        let vertices = try ShapeVertices(shape, over: domain)
+        switch MaterialFormat.allCases.first(where: { format in format.extensions.contains(kind) }) {
+        case .gltf?: return try await writeGltf(to: url, on: vertices, from: found, progress: progress)
+        case .usd?: return try await writeUsd(to: url, on: vertices, from: found, progress: progress)
+        case .materialX?: return try await writeMaterialX(to: url, from: found, progress: progress)
+        case .properties?: return try await writeProperties(to: url, from: found, progress: progress)
+        case nil: throw .refused(RenderingError.Refusal(.unsupported, stating: "\(url.lastPathComponent) ends on \(kind), and a material is written as \(MaterialFormat.allCases.flatMap(\.extensions).formatted())"))
+        }
+    }
 
     @concurrent public func write(
         _ profile: TextureProfile, to folder: URL, named stem: String, progress: (@Sendable (Double) async -> Void)? = nil
@@ -58,8 +96,7 @@ extension MaterialBake {
         }
     }
 
-    @concurrent public func writeProperties(to url: URL, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) {
-        let found = try await findings()
+    private func writeProperties(to url: URL, from found: MaterialFindings, progress: (@Sendable (Double) async -> Void)?) async throws(RenderingError) -> [URL] {
         let varying = found.varying
         let properties = varying.isEmpty ? [.base] : varying
         let channels = properties.compactMap { property in library.properties[property] }
@@ -74,6 +111,7 @@ extension MaterialBake {
             await progress?(Double(lines.upperBound) / Double(domain.height))
             return properties.map { property in band.values[property] ?? [] }
         }
+        return [url]
     }
 
     // --- [READING]
@@ -185,7 +223,7 @@ extension MaterialFindings {
         let texel = domain.placement.texel
         let rows: [(String, String?)] = [
             ("material:texel", "{\(whole.joined(separator: ","))}"), ("material:components", parts.isEmpty ? nil : "{\(parts.joined(separator: ","))}"),
-            ("material:texel-meters", texel > 0 ? "\(Double(texel))" : nil), ("material:uaddressmode", domain.across.address), ("material:vaddressmode", domain.down.address),
+            ("material:texel-meters", texel > 0 ? "\(Double(texel))" : nil), ("material:uaddressmode", domain.across.names.address), ("material:vaddressmode", domain.down.names.address),
             ("material:texcoord", domain.positions == nil ? nil : ""), ("material:emission_luminance", white.map(\.json))
         ]
         return rows.compactMap { name, text in text.map { text in (name, text) } }
@@ -201,13 +239,4 @@ extension MaterialFindings {
 
 extension Float { fileprivate var json: String { isFinite ? "\(self)" : "\(sign == .minus ? -Float.greatestFiniteMagnitude : .greatestFiniteMagnitude)" } }
 
-extension metal_wrap_mode_code {
-    fileprivate var address: String {
-        switch self {
-        case .periodic: "periodic"
-        case .clamp: "clamp"
-        case .mirror: "mirror"
-        case .transparentBlack: "black"
-        }
-    }
-}
+extension URL { var stem: String { deletingPathExtension().lastPathComponent } }

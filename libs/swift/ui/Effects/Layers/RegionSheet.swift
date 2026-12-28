@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import Imaging
 internal import MemberwiseInit
@@ -10,7 +11,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct RegionSheet: ComputeEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct RegionSheet: ComputeEffect {
     public var groups: [RegionGroup]
 
     public var drivers: EffectDriver { groups.reduce([]) { held, group in held.union(group.drivers) } }
@@ -30,8 +31,9 @@ internal import SwiftUI
         let runs = try groups.filter(\.isDrawable).map { group throws(RenderingError) in
             var drawn = group
             drawn.picture = try group.picture.map { picture throws(RenderingError) in
-                .texture(try picture.drawn(over: group.frame.size, in: frame, like: target, session: textures.session, into: &graph))
+                .picture(.texture(try picture.drawn(over: group.frame.size, in: frame, by: textures, into: &graph)))
             }
+            drawn.distances = try graph.texture(of: group.distances?.holding(.data), over: textures, in: frame).map { distances in .texture(distances) }
             return drawn
         }.runs
         switch (textures.source, runs.isEmpty) {
@@ -149,7 +151,7 @@ internal struct SheetRows: Sendable {
         let backing = group.style.surface?.backing ?? LayerBacking()
         return unsafe effect_layer_placed(
             rectangle: SIMD4(Float(frame.minX), Float(frame.minY), Float(frame.width), Float(frame.height)), layer: layer, opening: openings[index], opacity: Float(min(max(group.opacity, 0), 1)),
-            picture: number(of: group.picture?.texture), beside: number(of: group.distances), across: backing.across, down: backing.down)
+            picture: number(of: group.picture?.held), beside: number(of: group.distances?.held), across: backing.across, down: backing.down)
     }
 
     @unsafe private func body(at index: Int, corners: UnsafePointer<field_section_corner>?) -> effect_layer_body {

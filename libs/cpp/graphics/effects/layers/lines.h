@@ -74,7 +74,41 @@ static inline float pulse_level(const periodic_pulse pulse, const float turns) {
     return rising * rising * (3.0F - 2.0F * rising) * (1.0F - falling * falling * (3.0F - 2.0F * falling));
 }
 
+MEANING("Number a line takes between the rest of its wave and the crest, as its opacity and its light do") static inline float effect_layer_raised(const packed_float2 ends, const float level) {
+    return ends.x + (ends.y - ends.x) * level;
+}
+
+MEANING("Straight color a share of the way between two premultiplied ones") static inline simd_float4 effect_layer_tone(const simd_float4 first, const simd_float4 last, const float share) {
+    const float alpha = first.w + (last.w - first.w) * share;
+    const float gain = alpha > 0.0F ? 1.0F / alpha : 0.0F;
+    const simd_float4 tone = {gain * (first.x + (last.x - first.x) * share), gain * (first.y + (last.y - first.y) * share), gain * (first.z + (last.z - first.z) * share), alpha};
+    return tone;
+}
+
 #ifndef __METAL_VERSION__
+
+MEANING("Level of a line at a turn of its wave, from its trough to 1 at a crest") static inline float effect_layer_wave_level(const effect_layer_wave wave, const float turns) {
+    return wave.trough + (1.0F - wave.trough) * pulse_level(wave.pulse, turns);
+}
+
+MEANING("Color of a line a share of the way from the first of its own premultiplied colors to the last") static inline simd_float4 effect_layer_line_tone(
+    const simd_float4* const colors, const uint32_t count, const float share) {
+    const float place = (share < 0.0F ? 0.0F : share > 1.0F ? 1.0F : share) * STATIC_CAST(float, count - 1U);
+    const uint32_t low = STATIC_CAST(uint32_t, place);
+    return effect_layer_tone(colors[low], colors[low + 1U < count ? low + 1U : low], place - STATIC_CAST(float, low));
+}
+
+MEANING("Straight color of a line at a turn of its wave, with its light, as red runs behind green there and blue ahead") static inline simd_float4 effect_layer_line_shown(
+    const effect_layer_line line, const simd_float4* const colors, const uint32_t count, const float turns) {
+    const float level = effect_layer_wave_level(line.wave, turns);
+    const float light = effect_layer_raised(line.light, level);
+    const simd_float4 red = effect_layer_line_tone(colors, count, effect_layer_wave_level(line.wave, turns - line.wave.split));
+    const simd_float4 green = effect_layer_line_tone(colors, count, level);
+    const simd_float4 blue = effect_layer_line_tone(colors, count, effect_layer_wave_level(line.wave, turns + line.wave.split));
+    const simd_float4 shown = {light * red.x, light * green.y, light * blue.z, green.w * effect_layer_raised(line.opacity, level)};
+    return shown;
+}
+
 static inline float effect_layer_line_reach(const effect_layer_line line) {
     const float widest = line.width.x > line.width.y ? line.width.x : line.width.y;
     const float shed = line.glow.z > 0.0F ? line.glow.x * line.glow.y * line.width.y : 0.0F;
@@ -97,7 +131,7 @@ static inline auto line_colors(const thread effect_layer_line& line, const float
             const uint last = count - 1U;
             const float place = metal::saturate(level) * float(last);
             const uint low = uint(place);
-            return unpremultiply(metal::mix(row(first + low), row(first + metal::min(low + 1U, last)), place - float(low)));
+            return effect_layer_tone(row(first + low), row(first + metal::min(low + 1U, last)), place - float(low));
         };
         return count > 0U ? mixed() : color;
     };
@@ -224,9 +258,9 @@ template <typename Ink>
         const float steepness = metal::length(middle.slope);
         const auto bore = [&] { return stroke * safe_div(4.0F * M_1_PI_F * tube_path(middle.distance, width, pixel * steepness, 1.0F), middle.outlined(width).area(float2(pixel))); };
         const float gathered = line.tube > 0.0F && stroke > 0.0F && steepness > 0.0F ? metal::mix(stroke, bore(), line.tube) : stroke;
-        const float opacity = color.a * metal::mix(line.opacity.x, line.opacity.y, level.y);
+        const float opacity = color.a * effect_layer_raised(line.opacity, level.y);
         const float4 matter(paint * (opacity * (stroke + shed)), opacity * (stroke + shed));
-        const float3 lit = paint * (opacity * (gathered + shed) * metal::mix(line.light.x, line.light.y, level.y));
+        const float3 lit = paint * (opacity * (gathered + shed) * effect_layer_raised(line.light, level.y));
         return {float4(metal::min(lit, matter.rgb), matter.a), metal::max(lit - matter.rgb, 0.0F)};
     };
     return metal::abs(from_edge) <= metal::max(line.width.x, line.width.y) + radius * line.glow.y + pixel ? shown() : Lit_layer{float4(0.0F), float3(0.0F)};

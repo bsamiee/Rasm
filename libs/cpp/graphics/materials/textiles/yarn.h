@@ -77,7 +77,7 @@ typedef struct SUBJECT(color) material_dyeing {
     float stray PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of where they fall on one yarn of a bundle against the next, which feathers an edge") USUAL(0.0F, 0.005F);
     float step PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Shift of the stretches from each bundle to the next, which draws them into slants") USUAL(-0.01F, 0.01F);
 #ifdef __METAL_VERSION__
-    auto run(const uint index) const -> float { return metal::max(stretches.first[index].length, FLT_MIN); }
+    auto stretch(uint index) const -> material_dye_stretch;
 
     auto length() const -> float;
 
@@ -296,42 +296,44 @@ struct Strand_state {
 
 // --- [SEQUENCES]
 
+static inline auto sequence_steps(const uint count, const uint mirrored) -> uint { return mirrored != 0U ? 2U * count : count; }
+
+MEANING("Entry of a list so long at a step of its round, which runs back over the list where it is mirrored") static inline auto sequence_entry(const uint step, const uint count) -> uint {
+    return step < count ? step : 2U * count - 1U - step;
+}
+
 template <typename Measure>
-static inline auto sequence_length(const uint count, const bool mirrored, const Measure measure) -> float {
-    return (mirrored ? 2.0F : 1.0F) * fold(Steps<field_rows_limit>(count), 0.0F, [&](const uint index, const float sum) { return sum + measure(index); });
+static inline auto sequence_length(const uint steps, const Measure measure) -> float {
+    return fold(Steps<2U * field_rows_limit>(steps), 0.0F, [&](const uint index, const float sum) { return sum + measure(index); });
 }
 
 template <typename State, typename Measure, typename Step>
-static inline auto sequence_fold(const uint count, const bool mirrored, const float2 ends, const State start, const Measure measure, const Step step) -> State {
+static inline auto sequence_fold(const uint steps, const float2 ends, const State start, const Measure measure, const Step step) -> State {
     struct Passed {
         State state;
         float before;
     };
 
-    const Steps<field_rows_limit> items(count);
-    const float sides = mirrored ? 2.0F : 1.0F;
-    const float period = sequence_length(count, mirrored, measure);
+    const float period = sequence_length(steps, measure);
     const float2 turns = metal::floor(ends / period);
     const float2 inside = ends - period * turns;
-    return fold(items, Passed{start, 0.0F}, [&](const uint index, const Passed held) {
+    return fold(Steps<2U * field_rows_limit>(steps), Passed{start, 0.0F}, [&](const uint index, const Passed held) {
         const float breadth = measure(index);
-        const auto reached = [&](const float from) { return metal::clamp(inside - from, 0.0F, breadth); };
-        const float2 part = reached(held.before) + (sides - 1.0F) * reached(period - held.before - breadth);
-        const float amount = sides * breadth * (turns.y - turns.x) + part.y - part.x;
-        return Passed{step(held.state, index, amount / (ends.y - ends.x)), held.before + breadth};
+        const float2 part = metal::clamp(inside - held.before, 0.0F, breadth);
+        return Passed{step(held.state, index, (breadth * (turns.y - turns.x) + part.y - part.x) / (ends.y - ends.x)), held.before + breadth};
     }).state;
 }
 
 // --- [ORDERS]
 
-static inline auto order_runs(const material_yarn_order& order) -> uint { return metal::max(order.runs.count, 1U); }
+static inline auto order_runs(const material_yarn_order& order) -> uint { return sequence_steps(metal::max(order.runs.count, 1U), order.mirrored); }
 
-static inline auto order_run(const material_yarn_order& order, const uint index) -> material_yarn_run {
-    return order.runs.count > 0U ? material_yarn_run(order.runs.first[index]) : material_yarn_run{1U, 0U, 0U, 0U, 0.0F};
+static inline auto order_run(const material_yarn_order& order, const uint step) -> material_yarn_run {
+    return order.runs.count > 0U ? material_yarn_run(order.runs.first[sequence_entry(step, order.runs.count)]) : material_yarn_run{1U, 0U, 0U, 0U, 0.0F};
 }
 
 static inline auto order_count(const material_yarn_order& order) -> float {
-    return metal::max(sequence_length(order_runs(order), order.mirrored != 0U, [&](const uint index) { return float(order_run(order, index).count); }), 1.0F);
+    return metal::max(sequence_length(order_runs(order), [&](const uint index) { return float(order_run(order, index).count); }), 1.0F);
 }
 
 template <typename Pitch>
@@ -340,18 +342,13 @@ static inline auto order_extent(const material_yarn_order& order, const Pitch pi
         const material_yarn_run run = order_run(order, index);
         return float(metal::max(run.count, 1U)) * pitch(run);
     };
-    return {order_count(order), sequence_length(order_runs(order), order.mirrored != 0U, wide)};
+    return {order_count(order), sequence_length(order_runs(order), wide)};
 }
 
 MEANING("Folds the runs between two places of an order, each with the share of those yarns it holds") template <typename State, typename Step>
 static inline auto order_fold(const material_yarn_order& order, const float2 ends, const State start, const Step step) -> State {
-    return sequence_fold(
-        order_runs(order),
-        order.mirrored != 0U,
-        ends,
-        start,
-        [&](const uint index) { return float(order_run(order, index).count); },
-        [&](const State held, const uint index, const float share) { return step(held, order_run(order, index), share); });
+    const auto counted = [&](const uint index) { return float(order_run(order, index).count); };
+    return sequence_fold(order_runs(order), ends, start, counted, [&](const State held, const uint index, const float share) { return step(held, order_run(order, index), share); });
 }
 
 MEANING("Yarn of an order at a number or at a place. Round counts the yarns after which a tile holds the same ones again, 0 where it never does") template <typename Pitch>
@@ -366,49 +363,34 @@ static inline auto wound_yarn(const material_yarn_order& order, const Order_exte
     const float period = numbered ? whole.yarns : whole.length;
     const float turn = metal::floor(at / period);
     const float inside = at - period * turn;
-    const bool back = order.mirrored != 0U && inside >= 0.5F * period;
-    const float sought = back ? period - inside - float(numbered) : inside;
     const auto passed = [&](const Walk held) -> Walk {
         const material_yarn_run run = order_run(order, held.run);
         return {held.run + 1U, held.yarns + float(run.count), held.length + float(metal::max(run.count, 1U)) * pitch(run)};
     };
     const Walk found = fold(
-        Steps<field_rows_limit>(runs - 1U),
+        Steps<2U * field_rows_limit>(runs - 1U),
         Walk{0U, 0.0F, 0.0F},
         [&](const uint, const Walk held) { return passed(held); },
         [&](const Walk held) {
             const Walk next = passed(held);
-            return sought >= (numbered ? next.yarns : next.length);
+            return inside >= (numbered ? next.yarns : next.length);
         });
     const material_yarn_run own = order_run(order, found.run);
     const float step = pitch(own);
     const float count = float(own.count);
-    const float place = metal::clamp(numbered ? sought - found.yarns : metal::floor((sought - found.length) / step), 0.0F, metal::max(count - 1.0F, 0.0F));
-    const float center = found.length + (place + 0.5F) * step;
-    const float index = found.yarns + place;
-    const float number = turn * whole.yarns + (back ? whole.yarns - 1.0F - index : index);
-    const auto beside = [&](const uint run, const bool open) {
-        const uint next = (found.run + run) % runs;
-        return open || order.mirrored == 0U ? next : found.run;
-    };
+    const float place = metal::clamp(numbered ? inside - found.yarns : metal::floor((inside - found.length) / step), 0.0F, metal::max(count - 1.0F, 0.0F));
+    const float number = turn * whole.yarns + found.yarns + place;
     const auto given_way = [&]() -> material_yarn_run {
-        const material_yarn_run after = order_run(order, beside(1U, found.run + 1U < runs));
-        const material_yarn_run before = order_run(order, beside(runs - 1U, found.run > 0U));
+        const bool back = found.run >= order.runs.count;
+        const material_yarn_run after = order_run(order, (found.run + 1U) % runs);
+        const material_yarn_run before = order_run(order, (found.run + runs - 1U) % runs);
+        const float2 fades = back ? float2(after.fade, own.fade) : float2(own.fade, before.fade);
         const float draw = unit_draws(as_type<uint>(int(number - round * metal::floor(safe_div(number, round)))), seed).x;
-        const float2 left = 0.5F - (float2(count - place, place + 1.0F) - 0.5F) / metal::max(metal::min(float2(own.fade, before.fade), 2.0F * count), FLT_MIN);
+        const float2 left = 0.5F - (float2(count - place, place + 1.0F) - 0.5F) / metal::max(metal::min(fades, 2.0F * count), FLT_MIN);
         return draw < left.x ? after : 1.0F - draw < left.y ? before : own;
     };
     const material_yarn_run spun = runs > 1U && count > 0.0F ? given_way() : own;
-    return {
-        .number = number,
-        .center = turn * whole.length + (back ? whole.length - center : center),
-        .pitch = step,
-        .place = place,
-        .count = count,
-        .side = back ? -1.0F : 1.0F,
-        .yarn = spun.yarn,
-        .dye = spun.dye
-    };
+    return {.number = number, .center = turn * whole.length + found.length + (place + 0.5F) * step, .pitch = step, .place = place, .count = count, .side = 1.0F, .yarn = spun.yarn, .dye = spun.dye};
 }
 
 static inline auto dyed_yarn(const material_yarn_dye_rows& dyes, const uint dye, const float3 own) -> float3 { return dye > 0U && dye <= dyes.count ? float3(dyes.first[dye - 1U].color) : own; }
@@ -863,8 +845,10 @@ static inline auto shade_yarn_section(const material_yarn yarn, const Yarn_secti
 
 // --- [DYES]
 
+inline auto material_dyeing::stretch(const uint index) const -> material_dye_stretch { return stretches.first[sequence_entry(index, stretches.count)]; }
+
 inline auto material_dyeing::length() const -> float {
-    return sequence_length(stretches.count, mirrored != 0U, [&](const uint index) { return run(index); });
+    return sequence_length(sequence_steps(stretches.count, mirrored), [&](const uint index) { return metal::max(stretch(index).length, FLT_MIN); });
 }
 
 MEANING("Color of a yarn out of its dyes at a place. Turns says how often its stretches came round there, way where the cloth goes in a meter of yarn and to the next one") inline auto
@@ -887,11 +871,12 @@ material_dyeing::operator()(
         const float middle = length() * turns - step * ((number + 0.5F) / tied - row) + fallen();
         const float width = metal::max(metal::length(float2(span, bleed)), FLT_EPSILON * metal::max(metal::abs(middle), 1.0F));
         const auto passed = [&](const Mixture sum, const uint index, const float share) -> Mixture {
-            const material_dye_stretch stretch = stretches.first[index];
-            const float3 load = metal::mix(kubelka_munk_ratio(own), kubelka_munk_ratio(float3(stretch.color)), stretch.share);
+            const material_dye_stretch dyed = stretch(index);
+            const float3 load = metal::mix(kubelka_munk_ratio(own), kubelka_munk_ratio(float3(dyed.color)), dyed.share);
             return {sum.load + share * load, sum.light + share * reflected(load)};
         };
-        return met(sequence_fold(stretches.count, mirrored != 0U, middle + 0.5F * width * float2(-1.0F, 1.0F), Mixture{}, [&](const uint index) { return run(index); }, passed));
+        const auto measured = [&](const uint index) { return metal::max(stretch(index).length, FLT_MIN); };
+        return met(sequence_fold(sequence_steps(stretches.count, mirrored), middle + 0.5F * width * float2(-1.0F, 1.0F), Mixture{}, measured, passed));
     };
     const float3 spun = stretches.count > 0U ? stretched() : own;
     const auto dipped = [&] {

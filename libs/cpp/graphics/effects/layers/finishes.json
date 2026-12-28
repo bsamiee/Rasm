@@ -8,5 +8,7 @@
         "rings": { "arms": -2.0, "circles": 20.0, "waves": 0.3, "grain": 1.0 },
         "lattice": { "grain": 1.0, "tiles": [24.0, 40.0], "tiled": 0.6 },
         "sunburst": { "arms": 24.0, "core": 0.1, "waves": 0.44, "grain": 1.0 }
-    }
+    },
+    "effect_layer_foil": { "embossed": { "synonyms": ["hologram"], "relief": "flat", "grating": { "period": 1.5, "depth": 0.14, "duty": 0.5 }, "hues": [0.0, 1.0], "strength": 0.35, "roughness": 0.24 } },
+    "effect_layer_flake": { "flash": { "synonyms": ["glitter", "sequin"], "color": [1.0, 1.0, 1.0], "strength": 0.85, "glint": 1.0, "tilt": 1.134464, "roughness": 0.13, "softness": 0.35, "spike": 0.55, "spike_reach": 2.2 }, "printed_star": { "base": "flash", "strength": 0.35, "glint": 0.0, "spike": 0.0 } }
 }

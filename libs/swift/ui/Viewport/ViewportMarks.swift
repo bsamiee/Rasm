@@ -76,6 +76,7 @@ extension ViewportSurfaces {
         _ meshes: [ViewportMesh], cut section: ViewportSection, in rows: [viewport_mark] = viewport_mark.hatch(angle: .radians(.pi / 4)), as marks: viewport_marks = .capped, from camera: Camera,
         pixel: Float = 1, into ink: any MTLTexture, graph: inout PassGraph
     ) throws(RenderingError) -> Pass.Plan {
+        try RenderingError.require(!section.isNotched, .unsupported, at: "section", stating: "What a notch leaves can stand before a cut, so its cuts are marked on the whole surfaces")
         let caps = try Self(of: meshes, cut: section, showing: [], from: camera, width: ink.width, height: ink.height, pixel: pixel, graph: &graph)
         return try caps.marked(rows, as: marks, into: ink)
     }

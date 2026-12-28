@@ -1,8 +1,10 @@
 #include "waves.h"
 
+#include <array>
+#include <cstdint>
 #include <memory>
+#include <ranges>
 #include <utility>
-#include <vector>
 
 #include "bodies.hpp"
 #include "domain.hpp"
@@ -13,176 +15,69 @@
 
 namespace graphics::simulation {
 
-class Waves {
-public:
-    struct Scene {
-        simulation_wave_scene stated;
-        Bodies bodies;
-        Needs needs;
-    };
+struct Waves {
+    struct Kept {};
 
-    struct State {
-        scheduling::Stream frames{};
-        id<MTLTexture> _Nullable surface{};
-        Standing standing{};
-        std::vector<std::shared_ptr<const Lease>> leases{};
-    };
+    static constexpr std::uint32_t openness = simulation_wave_role_openness;
 
-    static auto open(const simulation_domain& domain, float cell) -> std::expected<Waves, scheduling::Failure>;
+    static auto kept(const simulation_wave_scene&) -> Kept { return {}; }
 
-    auto scene(const simulation_wave_scene& stated, double frame) const -> std::expected<Scene, scheduling::Failure>;
-    auto field(const State& state, simulation_wave_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_picture, scheduling::Failure>;
+    static auto given(const simulation_wave_scene& scene) -> std::array<Given, 3> {
+        return {{
+            {.role = simulation_wave_role_forcing, .texture = scene.forcing, .member = "forcing"},
+            {.role = simulation_wave_role_speeds, .texture = scene.speeds, .member = "speeds"},
+            {.role = simulation_wave_role_raised, .texture = scene.raised, .member = "raised", .starts = true},
+        }};
+    }
 
-    auto blank(Step& step, const Scene& scene) const -> std::expected<State, scheduling::Failure> { return solved(step, scene, {}, 0.0); }
+    static auto record(const simulation_wave_scene& scene, const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells, Field_moment moment, const Kept&) -> simulation_wave_step {
+        return {
+            .domain = domain, .cells = {cells[0], cells[1], cells[2]}, .speed = scene.speed, .damping = scene.damping, .absorption = scene.absorption, .interval = static_cast<float>(moment.interval)
+        };
+    }
 
-    auto stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure> { return solved(step, scene, before, step.moment.interval); }
+    static auto quantities(const Kept&, double) -> std::array<Quantity, simulation_wave_quantity_count> {
+        return {{
+            {.role = simulation_wave_role_state, .unit = parameter_unit_meter},
+            {.role = simulation_wave_role_state, .unit = parameter_unit_meter_per_second, .first = 1U},
+            {.role = simulation_wave_role_surface, .first = 1U, .lanes = 3U},
+            {.role = openness, .first = 3U},
+        }};
+    }
 
-    auto joined(const Scene& held, const Scene& next) const -> Scene;
-
-private:
-    struct Plan : Planner<simulation_wave_step, simulation_waves_plan> {};
-
-    struct Call {
-        simulation_wave_step record;
-        std::array<scheduling::Bound, simulation_wave_role_openness + 1U> resources{};
-    };
-
-    Waves(const simulation_domain& domain, float cell)
-        : domain_{domain}, cells_{resolved(domain, cell)} {}
-
-    auto called(const Scene& scene, double interval) const -> Call;
-    auto solved(Step& step, const Scene& scene, const State& before, double interval) const -> std::expected<State, scheduling::Failure>;
-
-    simulation_domain domain_;
-    std::array<std::uint32_t, 3> cells_;
+    template <typename Scene>
+    static auto joined(const Scene& held, const Scene& next) -> Scene {
+        const id<MTLTexture> _Nullable before = next.stated.raised == nil ? held.stated.raised : nil;
+        auto both = next;
+        both.stated.raised = before != nil ? before : next.stated.raised;
+        both.needs.named.append_range(held.needs.named | std::views::filter([before](const Named& row) { return before != nil && row.allocation == before; }));
+        both.needs.passing = next.needs.passing || (before != nil && held.needs.passing);
+        return both;
+    }
 };
 
 }
 
 struct simulation_waves {
-    graphics::simulation::Handle<graphics::simulation::Waves> held;
+    graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::Waves, simulation_wave_scene, simulation_waves_plan>> held;
 };
-
-namespace {
-
-using graphics::scheduling::Cause;
-using graphics::scheduling::Failure;
-using graphics::scheduling::reported;
-using graphics::scheduling::required;
-using graphics::simulation::Bodies;
-using graphics::simulation::Waves;
-
-}
-
-namespace graphics::simulation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SCENE]
+using graphics::scheduling::reported;
+using graphics::simulation::created;
 
-auto Waves::open(const simulation_domain& domain, float cell) -> std::expected<Waves, Failure> {
-    return scheduling::valid({{.holds = cell > 0.0F, .reason = "a cell is above zero"}}).transform([&] { return Waves{domain, cell}; });
-}
-
-auto Waves::scene(const simulation_wave_scene& stated, double frame) const -> std::expected<Scene, Failure> {
-    return Bodies::of(stated).and_then([&](Bodies bodies) {
-        Scene made{.stated = stated, .bodies = std::move(bodies)};
-        made.stated.bodies = nullptr;
-        made.stated.follows = {};
-        made.needs = made.bodies.needs({{stated.forcing, "forcing"}, {stated.speeds, "speeds"}, {stated.raised, "raised"}}, stated.passing != 0U);
-        auto call = called(made, frame);
-        return Plan::accepted(call.record, Plan::operation(call.record, call.resources).request).transform([&] { return std::move(made); });
-    });
-}
-
-auto Waves::joined(const Scene& held, const Scene& next) const -> Scene {
-    const id<MTLTexture> _Nullable before = next.stated.raised == nil ? held.stated.raised : nil;
-    auto both = next;
-    both.stated.raised = before != nil ? before : next.stated.raised;
-    both.needs.named.append_range(held.needs.named | std::views::filter([before](const Named& row) { return before != nil && row.allocation == before; }));
-    both.needs.passing = next.needs.passing || (before != nil && held.needs.passing);
-    return both;
-}
-
-// --- [STEPS]
-
-auto Waves::called(const Scene& scene, double interval) const -> Call {
-    Call call{
-        .record = {
-            .domain = domain_,
-            .cells = {cells_[0], cells_[1], cells_[2]},
-            .speed = scene.stated.speed,
-            .damping = scene.stated.damping,
-            .absorption = scene.stated.absorption,
-            .interval = static_cast<float>(interval)
-        }
-    };
-    call.resources[simulation_wave_role_forcing].resource = scene.stated.forcing;
-    call.resources[simulation_wave_role_speeds].resource = scene.stated.speeds;
-    return call;
-}
-
-auto Waves::solved(Step& step, const Scene& scene, const State& before, double interval) const -> std::expected<State, Failure> {
-    State next{.frames = before.frames};
-    return stood(step, domain_, scene.bodies, cells_, before.standing, next.leases).and_then([&](const Standing& standing) {
-        next.standing = standing;
-        auto call = called(scene, interval);
-        call.resources[simulation_wave_role_openness].resource = standing.faces;
-        call.resources[simulation_wave_role_raised].resource = step.begins ? scene.stated.raised : nil;
-        return step.run(Plan::operation(call.record, call.resources, 0U, &next.frames)).transform([&](const std::shared_ptr<const Lease>& lease) {
-            next.surface = static_cast<id<MTLTexture>>(call.resources[simulation_wave_role_surface].resource);
-            next.leases.push_back(lease);
-            return std::move(next);
-        });
-    });
-}
-
-// --- [FIELDS]
-
-auto Waves::field(const State& state, simulation_wave_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_picture, Failure> {
-    struct Row {
-        id<MTLTexture> _Nullable texture;
-        parameter_unit unit;
-        std::uint32_t first;
-        std::uint32_t lanes{1U};
-    };
-
-    const auto read = [&] {
-        const auto motion = static_cast<id<MTLTexture>>(state.frames.resource(simulation_wave_role_state));
-        const std::array<Row, simulation_wave_quantity_count> rows{{
-            {.texture = motion, .unit = parameter_unit_meter, .first = 0U},
-            {.texture = motion, .unit = parameter_unit_meter_per_second, .first = 1U},
-            {.texture = state.surface, .unit = parameter_unit_one, .first = 1U, .lanes = 3U},
-            {.texture = state.standing.faces, .unit = parameter_unit_one, .first = 3U},
-        }};
-        const auto& [texture, unit, first, lanes] = rows[quantity];
-        return required(texture, nil, "nothing stands in these waves", Cause::missing).transform([&](id<MTLTexture> held) {
-            auto volume = field_of(held, domain_, slot, time);
-            volume.unit = unit;
-            volume.first = first;
-            volume.lanes = lanes;
-            return volume;
-        });
-    };
-    return scheduling::valid({{.holds = quantity < +simulation_wave_quantity_count, .reason = "a quantity is one simulation_wave_quantity lists"}}).and_then(read);
-}
-
-// --- [INTERFACE]
-
-extern "C" auto simulation_waves_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_wave_scene* scene, simulation_waves** waves, void** error) noexcept
+auto simulation_waves_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_wave_scene* scene, simulation_waves** waves, void** error) noexcept
     -> scheduling_status {
-    return reported(error, [&] { return Waves::open(*domain, cell).and_then([&](Waves solver) { return created(*world, std::move(solver), *scene, waves); }); });
+    return reported(error, [&] { return created(*world, *scene, waves, *domain, cell); });
 }
 
-extern "C" auto simulation_waves_edit(simulation_waves* waves, const simulation_wave_scene* scene, void** error) noexcept -> scheduling_status {
+auto simulation_waves_edit(simulation_waves* waves, const simulation_wave_scene* scene, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return waves->held.edit(*scene); });
 }
 
-extern "C" auto simulation_waves_field_read(const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_picture* volume, void** error) noexcept
-    -> scheduling_status {
+auto simulation_waves_field_read(const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_picture* volume, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return waves->held.read(*frame, quantity, *volume); });
 }
 
-extern "C" auto simulation_waves_destroy(simulation_waves* _Nullable waves) noexcept -> void { std::default_delete<simulation_waves>{}(waves); }
-
-}
+auto simulation_waves_destroy(simulation_waves* _Nullable waves) noexcept -> void { std::default_delete<simulation_waves>{}(waves); }

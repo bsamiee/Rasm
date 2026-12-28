@@ -1,8 +1,8 @@
-public import Foundation
+internal import Foundation
 internal import Imaging
 internal import MaterialsLayout
 internal import OrderedCollections
-public import Rendering
+internal import Rendering
 internal import ShadingLayout
 
 // --- [TEXT] ----------------------------------------------------------------------------
@@ -10,6 +10,7 @@ internal import ShadingLayout
 extension SurfaceGraph.Node {
     var definition: String {
         switch category {
+        case _ where category.hasPrefix("Usd"): category
         case "displacement", "normalmap": "ND_\(category)_float"
         case "extract", "magnitude": "ND_\(category)_\(inputs["in"]?.type ?? type)"
         case "add", "subtract", "multiply", "divide", "clamp", "remap", "invert": "ND_\(category)_\(type)\(type != "float" && inputs.values.contains { value in value.type == "float" } ? "FA" : "")"
@@ -19,7 +20,7 @@ extension SurfaceGraph.Node {
 }
 
 extension SurfaceGraph {
-    public var text: String {
+    var text: String {
         let ports = [("surfaceshader", surface), ("displacementshader", displacement)].compactMap { name, value in value.map { value in Self.input(name, value) } }
         let stated = statement.isEmpty ? [] : [("statement", statement.json)]
         let kinds = stated.map { name, _ in
@@ -60,8 +61,6 @@ extension SurfaceGraph.Value {
         }
     }
 }
-
-extension String { var identifier: Self { Self(map { letter in letter.isASCII && (letter.isLetter || letter.isNumber) ? letter : "_" }) } }
 
 // --- [OPEN_PBR] ------------------------------------------------------------------------
 
@@ -141,7 +140,7 @@ private struct OpenPbrGraph {
         let isTile = isSized && domain.positions == nil && domain.across == .periodic && domain.down == .periodic && domain.placement.texel > 0
         return isTile
             ? graph.add("\(name)_map", "tiledimage", type, ["file": file, "realworldimagesize": .size(size), "realworldtilesize": .size(size)])
-            : graph.add("\(name)_map", "image", type, ["file": file, "uaddressmode": .text(domain.across.materialX), "vaddressmode": .text(domain.down.materialX)])
+            : graph.add("\(name)_map", "image", type, ["file": file, "uaddressmode": .text(domain.across.names.materialX), "vaddressmode": .text(domain.down.names.materialX)])
     }
 
     private mutating func value(_ name: String) -> SurfaceGraph.Value? {
@@ -242,25 +241,11 @@ private struct OpenPbrGraph {
     }
 }
 
-extension metal_wrap_mode_code {
-    fileprivate var materialX: String {
-        switch self {
-        case .periodic: "periodic"
-        case .clamp: "clamp"
-        case .mirror: "mirror"
-        case .transparentBlack: "constant"
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialBake {
-    @concurrent public func materialX(named stem: String) async throws(RenderingError) -> SurfaceGraph { try await openPbr(named: stem, from: try await findings()).graph }
-
-    @concurrent public func writeMaterialX(to url: URL, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> [URL] {
-        let found = try await findings()
-        let (graph, pictures, lower) = try await openPbr(named: url.deletingPathExtension().lastPathComponent, from: found)
+    func writeMaterialX(to url: URL, from found: MaterialFindings, progress: (@Sendable (Double) async -> Void)?) async throws(RenderingError) -> [URL] {
+        let (graph, pictures, lower) = try await openPbr(named: url.stem, from: found)
         return try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
             try await write(pictures, to: staging, within: found.measure, progress: progress, lower)
             try RenderingError.bridging(as: RenderingError.unwritten) { try Data(graph.text.utf8).write(to: staging.appending(component: url.lastPathComponent)) }

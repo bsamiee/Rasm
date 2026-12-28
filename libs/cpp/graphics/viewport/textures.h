@@ -18,13 +18,6 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_texture_role :
     viewport_texture_role_result MEANING("Color of the surfaces with its opacity, or their normals with the relief of the picture. Other materials keep the color under it, or their normal")
 } viewport_texture_role;
 
-typedef enum __attribute__((enum_extensibility(closed))) viewport_board_role : uint32_t {
-    viewport_board_role_picture MEANING("Picture on the board, premultiplied, of any size, its first row at the top") = viewport_surface_roles,
-    viewport_board_role_scene MEANING("Picture the board stands in"),
-    viewport_board_role_nearest MEANING("Meters along the view to what is drawn there, where more than the surfaces is, as effect_sprites_role_nearest holds it"),
-    viewport_board_role_result
-} viewport_board_role;
-
 typedef enum __attribute__((enum_extensibility(closed))) viewport_texture_map : uint32_t {
     viewport_texture_map_color MEANING("Linear color, its opacity apart"),
     viewport_texture_map_opaque MEANING("Linear color without opacity"),
@@ -47,16 +40,6 @@ typedef struct viewport_texture {
     uint32_t seed;
 } viewport_texture;
 
-typedef struct SUBJECT(form) viewport_board {
-    shading_camera_view camera;
-    viewport_plane plane MEANING("Lower left corner of the board and the ways along its edges");
-    packed_float2 size PARAMETER(parameter_unit_meter, 0x1p-126F, 0x1.FFFFFEp127F, "Width of the board and height of it") LANES("width", "height");
-    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its cover the picture keeps");
-    float hidden PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that it keeps behind a surface");
-    float back PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that it keeps seen from behind, where it shows its mirror image");
-    float bias PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its distance the board may lie behind a surface and still stand before it, so one hung on a wall shows") USUAL(0.0F, 0.01F);
-} viewport_board;
-
 typedef struct viewport_texture_start {
     packed_float2 turned MEANING("Place in its repeat the picture has where the scene is measured from, on a plane one side of the frame faces");
     packed_float2 ahead MEANING("Way from the cell of copies that lies there to the next");
@@ -74,6 +57,5 @@ typedef struct viewport_texturing {
 #endif
 
 static_assert(sizeof(viewport_texture) == 236U && alignof(viewport_texture) == 4U);
-static_assert(sizeof(viewport_board) == 220U && alignof(viewport_board) == 4U && __builtin_offsetof(viewport_board, size) == 196U);
 static_assert(sizeof(viewport_texture_start) == 24U && alignof(viewport_texture_start) == 4U);
 static_assert(__builtin_offsetof(viewport_texture, tile) == 196U && __builtin_offsetof(viewport_texture, material) == 224U);

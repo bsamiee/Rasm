@@ -1,6 +1,7 @@
 public import EffectsLayout
+internal import Encoding
 internal import Foundation
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
 
@@ -25,7 +26,8 @@ internal struct SkyTextures: Sendable {
 
     private(set) var bound: [any MTLTexture]
 
-    mutating func number(of texture: any MTLTexture) throws(RenderingError) -> UInt32 {
+    mutating func number(of picture: FieldPicture, on device: (any MTLDevice)?) throws(RenderingError) -> UInt32 {
+        let texture = try picture.texture(on: device)
         let place = bound.firstIndex { held in held === texture } ?? bound.count
         bound += place == bound.count ? [texture] : []
         try RenderingError.require(bound.count <= Int(effect_cloud_most_textures), .capacity(bound.count, limit: Int(effect_cloud_most_textures)))
@@ -38,10 +40,7 @@ internal struct SkyTextures: Sendable {
         case (false, nil): throw .unmet(.requiredInput)
         case (false, let device?):
             let record = try Result { () throws(FieldRefusal) in try AuthoredRecord(form, members).lowered(under: FieldConditions(time: time)) }.mapError { refusal in RenderingError(refusal) }.get()
-            let pictures = try record.pictures.map { picture throws(RenderingError) in
-                try RenderingError.require(picture.region == nil, .region)
-                return try picture.texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) }
-            }
+            let pictures = try record.pictures.map { picture throws(RenderingError) in try picture.texture(on: Optional(device)) }
             let followed = Followed(record: record, first: UInt32(bound.count + 1))
             bound += pictures
             try RenderingError.require(bound.count <= Int(effect_cloud_most_textures), .capacity(bound.count, limit: Int(effect_cloud_most_textures)))
@@ -50,13 +49,18 @@ internal struct SkyTextures: Sendable {
     }
 }
 
-@safe public struct Clouds: Sendable {
-    @safe public struct Deck: Sendable {
+@safe @DefaultedCodable public struct Clouds: Sendable {
+    @safe @DefaultedCodable public struct Deck: Sendable {
+        private enum CodingKeys: String, CodingKey {
+            case held = "form"
+            case path, inks, glow, members, cells
+        }
+
         private var held: HeldRecord<effect_cloud_deck>
 
-        public var path: [effect_cloud_station]
-        public var inks: [effect_cloud_ink]
-        public var glow: [effect_cloud_ink]
+        public var path: [effect_cloud_station] = []
+        public var inks: [effect_cloud_ink] = []
+        public var glow: [effect_cloud_ink] = []
         public var members: [FieldMember<effect_cloud_deck>] = []
         public var cells: Int = 512
 
@@ -70,10 +74,15 @@ internal struct SkyTextures: Sendable {
         }
     }
 
-    private var held: HeldRecord<effect_cloud_drawing>
+    private enum CodingKeys: String, CodingKey {
+        case held = "drawing"
+        case decks, textures, lamps
+    }
+
+    private var held: HeldRecord<effect_cloud_drawing> = unsafe HeldRecord(.live)
 
     public var decks: [Deck]
-    public var textures: [any MTLTexture]
+    public var textures: [FieldPicture] = []
     public var lamps: [metal_light] = []
 
     @safe public var drawing: effect_cloud_drawing {
@@ -81,9 +90,17 @@ internal struct SkyTextures: Sendable {
         set { unsafe held.record = newValue }
     }
 
-    @safe public init(_ decks: [Deck], drawn drawing: effect_cloud_drawing = unsafe .live, reading textures: [any MTLTexture] = []) {
+    @safe public init(_ decks: [Deck], drawn drawing: effect_cloud_drawing = unsafe .live, reading textures: [FieldPicture] = []) {
         unsafe (self.decks, held, self.textures) = (decks, HeldRecord(drawing), textures)
     }
+}
+
+// --- [DOCUMENTS] -----------------------------------------------------------------------
+
+extension HeldRecord: Codable where Record: ListedRecord {
+    init(from decoder: any Decoder) throws(any Error) { self.init(try AuthoredRecord(from: decoder).stated(as: Record.self)) }
+
+    func encode(to encoder: any Encoder) throws(any Error) { try AuthoredRecord(record).encode(to: encoder) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
