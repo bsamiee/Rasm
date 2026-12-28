@@ -94,14 +94,14 @@ extension MaterialSurface: Equatable {
         let emitters = lamps.compactMap(\.emitter)
         let places = lamps.reductions(0) { place, lamp in place + (lamp.emitter == nil ? 0 : 1) }
         func handle(_ image: (any MTLTexture)?) throws(RenderingError) -> metal_filtered_texture {
-            try unsafe metal_filtered_texture(handle: image.map { image throws(RenderingError) in UInt64(UInt(bitPattern: try unsafe library.opaque(image))) } ?? 0)
+            try metal_filtered_texture(handle: image.map { image throws(RenderingError) in try unsafe UInt64(UInt(bitPattern: library.opaque(image))) } ?? 0)
         }
         let masks = try surroundings.masks.map { mask throws(RenderingError) in
             var record = mask.record
             record.picture = try handle(mask.picture)
             return record
         }
-        let records = try unsafe zip(lamps, places).map { entry throws(RenderingError) in
+        let records = try zip(lamps, places).map { entry throws(RenderingError) in
             let (lamp, place) = entry
             var record = lamp.record
             (record.picture, record.profile) = (try handle(lamp.picture), try handle(lamp.profile))
@@ -131,7 +131,7 @@ extension MaterialSurface: Equatable {
     public convenience init(in library: MaterialLibrary) throws(RenderingError) { try unsafe self.init(nil, in: library) }
 
     public convenience init(_ rig: MaterialLibrary.Preset, in library: MaterialLibrary) throws(RenderingError) {
-        try RenderingError.require(rig.record.count == MemoryLayout<material_light_rig>.size, .parameters)
+        try unsafe RenderingError.require(rig.record.count == MemoryLayout<material_light_rig>.size, .parameters)
         let arena = RecordArena()
         defer { withExtendedLifetime((arena, rig)) {} }
         try unsafe self.init(arena.stored(rig.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: material_light_rig.self) }), in: library)
@@ -309,7 +309,7 @@ extension MaterialSurface: Equatable {
             try unsafe material_picture(
                 radiance: library.opaque(radiance), reflected: reflected.map(library.opaque), normals: normals.map(library.opaque), diffuse: diffuse.map(library.opaque), specular: specular.map(library.opaque), depths: depths.map(library.opaque),
                 motions: motions.map(library.opaque), roughness: roughness.map(library.opaque), reflections: reflections.map(library.opaque), changes: changes.map(library.opaque),
-                identities: identities.map(library.opaque), follows: follows.map(library.opaque), cleaned: cleaned.map { cleaned throws(RenderingError) in try library.opaque(cleaned.picture) },
+                identities: identities.map(library.opaque), follows: follows.map(library.opaque), cleaned: cleaned.map { cleaned throws(RenderingError) in try unsafe library.opaque(cleaned.picture) },
                 cleaning: arena.stored(cleaned.map { cleaned in unsafe unsafeBitCast(cleaned.denoiser.cleaning, to: material_cleaning.self) }))
         }
     }
@@ -327,7 +327,7 @@ extension MaterialSurface: Equatable {
         defer { withExtendedLifetime((library, arena, shapes)) {} }
         let records = try unsafe arena.lowered(shapes, in: library)
         self.library = library
-        handle = try await AtomicCell.stopping { signal throws(RenderingError) in
+        unsafe handle = try await AtomicCell.stopping { signal throws(RenderingError) in
             try unsafe library.runtime.made { scene, error in unsafe library.runtime.scene_create(library.handle, records.first, records.count, signal, scene, error) }
         }
     }

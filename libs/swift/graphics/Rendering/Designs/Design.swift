@@ -183,7 +183,7 @@ extension Design {
     }
 
     package func naming(_ paths: [String: String], relativeTo directory: URL) throws(RenderingError) -> Self {
-        let moved = try pictures.compactMap { shown in paths[shown.path].map { path in (place: "\(shown.place).path", path: path) } }
+        let moved = pictures.compactMap { shown in paths[shown.path].map { path in (place: "\(shown.place).path", path: path) } }
         let content = try moved.reduce(Result<JSONValue, RenderingError>.success(content)) { held, move in
             held.flatMap { held in Result { () throws(RenderingError) in try writing(.string(move.path), at: move.place, in: held) } }
         }.get()
