@@ -17,120 +17,6 @@ namespace Rasm.RhinoCommon.Display.Modes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class TechnicalLine {
-    public static readonly TechnicalLine Hidden = new(
-        "TH", 1, static attributes => attributes.ShowHiddenLines, static (attributes, shown) => attributes.ShowHiddenLines = shown);
-    public static readonly TechnicalLine Edges = new(
-        "TE", 2, static attributes => attributes.ShowEdges, static (attributes, shown) => attributes.ShowEdges = shown);
-    public static readonly TechnicalLine Silhouettes = new(
-        "TSi", 4, static attributes => attributes.ShowSilhouttes, static (attributes, shown) => attributes.ShowSilhouttes = shown);
-    public static readonly TechnicalLine Creases = new(
-        "TC", 8, static attributes => attributes.ShowCreases, static (attributes, shown) => attributes.ShowCreases = shown);
-    public static readonly TechnicalLine Seams = new(
-        "TS", 16, static attributes => attributes.ShowSeams, static (attributes, shown) => attributes.ShowSeams = shown);
-    public static readonly TechnicalLine Intersections = new(
-        "TI", 32, static attributes => attributes.ShowIntersections, static (attributes, shown) => attributes.ShowIntersections = shown);
-
-    internal string Prefix { get; }
-
-    internal int Bit { get; }
-
-    private const string Section = @"Objects\Technical";
-    private static readonly ModeKey s_usage = new(Section, "TechnicalUsageMask");
-
-    public ModeSetting<bool> Visibility => new(Shown, Show);
-
-    public ModeField<int> Thickness
-        => new(new ModeKey(Section, $"{Prefix}Thickness"), ModeValue.Number<int>, static value => new ModeValue.Whole(value));
-
-    public ModeField<Color> Color
-        => new(new ModeKey(Section, $"{Prefix}Color"), ModeValue.ReadColor, static value => new ModeValue.Colour(value));
-
-    public ModeField<bool> ColorSource => new(
-        table => table.Rows.Find(s_usage).Bind(ModeValue.Number<int>).Map(mask => (mask & Bit) is not 0),
-        (table, fixedColor) => HashMap<ModeKey, ModeValue>((s_usage,
-            new ModeValue.Whole(Mask(table, fixedColor ? Bit : 0, Bit)))));
-
-    public DisplayModeAppearance Stroke(Option<Color> fixedColor, int thickness)
-        => Visibility.Set(value: true) + Thickness.Set(thickness) + ColorSource.Set(fixedColor.IsSome)
-            + fixedColor.Match(Color.Set, static () => DisplayModeAppearance.Empty);
-
-    internal static DisplayModeAppearance Sources(int enabled, int changed)
-        => DisplayModeAppearance.Profile((table, _) =>
-            HashMap<ModeKey, ModeValue>((s_usage, new ModeValue.Whole(Mask(table, enabled, changed)))));
-
-    private static int Mask(ModeTable table, int enabled, int changed)
-        => (table.Rows.Find(s_usage).Bind(ModeValue.Number<int>).IfNone(0) & ~changed) | enabled;
-
-    [UseDelegateFromConstructor]
-    internal partial bool Shown(DisplayPipelineAttributes attributes);
-
-    [UseDelegateFromConstructor]
-    internal partial void Show(DisplayPipelineAttributes attributes, bool shown);
-}
-
-public sealed record TechnicalStyle(TechnicalLine Line, Option<Color> Fixed, int Thickness) {
-    public static DisplayModeAppearance Edits(Seq<TechnicalStyle> styles) {
-        HashMap<TechnicalLine, TechnicalStyle> selected = HashMap<TechnicalLine, TechnicalStyle>().AddOrUpdateRange(styles.Map(static style => (style.Line, style)));
-        Seq<TechnicalLine> lines = toSeq(TechnicalLine.Items);
-        int enabled = toSeq(selected.Values).Filter(static style => style.Fixed.IsSome).Sum(static style => style.Line.Bit);
-        return lines.Fold(TechnicalLine.Sources(enabled, lines.Sum(static line => line.Bit)), (layer, line) =>
-            layer + selected.Find(line).Match(
-                Some: style => line.Visibility.Set(value: true) + line.Thickness.Set(style.Thickness)
-                    + style.Fixed.Match(line.Color.Set, static () => DisplayModeAppearance.Empty),
-                None: () => line.Visibility.Set(value: false)));
-    }
-}
-
-public sealed record ParallelLineShading(byte WidthInPixels, byte SeparationInLines, int RotationInDegrees) {
-    private const string Section = "Shading";
-
-    public static ModeField<bool> Enabled { get; } = new(new ModeKey(Section, "ShadingEffect"),
-        static text => ModeValue.Number<int>(text).Map(static effect => effect is 1), static enabled => new ModeValue.Whole(enabled ? 1 : 0));
-
-    public static ModeField<byte> Width { get; } = new(new ModeKey(Section, "ParallelLineWidth"), ModeValue.Number<byte>, static value => new ModeValue.Whole(value));
-    public static ModeField<byte> Separation { get; } = new(new ModeKey(Section, "ParallelLineSeparation"), ModeValue.Number<byte>, static value => new ModeValue.Whole(value));
-    public static ModeField<int> Rotation { get; } = new(new ModeKey(Section, "ParallelLineRotation"), ModeValue.Number<int>, static value => new ModeValue.Whole(value));
-
-    public DisplayModeAppearance Appearance
-        => Enabled.Set(value: true) + Width.Set(WidthInPixels) + Separation.Set(SeparationInLines) + Rotation.Set(RotationInDegrees);
-
-    public static DisplayModeAppearance Reset()
-        => Enabled.Reset() + Width.Reset() + Separation.Reset() + Rotation.Reset();
-}
-
-public sealed class ModeField<T> {
-    private readonly Func<ModeTable, Option<T>> _read;
-    private readonly Func<ModeTable, T, HashMap<ModeKey, ModeValue>> _write;
-    private readonly Func<T, DisplayModeAppearance> _set;
-    private readonly Func<ModeTable, ModeTable, Fin<HashMap<ModeKey, ModeValue>>> _reset;
-
-    public ModeField(ModeKey key, Func<string, Option<T>> decode, Func<T, ModeValue> encode)
-        : this(table => table.Rows.Find(key).Bind(decode), (_, value) => HashMap((key, encode(value)))) {
-        _set = value => new([], _write(ModeTable.Unconfigured, value));
-        _reset = (_, basis) => basis.Rows.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key))
-            .Map(value => HashMap<ModeKey, ModeValue>((key, new ModeValue.Text(value))));
-    }
-
-    internal ModeField(Func<ModeTable, Option<T>> read, Func<ModeTable, T, HashMap<ModeKey, ModeValue>> write) {
-        _read = read;
-        _write = write;
-        _set = value => DisplayModeAppearance.Profile((current, _) => write(current, value));
-        _reset = (current, basis) => read(basis).ToFin(Fault.Of(RhinoReason.Missing, this)).Map(value => write(current, value));
-    }
-
-    public Option<T> Read(ModeTable source) => _read(source);
-
-    public DisplayModeAppearance Set(T value) => _set(value);
-
-    public DisplayModeAppearance Reset() => DisplayModeAppearance.Profile(_reset, needsBasis: true);
-
-    public DisplayModeAppearance Derive<TSource>(ModeField<TSource> source, Func<TSource, T> derive)
-        => DisplayModeAppearance.Profile((current, _) => source.Read(current)
-            .ToFin(Fault.Of(RhinoReason.Missing, source)).Map(value => _write(current, derive(value))));
-}
-
 public sealed record ModeKey(Option<string> Section, string Entry) {
     internal static ModeKey Name { get; } = new(None, nameof(Name));
     internal static ModeKey Order { get; } = new(None, nameof(Order));
@@ -145,6 +31,8 @@ public closed record ModeValue {
     public sealed record Flag(bool Value) : ModeValue;
 
     public sealed record Whole(int Value) : ModeValue;
+
+    public sealed record Bits(int Set, int Mask) : ModeValue;
 
     public sealed record Real(float Value) : ModeValue;
 
@@ -168,6 +56,7 @@ public closed record ModeValue {
         => this switch {
             Flag flag => flag.Value ? Yes : No,
             Whole whole => whole.Value.ToString(CultureInfo.InvariantCulture),
+            Bits bits => bits.Set.ToString(CultureInfo.InvariantCulture),
             Real real when float.IsFinite(real.Value) => real.Value.ToString(CultureInfo.InvariantCulture),
             Colour { Value.IsEmpty: true } => NoColor,
             Colour { Value: var color } => $"{color.R},{color.G},{color.B}",
@@ -192,6 +81,7 @@ public closed record ModeValue {
         => this switch {
             Flag => string.Equals(host, formatted, StringComparison.OrdinalIgnoreCase),
             Whole whole => Number<int>(host) == Some(whole.Value),
+            Bits bits => Number<int>(host).Exists(held => (held & bits.Mask) == bits.Set),
             Real real => Number<float>(host) == Some(real.Value),
             Colour { Value.IsEmpty: true } => host is NoColor,
             Colour colour => ReadColor(host) == Some(colour.Value),
@@ -200,6 +90,20 @@ public closed record ModeValue {
                 .Exists(held => held.EpsilonEquals(vector.Value, Rhino.RhinoMath.ZeroTolerance)),
             Text or Packaged => string.Equals(host, formatted, StringComparison.Ordinal),
         };
+
+    internal ModeValue Over(Option<ModeValue> earlier)
+        => this is Bits later
+            ? earlier.Map<ModeValue>(held => held switch {
+                Bits prior => new Bits((prior.Set & ~later.Mask) | later.Set, prior.Mask | later.Mask),
+                Whole whole => new Whole((whole.Value & ~later.Mask) | later.Set),
+                _ => later,
+            }).IfNone(later)
+            : this;
+
+    internal static Option<bool> ReadFlag(string text) => text switch { Yes => Some(value: true), No => Some(value: false), _ => None };
+
+    internal static Option<T> Choice<T>(string text) where T : struct, Enum
+        => Number<int>(text).Filter(static value => Enum.IsDefined(typeof(T), value)).Map(static value => (T)Enum.ToObject(typeof(T), value));
 
     internal static Option<T> Number<T>(string text) where T : struct, INumber<T>
         => T.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out T value) && T.IsFinite(value) ? value : None;
@@ -292,37 +196,32 @@ internal sealed record ModeNativeProfile {
     internal static ModeNativeProfile Empty { get; } = new();
 
     internal static IO<ModeNativeProfile> Read(DisplayModeDescription draft)
-        => from rendering in DisplayModes.Rendering.Read(draft)
-           from fade in DisplayModes.ColorFade.Read(draft)
-           from dither in DisplayModes.DitherTransparency.Read(draft)
-           from hatch in DisplayModes.DiagonalHatch.Read(draft)
+        => from rendering in IO.lift(() => DisplayModes.ReadRendering(draft))
+           from effects in IO.lift(() => ViewportEffects.Read(draft.DisplayAttributes))
            from iso in IO.lift(() => DisplayModes.ReadIso(draft))
            from lights in DisplayModes.LightRig(draft, held => IO.lift(() => Archived(held)))
            select new ModeNativeProfile {
-               SsaoRadiusMultiplier = Some(rendering.SsaoRadiusMultiplier),
-               CustomRenderMeshes = Some(rendering.CustomRenderMeshes),
-               PostGamma = Some(rendering.PostGamma),
-               FadeColor = Some(fade.Color),
-               FadeAmount = Some(fade.Amount),
-               Dither = Some(dither),
-               HatchStrength = Some(hatch.Strength),
-               HatchWidth = Some(hatch.WidthInPixels),
+               SsaoRadiusMultiplier = Some(rendering.ssao_radius_multiplier),
+               CustomRenderMeshes = Some<bool>(rendering.custom_render_meshes),
+               PostGamma = Some<bool>(rendering.post_gamma),
+               FadeColor = effects.FadeColor,
+               FadeAmount = effects.Fade,
+               Dither = effects.Dither,
+               HatchStrength = effects.HatchStrength,
+               HatchWidth = effects.HatchPixels,
                Iso = Some(iso),
                Lights = lights,
            };
 
     internal IO<Unit> Write(DisplayModeDescription draft)
         => from rendering in when(SsaoRadiusMultiplier.IsSome || CustomRenderMeshes.IsSome || PostGamma.IsSome,
-               DisplayModes.Rendering.Read(draft).Bind(value => DisplayModes.Rendering.Write(draft, value with {
-                   SsaoRadiusMultiplier = SsaoRadiusMultiplier.IfNone(value.SsaoRadiusMultiplier),
-                   CustomRenderMeshes = CustomRenderMeshes.IfNone(value.CustomRenderMeshes),
-                   PostGamma = PostGamma.IfNone(value.PostGamma),
-               }))).As()
-           from fade in when(FadeColor.IsSome || FadeAmount.IsSome, DisplayModes.ColorFade.Read(draft).Bind(value =>
-               DisplayModes.ColorFade.Write(draft, (FadeColor.IfNone(value.Color), FadeAmount.IfNone(value.Amount))))).As()
-           from dither in Dither.Traverse(value => DisplayModes.DitherTransparency.Write(draft, value)).As()
-           from hatch in when(HatchStrength.IsSome || HatchWidth.IsSome, DisplayModes.DiagonalHatch.Read(draft).Bind(value =>
-               DisplayModes.DiagonalHatch.Write(draft, (HatchStrength.IfNone(value.Strength), HatchWidth.IfNone(value.WidthInPixels))))).As()
+               IO.lift(() => DisplayModes.ReadRendering(draft).Bind(held => DisplayModes.WriteRendering(draft, held with {
+                   ssao_radius_multiplier = SsaoRadiusMultiplier.IfNone(held.ssao_radius_multiplier),
+                   custom_render_meshes = CustomRenderMeshes.IfNone(held.custom_render_meshes),
+                   post_gamma = PostGamma.IfNone(held.post_gamma),
+               })))).As()
+           from effects in IO.lift(() => new ViewportEffects { FadeColor = FadeColor, Fade = FadeAmount, Dither = Dither, HatchStrength = HatchStrength, HatchPixels = HatchWidth }
+               .Apply(draft.DisplayAttributes))
            from iso in Iso.Traverse(value => IO.lift(() => DisplayModes.WriteIso(draft, value))).As()
            from lamps in when(!Lights.IsEmpty, DisplayModes.LightRig(draft, held => WithLights(draft, held))).As()
            select unit;
@@ -431,9 +330,12 @@ internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Ke
     internal ModePatch WithoutRegistration
         => new(new ModeTable(Table.Rows.Filter(static (key, _) => !key.IsRegistration)), Keys.Filter(static (key, _) => !key.IsRegistration));
 
-    public static Fin<ModePatch> Of(HashMap<ModeKey, ModeValue> keys, Option<FolderPath> package = default)
-        => toSeq<(ModeKey Key, ModeValue Value)>(keys).Traverse(row => row.Value.Formatted(package).Map(text => (row.Key, text))).As()
-            .Map(rows => new ModePatch(new ModeTable(toHashMap(rows)), keys));
+    public static Fin<ModePatch> Of(HashMap<ModeKey, ModeValue> keys, Option<ModeTable> current = default, Option<FolderPath> package = default) {
+        HashMap<ModeKey, ModeValue> stated = keys.Map((key, value) => value.Over(new ModeValue.Whole(
+            current.Bind(held => held.Rows.Find(key)).Bind(ModeValue.Number<int>).IfNone(0))));
+        return toSeq<(ModeKey Key, ModeValue Value)>(stated).Traverse(row => row.Value.Formatted(package).Map(text => (row.Key, text))).As()
+            .Map(rows => new ModePatch(new ModeTable(toHashMap(rows)), stated));
+    }
 
     public ModePatch Applying(ModeTable current, ModeTable target)
         => new(target, Keys.Filter((key, _) => target.Rows.Find(key) != current.Rows.Find(key))

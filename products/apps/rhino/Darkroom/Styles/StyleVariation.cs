@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Traversals;
 using Rhino.Display;
@@ -127,91 +128,64 @@ internal sealed record StylePainting {
 
     internal static StylePainting From(ViewportPainting painting) {
         PaintingMedium medium = painting.Medium.IfNone(PaintingMedium.Watercolor);
-        Option<float> Control(PaintingControl control) => painting.Controls.Find(control);
         return new() {
             Enabled = painting.Enabled,
             Medium = painting.Medium,
             Tone = painting.Tone,
-            Outlines = painting.Features.Find(PaintingFeatures.Outlines),
-            Details = painting.Features.Find(PaintingFeatures.Details),
-            Color = painting.Features.Find(PaintingFeatures.Color),
-            SkyTop = painting.Colors.Find(PaintingColor.WCSkyTop).Map(VisualStyle.Read),
-            SkyBottom = painting.Colors.Find(PaintingColor.WCSkyBottom).Map(VisualStyle.Read),
-            Pigment = Control(PaintingControl.WCPigment),
-            Bleed = Control(PaintingControl.WCBleed),
-            LineStrength = medium is PaintingMedium.Charcoal ? Control(PaintingControl.CharcoalLines) : Control(PaintingControl.WCLineStrength),
+            Outlines = painting.Outlines,
+            Details = painting.Details,
+            Color = painting.Color,
+            SkyTop = painting.Watercolor.SkyTop.Map(VisualStyle.Read),
+            SkyBottom = painting.Watercolor.SkyBottom.Map(VisualStyle.Read),
+            Pigment = painting.Watercolor.Pigment,
+            Bleed = painting.Watercolor.Bleed,
+            LineStrength = medium is PaintingMedium.Charcoal ? painting.Charcoal.Lines : painting.Watercolor.LineStrength,
             Paper = medium switch {
-                PaintingMedium.Oil => Control(PaintingControl.OilCanvas),
-                PaintingMedium.Charcoal => Control(PaintingControl.CharcoalPaper),
-                PaintingMedium.Pastel => Control(PaintingControl.PastelPaper),
-                PaintingMedium.Watercolor => Control(PaintingControl.WCPaper),
-                _ => Control(PaintingControl.WCPaper),
+                PaintingMedium.Oil => painting.Oil.Canvas,
+                PaintingMedium.Charcoal => painting.Charcoal.Paper,
+                PaintingMedium.Pastel => painting.Pastel.Paper,
+                _ => painting.Watercolor.Paper,
             },
             Looseness = medium switch {
-                PaintingMedium.Oil => Control(PaintingControl.OilLooseness),
-                PaintingMedium.Pastel => Control(PaintingControl.PastelLooseness),
-                PaintingMedium.Watercolor or PaintingMedium.Charcoal => Control(PaintingControl.WCLooseness),
-                _ => Control(PaintingControl.WCLooseness),
+                PaintingMedium.Oil => painting.Oil.Looseness,
+                PaintingMedium.Pastel => painting.Pastel.Looseness,
+                _ => painting.Watercolor.Looseness,
             },
             Texture = medium switch {
-                PaintingMedium.Oil => Control(PaintingControl.OilDetail),
-                PaintingMedium.Charcoal => Control(PaintingControl.CharcoalTexture),
-                PaintingMedium.Pastel => Control(PaintingControl.PastelTexture),
-                PaintingMedium.Watercolor => Control(PaintingControl.WCTexture),
-                _ => Control(PaintingControl.WCTexture),
+                PaintingMedium.Oil => painting.Oil.Detail,
+                PaintingMedium.Charcoal => painting.Charcoal.Texture,
+                PaintingMedium.Pastel => painting.Pastel.Texture,
+                _ => painting.Watercolor.Texture,
             },
-            Brush = Control(PaintingControl.OilBrush),
-            Hatching = Control(PaintingControl.CharcoalHatching),
-            Smudge = Control(PaintingControl.CharcoalSmudge),
+            Brush = painting.Oil.Brush,
+            Hatching = painting.Charcoal.Hatching,
+            Smudge = painting.Charcoal.Smudge,
         };
     }
 
-    internal ViewportPainting Lower(Option<ViewportPainting> basis) {
-        ViewportPainting seed = basis.IfNone(static () => new ViewportPainting());
-        PaintingMedium medium = (Medium || seed.Medium).IfNone(PaintingMedium.Watercolor);
-        ViewportPainting state = seed with {
-            Enabled = Enabled || seed.Enabled,
-            Medium = Medium || seed.Medium,
-            Tone = Tone || seed.Tone,
+    internal ViewportPainting Lower(ViewportPainting basis) {
+        PaintingMedium medium = (Medium || basis.Medium).IfNone(PaintingMedium.Watercolor);
+        Option<float> For(PaintingMedium own, Option<float> value) => value.Filter(_ => medium == own);
+        return Enabled == Some(value: false) ? new ViewportPainting { Enabled = false } : new ViewportPainting {
+            Enabled = Enabled,
+            Medium = Medium,
+            Tone = Tone,
+            Outlines = Outlines,
+            Details = Details,
+            Color = Color,
+            Paint = Enabled || Medium.Map(static _ => true),
+            Watercolor = new() {
+                SkyTop = SkyTop.Map(VisualStyle.Drawing), SkyBottom = SkyBottom.Map(VisualStyle.Drawing), Pigment = Pigment, Bleed = Bleed,
+                LineStrength = LineStrength.Filter(_ => medium is not PaintingMedium.Charcoal), Paper = For(PaintingMedium.Watercolor, Paper),
+                Looseness = Looseness.Filter(_ => medium is PaintingMedium.Watercolor or PaintingMedium.Charcoal), Texture = For(PaintingMedium.Watercolor, Texture),
+            },
+            Oil = new() { Brush = Brush, Canvas = For(PaintingMedium.Oil, Paper), Looseness = For(PaintingMedium.Oil, Looseness), Detail = For(PaintingMedium.Oil, Texture) },
+            Charcoal = new() {
+                Hatching = Hatching, Smudge = Smudge, Lines = For(PaintingMedium.Charcoal, LineStrength), Paper = For(PaintingMedium.Charcoal, Paper),
+                Texture = For(PaintingMedium.Charcoal, Texture),
+            },
+            Pastel = new() { Paper = For(PaintingMedium.Pastel, Paper), Looseness = For(PaintingMedium.Pastel, Looseness), Texture = For(PaintingMedium.Pastel, Texture) },
         };
-        state = Flag(state, PaintingFeatures.Outlines, Outlines);
-        state = Flag(state, PaintingFeatures.Details, Details);
-        state = Flag(state, PaintingFeatures.Color, Color);
-        state = (Enabled.Exists(static on => on) || Medium.IsSome) ? state.With(PaintingFeatures.Paint, active: true) : state;
-        state = SkyTop.Fold(state, static (held, value) => held.With(PaintingColor.WCSkyTop, VisualStyle.Drawing(value)));
-        state = SkyBottom.Fold(state, static (held, value) => held.With(PaintingColor.WCSkyBottom, VisualStyle.Drawing(value)));
-        state = Put(state, PaintingControl.WCPigment, Pigment);
-        state = Put(state, PaintingControl.WCBleed, Bleed);
-        state = Put(state, medium is PaintingMedium.Charcoal ? PaintingControl.CharcoalLines : PaintingControl.WCLineStrength, LineStrength);
-        state = Put(state, medium switch {
-            PaintingMedium.Oil => PaintingControl.OilCanvas,
-            PaintingMedium.Charcoal => PaintingControl.CharcoalPaper,
-            PaintingMedium.Pastel => PaintingControl.PastelPaper,
-            PaintingMedium.Watercolor => PaintingControl.WCPaper,
-            _ => PaintingControl.WCPaper,
-        }, Paper);
-        state = Put(state, medium switch {
-            PaintingMedium.Oil => PaintingControl.OilLooseness,
-            PaintingMedium.Pastel => PaintingControl.PastelLooseness,
-            PaintingMedium.Watercolor or PaintingMedium.Charcoal => PaintingControl.WCLooseness,
-            _ => PaintingControl.WCLooseness,
-        }, Looseness);
-        state = Put(state, medium switch {
-            PaintingMedium.Oil => PaintingControl.OilDetail,
-            PaintingMedium.Charcoal => PaintingControl.CharcoalTexture,
-            PaintingMedium.Pastel => PaintingControl.PastelTexture,
-            PaintingMedium.Watercolor => PaintingControl.WCTexture,
-            _ => PaintingControl.WCTexture,
-        }, Texture);
-        state = Put(state, PaintingControl.OilBrush, Brush);
-        state = Put(state, PaintingControl.CharcoalHatching, Hatching);
-        return Put(state, PaintingControl.CharcoalSmudge, Smudge);
-
-        static ViewportPainting Flag(ViewportPainting held, PaintingFeatures feature, Option<bool> value)
-            => value.Fold(held, (current, active) => current.With(feature, active));
-
-        static ViewportPainting Put(ViewportPainting held, PaintingControl control, Option<float> value)
-            => value.Fold(held, (current, amount) => current.With(control, amount));
     }
 
     private static int Count<T>(Option<T> value) where T : notnull => value.IsSome ? 1 : 0;
@@ -229,93 +203,80 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
     }
 
     internal long Revision { get; private init; }
-    internal VisualStyle Style => Source.Styled(Edits.Layer(Source)) with {
+    internal VisualStyle Style => Source with {
         Name = Named().Edits.Name,
         Identity = Id,
+        Style = Edits.Applied(Source),
         LinkAmbient = Edits.Lighting.Bind(static light => light.LinkAmbient).IfNone(Source.LinkAmbient),
     };
 
     internal StyleEdits Inherited {
         get {
-            Option<ViewportMaterial> finish = Source.Style.Read(VisualStyle.Finish) || Source.Style.Read(ViewportStyle.FrontFinish);
-            Option<ViewportShadows> shadows = Source.Style.Read(ViewportStyle.Shadows);
-            Option<ViewportSection> section = Source.Style.Read(ViewportStyle.Section);
-            Option<ViewportLighting> lighting = Source.Style.Read(ViewportStyle.Lighting);
-            Option<ViewportGround> ground = Source.Style.Read(ViewportStyle.Ground);
-            Option<ViewportGrid> grid = Source.Style.Read(ViewportStyle.Grid);
-            Option<ViewportLocked> locked = Source.Style.Read(ViewportStyle.LockedObjects);
-            Option<ViewportWorkflow> workflow = Source.Style.Read(ViewportStyle.LinearWorkflow);
-            Option<ViewportScene> scene = Source.Style.Read(ViewportStyle.Scene);
-            Option<ParallelLineShading> parallel = Source.Style.Read(ViewportStyle.ParallelLines);
+            ViewportStyle style = Source.Style;
             return new StyleEdits(Source.Name) {
-                Palette = Source.Style.Read(VisualStyle.Palette),
-                Pen = Source.Style.Read(VisualStyle.Pen),
-                Shade = Source.Style.Read(VisualStyle.Shade),
-                ShadowColor = shadows.Bind(static value => value.Color).Map(VisualStyle.Read),
-                SkylightQuality = shadows.Bind(static value => value.SkylightQuality),
-                ClippedGeometryCasts = shadows.Bind(static value => value.ClippedGeometryCasts),
-                Face = Source.Style.Read(ViewportStyle.Front).Bind(static face => face switch {
-                    ViewportFace.Assigned => Some(StyleFaceMode.Assigned),
-                    ViewportFace.Material => Some(StyleFaceMode.Material),
-                    ViewportFace.Solid => Some(StyleFaceMode.Solid),
-                    ViewportFace.ObjectColor => Some(StyleFaceMode.ObjectColor),
-                    ViewportFace.Culled => Some(StyleFaceMode.Culled),
-                    ViewportFace.MatchFront => None,
+                Palette = style.Palette(),
+                Pen = 1d,
+                Shade = Conversions.Present(style.Shadows.Intensity.IsSome || style.Shadows.Blur.IsSome,
+                    new StyleShadow(style.Shadows.Intensity.IfNone(0), style.Shadows.Blur.IfNone(0d))),
+                ShadowColor = style.Shadows.Color.Map(VisualStyle.Read),
+                SkylightQuality = style.Shadows.SkylightQuality,
+                ClippedGeometryCasts = style.Shadows.ClippedGeometryCasts,
+                Face = style.Front.Source.Bind(static source => source switch {
+                    ViewportFaceSource.Assigned => Some(StyleFaceMode.Assigned),
+                    ViewportFaceSource.Material => Some(StyleFaceMode.Material),
+                    ViewportFaceSource.Solid => Some(StyleFaceMode.Solid),
+                    ViewportFaceSource.Object => Some(StyleFaceMode.ObjectColor),
+                    ViewportFaceSource.Culled => Some(StyleFaceMode.Culled),
+                    _ => None,
                 }),
-                Gloss = finish.Bind(static material => material.Gloss),
-                Transparency = finish.Bind(static material => material.Transparency),
-                Reflectivity = finish.Bind(static material => material.Reflectivity),
-                IndexOfRefraction = finish.Bind(static material => material.IndexOfRefraction),
-                FlatShaded = finish.Bind(static material => material.FlatShaded),
-                Dither = Source.Style.Read(ViewportStyle.Dither),
-                Section = section.Map(static cut => new StyleSection {
-                    FromObjects = cut.FromObjects,
-                    DrawEdges = cut.DrawEdges,
-                    DrawFill = cut.DrawFill,
-                    EdgePixels = cut.Edge.Map(static edge => edge.Pixels),
-                }),
-                Lighting = Some(new StyleLighting {
-                    Scheme = lighting.Bind(static light => light.Scheme),
-                    LinkAmbient = Source.Style.Read(VisualStyle.AmbientLinked) || Some(Source.LinkAmbient),
-                    Ambient = lighting.Bind(static light => light.Ambient).Map(VisualStyle.Read),
-                    PerPixel = lighting.Bind(static light => light.PerPixel),
-                }),
-                Ground = ground.Map(static plane => new StyleGround {
-                    Visible = plane.Visible,
-                    ShadowOnly = plane.ShadowOnly,
-                }),
-                Grid = grid.Map(static held => new StyleGrid {
-                    DrawGrid = held.DrawGrid,
-                    Fade = held.Fade,
-                    CornerRadius = held.CornerRadius,
-                }),
-                Locked = locked.Map(static held => new StyleLocked {
-                    Ghost = held.Ghost,
-                    Transparency = held.Transparency,
-                    Behind = held.Behind,
-                    IncludeLayers = held.IncludeLayers,
-                }),
-                Workflow = workflow.Map(static held => new StyleWorkflow {
-                    Source = held.Source,
-                    Colors = held.Colors,
-                    Textures = held.Textures,
-                    FrameBuffer = held.FrameBuffer,
-                    OutputGamma = held.OutputGamma,
-                }),
-                Scene = scene.Map(static held => new StyleScene {
-                    HonorDrawOrder = held.HonorDrawOrder,
-                    Xray = held.Xray,
-                    PointCloudStyle = held.PointCloudStyle,
-                    PointCloudRadius = held.PointCloudRadius,
-                }),
-                Parallel = Some(new StyleParallel {
-                    Enabled = parallel.IsSome,
-                    Width = parallel.Map(static held => held.WidthInPixels),
-                    Separation = parallel.Map(static held => held.SeparationInLines),
-                    Rotation = parallel.Map(static held => held.RotationInDegrees),
-                }),
-                Painting = Some(Source.Style.Read(ViewportStyle.Painting).Map(StylePainting.From)
-                    .IfNone(static () => new StylePainting { Enabled = false, Medium = PaintingMedium.Watercolor, Tone = PaintingTone.Off })),
+                Gloss = style.Front.Material.Gloss,
+                Transparency = style.Front.Material.Transparency,
+                Reflectivity = style.Front.Material.Reflectivity,
+                IndexOfRefraction = style.Front.Material.IndexOfRefraction,
+                FlatShaded = style.Front.Material.FlatShaded,
+                Dither = style.Effects.Dither,
+                Section = new StyleSection {
+                    FromObjects = style.Section.FromObjects,
+                    DrawEdges = style.Section.DrawEdges,
+                    DrawFill = style.Section.DrawFill,
+                    EdgePixels = style.Section.EdgePixels,
+                },
+                Lighting = new StyleLighting {
+                    Scheme = style.Lighting.Scheme,
+                    LinkAmbient = Source.LinkAmbient,
+                    Ambient = style.Lighting.Ambient.Map(VisualStyle.Read),
+                    PerPixel = style.Lighting.PerPixel,
+                },
+                Ground = new StyleGround { Visible = style.Ground.Visible, ShadowOnly = style.Ground.ShadowOnly },
+                Grid = new StyleGrid { DrawGrid = style.Grid.DrawGrid, Fade = style.Grid.Fade, CornerRadius = style.Grid.CornerRadius },
+                Locked = new StyleLocked {
+                    Ghost = style.Locked.Ghost,
+                    Transparency = style.Locked.Transparency,
+                    Behind = style.Locked.Behind,
+                    IncludeLayers = style.Locked.IncludeLayers,
+                },
+                Workflow = new StyleWorkflow {
+                    Source = style.Workflow.Source,
+                    Colors = style.Workflow.Colors,
+                    Textures = style.Workflow.Textures,
+                    FrameBuffer = style.Workflow.FrameBuffer,
+                    OutputGamma = style.Workflow.OutputGamma,
+                },
+                Scene = new StyleScene {
+                    HonorDrawOrder = style.Scene.HonorDrawOrder,
+                    Xray = style.Scene.Xray,
+                    PointCloudStyle = style.Scene.PointCloudStyle,
+                    PointCloudRadius = style.Scene.PointCloudRadius,
+                },
+                Parallel = new StyleParallel {
+                    Enabled = style.ParallelLines.Enabled || Some(value: false),
+                    Width = style.ParallelLines.Pixels,
+                    Separation = style.ParallelLines.Separation,
+                    Rotation = style.ParallelLines.RotationDegrees,
+                },
+                Painting = style.Painting == new ViewportPainting()
+                    ? new StylePainting { Enabled = false, Medium = PaintingMedium.Watercolor, Tone = PaintingTone.Off }
+                    : StylePainting.From(style.Painting),
             };
         }
     }
@@ -483,212 +444,62 @@ internal sealed record StyleEdits(string Name) {
         }),
     };
 
-    internal ViewportStyle Layer(VisualStyle source) {
-        ViewportStyle linked = new();
-        linked = Palette.Map(value => linked.With(VisualStyle.Palette, value)).IfNone(linked);
-        linked = Pen.Map(value => linked.With(VisualStyle.Pen, value)).IfNone(linked);
-        linked = Shade.Map(value => linked.With(VisualStyle.Shade, value)).IfNone(linked);
-        linked = Lighting.Bind(static light => light.LinkAmbient)
-            .Map(value => linked.With(VisualStyle.AmbientLinked, value)).IfNone(linked);
-        linked = ApplyShadows(linked, source);
-        linked = ApplyFaceAndMaterial(linked, source);
-        linked = Dither.Map(value => linked.With(ViewportStyle.Dither, value)).IfNone(linked);
-        linked = ApplySection(linked, source);
-        linked = ApplyLighting(linked, source);
-        linked = ApplyGround(linked, source);
-        linked = ApplyGrid(linked, source);
-        linked = ApplyLocked(linked, source);
-        linked = ApplyWorkflow(linked, source);
-        linked = ApplyScene(linked, source);
-        linked = ApplyParallel(linked, source);
-        return ApplyPainting(linked, source);
-    }
-
-    private ViewportStyle ApplyShadows(ViewportStyle target, VisualStyle source) {
-        return ShadowColor.IsNone && SkylightQuality.IsNone && ClippedGeometryCasts.IsNone
-            ? target
-            : source.Style.Read(ViewportStyle.Shadows).IsSome
-                ? target.Edited(ViewportStyle.Shadows, Patch)
-                : target.With(ViewportStyle.Shadows, Patch(new ViewportShadows()));
-
-        ViewportShadows Patch(ViewportShadows shadow) => shadow with {
-            Color = ShadowColor.Map(VisualStyle.Drawing) || shadow.Color,
-            SkylightQuality = SkylightQuality || shadow.SkylightQuality,
-            ClippedGeometryCasts = ClippedGeometryCasts || shadow.ClippedGeometryCasts,
+    internal ViewportStyle Applied(VisualStyle source) {
+        bool linkedAmbient = Lighting.Bind(static light => light.LinkAmbient).IfNone(source.LinkAmbient);
+        StylePalette palette = Palette.IfNone(source.Style.Palette);
+        ViewportStyle basis = (linkedAmbient && !source.LinkAmbient
+            ? source.Style with { Lighting = source.Style.Lighting with { Ambient = None } }
+            : source.Style).Recolored(palette, Pen.IfNone(1d), linkedAmbient);
+        return basis + new ViewportStyle {
+            Front = new() {
+                Source = Face.Map(static mode => mode switch {
+                    StyleFaceMode.Assigned => ViewportFaceSource.Assigned,
+                    StyleFaceMode.Material => ViewportFaceSource.Material,
+                    StyleFaceMode.Solid => ViewportFaceSource.Solid,
+                    StyleFaceMode.Culled => ViewportFaceSource.Culled,
+                    _ => ViewportFaceSource.Object,
+                }),
+                Color = Face.Filter(static mode => mode is StyleFaceMode.Solid).Map(_ => palette.Surface.Map(VisualStyle.Drawing).IfNone(System.Drawing.Color.White)),
+                Material = new() {
+                    Diffuse = Face.Filter(static mode => mode is StyleFaceMode.Material).Bind(_ => palette.Surface).Map(VisualStyle.Drawing),
+                    Gloss = Gloss, Transparency = Transparency, Reflectivity = Reflectivity, IndexOfRefraction = IndexOfRefraction, FlatShaded = FlatShaded,
+                },
+            },
+            Shadows = Shade.Map(shade => new ViewportShadows {
+                Visible = basis.Shadows.Visible, Casting = basis.Shadows.Casting, Intensity = shade.Strength, Blur = shade.Softness,
+                SoftEdgeQuality = basis.Shadows.Softened(shade.Softness).SoftEdgeQuality,
+            }).IfNone(static () => new ViewportShadows()) with {
+                Color = ShadowColor.Map(VisualStyle.Drawing),
+                SkylightQuality = SkylightQuality,
+                ClippedGeometryCasts = ClippedGeometryCasts,
+            },
+            Effects = new() { Dither = Dither },
+            Section = Section.Map(static edit => new ViewportSection {
+                FromObjects = edit.FromObjects, DrawEdges = edit.DrawEdges, DrawFill = edit.DrawFill, EdgePixels = edit.EdgePixels,
+            }).IfNone(static () => new ViewportSection()),
+            Lighting = Lighting.Map(edit => new ViewportLighting {
+                Scheme = edit.Scheme, Ambient = edit.Ambient.Filter(_ => !linkedAmbient).Map(VisualStyle.Drawing), PerPixel = edit.PerPixel,
+            }).IfNone(static () => new ViewportLighting()),
+            Ground = Ground.Map(static edit => new ViewportGround { Visible = edit.Visible, ShadowOnly = edit.ShadowOnly }).IfNone(static () => new ViewportGround()),
+            Grid = Grid.Map(static edit => new ViewportGrid { DrawGrid = edit.DrawGrid, Fade = edit.Fade, CornerRadius = edit.CornerRadius }).IfNone(static () => new ViewportGrid()),
+            Locked = Locked.Map(static edit => new ViewportLocked {
+                Ghost = edit.Ghost, Transparency = edit.Transparency.Filter(_ => edit.Ghost != Some(value: false)), Behind = edit.Behind, IncludeLayers = edit.IncludeLayers,
+            }).IfNone(static () => new ViewportLocked()),
+            Workflow = Workflow.Map(static edit => new ViewportWorkflow {
+                Source = edit.Source, Colors = edit.Colors, Textures = edit.Textures, FrameBuffer = edit.FrameBuffer, OutputGamma = edit.OutputGamma,
+            }).IfNone(static () => new ViewportWorkflow()),
+            Scene = Scene.Map(static edit => new ViewportScene {
+                HonorDrawOrder = edit.HonorDrawOrder, Xray = edit.Xray, PointCloudStyle = edit.PointCloudStyle, PointCloudRadius = edit.PointCloudRadius,
+            }).IfNone(static () => new ViewportScene()),
+            ParallelLines = Parallel.Filter(static held => held.HasEdits).Map(edit => edit.Enabled == Some(value: false)
+                ? new ViewportParallelLines { Enabled = false }
+                : new ViewportParallelLines {
+                    Pixels = edit.Width || basis.ParallelLines.Pixels || Some<byte>(1), Separation = edit.Separation || basis.ParallelLines.Separation || Some<byte>(5),
+                    RotationDegrees = edit.Rotation || basis.ParallelLines.RotationDegrees || Some(23),
+                }).IfNone(static () => new ViewportParallelLines()),
+            Painting = Painting.Filter(static held => held.EditCount > 0).Map(edit => edit.Lower(basis.Painting)).IfNone(static () => new ViewportPainting()),
         };
     }
-
-    private ViewportStyle ApplyFaceAndMaterial(ViewportStyle target, VisualStyle source) {
-        bool hasMaterial = Gloss.IsSome || Transparency.IsSome || Reflectivity.IsSome || IndexOfRefraction.IsSome || FlatShaded.IsSome;
-        ViewportMaterial Finish(ViewportMaterial material) => material with {
-            Gloss = Gloss || material.Gloss,
-            Shine = Gloss.IsSome ? None : material.Shine,
-            Transparency = Transparency || material.Transparency,
-            Reflectivity = Reflectivity || material.Reflectivity,
-            IndexOfRefraction = IndexOfRefraction || material.IndexOfRefraction,
-            FlatShaded = FlatShaded || material.FlatShaded,
-            UseObjectTransparency = Transparency.IsSome ? Some(value: false) : material.UseObjectTransparency,
-            UseObjectReflectivity = Reflectivity.IsSome ? Some(value: false) : material.UseObjectReflectivity,
-        };
-        Option<Unicolour> surfaceColor = Palette.Bind(static palette => palette.Surface)
-            || source.Style.Read(VisualStyle.Palette).Bind(static palette => palette.Surface);
-        ViewportMaterial baseFinish = (source.Style.Read(VisualStyle.Finish) || source.Style.Read(ViewportStyle.FrontFinish))
-            .IfNone(static () => new ViewportMaterial());
-        ViewportStyle faced = Face.Match(
-            Some: mode => mode switch {
-                StyleFaceMode.Assigned => target.With(ViewportStyle.Front, new ViewportFace.Assigned()),
-                StyleFaceMode.Material => target.With(ViewportStyle.Front, new ViewportFace.Material(Finish(baseFinish with {
-                    Diffuse = surfaceColor.Map(VisualStyle.Drawing) || baseFinish.Diffuse,
-                }))),
-                StyleFaceMode.Solid => target.With(ViewportStyle.Front, new ViewportFace.Solid(
-                    surfaceColor.Map(VisualStyle.Drawing).IfNone(System.Drawing.Color.White))),
-                StyleFaceMode.ObjectColor => target.With(ViewportStyle.Front, new ViewportFace.ObjectColor()),
-                StyleFaceMode.Culled => target.With(ViewportStyle.Front, new ViewportFace.Culled()),
-                _ => target,
-            },
-            None: () => hasMaterial
-                ? source.Style.Read(VisualStyle.Finish).Match(
-                    Some: material => target.With(VisualStyle.Finish, Finish(material)),
-                    None: () => target.With(ViewportStyle.FrontFinish, Finish(baseFinish)))
-                : target);
-        return Transparency.Exists(static amount => amount > 0d)
-            ? source.Style.Read(ViewportStyle.Scene).IsSome
-                ? faced.Edited(ViewportStyle.Scene, static scene => scene with { Transparent = true })
-                : faced.With(ViewportStyle.Scene, new ViewportScene { Transparent = true })
-            : faced;
-    }
-
-    private ViewportStyle ApplySection(ViewportStyle target, VisualStyle source)
-        => Section.Filter(static held => held.HasEdits).Match(
-            Some: edit => {
-                ViewportSection Patch(ViewportSection cut) => cut with {
-                    FromObjects = edit.FromObjects || cut.FromObjects,
-                    DrawEdges = edit.DrawEdges || cut.DrawEdges,
-                    DrawFill = edit.DrawFill || cut.DrawFill,
-                    Edge = edit.EdgePixels.Match(
-                        Some: pixels => Some(cut.Edge.Map(edge => edge with { Pixels = pixels })
-                            .IfNone(() => new ViewportStroke(System.Drawing.Color.FromArgb(36, 40, 46), pixels))),
-                        None: () => cut.Edge),
-                };
-                return source.Style.Read(ViewportStyle.Section).IsSome
-                    ? target.Edited(ViewportStyle.Section, Patch)
-                    : target.With(ViewportStyle.Section, Patch(new ViewportSection()));
-            },
-            None: () => target);
-
-    private ViewportStyle ApplyLighting(ViewportStyle target, VisualStyle source)
-        => Lighting.Filter(static held => held.Scheme.IsSome || held.Ambient.IsSome || held.PerPixel.IsSome).Match(
-            Some: edit => {
-                bool linkedAmbient = edit.LinkAmbient.IfNone(source.LinkAmbient);
-                ViewportLighting Patch(ViewportLighting light) => light with {
-                    Scheme = edit.Scheme || light.Scheme,
-                    Ambient = !linkedAmbient && edit.Ambient.IsSome ? edit.Ambient.Map(VisualStyle.Drawing) : light.Ambient,
-                    PerPixel = edit.PerPixel || light.PerPixel,
-                };
-                return source.Style.Read(ViewportStyle.Lighting).IsSome
-                    ? target.Edited(ViewportStyle.Lighting, Patch)
-                    : target.With(ViewportStyle.Lighting, Patch(new ViewportLighting()));
-            },
-            None: () => target);
-
-    private ViewportStyle ApplyGround(ViewportStyle target, VisualStyle source)
-        => Ground.Filter(static held => held.HasEdits).Match(
-            Some: edit => {
-                ViewportGround Patch(ViewportGround plane) => plane with {
-                    Visible = edit.Visible || plane.Visible,
-                    ShadowOnly = edit.ShadowOnly || plane.ShadowOnly,
-                };
-                return source.Style.Read(ViewportStyle.Ground).IsSome
-                    ? target.Edited(ViewportStyle.Ground, Patch)
-                    : target.With(ViewportStyle.Ground, Patch(new ViewportGround()));
-            },
-            None: () => target);
-
-    private ViewportStyle ApplyGrid(ViewportStyle target, VisualStyle source)
-        => Grid.Filter(static held => held.HasEdits).Match(
-            Some: edit => {
-                ViewportGrid Patch(ViewportGrid grid) => grid with {
-                    UseDocumentGrid = false,
-                    DrawGrid = edit.DrawGrid || grid.DrawGrid,
-                    Fade = edit.Fade || grid.Fade,
-                    CornerRadius = edit.CornerRadius || grid.CornerRadius,
-                };
-                return source.Style.Read(ViewportStyle.Grid).IsSome
-                    ? target.Edited(ViewportStyle.Grid, Patch)
-                    : target.With(ViewportStyle.Grid, Patch(new ViewportGrid()));
-            },
-            None: () => target);
-
-    private ViewportStyle ApplyLocked(ViewportStyle target, VisualStyle source)
-        => Locked.Filter(static held => held.HasEdits).Match(
-            Some: edit => {
-                ViewportLocked Patch(ViewportLocked held) => held with {
-                    Ghost = edit.Ghost || held.Ghost,
-                    Transparency = edit.Ghost.Exists(static on => !on) ? None : edit.Transparency || held.Transparency,
-                    Behind = edit.Behind || held.Behind,
-                    IncludeLayers = edit.IncludeLayers || held.IncludeLayers,
-                };
-                return source.Style.Read(ViewportStyle.LockedObjects).IsSome
-                    ? target.Edited(ViewportStyle.LockedObjects, Patch)
-                    : target.With(ViewportStyle.LockedObjects, Patch(new ViewportLocked()));
-            },
-            None: () => target);
-
-    private ViewportStyle ApplyWorkflow(ViewportStyle target, VisualStyle source)
-        => Workflow.Filter(static held => held.HasEdits).Match(
-            Some: edit => {
-                ViewportWorkflow Patch(ViewportWorkflow held) => held with {
-                    Source = edit.Source || (edit.OutputGamma.IsSome ? Some(DisplayPipelineAttributes.LinearWorkflowUsages.Custom) : held.Source),
-                    Colors = edit.Colors || held.Colors,
-                    Textures = edit.Textures || held.Textures,
-                    FrameBuffer = edit.FrameBuffer || held.FrameBuffer,
-                    InputGamma = edit.OutputGamma || held.InputGamma,
-                    OutputGamma = edit.OutputGamma || held.OutputGamma,
-                };
-                return source.Style.Read(ViewportStyle.LinearWorkflow).IsSome
-                    ? target.Edited(ViewportStyle.LinearWorkflow, Patch)
-                    : target.With(ViewportStyle.LinearWorkflow, Patch(new ViewportWorkflow()));
-            },
-            None: () => target);
-
-    private ViewportStyle ApplyScene(ViewportStyle target, VisualStyle source)
-        => Scene.Filter(static held => held.HasEdits).Match(
-            Some: edit => {
-                ViewportScene Patch(ViewportScene held) => held with {
-                    HonorDrawOrder = edit.HonorDrawOrder || held.HonorDrawOrder,
-                    Xray = edit.Xray || held.Xray,
-                    PointCloudStyle = edit.PointCloudStyle || held.PointCloudStyle,
-                    PointCloudRadius = edit.PointCloudRadius || held.PointCloudRadius,
-                };
-                return source.Style.Read(ViewportStyle.Scene).IsSome
-                    ? target.Edited(ViewportStyle.Scene, Patch)
-                    : target.With(ViewportStyle.Scene, Patch(new ViewportScene()));
-            },
-            None: () => target);
-
-    private ViewportStyle ApplyParallel(ViewportStyle target, VisualStyle source)
-        => Parallel.Filter(static held => held.HasEdits).Match(
-            Some: edit => edit.Enabled.Exists(static on => !on)
-                ? target.Reset(ViewportStyle.ParallelLines).With(ViewportStyle.Effects, ParallelLineShading.Enabled.Set(value: false))
-                : target.With(ViewportStyle.ParallelLines, source.Style.Read(ViewportStyle.ParallelLines).Match(
-                    Some: held => new ParallelLineShading(
-                        edit.Width.IfNone(held.WidthInPixels),
-                        edit.Separation.IfNone(held.SeparationInLines),
-                        edit.Rotation.IfNone(held.RotationInDegrees)),
-                    None: () => new ParallelLineShading(
-                        edit.Width.IfNone(1),
-                        edit.Separation.IfNone(5),
-                        edit.Rotation.IfNone(23)))),
-            None: () => target);
-
-    private ViewportStyle ApplyPainting(ViewportStyle target, VisualStyle source)
-        => Painting.Filter(static held => held.EditCount > 0).Match(
-            Some: edit => edit.Enabled.Exists(static on => !on)
-                ? source.Style.Read(ViewportStyle.Painting).IsSome
-                    ? target.With(ViewportStyle.Painting, new ViewportPainting { Enabled = false })
-                    : target.Reset(ViewportStyle.Painting)
-                : target.With(ViewportStyle.Painting, edit.Lower(source.Style.Read(ViewportStyle.Painting))),
-            None: () => target);
 
     private static Option<T> Merge<T>(Option<T> top, Option<T> low, Func<T, T, T> combine) where T : notnull
         => top.Match(

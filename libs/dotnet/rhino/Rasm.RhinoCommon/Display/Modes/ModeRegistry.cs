@@ -30,7 +30,7 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
                 from current in ModeStore.Runtime(Id)
                 let previous = Prior.Bind(static profile => profile.Native).IfNone(ModeNativeProfile.Empty)
                 let observed = current.ChangesFrom(baseline).With(current.Selected(ModeStore.Authored(Id)))
-                let edited = Runtime.Selected(Mode.Appearance.Runtime).ChangesFrom(previous)
+                let edited = Runtime.Selected(Mode.Stated().Runtime).ChangesFrom(previous)
                 select previous.With(observed).Rebasing(previous, Runtime).With(edited);
 
         internal IO<Option<Guid>> Commit()

@@ -52,7 +52,7 @@ internal static class ModeStore {
     private static unsafe IO<Unit> Defaults(DisplayModeDescription draft)
         => IO.lift(() => Native.Value<Unit>(draft.Id, _ => HostNative.rhino_display_mode_draft_defaults((void*)Pointer(draft)), draft));
 
-    private static IO<ModeTable> Rows(DisplayModeDescription draft)
+    internal static IO<ModeTable> Rows(DisplayModeDescription draft)
         => Native.Available ? NativeKeys(draft.Id, draft: draft) : Exported(draft);
 
     private static IO<ModeNativeProfile> Runtime(DisplayModeDescription draft)
@@ -69,12 +69,6 @@ internal static class ModeStore {
     private static IO<Unit> Edited(DisplayModeDescription draft, Seq<Step<DisplayModeDescription>> steps)
         => steps.IsEmpty ? unitIO : EditStage.InPlace<DisplayModeDescription>().Apply(draft, steps).Map(unit);
 
-    private static IO<Unit> Edited(DisplayModeDescription draft, DisplayModeDefinition mode, Option<ModeTable> seed = default)
-        => mode.Appearance.NeedsBasisDraft
-            ? WithBasis(mode.Base, mode.Basis, basis =>
-                seed.Traverse(rows => Overlay(basis, rows)).As().Map(unit) >> Edited(draft, mode.Appearance.Steps(basis)))
-            : Edited(draft, mode.Appearance.Steps(basis: null));
-
     private static IO<Unit> Overlay(DisplayModeDescription draft, ModeTable table)
         => table.Rows.IsEmpty ? unitIO : WriteRows(draft.Id, table, draft);
 
@@ -87,13 +81,14 @@ internal static class ModeStore {
             from seeded in basis.Traverse(rows => Overlay(origin, rows)).As()
             from source in Rows(origin)
             from baseline in Runtime(origin)
-            from updated in Edited(origin, mode, basis)
-            from typed in mode.Appearance.HasSteps ? Rows(origin) : IO.pure(source)
-            from patch in IO.lift(() => mode.Overrides(typed, source, package))
+            let stated = mode.Stated()
+            from updated in Edited(origin, stated.Steps)
+            from typed in stated.Steps.IsEmpty ? IO.pure(source) : Rows(origin)
+            from patch in IO.lift(() => mode.Overrides(typed, package))
             from overlaid in Native.Available ? Overlay(origin, patch.Table) : unitIO
             from canonical in patch.Table.Rows.IsEmpty || !Native.Available ? IO.pure(typed.With(patch.Table)) : Rows(origin)
             from native in Runtime(origin)
-            let appearance = native.ChangesFrom(baseline).With(native.Selected(mode.Appearance.Runtime))
+            let appearance = native.ChangesFrom(baseline).With(native.Selected(stated.Runtime))
             from result in body(origin, canonical, appearance, patch)
             select result);
 
@@ -105,7 +100,7 @@ internal static class ModeStore {
 
     internal static IO<T> Detached<T>(DisplayModeDefinition mode, ModeTable table, ModeNativeProfile runtime, Func<DisplayModeDescription, IO<T>> body)
         => WithBasis(mode.Base, mode.Basis, draft =>
-            Edited(draft, mode) >>
+            Edited(draft, mode.Stated().Steps) >>
             Overlay(draft, new ModeTable(table.Rows.Filter(static (key, _) => !key.IsRegistration))) >>
             runtime.Write(draft) >> body(draft));
 
