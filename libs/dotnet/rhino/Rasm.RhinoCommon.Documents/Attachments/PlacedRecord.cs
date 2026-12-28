@@ -162,7 +162,7 @@ public static class PlacedRecord {
     internal static IO<Unit> Load(Func<IEnumerable<InstanceDefinition>> blocks) {
         return IO.lift(() => toSeq(blocks().DistinctBy(static block => block.Id).Where(Unread)).Strict()).OnMainThread.Bind(static unread => unread.IterM(static block => (
                 IO.lift(() => FilePath.From(block.SourceArchive)).Bind(path => Archives.Use(path,
-                    read => IO.lift(() => Matched(read.Model, block, Conversions.Rows(read.Model.Objects).Filter(static item => !item.Attributes.IsInstanceDefinitionObject).Strict())).OnMainThread,
+                    model => IO.lift(() => Matched(model, block, Conversions.Rows(model.Objects).Filter(static item => !item.Attributes.IsInstanceDefinitionObject).Strict())).OnMainThread,
                     Some((File3dm.TableTypeFilter.InstanceDefinition | File3dm.TableTypeFilter.ObjectTable, File3dm.ObjectTypeFilter.Any))))
                 | @catch(static error => !error.IsCancellation, static _ => IO.pure(Seq<(Guid Member, Guid Name)>())))
             .Bind(named => IO.lift(() => {

@@ -17,8 +17,6 @@ namespace Rasm.RhinoCommon.Documents.Files;
 
 public readonly union ArchiveSource(FilePath, ReadOnlyMemory<byte>);
 
-public sealed record ArchiveRead(File3dm Model, Option<string> Log);
-
 public sealed record ArchiveHeader(FilePath Path) {
     public IO<int> Version => Read<int>(static path => File3dm.ReadArchiveVersion(path) is > 0 and var version ? version : Fault.Of(RhinoReason.Unreadable, path));
 
@@ -63,8 +61,8 @@ public sealed record ArchiveAddress(FilePath Path, bool ReadOnly = false) : Stor
                 ? Archives.Opened(Path, Some((Tables: File3dm.TableTypeFilter.UserTable, Objects: File3dm.ObjectTypeFilter.None)))
                 : (IO.lift(() => File.GetAttributes(Path)).OffMainThread.Map(static _ => true)
                         | @catch(static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(value: false)))
-                    .Bind(present => present ? Archives.Opened(Path) : IO.lift(static () => new ArchiveRead(new File3dm(), None))))
-            .Map(StoreInterpreter (read) => new ArchiveInterpreter(now, Path, read.Model, ReadOnly));
+                    .Bind(present => present ? Archives.Opened(Path) : IO.lift(static () => new File3dm())))
+            .Map(StoreInterpreter (model) => new ArchiveInterpreter(now, Path, model, ReadOnly));
 }
 
 internal sealed class ArchiveInterpreter : UserTextInterpreter {
@@ -106,26 +104,24 @@ public static class Archives {
 
     // --- [SCOPES]
 
-    internal static IO<ArchiveRead> Opened(ArchiveSource source, Option<(File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects)> filter = default)
+    internal static IO<File3dm> Opened(ArchiveSource source, Option<(File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects)> filter = default)
         => (source switch {
-            FilePath path => path.Existing.Bind(_ => IO.lift(() => filter.Match<(File3dm? Model, string Log)>(
-                Some: held => (File3dm.ReadWithLog(path, held.Tables, held.Objects, out string log), log),
-                None: () => (File3dm.ReadWithLog(path, out string log), log)) switch {
-                    ( { } model, var log) => Fin.Succ(new ArchiveRead(model, Conversions.Present(log))),
-                    (null, var log) => Fault.Of(IsNewer(path) ? RhinoReason.Newer : RhinoReason.Unreadable, path, inner: Error.New(log)),
-                })),
+            FilePath path => path.Existing.Bind(_ => IO.lift(() => filter
+                .Match(Some: held => Optional(File3dm.Read(path, held.Tables, held.Objects)), None: () => Optional(File3dm.Read(path)))
+                .Match<Fin<File3dm>>(Some: static model => model, None: () => IsNewer(path)
+                    ? Fault.Of(RhinoReason.Newer, path)
+                    : Fault.Of(RhinoReason.Unreadable, path, inner: Error.New(File3dm.ReadArchiveVersion(path) > 0 ? "The archive is damaged or cut short" : "The file holds no archive of Rhino"))))),
             ReadOnlyMemory<byte> bytes => IO.lift(() => Fault.Unless(filter.IsNone, RhinoReason.Unsupported, filter).Bind(_ => Optional(File3dm.FromByteArray(
                     MemoryMarshal.TryGetArray(bytes, out ArraySegment<byte> segment) && segment.Array is { } array && array.Length == bytes.Length ? array : bytes.ToArray()))
-                .Map(static model => new ArchiveRead(model, None))
                 .ToFin(Fault.Of(RhinoReason.Unreadable, bytes.Length)))),
         }).OffMainThread;
 
     public static IO<T> Use<T>(
-        ArchiveSource source, Func<ArchiveRead, IO<T>> body, Option<(File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects)> filter = default)
-        => use(Opened(source, filter), static read => IO.lift(read.Model.Dispose)).Bind(body).Bracket();
+        ArchiveSource source, Func<File3dm, IO<T>> body, Option<(File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects)> filter = default)
+        => use(Opened(source, filter)).Bind(body).Bracket();
 
     public static IO<T> Edit<T>(FilePath path, Func<File3dm, IO<T>> edit, Option<File3dmWriteOptions> options = default)
-        => Use(path, read => edit(read.Model).Bind(value => Write(read.Model, path, options).Map(_ => value)));
+        => Use(path, model => edit(model).Bind(value => Write(model, path, options).Map(_ => value)));
 
     // --- [WRITES]
 
