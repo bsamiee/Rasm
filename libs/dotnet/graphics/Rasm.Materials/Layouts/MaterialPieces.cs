@@ -372,8 +372,8 @@ public sealed record MaterialPiece {
     [Description("Sides of that unit. Its depth is 0 where the design states none")]
     public required (double Length, double Height, double Depth) Size { get; init; }
 
-    [Description("Extra length and height at the back of the wall, zero for a square unit")]
-    public (double Length, double Height) Splay { get; init; }
+    [Description("Meters each side extends outward at the back from its place at the face, negative where it draws in. Left to right follows Along, foot to head a quarter turn counterclockwise")]
+    public (double Left, double Right, double Foot, double Head) Splay { get; init; }
 
     [Description("Distance it reaches in from its face, less than the unit where it was split behind it")]
     public double Depth { get; init; }
@@ -661,7 +661,8 @@ internal static unsafe class LayoutReading {
             Element = unit.element, Part = (int)unit.piece, Face = (int)unit.region,
             Place = new(unit.address[0], unit.address[1], unit.address[2], unit.zone), Zone = Optional(zones.GetValueOrDefault(unit.zone)),
             Kind = Entry(kinds, unit.kind), Lot = Entry(lots, unit.lot), Standing = unit.standing,
-            Middle = middle, Along = along, Size = (unit.size.X, unit.size.Y, unit.depth), Splay = (unit.splay.X, unit.splay.Y), Depth = unit.piece_depth, Projection = unit.projection,
+            Middle = middle, Along = along, Size = (unit.size.X, unit.size.Y, unit.depth), Depth = unit.piece_depth, Projection = unit.projection,
+            Splay = (unit.splay.X, unit.splay.Y, unit.splay.Z, unit.splay.W),
             Stock = unit.stock.X > 0f ? Some(((double)unit.stock.X, (double)unit.stock.Y, (double)unit.stock.Z)) : None,
             Outline = traced ? Traced() : ArcPolygon.Rectangle(-unit.size.X / 2d, -unit.size.Y / 2d, unit.size.X / 2d, unit.size.Y / 2d).Placed(middle, along),
             IsTraced = traced,

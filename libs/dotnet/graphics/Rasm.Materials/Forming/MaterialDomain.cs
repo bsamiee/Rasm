@@ -117,8 +117,8 @@ public sealed record DrawnUnit(
     [Description("Distance its face stands out from the wall, below 0 where it is set back")]
     public UnitsNet.Length Projection { get; init; } = UnitsNet.Length.Zero;
 
-    [Description("Extra length and height in meters at the back of the wall, zero for a square unit")]
-    public (double Length, double Height) Splay { get; init; }
+    [Description("Meters each side extends outward at the back from its place at the face, negative where it draws in. Left to right follows Along, foot to head a quarter turn counterclockwise")]
+    public (double Left, double Right, double Foot, double Head) Splay { get; init; }
 
     [Description("Middle, direction and sides in meters of the whole unit it was cut from. Omit to take them from the area of the outline")]
     public Option<(Complex Middle, Complex Along, (double Length, double Height, double Depth) Size)> Whole { get; init; }
@@ -136,7 +136,7 @@ public sealed record DrawnUnit(
             middle = new((float)middle.Real, (float)middle.Imaginary), along = new((float)along.Real, (float)along.Imaginary),
             size = new((float)size.Length, (float)size.Height), depth = (float)size.Depth, standing = (float)Standing,
             projection = (float)Projection.Meters, element = Element.IfNone((uint)index + 1u), zone = place.Zone,
-            splay = new((float)Splay.Length, (float)Splay.Height),
+            splay = new((float)Splay.Left, (float)Splay.Right, (float)Splay.Foot, (float)Splay.Head),
             kind = Kind.Map(static kind => kind.Number).IfNone(0u), lot = Lot.Map(static lot => lot.Number).IfNone(0u),
         };
         (unit.address[0], unit.address[1], unit.address[2]) = (place.Along, place.Course, place.Leaf);
