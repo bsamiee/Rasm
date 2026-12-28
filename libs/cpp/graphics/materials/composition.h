@@ -19,6 +19,14 @@ typedef struct material_contribution {
 
 ROWS(material_contribution);
 
+typedef struct ROLE(wear, 0.2F) material_adjustment {
+    material_property property MEANING("Stored property it states. An age of 0 is a face laid or cleaned just now");
+    field_operation operation MEANING("How the value meets what the surface holds");
+    packed_float4 value MEANING("Value in the unit of that property, one number for each of its lanes");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area it holds on");
+    STAGE
+} material_adjustment;
+
 typedef struct ROLE(join, 1.0F) material_mixture {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area the second material takes");
     float contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Sharpness of the border, from a gradual blend at 0 to a cut at 1");
@@ -37,10 +45,11 @@ typedef struct ROLE(join, 1.0F) material_layer {
     JOIN
 } material_layer;
 
-static_assert(sizeof(material_contribution) == 8U && sizeof(material_mixture) == 32U && sizeof(material_layer) == 32U);
+static_assert(sizeof(material_contribution) == 8U && sizeof(material_adjustment) == 28U && sizeof(material_mixture) == 32U && sizeof(material_layer) == 32U);
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/fields/reading.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/field.h"
@@ -66,133 +75,101 @@ struct Surface_rows {
 
 // --- [CONTRIBUTIONS]
 
-static inline auto surface_lanes(const uint property) -> uint {
-    switch (property) {
-    case material_property_base:
-    case material_property_conductor:
-    case material_property_specular:
-    case material_property_transmission:
-    case material_property_subsurface:
-    case material_property_coat:
-    case material_property_fuzz:
-    case material_property_emission:
-    case material_property_haze:
-    case material_property_fluorescence:
-    case material_property_metamerism:
-        return 4U;
-    case material_property_edge_tint:
-    case material_property_scattering:
-    case material_property_subsurface_radius:
-        return 3U;
-    case material_property_anisotropy:
-    case material_property_haze_anisotropy:
-    case material_property_coat_anisotropy:
-    case material_property_fluorescence_band:
-    case material_property_fuzz_lean:
-        return 2U;
-    }
-    return 1U;
+static inline auto mixed_by(const Dual<2> first, const Dual<2> second, const Dual<2>& share) -> Dual<2> { return mix(first, second, share); }
+
+static inline auto mixed_by(const Differential first, const Differential second, const Dual<2>& share) -> Differential { return mix(first.field(), second.field(), share); }
+
+static inline auto mixed_by(const Filtered first, const Filtered second, const Dual<2>& share) -> Filtered { return mix(first.field(), second.field(), share); }
+
+template <typename T>
+static inline auto mixed_by(const T first, const T second, const Dual<2>& share) -> T {
+    return metal::mix(first, second, share.value);
 }
+
+static inline auto restored(const Field_sample sample, const float) -> float { return sample.value.x; }
+
+static inline auto restored(const Field_sample sample, const float2) -> float2 { return sample.value.xy; }
+
+static inline auto restored(const Field_sample sample, const Dual<2>) -> Dual<2> { return sample.lane(field_lane_x); }
+
+static inline auto restored(const Field_sample sample, const Differential) -> Differential { return sample.lane(field_lane_x); }
+
+static inline auto restored(const Field_sample sample, const Filtered) -> Filtered { return sample.lane(field_lane_x); }
+
+static inline auto spread_of(const Surface_state first, const Surface_state second, const float4 share, const float4 occupied) -> float4 {
+    const float4 step = second.spreading() - first.spreading();
+    return ((1.0F - share) * (1.0F - share) + occupied) * first.spread + (share * share + occupied) * second.spread + occupied * step * step;
+}
+
+#define HELD_POINTER(name, number, lanes, start, weight, type, member, ...) , &Surface_state::member
+#define HELD_GIVEN(name, number, lanes, start, weight, type, member, ...) , weight(material_property_##name, held.member, second.member)
+#define HELD_STATED(name, number, lanes, start, weight, type, member, ...) , restored(sample, held.member)
 
 [[gnu::always_inline]] inline auto material_contribution::joined(const Surface_state held, const Surface_state second, const Dual<2> share, const Dual<2> lift) const -> Surface_state {
     constexpr uint lanes = sizeof(float4) / sizeof(float);
     const uint named = uint(property);
     const bool replaces = operation == field_operation_over;
     const bool counted = operation == field_operation_sum || operation == field_operation_difference;
-    const bool relief = named == uint(material_property_height);
     const auto meeting = [&](const Field_sample own, const Field_sample other, const Field_sample by) {
         const field_combination met{
             .operation = operation, .first = 1U, .second = 2U, .mask = 3U, .first_lane = field_lane_each, .second_lane = field_lane_each, .mask_lane = field_lane_each, .share = 1.0F
         };
         return met(Field_site(held.site), Sample_meeting{own, other, by});
     };
-    const auto mixed_by = [&](const Dual<2> own, const Dual<2> other) { return replaces ? mix(own, other, share) : meeting(own, other, share).lane(field_lane_x); };
-    const auto field = [&](const uint wanted, const Dual<2> own, const Dual<2> other) { return named == wanted ? mixed_by(own, other) : own; };
-    const auto taken = [&](const uint wanted, const auto own, const auto other) { return named == wanted && share.value > 0.5F ? other : own; };
+    const auto met = [&](const auto own, const auto other) { return replaces ? mixed_by(own, other, share) : restored(meeting(sample_of(own), sample_of(other), share), own); };
     const auto faced = [&] {
         const uint row = named / lanes;
         const uint4 lane = uint4(0U, 1U, 2U, 3U) + row * lanes;
-        const bool4 given = lane >= named && lane < named + surface_lanes(named);
+        const bool4 given = lane >= named && lane < named + material_property_lanes(named);
         Surface_rows rows = *reinterpret_cast<const thread Surface_rows*>(&held.surface);
         const float4 own = rows.held[row];
         const float4 other = reinterpret_cast<const thread Surface_rows*>(&second.surface)->held[row];
         rows.held[row] = metal::select(own, replaces ? other : meeting(Field_sample(own), Field_sample(other), Field_sample(float4(1.0F))).value, given);
-        return phase_mixed(held.surface, *reinterpret_cast<const thread metal_surface_properties*>(&rows), share.value);
-    };
-    const auto banded = [&] {
         const bool measured = replaces && held.conductor.total() + second.conductor.total() > 0.0F;
-        return measured ? mix(held.metal_bands(), second.metal_bands(), share.value) : Band_spectrum();
+        const auto alloyed = [&] { return measured ? mix(held.metal_bands(), second.metal_bands(), share.value) : Band_spectrum(); };
+        return held.with<&Surface_state::surface, &Surface_state::conductor>(
+            phase_mixed(held.surface, *reinterpret_cast<const thread metal_surface_properties*>(&rows), share.value), named == uint(material_property_conductor) ? alloyed() : held.conductor);
     };
-    const Dual<2> raised = second.height + (counted ? Dual<2>() : lift);
-    const Dual<2> height = field(material_property_height, held.height, raised);
-    const auto filmed = [&] { return counted ? mixed_by(held.coat, raised) : height + (held.coat - held.height).without_unresolved_variance(); };
-    const auto way = [](const float2 moved) { return Field_sample(float4(moved, 0.0F, 0.0F)); };
-    const auto moved = [&] { return replaces ? metal::mix(held.displacement, second.displacement, share.value) : meeting(way(held.displacement), way(second.displacement), share).value.xy; };
-    const auto varied = [&](const uint wanted, const auto number, const auto variance) {
-        const auto sampled = [&](const thread Surface_state& side) { return Dual<2>(side.*number, float2(0.0F), metal::float2x2(0.0F), side.spread.*variance); };
-        return field(wanted, sampled(held), sampled(second));
+    const auto relieved = [&] {
+        const Dual<2> raised = second.height + (counted ? Dual<2>() : lift);
+        const Dual<2> height = met(held.height, raised);
+        const auto moved = held.with<&Surface_state::height, &Surface_state::coat>(height, counted ? met(held.coat, raised) : height + (held.coat - held.height).without_unresolved_variance());
+        return replaces ? moved.with<&Surface_state::recess, &Surface_state::recess_extent>(mix(held.recess, second.recess, share), share.value > 0.5F ? second.recess_extent : held.recess_extent)
+                        : moved;
     };
-    const Dual<2> oxide = varied(material_property_oxide, &Surface_state::oxide, &Surface_spread::oxide);
-    const Dual<2> deposit = varied(material_property_deposit, &Surface_state::deposit, &Surface_spread::deposit);
-    const Dual<2> wear = varied(material_property_wear, &Surface_state::wear, &Surface_spread::wear);
-    const Dual<2> heat = varied(material_property_heat, &Surface_state::heat, &Surface_spread::heat);
-    const auto given = [&](const uint fine, const uint coarse, const float2 own, const float2 other) { return float2(field(fine, own.x, other.x).value, field(coarse, own.y, other.y).value); };
-    const shading::Flakes flakes{
-        given(material_property_glint_density, material_property_coarse_glint_density, held.flakes.density, second.flakes.density),
-        given(material_property_glint_roughness, material_property_coarse_glint_roughness, held.flakes.roughness, second.flakes.roughness),
-        field(material_property_coarse_glint_share, held.flakes.coarse, second.flakes.coarse).value
+    const auto glinting = [&](const uint fine, const uint coarse, const float2 own, const float2 other) {
+        return metal::select(own, float2(met(own.x, other.x), met(own.y, other.y)), bool2(named == fine, named == coarse));
     };
-    return held.with<&Surface_state::surface,
-        &Surface_state::conductor,
-        &Surface_state::height,
-        &Surface_state::coat,
-        &Surface_state::recess,
-        &Surface_state::recess_extent,
-        &Surface_state::displacement,
-        &Surface_state::pores,
-        &Surface_state::cells,
-        &Surface_state::pore_depth,
-        &Surface_state::moisture,
-        &Surface_state::moisture_ior,
-        &Surface_state::hardness,
-        &Surface_state::oxide,
-        &Surface_state::deposit,
-        &Surface_state::wear,
-        &Surface_state::heat,
-        &Surface_state::spread,
-        &Surface_state::age,
-        &Surface_state::edge,
-        &Surface_state::gap,
-        &Surface_state::leveled,
-        &Surface_state::element,
-        &Surface_state::constituent,
-        &Surface_state::lot,
-        &Surface_state::flakes>(named < uint(material_property_height) ? faced() : held.surface,
-        named == uint(material_property_conductor) ? banded() : held.conductor,
-        height,
-        relief ? filmed() : field(material_property_coat_height, held.coat, second.coat + (counted ? Dual<2>() : lift)),
-        relief && replaces ? mix(held.recess, second.recess, share) : field(material_property_recess, held.recess, second.recess),
-        relief && replaces && share.value > 0.5F ? second.recess_extent : held.recess_extent,
-        named == uint(material_property_displacement) ? moved() : held.displacement,
-        field(material_property_pores, held.pores, second.pores),
-        field(material_property_pores, held.cells.field(), second.cells.field()),
-        field(material_property_pore_depth, held.pore_depth, second.pore_depth),
-        field(material_property_moisture, held.moisture.field(), second.moisture.field()),
-        taken(material_property_moisture, held.moisture_ior, second.moisture_ior),
-        field(material_property_hardness, held.hardness, second.hardness),
-        oxide.value,
-        deposit.value,
-        wear.value,
-        heat.value,
-        Surface_spread{oxide.variance, deposit.variance, wear.variance, heat.variance},
-        taken(material_property_age, held.age, second.age),
-        taken(material_property_edge_distance, held.edge, second.edge),
-        taken(material_property_joint_width, held.gap, second.gap),
-        field(material_property_leveled, held.leveled.field(), second.leveled.field()),
-        taken(material_property_element, held.element, second.element),
-        taken(material_property_constituent, held.constituent, second.constituent),
-        taken(material_property_lot, held.lot, second.lot),
-        flakes);
+    const auto stated = [&] {
+        const auto area = [&](const uint wanted, const auto own, const auto other) { return named == wanted ? met(own, other) : own; };
+        const auto front = [&](const uint wanted, const auto own, const auto other) { return named == wanted && share.value > 0.5F ? other : own; };
+        const auto own = front;
+        const auto solid = area;
+        const auto open = area;
+        const auto fired = area;
+        const auto deeper = area;
+        const float4 changed = float4(uint4(material_property_oxide, material_property_deposit, material_property_wear, material_property_heat) == named) * float(replaces);
+        return held.with<&Surface_state::cells,
+            &Surface_state::moisture_ior,
+            &Surface_state::spread,
+            &Surface_state::element,
+            &Surface_state::constituent,
+            &Surface_state::lot,
+            &Surface_state::flakes MATERIAL_PROPERTIES(HELD_POINTER, NOTHING, NOTHING),
+            &Surface_state::coat>(area(material_property_pores, held.cells, second.cells),
+            front(material_property_moisture, held.moisture_ior, second.moisture_ior),
+            spread_of(held, second, share.value * changed, share.variance * changed),
+            front(material_property_element, held.element, second.element),
+            front(material_property_constituent, held.constituent, second.constituent),
+            front(material_property_lot, held.lot, second.lot),
+            shading::Flakes{
+                glinting(material_property_glint_density, material_property_coarse_glint_density, held.flakes.density, second.flakes.density),
+                glinting(material_property_glint_roughness, material_property_coarse_glint_roughness, held.flakes.roughness, second.flakes.roughness),
+                area(material_property_coarse_glint_share, held.flakes.coarse, second.flakes.coarse)
+            } MATERIAL_PROPERTIES(HELD_GIVEN, NOTHING, NOTHING),
+            area(material_property_coat_height, held.coat, second.coat + (counted ? Dual<2>() : lift)));
+    };
+    return named < uint(material_property_height) ? faced() : named == uint(material_property_height) ? relieved() : stated();
 }
 
 [[gnu::always_inline]] static inline auto contributed(const material_contribution_rows gives, const Surface_state held, const Surface_state second, const Dual<2> share, const Dual<2> lift = 0.0F)
@@ -203,106 +180,83 @@ static inline auto surface_lanes(const uint property) -> uint {
     });
 }
 
+[[gnu::always_inline]] inline auto material_adjustment::operator()(const Surface_state held) const -> Surface_state {
+    const float4 lanes(value);
+    const Field_sample sample(lanes);
+    const uint first = uint(property) % 4U;
+    Surface_rows rows = {};
+    rows.held[metal::min(uint(property) / 4U, uint(sizeof(Surface_rows) / sizeof(float4)) - 1U)] =
+        float4(lanes[(4U - first) % 4U], lanes[(5U - first) % 4U], lanes[(6U - first) % 4U], lanes[(7U - first) % 4U]);
+    const Surface_state wanted = held.with<&Surface_state::surface,
+        &Surface_state::conductor,
+        &Surface_state::cells,
+        &Surface_state::spread,
+        &Surface_state::element,
+        &Surface_state::constituent,
+        &Surface_state::lot,
+        &Surface_state::flakes MATERIAL_PROPERTIES(HELD_POINTER, NOTHING, NOTHING)>(*reinterpret_cast<const thread metal_surface_properties*>(&rows),
+        Band_spectrum(),
+        Dual<2>(),
+        0.0F,
+        uint(lanes.x),
+        uint(lanes.x),
+        uint(lanes.x),
+        shading::Flakes{float2(lanes.x), float2(lanes.x), lanes.x} MATERIAL_PROPERTIES(HELD_STATED, NOTHING, NOTHING));
+    return material_contribution{property, operation}.joined(held, wanted, Dual<2>(share, float2(0.0F), metal::float2x2(0.0F), share * (1.0F - share)), 0.0F);
+}
+
 // --- [JOINS]
 
+#define AROUND_POINTER(name, ...) , &Surface_surroundings::name
+#define AROUND_MIXED(name, number, lanes, start, weight, ...) , weight(a.name, b.name)
+#define HELD_MIXED(name, number, lanes, start, weight, type, member, ...) , weight(first.member, second.member)
+
 [[gnu::always_inline]] static inline auto blended(const Surface_state first, const Surface_state second, const Dual<2> share, const float carried = 0.0F) -> Surface_state {
-    const auto mean = [t = share.value](const auto a, const auto b) { return metal::mix(a, b, t); };
     const auto weighed = [&](const float x, const float y) { return Mixture::of(share.value, {first.surface.opacity * x, second.surface.opacity * y}); };
     const auto held_by = [&](const float x, const float y) {
-        const float whole = mean(x, y);
+        const float whole = metal::mix(x, y, share.value);
         const auto carried_share = [&] {
             const float rate = x * y / (whole * whole);
             return share.mapped(y * share.value / whole, rate, 2.0F * rate * (x - y) / whole);
         };
         return whole > FLT_MIN ? carried_share() : share;
     };
-    const Dual<2> solid = held_by(first.surface.opacity, second.surface.opacity);
-    const Dual<2> open = held_by(first.pores.value, second.pores.value);
+    const Mixture heated = weighed(float(first.heat > 0.0F), float(second.heat > 0.0F));
+    const auto area = [&](const auto x, const auto y) { return mixed_by(x, y, share); };
+    const auto solid = [filled = held_by(first.surface.opacity, second.surface.opacity)](const auto x, const auto y) { return mixed_by(x, y, filled); };
+    const auto open = [holding = held_by(first.pores.value, second.pores.value)](const auto x, const auto y) { return mixed_by(x, y, holding); };
+    const auto front = [later = first.dominated_by(second.surface, share.value)](const auto x, const auto y) { return later ? y : x; };
+    const auto own = front;
+    const auto fired = [&](const float x, const float y) { return heated.mean(x, y); };
+    const auto gathered = [&](const float3 x, const float3 y) { return weighed(first.surroundings.loose.value, second.surroundings.loose.value).mean(x, y); };
+    const auto deeper = [&](const float2 x, const float2 y) { return (1.0F - share.value) * x.x < share.value * y.x ? y : x * float(share.value < 1.0F); };
     const thread Surface_state& seen = first.dominated_by(second.surface, share.value) ? second : first;
     const auto borne = [](const thread Surface_state& held) { return held.body_hardness > 0.0F ? held.body_hardness : held.hardness.value; };
     const auto alloyed = [&] { return mix(first.metal_bands(), second.metal_bands(), weighed(first.surface.conductor.a, second.surface.conductor.a).weights.y); };
-    const Mixture fired = weighed(float(first.heat > 0.0F), float(second.heat > 0.0F));
-    const auto parted = [&](const auto number, const auto variance, const Dual<2>& by) {
-        const auto held = [&](const thread Surface_state& side) { return Dual<2>(side.*number, float2(0.0F), metal::float2x2(0.0F), side.spread.*variance); };
-        return mix(held(first), held(second), by).variance;
-    };
     const auto& a = first.surroundings;
     const auto& b = second.surroundings;
-    const auto blended_field = [&](const Differential x, const Differential y, const Dual<2>& by) { return Differential(mix(x.field(), y.field(), by)); };
-    const auto around = with<&Surface_surroundings::sky,
-        &Surface_surroundings::visibility,
-        &Surface_surroundings::runoff,
-        &Surface_surroundings::loose,
-        &Surface_surroundings::water,
-        &Surface_surroundings::washed,
-        &Surface_surroundings::matter,
-        &Surface_surroundings::facing,
-        &Surface_surroundings::flow,
-        &Surface_surroundings::rain,
-        &Surface_surroundings::splash>(seen.surroundings,
-        mean(a.sky, b.sky),
-        blended_field(a.visibility, b.visibility, share),
-        metal::array<Differential, 2>{{blended_field(a.runoff[0], b.runoff[0], share), blended_field(a.runoff[1], b.runoff[1], share)}},
-        mix(a.loose, b.loose, share),
-        mix(a.water, b.water, share),
-        mean(a.washed, b.washed),
-        weighed(a.loose.value, b.loose.value).mean(a.matter, b.matter),
-        mean(a.facing, b.facing),
-        mean(a.flow, b.flow),
-        mean(a.rain, b.rain),
-        mean(a.splash, b.splash));
+    const metal::array<Differential, 2> runoff{{area(a.runoff[0], b.runoff[0]), area(a.runoff[1], b.runoff[1])}};
+    const auto around = with<&Surface_surroundings::sky, &Surface_surroundings::visibility, &Surface_surroundings::runoff MATERIAL_PROPERTIES(NOTHING, AROUND_POINTER, NOTHING)>(
+        seen.surroundings, area(a.sky, b.sky), area(a.visibility, b.visibility), runoff MATERIAL_PROPERTIES(NOTHING, AROUND_MIXED, NOTHING));
     return seen.with<&Surface_state::surface,
         &Surface_state::surroundings,
-        &Surface_state::height,
-        &Surface_state::coat,
-        &Surface_state::displacement,
-        &Surface_state::recess,
-        &Surface_state::recess_extent,
         &Surface_state::conductor,
-        &Surface_state::pores,
         &Surface_state::cells,
-        &Surface_state::pore_depth,
-        &Surface_state::moisture,
         &Surface_state::moisture_ior,
-        &Surface_state::hardness,
         &Surface_state::body_hardness,
-        &Surface_state::heat,
-        &Surface_state::oxide,
-        &Surface_state::deposit,
-        &Surface_state::wear,
         &Surface_state::spread,
-        &Surface_state::taken,
-        &Surface_state::leveled,
         &Surface_state::local_visibility,
-        &Surface_state::flakes>(phase_mixed(first.surface, second.surface, share.value),
+        &Surface_state::flakes MATERIAL_PROPERTIES(HELD_POINTER, NOTHING, NOTHING),
+        &Surface_state::coat>(phase_mixed(first.surface, second.surface, share.value),
         around,
-        mix(first.height, second.height, share),
-        mix(first.coat, second.coat, share, carried),
-        mean(first.displacement, second.displacement),
-        mix(first.recess, second.recess, share),
-        (1.0F - share.value) * first.recess_extent.x < share.value * second.recess_extent.x ? second.recess_extent : first.recess_extent * float(share.value < 1.0F),
         first.surface.conductor.a + second.surface.conductor.a > 0.0F ? alloyed() : seen.conductor,
-        mix(first.pores, second.pores, share),
-        mix(first.cells.field(), second.cells.field(), share),
-        mix(first.pore_depth, second.pore_depth, open),
-        mix(first.moisture.field(), second.moisture.field(), open),
+        area(first.cells, second.cells),
         Mixture::of(share.value, {first.pores.value * first.moisture.value, second.pores.value * second.moisture.value}).mean(first.moisture_ior, second.moisture_ior),
-        mix(first.hardness, second.hardness, solid),
-        first.body_hardness + second.body_hardness > 0.0F ? metal::mix(borne(first), borne(second), solid.value) : 0.0F,
-        fired.mean(first.heat, second.heat),
-        mean(first.oxide, second.oxide),
-        mean(first.deposit, second.deposit),
-        mean(first.wear, second.wear),
-        Surface_spread{
-            parted(&Surface_state::oxide, &Surface_spread::oxide, share),
-            parted(&Surface_state::deposit, &Surface_spread::deposit, share),
-            parted(&Surface_state::wear, &Surface_spread::wear, share),
-            parted(&Surface_state::heat, &Surface_spread::heat, Dual<2>(fired.weights.y, float2(0.0F), metal::float2x2(0.0F), fired.weights.x * fired.weights.y))
-        },
-        mean(first.taken, second.taken),
-        blended_field(first.leveled, second.leveled, share),
-        mean(first.local_visibility, second.local_visibility),
-        first.flakes.mixed(second.flakes, share.value));
+        first.body_hardness + second.body_hardness > 0.0F ? solid(borne(first), borne(second)) : 0.0F,
+        spread_of(first, second, float4(float3(share.value), heated.weights.y), float4(float3(share.variance), heated.weights.x * heated.weights.y)),
+        area(first.local_visibility, second.local_visibility),
+        first.flakes.mixed(second.flakes, share.value) MATERIAL_PROPERTIES(HELD_MIXED, NOTHING, NOTHING),
+        mix(first.coat, second.coat, share, carried));
 }
 
 [[gnu::always_inline]] static inline auto covered(const Surface_state first, const Surface_state second, const Dual<2> area, const float carried = 0.0F) -> Surface_state {
