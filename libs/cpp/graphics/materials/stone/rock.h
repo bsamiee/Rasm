@@ -285,7 +285,8 @@ struct Bed_reading {
     const auto parted = [&](const Descent& at, const uint generation) {
         return fold(Steps<field_rows_limit>(generation), Surface_pieces{}, [&](const uint older, const Surface_pieces held) {
             const auto& vein = veins.first[older];
-            return vein.fractures.network.divides() ? held.parted(fractures(vein.fractures, restored(at, vein.after).place.stock).shape) : held;
+            const auto cut = [&] { return with<&Surface_piece::depth>(fractures(vein.fractures, restored(at, vein.after).place.stock).shape, 0.0F); };
+            return vein.fractures.network.divides() ? held.parted(cut()) : held;
         });
     };
     const Descent oldest = fold(
