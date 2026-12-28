@@ -86,41 +86,7 @@
             }
         ]
     },
-    {
-        "name": "dragged-stucco",
-        "reference": "Dragged Stucco Plaster Wall, Sage Green_12872_Poliigon",
-        "width": 2.5,
-        "formed": [
-            {
-                "stage": "material_plaster",
-                "base": "dragged_stucco",
-                "coats": {
-                    "undercoat": { "mix": { "matrix": { "body": { "color": [0.1442, 0.1318, 0.0999] } } } },
-                    "finish": {
-                        "mix": {
-                            "matrix": { "body": { "color": [0.1627, 0.1493, 0.1133] }, "relief": 0.00051, "pitch": 0.009, "hurst": 0.7, "mottle": 0.014, "patch": 0.34, "skin": { "leveling": 0.18 } },
-                            "aggregate": {
-                                "base": "plaster_sand",
-                                "packing": {
-                                    "grading": {
-                                        "sieves": [
-                                            { "opening": 0.0015, "passing": 1 },
-                                            { "opening": 0.000188, "passing": 0 }
-                                        ]
-                                    },
-                                    "volume": 0.6
-                                }
-                            },
-                            "exposure": { "recess": 0.00015 }
-                        },
-                        "struck": 0.64,
-                        "thickness": 0.0025,
-                        "tool": { "marks": { "base": "dragged_stones", "length": 0.054, "width": 0.0042, "depth": -0.0026, "density": 0.23 }, "stipple": [0.004, 0.004], "relief": 0.00014 }
-                    }
-                }
-            }
-        ]
-    },
+    {"name": "dragged-stucco", "reference": "Dragged Stucco Plaster Wall, Sage Green_12872_Poliigon", "width": 2.5, "formed": [{"stage": "material_plaster", "base": "dragged_stucco", "coats": {"undercoat": {"mix": {"matrix": {"body": {"color": [0.1442, 0.1318, 0.0999]}}}}, "finish": {"mix": {"matrix": {"body": {"color": [0.1627, 0.1493, 0.1133]}, "relief": 0.00063, "pitch": 0.011, "hurst": 0.7, "mottle": 0.095, "patch": 0.34, "skin": {"leveling": 0.18}}, "aggregate": {"base": "plaster_sand", "packing": {"grading": {"sieves": [{"opening": 0.0015, "passing": 1}, {"opening": 0.000188, "passing": 0}]}, "volume": 0.6}}, "exposure": {"recess": 0.00015}}, "struck": 0.56, "thickness": 0.0025, "tool": {"marks": {"base": "dragged_stones", "length": 0.032, "width": 0.003, "depth": -0.0028, "density": 0.6, "orientation_spread": 0.058}, "relief": 0.00075, "darkening": 0.14, "load": 0.19, "stipple": [0.006, 0.003]}}}}]},
     {
         "name": "rough-cast",
         "reference": "Rough Cast Plaster, Off White_12514_Poliigon",

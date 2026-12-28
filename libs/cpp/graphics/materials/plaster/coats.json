@@ -583,21 +583,7 @@
                 { "stage": "material_rising_damp", "base": "dried_wall", "bloom": 0, "salinity": 0, "fringe": 0.11, "unevenness": 0.045 }
             ]
         },
-        "ochre_limewash": {
-            "width": 2.5,
-            "source": "Two thin coats of ochre limewash over a warm ground. Brush load, pigment and thickness estimated.",
-            "stages": [
-                { "stage": "material_plaster", "base": "smooth_gypsum", "coats": { "undercoat": { "tool": { "load": 0.04, "bead": 3e-5 }, "mix": { "matrix": { "body": { "color": [0.53, 0.176, 0.069] }, "relief": 0.00012, "pitch": 0.021 } } } } },
-                {
-                    "stage": "material_paint",
-                    "base": "limewash",
-                    "coats": {
-                        "base": { "pigments": { "colorants": [{ "pigment": { "color": [0.34, 0.082, 0.026], "scattering": 38000 }, "share": 1 }] }, "film": { "coats": 1 }, "strokes": { "missed": 0, "dry": 0, "load": 0.04 }, "runs": { "rise": 0 } },
-                        "top": { "pigments": { "colorants": [{ "pigment": { "color": [0.616, 0.177, 0.057], "scattering": 24000 }, "share": 1 }] }, "film": { "coats": 1, "thickness": 2.8e-5 }, "strokes": { "missed": 0, "dry": 0, "load": 0.04 }, "runs": { "rise": 0 } }
-                    }
-                }
-            ]
-        },
+        "ochre_limewash": {"width": 2.5, "source": "studies/evidence/masonry/coats.md. Fresh ochre wash over warm plaster, applied with a crossed block brush. Pigment, overlap and film thickness estimated.", "stages": [{"stage": "material_plaster", "base": "smooth_gypsum", "coats": {"undercoat": {"tool": {"load": 0.04, "bead": 3e-05}, "mix": {"matrix": {"body": {"color": [0.53, 0.176, 0.069]}, "relief": 0.00012, "pitch": 0.021}}}}}, {"stage": "material_paint", "base": "limewash", "coats": {"base": {"pigments": {"colorants": [{"pigment": {"color": [0.48, 0.126, 0.041], "scattering": 38000}, "share": 1}], "chalking": 0}, "film": {"coats": 1, "penetration": 1e-05, "filling": 0, "leveling": 0.0004}, "strokes": {"missed": 0}, "runs": {"rise": 0}}, "top": {"pigments": {"colorants": [{"pigment": {"color": [0.616, 0.177, 0.057], "scattering": 24000}, "share": 1}], "chalking": 0.035}, "film": {"coats": 1, "thickness": 2.8e-05, "penetration": 1e-05, "filling": 0, "leveling": 0.0004}, "strokes": {"missed": 0, "load": 0.18, "feather": 0.004, "length": 0.21, "overlap": 0.29, "spending": 0.25, "build": 0.55, "dry": 0.16, "direction": 0, "swing": 0.44, "darkening": 0.075}, "runs": {"rise": 0}}}}]},
         "aged_lime_finish": {
             "width": 2.5,
             "source": "Float and finish coats over fine sand, as in studies/evidence/masonry/cement.md. Hairline cracks, color and exposure estimated.",

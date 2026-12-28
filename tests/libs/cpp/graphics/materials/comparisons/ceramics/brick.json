@@ -42,27 +42,7 @@
             }
         ]
     },
-    {
-        "name": "whitewashed-old",
-        "reference": "Old Whitewashed Running Bond Brick_12225_Poliigon",
-        "width": 2.5,
-        "formed": [
-            { "chain": "old_brick", "fields": { "size": { "stage": "field_value", "value": [0.231, 0.078, 0, 0], "unit": "meter" }, "joint": { "stage": "field_value", "value": [0.019, 0.02, 0, 0], "unit": "meter" }, "clay": { "stage": "field_value", "value": [0.191, 0.062, 0.042, 1] } } },
-            {
-                "stage": "material_plaster",
-                "base": "gypsum_skim",
-                "coats": {
-                    "undercoat": {
-                        "thickness": 0.00056,
-                        "leveling": 0.46,
-                        "mix": { "matrix": { "body": { "color": [0.637, 0.54, 0.458] }, "mottle": 0.145, "patch": 0.13, "relief": 0.00028, "pitch": 0.018 } },
-                        "loss": { "torn": { "share": 0.47, "hurst": 0.48, "border": 0.026, "seed": 67, "stretch": 1.5, "sizes": { "least": 0.001031, "most": 0.132, "exponent": 1.43, "reach": 0.396, "contrast": 0.62, "bare": 0.16 } }, "clinging": 0.28 },
-                        "tool": { "bead": 0.00011, "load": 0.26 }
-                    }
-                }
-            }
-        ]
-    },
+    {"name": "whitewashed-old", "reference": "Old Whitewashed Running Bond Brick_12225_Poliigon", "width": 2.5, "formed": [{"chain": "old_brick", "fields": {"size": {"stage": "field_value", "value": [0.231, 0.078, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": [0.019, 0.02, 0, 0], "unit": "meter"}, "clay": {"stage": "field_value", "value": [0.191, 0.062, 0.042, 1]}}}, {"stage": "material_plaster", "base": "gypsum_skim", "coats": {"undercoat": {"thickness": 0.00056, "leveling": 0.46, "mix": {"matrix": {"body": {"color": [0.637, 0.54, 0.458]}, "mottle": 0.06, "patch": 0.13, "relief": 0.00028, "pitch": 0.018}}, "loss": {"torn": {"share": 0.19, "hurst": 0.48, "border": 0.011, "seed": 67, "stretch": 2.5, "sizes": {"least": 0.001031, "most": 0.132, "exponent": 1.43, "reach": 0.396, "contrast": 0.62, "bare": 0.16}}, "clinging": 0.28}, "tool": {"bead": 0.00011, "load": 0.12}}}}]},
     {
         "name": "peeling-paint",
         "reference": "Peeling Paint Running Bond Brick_12541_Poliigon",
@@ -296,40 +276,7 @@
         "width": 2,
         "formed": [{ "chain": "medieval_wall", "fields": { "size": { "stage": "field_value", "value": [0.22, 0.052, 0, 0], "unit": "meter" }, "joint": { "stage": "field_value", "value": [0.0153, 0.0147, 0, 0], "unit": "meter" }, "clay": { "stage": "field_value", "value": [0.162, 0.065, 0.04, 1] } } }]
     },
-    {
-        "name": "old-scan",
-        "reference": "Old Bricks_Textures",
-        "width": 2.1,
-        "formed": [
-            { "chain": "old_brick", "fields": { "size": { "stage": "field_value", "value": [0.209, 0.071, 0, 0], "unit": "meter" }, "joint": { "stage": "field_value", "value": [0.013, 0.013, 0, 0], "unit": "meter" }, "clay": { "stage": "field_value", "value": [0.107, 0.062, 0.052, 1] } } },
-            {
-                "stage": "material_layer",
-                "share": {
-                    "field": "damp",
-                    "knots": [
-                        [0, 0.23],
-                        [0.92, 0.43],
-                        [1.75, 0.78],
-                        [2.18, 1]
-                    ]
-                },
-                "leveling": 0.62,
-                "thickness": 0.0004,
-                "with": [
-                    {
-                        "stage": "material_plaster",
-                        "base": "gypsum_skim",
-                        "coats": { "undercoat": { "thickness": 0.0037, "leveling": 0.45, "mix": { "matrix": { "body": { "color": [0.267, 0.208, 0.163] }, "relief": 0.00056, "pitch": 0.015, "mottle": 0.075, "speckle": 0.14 } }, "tool": { "darkening": 0.02, "load": 0.035 } } }
-                    }
-                ]
-            }
-        ],
-        "fields": {
-            "height": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 2.1, 0] },
-            "decay": { "stage": "material_patches", "share": 0.39, "size": 0.31, "hurst": 0.48, "border": 0.033, "seed": 42 },
-            "damp": { "stage": "field_combination", "operation": "sum", "first": "height", "second": "decay", "share": 0.58 }
-        }
-    },
+    {"name": "old-scan", "reference": "Old Bricks_Textures", "width": 2.1, "formed": [{"chain": "old_brick", "fields": {"size": {"stage": "field_value", "value": [0.209, 0.071, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": [0.013, 0.013, 0, 0], "unit": "meter"}, "clay": {"stage": "field_value", "value": [0.107, 0.062, 0.052, 1]}}}, {"stage": "material_layer", "share": {"field": "damp", "knots": [[0, 0.32], [1.22, 0.44], [1.58, 0.82], [2.1, 0.99]]}, "leveling": 0.62, "thickness": 0.0004, "with": [{"stage": "material_plaster", "base": "gypsum_skim", "coats": {"undercoat": {"thickness": 0.0037, "leveling": 0.45, "mix": {"matrix": {"body": {"color": [0.267, 0.208, 0.163]}, "relief": 0.00085, "pitch": 0.012, "mottle": 0.026, "speckle": 0.055}}, "tool": {"darkening": 0.02, "load": 0.035}}}}]}], "fields": {"height": {"stage": "field_ramp", "start": [0, 0, 0], "end": [0, 2.1, 0]}, "decay": {"stage": "material_patches", "share": 0.39, "size": 0.31, "hurst": 0.48, "border": 0.033, "seed": 42}, "damp": {"stage": "field_combination", "operation": "sum", "first": "height", "second": "decay", "share": 0.24}}},
     {
         "name": "eroded-brown",
         "reference": "Old Eroded Brick Wall, Brown_12172_Poliigon",
@@ -395,32 +342,7 @@
             { "chain": "exposed_masonry", "fields": { "years": { "stage": "field_value", "unit": "year", "value": 140, "least": 0, "most": 1000 } } }
         ]
     },
-    {
-        "name": "old-painted-1d",
-        "reference": "Old Painted Bricks 1 D_Textures",
-        "width": 3,
-        "formed": [
-            { "chain": "old_brick", "fields": { "size": { "stage": "field_value", "value": [0.256, 0.065, 0, 0], "unit": "meter" }, "joint": { "stage": "field_value", "value": [0.017, 0.014, 0, 0], "unit": "meter" } } },
-            {
-                "stage": "material_paint",
-                "base": "worn_limewash",
-                "coats": {
-                    "wash": {
-                        "pigments": { "colorants": [{ "pigment": { "color": [0.464, 0.35, 0.224], "scattering": 38000 }, "share": 1 }] },
-                        "film": { "coats": 1, "thickness": 4.5e-5 },
-                        "loss": {
-                            "torn": { "share": 0.11, "hurst": 0.44, "border": 0.009, "seed": 77, "sizes": { "least": 0.0002266, "most": 0.029, "exponent": 1.43, "reach": 0.087, "contrast": 0.62, "bare": 0.16 } },
-                            "clinging": 0.04,
-                            "refuge": -0.2,
-                            "age": 19,
-                            "border_delay": 12,
-                            "fronts": { "base": "damp", "sites": { "speed": 0.0007, "delay": 19, "sizes": { "least": 0.0007813, "most": 0.1, "exponent": 1.36, "reach": 0.3, "contrast": 0.72, "bare": 0.2 } }, "preference": { "seam": 1.5, "reach": 0.012, "moisture": 0, "runoff": 0 } }
-                        }
-                    }
-                }
-            }
-        ]
-    },
+    {"name": "old-painted-1d", "reference": "Old Painted Bricks 1 D_Textures", "width": 3, "formed": [{"chain": "old_brick", "fields": {"size": {"stage": "field_value", "value": [0.256, 0.065, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": [0.017, 0.014, 0, 0], "unit": "meter"}}}, {"stage": "material_paint", "base": "worn_limewash", "coats": {"wash": {"pigments": {"colorants": [{"pigment": {"color": [0.464, 0.35, 0.224], "scattering": 38000}, "share": 1}], "chalking": 0.13}, "film": {"coats": 1, "thickness": 3.5e-05, "cling": 0.13, "gathering": 0.03}, "loss": {"torn": {"share": 0.045, "sizes": {"least": 0.0002266, "most": 0.029, "exponent": 1.43, "reach": 0.087, "contrast": 0.62, "bare": 0.16}, "stretch": 4, "direction": 0, "hurst": 0.48, "border": 0.006}, "clinging": 0.14, "refuge": -0.3, "age": 8}, "strokes": {"direction": 0, "swing": 0.09, "dry": 0.24, "missed": 0.025, "load": 0.12, "compliance": 0.003}}}}]},
     {
         "name": "plain-5",
         "reference": "Plain Brick 5_Textures",
