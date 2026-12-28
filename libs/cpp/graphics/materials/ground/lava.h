@@ -38,7 +38,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
     float lobe PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of one stream within the sheet, across which its ropes bow") USUAL(0.2F, 2.0F);
     float core PARAMETER(parameter_unit_kelvin, 0.0F, 2000.0F, "Temperature of the melt under the skin") USUAL(293.0F, 1450.0F);
     float cooling PARAMETER(parameter_unit_second, 0.0F, 1.0e9F, "Time since the oldest skin met the air, which sets how deep it has set and cracked and how hot it looks") USUAL(10.0F, 1.0e6F);
-    float renewal PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Natural logarithm of that time over the time since the youngest toe broke out") USUAL(0.0F, 8.0F);
+    float renewal PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Natural logarithm of that time over the time since the youngest toe or stretch of exposed skin broke out") USUAL(0.0F, 8.0F);
     float age PARAMETER(parameter_unit_year, 0.0F, 1000000.0F, "Years since it went cold") USUAL(0.0F, 1000.0F);
     float sheen PARAMETER(parameter_unit_micrometer, 0.0F, 2.0F, "Thickness of the oxide that colors a fresh glassy skin, 0 for none") USUAL(0.05F, 0.4F);
     uint32_t seed SEED("Draw of the flow");
@@ -79,19 +79,22 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const Dual<2> across = piece.across(at);
         const float renewed = metal::exp(-renewal * safe_div(piece.foot, toes.depth));
         const float hours = cooling * renewed / hour;
-        const Dual<2> streamed = spread ? (lobe * drag > 0.0F ? undulation(at, float3(lobe), branch(seed, 1U)) : Dual<2>()) : max(1.0F - squared(across * (2.0F / (reach.width * piece.size))), 0.0F);
         const auto sheet_flow = [&] { return at.mapped([&](const float3 step) { return float3(step.xy * rotation(heading), 0.0F); }, 1.0F); };
         const Surface_location local = spread ? sheet_flow() : Surface_location::of({{{along, across, Dual<2>()}}}).shifted(apart * piece.drawn(4U).xyz);
+        const auto carried = [&] { return rough<3U>(local, float3(4.0F * lobe, lobe, lobe), swell.hurst, branch(seed, 1U)); };
+        const Dual<2> streamed = spread ? (lobe * drag > 0.0F ? carried() : Dual<2>()) : max(1.0F - squared(across * (2.0F / (reach.width * piece.size))), 0.0F);
         const Surface_location flow = local.moved(float3(-drag, 0.0F, 0.0F), streamed);
         const auto ropes =
             with<&material_crests::wavelength, &material_crests::direction, &material_crests::seed>(folds, folds.wavelength * metal::sqrt(renewed), 0.0F, branch(folds.seed, piece.name));
         const Pattern_period period = substrate.period.on(flow);
-        const Dual<2> crest = ropes(flow, period);
         const auto refolded = [&] {
             const auto broad = with<&material_crests::wavelength, &material_crests::seed>(ropes, ropes.wavelength * refolding, branch(ropes.seed, 1U));
             return broad(flow, period) * broad.height();
         };
-        const Dual<2> roped = crest * ropes.height() + (ropes.active() && refolding > 0.0F ? refolded() : Dual<2>());
+        const Dual<2> buckle = ropes.active() && refolding > 0.0F ? refolded() : Dual<2>();
+        const Surface_location folded = flow.moved(float3(-1.0F, 0.0F, 0.0F), buckle);
+        const Dual<2> crest = ropes(folded, period);
+        const Dual<2> roped = crest * ropes.height() + buckle;
 
         const auto chilled = with<&material_matrix::seed>(color.knots.count > 0U ? crust.colored(color(age * (1.0F + crest.value)).rgb) : crust, branch(crust.seed, piece.name));
         const auto skinned = [&](const Surface_state& plate) __attribute__((always_inline)) {
@@ -102,13 +105,20 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const float depth = metal::min(cracking * metal::sqrt(hours), cracks.depth);
         const bool cracked = cracks.active(depth);
         const Surface_state bare =
-            beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear, &Surface_state::pieces>(flow, Dual<2>(), Dual<2>(), 0.0F, Surface_pieces{});
+            beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear, &Surface_state::pieces>(folded, Dual<2>(), Dual<2>(), 0.0F, Surface_pieces{});
         const material_fractures network = cracked ? cracks.cracks(depth, piece.name) : material_fractures{};
         const Fractured found = cracked ? cracks.split(network, bare, 1.0F) : Fractured{.edge = INFINITY, .stock = flow};
         const Surface_state cooled = cracked ? network.sealed(skinned(network.parted(bare, found)), bare, filled(network, found)) : skinned(bare);
 
-        const float thinned = ropes.active() ? metal::mix(thinnest, 1.0F, crest.value) : 1.0F;
-        const float face = skin_temperature(hours * thinned * thinned);
+        const auto exposed = [&] {
+            const float span = metal::max(ropes.wavelength, lobe);
+            const float3 patch(ropes.wavelength * metal::max(1.0F, refolding), span, span);
+            const float torn = rough<5U>(folded, patch, brownian, branch(seed, 3U)).value;
+            return metal::exp(-renewal * normal_survival(torn + streamed.value));
+        };
+        const float exposure = spread && renewal > 0.0F && ropes.active() ? exposed() : 1.0F;
+        const float thinned = ropes.active() ? metal::mix(thinnest, 1.0F, metal::saturate(crest.value)) : 1.0F;
+        const float face = skin_temperature(hours * exposure * thinned * thinned);
         const float floor = metal::mix(face, metal::max(core, face), metal::saturate(safe_div(depth, setting * metal::sqrt(hours))));
         const float opened = cracked ? found.presence.value * metal::exp(-safe_div(metal::max(found.edge.value, 0.0F), halo * depth)) : 0.0F;
         const float warm = metal::mix(face, floor, opened);
