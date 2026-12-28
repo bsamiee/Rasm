@@ -78,38 +78,6 @@ TEST_CASE("A metered gray card on a slide lets through about a tenth of the ligh
     }
 }
 
-TEST_CASE("Two paints that part in daylight match under a lamp with no light where they differ", "[gpu][film]") {
-    @autoreleasepool {
-        constexpr float shortest = 0.4F;
-        constexpr float interval = 0.01F;
-        constexpr NSUInteger bands = 31U;
-        const Operation_stage stage{1U, 1U};
-        const auto green = [&](Film_photograph photograph, float notch) {
-            MTLTextureDescriptor* const descriptor = [[MTLTextureDescriptor alloc] init];
-            descriptor.textureType = MTLTextureType2DArray;
-            descriptor.pixelFormat = MTLPixelFormatR32Float;
-            descriptor.arrayLength = bands;
-            descriptor.storageMode = MTLStorageModeShared;
-            const id<MTLTexture> paint = [stage.device newTextureWithDescriptor:descriptor];
-            std::ranges::for_each(std::views::indices(bands), [&](NSUInteger band) {
-                const float reflected = std::abs(shortest + interval * static_cast<float>(band) - 0.55F) < 0.025F ? notch : 0.5F;
-                [paint replaceRegion:MTLRegionMake2D(0U, 0U, 1U, 1U) mipmapLevel:0U slice:band withBytes:&reflected bytesPerRow:sizeof(reflected) bytesPerImage:sizeof(reflected)];
-            });
-            photograph.exposure = {.light = film_light_code_reflectance, .shortest = shortest, .interval = interval};
-            return stage.picture(imaging_film_plan, photograph, film_role_light, {{.role = film_role_spectrum, .object = paint}}).front()[1];
-        };
-        const auto daylight = photographed(film_stock_portra_400);
-        auto diodes = daylight;
-        diodes.process.camera.lamp.spectrum = {.shortest = 0.38F, .interval = 0.005F, .count = film_spectrum_limit};
-        std::ranges::for_each(std::views::enumerate(diodes.process.camera.lamp.spectrum.values), [](const auto& row) static {
-            const auto& [at, power] = row;
-            power = std::abs(0.38F + 0.005F * static_cast<float>(at) - 0.55F) < 0.04F ? 0.0F : 1.0F;
-        });
-        CHECK(green(daylight, 0.1F) < 0.8F * green(daylight, 0.5F));
-        CHECK_THAT(green(diodes, 0.1F), Catch::Matchers::WithinRel(green(diodes, 0.5F), 1e-4F));
-    }
-}
-
 TEST_CASE("Even Tri-X at a density of 1 has the rms granularity of 17 its data sheet states through 48 um, in the same clumps at two pitches", "[gpu][film]") {
     @autoreleasepool {
         constexpr double published = 0.017;

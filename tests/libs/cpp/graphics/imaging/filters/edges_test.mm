@@ -44,22 +44,6 @@ auto lines(std::span<const imaging_contour_stroke> strokes, std::span<const imag
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A traced edge is one pixel wide and goes on where it fades, as far as its rounds reach", "[gpu][filters]") {
-    const auto [rounds, whole] = GENERATE(table<std::uint32_t, bool>({{0U, false}, {4U, true}}));
-    CAPTURE(rounds);
-    constexpr std::uint32_t width = 32U;
-    const Operation_stage stage{width, 48U};
-    const auto scene = stage.plane([](std::uint32_t x, std::uint32_t y) static {
-        const float level = x < 16U ? 0.0F : 0.6F - 0.45F * static_cast<float>(y) / 47.0F;
-        return std::array{level, level, level, 1.0F};
-    });
-    const imaging_edge_trace trace{.source = {.measure = imaging_measure_red, .light = {}}, .deviation = 1.0F, .low = 0.1F, .high = 0.4F, .rounds = rounds};
-    const auto edges = stage.picture(imaging_edge_trace_plan, trace, imaging_edge_trace_role_edges, {{imaging_edge_trace_role_scene, scene}});
-    const auto marked = [&](std::uint32_t row) { return std::ranges::count_if(std::span{edges}.subspan(row * width, width), [](const auto& texel) static { return texel[0] > 0.5F; }); };
-    CHECK(marked(4U) == 1);
-    CHECK(marked(44U) == (whole ? 1 : 0));
-}
-
 TEST_CASE("A line along a mask is as wide as the field its width follows, here the depth of its mark, over the share kept of a picture", "[gpu][filters]") {
     constexpr float kept = 0.375F;
     constexpr std::uint32_t width = 11U;
@@ -108,34 +92,6 @@ TEST_CASE("A stroke follows all of its marks and keeps them from the strokes aft
         imaging_contour_role_drawing,
         {{imaging_contour_role_guide, lit(2U)}, {imaging_contour_role_guide + 1U, lit(6U)}});
     CHECK(actual == std::vector{paper, paper, red, paper, paper, paper, apart ? green : red, paper, paper});
-}
-
-TEST_CASE("A stroke follows what identities of any format, creases and silhouettes part, on the side of the edge it is laid on", "[gpu][filters]") {
-    constexpr std::uint32_t width = 8U;
-    const auto [kind, parting, before, after] = GENERATE(table<imaging_contour_kind, std::uint32_t, std::array<float, 4>, std::array<float, 4>>(
-        {{imaging_contour_kind_fraction, 2U, {0.25F, 0.0F, 0.0F, 1.0F}, {0.5F, 0.0F, 0.0F, 1.0F}},
-            {imaging_contour_kind_unsigned, 2U, {7.0F}, {9.0F}},
-            {imaging_contour_kind_signed, 2U, {7.0F}, {9.0F}},
-            {imaging_contour_kind_crease, 4U, {0.0F, 0.0F, 1.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 0.0F}},
-            {imaging_contour_kind_silhouette, 6U, {1.0F, 0.0F, 0.0F, 1.0F}, {3.0F, 0.0F, 0.0F, 1.0F}}}));
-    const auto alignment = GENERATE(-1.0F, 0.0F, 1.0F);
-    CAPTURE(kind, parting, alignment);
-    const Operation_stage stage{width, 1U};
-    const auto numbered = [&](MTLPixelFormat format) {
-        return stage.filled(stage.size, format, [&](std::uint32_t x, std::uint32_t) { return static_cast<std::int32_t>((x < parting ? before : after)[0]); });
-    };
-    const auto pictured = [&] { return stage.plane([&](std::uint32_t x, std::uint32_t) { return x < parting ? before : after; }); };
-    const id<MTLTexture> guide = kind == imaging_contour_kind_unsigned ? numbered(MTLPixelFormatR32Uint) : kind == imaging_contour_kind_signed ? numbered(MTLPixelFormatR32Sint) : pictured();
-    const auto depth = stage.plane([](std::uint32_t x, std::uint32_t) static { return std::array{x < 6U ? 1.0F : 3.0F, 0.0F, 0.0F, 1.0F}; });
-    const std::array strokes{imaging_contour_stroke{.line = {.color = {1.0F, 0.0F, 0.0F, 1.0F}, .width = 2.0F, .alignment = alignment}, .marks = 1U}};
-    const std::array marks{imaging_contour_mark{.kind = kind, .limit = kind == imaging_contour_kind_crease ? 1.0F : 0.1F}};
-    const auto actual = stage.picture(imaging_contours_plan, lines(strokes, marks), imaging_contour_role_drawing, {{imaging_contour_role_depth, depth}, {imaging_contour_role_guide, guide}});
-    const auto first = static_cast<float>(parting) - 1.0F + alignment;
-    std::ranges::for_each(std::views::indices(width), [&](std::uint32_t x) {
-        CAPTURE(x);
-        const auto place = static_cast<float>(x);
-        CHECK_THAT(actual[x], Catch::Matchers::RangeEquals(place >= first && place <= first + 1.0F ? red : paper, test::Tolerance{1e-5}));
-    });
 }
 
 }

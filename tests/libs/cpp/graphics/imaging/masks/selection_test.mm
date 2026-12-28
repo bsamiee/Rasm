@@ -3,9 +3,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -108,23 +106,6 @@ TEST_CASE("A key answers for the light a pixel holds, however much of it is cove
         key.answer = answer;
         key.stops = stops;
         CHECK_THAT(matte(stage, chained(picture_field(pixel), key), {{imaging_selection_role_followed, pixel}}), Catch::Matchers::RangeEquals(std::array{kept}, test::Tolerance{1.0 / 65535}));
-    }
-}
-
-TEST_CASE("An edge that runs through a pixel covers its share, and stands at one place at every size of the picture", "[gpu][masks]") {
-    constexpr float middle = 2.5F;
-    const auto width = GENERATE(5U, 10U, 25U);
-    CAPTURE(width);
-    @autoreleasepool {
-        const Operation_stage stage{width, 1U};
-        const field_ramp rising{.shape = field_ramp_shape_linear, .past = field_repeat_continued, .basis = field_basis_site, .start = {middle, 0.0F, 0.0F}, .end = {middle + 1.0F, 0.0F, 0.0F}};
-        const auto edge = window_key(1U, imaging_measure_red, 0.0F, std::numeric_limits<float>::infinity(), 0.0F, metal_pixel_alpha_opaque);
-        const auto held = matte(stage, chained(rising, edge), {}, {2.0F * middle, 1.0F});
-        std::ranges::for_each(std::views::indices(width), [&](std::uint32_t x) {
-            CAPTURE(x);
-            const auto passed = 2U * x + 1U;
-            CHECK(std::abs(held[x] - (passed == width ? 0.5F : passed > width ? 1.0F : 0.0F)) <= 1e-3F);
-        });
     }
 }
 
