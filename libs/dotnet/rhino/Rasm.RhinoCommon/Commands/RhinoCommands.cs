@@ -1,4 +1,3 @@
-using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -23,8 +22,6 @@ public sealed record PromptState(string Text, string Default, Seq<PromptOption> 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RhinoCommands {
-    private static readonly AsyncSemaphore s_proxyGate = new(1);
-
     // --- [ACTIVITY]
 
     public static DocumentEvent<CommandEventArgs> Began { get; } =
@@ -65,12 +62,8 @@ public static class RhinoCommands {
     // --- [PROXIES]
 
     public static IO<Unit> RunProxyCommand(RhinoDoc doc, IO<Unit> body)
-        => IO.lift(Command.InCommand).Bind(running => running ? body : Proxied(doc, body)).OnMainThread;
-
-    private static IO<Unit> Proxied(RhinoDoc doc, IO<Unit> body)
-        => Scopes.Acquired(IO.liftAsync(static environment => s_proxyGate.EnterAsync(environment.Token)))
-            .Bind(_ => IO.lift(Command.InCommand).Bind(running => running ? body : ExecuteProxy(doc, body)).OnMainThread)
-            .Bracket();
+        => IO.lift(Command.InCommand).Bind(running => running ? body
+            : CommandInvocation.Serialized(IO.lift(Command.InCommand).Bind(begun => begun ? body : ExecuteProxy(doc, body)))).OnMainThread;
 
     private static IO<Unit> ExecuteProxy(RhinoDoc doc, IO<Unit> body)
         => CommandInvocation.OpenDocument(doc).Bind(open => IO.lift(Fin<Unit> (EnvIO environment) => {

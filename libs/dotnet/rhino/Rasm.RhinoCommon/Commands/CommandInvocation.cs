@@ -131,56 +131,26 @@ internal static class CommandInvocation {
             .Bind(_ => Guarded(() => RhinoApp.RunMenuScript(text), text))
             .Bind(accepted => Fault.Unless(accepted, RhinoReason.Declined, text))).OnMainThread;
 
+    [Description("Runs a macro and answers with the result of its last command. One that still waits, for a person or for the command it was started from, is Unfinished")]
     internal static IO<Result> Completed(RhinoDoc doc, Macro macro, Option<string> display, bool echo)
-        => IO.lift(() => macro.Text).Bind(text => Serialized(OpenDocument(doc).Bind(open => Completed(open, macro, Calls.Script(open, text, echo, display),
-            plain: macro.Steps.IsEmpty && macro.Then.IsNone && macro.Entry != MacroEntry.Nested && display.IsNone && !echo))));
+        => IO.lift(() => macro.Text).Bind(text => Serialized(OpenDocument(doc).Bind(open => {
+            uint serial = open.RuntimeSerialNumber;
+            Option<Guid> target = Conversions.Present(Command.LookupCommandId(macro.Chain[^1].Command, searchForEnglishName: true));
+            return (from seen in atomIO(Option<Result>.None)
+                    from ended in RhinoCommands.Ended.In(open).Subscribe(args => ignore(seen.Swap(held => target == Some(args.CommandId) ? Some(args.CommandResult) : held)))
+                    from submitted in Submitted(open, macro, text, display, echo)
+                    from result in IO.lift(() => (submitted || seen.Value).ToFin(Fault.Of(target.IsSome ? RhinoReason.Unfinished : RhinoReason.Unknown, macro.Command)))
+                    from alive in IO.lift(() => Fault.Unless(RhinoDoc.Live(serial).IsSome, RhinoReason.Unavailable, serial))
+                    select result).Bracket()
+                .MapFail(error => RhinoDoc.Live(serial).IsSome ? error : Fault.Of(RhinoReason.Unavailable, serial, inner: error));
+        })));
 
-    private static IO<Result> Completed(RhinoDoc open, Macro macro, IO<Unit> submit, bool plain) {
-        Option<Guid> target = Conversions.Present(Command.LookupCommandId(macro.Command, searchForEnglishName: true));
-        bool waits = macro.Then.IsSome || macro.Steps.Exists(static step => step == MacroStep.Pause || step == MacroStep.MultiPause) || !Command.InScriptRunnerCommand();
-        IO<Result> Unseen(RhinoReason reason) => submit >> IO.fail<Result>(Fault.Of(reason, macro.Command));
-        return target.ToNullable() switch {
-            Guid id when plain && (!Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
-                => RunDirect(open, macro.Command, macro.Scripted),
-            null => Unseen(RhinoReason.Unknown),
-            Guid when waits => Unseen(RhinoReason.Unfinished),
-            Guid id => Observed(open, id, macro.Command, submit),
-        };
-    }
-
-    private static IO<Result> Observed(RhinoDoc open, Guid id, string name, IO<Unit> submit)
-        => (from state in atomIO<Correlation>(new Correlation.Tracking(0))
-            from closing in DocumentEvents.Closing.In(open).Subscribe(_ => ignore(state.Swap(static held => held is Correlation.Finished ? held : new Correlation.Closed())))
-            from began in RhinoCommands.Began.In(open).Subscribe(args => ignore(state.Swap(held => held is Correlation.Tracking { Depth: var depth } && args.CommandId == id
-                ? new Correlation.Tracking(depth + 1) : held)))
-            from ended in RhinoCommands.Ended.In(open).Subscribe(args => ignore(state.Swap(held => (args.CommandId == id, held) switch {
-                (true, Correlation.Tracking { Depth: 1 }) => new Correlation.Finished(args.CommandResult),
-                (true, Correlation.Tracking { Depth: > 1 and var depth }) => new Correlation.Tracking(depth - 1),
-                _ => held,
-            })))
-            from submitted in submit | @catch(_ => state.Value is Correlation.Closed, static _ => unitIO)
-            from result in IO.lift(Fin<Result> () => state.Value switch {
-                Correlation.Closed => Fault.Of(RhinoReason.Unavailable, open.RuntimeSerialNumber),
-                Correlation.Finished { Result: var outcome } => outcome,
-                Correlation.Tracking => Fault.Of(RhinoReason.Unfinished, name),
-            })
-            select result).Bracket();
-
-    private closed record Correlation {
-        public sealed record Tracking(int Depth) : Correlation;
-
-        public sealed record Finished(Result Result) : Correlation;
-
-        public sealed record Closed : Correlation;
-    }
-
-    private static IO<Result> RunDirect(RhinoDoc open, string name, bool scripted)
-        => (from closed in atomIO(value: false)
-            let serial = open.RuntimeSerialNumber
-            from watching in DocumentEvents.Closing.In(open).Subscribe(_ => ignore(closed.Swap(static _ => true)))
-            from result in IO.lift(() => Guarded(() => RhinoApp.ExecuteCommand(open, (scripted ? "_-" : "_") + name), name))
-            from alive in IO.lift(() => Fault.Unless(!closed.Value, RhinoReason.Unavailable, serial))
-            select result).Bracket();
+    private static IO<Option<Result>> Submitted(RhinoDoc open, Macro macro, string text, Option<string> display, bool echo)
+        => macro.Steps.IsEmpty && macro.Then.IsNone && macro.Entry != MacroEntry.Nested && display.IsNone && !echo
+            && Conversions.Present(Command.LookupCommandId(macro.Command, searchForEnglishName: true)).Exists(id =>
+                !Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
+            ? IO.lift(() => Guarded(() => RhinoApp.ExecuteCommand(open, (macro.Scripted ? "_-" : "_") + macro.Command), macro.Command)).Map(Some)
+            : Calls.Script(open, text, echo, display).Map(static _ => Option<Result>.None);
 
     internal static IO<RhinoDoc> OpenDocument(RhinoDoc doc, bool includeHeadless = false)
         => IO.lift(() => {
@@ -195,7 +165,7 @@ internal static class CommandInvocation {
     internal static Fin<T> Guarded<T>(Func<T> call, object subject)
         => Try.lift(call).Run().MapFail(error => error.HasException<ApplicationException>() ? Fault.Of(RhinoReason.Unavailable, subject, inner: error) : error);
 
-    private static IO<T> Serialized<T>(IO<T> work)
+    internal static IO<T> Serialized<T>(IO<T> work)
         => IO.lift(static () => s_depth.Value > 0).Bind(nested => nested
             ? Nested(work)
             : Scopes.Acquired(IO.liftAsync(static environment => s_gate.EnterAsync(environment.Token)))
