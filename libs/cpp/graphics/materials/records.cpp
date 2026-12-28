@@ -884,6 +884,10 @@ struct Record_decoder {
             const auto twice = std::ranges::find_if(named, [&](const std::string& name) { return std::ranges::count(named, name) > 1; });
             return twice == named.end() ? accepted() : refused(material_refusal_repeated, joined(place, *twice), std::format("is named {} twice", quoted(*twice)));
         };
+        const bool named = !decoder.listed && (decoder.catalog.get().lists.contains(parameter.name) || std::ranges::any_of(part.parameters, is_title));
+        const auto name = [&] {
+            std::ranges::for_each(held, [&](Record& entry) { entry.name = named && entry.name.empty() && !std::ranges::contains(held, entry.base, &Record::name) ? entry.base : entry.name; });
+        };
         const auto outcome = drawing && !*drawing ? std::expected<void, Refusal>{std::unexpected{drawing->error()}}
                              : value.is_null()    ? restored(held, usual, place)
                              : row != nullptr && row->size() > most
@@ -891,7 +895,7 @@ struct Record_decoder {
                              : row != nullptr    ? replaced()
                              : object != nullptr ? change()
                                                  : refused(material_refusal_unfit, place, std::format("is {}, no list of {}", shown(value), part.name));
-        return outcome.and_then(distinct);
+        return outcome.and_then(distinct).transform(name);
     }
 
     // --- [RECORDS]
@@ -932,8 +936,7 @@ struct Record_decoder {
             const auto* const name = preset ? preset->get_if<std::string>() : nullptr;
             const auto found = name != nullptr && !decoder.listed ? preset_record(decoder.catalog, definition, *name) : std::nullopt;
             const auto lay = [&] {
-                const bool titled = std::ranges::any_of(definition.parameters, is_title);
-                auto kept = titled && held.name.empty() ? *name : std::exchange(held.name, {});
+                auto kept = std::exchange(held.name, {});
                 held = *found;
                 held.name = std::move(kept);
                 std::ranges::for_each(borrowed(standing != nullptr && standing->base == held.base ? standing : nullptr), [&](const Record& usual) { state_changes(held, usual); });
