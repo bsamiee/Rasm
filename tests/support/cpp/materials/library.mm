@@ -134,7 +134,8 @@ auto bake(material_program& program, Region region, id<MTLTexture> output, const
         .across = wrap,
         .down = wrap,
         .overlap = region.overlap,
-        .feather = 0.25F * region.overlap
+        .feather = 0.25F * region.overlap,
+        .stretch = 1.0F
     };
     const material_window window{.rows = (__bridge void*)output, .row_mask = region.row_mask, .first = region.first, .reduction = region.reduction};
     std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>> made;
