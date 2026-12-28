@@ -262,12 +262,10 @@ def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], spli
             kind=bpy.types.CompositorNodeOutputFile,
             inputs=tuple((source.key, source.term) for source in sources),
             members=members,
-            content=Some(
-                FileItems(
-                    items={source.key: item(source, name) for source, name in zip(sources, names, strict=True)}, labels=FileLabels(layer=layer, output=output, channels=NUKE_CHANNELS if nuke else {})
-                )
+            content=FileItems(
+                items={source.key: item(source, name) for source, name in zip(sources, names, strict=True)}, labels=FileLabels(layer=layer, output=output, channels=NUKE_CHANNELS if nuke else {})
             ),
-            key=Some(f"{key}_{output.name.lower()}_{'layered' if layered else 'exr'}"),
+            key=f"{key}_{output.name.lower()}_{'layered' if layered else 'exr'}",
         )
 
     data = OutputFormat.exr(Output.DATA, layered=False)
@@ -315,7 +313,7 @@ def _pass_group(scene: bpy.types.Scene, files: Mapping[str, PassFiles], path: Ou
             path
             for graph in frames.values()
             for node in graph.nodes.values()
-            for held in node.content.to_list()
+            for held in (node.content,)
             if isinstance(held, FileItems)
             for name in (str(node.members["file_name"]),)
             for path in ((name,) if name else tuple(item.name for item in held.items.values()))
@@ -345,7 +343,7 @@ def reconcile_passes(scene: bpy.types.Scene, files: Mapping[str, PassFiles], pat
         def installed(group: NodeGroup) -> Outcome[bool]:
             if tree is not None:
                 return combined(reconcile_tree(group, tree, namespace, scope=rollback), run(tree)).map(lambda changed, added: changed or added)
-            return group.install(namespace, of=Some(scene), scope=rollback).bind(run)
+            return group.install(namespace, source=scene, scope=rollback).bind(run)
 
         def run(group: bpy.types.NodeTree) -> Outcome[bool]:
             if any(effect.node_group == group for effect in scene.compositor_effects):

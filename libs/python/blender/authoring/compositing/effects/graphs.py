@@ -61,7 +61,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def values(self) -> dict[Identifier, Value]:
         """Values of the hidden inputs by key."""
-        return {key: socket.default_value for key, part in controls(self, FRAME) for socket in part.socket.to_list()}
+        return {key: socket.default_value for key, part in controls(self, FRAME) for socket in (part.socket,) if socket is not None}
 
     @classmethod
     def of(cls, scene: bpy.types.Scene, namespace: str, /) -> Outcome[Self]:
@@ -94,7 +94,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
 
 
 FRAME_SOCKETS: Final = tuple(
-    msgspec.structs.replace(socket, key=key, name=bpy.path.display_name(key), hide_in_modifier=True) for key, part in controls(CameraFrame(), FRAME) for socket in part.socket.to_list()
+    msgspec.structs.replace(socket, key=key, name=bpy.path.display_name(key), hide_in_modifier=True) for key, part in controls(CameraFrame(), FRAME) for socket in (part.socket,) if socket is not None
 )
 FRAME_INPUTS: Final = replace_controls(CameraFrame(), {socket.key: group_input(socket) for socket in FRAME_SOCKETS}, FRAME)
 

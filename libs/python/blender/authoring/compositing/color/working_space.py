@@ -127,7 +127,7 @@ def converted[T](held: T, source: str, target: str, config: PyOpenColorIO.Config
 
     def walked[V](cpu: PyOpenColorIO.CPUProcessor, value: V, annotation: object = None) -> Outcome[V]:
         def member(part: Part) -> Outcome[tuple[str, object]]:
-            colored = isinstance(part.value, ColorRamp) or part.socket.filter(lambda socket: socket.base is bpy.types.NodeSocketColor).is_some()
+            colored = isinstance(part.value, ColorRamp) or (part.socket is not None and part.socket.base is bpy.types.NodeSocketColor)
             found = Ok(part.value) if keeps_numbers(part) else recolor(cpu, part.value) if colored else walked(cpu, part.value, part.annotation)
             return found.map(lambda turned: (part.name, turned))
 
@@ -190,7 +190,7 @@ def unmanaged(held: object, /, *path: object, annotation: object = None) -> Iter
     return (
         key
         for part in parts(held, annotation)
-        for key in ((name for name, _ in part.controls(*path)) if keeps_numbers(part) else unmanaged(part.value, *path, part.name, annotation=part.annotation) if part.socket.is_none() else ())
+        for key in ((name for name, _ in part.controls(*path)) if keeps_numbers(part) else unmanaged(part.value, *path, part.name, annotation=part.annotation) if part.socket is None else ())
     )
 
 

@@ -5,7 +5,6 @@ from functools import reduce
 from typing import Annotated, Self
 
 import bpy
-from expression import Some
 import msgspec
 
 from rasm.compositing.operations.coordinates import FrameSpace, uv_mapped, WarpSampling
@@ -170,7 +169,7 @@ def dispersed(image: Expr, seen: Callable[[Input[float]], Expr], frame: FrameSpa
         sample = sampling.read(image, seen(color), frame)
         return Dispersion(light=vector_math("MULTIPLY_ADD", sample, weight, held.light), coverage=held.coverage + sample["Alpha"] / count)
 
-    spectrum = repeat_zone(count, Dispersion(light=combine_xyz(), coverage=positive(0.0)), summed, key=Some("spectrum"))
+    spectrum = repeat_zone(count, Dispersion(light=combine_xyz(), coverage=positive(0.0)), summed, key="spectrum")
     return set_alpha(spectrum.light, spectrum.coverage)
 
 

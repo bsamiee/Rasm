@@ -50,7 +50,7 @@ class ViewTransform(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        return Ok(convert_to_display(inputs.color, self.display_view, key=Some(DISPLAY_NODE)))
+        return Ok(convert_to_display(inputs.color, self.display_view, key=DISPLAY_NODE))
 
 
 class HDRPeakMapping(CompositorRecord, frozen=True, kw_only=True):

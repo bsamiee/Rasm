@@ -6,7 +6,7 @@ from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, Self
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Ok
 import msgspec
 import numpy
 
@@ -48,9 +48,9 @@ class NodeRecord(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     def settled(self) -> Outcome[Self]:
-        """Returns the record with every input left to the node at the value Blender gives it."""
+        """Returns the record with every input left to the node at the value Blender gives it, one that reads a normal or coordinates while nothing is linked staying open."""
         silent = {socket.key: source for socket in self.sockets if getattr(self, socket.key) is None for source in socket.source.to_list()}
-        declared = accumulated(source.declared().map(lambda socket: (field, socket.default_value)) for field, source in silent.items())
+        declared = accumulated(source.declared().map(lambda socket: (field, socket.default_value if socket.default_input is None else None)) for field, source in silent.items())
         return declared.map(lambda values: msgspec.structs.replace(self, **dict(values)))
 
     def node(self, *operands: Input, socket: str | int | None = None, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
@@ -220,7 +220,7 @@ class Raycast(NodeRecord, frozen=True, kw_only=True):
         ports = tuple(starmap(SocketItem, attributes.items()))
         ray = self.node(*operands)
         names = ((section.address(port), port.name) for port in ports)
-        cast = msgspec.structs.replace(ray, inputs=(*ray.inputs, *names), content=Some(SocketItems.of(section, ports)))
+        cast = msgspec.structs.replace(ray, inputs=(*ray.inputs, *names), content=SocketItems.of(section, ports))
         return cast, {port.name: cast.at(section.address(port), port.kind) for port in ports}
 
 

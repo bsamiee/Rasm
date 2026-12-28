@@ -6,7 +6,6 @@ from itertools import starmap
 from typing import Final
 
 import bpy
-from expression import Some
 import msgspec
 
 from rasm.datablocks.rna.structs import find_struct
@@ -34,9 +33,9 @@ def curve(shape: Input[CurvePoints], value: Input, /) -> Expr:
             held = {"Value": value if isinstance(value, Expr) else elementwise("ADD", value, 0.0)}
             return Closure(value=shape, arguments=held, results=held)(held)["Value"]
         case CurvePoints(closure_type="FLOAT_CURVE"):
-            return Expr(kind=bpy.types.ShaderNodeFloatCurve, inputs=(("Factor", 1.0), ("Value", value)), content=Some(shape))
+            return Expr(kind=bpy.types.ShaderNodeFloatCurve, inputs=(("Factor", 1.0), ("Value", value)), content=shape)
         case CurvePoints(closure_type="RGB_CURVES"):
-            return Expr(kind=bpy.types.CompositorNodeCurveRGB, inputs=(("Image", value),), content=Some(shape), socket="Image", socket_type=bpy.types.NodeSocketColor)
+            return Expr(kind=bpy.types.CompositorNodeCurveRGB, inputs=(("Image", value),), content=shape, socket="Image", socket_type=bpy.types.NodeSocketColor)
         case _:
             raise TypeError(shape)
 

@@ -205,7 +205,7 @@ class GhostRow(msgspec.Struct, frozen=True, kw_only=True):
             ghost = vector_math("SCALE", uv_mapped(soft, uv, interpolation="Anisotropic"), 1.0 / (shrink * shrink))
             return held + vector_math("MULTIPLY", ghost, emit(menu_switch(self.coloring, {GhostColoring.EACH: slot, GhostColoring.ALONG: graded})))
 
-        return repeat_zone(self.count, combine_xyz(), reflected, key=Some("ghosts"))
+        return repeat_zone(self.count, combine_xyz(), reflected, key="ghosts")
 
 
 class LensFlare(CompositorRecord, frozen=True, kw_only=True):

@@ -219,7 +219,7 @@ def socket_at(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, identifier:
 
 
 def socket_index(sockets: Iterable[bpy.types.NodeSocket], aliases: Mapping[str, str] = MappingProxyType({}), /) -> dict[str | int, bpy.types.NodeSocket]:
-    """Index a live side by native ID, declared key, preferred label and enabled position."""
+    """Index a live side by declared key, native ID, preferred label and enabled position, the first that has an address deciding."""
     entries = tuple(sockets)
     named = tuple(socket for socket in entries if not isinstance(socket, bpy.types.NodeSocketVirtual))
     enabled = tuple(socket for socket in named if socket.enabled)
@@ -227,8 +227,8 @@ def socket_index(sockets: Iterable[bpy.types.NodeSocket], aliases: Mapping[str, 
     return {
         **dict(enumerate(enabled)),
         **{socket.name: socket for socket in (*reversed(named), *reversed(enabled))},
-        **{key: identifiers[value] for key, value in aliases.items() if value in identifiers},
         **identifiers,
+        **{key: identifiers[value] for key, value in aliases.items() if value in identifiers},
     }
 
 

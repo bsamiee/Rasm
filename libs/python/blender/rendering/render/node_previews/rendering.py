@@ -285,19 +285,19 @@ def _swatched(addon: Addon, target: PreviewTarget) -> Outcome[bpy.types.Material
         own: Mapping[str, Value] = {
             member.path: member.read(source) for member in Descriptor.saved(source, lambda prop: not prop.is_readonly and prop.identifier not in bpy.types.Node.bl_rna.properties)
         }
-        coordinates = Expr(kind=bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector, key=Some("coordinates"))
+        coordinates = Expr(kind=bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector, key="coordinates")
         inputs = tuple(
             (item.identifier, coordinates if item.type == "VECTOR" else found.read(item))
             for item in source.inputs
             if not item.is_linked
             for found in Descriptor.resolve(item, "default_value", bpy.types.Property).to_option().to_list()
         )
-        field = Expr(kind=type(source), inputs=inputs, members=own, socket=target.socket, key=Some("field"))
-        emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", field),), socket="Emission", key=Some("emission"))
+        field = Expr(kind=type(source), inputs=inputs, members=own, socket=target.socket, key="field")
+        emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", field),), socket="Emission", key="emission")
         return Graph.of(
             bpy.types.ShaderNodeTree,
-            Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", emission),), members={"target": "ALL"}, key=Some("output")),
-            *(Expr(kind=bpy.types.ShaderNodeOutputAOV, inputs=(("Value", field),), members={"aov_name": name}, key=Some("aov")) for name in aov.to_list()),
+            Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", emission),), members={"target": "ALL"}, key="output"),
+            *(Expr(kind=bpy.types.ShaderNodeOutputAOV, inputs=(("Value", field),), members={"aov_name": name}, key="aov") for name in aov.to_list()),
         )
 
     desired = editor.held().bind(lambda root: editor.tree(root).to_result_with(partial(Fault.of, Reason.ABSENT, editor, member=target.node))).bind(partial(_node, name=target.node)).bind(graph)

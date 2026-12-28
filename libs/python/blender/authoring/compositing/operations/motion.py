@@ -100,7 +100,7 @@ class Shutter(msgspec.Struct, frozen=True, kw_only=True):
         return cls(length=scene.render.motion_blur_shutter, opening=OPENINGS[scene.render.motion_blur_position], rate=rate(scene))
 
 
-SHUTTER: Final = tuple(msgspec.structs.replace(socket, key=key) for key, part in controls(Shutter(), Shutter) for socket in part.socket.to_list())
+SHUTTER: Final = tuple(msgspec.structs.replace(socket, key=key) for key, part in controls(Shutter(), Shutter) for socket in (part.socket,) if socket is not None)
 
 
 class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):

@@ -5,7 +5,6 @@ from enum import StrEnum
 from typing import Annotated
 
 import bpy
-from expression import Some
 import msgspec
 import numpy
 import pytest
@@ -120,7 +119,7 @@ def test_a_panel_put_in_another_order_keeps_its_sockets(addon: Addon) -> None:
     """Blender keeps what every user set by socket identifier. The checkbox stays first in its panel, and the panel in the one around it."""
 
     def nested(*keys: str) -> NodeGroup:
-        inner = InterfacePanel(key="inner", toggle=Some(True), inputs=tuple(Socket(key=key, kind=bpy.types.NodeSocketFloat) for key in keys))
+        inner = InterfacePanel(key="inner", toggle=True, inputs=tuple(Socket(key=key, kind=bpy.types.NodeSocketFloat) for key in keys))
         return NodeGroup(key="nested", name="Nested", interface=Interface(panels=(InterfacePanel(key="outer", panels=(inner,)),)), graph=Graph(kind=bpy.types.GeometryNodeTree))
 
     before = KeyedTree.of(settled(nested("strength", "opacity").install(addon.manifest.id)), addon.manifest.id).sockets
@@ -137,7 +136,7 @@ def test_a_menu_put_in_another_order_keeps_the_sockets_of_its_items(addon: Addon
     first, second, third = (MenuItem(name=name) for name in ("First", "Second", "Third"))
 
     def cases(*items: MenuItem) -> tuple[dict[str, str], str]:
-        menu = Node(kind=bpy.types.GeometryNodeMenuSwitch, members={"data_type": "FLOAT"}, content=Some(MenuItems(items=items, selected=second)))
+        menu = Node(kind=bpy.types.GeometryNodeMenuSwitch, members={"data_type": "FLOAT"}, content=MenuItems(items=items, selected=second))
         tree = settled(NodeGroup(key="choice", name="Choice", graph=Graph(kind=bpy.types.CompositorNodeTree, nodes={"menu": menu})).install(addon.manifest.id))
         sockets = KeyedTree.of(tree, addon.manifest.id).nodes["menu"].inputs
         selector = sockets["Menu"]

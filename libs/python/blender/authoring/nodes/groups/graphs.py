@@ -4,25 +4,27 @@ from collections import defaultdict
 from collections.abc import Hashable, Iterable, Iterator, Mapping
 from functools import cache, cached_property
 from graphlib import TopologicalSorter
-from itertools import chain, count, starmap
+from itertools import chain, count
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, override, Self
 
 import bpy
-from expression import Error, NOTHING, Nothing, Ok, Option, Some
+from expression import Error, Nothing, Ok, Some
 import msgspec
 import numpy
 
 from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.simplification import CHANNELS, fitted, input_shape, Inputs, shorter
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import StructureType
-from rasm.nodes.settings.contents import Membered, NodeContent
-from rasm.nodes.trees.editing import group_tree, node_class
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.settings.contents import NodeContent
+from rasm.nodes.trees.editing import BUILT_TREES, group_tree, node_class
+from rasm.records.faults import accumulated, combined, Fault, keyed, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import reachable
@@ -32,6 +34,10 @@ from rasm.records.iterables import reachable
 INPUTS: Final[Identifier] = "inputs"
 OUTPUTS: Final[Identifier] = "outputs"
 RESULT: Final[Identifier] = "result"
+COLORS: Final = frozenset({"Color", "Image"})
+"""Names of the color input or output of a node that has a class of its own in each kind of tree."""
+COORDINATES: Final = ("GENERATED", "POSITION", "UNIFORM_IMAGE_COORDINATES")
+"""What a texture reads its place from while nothing is linked, in the order of `BUILT_TREES`."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -51,35 +57,110 @@ class Link(msgspec.Struct, frozen=True, kw_only=True):
     muted: bool | None = None
 
 
-class Node(Membered, frozen=True, kw_only=True):
+class Node(msgspec.Struct, frozen=True, kw_only=True):
     """Desired node with members by path and socket values by address."""
 
     kind: type[bpy.types.Node]
+    members: Mapping[str, Value] = MappingProxyType({})
     inputs: Mapping[str | int, Value] = MappingProxyType({})
     outputs: Mapping[str | int, Value] = MappingProxyType({})
-    content: Option[NodeContent] = NOTHING
+    content: NodeContent | None = None
     parent: Identifier | None = None
     derived: bool = False
     """Whether the key comes from what the node holds, so an edit gives the same step another key."""
 
 
-class Graph(Membered, frozen=True, kw_only=True, dict=True):
+class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Desired contents of one node tree: its nodes, its links, and the output node each zone input is paired with."""
 
     kind: type[bpy.types.NodeTree]
+    members: Mapping[str, Value] = MappingProxyType({})
     nodes: Mapping[Identifier, Node] = MappingProxyType({})
     links: tuple[Link, ...] = ()
     zones: Mapping[Identifier, Identifier] = MappingProxyType({})
 
     @staticmethod
-    def of(kind: type[bpy.types.NodeTree], /, *roots: Expr) -> Outcome["Graph"]:
+    def of(tree: type[bpy.types.NodeTree], /, *roots: Expr) -> Outcome["Graph"]:
         """Lowers expressions into one graph, sharing value nodes and leaving out those that change nothing, private occurrences, keyed nodes and kept roots staying.
 
         Returns:
             The graph, a fault for a tree class that has no nodes for expressions or for two
             declarations under one key.
         """
-        return _lowered(kind, roots)
+        shader = tree is bpy.types.ShaderNodeTree
+
+        def stated(expr: Expr) -> tuple[tuple[str | int, Input], ...]:
+            """Inputs the tree's own node class holds, shader trees combining no opacity."""
+            return tuple(row for row in expr.inputs if CHANNELS.get(row[0]) != CHANNELS["Alpha"]) if shader and expr.kind is bpy.types.ShaderNodeCombineColor else expr.inputs
+
+        @cache
+        def settled(expr: Expr) -> Input:
+            match shorter(expr, operands, shader=shader) if expr.key is None else None:
+                case Expr(socket_type=shape) as found if shape is expr.socket_type:
+                    return settled(found)
+                case None | Expr():
+                    return expr
+                case constant:
+                    return constant
+
+        @cache
+        def operands(expr: Expr) -> tuple[tuple[str | int, Input], ...]:
+            """Keep a literal thickness as the socket default and supply the link the material output reads."""
+            values = tuple((address, fitted(settled(term), input_shape(expr, address)) if isinstance(term, Expr) else term) for address, term in stated(expr))
+            if expr.kind is bpy.types.ShaderNodeOutputMaterial:
+                thickness = (
+                    (address, Expr(kind=bpy.types.ShaderNodeValue, members={"outputs[0].default_value": float(value)}))
+                    for address, value in values
+                    if address in {"Thickness", 3} and isinstance(value, int | float)
+                )
+                return (*values, *thickness)
+            return values
+
+        def arranged(seeds: Iterable[Expr], inputs: Inputs) -> tuple[tuple[Expr, ...], tuple[Expr, ...]]:
+            def sources(expr: Expr) -> tuple[Expr, ...]:
+                return (*(term for _, term in inputs(expr.occurrence) if isinstance(term, Expr)), *filter(None, (expr.occurrence.paired,)))
+
+            views = tuple(reachable(seeds, lambda expr: sources(expr) + expr.kept))
+            return views, tuple(TopologicalSorter({expr.occurrence: tuple(source.occurrence for source in sources(expr)) for expr in views}).static_order())
+
+        views, upstream_first = arranged(roots, stated)
+        simplest = {expr: operands(expr) for expr in upstream_first}
+        held = (root for view in views for root in (*view.kept, *(() if view.key is None else (view,))))
+        _, order = arranged((*roots, *held), lambda expr: simplest[expr] if expr in simplest else operands(expr))
+
+        def form(expr: Expr) -> object:
+            return None if expr.content is None else expr.content.node_form
+
+        indices: defaultdict[tuple[type[bpy.types.Node], object], count[int]] = defaultdict(count)
+        regions = {region: next(indices[expr.kind, form(expr)]) for region, expr in {expr.region: expr for expr in order if expr.region is not None and expr.key is None}.items()}
+
+        @cache
+        def wired(expr: Expr) -> tuple[tuple[str | int, End | Value], ...]:
+            return tuple((address, End(node=named(term.occurrence), socket=term.socket) if isinstance(term, Expr) else term) for address, term in operands(expr))
+
+        @cache
+        def declaration(expr: Expr) -> tuple[object, ...]:
+            return expr.kind.__name__, expr.members, wired(expr), form(expr), None if expr.paired is None else named(expr.paired.occurrence)
+
+        @cache
+        def named(expr: Expr) -> Identifier:
+            return f"n{digest(Expr, *declaration(expr), *(() if expr.region is None else (regions[expr.region],))).hex()}" if expr.key is None else expr.key
+
+        def signature(expr: Expr) -> tuple[object, ...]:
+            return expr.region, declaration(expr), None if expr.content is None else expr.content.digest_form
+
+        placed = {named(expr): expr for expr in order}
+        clashing = tuple(dict.fromkeys(key for expr in order if (other := placed[key := named(expr)]) is not expr and signature(other) != signature(expr)))
+        if clashing:
+            return Error(Fault.of(Reason.OUTSIDE, tree, clashing, member="distinct expression declarations"))
+
+        def node(expr: Expr) -> Node:
+            literals = {address: term for address, term in wired(expr) if not isinstance(term, End)}
+            return Node(kind=expr.kind, members=expr.members, inputs=literals, content=expr.content, derived=expr.key is None)
+
+        links = (Link(source=term, target=End(node=key, socket=address)) for key, expr in placed.items() for address, term in wired(expr) if isinstance(term, End))
+        zones = ((named(expr.paired.occurrence), key) for key, expr in placed.items() if expr.paired is not None)
+        return Graph.merged(tree, nodes=((key, node(expr)) for key, expr in placed.items()), links=links, zones=zones).bind(lambda graph: graph.within(tree))
 
     @classmethod
     def merged(
@@ -101,9 +182,13 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
             index = dict(rows)
             return (Error(Fault.of(Reason.OUTSIDE, kind, key, member=member)) for key in dict.fromkeys(key for key, value in rows if value != index[key]))
 
+        def occurrences(part: "Graph") -> Iterator[tuple[Link, int]]:
+            indices: defaultdict[Link, count[int]] = defaultdict(count)
+            return ((link, next(indices[link])) for link in part.links)
+
         def composed(_: object) -> "Graph":
             overrides = {path: value for part in held for path, value in part.members.items()}
-            unique = dict.fromkeys(occurrence for part in held for occurrence in occurrences(part.links))
+            unique = dict.fromkeys(chain.from_iterable(map(occurrences, held)))
             return cls(kind=kind, members=overrides, nodes=dict(entries), links=tuple(link for link, _ in unique), zones=dict(pairs))
 
         conflicts = chain(
@@ -114,26 +199,62 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
         )
         return accumulated(conflicts).map(composed)
 
+    def within(self, tree: type[bpy.types.NodeTree], /) -> Outcome["Graph"]:
+        """The same graph for another class of tree, each node and group inside it in the class that tree builds.
+
+        Those classes name the color of a node apart, which goes by position, and hold an image as a
+        property or as an input.
+
+        Returns:
+            The graph, a fault for a tree class that has no nodes for expressions. A node one kind of
+            tree has alone stays in it, and Blender refuses that one where the graph is applied.
+        """
+
+        def built(node: Node) -> Outcome[Node]:
+            content: Outcome[NodeContent | None] = node.content.within(tree).map(lambda held: held) if isinstance(node.content, GroupDefinition) else Ok(node.content)
+            return combined(node_class(tree, node.kind), content).map(lambda kind, held: msgspec.structs.replace(node, kind=kind, content=held))
+
+        def moved(nodes: dict[Identifier, Node]) -> "Graph":
+            renamed = frozenset(key for key, node in nodes.items() if node.kind is not self.nodes[key].kind and not isinstance(node.content, GroupDefinition))
+
+            def end(held: End) -> End:
+                return msgspec.structs.replace(held, socket=0) if held.node in renamed and held.socket in COLORS else held
+
+            def told(node: Node) -> Node:
+                image = next((value for value in (*node.inputs.values(), node.members.get("image")) if isinstance(value, IdName)), None)
+                inputs = {0 if address in COLORS else address: value for address, value in node.inputs.items() if value is not image}
+                members = {path: value for path, value in node.members.items() if path != "image"}
+                match image, node.kind:
+                    case IdName(), bpy.types.GeometryNodeImageTexture:
+                        inputs["Image"] = image
+                    case IdName(), _:
+                        members["image"] = image
+                return msgspec.structs.replace(node, inputs=inputs, members=members)
+
+            links = tuple(msgspec.structs.replace(link, source=end(link.source), target=end(link.target)) for link in self.links)
+            return msgspec.structs.replace(self, kind=tree, nodes=nodes | {key: told(nodes[key]) for key in renamed}, links=links)
+
+        return keyed((key, built(node)) for key, node in self.nodes.items()).map(moved)
+
     @property
     def contents(self) -> dict[Identifier, NodeContent]:
         """Content each placed node holds, by key."""
-        return {key: content for key, node in self.nodes.items() for content in node.content.to_list()}
-
-    @cached_property
-    def digest_form(self) -> bytes:
-        """Fingerprint of the topology and content, independent of node inventory order."""
-        declarations = tuple(
-            (key, node.kind.__name__, node.members, tuple(node.inputs.items()), tuple(node.outputs.items()), node.content.map(lambda content: content.digest_form).to_optional(), node.parent)
-            for key, node in sorted(self.nodes.items())
-        )
-        return content_hash(Graph, encode((self.kind.__name__, self.members, declarations, self.links, tuple(sorted(self.zones.items())))))
+        return {key: node.content for key, node in self.nodes.items() if node.content is not None}
 
     @cached_property
     def steps(self) -> Mapping[Identifier, ContentHash]:
         """Hash of the declaration of each node, its links left out."""
-        contents = {key: content.digest_form for key, content in self.contents.items()}
-        rows = ((key, (node.kind.__name__, node.members, tuple(node.inputs.items()), tuple(node.outputs.items()), contents.get(key), node.parent, node.derived)) for key, node in self.nodes.items())
-        return {key: digest(Node, row) for key, row in rows}
+
+        def row(node: Node) -> tuple[object, ...]:
+            content = None if node.content is None else node.content.digest_form
+            return node.kind.__name__, node.members, tuple(node.inputs.items()), tuple(node.outputs.items()), content, node.parent, node.derived
+
+        return {key: digest(Node, *row(node)) for key, node in self.nodes.items()}
+
+    @cached_property
+    def digest_form(self) -> ContentHash:
+        """Hash of the topology and content, independent of the order of the nodes."""
+        return digest(Graph, self.kind.__name__, self.members, sorted(self.steps.items()), self.links, sorted(self.zones.items()))
 
 
 class GroupDefinition(NodeContent, frozen=True, kw_only=True):
@@ -172,13 +293,19 @@ class GroupDefinition(NodeContent, frozen=True, kw_only=True):
         """The definition under a key that ends in a hash of its content, down to the groups inside it, whose tree no later edit touches."""
         if self.versioned:
             return self
+        groups = {key: msgspec.structs.replace(node, content=node.content.version()) for key, node in self.graph.nodes.items() if isinstance(node.content, GroupDefinition)}
+        held = msgspec.structs.replace(self, graph=msgspec.structs.replace(self.graph, nodes={**self.graph.nodes, **groups}), versioned=True)
+        return msgspec.structs.replace(held, key=f"{self.key}_{digest(GroupDefinition, held.digest_form).hex()[:16]}")
 
-        def kept(node: Node, /) -> Node:
-            return msgspec.structs.replace(node, content=node.content.map(lambda content: content.version() if isinstance(content, GroupDefinition) else content))
+    def within(self, tree: type[bpy.types.NodeTree], /) -> Outcome[Self]:
+        """The definition for another class of tree, so that one group opens in the shader, geometry and compositor editors, a texture in it reading its place as each kind of tree does."""
 
-        nodes = MappingProxyType({key: kept(node) for key, node in self.graph.nodes.items()})
-        held = msgspec.structs.replace(self, graph=msgspec.structs.replace(self.graph, nodes=nodes), versioned=True)
-        return msgspec.structs.replace(held, key=f"{self.key}_{content_hash(GroupDefinition, encode(held.digest_form)).hex()[:16]}")
+        def placed(socket: Socket) -> Socket:
+            return msgspec.structs.replace(socket, default_input=COORDINATES[BUILT_TREES.index(tree)]) if socket.default_input in COORDINATES else socket
+
+        if self.graph.kind is tree:
+            return Ok(self)
+        return self.graph.within(tree).map(lambda graph: msgspec.structs.replace(self, graph=graph, interface=self.interface.mapped(placed)))
 
     @property
     @override
@@ -192,97 +319,6 @@ class GroupDefinition(NodeContent, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [EXPRESSIONS]
-
-
-def _lowered(tree: type[bpy.types.NodeTree], roots: tuple[Expr, ...], /) -> Outcome[Graph]:
-    shader = tree is bpy.types.ShaderNodeTree
-
-    def stated(expr: Expr) -> tuple[tuple[str | int, Input], ...]:
-        """Inputs the tree's own node class holds, shader trees combining no opacity."""
-        return tuple(row for row in expr.inputs if CHANNELS.get(row[0]) != CHANNELS["Alpha"]) if shader and expr.kind is bpy.types.ShaderNodeCombineColor else expr.inputs
-
-    @cache
-    def settled(expr: Expr) -> Input:
-        match None if expr.key.is_some() else shorter(expr, operands, shader=shader):
-            case Expr(socket_type=shape) as found if shape is expr.socket_type:
-                return settled(found)
-            case None | Expr():
-                return expr
-            case constant:
-                return constant
-
-    @cache
-    def operands(expr: Expr) -> tuple[tuple[str | int, Input], ...]:
-        """Keep a literal thickness as the socket default and supply the link the material output reads."""
-        values = tuple((address, fitted(settled(term), input_shape(expr, address)) if isinstance(term, Expr) else term) for address, term in stated(expr))
-        if expr.kind is bpy.types.ShaderNodeOutputMaterial:
-            thickness = (
-                (address, Expr(kind=bpy.types.ShaderNodeValue, members={"outputs[0].default_value": float(value)}))
-                for address, value in values
-                if address in {"Thickness", 3} and isinstance(value, int | float)
-            )
-            return (*values, *thickness)
-        return values
-
-    def arranged(seeds: Iterable[Expr], inputs: Inputs) -> tuple[tuple[Expr, ...], tuple[Expr, ...]]:
-        def sources(expr: Expr) -> tuple[Expr, ...]:
-            return (*(term for _, term in inputs(expr.occurrence) if isinstance(term, Expr)), *expr.occurrence.paired.to_list())
-
-        views = tuple(reachable(seeds, lambda expr: sources(expr) + expr.kept))
-        return views, tuple(TopologicalSorter({expr.occurrence: tuple(source.occurrence for source in sources(expr)) for expr in views}).static_order())
-
-    views, upstream_first = arranged(roots, stated)
-    simplest = {expr: operands(expr) for expr in upstream_first}
-    _, order = arranged((*roots, *(root for view in views for root in (*view.kept, *((view,) if view.key.is_some() else ())))), lambda expr: simplest[expr] if expr in simplest else operands(expr))
-
-    indices: defaultdict[tuple[type[bpy.types.Node], object], count[int]] = defaultdict(count)
-    regions = {
-        region: next(indices[expr.kind, expr.content.map(lambda content: content.node_form).to_optional()])
-        for region, expr in {expr.region: expr for expr in order if expr.region is not None and expr.key.is_none()}.items()
-    }
-
-    @cache
-    def wired(expr: Expr) -> tuple[tuple[str | int, End | Value], ...]:
-        return tuple((address, End(node=keyed(term.occurrence), socket=term.socket) if isinstance(term, Expr) else term) for address, term in operands(expr))
-
-    @cache
-    def declaration(expr: Expr) -> tuple[object, ...]:
-        return (
-            expr.kind.__name__,
-            expr.members,
-            wired(expr),
-            expr.content.map(lambda content: content.node_form).to_optional(),
-            expr.paired.map(lambda partner: keyed(partner.occurrence)).to_optional(),
-        )
-
-    @cache
-    def keyed(expr: Expr) -> Identifier:
-        match expr.key:
-            case Some(key):
-                return key
-            case _:
-                return f"n{content_hash(Expr, encode((*declaration(expr), *(() if expr.region is None else (regions[expr.region],))))).hex()}"
-
-    def signature(expr: Expr) -> tuple[object, ...]:
-        return expr.region, declaration(expr), expr.content.map(lambda content: content.digest_form).to_optional()
-
-    placed = {keyed(expr): expr for expr in order}
-    clashing = tuple(dict.fromkeys(key for expr in order if (held := placed[key := keyed(expr)]) is not expr and signature(held) != signature(expr)))
-    if clashing:
-        return Error(Fault.of(Reason.OUTSIDE, tree, clashing, member="distinct expression declarations"))
-
-    def claimed(key: Identifier, expr: Expr) -> Outcome[tuple[Identifier, Node]]:
-        literals = {address: term for address, term in wired(expr) if not isinstance(term, End)}
-        return node_class(tree, expr.kind).map(lambda kind: (key, Node(kind=kind, members=expr.members, inputs=literals, content=expr.content, derived=expr.key.is_none())))
-
-    links = (Link(source=term, target=End(node=key, socket=address)) for key, expr in placed.items() for address, term in wired(expr) if isinstance(term, End))
-    zones = ((keyed(partner.occurrence), key) for key, expr in placed.items() for partner in expr.paired.to_list())
-    return accumulated(starmap(claimed, placed.items())).bind(lambda nodes: Graph.merged(tree, nodes=nodes, links=links, zones=zones))
-
-
-# --- [DIGESTS]
 
 
 def encode(value: object, /) -> bytes:
@@ -313,11 +349,6 @@ def encode(value: object, /) -> bytes:
 def digest(scope: type[object], *parts: object) -> ContentHash:
     """Hash of graph declarations, `scope` naming what they declare."""
     return content_hash(scope, encode(parts))
-
-
-def occurrences(links: Iterable[Link], /) -> Iterable[tuple[Link, int]]:
-    indices: defaultdict[Link, count[int]] = defaultdict(count)
-    return ((link, next(indices[link])) for link in links)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

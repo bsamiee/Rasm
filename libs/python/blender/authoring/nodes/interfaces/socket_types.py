@@ -60,7 +60,23 @@ SOCKET_BY_TEMPLATE: Final[Mapping[str, type[bpy.types.NodeSocket]]] = MappingPro
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type DefaultInput = Literal["VALUE", "INDEX", "ID_OR_INDEX", "NORMAL", "POSITION", "INSTANCE_TRANSFORM", "HANDLE_LEFT", "HANDLE_RIGHT", "SCENE_FRAME", "UNIFORM_IMAGE_COORDINATES", "SELF_OBJECT"]
+type DefaultInput = Literal[
+    "VALUE",
+    "INDEX",
+    "ID_OR_INDEX",
+    "NORMAL",
+    "POSITION",
+    "INSTANCE_TRANSFORM",
+    "HANDLE_LEFT",
+    "HANDLE_RIGHT",
+    "SCENE_FRAME",
+    "UNIFORM_IMAGE_COORDINATES",
+    "SELF_OBJECT",
+    "GENERATED",
+    "UV",
+    "TANGENT",
+    "AUTO",
+]
 type StructureType = Literal["AUTO", "DYNAMIC", "FIELD", "GRID", "LIST", "SINGLE"]
 
 

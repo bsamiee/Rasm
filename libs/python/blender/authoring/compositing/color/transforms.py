@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 import bpy
-from expression import NOTHING, Ok, Option, option
+from expression import Ok, option
 import numpy
 import PyOpenColorIO
 
@@ -64,7 +64,7 @@ def converted_color(key: Identifier, config: PyOpenColorIO.Config, source: str, 
     return combined(space_endpoint(config, source), space_endpoint(config, target)).map(build)
 
 
-def convert_to_display(image: Input, view: DisplayView, /, *, invert: Input = False, emulation: EmulationMode = "AUTO", key: Option[Identifier] = NOTHING) -> Expr:
+def convert_to_display(image: Input, view: DisplayView, /, *, invert: Input = False, emulation: EmulationMode = "AUTO", key: Identifier | None = None) -> Expr:
     """Applies the display transform, exposure in stops, and gamma or reverses those operations."""
     node_members = display_view_properties(view, emulation=emulation, exposure=False)
 
@@ -81,7 +81,7 @@ def convert_to_display(image: Input, view: DisplayView, /, *, invert: Input = Fa
 
     entering = directed(image, scaled(image, view.exposure) if exposed else image, gamma(image, view.gamma) if graded else image)
     node = Expr(kind=bpy.types.CompositorNodeConvertToDisplay, inputs=(("Image", entering), ("Invert", invert)), members=node_members, socket="Image", socket_type=bpy.types.NodeSocketColor)
-    formed = key.map(node.keyed).default_value(node)
+    formed = node if key is None else node.keyed(key)
     return directed(formed, gamma(formed, view.inverse_gamma) if graded else formed, scaled(formed, -view.exposure) if exposed else formed)
 
 

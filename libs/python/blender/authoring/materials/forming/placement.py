@@ -282,7 +282,7 @@ def _titled(node: bpy.types.Node, name: str, /) -> bpy.types.Node:
 
 
 def _definition(term: Expr, /) -> Outcome[NodeGroup]:
-    return typed(NodeGroup, term.kind, term.content.to_optional())
+    return typed(NodeGroup, term.kind, term.content)
 
 
 def control_socket(node: bpy.types.Node, control: Identifier, /, *, output: bool = False) -> Outcome[bpy.types.NodeSocket]:

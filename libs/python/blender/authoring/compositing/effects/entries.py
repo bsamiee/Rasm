@@ -10,7 +10,7 @@ from types import GenericAlias
 from typing import Final, override, Self
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Ok
 import msgspec
 import PyOpenColorIO
 
@@ -405,7 +405,7 @@ def place_group[R: CompositorRecord, P: PlacedEffect](
         placed = (
             group_context(scene, namespace)
             .bind(lambda context: effect_group(effect, structure, context, scope=rollback))
-            .bind(lambda group: shape(group).install(namespace, of=Some(scene), scope=rollback))
+            .bind(lambda group: shape(group).install(namespace, source=scene, scope=rollback))
             .bind(lambda tree: attach(tree, rollback))
             .bind(entered)
         )

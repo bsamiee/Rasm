@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 import msgspec
 import PyOpenColorIO
 
@@ -122,7 +122,7 @@ class WaveWarp(Warp, frozen=True, kw_only=True):
                 linear=held.linear + vector_math("SCALE", combine_xyz(-along["Y"], along["X"]), amplitude * (straight * 2.0 - 1.0)), circular=held.circular + amplitude * (ring * 2.0 - 1.0) * dying
             )
 
-        crests = repeat_zone(self.count, Crests(linear=combine_xyz(), circular=positive(0.0)), crest, key=Some("waves"))
+        crests = repeat_zone(self.count, Crests(linear=combine_xyz(), circular=positive(0.0)), crest, key="waves")
         ways = {WaveFront.RADIAL: spoke, WaveFront.ZIGZAG: tangent, WaveFront.POND: (spoke + tangent) * 0.5**0.5}
         shift = menu_switch(self.front, {WaveFront.LINEAR: crests.linear, **{front: vector_math("SCALE", way, crests.circular) for front, way in ways.items()}})
         return Ok(frame.shifted(vector_math("MULTIPLY", shift, self.axes)))

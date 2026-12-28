@@ -359,7 +359,13 @@ def values(stack: LayerStack, catalog: EffectCatalog, /) -> Outcome[dict[Identif
             running = {} if entry.enables is None else {entry.key: bool(entry.enables)}
             return catalog.find(type(entry.record)).map(lambda effect: running | {item_key(entry.key, key): value for key, value in effect.values(entry).items()})
 
-        shown = {key: socket.default_value for name, record in settings(layer).items() for key, part in controls(record, name) for socket in part.socket.to_list() if socket.default_value is not None}
+        shown = {
+            key: socket.default_value
+            for name, record in settings(layer).items()
+            for key, part in controls(record, name)
+            for socket in (part.socket,)
+            if socket is not None and socket.default_value is not None
+        }
         own = {layer.key: layer.visible, effects_key(layer): layer.use_effects} | shown
         return accumulated(map(inputs, layer.effects)).map(lambda found: own | {key: value for held in found for key, value in held.items()})
 

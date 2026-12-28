@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option
+from expression import Error, Ok, option
 from expression.extra.result import catch
 import msgspec
 
@@ -70,7 +70,7 @@ class Wires(msgspec.Struct, frozen=True, kw_only=True):
         said = tuple(row for row in recorded or () if row[0] in original and row[2] in original)
         incoming = grouped((link.to_node, link) for link in top_first(tree))
         entering = tuple((traced(link)[0], node, inlet) for node in keys for link in incoming.get(node, ()) for _, _, _, inlet in (endpoints(link),))
-        joined = frozenset((keys[outlet.node], outlet.identifier, keys[node], inlet.identifier) for outlet, node, inlet in entering if outlet.node in keys)
+        joined = frozenset((keys[source], outlet.identifier, keys[node], inlet.identifier) for outlet, node, inlet in entering for source in (outlet.node,) if source is not None and source in keys)
         single = frozenset((keys[node], inlet.identifier) for _, node, inlet in entering if not inlet.is_multi_input)
 
         def upstream(link: bpy.types.NodeLink) -> Iterator[bpy.types.NodeLink]:
@@ -205,23 +205,23 @@ class Reconciliation:
             case _:
                 return Error(Fault.of(Reason.INVALID, node, type(content), member="node content"))
 
-    def make(self, group: GroupDefinition, /, *, of: Option[bpy.types.ID] = NOTHING, name: str | None = None) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
+    def make(self, group: GroupDefinition, /, *, source: bpy.types.ID | None = None, name: str | None = None) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
         """Finds the shared tree of a definition and brings it up to date, one of a version staying as it stands, or makes one."""
-        canonical = self.groups.get((group.graph.kind, OwnershipTag(key=group.key, source=of.to_optional()))) if group.single else None
+        canonical = self.groups.get((group.graph.kind, OwnershipTag(key=group.key, source=source))) if group.single else None
         return (
             (Ok(False) if group.versioned else self.define(group, canonical)).map(lambda changed: (canonical, changed))
             if canonical is not None
-            else new_group(group.graph.kind, name or group.name).bind(lambda tree: self._new(group, tree, of)).map(lambda tree: (tree, True))
+            else new_group(group.graph.kind, name or group.name).bind(lambda tree: self._new(group, tree, source)).map(lambda tree: (tree, True))
         )
 
-    def _new(self, group: GroupDefinition, tree: bpy.types.NodeTree, of: Option[bpy.types.ID], /) -> Outcome[bpy.types.NodeTree]:
+    def _new(self, group: GroupDefinition, tree: bpy.types.NodeTree, source: bpy.types.ID | None = None, /) -> Outcome[bpy.types.NodeTree]:
         slot = None if group.single else tree.session_uid
 
         def fill(live: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
-            self.groups[type(live), OwnershipTag(key=group.key, source=of.to_optional(), slot=slot)] = live
+            self.groups[type(live), OwnershipTag(key=group.key, source=source, slot=slot)] = live
             return self.define(group, live).map(lambda _: live)
 
-        return group.ownership.adopt(self.namespace, tree, source=of.to_optional(), slot=slot, scope=self.resources).bind(fill)
+        return group.ownership.adopt(self.namespace, tree, source=source, slot=slot, scope=self.resources).bind(fill)
 
     def place(self, group: GroupDefinition, node: bpy.types.Node, /) -> Outcome[bool]:
         """Gives a group node its definition: a person's own copy of it is brought up to date where it is, another tree they attached stays, and an older one from a library gives way to a local one, as this file cannot edit it."""
@@ -249,7 +249,7 @@ class Reconciliation:
                     return Ok(False)
                 if group.single or (slot is not None and held.users == 1 + int(held.use_fake_user)):
                     return self.define(group, held)
-                return copy_id(held).bind(lambda copy: self._new(group, copy, NOTHING)).bind(lambda copy: attach((copy, True)))
+                return copy_id(held).bind(lambda copy: self._new(group, copy)).bind(lambda copy: attach((copy, True)))
             case _:
                 return self.make(group, name=f".{group.name}").bind(attach)
 
@@ -499,9 +499,8 @@ class TreeEdit(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         @cache
         def alike(key: Identifier, live: Identifier, /) -> bool:
             node, spec = original[live], graph.nodes[key]
-            groups = (content for content in spec.content.to_list() if not isinstance(content, NodeSettings))
             modes = {path: value for path, value in spec.members.items() if isinstance(value, str)}
-            return kindred(key, live) and not differing(node, modes) and all(group.holds(node, namespace).default_value(value=False) for group in groups)
+            return kindred(key, live) and not differing(node, modes) and (not isinstance(spec.content, GroupDefinition) or spec.content.holds(node, namespace).default_value(value=False))
 
         @cache
         def feeds(key: Identifier, live: Identifier, /) -> tuple[tuple[str, Identifier], ...]:
@@ -530,15 +529,19 @@ class TreeEdit(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         tree, adopted = self.tree, frozenset(self.adopt.values())
         selected = {node: key for key, node in self.placed.items()}
         traced = rerouted(tree)
-        ours = {link: ends for link in top_first(tree) for ends in (traced(link),) if link.to_node in wires.keys and ends[0].node in wires.keys}
+        ends = ((link, *traced(link), *endpoints(link)[2:]) for link in top_first(tree))
+        ours = {link: (outlet, inlet, passed) for link, outlet, passed, target, inlet in ends if target in wires.keys and outlet.node in wires.keys}
 
         def wire(source: bpy.types.NodeSocket, target: bpy.types.NodeSocket, keys: Mapping[bpy.types.Node, Identifier], /) -> Wire | None:
-            ends = keys.get(source.node), keys.get(target.node)
-            return None if None in ends else (ends[0], source.identifier, ends[1], target.identifier)
+            match source.node, target.node:
+                case bpy.types.Node() as origin, bpy.types.Node() as reader if origin in keys and reader in keys:
+                    return keys[origin], source.identifier, keys[reader], target.identifier
+                case _:
+                    return None
 
-        recorded = ours if wires.recorded is None else matched_items(((wire(ours[link][0], link.to_socket, wires.keys), link) for link in ours), wires.recorded)
-        claim = frozenset((*(link for link in recorded if link is not None), *(link for link, (origin, _) in ours.items() if link.to_node in adopted or origin.node in adopted)))
-        carried = frozenset(reroute for link in ours if link in claim for reroute in ours[link][1])
+        recorded = ours if wires.recorded is None else matched_items(((wire(outlet, inlet, wires.keys), link) for link, (outlet, inlet, _) in ours.items()), wires.recorded)
+        claim = frozenset((*(link for link in recorded if link is not None), *(link for link, (outlet, _, _) in ours.items() if link.to_node in adopted or outlet.node in adopted)))
+        carried = frozenset(reroute for link, (_, _, passed) in ours.items() if link in claim for reroute in passed)
 
         def resolve(link: Link) -> Outcome[tuple[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None], ...]]:
             ends = combined(self._found(sockets, link.source.node, link.source.socket, output=True), self._found(sockets, link.target.node, link.target.socket, output=False))
@@ -607,8 +610,8 @@ def reconcile_tree(
         desired: Graph, group definition, or the expressions of the tree's output nodes.
         holder: Node group, or material, world or light with a tree of its own.
         namespace: Name the tree's owned nodes, sockets and links are stored under.
-        adopt: Live nodes this call takes over by key, with every link that joins one to an owned node.
-        scope: Holds the undo steps of the edit when given.
+        adopt: Live nodes this call takes over by key, with every link that joins one to an owned node. An interface item is taken over by a key that is its own identifier, as `NodeGroup.read` gives it.
+        scope: Removes the data-blocks the edit made when it unwinds. What it changed in a tree that was there stays.
 
     Returns:
         Whether anything changed.

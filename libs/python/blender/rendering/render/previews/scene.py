@@ -173,7 +173,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
     def _read(self, addon: Addon, scene: bpy.types.Scene, staging: Staging, /) -> Outcome[Readback]:
         """Renders the scene once, its picture and the value and coverage of its surface each to a file, and reads them."""
         image, colorspace, value = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor), bpy.data.colorspace.working_space, addon.identifier(self.value)
-        domain = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", staging.size),), socket="Image", socket_type=bpy.types.NodeSocketColor, key=Some("domain"))
+        domain = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", staging.size),), socket="Image", socket_type=bpy.types.NodeSocketColor, key="domain")
         fitted = set_alpha(mix(1.0, domain, image, socket_type=bpy.types.NodeSocketColor), image["Alpha"])
         try:
             with TemporaryDirectory(dir=bpy.app.tempdir) as directory, ExitStack() as release:
@@ -189,7 +189,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                         kind=bpy.types.CompositorNodeOutputFile,
                         inputs=tuple(terms.items()),
                         members=OutputFormat.lossless(colorspace).file_output(Path(directory)),
-                        content=Some(FileItems(items={key: FileItem(name=key, socket_type=DATA_TYPES[term.socket_type]) for key, term in terms.items()})),
+                        content=FileItems(items={key: FileItem(name=key, socket_type=DATA_TYPES[term.socket_type]) for key, term in terms.items()}),
                     )
                     group = NodeGroup.of("preview_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree)
                     tree = group.bind(lambda graph: msgspec.structs.replace(graph, saved=Persistence.RUNTIME, single=False).install(addon.manifest.id))

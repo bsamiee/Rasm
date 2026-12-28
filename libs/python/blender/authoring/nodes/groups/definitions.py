@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import overload
 
 import bpy
-from expression import NOTHING, Option, Some
+import msgspec.structs
 
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import menu_switch
@@ -37,7 +37,7 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
     ) -> Outcome["NodeGroup"]:
         """Builds the definition whose outputs are expressions over its inputs, each menu input anchored to its items where no output reads it."""
         entered = {INPUTS: Node(kind=bpy.types.NodeGroupInput)} if interface.inputs or interface.panels else {}
-        output = Expr(kind=bpy.types.NodeGroupOutput, inputs=tuple(outputs.items()), members={"is_active_output": True}, key=Some(OUTPUTS))
+        output = Expr(kind=bpy.types.NodeGroupOutput, inputs=tuple(outputs.items()), members={"is_active_output": True}, key=OUTPUTS)
 
         def anchor(stated: Socket, socket: Socket, /) -> tuple[Expr, ...]:
             source = group_input(socket)
@@ -61,6 +61,20 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
 
         return interface.resolved().bind(lambda resolved: Graph.of(kind, output).bind(partial(assemble, resolved)))
 
+    @staticmethod
+    def read(tree: bpy.types.NodeTree, namespace: str, /) -> Outcome["NodeGroup"]:
+        """Reads a group as it stands, made by hand or from a definition, down to the groups inside it.
+
+        `reconcile_tree` with `adopt={key: tree.nodes[key] for key in group.graph.nodes}` takes a tree made
+        by hand over as it is, and from then on a changed definition edits it as any other.
+
+        Returns:
+            The definition, whose keys are those a namespace declared, the name of any other node and the
+            identifier of any other interface item. Two states of a group differ in the nodes whose hash
+            in `graph.steps` differs.
+        """
+        return KeyedTree.of(tree, namespace).definition.map(lambda held: NodeGroup(**msgspec.structs.asdict(held)))
+
     # --- [NODES]
 
     def node(self, inputs: Mapping[Identifier, Input], output: Identifier, /) -> Expr:
@@ -69,7 +83,7 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
         return Expr(
             kind=bpy.types.ShaderNodeGroup,
             inputs=tuple(inputs.items()),
-            content=Some(self),
+            content=self,
             socket=output,
             socket_type=socket.refined,
             structure_type=socket.structure_type or "AUTO",
@@ -79,10 +93,10 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
     # --- [TREES]
 
     @overload
-    def install(self, namespace: str, /, *, of: Option[bpy.types.ID] = NOTHING, versioned: bool = False, scope: ExitStack | None = None) -> Outcome[bpy.types.NodeTree]: ...
+    def install(self, namespace: str, /, *, source: bpy.types.ID | None = None, versioned: bool = False, scope: ExitStack | None = None) -> Outcome[bpy.types.NodeTree]: ...
     @overload
     def install[T](
-        self, namespace: str, /, *, use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]], of: Option[bpy.types.ID] = NOTHING, versioned: bool = False, scope: ExitStack | None = None
+        self, namespace: str, /, *, use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]], source: bpy.types.ID | None = None, versioned: bool = False, scope: ExitStack | None = None
     ) -> Outcome[T]: ...
     def install[T](
         self,
@@ -90,7 +104,7 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
         /,
         *,
         use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]] | None = None,
-        of: Option[bpy.types.ID] = NOTHING,
+        source: bpy.types.ID | None = None,
         versioned: bool = False,
         scope: ExitStack | None = None,
     ) -> Outcome[bpy.types.NodeTree | T]:
@@ -99,9 +113,9 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
         Args:
             namespace: Name the tree is stored under.
             use: Work on the tree in the same edit, whose answer is returned.
-            of: Data-block the tree belongs to.
+            source: Data-block the tree is made for, each one having a tree of its own.
             versioned: Whether a tree in the file stays as it stands and a changed definition gets one of its own beside it, so a saved file keeps what it was made with.
-            scope: Undoes the edit when it unwinds.
+            scope: Removes the data-blocks the edit made when it unwinds. A tree that was there keeps the edit.
 
         Returns:
             The answer of `use`, else the tree.
@@ -109,7 +123,7 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
         group = self.version() if versioned else self
 
         def installed(edit: Reconciliation, /) -> Outcome[bpy.types.NodeTree | T]:
-            made = edit.make(group, of=of)
+            made = edit.make(group, source=source)
             return made.map(lambda result: result[0]) if use is None else made.bind(lambda result: use(result[0], edit.resources))
 
         return in_edit(namespace, installed, scope)
@@ -164,7 +178,7 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
 def group_input(key: Identifier | Socket, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, *, structure_type: StructureType = "AUTO") -> Expr:
     """Reads a Group Input output by its declaration or interface item key."""
     item, shape, structure = (key.key, key.refined, key.structure_type or "AUTO") if isinstance(key, Socket) else (key, socket_type, structure_type)
-    return Expr(kind=bpy.types.NodeGroupInput, socket=item, socket_type=shape, structure_type=structure, key=Some(INPUTS))
+    return Expr(kind=bpy.types.NodeGroupInput, socket=item, socket_type=shape, structure_type=structure, key=INPUTS)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -10,7 +10,7 @@ from types import MappingProxyType
 from typing import Annotated, Final
 
 import bpy
-from expression import NOTHING, option, Some
+from expression import NOTHING, option
 from mathutils import Color
 import numpy
 
@@ -163,8 +163,8 @@ def _world_output(environment: Environment, /) -> Expr:
     def image(kind: type[bpy.types.Node], key: Identifier, backdrop: Backdrop, inputs: tuple[tuple[str, Input], ...], members: Mapping[str, Value]) -> Expr:
         path = NOTHING if backdrop.image is not None else option.of_optional(backdrop.path or None)
         held: dict[str, Value] = {"image": None if backdrop.image is None else IdName.of(backdrop.image)} if path.is_none() else {}
-        content = path.map(lambda chosen: FileImage(path=Path(bpy.path.abspath(chosen))))
-        return Expr(kind=kind, inputs=inputs, members={**members, **held}, content=content, socket="Color", socket_type=bpy.types.NodeSocketColor, key=Some(key))
+        content = path.map(lambda chosen: FileImage(path=Path(bpy.path.abspath(chosen)))).to_optional()
+        return Expr(kind=kind, inputs=inputs, members={**members, **held}, content=content, socket="Color", socket_type=bpy.types.NodeSocketColor, key=key)
 
     def sourced(key: Identifier, backdrop: Backdrop) -> Input:
         match BackdropSource.__members__.get(backdrop.source):
@@ -186,7 +186,7 @@ def _world_output(environment: Environment, /) -> Expr:
                     else {}
                 )
                 members: dict[str, Value] = {"sky_type": model, "texture_mapping.rotation": (0.0, 0.0, 0.0), **scattering, **legacy}
-                return Expr(kind=bpy.types.ShaderNodeTexSky, members=members, socket="Color", socket_type=bpy.types.NodeSocketColor, key=Some(key))
+                return Expr(kind=bpy.types.ShaderNodeTexSky, members=members, socket="Color", socket_type=bpy.types.NodeSocketColor, key=key)
 
     def background(source: Input, backdrop: Backdrop) -> Expr:
         color = tinted(mix(1.0, source, (*backdrop.tint[:], 1.0), blend="MULTIPLY"), backdrop.temperature if backdrop.use_temperature else None)
