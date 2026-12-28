@@ -21,6 +21,7 @@
 #include "inks.h"
 #include "paper.h"
 #include "processes.h"
+#include "sheet_light.h"
 
 namespace {
 
