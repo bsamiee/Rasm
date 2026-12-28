@@ -76,7 +76,7 @@ struct Guided_view {
     template <typename Layer>
     [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const float4 center = at.center();
-        const auto smoothed = [&] { return at.site.shown(guided::nearby(at.site.linear(center), record, [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); })); };
+        const auto smoothed = [&] { return at.site.shown(guided::viewed(at.site.linear(center), record, [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); })); };
         return center.a > 0.0F && record.radius > 0.0F ? smoothed() : center;
     }
 };

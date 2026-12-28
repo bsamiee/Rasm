@@ -127,29 +127,42 @@ internal import MemberwiseInit
 }
 
 @MemberwiseInit(.public) public struct ImageGuidedFilter: Sendable {
-    public let radius: Int
-    public let tolerance: Float
-    @Init(default: 4) public let downsample: Int
-    @Init(default: 4) public let channels: UInt32
+    public var radius: Int
+    public var tolerance: Float
+    public var downsample: Int? = nil
+    public var color: Float = 1
+    public var black: Float = 0
+    public var averagesRedAlone: Bool = false
+    public var luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
 
     public func passes(from source: any MTLTexture, guide: (any MTLTexture)? = nil, into target: any MTLTexture, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) throws(RenderingError) -> [Pass]
     {
         let variance = tolerance * tolerance
-        try RenderingError.require(radius > 0 && variance > 0 && variance.isFinite && downsample > 0 && (channels == 1 || channels == 4), .parameters)
-        let grid = (width: 1 + (target.width - 1) / downsample, height: 1 + (target.height - 1) / downsample)
-        let reach = UInt32(clamping: 1 + (radius - 1) / downsample)
-        let light = Pass.Argument.value(Guide_light(luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), external: guide == nil ? 0 : 1))
-        let pairs = try (channels == 1 ? [1, 1] : [3, 2]).map { layers throws(RenderingError) in
-            (try source.layers(layers, width: grid.width, height: grid.height, format: .rgba32Float), try source.layers(layers, width: grid.width, height: grid.height, format: .rgba32Float))
+        let reduction = downsample ?? Int(imaging_guided_reduction(UInt32(clamping: radius)))
+        try RenderingError.require(
+            radius > 0 && variance > 0 && variance.isFinite && reduction > 0 && color.isFinite && color >= 0 && black.isFinite && black >= 0
+                && [luminance.x, luminance.y, luminance.z].allSatisfy(\.isFinite), .parameters)
+        let record = Imaging_guided(guide: .init(light: .init(luminance), color: color, black: black), tolerance: variance, radius: UInt32(clamping: 1 + (radius - 1) / reduction))
+        let grid = (width: 1 + (target.width - 1) / reduction, height: 1 + (target.height - 1) / reduction)
+        let isColored = color > 0
+        func planes(_ layers: Int) throws(RenderingError) -> any MTLTexture { try source.layers(layers, width: grid.width, height: grid.height, format: .rgba32Float) }
+        let layers = averagesRedAlone ? (moments: isColored ? 4 : 2, lines: 1) : isColored ? (moments: 7, lines: 4) : (moments: 3, lines: 2)
+        let (moments, across, fit, smoothed) = (try planes(layers.moments), try planes(layers.moments), try planes(layers.lines), try planes(layers.lines))
+        func kernel(_ name: String, into output: any MTLTexture, reading inputs: [(any MTLTexture)?], down: Bool = false, fitted: Bool = false, grid: Pass.Grid? = nil) -> Pass {
+            Pass(
+                name, bindings: Pass.bindings([output] + inputs, buffers: [.value(record)]), library: .rendering,
+                constants: [
+                    Int(imaging_guided_constant_scalar.rawValue): .bool(averagesRedAlone), Int(imaging_guided_constant_colored.rawValue): .bool(isColored),
+                    Int(imaging_guided_constant_column.rawValue): .bool(down), Int(imaging_guided_constant_fitted.rawValue): .bool(fitted)
+                ], grid: grid)
         }
-        let (moments, fit) = (pairs[0], pairs[1])
-        func averaged(_ input: any MTLTexture, _ output: any MTLTexture, column: UInt32, tolerance: Float = 0) -> Pass {
-            ImageGPU.kernel("guided_average", into: output, reading: [input], buffers: [.value(Guided_average(radius: reach, column: column, tolerance: tolerance))], grid: .threads(grid))
+        func averaged(_ input: any MTLTexture, _ output: any MTLTexture, down: Bool, fitted: Bool = false) -> Pass {
+            kernel("imaging_guided_average", into: output, reading: [input], down: down, fitted: fitted, grid: .threads(grid))
         }
         return [
-            ImageGPU.kernel("guided_moments", into: moments.0, reading: [source, guide ?? source], buffers: [light], grid: .threads(grid)), averaged(moments.0, moments.1, column: 0),
-            averaged(moments.1, fit.0, column: 1, tolerance: variance), averaged(fit.0, fit.1, column: 0), averaged(fit.1, fit.0, column: 1),
-            ImageGPU.kernel("guided_reconstruction", into: target, reading: [guide ?? source, fit.0], buffers: [light])
+            kernel("imaging_guided_moments", into: moments, reading: [source, guide ?? source, weights], grid: .threads(grid)), averaged(moments, across, down: false),
+            averaged(across, fit, down: true, fitted: true), averaged(fit, smoothed, down: false), averaged(smoothed, fit, down: true),
+            kernel("imaging_guided", into: target, reading: [guide ?? source, fit])
         ]
     }
 }

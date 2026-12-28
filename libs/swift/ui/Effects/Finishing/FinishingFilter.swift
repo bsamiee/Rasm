@@ -221,7 +221,7 @@ extension FinishingEffect {
                         let veil = try textures.session.resources(of: GuidedFilter.self, for: (share.width, share.height), in: graph) { allocator throws(RenderingError) in
                             try allocator.texture(width: share.width, height: share.height, pixelFormat: .r16Float, label: "Finishing.VeilRefined")
                         }
-                        let smoothing = ImageGuidedFilter(radius: Int(max(1, filter.radius)), tolerance: filter.edgeTolerance, downsample: filter.downsample, channels: 1)
+                        let smoothing = ImageGuidedFilter(radius: Int(max(1, filter.radius)), tolerance: filter.edgeTolerance, downsample: filter.downsample, averagesRedAlone: true)
                         return (veil: veil, passes: try smoothing.passes(from: share, guide: filter.guide ?? input, into: veil))
                     }
                     return try [measured] + (refined?.passes ?? []) + tone(veiledBy: .given(refined?.veil ?? share)).passes(from: input, into: output)
