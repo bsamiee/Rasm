@@ -41,6 +41,15 @@
 #include "rhino/registrations.hpp"
 #include "rhino/threads.hpp"
 
+using data::outcomes::all;
+using data::outcomes::borrowed;
+using data::outcomes::build_from;
+using data::outcomes::decode_optional;
+using data::outcomes::Overloaded;
+using data::outcomes::present;
+using data::outcomes::require;
+using data::outcomes::traverse;
+
 namespace rhino::viewport {
 
 namespace {
@@ -86,20 +95,11 @@ struct rhino_prior_frame {
 
     static auto saved(const CRhinoDisplayEngine& engine, bool rhino_prior_frame::* member) noexcept -> bool {
         const auto contains = [&](this const auto& self, std::optional<const rhino_prior_frame&> scope) -> bool {
-            return scope && ((scope->pass.engine == &engine && (*scope).*member) || self(data::outcomes::borrowed<const rhino_prior_frame>(scope->outer)));
+            return scope && ((scope->pass.engine == &engine && (*scope).*member) || self(borrowed<const rhino_prior_frame>(scope->outer)));
         };
-        return contains(data::outcomes::borrowed<const rhino_prior_frame>(current));
+        return contains(borrowed<const rhino_prior_frame>(current));
     }
 };
-
-using data::outcomes::all;
-using data::outcomes::borrowed;
-using data::outcomes::build_from;
-using data::outcomes::decode_optional;
-using data::outcomes::Overloaded;
-using data::outcomes::present;
-using data::outcomes::require;
-using data::outcomes::traverse;
 
 namespace rhino::viewport {
 
