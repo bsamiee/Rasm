@@ -116,9 +116,9 @@ struct Object_state {
 struct Shot_key {
     std::array<std::uint64_t, 4> revisions;
     std::array<unsigned int, 5> serials;
+    ON_SHA1_Hash projection;
     std::array<double, 13> settings;
     std::array<ON_Xform, 4> transforms;
-    ON_SHA1_Hash projection;
     ON_3dmViewTraceImage traced;
     ON_3dmWallpaperImage wallpaper;
     std::vector<ON_PlaneEquation> planes;
@@ -158,7 +158,7 @@ public:
         const ON_Color ink = pipeline.ObjectColor();
         const auto label = [&](ON_Annotation& stated) {
             const int points = borrowed(pipeline.DisplayAttrs()).transform([](const CDisplayPipelineAttributes& mode) static { return std::max(mode.m_nCurveThickness, 1); }).value_or(1);
-            return values::contain([&] { return viewport::draw_annotation(pipeline, stated, {.argb = values::argb_of(ink)}, static_cast<float>(points * dpi_of(pipeline))); });
+            values::contain([&] { return viewport::draw_annotation(pipeline, stated, {.argb = values::argb_of(ink)}, static_cast<float>(points * dpi_of(pipeline))); });
         };
         Overloaded{label, [&](const ON_Light& light) { pipeline.DrawLight(light, ink); }}(*Shape::Cast(m_geometry));
     }
@@ -218,7 +218,8 @@ auto Object_state::of(const CRhinoObject& object) -> Object_state {
     object.GetHighlightedSubObjects(highlighted);
     return {
         .serial = object.RuntimeSerialNumber(),
-        .flags = {object.IsSelected(true), object.IsHighlighted(BOOL32{1}), object.IsMarked(), object.GripsOn(), object.GripsSelected(), object.InAnalysisMode(), object.m_use_preview_mesh},
+        .flags =
+            {object.IsSelected(true), object.IsHighlighted(BOOL32{1}), object.IsMarked(), object.GripsOn(), object.GripsSelected() ? 1 : 0, object.InAnalysisMode() ? 1 : 0, object.m_use_preview_mesh},
         .selected = rows(selected),
         .highlighted = rows(highlighted),
         .moved = object.GetDynamicTransform(moved) ? std::optional{moved} : std::nullopt
@@ -247,6 +248,7 @@ auto Shot_key::of(const Exposure& exposure, const Frame& frame, std::uint64_t de
                 std::ranges::fold_left(std::views::indices(std::max(0, styles.SectionStyleCount())), std::uint64_t{}, section_style),
                 defined},
         .serials = {frame.pipeline, exposure.restricted ? 0U : frame.serial, source.RuntimeSerialNumber(), source.ChangeCounter(), static_cast<unsigned int>(mark)},
+        .projection = exposure.camera.ViewProjectionContentHash(),
         .settings = numbers(borrowed(source.DisplayPipeline()).transform(dpi_of).value_or(0.0),
             source.FlatShade(),
             source.SelectedShade(),
@@ -261,7 +263,6 @@ auto Shot_key::of(const Exposure& exposure, const Frame& frame, std::uint64_t de
             view.FocalBlurSampleCount(),
             view.FocalBlurMode()),
         .transforms = {exposure.camera.ClipModXform(), exposure.model, model, marked},
-        .projection = exposure.camera.ViewProjectionContentHash(),
         .traced = view.m_trace_image,
         .wallpaper = view.m_wallpaper_image,
         .planes = std::views::concat(exposure.sections, view.m_clipping_planes | std::views::transform(&ON_ClippingPlaneInfo::m_plane_equation)) | std::ranges::to<std::vector>(),
@@ -673,14 +674,14 @@ auto image_of(Capture& capture, const Reader& reader, const rhino_inset& inset, 
             },
             [&](const rhino_inset_drawing& picture) {
                 return drawn(picture.drawing).transform([&picture](Inset_image image) {
-                    image.sample = {picture.sample.x, image.bottom_up ? 1.0 - picture.sample.y : picture.sample.y};
+                    image.sample = ON_2dPoint{picture.sample.x, image.bottom_up ? 1.0 - picture.sample.y : picture.sample.y};
                     return image;
                 });
             },
             [&](const rhino_inset_texture& picture) {
                 const auto texture = (__bridge id<MTLTexture>)picture.texture;
                 return texture.device == device
-                           ? std::optional{Inset_image{.texture = texture, .overlay = texture, .sample = {picture.sample.x, picture.sample.y}, .associated_alpha = picture.associated_alpha}}
+                           ? std::optional{Inset_image{.texture = texture, .overlay = texture, .sample = ON_2dPoint{picture.sample.x, picture.sample.y}, .associated_alpha = picture.associated_alpha}}
                            : std::nullopt;
             }
         });
