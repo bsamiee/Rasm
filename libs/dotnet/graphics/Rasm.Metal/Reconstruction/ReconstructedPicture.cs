@@ -61,11 +61,12 @@ public sealed class TemporalHistory : IDisposable {
                     }));
     }
 
-    [Description("Pixels to move the whole picture right and down in the next frame, at most half a pixel either way, so frames of a view at rest see between its pixels")]
-    public Vector2 Jitter(PixelExtent filled, PixelExtent output) {
-        lock (_gate)
-            return NativeMethods.reconstruction_jitter(_frames,
-                new() { width = (uint)filled.Width, height = (uint)filled.Height }, new() { width = (uint)output.Width, height = (uint)output.Height });
+    [Description("Pixels to move the whole picture right and down in the next frame, at most half a pixel either way. No frame repeats another, so a view at rest goes on filling its pixels")]
+    public Vector2 Jitter {
+        get {
+            lock (_gate)
+                return NativeMethods.reconstruction_jitter(_frames);
+        }
     }
 
     [Description("States how a frame ended. A failure reaches the frames that went on from it, and none that started afresh since")]
@@ -114,20 +115,18 @@ internal static unsafe class ReconstructedPicture {
                     UpscaleColorMode.Hdr => reconstruction_color_mode.hdr,
                 },
             }),
-            ViewReconstruction.Temporal frame => Scaled(scope, pass, destination, at => Moving(frame, frame.Guides.Map(static guides => guides.View), at), frame.Guides, exposure: frame.Exposure),
-            ViewReconstruction.Interpolated { Frame: var frame } between => Scaled(scope, pass, destination, at => Moving(frame, Some(between.View), at), between: Some(between), exposure: frame.Exposure),
+            ViewReconstruction.Temporal frame => Scaled(scope, pass, destination, at => Moving(frame, at), frame.Guides, exposure: frame.Exposure),
+            ViewReconstruction.Interpolated { Frame: var frame } between => Scaled(scope, pass, destination, at => Moving(frame, at), between: Some(between), exposure: frame.Exposure),
         };
 
     // --- [SCALING]
 
-    private static reconstruction_frame Moving(ViewReconstruction.Temporal frame, Option<(Matrix4x4 WorldToView, Matrix4x4 ViewToClip)> view, Func<Option<Picture>, nint> at) {
+    private static reconstruction_frame Moving(ViewReconstruction.Temporal frame, Func<Option<Picture>, nint> at) {
         Rectangle filled = frame.Filled.IfNone(default(Rectangle));
-        (Matrix4x4 worldToView, Matrix4x4 viewToClip) = view.IfNone((Matrix4x4.Identity, Matrix4x4.Identity));
         return new() {
             depth = (void*)at(frame.Depth), motion = (void*)at(frame.Motion), exposure = (void*)at(frame.Exposure), reactive = (void*)at(frame.Reactive),
-            world_to_view = worldToView, view_to_clip = viewToClip, jitter = frame.Jitter, motion_scale = frame.MotionScale, pre_exposure = frame.PreExposure,
+            view = frame.View, vectors = frame.Vectors, pre_exposure = frame.PreExposure, motion_jittered = frame.MotionJittered.Flag,
             content = new() { x = (uint)filled.X, y = (uint)filled.Y, width = (uint)filled.Width, height = (uint)filled.Height },
-            depth_reversed = frame.DepthReversed.Flag, motion_jittered = frame.MotionJittered.Flag,
         };
     }
 
@@ -145,7 +144,7 @@ internal static unsafe class ReconstructedPicture {
                return held.State.Retained(scaler => {
                    reconstruction_guides surfaces = guides.Map(stated => new reconstruction_guides {
                        diffuse_albedo = (void*)At(stated.DiffuseAlbedo), specular_albedo = (void*)At(stated.SpecularAlbedo), normal = (void*)At(stated.Normal),
-                       roughness = (void*)At(stated.Roughness), hit_distance = (void*)At(stated.HitDistance), strength = (void*)At(stated.Strength), overlay = (void*)At(stated.Overlay),
+                       roughness = (void*)At(stated.Roughness), reflections = (void*)At(stated.Reflections), strength = (void*)At(stated.Strength), overlay = (void*)At(stated.Overlay),
                    }).IfNone(default(reconstruction_guides));
                    reconstruction_interval interval = between.Map(stated => new reconstruction_interval {
                        previous = (void*)At(stated.Previous), overlay = (void*)At(stated.Overlay.Map(static shown => shown.Picture)), distortion = (void*)At(stated.Distortion),
@@ -202,7 +201,9 @@ internal static unsafe class AccumulatedPicture {
         => from extent in IO.lift(destination.Dimensions)
            from recorded in scope.Record(nameof(Planners.reconstruction_history_plan), _ => Record(layer), extent, [(history_role.picture, destination)], [
                (history_role.light, source), (history_role.depth, layer.Depth), (history_role.normal, layer.Normal), (history_role.diffuse_albedo, layer.DiffuseAlbedo),
-               (history_role.specular_albedo, layer.SpecularAlbedo), .. Moving(layer.Motion),
+               (history_role.specular_albedo, layer.SpecularAlbedo), (history_role.reflected, layer.Mirrored.Map(static mirrored => mirrored.Light)),
+               (history_role.reflections, layer.Mirrored.Bind(static mirrored => mirrored.Distances)), (history_role.roughness, layer.Mirrored.Bind(static mirrored => mirrored.Roughness)),
+               .. Moving(layer.Motion),
            ], keeps: Some(ReconstructedPicture.Layer(pass)))
            select unit;
 
@@ -218,8 +219,6 @@ internal static unsafe class AccumulatedPicture {
             Picture vectors => [(history_role.motion, vectors)],
             CameraMotion cameras => [
                 (history_role.changes, cameras.Changes), (history_role.identifiers, cameras.Moved.Map(static moved => moved.Identifiers)),
-                (history_role.reflected, cameras.Mirrored.Map(static mirrored => mirrored.Light)), (history_role.reflections, cameras.Mirrored.Bind(static mirrored => mirrored.Distances)),
-                (history_role.roughness, cameras.Mirrored.Bind(static mirrored => mirrored.Roughness)),
                 .. cameras.Moved.Map(static held => held.Objects).Filter(static rows => !rows.IsEmpty).Map(static rows => (history_role.objects, new PlannedSource(Rows(rows)))).ToSeq(),
             ],
         };
@@ -246,8 +245,7 @@ internal static unsafe class AccumulatedPicture {
                     objects = cameras.Moved.Map(static moved => (uint)moved.Objects.Count).IfNone(0u),
                 },
             },
-            motion = new motion_field { across = Vector2.UnitX, down = Vector2.UnitY, span = -1f, confident = 1u },
-            frames = settings.Frames, settled = settings.Settled, rounds = (uint)settings.Rounds, antialiasing = (float)layer.Antialiasing.TotalSeconds,
+            motion = layer.Vectors, frames = settings.Frames, settled = settings.Settled, rounds = (uint)settings.Rounds, antialiasing = (float)layer.Antialiasing.TotalSeconds,
         };
     }
 }
