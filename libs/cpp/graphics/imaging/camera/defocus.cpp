@@ -21,6 +21,7 @@ namespace graphics::imaging {
 
 namespace {
 
+using scheduling::around;
 using scheduling::as_role;
 using scheduling::chain_of;
 using scheduling::every;
@@ -153,8 +154,8 @@ auto landing(const Scene& scene, std::uint32_t level, std::size_t reads) -> std:
     const auto& defocus = scene.defocus;
     const auto enlarging = static_cast<std::uint16_t>(2U + scene.stretch());
     const auto blurred = texels(std::min(scene.level.spread * scene.level.limit * texels_at(scene, level), std::max(defocus.detail, defocus.highlight_detail)));
-    std::vector rows(defocus.border == metal_wrap_mode_code_periodic ? 0UZ : reads, Reach{.across = enlarging, .down = enlarging});
-    std::ranges::fill(rows | std::views::take(2), Reach{.across = blurred, .down = blurred});
+    std::vector rows(defocus.border == metal_wrap_mode_code_periodic ? 0UZ : reads, around(enlarging));
+    std::ranges::fill(rows | std::views::take(2), around(blurred));
     return rows;
 }
 

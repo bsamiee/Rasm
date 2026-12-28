@@ -16,6 +16,7 @@ namespace graphics::imaging {
 
 namespace {
 
+using scheduling::around;
 using scheduling::as_role;
 using scheduling::every;
 using scheduling::inside_whole;
@@ -55,7 +56,7 @@ auto sensels_under(std::uint32_t origin, std::uint32_t pixels, std::uint32_t who
 }
 
 auto planned(const imaging_sensor_capture& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr std::uint16_t neighbors = 2U;
+    constexpr float neighbors = 2.0F;
     const auto whole = whole_of(stated, request);
     const auto sensels = [&](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::round(rows_of(stated, whole.y) * pixels / whole.y)); };
     return carried(stated)
@@ -73,8 +74,7 @@ auto planned(const imaging_sensor_capture& stated, const scheduling_request& req
             const std::vector records{Record{capture}, Record{stated.origin, whole}};
             const bool joined = capture.whole.x != whole.x || capture.whole.y != whole.y;
             const auto pixels = std::max(static_cast<float>(whole.x) / static_cast<float>(capture.whole.x), static_cast<float>(whole.y) / static_cast<float>(capture.whole.y));
-            const auto around = [&](std::uint16_t cells) { return Reach{.across = texels(cells * pixels), .down = texels(cells * pixels)}; };
-            const auto beside = joined ? around(1U) : Reach{};
+            const auto beside = joined ? around(texels(pixels)) : Reach{};
             const auto layered = capture.sensor.filter == imaging_sensor_filter_layered;
             const auto picture = as_role(imaging_sensor_role_picture, plan.picture(scheduling_format_any));
             const auto scene = plan.supplied(imaging_sensor_role_scene);
@@ -90,7 +90,7 @@ auto planned(const imaging_sensor_capture& stated, const scheduling_request& req
                 as_role(imaging_sensor_role_raw, plane(layered ? scheduling_format_rgba32_float : scheduling_format_r32_float, across.count, down.count)),
                 {.resources = {scene, plan.supplied(imaging_sensor_role_infrared), plan.supplied(imaging_sensor_role_lamp), smear}, .records = records, .reach = {beside, beside, beside, Reach{}}});
             const auto develop = [&](const scheduling_resource& output) {
-                return plan.run({.function = "imaging_sensor_develop"}, output, {.resources = {raw, scene}, .records = records, .reach = {around(neighbors), beside}});
+                return plan.run({.function = "imaging_sensor_develop"}, output, {.resources = {raw, scene}, .records = records, .reach = {around(texels(neighbors * pixels)), beside}});
             };
             const auto developed = [&] { return develop(as_role(imaging_sensor_role_developed, plane(scheduling_format_rgba16_float, across.count, down.count))); };
             joined ? plan.run({.function = "imaging_sensor_resolve"}, picture, {.resources = {developed()}, .records = records, .reach = {beside}}) : develop(picture);

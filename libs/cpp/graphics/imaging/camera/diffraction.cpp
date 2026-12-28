@@ -30,8 +30,6 @@ using scheduling::Resource;
 using scheduling::sized;
 using scheduling::within;
 
-// --- [VALUES] --------------------------------------------------------------------------
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Sampling {
