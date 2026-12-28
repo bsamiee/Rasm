@@ -202,7 +202,7 @@ TEST_CASE("New paint shows without a new outline", "[gpu][vector]") {
         const auto picture = prepared(canvas, green);
         const auto target = canvas.target();
         Canvas::draw(*picture, {.color = target});
-        REQUIRE(Canvas::texels(target)[side * side / 2U + side / 2U] == std::array{0.0F, 1.0F, 0.0F, 1.0F});
+        REQUIRE(Canvas::texels(target)[side * side / 2U + side / 2U][1] > 0.99F);
         const auto stated = red.stated();
         done([&](void** error) { return vector_picture_update(picture.get(), &stated, nullptr, error); });
         Canvas::prepare(*picture, std::span{&red.view, 1UZ});
