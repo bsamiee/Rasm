@@ -181,22 +181,14 @@ public enum LightingEffect: Sendable {
             let source = try textures.content()
             try textures.destination.requireExtent(of: [source])
             let (width, height) = (source.width, source.height)
-            try RenderingError.require(width < Int(Int16.max) && height < Int(Int16.max), .parameters)
-            let (field, offsets, sites) = try textures.session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-                (
-                    try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Effects.LayerStyles.Field"),
-                    try allocator.buffer(of: SIMD2<UInt16>.self, count: width * height, label: "Effects.LayerStyles.Offsets"),
-                    try allocator.buffer(of: SIMD2<UInt16>.self, count: 2 * width * height, label: "Effects.LayerStyles.Sites")
-                )
+            let field = try textures.session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+                try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Effects.LayerStyles.Field")
             }
-            let edges = shader_edt(width: UInt32(width), height: UInt32(height), alpha_threshold: 0.5, invert_mask: 0)
-            let lines: (Int) -> Pass.Grid = { count in .threads(MTLSize(width: count, height: 2, depth: 1)) }
+            let measured = try imaging_distance_transform.edge(of: shader_texture_channel.alpha.rawValue, above: 0.5).passes(from: source, field: field)
             let palette = colors(in: frame.context).map { color in EffectContext.convertLinearDisplayP3(color, to: .extendedLinearSRGB) }
             let encodings = [source, textures.destination].map { picture in Pass.Argument.value(frame.context.destination.stored(in: picture.pixelFormat).displayEncoding) }
             try EffectLibrary.encode(
-                [
-                    EffectLibrary.pass("edt_row_pass", textures: [source], buffers: [.value(edges), .buffer(offsets)], grid: lines(height)),
-                    EffectLibrary.pass("edt_col_pass", textures: [field], buffers: [.value(edges), .buffer(offsets), .buffer(sites)], grid: lines(width)),
+                measured + [
                     EffectLibrary.pass(
                         "image_layer_styles", textures: [textures.destination, source, field], buffers: [.value(record(scale: 1 / Double(frame.context.pixelLength))), .array(palette)] + encodings)
                 ], into: &graph, label: "Effects.LayerStyles")

@@ -30,6 +30,7 @@ typedef enum scheduling_format : uint32_t {
     scheduling_format_rg32_uint = 103,
     scheduling_format_rg32_float = 105,
     scheduling_format_rgba16_unorm = 110,
+    scheduling_format_rgba16_unorm = 110,
     scheduling_format_rgba16_float = 115,
     scheduling_format_rgba32_uint = 123,
     scheduling_format_rgba32_float = 125,

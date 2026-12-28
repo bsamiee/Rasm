@@ -118,9 +118,10 @@ internal static class Painting {
         IO<MPSTemporaryImage> Cells(IMTLBuffer state, MPSImage seeds)
             => from cleared in target.Scope.Stream.Blit(blit => blit.FillBuffer(state, new NSRange(0, (nint)state.Length), 0))
                from stamped in target.Scope.Dispatch(Stage("stipple_stamp"), seeds, [], Some(state))
-               from sites in target.Scope.Scratch(target.Extent, format: Contours.Labels)
-               from labeled in target.Scope.Dispatch(Stage("stipple_labels"), sites, [], Some(state))
-               from flooded in Contours.Flood(target, sites, float.Max(width, height))
-               select flooded;
+               from marks in target.Scope.Scratch(target.Extent, format: Contours.Labels)
+               from labeled in target.Scope.Dispatch(Stage("stipple_labels"), marks, [], Some(state))
+               from sites in Contours.Sites(target, marks, new imaging_distance_transform { first = 0b0001 })
+               from freed in IO.lift(marks.Free)
+               select sites;
     }
 }

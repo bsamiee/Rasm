@@ -126,13 +126,6 @@ auto gaussian_of(std::uint32_t reach, float sigma) -> std::vector<float> {
     return weights | std::views::transform([total](float weight) { return weight / total; }) | std::ranges::to<std::vector>();
 }
 
-auto flood_steps(Extent extent) -> std::vector<Jump_flood> {
-    const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(extent.width, extent.height) - 1U));
-    const auto jumps =
-        std::views::indices(levels) | std::views::reverse | std::views::transform([](std::uint32_t exponent) static { return Jump_flood{.step = static_cast<std::int32_t>(1U << exponent)}; });
-    return std::views::concat(jumps, std::views::single(Jump_flood{.step = 1})) | std::ranges::to<std::vector>();
-}
-
 auto anchor_of(Extent extent, float target_x) noexcept -> Anchor_parameters {
     return Anchor_parameters{
         .camera = default_camera(extent), .target = {target_x, 0.4F, -5.0F, 1.0F}, .position = {static_cast<float>(extent.width) * 0.45F, static_cast<float>(extent.height) * 0.42F}, .projected = 1U
@@ -502,7 +495,9 @@ auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::
 
 auto outlines_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
-    const auto jumps = flood_steps(extent);
+    constexpr imaging_distance_transform claimed_sides{
+        .threshold = 0.0F, .first = 1U, .second = 2U, .complement = 0U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
+    };
     const Outlines_parameters outline_settings{
         .pixels = uniform_varying(2.0F),
         .alignment = 0.0F,
@@ -521,16 +516,15 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
         [&](id<MTLBuffer> identity_settings,
             id<MTLBuffer> crease_settings,
             id<MTLBuffer> silhouette_settings,
-            id<MTLBuffer> steps,
+            id<MTLBuffer> storage,
             id<MTLBuffer> claimed,
-            id<MTLBuffer> sites,
+            id<MTLBuffer> sides,
             id<MTLBuffer> paint,
             id<MTLTexture> light,
             id<MTLTexture> even_marks,
             id<MTLTexture> odd_marks,
             id<MTLTexture> claim,
-            id<MTLTexture> even_labels,
-            id<MTLTexture> odd_labels,
+            id<MTLTexture> sites,
             id<MTLTexture> output,
             id<MTLTexture> first_depth,
             id<MTLTexture> second_depth,
@@ -538,32 +532,24 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
             id<MTLTexture> second_normals,
             id<MTLTexture> first_ids,
             id<MTLTexture> second_ids) {
-            const std::array labels{even_labels, odd_labels};
-            const auto flood = std::views::indices(jumps.size()) | std::views::transform([&](std::size_t at) {
-                return kernel(
-                    {.entry = "jump_flood", .buffers = {{.index = 0, .buffer = steps, .offset = at * sizeof(Jump_flood)}}}, extent, labels[(at + 1U) % labels.size()], {labels[at % labels.size()]});
-            }) | std::ranges::to<std::vector>();
             const auto frame = [&](id<MTLTexture> depth, id<MTLTexture> normals, id<MTLTexture> ids) {
-                return std::views::concat(
-                           std::array{
-                               kernel({.entry = "outlines_identity"}, extent, even_marks, {ids, depth, depth}, {identity_settings}),
-                               kernel({.entry = "outlines_crease"}, extent, odd_marks, {normals, depth, even_marks}, {crease_settings}),
-                               kernel({.entry = "outlines_silhouette"}, extent, even_marks, {depth, depth, odd_marks}, {silhouette_settings}),
-                               kernel({.entry = "outline_claim"}, extent, claim, {even_marks, even_marks}, {claimed}),
-                               kernel({.entry = "flood_seeds"}, extent, even_labels, {claim}, {sites})
-                           },
-                           flood,
-                           std::views::single(kernel({.entry = "outlines"}, extent, output, {labels[jumps.size() % labels.size()], claim, light, light, light}, {paint})))
-                       | std::ranges::to<std::vector<Step>>();
+                return std::vector<Step>{kernel({.entry = "outlines_identity"}, extent, even_marks, {ids, depth, depth}, {identity_settings}),
+                    kernel({.entry = "outlines_crease"}, extent, odd_marks, {normals, depth, even_marks}, {crease_settings}),
+                    kernel({.entry = "outlines_silhouette"}, extent, even_marks, {depth, depth, odd_marks}, {silhouette_settings}),
+                    kernel({.entry = "outline_claim"}, extent, claim, {even_marks, even_marks}, {claimed}),
+                    kernel({.entry = "imaging_distance_rows"}, {.width = extent.height, .height = 2U}, claim, {}, {storage, sides}),
+                    kernel({.entry = "imaging_distance_columns"}, {.width = extent.width, .height = 2U}, claim, {}, {storage, sides}),
+                    kernel({.entry = "imaging_distance_sites"}, extent, sites, {}, {storage, sides}),
+                    kernel({.entry = "outlines"}, extent, output, {sites, claim, light, light, light}, {paint})};
             };
             return Gpu_workload{.frames = {frame(first_depth, first_normals, first_ids), frame(second_depth, second_normals, second_ids)}, .output = output};
         },
         harness.upload(std::views::single(Outlines_identity_parameters{.first = 1U})),
         harness.upload(std::views::single(Outlines_crease_parameters{.first = 0U, .cosine = 0.85F})),
         harness.upload(std::views::single(Outlines_silhouette_parameters{.first = 0U, .step_squared = 0.02F, .orthographic = 0U})),
-        harness.upload(jumps),
+        harness.buffer(imaging_distance_bytes(claimed_sides, extent.width, extent.height)),
         harness.upload(std::views::single(Outline_claim{.first = 1U})),
-        harness.upload(std::views::single(Flood_seeds{.threshold = 0.0F, .first = 1U, .second = 2U, .complement = 0U})),
+        harness.upload(std::views::single(claimed_sides)),
         harness.upload(std::views::single(outline_settings)),
         texel_of(harness, {0.1F, 0.1F, 0.12F, 1.0F}),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
