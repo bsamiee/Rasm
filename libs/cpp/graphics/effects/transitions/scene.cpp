@@ -18,6 +18,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/star_crack.h"
+#include "graphics/shading/kernel.h"
 #include "shatter.h"
 
 namespace graphics::effects {
@@ -183,7 +184,8 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
             return breakage;
         });
     };
-    return (settings.sites > 0U ? around_sites() : around_blow()).and_then(planned);
+    return scheduling::includes(request.held, effect_transition_role_labels) ? planned({.asked = 0U, .held = effect_transition_limit_shards})
+                                                                             : (settings.sites > 0U ? around_sites() : around_blow()).and_then(planned);
 }
 
 auto stand_at(const Breakage& breakage, std::uint32_t strikes) -> effect_transition_shard_grid {
@@ -203,7 +205,20 @@ auto shattered(Plan& plan, const Breakage& breakage, scheduling_pass pass, Reads
     const auto shards = buffer(std::uint64_t{grid.count} * sizeof(effect_transition_shard));
     const auto poses = buffer(std::uint64_t{grid.count} * sizeof(effect_transition_shard_pose));
     const std::vector records{Record{still}, Record{settings}, Record{grid}};
-    const auto fallen = [&](Plan& made) {
+    const auto labeled = [&](Plan& made) {
+        constexpr auto rows = std::uint32_t{shading_grid_longest_side};
+        const auto labels = made.required(effect_transition_role_labels, standing_whole(any_size(made.picture(scheduling_format_any))));
+        const auto bodies = made.scratch(buffer(std::uint64_t{grid.count} * sizeof(effect_transition_label), true));
+        const auto lines = made.scratch(scheduling::counts(rows));
+        made.update({.function = "effect_shatter_labels", .grid = {rows, 1U, 1U}, .cut = scheduling_axis_flags_x}, std::array{bodies, lines}, {.resources = {labels}});
+        const auto starts = scheduling::summed(made, lines, rows);
+        const auto parts = made.scratch(buffer(shards.bytes, true));
+        const auto motion = made.scratch(buffer(poses.bytes, true));
+        made.update(
+            {.function = "effect_shatter_outlines", .grid = {rows, 1U, 1U}, .cut = scheduling_axis_flags_x}, std::array{parts, motion}, {.resources = {bodies, starts, labels}, .records = records});
+        return std::vector{parts, motion};
+    };
+    const auto scattered = [&](Plan& made) {
         const auto density = settings.sites > 0U ? made.supplied(effect_transition_role_density, standing_whole(any_size(made.picture(scheduling_format_any)))) : Resource::none;
         const auto counts = made.run(
             {.function = "effect_shatter_counts", .grid = {grid.pieces, 1U, 1U}, .cut = scheduling_axis_flags_x}, scheduling::counts(grid.pieces), {.resources = {density}, .records = records});
@@ -211,6 +226,7 @@ auto shattered(Plan& plan, const Breakage& breakage, scheduling_pass pass, Reads
         return made.run(
             over_shards({.function = "effect_shatter_pieces"}, breakage), std::array{shards, poses}, {.resources = {scheduling::kept(made, sums, grid.pieces), sums, density}, .records = records});
     };
+    const auto fallen = [&](Plan& made) { return grid.pieces == 0U ? labeled(made) : scattered(made); };
     const auto pieces = plan.prepared(effect_transition_role_shards, shards, [&](Plan& made) { return made.delivered(effect_transition_role_shards, fallen(made)[0]); });
     const auto standing = plan.prepared(effect_transition_role_poses, poses, [&](Plan& made) {
         const auto first = fallen(made);

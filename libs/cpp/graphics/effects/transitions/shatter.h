@@ -27,7 +27,7 @@ typedef struct effect_transition_shard {
     uint32_t corners;
     uint32_t cracked MEANING("Edges that lie on a crack, a bit each");
     uint32_t body MEANING("Number the parts of one shard share");
-    uint32_t bears MEANING("1 for the part that holds the point it turns about, which stands for the shard as others strike it");
+    uint32_t bears MEANING("1 for the part that takes strikes for the shard, even where the pivot lies outside it");
 } effect_transition_shard;
 
 typedef struct effect_transition_shard_pose {
@@ -43,10 +43,21 @@ typedef struct effect_transition_shard_layer {
     uint32_t index;
 } effect_transition_shard_layer;
 
+typedef struct effect_transition_label {
+    uint32_t left;
+    uint32_t top;
+    uint32_t right;
+    uint32_t bottom;
+    uint32_t area;
+    uint32_t first;
+    uint32_t x[2];
+    uint32_t y[2];
+} effect_transition_label;
+
 typedef struct effect_transition_shard_grid {
     simd_float2 extent MEANING("Pixels the pictures fill");
     simd_float2 origin MEANING("Pixels of the output before them, from the side the change starts on");
-    uint32_t pieces MEANING("Pieces the cracks or the sites are asked for");
+    uint32_t pieces MEANING("Pieces the cracks or the sites are asked for, zero for labels");
     uint32_t count MEANING("Places for those that exist");
     uint32_t across MEANING("Tiles in a row of the output");
     float stand MEANING("Physical seconds at which the poses stand");
@@ -57,6 +68,7 @@ typedef struct effect_transition_shard_grid {
 static_assert(sizeof(effect_transition_shard) == 112U && alignof(effect_transition_shard) == 4U);
 static_assert(sizeof(effect_transition_shard_pose) == 52U && alignof(effect_transition_shard_pose) == 4U);
 static_assert(sizeof(effect_transition_shard_layer) == 24U && alignof(effect_transition_shard_layer) == 4U);
+static_assert(sizeof(effect_transition_label) == 40U && alignof(effect_transition_label) == 4U);
 static_assert(sizeof(effect_transition_shard_grid) == 40U && alignof(effect_transition_shard_grid) == 8U);
 
 #ifdef __METAL_VERSION__
@@ -143,7 +155,7 @@ struct Shard_instance {
         const Solid_hit slab = Solid_hit{}.between(inside, float3(0.0F, 0.0F, 1.0F), float2(0.0F, thickness), uint2(0U, 1U));
         const Solid_hit hit = fold(Steps<effect_transition_limit_corners>(shard->corners), slab, [&](const uint side, const Solid_hit held) {
             const float4 rim = edge(side);
-            return held.cut(inside, float3(rim.xy, 0.0F), rim.z, 2U);
+            return held.cut(inside, float3(rim.xy, 0.0F), rim.z, 2U + side);
         });
         return with<&Solid_hit::normal>(hit, turned(hit.normal));
     }
@@ -290,7 +302,8 @@ struct Shard_pane {
             const auto sampled = [&]() -> Shown {
                 const Shard_instance sample = span.time != 0.0F ? piece.after(span.time) : piece;
                 const Solid_hit hit = sample.cut(falling);
-                const bool visible = hit.far > hit.near && 1.0F + sight.perspective * hit.near > 0.0F && hit.near < metal::min(-wall, prior.opaque);
+                const bool outside = hit.face < 2U || grid.pieces != 0U || (sample.shard->cracked >> (hit.face - 2U) & 1U) != 0U;
+                const bool visible = outside && hit.far > hit.near && 1.0F + sight.perspective * hit.near > 0.0F && hit.near < metal::min(-wall, prior.opaque);
                 return visible ? Shown{span.share * shown(at, sight, sample, hit, pictures), hit.near} : Shown{};
             };
             return span.share > 0.0F ? sampled() : Shown{};

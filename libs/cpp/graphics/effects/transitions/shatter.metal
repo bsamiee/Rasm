@@ -1,3 +1,4 @@
+#include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/scatter.h"
@@ -178,44 +179,95 @@ struct Broken_pane {
     auto stands(const thread Shard_part& part) const -> bool { return part.outline.moment().z > FLT_EPSILON * half_size.x * half_size.y; }
 };
 
+struct Labels {
+    metal::texture2d<float> image;
+
+    auto body(const uint2 at) const -> uint {
+        const float value = metal::all(at < texture_extent(image)) ? image.read(at).r : 0.0F;
+        return value >= 1.0F && value <= float(effect_transition_limit_shards) ? uint(metal::rint(value)) : 0U;
+    }
+
+    auto band(const uint2 at) const -> uint {
+        const uint own = body(at);
+        const uint above = uint(own != body(at - uint2(0U, 1U)));
+        const uint below = uint(own != body(at + uint2(0U, 1U)));
+        return own > 0U ? (own << 2U) | above | (below << 1U) : 0U;
+    }
+
+    auto sides(const uint row, const uint start, const uint length, const uint own) const -> bool2 { return bool2(body(uint2(start - 1U, row)) != own, body(uint2(start + length, row)) != own); }
+
+    auto matches(const uint row, const uint start, const uint length, const uint own, const uint neighbor) const -> bool {
+        const uint key = band(uint2(start, row));
+        const bool ends = band(uint2(start - 1U, row)) != key && band(uint2(start + length, row)) != key;
+        return (key >> 2U) == own && ends && metal::all(sides(row, start, length, own) == sides(neighbor, start, length, own))
+               && fold(Steps<shading_grid_longest_side>(length), true, [&](const uint offset, const bool) { return band(uint2(start + offset, row)) == key; }, [](const bool same) { return same; });
+    }
+
+    template <typename Visit>
+    auto runs(const uint row, const Visit visit) const -> void {
+        const auto name = [&](const uint column, const uint) { return band(uint2(column, row)); };
+        const auto seen = [&](const uint key, const uint start, const uint length) {
+            const bool begins = (key & 1U) != 0U || !matches(row - 1U, start, length, key >> 2U, row);
+            visit(key, start, length, begins);
+        };
+        each_run(image.get_width(), name, [&](const uint key, const uint start, const uint length) { key != 0U ? seen(key, start, length) : void(); });
+    }
+
+    auto rectangle(const uint row, const uint start, const uint length, const uint key, const device effect_transition_label& label, const device uint* const starts, const Broken_pane& pane) const
+        -> Shard_part {
+        const uint end = start + length;
+        const uint own = key >> 2U;
+        const uint bottom = fold(
+            Steps<shading_grid_longest_side>((key & 2U) == 0U ? image.get_height() - row - 1U : 0U),
+            row + 1U,
+            [](const uint, const uint next) { return next + 1U; },
+            [&](const uint next) { return body(uint2(start, next)) == own && (starts[next] == starts[next + 1U] || matches(next, start, length, own, row)); });
+        const float2 pitch = 2.0F * pane.half_size / float2(texture_extent(image));
+        const bool flipped = pane.scene.frame.mirrored != 0U;
+        const auto placed = [&](const float2 point) {
+            const float2 local = point * pitch - pane.half_size;
+            return float2(flipped ? -local.x : local.x, local.y) - pane.origin;
+        };
+        const float2 home = placed(float2(float(wide_sum(label.x)), float(wide_sum(label.y))) / (2.0F * float(label.area)));
+        const float2 low = placed(float2(~label.left, ~label.top));
+        const float2 high = placed(float2(label.right, label.bottom));
+        const float radius = metal::length(metal::max(metal::abs(low - home), metal::abs(high - home)));
+        const float2 a = placed(float2(flipped ? end : start, row));
+        const float2 b = placed(float2(flipped ? start : end, bottom));
+        const bool2 edges = sides(row, start, length, own);
+        const auto outline = Shard_outline<>{}
+                                 .with(a, (key & 1U) != 0U)
+                                 .with(float2(b.x, a.y), flipped ? edges.x : edges.y)
+                                 .with(b, body(uint2(start, bottom)) != own)
+                                 .with(float2(a.x, b.y), flipped ? edges.y : edges.x);
+        return {outline, home, radius, own};
+    }
+};
+
 struct Contact {
     float3 velocity;
     float3 spin;
 };
 
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-[[kernel]] void effect_shatter_counts(device uint* const counts [[buffer(0)]],
-    const device effect_transition_scene& scene [[buffer(1)]],
-    const device effect_transition_shatter& settings [[buffer(2)]],
-    constant effect_transition_shard_grid& grid [[buffer(3)]],
-    const metal::texture2d<float> density [[texture(0)]]) {
-    const uint index = grid_index().x;
-    const Broken_pane pane = Broken_pane::of(scene, settings, density, grid.extent);
-    counts[index] = uint(pane.stands(pane.part(index)));
-}
-
-[[kernel]] void effect_shatter_pieces(device effect_transition_shard* const shards [[buffer(0)]],
-    device effect_transition_shard_pose* const poses [[buffer(1)]],
-    const device uint* const places [[buffer(2)]],
-    const device uint* const sums [[buffer(3)]],
-    const device effect_transition_scene& scene [[buffer(4)]],
-    const device effect_transition_shatter& settings [[buffer(5)]],
-    constant effect_transition_shard_grid& grid [[buffer(6)]],
-    const metal::texture2d<float> density [[texture(0)]]) {
+[[gnu::always_inline]] inline auto released(device effect_transition_shard* const shards,
+    device effect_transition_shard_pose* const poses,
+    const uint index,
+    const Broken_pane& pane,
+    const Shard_part part,
+    const effect_transition_shard_grid grid,
+    const bool formed,
+    const bool representative) -> void {
     constexpr float2 speed_spread(0.7F, 1.3F);
     constexpr float latest = 0.9F;
-    const uint index = grid_index().x;
-    const bool formed = index < sums[grid.pieces];
-    const Broken_pane pane = Broken_pane::of(scene, settings, density, grid.extent);
-    const Shard_part part = pane.part(formed ? places[index] : 0U);
+    const auto& settings = pane.settings;
     const float2 home = part.home + pane.origin;
     const float3 moment = part.outline.moment();
-    const float2 middle = safe_div(moment.xy, float2(moment.z));
+    const float2 middle = grid.pieces == 0U ? 0.5F * (part.outline.corners[0] + part.outline.corners[2]) : safe_div(moment.xy, float2(moment.z));
     const float radius = part.outline.reach(middle);
-    const bool bears = part.outline.along(true, [&](const bool held, const float2 from, const float2 to) { return held && wedge(to - from, part.home - from) >= 0.0F; });
+    const bool bears =
+        grid.pieces == 0U ? representative : part.outline.along(true, [&](const bool held, const float2 from, const float2 to) { return held && wedge(to - from, part.home - from) >= 0.0F; });
 
     const float4 chance = unit_draws(part.body, 2U);
     const float distance = metal::length(part.home);
@@ -244,6 +296,78 @@ struct Contact {
     };
     shards[index] = formed ? shard : effect_transition_shard{};
     poses[index] = effect_transition_shard_pose{packed_float3(float3(home, 0.0F)), packed_float3(velocity), packed_float3(levered + thrown), packed_quaternion(float4(0.0F, 0.0F, 0.0F, 1.0F))};
+}
+
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[kernel]] void effect_shatter_labels(device effect_transition_label* const bodies [[buffer(0)]], device uint* const lines [[buffer(1)]], const metal::texture2d<float> image [[texture(0)]]) {
+    const uint row = grid_index().x;
+    const auto word = [](device uint& value) { return reinterpret_cast<device metal::atomic_uint*>(&value); };
+    const auto highest = [&](device uint& value, const uint item) { metal::atomic_fetch_max_explicit(word(value), item, metal::memory_order_relaxed); };
+    uint count = 0U;
+    const Labels labels{image};
+    const auto measured = [&](const uint key, const uint start, const uint length, const bool begins) {
+        device effect_transition_label& label = bodies[(key >> 2U) - 1U];
+        highest(label.left, ~start);
+        highest(label.top, ~row);
+        highest(label.right, start + length);
+        highest(label.bottom, row + 1U);
+        highest(label.first, ~(row * image.get_width() + start));
+        metal::atomic_fetch_add_explicit(word(label.area), length, metal::memory_order_relaxed);
+        add_wide(label.x, long(length) * long(2U * start + length));
+        add_wide(label.y, long(length) * long(2U * row + 1U));
+        count += uint(begins);
+    };
+    row < image.get_height() ? labels.runs(row, measured) : void();
+    lines[row] = count;
+}
+
+[[kernel]] void effect_shatter_outlines(device effect_transition_shard* const shards [[buffer(0)]],
+    device effect_transition_shard_pose* const poses [[buffer(1)]],
+    const device effect_transition_label* const bodies [[buffer(2)]],
+    const device uint* const starts [[buffer(3)]],
+    const device effect_transition_scene& scene [[buffer(4)]],
+    const device effect_transition_shatter& settings [[buffer(5)]],
+    constant effect_transition_shard_grid& grid [[buffer(6)]],
+    const metal::texture2d<float> image [[texture(0)]]) {
+    const uint row = grid_index().x;
+    const Labels labels{image};
+    const Broken_pane pane = Broken_pane::of(scene, settings, image, grid.extent);
+    uint index = starts[row];
+    const auto emit = [&](const uint key, const uint start, const uint length) {
+        const device effect_transition_label& label = bodies[(key >> 2U) - 1U];
+        const Shard_part part = labels.rectangle(row, start, length, key, label, starts, pane);
+        released(shards, poses, index, pane, part, grid, true, ~label.first == row * image.get_width() + start);
+        ++index;
+    };
+    const auto part = [&](const uint key, const uint start, const uint length, const bool begins) { index < grid.count&& begins ? emit(key, start, length) : void(); };
+    starts[row + 1U] > index&& row < image.get_height() ? labels.runs(row, part) : void();
+}
+
+[[kernel]] void effect_shatter_counts(device uint* const counts [[buffer(0)]],
+    const device effect_transition_scene& scene [[buffer(1)]],
+    const device effect_transition_shatter& settings [[buffer(2)]],
+    constant effect_transition_shard_grid& grid [[buffer(3)]],
+    const metal::texture2d<float> density [[texture(0)]]) {
+    const uint index = grid_index().x;
+    const Broken_pane pane = Broken_pane::of(scene, settings, density, grid.extent);
+    counts[index] = uint(pane.stands(pane.part(index)));
+}
+
+[[kernel]] void effect_shatter_pieces(device effect_transition_shard* const shards [[buffer(0)]],
+    device effect_transition_shard_pose* const poses [[buffer(1)]],
+    const device uint* const places [[buffer(2)]],
+    const device uint* const sums [[buffer(3)]],
+    const device effect_transition_scene& scene [[buffer(4)]],
+    const device effect_transition_shatter& settings [[buffer(5)]],
+    constant effect_transition_shard_grid& grid [[buffer(6)]],
+    const metal::texture2d<float> density [[texture(0)]]) {
+    const uint index = grid_index().x;
+    const bool formed = index < sums[grid.pieces];
+    const Broken_pane pane = Broken_pane::of(scene, settings, density, grid.extent);
+    released(shards, poses, index, pane, pane.part(formed ? places[index] : 0U), grid, formed, false);
 }
 
 [[kernel]] void effect_shatter_step(device effect_transition_shard_pose* const moved [[buffer(0)]],

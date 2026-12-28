@@ -49,7 +49,7 @@ public static class Transitions {
                        (effect_transition_role.first, first), (effect_transition_role.second, second),
                        (effect_transition_role.motion, moment.Motion.Map(static held => held.Vectors)), (effect_transition_role.returning, moment.Returning.Map(static held => held.Vectors)),
                        (effect_transition_role.first_depth, moment.Depths.Map(static held => held.First)), (effect_transition_role.second_depth, moment.Depths.Map(static held => held.Second)),
-                       (effect_transition_role.guide, moment.Order), (effect_transition_role.density, moment.Density),
+                       (effect_transition_role.guide, moment.Order), (effect_transition_role.density, moment.Density), (effect_transition_role.labels, moment.Labels),
                    ]), Reliefs.Version(stated));
         }
     }

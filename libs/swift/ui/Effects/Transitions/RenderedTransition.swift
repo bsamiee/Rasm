@@ -12,6 +12,7 @@ internal import simd
 public protocol RenderedTransition: Ranged<TransitionStage>, Editable, Sendable { func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) }
 
 @MemberwiseInit(.public) public struct TransitionMaps: Sendable {
+    public var labels: (any MTLTexture)? = nil
     public var guide: (any MTLTexture)? = nil
     public var motion: (any MTLTexture)? = nil
     public var returning: (any MTLTexture)? = nil
@@ -82,7 +83,7 @@ extension PictureTransition: RenderedTransition {
         try RenderingError.require(!stage.changes || record.scene.flow.carried == 0 || maps.motion != nil || motion != nil, .requiredInput)
         try RenderingError.require(!stage.changes || record.scene.camera.parallax == .zero || (maps.sourceDepth != nil && maps.destinationDepth != nil), .requiredInput)
         let arriving = try stage.changes ? arrival(record, over: pair, into: &graph) : nil
-        let scattered = try (Geometry.code == .shatter && record.shatter.sites > 0 ? density : nil).map { field throws(RenderingError) in
+        let scattered = try (Geometry.code == .shatter && maps.labels == nil && record.shatter.sites > 0 ? density : nil).map { field throws(RenderingError) in
             Pass.Plan.Resource.texture(try laid(field, at: 0, over: pair, label: "Transition.Density", into: &graph), version: UInt64(bitPattern: Int64(field.hashValue)))
         }
         let gridded = try (maps.motion == nil ? motion : nil).map { grid throws(RenderingError) in try grid.texture(on: output.device) }
@@ -100,7 +101,7 @@ extension PictureTransition: RenderedTransition {
         let second = try pair.destination.map { image throws(RenderingError) in try filtered(image, pair.pixels.destination, &graph) }
         (record.scene.frame.source, record.scene.frame.destination, record.scene.frame.output) = (first.pixels, second?.pixels ?? pair.pixels.destination, pair.pixels.output)
         let fields: [effect_transition_role: (any MTLTexture)?] = [
-            .first: first.texture, .second: second?.texture, .motion: drift, .returning: maps.returning, .first_depth: maps.sourceDepth, .second_depth: maps.destinationDepth, .guide: arriving
+            .first: first.texture, .second: second?.texture, .motion: drift, .returning: maps.returning, .first_depth: maps.sourceDepth, .second_depth: maps.destinationDepth, .guide: arriving, .labels: Geometry.code == .shatter ? maps.labels : nil
         ]
         let overlaps = fields.values.compactMap(\.self).contains { image in StorageIdentity.overlaps(image, output) }
         let target = try overlaps ? graph.effectTexture(like: output, label: "Transition.Picture") : output

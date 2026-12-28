@@ -14,7 +14,7 @@ public enum TransitionGuide { Motion, Depths, Order }
 public sealed record ShardPart(
     uint Body, Seq<Vector2> Outline, Vector2 Pivot, Vector2 Middle, UnitsNet.Length Radius, UnitsNet.Length Size,
     [property: Description("Bit for each edge on a crack, starting with the edge from the first corner to the second")] uint Cracked,
-    [property: Description("Whether this part holds the pivot and takes the strikes for the body")] bool BearsPivot,
+    [property: Description("Whether this part takes strikes for the body, even where its pivot lies outside")] bool BearsPivot,
     NodaTime.Duration Release, UnitsNet.Acceleration Fall, Vector3 Position, Quaternion Turn,
     [property: Description("Meters per second")] Vector3 Velocity, [property: Description("Radians per second")] Vector3 Spin);
 
@@ -53,6 +53,9 @@ public sealed record TransitionMoment([property: Description("Share of the trans
 
     [Description("Share of its sites a crazed pane keeps at each place, in red, so its shards are small where it is 1 and large near 0")]
     public Option<Picture> Density { get; init; }
+
+    [Description("Body numbers in red, 1 through 1024 and zero for empty. Up to 1024 rectangular parts in reading order replace sites and radial cracks")]
+    public Option<Picture> Labels { get; init; }
 
     public static implicit operator TransitionMoment(float progress) => new(progress);
 

@@ -59,7 +59,8 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_role 
     MEANING("Share of the transition at which each place starts to change, how fast that share rises to the right and down in one meter, and the number of the piece the "
             "place belongs to, 0 for none, for whatever follows the change"),
     effect_transition_role_density
-    MEANING("Share of its sites a crazed pane keeps at each place, in red: small shards where it is 1, large ones where it is near 0. A field writes it once, as it stands when the pane breaks")
+    MEANING("Share of its sites a crazed pane keeps at each place, in red: small shards where it is 1, large ones where it is near 0. A field writes it once, as it stands when the pane breaks"),
+    effect_transition_role_labels MEANING("Body numbers 1 through 1024 in red, zero empty. These replace sites and radial cracks. Up to 1024 rectangular parts in reading order")
 } effect_transition_role;
 
 // --- [PICTURES]
