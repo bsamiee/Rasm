@@ -68,7 +68,7 @@ struct Shape_fields {
     }
 
     auto placed(const Field_site at, const field_basis basis) const -> Field_site {
-        const auto turned = [&](const float3 way) { return inverse_rotated(float4(shape.turn), way); };
+        const auto turned = [&](const float3 way) { return shading::inverse_rotated(float4(shape.turn), way); };
         const Field_site piece =
             with<&Field_site::point, &Field_site::dx, &Field_site::dy, &Field_site::period>(at, turned(at.point - float3(shape.center)), turned(at.dx), turned(at.dy), float3(0.0F));
         const float3 share = float3(0.5F, -0.5F, 0.5F) / metal::max(float3(shape.extent), FLT_MIN);

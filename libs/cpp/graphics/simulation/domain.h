@@ -207,7 +207,7 @@ static inline auto laplacian(const Grid grid, const Read read) {
 // --- [SHAPES]
 
 static inline auto occupied(const simulation_shape shape, const float3 point, const float width, const float4 followed = float4(1.0F)) -> float {
-    const float3 local = inverse_rotated(float4(shape.turn), point - float3(shape.center));
+    const float3 local = shading::inverse_rotated(float4(shape.turn), point - float3(shape.center));
     const float3 beyond = metal::abs(local) - (float3(shape.extent) - shape.radius);
     const float box = metal::length(metal::max(beyond, 0.0F)) + metal::min(metal::max3(beyond.x, beyond.y, beyond.z), 0.0F) - shape.radius;
     const float given = shape.field != 0U ? Field_sample(followed).lane(shape.lane).value : 1.0F;
