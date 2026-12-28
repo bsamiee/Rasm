@@ -513,6 +513,7 @@ function(package_member)
         install(FILES "${config}.cmake" "${config}Version.cmake" DESTINATION "${destination}" COMPONENT Development)
     endif()
     list(REMOVE_DUPLICATES exports)
+    set(ENV{SOURCE_DATE_EPOCH} 946684800)
     install(SBOM ${PROJECT_NAME} EXPORTS ${exports})
 
     set(CPACK_PACKAGE_NAME "${PROJECT_NAME}")
