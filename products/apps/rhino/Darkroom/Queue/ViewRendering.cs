@@ -9,6 +9,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns.Notices;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Queues;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
