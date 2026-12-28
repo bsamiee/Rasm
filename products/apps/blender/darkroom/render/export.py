@@ -35,7 +35,7 @@ from rasm.render.delivery.exports import Export
 from rasm.render.delivery.mattes import ids_export, matte_layering
 from rasm.render.execution.slots import RenderSlots
 from rasm.render.files.routing import RoutingRow
-from rasm.render.formats.images import format_listing
+from rasm.render.formats.presets import FORMATS
 from rasm.render.paths.edits import output_replace, output_version
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.resolution.overscan import camera_border, FrameSize, selection_border
@@ -113,7 +113,7 @@ declarations: Final = (
     exports,
     delivery,
     slots,
-    Append(target=RENDER_PT_output, items=(Button(format_listing.menu()),)),
+    Append(target=RENDER_PT_output, items=(Button(FORMATS.menu()),)),
     Append(target=IMAGE_MT_image, items=(Button(exports.still, text="Export Still..."), *layered)),
     Append(target=NODE_MT_node, items=(Button(output_replace), Button(output_version))),
     Append(target=VIEW3D_MT_object_context_menu, items=(Button(camera_border), Button(selection_border))),

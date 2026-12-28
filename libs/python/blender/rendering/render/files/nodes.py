@@ -22,7 +22,7 @@ from rasm.nodes.trees.links import links_of, set_links, SocketAddress, top_first
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, unwrap
-from rasm.render.formats.images import OutputFormat, Settings
+from rasm.render.formats.images import OutputFormat
 from rasm.render_jobs.outputs import Output
 
 if TYPE_CHECKING:
@@ -48,7 +48,7 @@ class FileLabels(msgspec.Struct, frozen=True, kw_only=True):
     channels: Mapping[str, str]
 
 
-class FileItem(Settings, frozen=True, kw_only=True):
+class FileItem(msgspec.Struct, frozen=True, kw_only=True):
     """`NodeCompositorFileOutputItem` members, `format` overriding the node's when `override_node_format` is set."""
 
     name: str
@@ -237,7 +237,8 @@ def _binding(identifier: str, wanted: FileItem, item: bpy.types.NodeCompositorFi
 
 
 def _members(item: FileItem, /) -> Mapping[str, Value]:
-    return {path: value for path, value in item.members().items() if path not in {"name", "label"}}
+    stated = ((name, getattr(item, name)) for name in ("socket_type", "vector_socket_dimensions", "override_node_format", "save_as_render"))
+    return {**{name: value for name, value in stated if value is not msgspec.UNSET}, **({} if item.format is msgspec.UNSET else item.format.members("format"))}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
