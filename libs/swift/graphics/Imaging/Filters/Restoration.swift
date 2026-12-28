@@ -3,10 +3,19 @@ public import Color
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+public import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_noise {
+    public static let standard = Self(luminance: 1, chroma: 1)
+
+    public init(luminance: Float, chroma: Float, levels: UInt32 = 5, profile: Noise_profile? = nil, smoothShare: Float = 0.1, clipping: Float = 0.95) {
+        self.init(
+            reduction: .init(noise: profile ?? .init(), measured: profile == nil ? 1 : 0, luminance: luminance, chroma: chroma), measurement: .init(share: smoothShare, clipping: clipping),
+            levels: levels)
+    }
+
     public func plan(of picture: any MTLTexture, profile: (any MTLTexture)? = nil, into quiet: any MTLTexture) -> Pass.Plan {
         let reading: [imaging_noise_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .profile: profile.map { .texture($0) }]
         return Pass.Plan(imaging_noise_plan, self, reading: reading, writing: [.quiet: .texture(quiet)], library: .imaging)
@@ -20,9 +29,19 @@ extension imaging_extremum {
 }
 
 extension imaging_deconvolution {
-    public func plan(of picture: any MTLTexture, blurredBy spread: any MTLTexture, into restored: any MTLTexture) -> Pass.Plan {
-        let reading: [imaging_deconvolution_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .spread: .texture(spread)]
-        return Pass.Plan(imaging_deconvolution_plan, self, reading: reading, writing: [.restored: .texture(restored)], library: .imaging)
+    public static let standard = Self(noise: 0.003)
+
+    public init(noise: Float, smoothness: Float = 10, overshoot: Float = 0.5, clipping: Float = .infinity, rounds: UInt32 = 4, border: metal_wrap_mode_code = .clamp) {
+        self.init(
+            filter: .init(width: 0, height: 0, noise: noise, smoothness: smoothness), overshoot: overshoot, clipping: clipping, rounds: rounds, across: border, down: border)
+    }
+
+    public func plan(of picture: any MTLTexture, blurredBy spread: any MTLTexture, version: UInt64? = nil, into restored: any MTLTexture) -> Pass.Plan {
+        let sized = Self(
+            filter: .init(width: UInt32(clamping: spread.width), height: UInt32(clamping: spread.height), noise: filter.noise, smoothness: filter.smoothness), overshoot: overshoot, clipping: clipping,
+            rounds: rounds, across: across, down: down)
+        let reading: [imaging_deconvolution_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .spread: .texture(spread, version: version)]
+        return Pass.Plan(imaging_deconvolution_plan, sized, reading: reading, writing: [.restored: .texture(restored)], library: .imaging)
     }
 }
 
