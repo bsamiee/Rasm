@@ -422,16 +422,6 @@ auto publish(const DisplayAttrsMgrListDesc& description, const ON_UUID& id) -> s
 
 }
 
-extern "C" rhino_status rhino_display_mode_appearance_set(DisplayAttrsMgrListDesc* description, const DisplayAttrsMgrListDesc* source) noexcept {
-    return values::boundary(
-        [stated = borrowed(source)](DisplayAttrsMgrListDesc& held) {
-            return values::require_main_thread()
-                .and_then([&] { return stated ? std::expected<DisplayAttrsMgrListDesc, values::Rhino_error>{*stated} : built_in_defaults(held); })
-                .and_then([&](DisplayAttrsMgrListDesc adopted) { return adopt_appearance(held, adopted); });
-        },
-        borrowed(description));
-}
-
 extern "C" rhino_status rhino_display_mode_publish(const DisplayAttrsMgrListDesc* description, rhino_mode_publication* publication) noexcept {
     return values::boundary(
         borrowed(publication),
@@ -478,28 +468,7 @@ auto overlay_rows(const DisplayAttrsMgrListDesc& mode, std::span<const rhino_mod
     });
 }
 
-}
-
-extern "C" rhino_status rhino_display_mode_rows_read(const DisplayAttrsMgrListDesc* description, rhino_rows rows) noexcept {
-    return values::boundary([](const DisplayAttrsMgrListDesc& held, const rhino_rows& receiver) static { return values::require_main_thread().and_then([&] { return read_rows(held, receiver); }); },
-        borrowed(description),
-        values::receiver_of(rows));
-}
-
-extern "C" rhino_status rhino_display_mode_rows_write(DisplayAttrsMgrListDesc* description, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
-    return values::boundary(
-        [=](DisplayAttrsMgrListDesc& held) {
-            return values::require_main_thread()
-                .and_then([&] { return values::elements_of(rows, count); })
-                .and_then([&](std::span<const rhino_mode_row> entries) { return overlay_rows(held, entries); })
-                .transform([&held](const DisplayAttrsMgrListDesc& overlaid) { held = overlaid; });
-        },
-        borrowed(description));
-}
-
 // --- [LIGHTS]
-
-namespace {
 
 auto replace_lights(CDisplayPipelineAttributes& attributes, std::span<const ON_Light* const> entries) -> std::expected<void, values::Rhino_error> {
     ON_ObjectArray<ON_Light> lights;
@@ -519,35 +488,7 @@ auto replace_lights(CDisplayPipelineAttributes& attributes, std::span<const ON_L
     });
 }
 
-}
-
-extern "C" rhino_status rhino_display_mode_lights_read(const DisplayAttrsMgrListDesc* description, rhino_rows lights) noexcept {
-    return values::boundary(
-        [](const DisplayAttrsMgrListDesc& mode, const rhino_rows& receiver) static {
-            return description_attributes(mode).and_then([&receiver](const CDisplayPipelineAttributes& attributes) {
-                const auto& held = attributes.m_Lights;
-                const auto identities = held | std::views::transform([](const ON_Light& light) static { return std::bit_cast<rhino_uuid>(light.m_light_id); }) | std::ranges::to<std::vector>();
-                auto copies = held | std::views::transform([](const ON_Light& light) static { return std::make_unique<ON_Light>(light); }) | std::ranges::to<std::vector>();
-                return values::deliver(receiver, identities, std::span{copies});
-            });
-        },
-        borrowed(description),
-        values::receiver_of(lights));
-}
-
-extern "C" rhino_status rhino_display_mode_lights_write(DisplayAttrsMgrListDesc* description, const ON_Light* const* lights, size_t count) noexcept {
-    return values::boundary(
-        [lights, count](DisplayAttrsMgrListDesc& mode) {
-            return values::build_from(replace_lights, description_attributes(mode), values::require(std::in_range<int>(count), values::Rhino_error::out_of_range).and_then([=] {
-                return values::elements_of(lights, count);
-            }));
-        },
-        borrowed(description));
-}
-
 // --- [SETTINGS]
-
-namespace {
 
 auto iso_of(const CRhinoIsoDrawEffect& effect) -> rhino_mode_iso {
     rhino_mode_iso iso{
@@ -620,19 +561,57 @@ auto apply_settings(CDisplayPipelineAttributes& attributes, const rhino_mode_set
         values::valid(settings.ssao_radius_multiplier));
 }
 
+// --- [DESCRIPTIONS]
+
+auto read_mode(const DisplayAttrsMgrListDesc& mode, std::optional<rhino_mode_settings&> settings, const rhino_rows& rows, const rhino_rows& lights) -> std::expected<void, values::Rhino_error> {
+    return description_attributes(mode).and_then([&](const CDisplayPipelineAttributes& attributes) {
+        const auto& held = attributes.m_Lights;
+        const auto identities = held | std::views::transform([](const ON_Light& light) static { return std::bit_cast<rhino_uuid>(light.m_light_id); }) | std::ranges::to<std::vector>();
+        auto copies = held | std::views::transform([](const ON_Light& light) static { return std::make_unique<ON_Light>(light); }) | std::ranges::to<std::vector>();
+        std::ranges::for_each(settings, [&attributes](rhino_mode_settings& read) { read = settings_of(attributes); });
+        return (rows.receive != nullptr ? read_rows(mode, rows) : values::all()).and_then([&] { return values::deliver(lights, identities, std::span{copies}); });
+    });
 }
 
-extern "C" rhino_status rhino_display_mode_settings_read(const DisplayAttrsMgrListDesc* description, rhino_mode_settings* settings) noexcept {
-    return values::boundary(borrowed(settings), [](const DisplayAttrsMgrListDesc& mode) static { return description_attributes(mode).transform(settings_of); }, borrowed(description));
+auto edit_mode(DisplayAttrsMgrListDesc& description, const rhino_mode_edit& edit) -> std::expected<void, values::Rhino_error> {
+    DisplayAttrsMgrListDesc draft{description};
+    const auto stated = borrowed(edit.appearance);
+    const auto adopt = [&] {
+        return (stated ? std::expected<DisplayAttrsMgrListDesc, values::Rhino_error>{*stated} : built_in_defaults(draft)).and_then([&](DisplayAttrsMgrListDesc adopted) {
+            return adopt_appearance(draft, adopted);
+        });
+    };
+    const auto set = [&] { return attributes_of(draft).and_then([&](CDisplayPipelineAttributes& attributes) { return apply_settings(attributes, *edit.settings); }); };
+    const auto light = [&] {
+        return values::build_from(replace_lights, attributes_of(draft), values::require(std::in_range<int>(edit.light_count), values::Rhino_error::out_of_range).and_then([&] {
+            return values::elements_of(edit.lights, edit.light_count);
+        }));
+    };
+    const auto overlay = [&] {
+        return values::elements_of(edit.rows, edit.row_count)
+            .and_then([&](std::span<const rhino_mode_row> rows) { return overlay_rows(draft, rows); })
+            .transform([&](const DisplayAttrsMgrListDesc& overlaid) { draft = overlaid; });
+    };
+    const auto when = [](bool due, auto change) { return due ? change() : values::all(); };
+    return values::require(!stated || !edit.built_in_appearance, values::Rhino_error::invalid)
+        .and_then([&] { return when(stated || edit.built_in_appearance, adopt); })
+        .and_then([&] { return when(edit.settings != nullptr, set); })
+        .and_then([&] { return when(edit.replaces_lights, light); })
+        .and_then([&] { return when(edit.row_count != 0U, overlay); })
+        .transform([&] { description = draft; });
 }
 
-extern "C" rhino_status rhino_display_mode_settings_write(DisplayAttrsMgrListDesc* description, const rhino_mode_settings* settings) noexcept {
-    return values::boundary(
-        [](DisplayAttrsMgrListDesc& mode, const rhino_mode_settings& stated) static {
-            return description_attributes(mode).and_then([&stated](CDisplayPipelineAttributes& attributes) { return apply_settings(attributes, stated); });
-        },
+}
+
+extern "C" rhino_status rhino_display_mode_read(const DisplayAttrsMgrListDesc* description, rhino_mode_settings* _Nullable settings, rhino_rows rows, rhino_rows lights) noexcept {
+    std::ranges::fill(borrowed(settings), rhino_mode_settings{});
+    return values::boundary([&](const DisplayAttrsMgrListDesc& mode) { return read_mode(mode, borrowed(settings), rows, lights); }, borrowed(description));
+}
+
+extern "C" rhino_status rhino_display_mode_edit_apply(DisplayAttrsMgrListDesc* description, const rhino_mode_edit* edit) noexcept {
+    return values::boundary([](DisplayAttrsMgrListDesc& mode, const rhino_mode_edit& stated) static { return values::require_main_thread().and_then([&] { return edit_mode(mode, stated); }); },
         borrowed(description),
-        borrowed(settings));
+        borrowed(edit));
 }
 
 // --- [TABLE]

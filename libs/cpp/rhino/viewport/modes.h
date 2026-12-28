@@ -53,6 +53,18 @@ typedef struct rhino_mode_settings {
     uint8_t reserved[5];
 } rhino_mode_settings;
 
+typedef struct rhino_mode_edit {
+    const DisplayAttrsMgrListDesc* _Nullable appearance;
+    const rhino_mode_settings* _Nullable settings;
+    const ON_Light* _Nonnull const* _Nullable lights;
+    const rhino_mode_row* _Nullable rows;
+    size_t light_count;
+    size_t row_count;
+    bool built_in_appearance;
+    bool replaces_lights;
+    uint8_t reserved[6];
+} rhino_mode_edit;
+
 // --- [PIPELINES]
 
 typedef struct rhino_pipeline {
@@ -92,19 +104,9 @@ typedef struct rhino_pipeline_callbacks {
 
 // --- [DESCRIPTIONS]
 
-[[gnu::nothrow]] rhino_status rhino_display_mode_appearance_set(DisplayAttrsMgrListDesc* description, const DisplayAttrsMgrListDesc* _Nullable source);
+[[gnu::nothrow]] rhino_status rhino_display_mode_read(const DisplayAttrsMgrListDesc* description, rhino_mode_settings* _Nullable settings, rhino_rows rows, rhino_rows lights);
 
-[[gnu::nothrow]] rhino_status rhino_display_mode_rows_read(const DisplayAttrsMgrListDesc* description, rhino_rows rows);
-
-[[gnu::nothrow]] rhino_status rhino_display_mode_rows_write(DisplayAttrsMgrListDesc* description, const rhino_mode_row* _Nullable rows, size_t count);
-
-[[gnu::nothrow]] rhino_status rhino_display_mode_settings_read(const DisplayAttrsMgrListDesc* description, rhino_mode_settings* settings);
-
-[[gnu::nothrow]] rhino_status rhino_display_mode_settings_write(DisplayAttrsMgrListDesc* description, const rhino_mode_settings* settings);
-
-[[gnu::nothrow]] rhino_status rhino_display_mode_lights_read(const DisplayAttrsMgrListDesc* description, rhino_rows lights);
-
-[[gnu::nothrow]] rhino_status rhino_display_mode_lights_write(DisplayAttrsMgrListDesc* description, const ON_Light* _Nonnull const* _Nullable lights, size_t count);
+[[gnu::nothrow]] rhino_status rhino_display_mode_edit_apply(DisplayAttrsMgrListDesc* description, const rhino_mode_edit* edit);
 
 // --- [PIPELINES]
 

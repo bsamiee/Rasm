@@ -36,7 +36,7 @@
 #include "rhino/identities.hpp"
 #include "rhino/pixels.h"
 #include "rhino/pixels.hpp"
-#include "rhino/render/windows.hpp"
+#include "rhino/render/sessions.hpp"
 #include "rhino/threads.hpp"
 
 using data::outcomes::borrowed;

@@ -4,12 +4,12 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <utility>
 
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/render/sessions.h"
-#include "rhino/render/windows.h"
 #include "rhino/views.h"
 #include "rhino_host/library_session.hpp"
 
@@ -36,6 +36,15 @@ TEST_CASE("Window creation requires the main thread before document lookup", "[r
     CHECK(test::off_main_thread(rhino_render_window_create, document, &view, 1, 1, &session) == rhino_status_declined);
     CHECK(ON_UuidIsNil(std::bit_cast<ON_UUID>(session)));
     CHECK(rhino_render_window_create(document, &view, 1, 1, &session) == rhino_status_missing);
+}
+
+TEST_CASE("A renderer ends its session from its own thread, and disposing of one is left to the main thread", "[rhino][render]") {
+    ON::Begin();
+    const auto id = test::new_uuid();
+    const auto ends = GENERATE(rhino_render_session_command_complete, rhino_render_session_command_cancel, rhino_render_session_command_fail);
+    CHECK(test::off_main_thread(rhino_render_session_control, id, ends) == rhino_status_missing);
+    CHECK(test::worker_then_caller(rhino_render_session_control, id, rhino_render_session_command_dispose) == std::array{rhino_status_done, rhino_status_missing});
+    CHECK(rhino_render_session_control(id, static_cast<rhino_render_session_command>(std::to_underlying(rhino_render_session_command_dispose) + 1U)) == rhino_status_invalid);
 }
 
 TEST_CASE("A renderer thread can resolve a channel independently of document access", "[rhino][render]") {

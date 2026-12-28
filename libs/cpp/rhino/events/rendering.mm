@@ -30,7 +30,7 @@
 #include "rhino/events.h"
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
-#include "rhino/render/holds.hpp"
+#include "rhino/render/sessions.hpp"
 #include "watchers.hpp"
 
 using data::outcomes::borrowed;
