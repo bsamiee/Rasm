@@ -52,6 +52,21 @@ TEST_CASE("Offset bindings write the multiplication table across partial groups 
     }
 }
 
+TEST_CASE("A kernel that reads a slot nothing fills is refused, and runs once each is filled", "[gpu]") {
+    @autoreleasepool {
+        const auto harness = checked(Compute_harness::open());
+        const auto word = checked(harness.upload(std::array{1}));
+        const auto missing = GENERATE(0U, 2U, 5U, 7U);
+        CAPTURE(missing);
+        const auto bindings = std::array{2U, 5U, 7U} | std::views::filter([&](unsigned slot) { return slot != missing; }) | std::views::transform([&](unsigned slot) {
+            return Buffer_binding{.index = slot, .buffer = word};
+        }) | std::ranges::to<std::vector>();
+        const auto ran = harness.run(std::array<Step, 1>{Dispatch{.entry = "compute_probe", .grid = MTLSizeMake(1U, 1U, 1U), .buffers = bindings}});
+        CHECK(ran.has_value() == (missing == 0U));
+        CHECK((ran.has_value() || ran.error().kind == Compute_failure::binding));
+    }
+}
+
 // --- [PIPELINES]
 
 TEST_CASE("Function constant order leaves output unchanged while values and presence select it", "[gpu]") {
