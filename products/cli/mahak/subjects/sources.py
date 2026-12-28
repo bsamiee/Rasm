@@ -156,12 +156,12 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def joined(cls, parts: "tuple[Evidence, ...]", /) -> "Evidence":
-        """Brings together what was acquired of several pieces, under the origin of the first."""
+        """Brings together what was acquired of several pieces, under the origin of the first and the inputs of all."""
         motion = grouped(chain.from_iterable(part.motion.items() for part in parts))
         return cls(
             frames=tuple(chain.from_iterable(part.frames for part in parts)),
             identity=parts[0].identity if len(parts) == 1 else content_hash(cls, *(part.identity for part in parts)).hex(),
-            provenance=parts[0].provenance,
+            provenance=copy.replace(parts[0].provenance, input="\n".join(dict.fromkeys(part.provenance.input for part in parts))),
             faults=tuple(dict.fromkeys(chain.from_iterable(part.faults for part in parts))),
             omitted=tuple(chain.from_iterable(part.omitted for part in parts)),
             motion={name: max(shares) for name, shares in motion.items()},

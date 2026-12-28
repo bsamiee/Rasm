@@ -364,9 +364,9 @@ def _resumed(row: Prepared, accounts: tuple[Comparison, ...], /) -> Prepared:
     """Goes on with the account a study holds of a comparison: the one planned alike, or the last of its word while both sides are still the same things, though this version of the program plans or draws them another way, so that no answer is lost to it.
 
     For the second, captured files have to be the same and stated the same, and a drawn side made of the same files, or of
-    the one design at the same commit of the native library. Uncommitted changes there share a name whatever they hold, and
-    of several variants an account names the first alone, so neither tells that nothing changed. What a judge sees also has
-    to be on this machine, as another drawing is another picture.
+    the same designs at the same commit of the native library. Uncommitted changes there share a name whatever they hold,
+    so they never tell that nothing changed. What a judge sees also has to be on this machine, as another drawing is
+    another picture.
 
     Returns:
         The row over the account, under the names and the files of today and with nothing left to draw where it was planned another way, or the row as it was planned anew.
@@ -378,7 +378,7 @@ def _resumed(row: Prepared, accounts: tuple[Comparison, ...], /) -> Prepared:
 
     def same(side: Side, own: Comparison, /) -> bool:
         match made.get(side, ()):
-            case (Drawing(files=files, provenance=origin),) if files and origin.input == own.origins[side].input:
+            case (Drawing(files=files, provenance=origin), *_) if files and now.origins[side].input == own.origins[side].input:
                 short, full = sorted((origin.revision, own.origins[side].revision), key=len)
                 return own.sources[side] == now.sources[side] or (bool(short) and "-" not in full and full.startswith(short))
             case _:

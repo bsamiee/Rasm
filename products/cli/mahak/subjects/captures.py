@@ -336,7 +336,7 @@ def read(capture: Capture, cache: Path, route: Route = Route.PICTURE, /) -> Outc
         origin = said if route is Route.PICTURE else route
         held, frame = settled(photo.size, scanned if origin is Route.SCAN else None, photo.width if said is Route.PHOTOGRAPH else None, focus=photo.focus)
         settings = {**photo.settings, **({} if scanned is None else {"resolution": f"{UNITS['in'] * (photo.density or 0.0):.0f} dpi spans {scanned:.3g} m"})}
-        tags = photo.profile or "untagged, shown as sRGB"
+        tags = photo.profile or f"untagged, shown as {'linear Rec.709' if photo.linear else 'sRGB'}"
         return Ok(
             Reading(
                 capture=held,
