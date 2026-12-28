@@ -105,7 +105,7 @@ public sealed class ChartBuffers(TexturePool pool) : IDisposable {
            from up in Column(line.Samples)
            from below in line.Fill.Filter(static samples => samples.Items.Length > 1).Traverse(Column).As()
            let main = new PlotColumns(line.Samples.Items.Length, across, up)
-           select drawing.Reduced([main, .. below.Map(values => main with { Up = values, UpEnd = values }).ToSeq()], stream: Some<object>((this, series.Key)));
+           select drawing.Reduced([main, .. below.Map(values => main with { Up = values }).ToSeq()], stream: Some<object>((this, series.Key)));
 
     private Fin<PlotColumn> Positions(Samples samples, AxisRange domain)
         => domain.From is 0f && samples.Spacing(domain) is 1d ? PlotColumn.Index

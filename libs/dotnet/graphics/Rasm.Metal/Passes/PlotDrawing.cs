@@ -41,10 +41,14 @@ public sealed class BinnedRows {
 
 [Description("Where numbers fall on the page. A clip transform places the page on a model. With an arc, origin is the center and extent holds the two radii")]
 public sealed record PlotDrawing(PixelExtent Size, PlotScale Across, PlotScale Up) {
-    public Vector2 Origin { get; init; } = new(0f, Size.Height);
-    public Vector2 Extent { get; init; } = new(Size.Width, -Size.Height);
+    private readonly Option<Vector2> _origin;
+    private readonly Option<Vector2> _extent;
+    private readonly Option<Matrix4x4> _clip;
+
+    public Vector2 Origin { get => _origin.IfNone(new Vector2(0f, Size.Height)); init => _origin = value; }
+    public Vector2 Extent { get => _extent.IfNone(new Vector2(Size.Width, -Size.Height)); init => _extent = value; }
     public Option<(float Start, float Sweep)> Arc { get; init; }
-    public Matrix4x4 Clip { get; init; } = Matrix4x4.CreateOrthographicOffCenter(0f, Size.Width, Size.Height, 0f, 0f, -1f);
+    public Matrix4x4 Clip { get => _clip.IfNone(() => Matrix4x4.CreateOrthographicOffCenter(0f, Size.Width, Size.Height, 0f, 0f, -1f)); init => _clip = value; }
     public ColorEncoding Encoding { get; init; } = ColorEncoding.LinearSrgb;
 
     internal chart_page Page => new() { extent = new Vector2(Size.Width, Size.Height), clip = Clip, encoding = Encoding.Stored };

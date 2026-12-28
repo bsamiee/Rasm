@@ -27,13 +27,21 @@ public sealed record PlotColumn {
 
     public static PlotColumn Constant(double number) => new(new chart_column { scalar = chart_scalar.constant }) { Shift = number };
 
-    [Description("Offset and stride in bytes, a bit of presence for each element where some are missing. A capacity wraps the rows back to the start of the buffer")]
+    [Description("Offset and stride in bytes, a bit of presence for each element where some are missing. A capacity wraps the rows back to the start of the buffer. A count of zero uses all available rows")]
     public static Fin<PlotColumn> Of<T>(BufferLease values, int count, int offset = 0, int stride = 0, int first = 0, int capacity = 0,
-        Option<(BufferLease Bits, int Offset)> present = default) where T : unmanaged, INumber<T>
-        => Scalar(default(T)).Map(scalar => new PlotColumn(new chart_column {
+        Option<(BufferLease Bits, int Offset)> present = default) where T : unmanaged, INumber<T> {
+        int width = Unsafe.SizeOf<T>();
+        int step = stride is 0 ? width : stride;
+        long bytes = (long)values.Length - offset;
+        long slots = step > 0 && offset >= 0 && bytes >= width ? 1 + (bytes - width) / step : 0;
+        long stated = present.Fold(slots, static (room, mask) => mask.Offset < 0 ? 0L : long.Min(room, ((long)mask.Bits.Length - mask.Offset) * 8));
+        long available = capacity is 0 ? stated - first : capacity <= stated && first < capacity ? capacity : 0;
+        long rows = count is 0 ? available : long.Min(count, available);
+        return first < 0 || rows <= 0 ? Fault.Of(ImagingReason.NoSamples, (count, offset, stride, first, capacity)) : Scalar(default(T)).Map(scalar => new PlotColumn(new chart_column {
             values = values.Buffer.GpuAddress + (ulong)offset, present = present.Map(static mask => mask.Bits.Buffer.GpuAddress + (ulong)mask.Offset).IfNone(0UL),
-            scalar = scalar, count = (uint)count, stride = (uint)(stride is 0 ? Unsafe.SizeOf<T>() : stride), first = (uint)first, capacity = (uint)capacity,
+            scalar = scalar, count = uint.CreateSaturating(rows), stride = (uint)step, first = (uint)first, capacity = (uint)capacity,
         }, [Held(values), .. present.Map(static mask => Held(mask.Bits)).ToSeq()]));
+    }
 
     internal chart_column Measured(double from = 0d) {
         double origin = from - Shift;
@@ -41,7 +49,7 @@ public sealed record PlotColumn {
         return _column with { origin = new Vector2(high, (float)(origin - high)), number = (float)-origin };
     }
 
-    private static KernelResource Held(BufferLease lease) => new KernelRows.Held(lease, checked((int)lease.Length), sizeof(byte));
+    private static KernelResource Held(BufferLease lease) => new KernelRows.Held(lease, int.CreateSaturating(lease.Length), sizeof(byte));
 
     private static Fin<chart_scalar> Scalar<T>(T number) where T : unmanaged
         => number switch {
@@ -100,8 +108,11 @@ public sealed record PlotResponse(PlotColumn Column) {
 
 [Description("Columns read together. Ends state intervals, and a shape column selects among the outlines supplied for a drawing")]
 public sealed record PlotColumns(int Count, PlotColumn Across, PlotColumn Up) {
-    public PlotColumn AcrossEnd { get; init; } = Across;
-    public PlotColumn UpEnd { get; init; } = Up;
+    private readonly Option<PlotColumn> _acrossEnd;
+    private readonly Option<PlotColumn> _upEnd;
+
+    public PlotColumn AcrossEnd { get => _acrossEnd.IfNone(Across); init => _acrossEnd = value; }
+    public PlotColumn UpEnd { get => _upEnd.IfNone(Up); init => _upEnd = value; }
     public PlotColumn Shape { get; init; } = PlotColumn.Constant(0d);
     public PlotResponse Radius { get; init; } = PlotResponse.Number(1f);
     public PlotResponse Turn { get; init; } = PlotResponse.Number(0f);
