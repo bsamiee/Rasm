@@ -2,6 +2,7 @@ internal import Color
 internal import CoreGraphics
 internal import Darwin
 internal import EffectsLayout
+internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
