@@ -20,7 +20,7 @@ namespace Rasm.Skia.Controls.Collections;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed partial record CollectionView<T> where T : notnull {
-    private View Listed(Projection projection, Context context, Arrangement.List list) {
+    private View Listed(CollectionRows<T> projection, Context context, Arrangement.List list) {
         bool hierarchical = Hierarchical;
         Part.Choose choose = Chooser(projection) with {
             Reveal = list.ScrollChosenIntoView,
@@ -40,7 +40,7 @@ public sealed partial record CollectionView<T> where T : notnull {
         };
         return list.Height is Sizing.Fixed ? scroll : Resized(scroll, projection.Rows.Count * extent);
 
-        View Row(OutlineRow<CollectionItem> row, bool separated = false) => Element(projection, context, row, Held(row), list, hierarchical, separated);
+        View Row(OutlineRow<CollectionItem<T>> row, bool separated = false) => Element(projection, context, row, Held(row), list, hierarchical, separated);
 
         View Shared(Func<View, Key, View> member)
             => new Flex(PhysicalAxis.Vertical, projection.Sectioned(section => new Flex(PhysicalAxis.Vertical,
@@ -76,9 +76,9 @@ public sealed partial record CollectionView<T> where T : notnull {
                 BoxSizing = list.BoxSizing,
             }).IfNone(list);
 
-    private bool Unfolded(Projection projection, Arrangement.List list, Key key) => list.ExpandSelection ? projection.Selected.Contains(key) : Opened(key);
+    private bool Unfolded(CollectionRows<T> projection, Arrangement.List list, Key key) => list.ExpandSelection ? projection.Selected.Contains(key) : Opened(key);
 
-    private Flex Element(Projection projection, Context context, OutlineRow<CollectionItem> row, Snapshot<T> held, Arrangement.List list, bool hierarchical, bool separated) {
+    private Flex Element(CollectionRows<T> projection, Context context, OutlineRow<CollectionItem<T>> row, Snapshot<T> held, Arrangement.List list, bool hierarchical, bool separated) {
         Item<T> face = row.Item.Face;
         bool open = Unfolded(projection, list, row.Key);
         Option<BoxSizing> thumbnail = list.Thumbnail.Filter(_ => face.Picture.IsSome);
@@ -168,7 +168,7 @@ public sealed partial record CollectionView<T> where T : notnull {
     private static Seq<View> Caption(Option<string> text, TypeRole role)
         => text.Map<View>(value => new Text(value) { Role = role, MaxLines = 1, Style = StyleRole.Caption }).ToSeq();
 
-    private static HashSet<StyleState> Marks(Item<T> face)
+    internal static HashSet<StyleState> Marks(Item<T> face)
         => (face.Omitted, face.Progress.Exists(static progress => progress is Progress.Failed)) switch {
             (true, true) => [StyleState.Muted, StyleState.Refused],
             (true, false) => [StyleState.Muted],

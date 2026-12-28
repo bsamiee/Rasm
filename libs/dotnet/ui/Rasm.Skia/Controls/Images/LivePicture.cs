@@ -56,6 +56,10 @@ public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
             LivePicture live => live with { Shown = live.Shown || pictures(live.Picture), Rules = Merged(live.Rules) },
             Image image => image with { Rules = Merged(image.Rules) },
             ImageView viewer => viewer with { Rules = Merged(viewer.Rules) },
+            ImageComparison comparison => comparison with {
+                Rules = Merged(comparison.Rules),
+                Arrivals = picture => comparison.Arrivals(picture) || pictures(picture),
+            },
             Flex flex => flex with { Views = flex.Views.Map(Placed).Strict() },
             Grid grid => grid with { Rows = grid.Rows.Map(row => row.Map(Placed).Strict()).Strict() },
             Layers layers => layers with {

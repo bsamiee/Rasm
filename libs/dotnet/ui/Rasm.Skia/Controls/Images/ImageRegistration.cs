@@ -88,6 +88,10 @@ public sealed record ImageRegistration {
             })).Filter(InputCoordinates.IsFinite)
             : None;
 
+    internal ImageRegistration Cropped(SKRect crop, SKSizeI sourcePixels)
+        => !ImageRules.FinitePositive(crop.Size) || crop == SKRect.Create(sourcePixels) ? this
+            : this with { Window = ImageFit.Mapping(Unit, ImageFit.Mapping(SKRect.Create(sourcePixels), Unit).MapRect(crop)).MapRect(Window) };
+
     private static Option<Vector2> Mapped(SKMatrix matrix, Vector2 point)
         => Some(InputCoordinates.Projected(Vector4.Transform(point, (SKMatrix44)matrix))).Filter(InputCoordinates.IsFinite).Map<Vector2>(static at => at);
 
@@ -177,7 +181,9 @@ public sealed record ImageRegistration {
 
     public View Place(ItemPicture picture, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures, ImageRules rules, Option<ElementStyle> backing = default) {
         return picture switch {
-            ItemPicture.Still still => backing.IfNone(ElementStyle.None).Behind(Place(still.Source, rules)),
+            ItemPicture.Loaded { Content: var content } => content.Current.Map(source => backing.IfNone(ElementStyle.None).Behind(Place(source, rules)))
+                .Map(view => content is Content<ImageSource>.Pending ? view.WithState(StyleState.Busy) : view)
+                .IfNone(() => backing.IfNone(ImageBacking.Well).Stated(content)),
             ItemPicture.Drawn drawn => Drawn(drawn),
             ItemPicture.Live live => new LivePicture(live) { Shown = pictures(live), Rules = rules, Registration = this, Backing = backing.IfNone(ImageBacking.Well) },
         };

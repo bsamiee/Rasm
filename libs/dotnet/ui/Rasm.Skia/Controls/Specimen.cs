@@ -97,6 +97,10 @@ public sealed record Specimen(
         Toolbar<Specimen> strip = new(rows, state) { Axis = PhysicalAxis.Horizontal };
         Group<Specimen> sentence = new Group<Specimen>(Row.Of<Specimen, string>(static held => held.Text), Row.Of<Specimen, double>(static held => held.Amount))
             .Styled(arrangement: new Arrangement.Sentence { Separator = state.Format.Culture.TextInfo.ListSeparator + " " });
+        Seq<ComparisonMode> modes = [
+            new ComparisonMode.SideBySide(), new ComparisonMode.Wipe(Held(nameof(ComparisonMode.Wipe), Fraction.Half)),
+            new ComparisonMode.Difference(), new ComparisonMode.Slices(),
+        ];
         CodeView code = new(lines);
         Waits waits = new();
 
@@ -160,11 +164,13 @@ public sealed record Specimen(
                     new Arrangement.Sheets(SKMatrix.Identity, new StyleLength { Controls = 1f }, Factor.Unit, Limits.Open) { Callout = Side.Far },
                     new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs())
                     .Map(arrangement => Show(collection with { Arrangement = arrangement }, arrangement.GetType().Name)),
-                .. Seq(collection.Composition, new FrameComposition.Slices(), new FrameComposition.Wipe(Held(nameof(FrameComposition.Wipe), Fraction.Half)),
-                    new FrameComposition.Difference()).Map(composition => Show(collection with { Arrangement = new Arrangement.Frames(), Composition = composition },
-                        composition.GetType().Name, nameof(Arrangement.Frames), [nameof(CollectionView<>)])),
+                Show(collection with { Arrangement = new Arrangement.Frames() }, nameof(Arrangement.Frames)),
+                .. modes.Map(mode => Show(collection with { Arrangement = new Arrangement.Frames(), Compared = new ImageComparison { Shown = mode } },
+                    mode.GetType().Name, nameof(Arrangement.Frames), [nameof(CollectionView<>)])),
             ]),
-            .. Section(nameof(Images), [new ImageView(new Content<ImageSource>.Pending()) { Caption = nameof(ImageView) }]),
+            .. Section(nameof(Images), [new ImageView(new Content<ImageSource>.Pending()) { Caption = nameof(ImageView) }], modes.Map(mode => Show(
+                new ImageComparison(items.Take(3).Map(item => new ComparedPicture(new ItemPicture.Drawn(ColorPicker.Patch(Colourmaps.Viridis.Map(samples[item].Position)))) { Name = item })) { Shown = mode },
+                mode.GetType().Name))),
             .. Section(nameof(Sequences), [
                 new SeriesViewer<string>(navigation, [new Series<string>(Scoped(nameof(SeriesViewer<>)), nameof(SeriesViewer<>), ready, Caption) {
                     At = Some<Func<string, Vector2>>(item => new Vector2(samples[item].Position, Fraction.Half)),

@@ -42,10 +42,7 @@ public closed record ViewerTool {
 
     public sealed record Region(Bound<PlotPlane> Brush) : ViewerTool;
 
-    public sealed record Mark(ImageMark Of) : ViewerTool {
-        public ImageRules Rules { get; init; } = new();
-        public ImageRegistration Registration { get; init; } = ImageRegistration.Whole;
-    }
+    public sealed record Mark(ImageMark Of) : ViewerTool;
 }
 
 public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Series, Func<T, Key> Identity) : View.Component where T : notnull {
@@ -219,7 +216,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     private static Pinned Covered(ViewerTool.Mark mark, PlotPlane rest) {
         (Vector2 low, Vector2 extent) = rest.Dimensions.Fold((Low: Vector2.Zero, Extent: Vector2.One), static (area, dimension) =>
             (dimension.Along.With(area.Low, dimension.Axis.Domain.Low), dimension.Along.With(area.Extent, float.Abs(dimension.Axis.Domain.Span))));
-        return new Pinned(low, mark.Of.Drawn(extent, mark.Rules, mark.Registration)) { Span = extent };
+        return new Pinned(low, mark.Of.Drawn(extent)) { Span = extent };
     }
 
     private static Func<PlotPlane, Nearest, View> Tipped(Func<T, View> tip, Seq<Layer> layers) {

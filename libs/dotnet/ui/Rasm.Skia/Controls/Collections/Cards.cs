@@ -29,7 +29,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             select TextField.Inline(caption, new Bound<string>(Identity(item), face.Name, Some(face.Name), edit => rename(item, edit)) { Settable = true, Format = Items.Format }))
             .IfNone(caption);
 
-    private View Carded(Projection projection, OutlineRow<CollectionItem> row, int index, BoxSizing sizing, ElementStyle style, Arrangement.Frames? film = null,
+    internal View Carded(CollectionRows<T> projection, OutlineRow<CollectionItem<T>> row, int index, BoxSizing sizing, ElementStyle style, Arrangement.Frames? film = null,
         Option<ElementStyle> overlay = default, Option<SKSize> footprint = default, Option<FootprintPolicy> policy = default, Option<View> pictureOverride = default, bool captioned = true) {
         Snapshot<T> held = Held(row);
         Item<T> face = row.Item.Face;
@@ -53,8 +53,8 @@ public sealed partial record CollectionView<T> where T : notnull {
         };
     }
 
-    private View Gallery(Projection projection, Context context, Arrangement.Gallery gallery) {
-        Seq<OutlineRow<CollectionItem>> rows = projection.Rows;
+    private View Gallery(CollectionRows<T> projection, Context context, Arrangement.Gallery gallery) {
+        Seq<OutlineRow<CollectionItem<T>>> rows = projection.Rows;
         float basis = gallery.Tile.Based(context.Theme.Control * (float)Aspect, context.Width, context.Theme);
         float gap = gallery.Spacing.Map(context.Theme.Points).IfNone(context.Theme.Points(Gap.Group));
         Option<(int Columns, float Width, float Height, float Caption)> fitted = gallery.Fit.Filter(_ => !rows.IsEmpty)
@@ -97,7 +97,7 @@ public sealed partial record CollectionView<T> where T : notnull {
         SKSize hero = count >= 2 && gallery.FillOdd ? Tile(2) : tile;
         Part.Choose choose = Chooser(projection);
         bool hideCaption = fitted.Exists(static fit => fit.Caption <= 0f);
-        View CardAt(OutlineRow<CollectionItem> row, int index, int span) {
+        View CardAt(OutlineRow<CollectionItem<T>> row, int index, int span) {
             BoxSizing sizing = fitted.Map(fit => new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength(fit.Height))))
                 .IfNone(() => gallery.RowHeight.Map(height => new BoxSizing(Sizing.Fill, new Sizing.Fixed(height(span))))
                     .IfNone(BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Clamped((float)Aspect * span) }));
@@ -130,7 +130,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             }.Grown());
     }
 
-    private View Sheets(Projection projection, Context context, Arrangement.Sheets sheets) {
+    private View Sheets(CollectionRows<T> projection, Context context, Arrangement.Sheets sheets) {
         SolvedTheme theme = context.Theme;
         float rail = theme.Points(Gap.Cell);
         float labelRoom = 7f * theme.Control;
@@ -144,14 +144,14 @@ public sealed partial record CollectionView<T> where T : notnull {
             .IfNone(() => Listed(projection, context, new Arrangement.List()));
     }
 
-    private View DrawSheets(Projection projection, Context context, Arrangement.Sheets sheets, ProjectedCard projected, Option<Side> callout) {
+    private View DrawSheets(CollectionRows<T> projection, Context context, Arrangement.Sheets sheets, ProjectedCard projected, Option<Side> callout) {
         SolvedTheme theme = context.Theme;
         float footprint = projected.Size.Height;
         float pitch = sheets.Pitch.Clamped(footprint, theme);
         float rise = sheets.Rise.Map(theme.Points).IfNone(0f);
         float beat = theme.Points(Gap.Row);
         float dot = theme.Points(Gap.Cell);
-        BoxSizing marker = FixedSize(new SKSize(dot, dot));
+        BoxSizing marker = BoxSizing.Fixed(new SKSize(dot, dot));
         Stroke guide = new(new ColorValue.Ink(Ink.Soft)) {
             Patterns = PathEffect.Dash.Validated([beat, beat]).ToOption().Map(static dash => Seq<PathEffect>(dash)).ToSeq(),
         };
@@ -173,7 +173,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             Spoken = CollectionSpeech(choose, AccessRole.List, PhysicalAxis.Vertical),
         }).Grown();
 
-        View Sheet(OutlineRow<CollectionItem> row, int index, int count) {
+        View Sheet(OutlineRow<CollectionItem<T>> row, int index, int count) {
             Item<T> face = row.Item.Face;
             Snapshot<T> held = Held(row);
             bool open = IsOpen(row.Key);
