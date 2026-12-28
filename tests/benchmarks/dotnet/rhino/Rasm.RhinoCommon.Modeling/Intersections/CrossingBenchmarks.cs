@@ -16,9 +16,9 @@ public enum ClashDensity {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Intersections")]
-public class MeshClashesBenchmarks {
+public class CrossingBenchmarks {
     private RhinoBenchHost.Scope? _scope;
-    private IO<Seq<(int First, int Second, Point3d Point)>>? _clashes;
+    private IO<Seq<Contact>>? _pairs;
     private IO<Unit>? _verify;
 
     [Params(64, 256, 1_024, 4_096)]
@@ -41,25 +41,25 @@ public class MeshClashesBenchmarks {
                 : IO.pure(Seq<Mesh>())
             select originals + copies;
         _scope = RhinoBenchHost.OpenSession(setup, (meshes, cancellation) => {
-            _clashes = new MeshClashes(ModelGrid.Model.Absolute) { MaximumEvents = Meshes }.Run(new Operands<Mesh>(meshes));
-            ulong expected = Digest(RhinoBenchHost.Run(_clashes, cancellation));
-            _verify = _clashes.Bind(found => IO.lift(() => DigestValidator.RequireEqual(nameof(Find), expected, Digest(found))));
+            _pairs = new Crossing().Pairs(ModelGrid.Model, meshes, clearance: ModelGrid.Model.Absolute, most: Meshes);
+            ulong expected = Digest(RhinoBenchHost.Run(_pairs, cancellation));
+            _verify = _pairs.Bind(found => IO.lift(() => DigestValidator.RequireEqual(nameof(Pairs), expected, Digest(found))));
         }, Cancellation).Scope;
     }
 
     [Benchmark]
-    public Seq<(int First, int Second, Point3d Point)> Find() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_clashes));
+    public Seq<Contact> Pairs() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_pairs));
 
     [GlobalCleanup]
     public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 
-    private ulong Digest(Seq<(int First, int Second, Point3d Point)> found) {
+    private ulong Digest(Seq<Contact> found) {
         int pairs = Density switch {
             ClashDensity.Paired => Meshes / 2,
             ClashDensity.Disjoint => 0,
         };
-        DigestValidator.Require(nameof(Find), found.Count == pairs && found.ForAll(static clash => clash.Point.IsValid)
-            && found.Map(static clash => (int.Min(clash.First, clash.Second), int.Max(clash.First, clash.Second))).Order().SequenceEqual(Enumerable.Range(0, pairs).Select(index => (index, index + pairs))));
-        return DigestValidator.HashSpan([.. found.Select(static clash => clash.Point).OrderBy(static point => (point.X, point.Y, point.Z))]);
+        DigestValidator.Require(nameof(Pairs), found.Count == pairs && found.ForAll(static contact => contact.Start.IsValid)
+            && found.Map(static contact => (int.Min(contact.Subject, contact.Other), int.Max(contact.Subject, contact.Other))).Order().SequenceEqual(Enumerable.Range(0, pairs).Select(index => (index, index + pairs))));
+        return DigestValidator.HashSpan([.. found.Select(static contact => contact.Start).OrderBy(static point => (point.X, point.Y, point.Z))]);
     }
 }

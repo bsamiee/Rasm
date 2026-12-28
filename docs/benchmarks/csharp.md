@@ -127,7 +127,7 @@ Each case names the production change that turns it red and the metric that show
 - `CloudEdit` `Normals`: normals compute sequentially in place of `Parallel.For` (`wall_ns`)
 - `CageLattice` `Drag`: `Edited` rebuilds more than the dragged control, or `At` places points on one thread (`wall_ns`, `alloc_bytes`)
 - `Morph` `Along`: parameter lookup scans linearly in place of `BinarySearch` (`wall_ns`)
-- `MeshClashes`: every item pair tests in place of the RTree-pruned pairs (`wall_ns`)
+- `Crossing` `Pairs`: every item pair tests in place of the RTree-pruned pairs (`wall_ns`)
 - `Search` `Box`: rTree builds per region in place of once (`wall_ns`, `alloc_bytes`)
 - `Section` `Cut`: `PlaneIntersectionCache` builds per plane (`wall_ns`)
 - `HiddenLines` `Updated`: every brick draws again in place of those over the area the moved one left and entered (`wall_ns`)

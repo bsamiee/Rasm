@@ -26,8 +26,8 @@ public sealed class DecompositionTests {
     [InlineData(-2d)]
     public void AUniformScaleKeepsItsSignAndLeavesTheTranslationUnscaled(double scale) {
         Transform input = new(scale) { M03 = 5d, M13 = -3d };
-        Decomposition.Similarity parts = Assert.IsType<Decomposition.Similarity>(Decomposition.Of(input, RhinoMath.ZeroTolerance).ThrowIfFail());
-        Assert.Equal(scale, parts.Dilation, RhinoMath.ZeroTolerance);
+        Decomposition parts = Decomposition.Of(input, RhinoMath.ZeroTolerance).ThrowIfFail();
+        Assert.Equal(scale, Assert.Single(parts.Dilation.ToSeq()), RhinoMath.ZeroTolerance);
         RhinoHost.PointsClose(new Point3d(5d + scale, -3d + 2d * scale, 3d * scale), parts.Composed * new Point3d(1, 2, 3), RhinoMath.ZeroTolerance);
     }
 
@@ -53,8 +53,8 @@ public sealed class DecompositionTests {
         => Gen.Double[0.05d, 0.7d].Select(Gen.Double[0.05d, 0.7d], ModelGrid.Fraction).Sample(static (left, right, fraction) => {
             double start = double.Pi - left;
             double unwrappedEnd = double.Pi + right;
-            Decomposition from = new Decomposition.Rigid(Vector3d.Zero, Transform.Rotation(start, Vector3d.ZAxis, Point3d.Origin));
-            Decomposition to = new Decomposition.Rigid(Vector3d.Zero, Transform.Rotation(unwrappedEnd - double.Tau, Vector3d.ZAxis, Point3d.Origin));
+            Decomposition from = Rigid(Transform.Rotation(start, Vector3d.ZAxis, Point3d.Origin));
+            Decomposition to = Rigid(Transform.Rotation(unwrappedEnd - double.Tau, Vector3d.ZAxis, Point3d.Origin));
             Transform between = from.Toward(to).Bind(at => at(fraction)).ThrowIfFail();
             (double y, double x) = double.SinCos(double.Lerp(start, unwrappedEnd, fraction));
 
@@ -87,8 +87,8 @@ public sealed class DecompositionTests {
 
     [Fact]
     public void InterpolationBetweenOppositeOrientationsRefusesToCollapseAnAxis() {
-        Decomposition from = new Decomposition.Rigid(Vector3d.Zero, Transform.Mirror(Plane.WorldXY));
-        Decomposition to = new Decomposition.Rigid(Vector3d.Zero, Transform.Identity);
+        Decomposition from = Rigid(Transform.Mirror(Plane.WorldXY));
+        Decomposition to = Rigid(Transform.Identity);
 
         _ = Expect.FailedReason(from.Toward(to), RhinoReason.Mismatched);
     }
@@ -96,8 +96,8 @@ public sealed class DecompositionTests {
     [Fact]
     public void InterpolatedStretchAndTranslationFollowTheirOwnLinearScales()
         => ModelGrid.Point.Select(ModelGrid.Fraction, ModelGrid.Offset, Gen.Double[0.2d, 0.8d]).Sample(static (point, t, offset, scale) => {
-            Decomposition from = new Decomposition.Rigid(Vector3d.Zero, Transform.Identity);
-            Decomposition to = new Decomposition.Affine(offset, Transform.Identity, Transform.Identity, new Vector3d(scale, 2d, 3d));
+            Decomposition from = Rigid(Transform.Identity);
+            Decomposition to = new(offset, Transform.Identity, Transform.Identity, new Vector3d(scale, 2d, 3d));
             Transform between = from.Toward(to).Bind(at => at(t)).ThrowIfFail();
             Point3d expected = new(point.X * double.Lerp(1d, scale, t), point.Y * (1d + t), point.Z * (1d + 2d * t));
 
@@ -110,7 +110,7 @@ public sealed class DecompositionTests {
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     public void InterpolationRefusesInvalidFractions(double fraction) {
-        Decomposition end = new Decomposition.Rigid(Vector3d.Zero, Transform.Identity);
+        Decomposition end = Rigid(Transform.Identity);
 
         _ = Expect.FailedReason(end.Toward(end).Bind(at => at(fraction)), RhinoReason.OutOfRange);
     }
@@ -118,10 +118,12 @@ public sealed class DecompositionTests {
     [Fact]
     public void ACollapsedAxisCanBeRecomposedButCannotBeInterpolated() {
         Transform input = new(2d) { M11 = 0d, M22 = 4d, M13 = 5d };
-        Decomposition.Singular flat = Assert.IsType<Decomposition.Singular>(Decomposition.Of(input, 0d).ThrowIfFail());
-        Decomposition full = new Decomposition.Rigid(Vector3d.Zero, Transform.Identity);
+        Decomposition flat = Decomposition.Of(input, 0d).ThrowIfFail();
+        Decomposition full = Rigid(Transform.Identity);
 
         Assert.Equal(new Point3d(4, 5, 16), flat.Composed * new Point3d(2, 3, 4));
         _ = Expect.FailedReason(flat.Toward(full), RhinoReason.Unsupported);
     }
+
+    private static Decomposition Rigid(Transform turn) => new(Vector3d.Zero, turn, Transform.Identity, new Vector3d(1d, 1d, 1d));
 }

@@ -1,10 +1,12 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using QuikGraph;
 using QuikGraph.Collections;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Intersections;
+using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.Traversals;
 using SuperLinq;
 
@@ -12,8 +14,7 @@ namespace Rasm.RhinoCommon.Modeling.Analysis;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly union TopologySource(Brep, Mesh, SubD, Seq<Curve>);
-
+[Description("What joins what in a solid, a mesh or a SubD, or among any number of curves by the ends they share. The dual joins faces, or curves, in place of vertices")]
 public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<int, int>> Graph, Func<TaggedUndirectedEdge<int, int>, double> Weight) {
     public Seq<Seq<int>> Components => Graph.Components;
 
@@ -29,9 +30,10 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
 
     // --- [GRAPHS]
 
-    public static IO<TopologyGraph> Of(Conditions conditions, TopologySource source, bool dual = false)
-        => source switch {
-            Brep brep => Calls.OnGeometry([brep], dual
+    public static IO<TopologyGraph> Of(Conditions conditions, Seq<GeometryBase> sources, bool dual = false)
+        => sources switch {
+            [Surface surface] => BrepConversion.Scoped(surface).Bind(whole => Of(conditions, [whole], dual)).Bracket(),
+            [Brep brep] => Calls.OnGeometry([brep], dual
                 ? IO.lift(() => Build(
                     Enumerable.Range(0, brep.Faces.Count),
                     brep.Edges.SelectMany(static edge => Across(edge.EdgeIndex, edge.AdjacentFaces())),
@@ -40,7 +42,7 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
                     Enumerable.Range(0, brep.Vertices.Count),
                     brep.Edges.Select(static edge => Edge(edge.StartVertex.VertexIndex, edge.EndVertex.VertexIndex, edge.EdgeIndex)),
                     edge => Passable(brep.Edges[edge.Tag].GetLength())))),
-            Mesh mesh => Calls.OnGeometry([mesh], dual
+            [Mesh mesh] => Calls.OnGeometry([mesh], dual
                 ? IO.lift(() => Build(
                     Enumerable.Range(0, mesh.Faces.Count),
                     Enumerable.Range(0, mesh.TopologyEdges.Count).SelectMany(edge => Across(edge, mesh.TopologyEdges.GetConnectedFaces(edge))),
@@ -50,7 +52,7 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
                     Enumerable.Range(0, mesh.TopologyEdges.Count).Select(edge => (Ends: mesh.TopologyEdges.GetTopologyVertices(edge), Tag: edge))
                         .Select(static edge => Edge(edge.Ends.I, edge.Ends.J, edge.Tag)),
                     edge => Passable(mesh.TopologyEdges.EdgeLine(edge.Tag).Length)))),
-            SubD subd => Calls.OnGeometry([subd], dual
+            [SubD subd] => Calls.OnGeometry([subd], dual
                 ? IO.lift(() => Build(
                     subd.Faces.Select(static face => unchecked((int)face.Id)),
                     subd.Edges.SelectMany(static edge => Across(unchecked((int)edge.Id), Enumerable.Range(0, edge.FaceCount).Select(index => unchecked((int)edge.FaceAt(index).Id)))),
@@ -59,11 +61,11 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
                     subd.Vertices.Select(static vertex => unchecked((int)vertex.Id)),
                     subd.Edges.Select(static edge => Edge(unchecked((int)edge.RelativeVertexAt(0).Id), unchecked((int)edge.RelativeVertexAt(1).Id), unchecked((int)edge.Id))),
                     edge => Passable(subd.Edges.Find(unchecked((uint)edge.Tag)).ControlNetLine.Length)))),
-            Seq<Curve> curves => Calls.OnGeometry(curves.Map(static GeometryBase (curve) => curve),
-                IO.lift(() => curves.Bind(static curve => Seq(curve.PointAtStart, curve.PointAtEnd)).Strict())
-                    .Bind(ends => Search.Neighbors(ends, ends, new Proximity.Radius(conditions.Tolerances.Absolute)))
-                    .Map(near => Network(curves, near, dual))),
-            null => IO.fail<TopologyGraph>(Fault.Of(RhinoReason.Missing, nameof(TopologySource))),
+            _ => Calls.OnGeometry(sources,
+                from curves in IO.lift(Shapes<Curve>.Typed(sources))
+                from ends in IO.lift(() => curves.Bind(static curve => Seq(curve.PointAtStart, curve.PointAtEnd)).Strict())
+                from near in Search.Within(ends, ends, conditions.Tolerances.Absolute)
+                select Network(curves, near, dual)),
         };
 
     internal static ForestDisjointSet<int> Partition(IEnumerable<int> elements, IEnumerable<(int First, int Second)> pairs) {

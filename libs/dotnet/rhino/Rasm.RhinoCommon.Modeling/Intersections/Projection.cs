@@ -1,35 +1,37 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Drawings;
 using Rasm.RhinoCommon.Modeling.Solids;
+using Rasm.Traversals;
 using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly union ProjectionTarget(Plane, BrepFace, Seq<Mesh>, Seq<Brep>);
-
 public sealed record ProjectedCurves(params Seq<Curve> Values) : Shapes<Curve>(Values) {
+    [Description("Position of the target each curve lies on")]
     public Seq<int> Targets { get; init; }
 }
 
-public sealed record Projection(ProjectionTarget Onto) : IOperation<Seq<Curve>, ProjectedCurves> {
+[Description("Lays curves or points on a plane, or on any number of meshes, surfaces and solids together. Without a direction each goes to its nearest place")]
+public sealed record Projection(Operand Onto) : IOperation<Seq<Curve>, ProjectedCurves> {
     public Option<Vector3d> Along { get; init; }
 
     public bool Loose { get; init; }
 
-    private Fin<Unit> Directed
-        => Fault.Unless(Along.ForAll(static direction => direction.IsValid && !direction.IsZero), RhinoReason.Invalid, Along);
-
-    private Seq<GeometryBase> Guides
-        => Onto switch {
-            BrepFace face => [face],
-            Seq<Mesh> meshes => meshes.Map(static GeometryBase (mesh) => mesh),
-            Seq<Brep> breps => breps.Map(static GeometryBase (brep) => brep),
-            Plane or null => [],
-        };
+    private IO<T> Laid<T>(Func<Plane, IO<T>> flat, Func<Seq<GeometryBase>, IO<T>> onto)
+        => IO.lift(() => Fault.Unless(Along.ForAll(static direction => direction.IsValid && !direction.IsZero), RhinoReason.Invalid, Along)).Bind(_ => Onto.Value switch {
+            Plane plane => flat(plane),
+            GeometryBase or Seq<GeometryBase> => Operations.Detached(Onto.Geometry, held => held.MapM(shape => shape switch {
+                Mesh or Brep => IO.pure(shape),
+                BrepFace when Along.IsNone => IO.pure(shape),
+                _ => BrepConversion.Scoped(shape).Map(static GeometryBase (brep) => brep),
+            }).Bind(onto)),
+            var other => IO.fail<T>(Fault.Of(RhinoReason.Unsupported, other)),
+        }).Bracket();
 
     private Fin<Transform> Flattened(Plane plane)
         => Along.Map(along => Transform.ProjectAlong(plane, along)).IfNone(() => Transform.PlanarProjection(plane)) switch {
@@ -39,39 +41,33 @@ public sealed record Projection(ProjectionTarget Onto) : IOperation<Seq<Curve>, 
 
     // --- [CURVES]
 
-    public IO<ProjectedCurves> Run(Conditions conditions, Seq<Curve> curves)
-        => IO.lift(() => Directed).Bind(_ => curves.MapM(static curve => Scopes.Acquired(Calls.OnGeometry([curve], Calls.Of(curve.DuplicateCurve))))).Bind(held => Onto switch {
-            Seq<Mesh> meshes => Operations.Detached(meshes, targets => (this with { Onto = targets }).Projected(conditions.Tolerances.Absolute, held)),
-            Seq<Brep> breps => Operations.Detached(breps, targets => (this with { Onto = targets }).Projected(conditions.Tolerances.Absolute, held)),
-            Plane or BrepFace or null => Calls.OnGeometry(Guides, Projected(conditions.Tolerances.Absolute, held)),
-        }).Bracket();
+    public IO<ProjectedCurves> Run(Conditions conditions, Seq<Curve> curves) {
+        double tolerance = conditions.Tolerances.Absolute;
+        return curves.MapM(static curve => Scopes.Acquired(Calls.OnGeometry([curve], Calls.Of(curve.DuplicateCurve)))).Bind(held => Laid(
+            plane => Gathered(held.Map((curve, source) => (source, 0, Along.IsNone
+                ? Calls.Of(() => Curve.ProjectToPlane(curve, plane)).Map(static flat => Seq(flat))
+                : IO.lift(() => Flattened(plane)).Bind(xform => Scopes.Transfer(Calls.Copied(curve), copy => Calls.Accepted(() => copy.Transform(xform)).Map(_ => Seq(copy))))))),
+            shapes => Along.ToSeq() is [var along]
+                ? Thrown(tolerance, held, shapes, along)
+                : Pulled(tolerance, held, shapes.Map(static (shape, target) => shape is Brep brep
+                    ? toSeq(brep.Edges.Concat<GeometryBase>(brep.Faces)).Map(part => (Shape: part, Target: target))
+                    : Seq((Shape: shape, Target: target))).Flatten().Strict()))).Bracket();
+    }
 
-    private IO<ProjectedCurves> Projected(double tolerance, Seq<Curve> curves)
-        => (Onto, Along.ToSeq()) switch {
-            (Plane plane, [_, ..]) => IO.lift(() => Flattened(plane)).Bind(xform => Gathered(curves.Map((curve, source) => (source, 0,
-                Scopes.Transfer(Calls.Copied(curve), copy => Calls.Accepted(() => copy.Transform(xform)).Map(_ => Seq(copy))))))),
-            (Plane plane, _) => Gathered(curves.Map((curve, source) => (source, 0, Calls.Of(() => Curve.ProjectToPlane(curve, plane)).Map(static flat => Seq(flat))))),
-            (Seq<Mesh> meshes, [var along, ..]) => Gathered(curves.Map((curve, source) => meshes.Map((mesh, target) => (source, target,
-                Calls.Many(() => Curve.ProjectToMesh([curve], [mesh], along, tolerance, Loose), minimum: 0)))).Flatten()),
-            (Seq<Brep> breps, [var along, ..]) => OntoBreps(tolerance, curves, breps, along),
-            (BrepFace face, [var along, ..]) => BrepConversion.Scoped(face).Bind(brep => OntoBreps(tolerance, curves, [brep], along)).Bracket(),
-            (Seq<Mesh> meshes, _) => Pulled(tolerance, curves, meshes.Map(static (mesh, target) => (Shape: (GeometryBase)mesh, target)).Strict()),
-            (Seq<Brep> breps, _) => Pulled(tolerance, curves, breps.Map(static (brep, target) => toSeq(brep.Edges.Concat<GeometryBase>(brep.Faces)).Map(shape => (shape, target))).Flatten().Strict()),
-            (BrepFace face, _) => Pulled(tolerance, curves, [(face, 0)]),
-            (null, _) => IO.fail<ProjectedCurves>(Fault.Of(RhinoReason.Missing, nameof(Onto))),
-        };
-
-    private IO<ProjectedCurves> OntoBreps(double tolerance, Seq<Curve> curves, Seq<Brep> breps, Vector3d along)
-        => (from answer in Scopes.Captured(() => (
-                Values: Curve.ProjectToBrep(curves, breps, along, tolerance, Loose, out int[] sources, out int[] targets),
-                Sources: sources, Targets: targets), static made => made.Values ?? [])
-            from made in Calls.Many(() => answer.Values, minimum: 0)
-            let sources = Conversions.Rows(answer.Sources)
-            let targets = Conversions.Rows(answer.Targets)
-            from paired in IO.lift(Fault.Unless(sources.Count == made.Count && targets.Count == made.Count, RhinoReason.Mismatched, (made.Count, sources.Count, targets.Count)))
-            from indices in IO.lift(Calls.Each(sources.Zip(targets), (pair, _) =>
-                (Conversions.Within(pair.First, curves.Count), Conversions.Within(pair.Second, breps.Count)).Apply(static (_, _) => unit).As()))
-            select new ProjectedCurves(made) { Sources = sources.Map(static source => Seq(source)).Strict(), Targets = targets }).BracketFail();
+    private IO<ProjectedCurves> Thrown(double tolerance, Seq<Curve> curves, Seq<GeometryBase> shapes, Vector3d along) {
+        Seq<(Mesh Mesh, int Target)> meshes = shapes.Choose(static (target, shape) => shape is Mesh mesh ? Some((Mesh: mesh, Target: target)) : None).Strict();
+        Seq<(Brep Brep, int Target)> breps = shapes.Choose(static (target, shape) => shape is Brep brep ? Some((Brep: brep, Target: target)) : None).Strict();
+        return (from onMeshes in Scopes.Acquired(Gathered(curves.Map((curve, source) => meshes.Map(row => (source, row.Target,
+                    Calls.Many(() => Curve.ProjectToMesh([curve], [row.Mesh], along, tolerance, Loose), minimum: 0)))).Flatten().Strict()))
+                from onBreps in Scopes.Acquired(breps.IsEmpty ? IO.pure(new Shapes<Curve>()) : Shapes<Curve>.Mapped(() => (
+                    Curve.ProjectToBrep(curves, breps.Map(static row => row.Brep), along, tolerance, Loose, out int[] sources, out int[] targets),
+                    Conversions.Rows(sources).Zip(Conversions.Rows(targets), static (source, target) => new[] { source, target }))))
+                from known in IO.lift(Calls.Each(onBreps.Sources, (at, _) => (Conversions.Within(at[0], curves.Count), Conversions.Within(at[1], breps.Count)).Apply(static (_, _) => unit).As()))
+                select new ProjectedCurves(onMeshes.Values + onBreps.Values) {
+                    Sources = onMeshes.Sources + onBreps.Sources.Map(static at => Seq(at[0])).Strict(),
+                    Targets = onMeshes.Targets + onBreps.Sources.Map(at => breps[at[1]].Target).Strict(),
+                }).BracketFail();
+    }
 
     private static IO<ProjectedCurves> Gathered(Seq<(int Source, int Target, IO<Seq<Curve>> Made)> rows)
         => Scopes.Transfer(rows.Map(static row => row.Made)).Map(made => new ProjectedCurves(made.Flatten().Strict()) {
@@ -149,27 +145,27 @@ public sealed record Projection(ProjectionTarget Onto) : IOperation<Seq<Curve>, 
     // --- [POINTS]
 
     public IO<Seq<(Point3d Point, int Source)>> Points(Conditions conditions, Seq<Point3d> points)
-        => Calls.OnGeometry(Guides, IO.lift(() => Directed).Bind(_ => (Onto, Along.ToSeq()) switch {
-            (null, _) => IO.fail<Seq<(Point3d Point, int Source)>>(Fault.Of(RhinoReason.Missing, nameof(Onto))),
-            (Plane plane, _) => IO.lift(() => Flattened(plane).Bind(xform => Calls.Each(points, (point, source) => Conversions.Present(point).Map(valid => xform * valid).Bind(Conversions.Present)
+        => Laid(
+            plane => IO.lift(() => Flattened(plane).Bind(xform => Calls.Each(points, (point, source) => Conversions.Present(point).Map(valid => xform * valid).Bind(Conversions.Present)
                 .Map(flat => (Point: flat, Source: source)).ToFin(Fault.Of(RhinoReason.Invalid, point, source))))),
-            _ when points.IsEmpty => IO.pure(Seq<(Point3d Point, int Source)>()),
-            (Seq<Mesh> meshes, [var along, ..]) => IO.lift(() => Indexed(points.Count,
-                Intersection.ProjectPointsToMeshesEx(meshes, points, along, conditions.Tolerances.Absolute, out int[] sources), sources)),
-            (Seq<Brep> breps, [var along, ..]) => IO.lift(() => OntoBreps(conditions.Tolerances.Absolute, points, breps, along)),
-            (BrepFace face, [var along, ..]) => BrepConversion.Scoped(face).Bind(brep => IO.lift(() => OntoBreps(conditions.Tolerances.Absolute, points, [brep], along))).Bracket(),
-            _ => IO.lift(() => Calls.Each(points, (point, source) => Guides.Traverse(guide => Closest.Foot(guide, point, None)).As()
-                    .Map(feet => toSeq(feet.Somes().Map(static foot => foot.Point).OrderBy(at => at.DistanceTo(point))).Head.Map(at => (Point: at, Source: source))))
-                .Map(static rows => rows.Somes().Strict())),
-        }));
+            shapes => points.IsEmpty ? IO.pure(Seq<(Point3d Point, int Source)>())
+                : IO.lift(() => Along.ToSeq() is [var along] ? Thrown(conditions.Tolerances.Absolute, points, shapes, along) : Calls.Each(points, (point, source) =>
+                    shapes.Traverse(shape => Closest.Foot(shape, point, None)).As()
+                        .Map(feet => toSeq(feet.Somes().Map(static foot => foot.Point).OrderBy(at => at.DistanceTo(point))).Head.Map(at => (Point: at, Source: source))))
+                    .Map(static rows => rows.Somes().Strict())));
 
-    private static Fin<Seq<(Point3d Point, int Source)>> OntoBreps(double tolerance, Seq<Point3d> points, Seq<Brep> breps, Vector3d along)
-        => Indexed(points.Count, Intersection.ProjectPointsToBrepsEx(breps, points, along, tolerance, out int[] sources), sources);
+    private static Fin<Seq<(Point3d Point, int Source)>> Thrown(double tolerance, Seq<Point3d> points, Seq<GeometryBase> shapes, Vector3d along) {
+        Seq<Mesh> meshes = shapes.Choose(static shape => shape is Mesh mesh ? Some(mesh) : None).Strict();
+        Seq<Brep> breps = shapes.Choose(static shape => shape is Brep brep ? Some(brep) : None).Strict();
+        return (meshes.IsEmpty ? Seq<(Point3d Point, int Source)>() : Struck(Intersection.ProjectPointsToMeshesEx(meshes, points, along, tolerance, out int[] onMeshes), onMeshes),
+            breps.IsEmpty ? Seq<(Point3d Point, int Source)>() : Struck(Intersection.ProjectPointsToBrepsEx(breps, points, along, tolerance, out int[] onBreps), onBreps))
+            .Apply(static (first, second) => first + second).As();
 
-    private static Fin<Seq<(Point3d Point, int Source)>> Indexed(int count, Point3d[]? projected, int[]? sources)
-        => from found in Conversions.Required(projected)
-           from indices in Conversions.Required(sources)
-           from paired in Fault.Unless(found.Length == indices.Length, RhinoReason.Mismatched, (found.Length, indices.Length))
-           from rows in Calls.Each(toSeq(indices), (source, index) => Conversions.Within(source, count).Map(_ => (Point: found[index], Source: source)))
-           select rows;
+        Fin<Seq<(Point3d Point, int Source)>> Struck(Point3d[]? projected, int[]? sources)
+            => from found in Conversions.Required(projected)
+               from indices in Conversions.Required(sources)
+               from paired in Fault.Unless(found.Length == indices.Length, RhinoReason.Mismatched, (found.Length, indices.Length))
+               from rows in Calls.Each(toSeq(indices), (source, index) => Conversions.Within(source, points.Count).Map(_ => (Point: found[index], Source: source)))
+               select rows;
+    }
 }

@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using System.ComponentModel.DataAnnotations;
+using System.ComponentModel;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -10,15 +10,7 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly union SearchRegion(BoundingBox, Sphere);
-
 public readonly union SearchPoints(Seq<Point3d>, PointCloud);
-
-public closed record Proximity {
-    public sealed record Nearest([property: Range(1, int.MaxValue)] int Count) : Proximity;
-
-    public sealed record Radius([property: Range(0d, double.MaxValue)] double Distance) : Proximity;
-}
 
 public enum DuplicateExtent {
     WholeCurves = (int)rhino_overlap_mode.whole_curves,
@@ -107,36 +99,45 @@ public static class Search {
                 static found => (First: found.Id, Second: found.IdB))
             select pairs).Bracket();
 
-    public static IO<Seq<Seq<int>>> Within(Seq<BoundingBox> boxes, Seq<SearchRegion> regions)
-        => Planted(boxes).Bind(tree => Calls.Each(regions.Map((region, index) => region switch {
-            BoundingBox box => Collected(tree.Count > 0, found => tree.Search(box, found), static found => found.Id),
+    [Description("Boxes that reach each region. A sphere is held to its own shape, any other geometry to its box")]
+    public static IO<Seq<Seq<int>>> Within(Seq<BoundingBox> boxes, Seq<Operand> regions)
+        => Planted(boxes).Bind(tree => Calls.Each(regions.Map((region, index) => region.Value switch {
             Sphere sphere => Collected(tree.Count > 0, found => tree.Search(sphere, found), static found => found.Id),
-            null => IO.fail<Seq<int>>(Fault.Of(RhinoReason.Missing, nameof(SearchRegion), index)),
+            BoundingBox box => Boxed(tree, box),
+            GeometryBase shape => IO.lift(() => shape.GetBoundingBox(accurate: true)).Bind(box => Boxed(tree, box)),
+            var other => IO.fail<Seq<int>>(Fault.Of(RhinoReason.Unsupported, other, index)),
         }))).Bracket();
 
-    public static IO<Seq<Seq<int>>> Neighbors(SearchPoints points, Seq<Point3d> queries, Proximity proximity)
-        => points is null ? IO.fail<Seq<Seq<int>>>(Fault.Of(RhinoReason.Missing, nameof(SearchPoints))) : Calls.OnGeometry(points is PointCloud source ? [source] : [],
-            IO.lift(Fin<Seq<Seq<int>>> (EnvIO environment) => {
-                Fin<Seq<Seq<int>>> Rows(IEnumerable<int[]> found) {
-                    using IDisposable? tree = found as IDisposable;
-                    Seq<Seq<int>> rows = toSeq(found.Select(static row => toSeq(row))).Strict();
-                    return environment.Token.IsCancellationRequested ? Errors.Cancelled
-                        : rows.Count == queries.Count ? rows
-                        : Fault.Of(RhinoReason.Mismatched, (queries.Count, rows.Count));
-                }
+    public static IO<Seq<Seq<int>>> Within(SearchPoints points, Seq<Point3d> queries, double distance)
+        => Neighbors(points, queries, distance, _ => distance is >= 0d and < double.PositiveInfinity,
+            (held, needles) => RTree.Point3dClosestPoints(held, needles, distance), (cloud, needles) => RTree.PointCloudClosestPoints(cloud, needles, distance));
 
-                int available = points switch { PointCloud cloud => cloud.Count, Seq<Point3d> held => held.Count };
-                IEnumerable<Point3d> needles = Enumerable.TakeWhile(queries, _ => !environment.Token.IsCancellationRequested);
-                return (points, proximity) switch {
-                    (_, Proximity.Nearest nearest) when nearest.Count < 1 || nearest.Count > available => Fault.Of(RhinoReason.OutOfRange, (nearest.Count, available)),
-                    (_, Proximity.Radius radius) when radius.Distance is not (>= 0d and < double.PositiveInfinity) => Fault.Of(RhinoReason.OutOfRange, radius.Distance),
-                    _ when available is 0 || queries.IsEmpty => Rows(needles.Select(static _ => System.Array.Empty<int>())),
-                    (Seq<Point3d> held, Proximity.Nearest nearest) => Rows(RTree.Point3dKNeighbors(held, needles, nearest.Count)),
-                    (Seq<Point3d> held, Proximity.Radius radius) => Rows(RTree.Point3dClosestPoints(held, needles, radius.Distance)),
-                    (PointCloud cloud, Proximity.Nearest nearest) => Rows(RTree.PointCloudKNeighbors(cloud, needles, nearest.Count)),
-                    (PointCloud cloud, Proximity.Radius radius) => Rows(RTree.PointCloudClosestPoints(cloud, needles, radius.Distance)),
-                };
-            }));
+    public static IO<Seq<Seq<int>>> Nearest(SearchPoints points, Seq<Point3d> queries, int count)
+        => Neighbors(points, queries, count, available => count >= 1 && count <= available,
+            (held, needles) => RTree.Point3dKNeighbors(held, needles, count), (cloud, needles) => RTree.PointCloudKNeighbors(cloud, needles, count));
+
+    private static IO<Seq<Seq<int>>> Neighbors<TLimit>(SearchPoints points, Seq<Point3d> queries, TLimit limit, Func<int, bool> allowed,
+        Func<Seq<Point3d>, IEnumerable<Point3d>, IEnumerable<int[]>> among, Func<PointCloud, IEnumerable<Point3d>, IEnumerable<int[]>> inside)
+        => Calls.OnGeometry(points is PointCloud source ? [source] : [], IO.lift(Fin<Seq<Seq<int>>> (EnvIO environment) => {
+            int available = points switch { PointCloud cloud => cloud.Count, Seq<Point3d> held => held.Count, null => 0 };
+            IEnumerable<Point3d> needles = Enumerable.TakeWhile(queries, _ => !environment.Token.IsCancellationRequested);
+            return !allowed(available) ? Fault.Of(RhinoReason.OutOfRange, (limit, available)) : points switch {
+                _ when available is 0 || queries.IsEmpty => Rows(needles.Select(static _ => System.Array.Empty<int>())),
+                Seq<Point3d> held => Rows(among(held, needles)),
+                PointCloud cloud => Rows(inside(cloud, needles)),
+                null => Fault.Of(RhinoReason.Missing, nameof(SearchPoints)),
+            };
+
+            Fin<Seq<Seq<int>>> Rows(IEnumerable<int[]> found) {
+                using IDisposable? tree = found as IDisposable;
+                Seq<Seq<int>> rows = toSeq(found.Select(static row => toSeq(row))).Strict();
+                return environment.Token.IsCancellationRequested ? Errors.Cancelled
+                    : rows.Count == queries.Count ? rows
+                    : Fault.Of(RhinoReason.Mismatched, (queries.Count, rows.Count));
+            }
+        }));
+
+    private static IO<Seq<int>> Boxed(RTree tree, BoundingBox box) => Collected(tree.Count > 0, found => tree.Search(box, found), static found => found.Id);
 
     private static IO<RTree> Planted(Seq<BoundingBox> boxes)
         => from tree in use(static () => new RTree())
