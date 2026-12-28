@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Drawing;
@@ -30,7 +31,12 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     ScalarScope scope, Atom<Option<(Guid Viewport, Point2d Client)>> pointer, Func<Guid, WidgetPart, WidgetStyleState, bool> stated,
     Option<SolvedTheme> theme, FontCollection fonts,
     Func<Paintings.Asset, DisplayPipeline, Rectangle, Unit> present, object request) {
-    private readonly record struct Placement(WidgetPart Part, WidgetAppearance Appearance, Option<WidgetAppearance> Focused, double Reveal, Transform Model);
+    private readonly record struct Placement(WidgetPart Part, WidgetAppearance Appearance, Option<WidgetAppearance> Focused, double Reveal, Transform Model) {
+        internal Option<Seq<(Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>> Spaced { get; init; }
+
+        internal Seq<LabelPlace> Places(Primitive.Label label)
+            => Spaced.Map(held => held.Filter(row => ReferenceEquals(row.Label, label)).Map(static row => row.Place)).IfNone(label.Places);
+    }
 
     private static readonly BoundingBox s_unit = new(-1d, -1d, -1d, 1d, 1d, 1d);
     private const int Samples = 64;
@@ -38,6 +44,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     private readonly ILookup<object, WidgetPart> _sites = widget.Parts.Bind(static part => part.Group.ToSeq().Add(part))
         .DistinctBy(static part => (part.Identity, DisplayIdentity.Site.Of(part)))
         .ToLookup(static part => part.Identity, System.Collections.Generic.ReferenceEqualityComparer.Instance);
+    private readonly AtomHashMap<Guid, ILookup<object, (Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>> _spaced =
+        AtomHashMap<Guid, ILookup<object, (Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>>();
 
     internal Widget Shown { get; } = widget;
     internal WidgetPresence Presence { get; } = presence;
@@ -187,9 +195,9 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         Option<(WidgetPart Part, Point3d Anchor, double Distance, double Depth, Option<Point3d> Surface, Option<Point3d> Image, bool Background)>
             Nearest(ViewportScreen screen, Line sight) {
             using PickContext pick = new() { View = viewport.ParentView, PickStyle = PickStyle.CrossingPick, PickLine = sight };
-            return toSeq(Placed(viewport, dpi, evaluated, part => (accepts?.Invoke(part) ?? true)
+            return toSeq(Spaced(_spaced.Find(viewport.Id), Placed(viewport, dpi, evaluated, part => (accepts?.Invoke(part) ?? true)
                     && (Live(part) || (observe && part is { Input: not PartInput.Passive } or { Click.IsSome: true } or { Secondary.IsSome: true }
-                        or { Step.IsSome: true } or { Scroll.IsSome: true } or { Tooltip.IsSome: true } or { Fields.IsEmpty: false })))
+                        or { Step.IsSome: true } or { Scroll.IsSome: true } or { Tooltip.IsSome: true } or { Fields.IsEmpty: false }))))
                 .Choose(row => Pick(row, viewport, screen, at, dpi, pick, pipeline))
                 .OrderBy(row => (row.Background, !Live(row.Part), row.Part.Rank.IfNone(int.MaxValue), row.Distance, row.Depth))).Head;
         }
@@ -290,8 +298,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                select new Point3d((pointer.X - box.Left) / box.Width, (pointer.Y - box.Top) / box.Height, 0d);
 
         bool LabelHit(Primitive.Label label, WidgetAppearance look, bool ring)
-            => Label(viewport, screen, label.Readout, model * label.At.Value(evaluated), label.Places, label.Along.Map(direction => model * direction), look, ring)
-                .Exists(placed => placed.Contains(pointer, (float)radius));
+            => Options(viewport, screen, label.Readout, model * label.At.Value(evaluated), row.Places(label), label.Along.Map(direction => model * direction), look, ring)
+                .Head.Exists(option => option.Placed.Contains(pointer, (float)radius));
 
         double LabelGap(Primitive.Label label)
             => LabelHit(label, appearance, ring: false) || focused.Exists(look => LabelHit(label, look, ring: true)) ? 0d : double.PositiveInfinity;
@@ -361,15 +369,20 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                 .IfFail(_ => pipeline.IsVisible(place))
             : pipeline.IsVisible(place);
 
-    private Unit Painted(DisplayPipeline pipeline, RhinoViewport viewport, Option<DrawFrameStages> stage, bool complete)
-        => Placed(viewport, pipeline.DpiScale, In(viewport, pipeline.DpiScale,
+    private Unit Painted(DisplayPipeline pipeline, RhinoViewport viewport, Option<DrawFrameStages> stage, bool complete) {
+        Seq<Placement> rows = Placed(viewport, pipeline.DpiScale, In(viewport, pipeline.DpiScale,
             complete ? None : Pointing(viewport), pipeline.DisplayPipelineAttributes.PointRadius, pipeline, complete: complete),
-            part => !complete || Shown.Output || part.Output).Iter(row => row.Part.Primitives
+            part => !complete || Shown.Output || part.Output).Strict();
+        Option<ILookup<object, (Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>> spaced =
+            stage.ForAll(static pass => pass == DrawFrameStages.DrawOverlay) ? Some(Spaced(pipeline, viewport, rows)) : None;
+        spaced.Filter(_ => !complete).Iter(held => _spaced.AddOrUpdate(viewport.Id, held));
+        return Spaced(spaced, rows).Iter(row => row.Part.Primitives
             .Filter(primitive => stage.ForAll(pass => pass == Layer(row, primitive)))
             .Iter(primitive => {
                 row.Focused.Iter(focus => Drawn(pipeline, row, focus, primitive, focused: true));
                 Drawn(pipeline, row, row.Appearance, primitive, focused: false);
             }));
+    }
 
     private static DrawFrameStages Layer(Placement row, Primitive primitive)
         => primitive is Primitive.Label or Primitive.Image or Primitive.Inset or Primitive.Path { ScreenRectangle: true }
@@ -391,8 +404,9 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             Primitive.Grip grip => Mark(pipeline, moved, grip.At.Value(evaluated), grip, appearance),
             Primitive.Path { Through: [var at] } => appearance.DrawMarker(pipeline, moved * at.Value(evaluated)).ThrowIfFail(),
             Primitive.Ruler ruler => Ruled(pipeline, row, ruler, appearance, labeled: !focused),
-            Primitive.Label label => Lettered(pipeline, label.Readout, moved * label.At.Value(evaluated), label.Places,
+            Primitive.Label label when focused => Lettered(pipeline, label.Readout, moved * label.At.Value(evaluated), row.Places(label),
                 label.Along.Map(direction => moved * direction), appearance, focused),
+            Primitive.Label label => row.Spaced.IfNone([]).Filter(held => ReferenceEquals(held.Label, label)).Iter(held => Lettered(pipeline, held.Placed)),
             Primitive.Image image => focused ? unit : Imaged(pipeline, pipeline.ModelTransform * moved * image.At.Value(evaluated), image, appearance, evaluated),
             Primitive.Inset.Pixels inset => Inset(pipeline, pipeline.ModelTransform * moved, inset, appearance, evaluated),
             Primitive.Built or Primitive.Painting or Primitive.Burst or Primitive.Field or Primitive.Inset or CameraPicture => unit,
@@ -611,27 +625,42 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     // --- [TEXT]
 
-    private Option<PlacedReadout> Label(RhinoViewport viewport, ViewportScreen screen, Readout readout, Point3d at,
+    private static Seq<Placement> Spaced(Option<ILookup<object, (Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>> spaced, Seq<Placement> rows)
+        => spaced.Match(Some: held => rows.Map(row => row with { Spaced = Some(toSeq(held[row.Part]).Strict()) }), None: () => rows);
+
+    [Description("Of labels that would cover each other, the one with the higher priority and then the nearer one stays, and the other takes its next free place or goes")]
+    private ILookup<object, (Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)> Spaced(DisplayPipeline pipeline, RhinoViewport viewport, Seq<Placement> rows) {
+        Option<ViewportScreen> screen = Viewports.Screen(viewport);
+        return toSeq(rows.Bind(row => row.Part.Primitives.Choose(static primitive => Optional(primitive as Primitive.Label)).Map(label => (
+                    Row: row, Label: label, Model: pipeline.ModelTransform * row.Model, At: pipeline.ModelTransform * row.Model * label.At.Value(row.Appearance.Scope))))
+                .OrderBy(held => (-(long)held.Label.Priority, (held.At - viewport.CameraLocation) * viewport.CameraDirection)))
+            .Fold(Seq<(WidgetPart Part, Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>(), (kept, next) => screen
+                .Bind(seen => Options(viewport, seen, next.Label.Readout, next.At, next.Label.Places.Filter(place => place.Cost <= next.Label.Most),
+                        next.Label.Along.Map(direction => next.Model * direction), next.Row.Appearance)
+                    .Find(option => new RectangleF(PointF.Empty, seen.Port.Size).Contains(option.Placed.Bounds) && !kept.Exists(held => held.Placed.Bounds.IntersectsWith(option.Placed.Bounds))))
+                .Map(option => kept.Add((next.Row.Part, next.Label, option.Place, option.Placed))).IfNone(kept))
+            .ToLookup(static held => held.Part, static held => (held.Label, held.Place, held.Placed), System.Collections.Generic.ReferenceEqualityComparer.Instance);
+    }
+
+    private Seq<(LabelPlace Place, PlacedReadout Placed)> Options(RhinoViewport viewport, ViewportScreen screen, Readout readout, Point3d at,
         Seq<LabelPlace> places, Option<Vector3d> along, WidgetAppearance appearance, bool focused = false)
-        => from anchor in screen.Project(at)
-           let clip = new RectangleF(0f, 0f, screen.Port.Width, screen.Port.Height)
-           let format = RhinoQuantities.Of(viewport.ParentView?.Document ?? _document, Viewports.SpaceIn(Some(viewport)), coordinates: true)
-           let angle = along.Bind(direction => screen.Project(at + direction)).Map(end => end - anchor)
-               .Filter(static axis => !axis.IsTiny()).Map(static axis => (float)double.Ieee754Remainder(double.Atan2(axis.Y, axis.X), double.Pi)).IfNone(0f)
-           let placeAt = readout.Placer(fonts, theme, appearance, format, anchor, radians: angle, focused: focused)
-           from shown in toSeq(toSeq(places.OrderBy(static place => place.Cost)).Choose(placeAt)
-               .Map(placed => (Placed: placed, Visible: RectangleF.Intersect(clip, placed.Bounds)))
-               .Filter(static candidate => candidate.Visible is { Width: > 0f, Height: > 0f })
-               .OrderBy(static candidate => candidate.Placed.Bounds != candidate.Visible)).Head
-           select shown.Placed;
+        => (from anchor in screen.Project(at)
+            let format = RhinoQuantities.Of(viewport.ParentView?.Document ?? _document, Viewports.SpaceIn(Some(viewport)), coordinates: true)
+            let angle = along.Bind(direction => screen.Project(at + direction)).Map(end => end - anchor)
+                .Filter(static axis => !axis.IsTiny()).Map(static axis => (float)double.Ieee754Remainder(double.Atan2(axis.Y, axis.X), double.Pi)).IfNone(0f)
+            let placeAt = readout.Placer(fonts, theme, appearance, format, anchor, radians: angle, focused: focused)
+            select toSeq(places.OrderBy(static place => place.Cost)).Choose(place => placeAt(place).Map(placed => (Place: place, Placed: placed)))).IfNone([]);
 
     private Unit Lettered(DisplayPipeline pipeline, Readout readout, Point3d at, Seq<LabelPlace> places, Option<Vector3d> along,
         WidgetAppearance appearance, bool focused = false)
         => (from screen in Viewports.Screen(pipeline.Viewport)
-            from placement in Label(pipeline.Viewport, screen, readout, pipeline.ModelTransform * at, places,
+            from found in Options(pipeline.Viewport, screen, readout, pipeline.ModelTransform * at, places,
                 along.Map(direction => pipeline.ModelTransform * direction), appearance, focused)
-            select (screen.Port, Placed: placement)).Iter(row => present(new Paintings.Asset.Label(row.Placed.Key, row.Placed.Draw),
-                pipeline, Parent(row.Placed.Raster, row.Port)));
+                .Find(option => option.Placed.Bounds.IntersectsWith(new RectangleF(PointF.Empty, screen.Port.Size)))
+            select found.Placed).Iter(placed => Lettered(pipeline, placed));
+
+    private Unit Lettered(DisplayPipeline pipeline, PlacedReadout placed)
+        => present(new Paintings.Asset.Label(placed.Key, placed.Draw), pipeline, Parent(placed.Raster, pipeline.Viewport.Bounds));
 
     // --- [IMAGES]
 
