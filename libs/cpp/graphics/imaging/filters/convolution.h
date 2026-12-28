@@ -25,8 +25,6 @@ enum { convolution_direct_taps = 1U << 6U, convolution_block_limit = 1U << 12U, 
 
 enum { convolution_constant_side MEANING("Samples along a line of a tile, 256 or 512"), residual_constant_denoised MEANING("1 to weigh the detail against its neighbors before it is put back") };
 
-enum { fourier_tile_side = 256, fourier_samples_per_lane = 16, fourier_lines_per_group = 512 / fourier_tile_side };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_convolution_role : uint32_t {
@@ -76,19 +74,10 @@ typedef struct Convolution {
     metal_wrap_mode_code down;
 } Convolution;
 
-typedef struct Fourier_tiles {
-    uint32_t first MEANING(
-        "First tile of the pass, counted along the rows of the picture. Each transform holds two tiles, one as its real and one as its imaginary part, so the spread has to be real light");
-    uint32_t support PARAMETER("px", 0, fourier_tile_side / 2 - 1, "Reach of the spread from its middle");
-    float threshold MEANING("Light at which a highlight starts to spread");
-    float intensity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the highlights that spreads");
-} Fourier_tiles;
-
 static_assert(sizeof(Convolution) == 24U && alignof(Convolution) == 4U);
 static_assert(sizeof(imaging_convolution) == 28U && alignof(imaging_convolution) == 4U);
 static_assert(sizeof(imaging_convolution_tiles) == 32U && alignof(imaging_convolution_tiles) == 4U);
 static_assert(sizeof(imaging_fourier_lines) == 8U && alignof(imaging_fourier_lines) == 4U);
-static_assert(sizeof(Fourier_tiles) == 16U && alignof(Fourier_tiles) == 4U);
 static_assert(__builtin_offsetof(Convolution, origin_x) == 8U && __builtin_offsetof(Convolution, across) == 16U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

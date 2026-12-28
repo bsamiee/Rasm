@@ -10,7 +10,6 @@ internal import MemberwiseInit
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
-internal import os
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -97,73 +96,6 @@ public enum OpticsEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct DiffractionPSF: RenderedEffect {
-        public var radius: CGFloat = 32 / 1080
-        public var aperture: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 0)
-        public var threshold: CGFloat = 0
-        public var intensity: CGFloat = 1
-        public var spectralSpread: Double = 1
-        public var core: CGFloat = 2 / 1080
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let shortSide = frame.bounds.size.shortSide
-            let iris = aperture.record
-            let sides = Int(iris.blades)
-            let mostRays = Int(imaging_diffraction_ray_limit)
-            let spokes = iris.roundness == 1 ? mostRays : sides << (sides % 2)
-            let rays = min(spokes, mostRays)
-            let reach = Double(max(0, radius)) * shortSide
-            let across = reach * Double(iris.squeeze)
-            let count = Int(min(Double(frame.reads(passes: rays)), ceil(max(across, reach) / (2 * frame.context.pixelLength))))
-            let step = reach / Double(max(1, count))
-            let width = max(Double(core) * shortSide, frame.context.pixelLength)
-            let strength = Float(max(0, intensity)) / Float(rays)
-            let spectrum = SIMD3(656.28, 546.07, 486.13)
-            let scale = SIMD3<Double>.one + (spectrum / spectrum.y - 1) * min(max(0, spectralSpread), 1)
-            let frequency = SIMD3(repeating: Double(airy_zero) / width) / scale
-            let edges = iris.projectedEdges(phase: reach * frequency.max())
-            let obstruction = Double(iris.obstruction)
-            func amplitude(_ frequency: Double) -> SIMD2<Double> {
-                edges.reduce(SIMD2<Double>.zero) { sum, edge in
-                    let phase = frequency * edge.x
-                    let sweep = frequency * edge.y
-                    let slit = sweep == 0 ? 1 : sin(sweep) / sweep
-                    return sum + SIMD2(cos(phase), sin(phase)) * (edge.z * slit)
-                }
-            }
-            func power(_ frequency: Double) -> Float {
-                let blocked = obstruction > 0 ? obstruction * amplitude(frequency * obstruction) : .zero
-                let open = (amplitude(frequency) - blocked) / frequency
-                return Float((open * open).sum())
-            }
-            let profile = (0..<count).map { index in
-                let phase = frequency * ((Double(index) + 0.5) * step)
-                return SIMD3(power(phase.x), power(phase.y), power(phase.z))
-            }
-            let total = profile.reduce(SIMD3<Float>(repeating: .leastNormalMagnitude), +)
-            let samples = profile.enumerated().map { index, energy in SIMD4(energy / total * strength, Float((Double(index) + 0.5) * step)) }
-            let start = iris.roundness == 1 ? 0 : Double.pi / Double(sides) - Double(iris.rotation)
-            let axes = (0..<rays).map { index in
-                let angle = start + Double(index * spokes / rays) * 2 * .pi / Double(spokes)
-                return SIMD4(Float(cos(angle)) * iris.squeeze, Float(sin(angle)), 0, 0)
-            }
-            let record = imaging_diffraction_view(rays: UInt32(rays), taps: UInt32(count), threshold: Float(max(0, threshold)))
-            return EffectDraw(CameraFunction.star, record, payload: Data(elements: samples + axes), reach: CGSize(width: across, height: reach))
-        }
-
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            try EffectLibrary.filter(Self.self, source: source, image: textures.picture, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, graph throws(RenderingError) in
-                let shortPixels = Double(min(source.width, source.height))
-                let space = frame.context.destination.stored(in: source.pixelFormat).linear
-                return try OpticsEffect.diffract(
-                    input, into: output, radius: radius * CGFloat(shortPixels), aperture: aperture, threshold: Float(max(0, threshold)), intensity: Float(max(0, intensity)),
-                    spectralSpread: min(max(0, spectralSpread), 1), core: max(Double(core) * shortPixels, 1), space: space, session: textures.session, graph: &graph)
-            }
-        }
-    }
-
     // --- [ENCODING]
 
     private static func radius(_ radius: Varying, source: any MTLTexture, image: (any MTLTexture)?, context: EffectContext) throws(RenderingError) -> (record: shader_varying, maximum: Float) {
@@ -173,108 +105,12 @@ public enum OpticsEffect: Sendable {
         try RenderingError.require(maximum.isFinite && maximum < Float(source.device.maximumTexture2DExtent), .parameters)
         return (record, maximum)
     }
-
-    fileprivate static func diffract(
-        _ source: any MTLTexture, into destination: any MTLTexture, radius: CGFloat, aperture: Aperture, threshold: Float, intensity: Float, spectralSpread: Double, core: Double,
-        space: PixelColorSpace, session: ComputeEffectSession, graph: inout PassGraph
-    ) throws(RenderingError) -> [Pass] {
-        switch (radius.isFinite && radius >= 1, intensity > 0) {
-        case (true, true):
-            let tile = Fourier_tiles.side
-            let lines = Fourier_tiles.linesPerGroup
-            let halfPSF = Int(min(ceil(radius), CGFloat(tile / 4 - 1)))
-            let psfSide = 2 * halfPSF + 1
-            let step = tile - 2 * halfPSF
-            let tilesX = 1 + (source.width - 1) / step
-            let tilesY = 1 + (source.height - 1) / step
-            let group = MTLSize(width: tile / Fourier_tiles.samplesPerLane, height: lines, depth: 1)
-            func grid(rows: Int, slices: Int = 1) -> Pass.Grid { .threadgroups(MTLSize(width: 1, height: 1 + (rows - 1) / lines, depth: slices), threadsPerThreadgroup: group) }
-
-            let spectrum = try session.resources(of: imaging_diffraction_view.self, for: (aperture, halfPSF, core.bitPattern, spectralSpread.bitPattern, space), in: graph) {
-                allocator throws(RenderingError) in
-                let texture = try allocator.texture(width: tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.Spectrum", slices: 2)
-                return (texture: texture, submitted: OSAllocatedUnfairLock(initialState: false))
-            }
-            switch spectrum.submitted.withLock({ $0 }) {
-            case true: ()
-            case false:
-                let markSubmitted: @Sendable () -> Void = { spectrum.submitted.withLock { $0 = true } }
-                try graph.prepare(spectrum.texture, onSubmission: markSubmitted) { graph throws(RenderingError) in
-                    let spatial = try session.makeTexture(width: psfSide, height: psfSide, pixelFormat: .rgba32Float, label: "Diffraction.Spatial")
-                    let rows = try session.makeTexture(width: tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.SpreadRows", slices: 2)
-                    let gamut =
-                        switch space.displayEncoding.primaries {
-                        case .rec709: rec709_gamut
-                        case .display_p3: display_p3_gamut
-                        case .rec2020: rec2020_gamut
-                        case .acescg: acescg_gamut
-                        }
-                    let star = Diffraction_spread(
-                        block: Spread_block(width: Int32(psfSide), height: Int32(psfSide), left: 0, top: 0), iris: aperture.record, radius: Float(core), dispersion: Float(spectralSpread), gamut: gamut
-                    )
-                    let spread = [
-                        Pass("diffraction_spread", bindings: Pass.bindings([spatial], buffers: [.value(star)]), library: .imaging),
-                        Pass("fourier_spread_rows", bindings: Pass.bindings([rows, spatial]), library: .imaging, grid: grid(rows: tile, slices: rows.arrayLength)),
-                        Pass("fourier_spread_columns", bindings: Pass.bindings([spectrum.texture, rows]), library: .imaging, grid: grid(rows: tile, slices: spectrum.texture.arrayLength))
-                    ]
-                    try EffectLibrary.encode(spread, into: &graph)
-                }
-            }
-
-            let pairs = (tilesX * tilesY + 1) / 2
-            let capacity = min(pairs, session.device.maximumTexture2DExtent / tile)
-            let atlas = try session.resources(of: OpticsFunction.self, for: capacity, in: graph) { allocator throws(RenderingError) in
-                let forward = try allocator.texture(width: capacity * tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.Forward", slices: 2)
-                let inverse = try allocator.texture(width: capacity * tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.Inverse", slices: 2)
-                return (forward: forward, inverse: inverse)
-            }
-            return stride(from: 0, to: pairs, by: capacity).flatMap { first -> [Pass] in
-                let width = min(capacity, pairs - first)
-                let layout = Fourier_tiles(first: UInt32(2 * first), support: UInt32(halfPSF), threshold: threshold, intensity: intensity)
-                let rows = MTLSize(width: width, height: tile / lines, depth: atlas.forward.arrayLength)
-                let columns = MTLSize(width: width * (tile / lines), height: 1, depth: atlas.inverse.arrayLength)
-                let output = MTLSize(width: width, height: 1 + (step - 1) / lines, depth: 1)
-                return [
-                    Pass("fourier_tile_rows", bindings: Pass.bindings([atlas.forward, source], buffers: [.value(layout)]), library: .imaging, grid: .threadgroups(rows, threadsPerThreadgroup: group)),
-                    Pass(
-                        "fourier_tile_columns", bindings: Pass.bindings([atlas.inverse, atlas.forward, spectrum.texture]), library: .imaging, grid: .threadgroups(columns, threadsPerThreadgroup: group)
-                    ),
-                    Pass(
-                        "fourier_tile_resolve", bindings: Pass.bindings([destination, source, atlas.inverse], buffers: [.value(layout)]), library: .imaging,
-                        grid: .threadgroups(output, threadsPerThreadgroup: group))
-                ]
-            }
-        default: return [Pass.copy(from: source, to: destination)]
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension metal_iris_parameters {
-    fileprivate func projectedEdges(phase: Double) -> [SIMD3<Double>] {
-        let sides = roundness == 1 ? Int(iris_most_blades) : Int(blades)
-        let half = Double.pi / Double(sides)
-        let chord = sin(half)
-        let bend = Double(roundness)
-        let root = sqrt(1 - bend * bend * chord * chord)
-        let most = Int(iris_most_blades) / sides
-        let segments = bend == 0 ? 1 : Int(min(Double(most), max(2, ceil(half * sqrt(phase * Double(circumradius))))))
-        let points = (0...(sides * segments)).map { index in
-            let (blade, part) = index.quotientAndRemainder(dividingBy: segments)
-            let angle = 2 * half * Double(blade)
-            let height = chord * (2 * Double(part) / Double(segments) - 1)
-            let sag = bend * (chord * chord - height * height) / (root + sqrt(1 - bend * bend * height * height))
-            let normal = SIMD2(cos(angle), sin(angle))
-            return Double(circumradius) * ((cos(half) + sag) * normal + height * SIMD2(-normal.y, normal.x))
-        }
-        return zip(points, points.dropFirst()).map { a, b in SIMD3((a.x + b.x) / 2, (b.x - a.x) / 2, b.y - a.y) }
-    }
-}
 
 extension CGSize { fileprivate var shortSide: Double { max(1, min(width, height)) } }
 
 extension SurfaceEffect where Self == OpticsEffect.AnisotropicKuwahara { public static var anisotropicKuwahara: Self { Self() } }
 extension SurfaceEffect where Self == OpticsEffect.AdaptiveSharpen { public static var adaptiveSharpen: Self { Self() } }
 extension SurfaceEffect where Self == OpticsEffect.Bilateral { public static var bilateral: Self { Self() } }
-extension SurfaceEffect where Self == OpticsEffect.DiffractionPSF { public static var diffractionPSF: Self { Self() } }

@@ -8,8 +8,6 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
-#include "graphics/imaging/camera/defocus.h"
-#include "graphics/imaging/camera/point_spread.h"
 #include "graphics/imaging/color/gain_maps.h"
 #include "graphics/imaging/filters/antialiasing.h"
 #include "graphics/imaging/filters/blur.h"
@@ -174,20 +172,6 @@ template <typename Layer, typename Read>
     const imaging_path_blur blur = with<&imaging_path_blur::edge, &imaging_path_blur::shutter>(record, beyond_layer(record.edge), with<&imaging_shutter::seconds>(record.shutter, 0.0F));
     const auto still = [](const float2, const float) { return float2(0.0F); };
     return site.shown(blurs::view(blur, site, edged(at, record.edge), blurs::flow_of(blur, site, still), mask.amount, gamut_of(site.encoding)));
-}
-
-template <typename Layer, typename Read>
-[[gnu::always_inline]] static inline auto drawn(const thread imaging_defocus_view& record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
-    const Site site = at;
-    const auto radius_at = [&](const float2 place) { return record.radius * mask(site.within(place)); };
-    return site.shown(defocused(record, site.position, site.bounds, site.pixel, site.reads, at.clamped_linear(), radius_at));
-}
-
-template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const thread imaging_diffraction_view& record, const Layer_site<Layer> at) -> float4 {
-    const Site site = at;
-    const auto tap = [&](const float2 place) { return site.linear(at.sample(place)); };
-    return site.shown(diffracted(record, site.position, site.items<float4>(), tap));
 }
 
 // --- [LINES]

@@ -72,9 +72,6 @@ Enumerators:
     - { Name: jpeg_color_code_ratio411, SwiftName: yCbCr411 }
     - { Name: jpeg_color_code_ratio410, SwiftName: yCbCr410 }
     - { Name: lens_face_limit, SwiftName: Lens_prescription.maximumFaces }
-    - { Name: fourier_tile_side, SwiftName: Fourier_tiles.side }
-    - { Name: fourier_samples_per_lane, SwiftName: Fourier_tiles.samplesPerLane }
-    - { Name: fourier_lines_per_group, SwiftName: Fourier_tiles.linesPerGroup }
     - { Name: convolution_tap_limit, SwiftName: Convolution.tapLimit }
     - { Name: imaging_blur_most_reads, SwiftName: imaging_blur_frame.mostReads }
     - { Name: defocus_reach_limit, SwiftName: Defocus_gather.reachLimit }

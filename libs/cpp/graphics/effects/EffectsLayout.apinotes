@@ -7,7 +7,6 @@ Tags:
     - { Name: effect_layer_section, SwiftConformsTo: Swift.Equatable }
     - { Name: shader_texture_channel, EnumKind: CFClosedEnum }
     - { Name: shader_coverage_kind, EnumKind: CFClosedEnum }
-    - { Name: shader_stroke_position, EnumKind: CFClosedEnum }
     - { Name: shader_tile_map, EnumKind: CFClosedEnum }
     - { Name: effect_foil_relief, SwiftConformsTo: Swift.Equatable }
     - { Name: effect_background_grain, SwiftConformsTo: Swift.Equatable }
