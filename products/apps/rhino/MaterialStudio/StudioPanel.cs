@@ -65,7 +65,7 @@ internal static class StudioTools {
         new Tool<StudioState>(nameof(Find), MaterialGallery.Groups) {
             Key = Find, Help = "Name, trade word or control", Actions = MaterialFiles.Sources, Focus = Some(new Key.Named(nameof(Search)).Under(Find)),
         },
-        new Tool<StudioState>(nameof(Edit), [s_material, StateEditor.Library, StateEditor.States, .. PhysicalEditor.Groups, MixEditor.Mix, JointEditor.Joints, HistoryEditor.Age, Building.Guide, Controls]) {
+        new Tool<StudioState>(nameof(Edit), [s_material, StateEditor.Library, StateEditor.States, .. PhysicalEditor.Groups, MixEditor.Mix, Laying.Again, BondEditor.Bond, JointEditor.Joints, HistoryEditor.Age, Building.Guide, Controls]) {
             Key = Edit, Help = "Find a control", Shown = static state => state.Appearance.IsSome,
         },
         new Tool<StudioState>(nameof(Paint), RepairBrush.Groups) { Key = Paint, Shown = static state => state.Stored.IsSome && state.Finish.IsSome },
@@ -98,6 +98,7 @@ internal static class StudioPanel {
         SearchArrangement = Some<Arrangement>(MaterialGallery.Tiles),
         Dropped = Some(MaterialGallery.Dropped),
         Cancel = static (state, session, _) => (session.Hidden, session.Panel == PanelState.Undocked, state.Bench.Rival.IsSome || state.Bench.Tried.IsSome || state.Bench.SettingOut.IsSome) switch {
+            (false, _, _) when state.Bench.Laying.Picks => Some(state.Bring(static bench => bench with { Laying = bench.Laying.Rested() })),
             (false, true, _) => Some(Close(state.Document)),
             (false, false, true) => Some(state.Bring(static bench => bench.With(bench.Subject) with { SettingOut = None })),
             _ => None,
@@ -108,7 +109,7 @@ internal static class StudioPanel {
         Presentation = new(nameof(MaterialStudio)) { Caption = "Material Studio" },
         Clock = TimeProvider.System,
         Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Materials),
-        Model = static state => Placement.Model(state) + MixEditor.Model(state) + RepairBrush.Outlined(state) + Reach.Outlined(state),
+        Model = static state => Placement.Model(state) + MixEditor.Model(state) + BondEditor.Model(state) + Laying.Model(state) + RepairBrush.Outlined(state) + Reach.Outlined(state),
         Subjects = static state => state.Selected.Map(static row => row.Bounds),
         Drafted = Some(StudioState.Drafted),
         Observe = StudioState.Observe,
