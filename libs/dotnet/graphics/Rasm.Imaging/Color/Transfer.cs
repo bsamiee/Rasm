@@ -99,7 +99,7 @@ public closed partial record Transfer : IConvertible<string> {
 
     [Description("A curve whose equal steps of code multiply the light, as cameras record it and grades hold it. Each stands under one name")]
     public sealed record Log : Transfer {
-        private Log(Preset<shading_transfer> named) => (Key, Stated) = (named.Key, named.Value);
+        private Log(Preset<shading_transfer> named) => (Key, Stated) = (named.Key.Replace('_', '-'), named.Value);
 
         public static Log AcesCc { get; } = new(TransferPresets.Acescc);
         public static Log AcesCct { get; } = new(TransferPresets.Acescct);
@@ -109,6 +109,7 @@ public closed partial record Transfer : IConvertible<string> {
         [Description("Curves of cameras and of grading, with their titles and who publishes them")]
         public static Seq<Preset<Log>> Presets { get; } = TransferPresets.All.Map(static preset => preset.Map(_ => new Log(preset))).Strict();
 
+        [Description("The name people pick a curve by and files hold")]
         internal string Key { get; }
         internal shading_transfer Stated { get; }
         public LogCurve Curve => LogCurve.Of(Stated.logarithm);
