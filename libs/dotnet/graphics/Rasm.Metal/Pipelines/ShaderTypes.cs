@@ -25,12 +25,12 @@ namespace Rasm.Metal.Pipelines;
 
 internal enum ShaderFunction {
     EffectBackgroundPoints, EffectBackgroundPointsVaried, EffectFlameDrawn, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried, ImagingAcesTable,
-    ImagingColorMoves, ImagingColorProgram, ImagingColorProgramDrawn, ImagingDeband, ImagingDepth, ImagingDepthVeil, ImagingDifferenceShown,
-    ImagingEdgeMatte, ImagingFilmDamage, ImagingFilmGate, ImagingFlickerRemoved, ImagingFringesRemoved, ImagingGainMapped,
+    ImagingColorMoves, ImagingColorProgram, ImagingColorProgramDrawn, ImagingDepth, ImagingDepthVeil, ImagingDifferenceShown,
+    ImagingFilmDamage, ImagingFilmGate, ImagingGainMapped,
     ImagingGamutCheck, ImagingGamutFit, ImagingLightLeak, ImagingNegativeDesaturation, ImagingNormals, ImagingOpaque, ImagingOverlaid, ImagingPictureGrain,
     ImagingPremultiplied, ImagingPresentConvert, ImagingPresentConvertArray, ImagingPresentCopy, ImagingPresentCopyArray, ImagingPresentFragment, ImagingPresentPlacedVertex,
-    ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentStep, ImagingPresentVertex, ImagingQuantized, ImagingReciprocal,
-    ImagingResidualRestored, ImagingSelectiveGrade, ImagingSharpen, ImagingToneCurveLogarithmic, ImagingToneCurveNeutral, ImagingToneCurveRational, ImagingToneCurveSegmented,
+    ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentStep, ImagingPresentVertex, ImagingQuantized, ImagingReciprocal, ImagingReferencePicture,
+    ImagingSelectiveGrade, ImagingToneCurveLogarithmic, ImagingToneCurveNeutral, ImagingToneCurveRational, ImagingToneCurveSegmented,
     ImagingToneCurveSigmoid, ImagingTransfer, ImagingUnpremultiplied, PopulationRelax,
 }
 
@@ -192,8 +192,6 @@ public static partial class ShaderTypes {
 
     [MapProperty(nameof(ImageFilter.FringeRemoval.HueWidth), nameof(Fringe_removal.width))]
     internal static partial Fringe_removal Parameters(this ImageFilter.FringeRemoval source, Light_weights light);
-
-    internal static partial Flicker_removal Parameters(this ImageFilter.FlickerRemoval source);
 
     internal static metal_distribution_parameters Parameters(this Distribution source, Func<Picture, metal_table_texture> bind)
         => source switch {

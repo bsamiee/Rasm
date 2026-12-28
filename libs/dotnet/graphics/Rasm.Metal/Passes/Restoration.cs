@@ -21,12 +21,6 @@ internal static class Restoration {
 
     // --- [FINISHING]
 
-    internal static Work Debanded(Finishing.Debanding deband)
-        => new Work.Kernel(KernelRecord.Of(new imaging_debanding {
-            deband = new() { radius = deband.Radius, threshold = deband.Threshold, dither = deband.Dither, step = deband.Stored }, output = deband.Curve.Parameters(deband.Working),
-            origin = deband.Origin.Parameters(),
-        }).Called(ShaderFunction.ImagingDeband), [deband.Picture]);
-
     internal static Work Encoded(Finishing.EncodeGain encode) => Mapped(Gains(encode.Map, encode.Gamut.Luminance), encode.Standard, encode.Alternate);
 
     internal static Work Decoded(Finishing.DecodeGain decode) => Mapped(Gains(decode.Map, Vector3.One) with { weight = decode.Weight, applied = 1u }, decode.Standard, decode.Gain);

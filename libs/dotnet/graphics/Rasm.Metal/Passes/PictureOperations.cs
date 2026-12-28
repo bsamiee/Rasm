@@ -31,31 +31,6 @@ internal static class PictureOperations {
 
     internal static Fin<Work> Plan(Picture.Filtered pass)
         => pass.Filter switch {
-            ImageFilter.AdaptiveSharpen sharpen => Fault.Unless(
-                    sharpen.Amount is >= 0f and < float.PositiveInfinity && sharpen.Radius is >= 0f and < float.PositiveInfinity
-                    && sharpen.Onset >= 0f && sharpen.Ceiling >= sharpen.Onset && float.IsFinite(sharpen.Ceiling), ImagingReason.Range, sharpen)
-                .Map(Work (_) => new Work.Kernel(KernelRecord.Of(sharpen.Parameters(sharpen.Working.Weights)).Called(ShaderFunction.ImagingSharpen), [pass.Input])),
-            ImageFilter.EdgeMatte { Matte: var matte } edge => Fault.Unless(edge.Reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, edge.Reach)
-                .Map(Work (_) => new Work.Kernel(KernelRecord.Of(new Edge_matte {
-                    matte = new Threshold_matte {
-                        foreground = matte.Foreground, background = matte.Background, threshold = matte.Threshold, softness = matte.Softness, luminance = matte.Working.Luminance,
-                    },
-                    reach = edge.Reach,
-                }).Called(ShaderFunction.ImagingEdgeMatte), [pass.Input])),
-            ImageFilter.FringeRemoval fringes => Fault.Unless(fringes.Radius is > 0f and < float.PositiveInfinity && fringes.Contrast is > 0f and < float.PositiveInfinity
-                    && fringes.Amount is >= 0f and <= 1f && float.IsFinite(fringes.Hue) && fringes.HueWidth is > 0f and <= 0.5f, ImagingReason.Range, fringes)
-                .Map(Work (_) => new Work.Kernel(KernelRecord.Of(fringes.Parameters(fringes.Working.Weights)).Called(ShaderFunction.ImagingFringesRemoved), [pass.Input])),
-            ImageFilter.FlickerRemoval flicker => Fault.Unless(flicker.Amount is >= 0f and <= 1f && flicker.Limit is >= 0f and < float.PositiveInfinity, ImagingReason.Range, flicker)
-                .Map(Work (_) => new Work.Kernel(KernelRecord.Of(flicker.Parameters()).Called(ShaderFunction.ImagingFlickerRemoved), [pass.Input, flicker.Levels, flicker.Steady])),
-            ImageFilter.Residual residual => Work.Transform(pass.Input, residual, static (scope, held, source, destination) =>
-                from reference in scope.Image(held.Reference)
-                from estimate in scope.Image(held.Estimate)
-                let denoised = held.Estimate is Picture.Denoised
-                from fitted in IO.lift(Fault.Unless(!denoised || (reference.Width, reference.Height) == (estimate.Width, estimate.Height), MetalReason.Mismatch, held.Reference))
-                from restored in scope.Dispatch(
-                    new KernelRecord(ShaderFunction.ImagingResidualRestored) with { Constants = [(InternalMetalTypes.residual_constant_denoised, denoised.Flag)] },
-                    destination, [source, reference, estimate])
-                select restored),
             ImageFilter.Crop crop => Work.Transform(pass.Input, crop, static (scope, held, source, destination) => scope.Copy(destination, [(source, held.Region, Point.Empty)]),
                 static (held, source) => Fault.Unless(new Rectangle(0, 0, source.Width, source.Height).Contains(held.Region), ImagingReason.Range, (held.Region, source))
                     .Bind(_ => PixelExtent.Validated(held.Region.Width, held.Region.Height))),
@@ -143,8 +118,21 @@ internal static class PictureOperations {
             ImageFilter.ReliefMap relief => Reliefs.Stated(relief, input),
             ImageFilter.Padded padded => Reliefs.Stated(padded, input),
             ImageFilter.Outlines outlines => Contours.Stated(outlines, input, size, textures),
-            ImageFilter.AdaptiveSharpen or ImageFilter.EdgeMatte or ImageFilter.FringeRemoval or ImageFilter.FlickerRemoval or ImageFilter.Residual or ImageFilter.Crop
-                or ImageFilter.Worn or ImageFilter.Traced => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
+            ImageFilter.AdaptiveSharpen sharpen => PlannedOperation.Of(nameof(Planners.imaging_sharpening_plan), sharpen.Parameters(sharpen.Working.Weights), imaging_sharpening_role.sharp,
+                [(imaging_sharpening_role.picture, input)]),
+            ImageFilter.EdgeMatte { Matte: var matte } edge => PlannedOperation.Of(nameof(Planners.imaging_edge_matte_plan), new Edge_matte {
+                matte = new Threshold_matte {
+                    foreground = matte.Foreground, background = matte.Background, threshold = matte.Threshold, softness = matte.Softness, luminance = matte.Working.Luminance,
+                },
+                reach = edge.Reach,
+            }, imaging_edge_matte_role.matte, [(imaging_edge_matte_role.picture, input)]),
+            ImageFilter.FringeRemoval fringes => PlannedOperation.Of(nameof(Planners.imaging_fringe_removal_plan), fringes.Parameters(fringes.Working.Weights), imaging_restoration_role.restored,
+                [(imaging_restoration_role.picture, input)]),
+            ImageFilter.FlickerRemoval flicker => PlannedOperation.Of(nameof(Planners.imaging_flicker_plan), new Flicker_removal { amount = flicker.Amount, limit = flicker.Limit },
+                imaging_flicker_role.restored, [(imaging_flicker_role.picture, input), (imaging_flicker_role.levels, flicker.Levels), (imaging_flicker_role.steady, flicker.Steady)]),
+            ImageFilter.Residual residual => PlannedOperation.Of(nameof(Planners.imaging_detail_plan), new imaging_detail { denoised = (residual.Estimate is Picture.Denoised).Flag },
+                imaging_detail_role.restored, [(imaging_detail_role.picture, input), (imaging_detail_role.reference, residual.Reference), (imaging_detail_role.estimate, residual.Estimate)]),
+            ImageFilter.Crop or ImageFilter.Worn or ImageFilter.Traced => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
         };
 
     // --- [BLUR]
@@ -258,6 +246,10 @@ internal static class PictureOperations {
             Finishing.Antialiasing edges => PlannedOperation.Of(nameof(Planners.imaging_antialiasing_plan), new Antialias {
                 light = new Light_weights { rgb = edges.Luminance }, threshold = edges.Threshold, search = (uint)edges.Search, encoded = edges.Encoded.Flag,
             }, imaging_antialiasing_role.smooth, [(imaging_antialiasing_role.picture, edges.Picture), (imaging_antialiasing_role.kept, edges.Protection)]),
+            Finishing.Debanding deband => PlannedOperation.Of(nameof(Planners.imaging_debanding_plan), new imaging_debanding {
+                deband = new() { radius = deband.Radius, threshold = deband.Threshold, dither = deband.Dither, step = deband.Stored },
+                output = deband.Curve.Parameters(deband.Working), origin = deband.Origin.Parameters(),
+            }, imaging_restoration_role.restored, [(imaging_restoration_role.picture, deband.Picture)]),
             SurfacePicture drawn => Surfaces.Stated(drawn, textures),
             ProceduralField.FilmTable table => PlannedOperation.Of(nameof(Planners.imaging_film_table_plan), table.Process.Parameters(table.Working), imaging_film_role.table),
             ProceduralField.Flare flare => Flares.Stated(flare),

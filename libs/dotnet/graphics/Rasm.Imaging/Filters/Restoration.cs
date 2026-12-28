@@ -34,16 +34,16 @@ public sealed record Deband(
 
     bool IEffect<Deband>.Idle => (float)Radius is 0f && Dither is 0f;
 
-    public Option<EffectReach> Reach(EffectContext context) => new EffectReach((int)double.Ceiling(Spread(context)) + 1);
+    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Evened(new Picture.Frame(), context)).ToOption());
 
-    private double Spread(EffectContext context) => double.Min(Radius.Pixels(context.Canvas), int.Max(context.Canvas.Width, context.Canvas.Height));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Some(context.Replacement(Evened(input, context)));
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Some(context.Replacement(new Finishing.Debanding(input, (float)Spread(context), Threshold, Dither) {
+    private Finishing.Debanding Evened(Picture input, EffectContext context)
+        => new(input, (float)double.Min(Radius.Pixels(context.Canvas), int.Max(context.Canvas.Width, context.Canvas.Height)), Threshold, Dither) {
             Origin = context.Origin,
             Stored = context.Depth.Bind(static depth => depth.Levels).Map(static levels => 1f / levels.MaxCode).IfNone(1f / byte.MaxValue),
             Curve = context.Signal is Transfer.Linear ? context.Display.Encoding.Transfer : new Transfer.Linear(), Working = context.Working,
-        }));
+        };
 }
 
 public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Amount = 1f) : IEffect<Defringe> {
@@ -54,15 +54,16 @@ public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction), Range(
     [Description("Stops across an edge that count as a full edge")]
     [Range(0.1f, 16f)] public float Contrast { get; init; } = 2f;
     public Angle Hue { get; init; } = Angle.FromDegrees(288d);
-    [Description("Hues removed on each side")]
+    [Description("Hues removed on each side"), Range(0d, double.Pi, MinimumIsExclusive = true)]
     public Angle HueWidth { get; init; } = Angle.FromDegrees(60d);
 
-    public Option<EffectReach> Reach(EffectContext context) => new EffectReach((int)double.Ceiling(Radius.Pixels(context.Canvas)) + 1);
+    public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Cleaned(context)).ToOption());
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Amount is 0f || (float)Radius is 0f ? Option<EffectResult>.None
-            : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.FringeRemoval(
-                (float)Radius.Pixels(context.Canvas), Contrast, Amount, (float)Hue.Revolutions, (float)HueWidth.Revolutions, context.Working)));
+        => Amount is 0f || (float)Radius is 0f ? Option<EffectResult>.None : Some<EffectResult>(new Picture.Filtered(input, Cleaned(context)));
+
+    private ImageFilter.FringeRemoval Cleaned(EffectContext context)
+        => new((float)Radius.Pixels(context.Canvas), Contrast, Amount, (float)Hue.Revolutions, (float)HueWidth.Revolutions, context.Working);
 }
 
 public closed record Dehaze : IEffect<Dehaze> {
