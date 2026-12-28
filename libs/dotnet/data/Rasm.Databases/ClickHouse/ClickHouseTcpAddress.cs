@@ -91,7 +91,6 @@ public sealed record ClickHouseTcpAddress(ClickHouseTcpSource Source) : StoreAdd
     }
 }
 
-#pragma warning disable CHTCP0001
 [Experimental(ClickHouseAddress.ExperimentalTcpDiagnosticId)]
 internal sealed class ClickHouseTcpInterpreter(IO<Instant> now, IClickHouseTcpClient client, bool ownsClient, bool writable, int insertBatchSize) : StoreInterpreter(now) {
     private int _disposed;
