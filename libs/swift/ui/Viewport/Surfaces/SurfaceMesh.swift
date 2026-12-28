@@ -5,7 +5,7 @@ public import Rendering
 internal import ShadingLayout
 internal import Synchronization
 internal import ViewportLayout
-public import simd
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -80,16 +80,22 @@ public struct SurfaceMesh: Sendable {
 
         @unsafe func column(of mesh: SurfaceMesh) -> UnsafePointer<packed_float3>? {
             let made = held.withLock { held in
-                held =
-                    held
-                    ?? (try? MeshStorage([.normals: 3 * mesh.triangleCount], on: mesh.storage.buffer.device, label: "Viewport.CornerNormals")).map { made in
-                        let (normals, corners): (UnsafeMutableBufferPointer<packed_float3>, UnsafeMutableBufferPointer<UInt32>) = unsafe (mesh.storage.rows(.normals), mesh.storage.rows(.triangles))
-                        unsafe made.write(corners.lazy.map { corner in unsafe normals[Int(corner)] }, to: .normals)
-                        return made
-                    }
-                return held
+                let made = held ?? Self.expanded(mesh)
+                held = made
+                return made
             }
-            return unsafe made.flatMap { made in unsafe made.column(.normals) }
+            return switch made {
+            case let made?: unsafe made.column(.normals)
+            case nil: nil
+            }
+        }
+
+        private static func expanded(_ mesh: SurfaceMesh) -> MeshStorage? {
+            let made = try? MeshStorage([.normals: 3 * mesh.triangleCount], on: mesh.storage.buffer.device, label: "Viewport.CornerNormals")
+            let normals: UnsafeMutableBufferPointer<packed_float3> = unsafe mesh.storage.rows(.normals)
+            let corners: UnsafeMutableBufferPointer<UInt32> = unsafe mesh.storage.rows(.triangles)
+            unsafe made?.write(corners.lazy.map { corner in unsafe normals[Int(corner)] }, to: .normals)
+            return made
         }
     }
 

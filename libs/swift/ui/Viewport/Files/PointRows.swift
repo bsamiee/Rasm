@@ -14,7 +14,8 @@ struct PointRows: Sendable {
     fileprivate func radius(within bounds: BoundingBox) -> Float {
         let step = max((bounds.maximum - bounds.minimum).max() / Double(Self.cells), .leastNormalMagnitude)
         let taken = places.reduce(into: Set<SIMD3<Int32>>()) { taken, place in taken.insert(SIMD3<Int32>((place - bounds.minimum) / step, rounding: .down)) }
-        return Float(0.6 * step * (Double(taken.count) / Double(max(places.count, 1))).squareRoot())
+        let share = Double(taken.count) / Double(max(places.count, 1))
+        return Float(0.6 * step * share.squareRoot())
     }
 }
 

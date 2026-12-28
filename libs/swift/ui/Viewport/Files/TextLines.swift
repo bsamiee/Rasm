@@ -79,21 +79,24 @@ struct TextKey: Equatable, ExpressibleByStringLiteral {
 
     // --- [NUMBERS]
 
+    private func letter(at place: Int, before end: Int) -> UInt8 { unsafe place < end ? bytes[place] : 0 }
+
+    private func digits(from start: Int, before end: Int) -> Range<Int> { unsafe start..<(bytes[start..<end].firstIndex { letter in !Self.isDigit(letter) } ?? end) }
+
+    private func value(of digits: Range<Int>, after held: UInt64 = 0) -> UInt64 { unsafe bytes[digits].reduce(held) { held, digit in 10 * held + UInt64(digit - UInt8(ascii: "0")) } }
+
     mutating func number() -> Double? {
         word().map { word in
-            let text = unsafe bytes[word]
-            let isNegative = unsafe text.first == UInt8(ascii: "-")
-            let size = unsafe text.dropFirst(isNegative || text.first == UInt8(ascii: "+") ? 1 : 0)
-            let whole = unsafe size.prefix(while: Self.isDigit)
-            let rest = unsafe size.dropFirst(whole.count)
-            let hasFraction = unsafe rest.first == UInt8(ascii: ".")
-            let fraction = unsafe hasFraction ? rest.dropFirst().prefix(while: Self.isDigit) : rest.prefix(0)
-            let digits = unsafe whole.count + fraction.count
-            let isWhole = unsafe rest.count == fraction.count + (hasFraction ? 1 : 0)
-            func value(_ held: UInt64, _ digits: Slice<UnsafeRawBufferPointer>) -> UInt64 { unsafe digits.reduce(held) { held, digit in 10 * held + UInt64(digit - UInt8(ascii: "0")) } }
-            let held = unsafe (1..<Self.powers.count).contains(digits) ? value(value(0, whole), fraction) : .max
-            let plain = unsafe isWhole && held < Self.mostExact ? Double(held) / Self.powers[fraction.count] : nil
-            return unsafe plain.map { plain in isNegative ? -plain : plain } ?? Double(String(decoding: text, as: UTF8.self)) ?? .nan
+            let first = letter(at: word.lowerBound, before: word.upperBound)
+            let start = word.lowerBound + (first == UInt8(ascii: "-") || first == UInt8(ascii: "+") ? 1 : 0)
+            let whole = digits(from: start, before: word.upperBound)
+            let hasPoint = letter(at: whole.upperBound, before: word.upperBound) == UInt8(ascii: ".")
+            let fraction = digits(from: whole.upperBound + (hasPoint ? 1 : 0), before: word.upperBound)
+            let isShort = fraction.upperBound == word.upperBound && (1..<Self.powers.count).contains(whole.count + fraction.count)
+            let held = isShort ? value(of: fraction, after: value(of: whole)) : .max
+            let size = held < Self.mostExact ? Double(held) / Self.powers[fraction.count] : nil
+            let stated = size.map { size in first == UInt8(ascii: "-") ? -size : size }
+            return unsafe stated ?? Double(String(decoding: bytes[word], as: UTF8.self)) ?? .nan
         }
     }
 

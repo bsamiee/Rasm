@@ -86,6 +86,7 @@ private struct GltfModel {
     private static let read: Set<String> = [
         "KHR_mesh_quantization", "KHR_texture_transform", "KHR_lights_punctual", "KHR_materials_variants", "EXT_mesh_gpu_instancing", "EXT_texture_webp", "KHR_xmp_json_ld", "KHR_node_visibility"
     ]
+    private static let longestRow = 1 << 16
     private static let lanes = ["SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4]
 
     let file: ModelFile
@@ -102,8 +103,10 @@ private struct GltfModel {
             let bytes = try view.map { view throws(RenderingError) in try document.bytes(ofView: view) } ?? Data()
             let start = stated["byteOffset"]?.whole ?? 0
             let stride = view.flatMap { view in document.root["bufferViews"].rows.at(view)?["byteStride"]?.whole } ?? lanes * kind.size
-            let isHeld = view == nil || count == 0 || start >= 0 && (lanes * kind.size...1 << 16).contains(stride) && start <= bytes.count - (count - 1) * stride - lanes * kind.size
-            return switch isHeld && (view != nil || count * lanes <= file.device.maxBufferLength / 4) {
+            let own = lanes * kind.size
+            let isLaid = (0...bytes.count).contains(start) && (own..<Self.longestRow).contains(stride)
+            let isHeld = view == nil ? count * lanes <= file.device.maxBufferLength / 4 : count == 0 || isLaid && start + (count - 1) * stride + own <= bytes.count
+            return switch isHeld {
             case true: GltfRows(count: count, lanes: lanes, kind: kind, isShare: stated["normalized"] == .bool(true), bytes: bytes, start: start, stride: stride)
             case false: throw file.refusal(at: place, "states \(count) rows in \(place) and does not have them")
             }
@@ -162,12 +165,14 @@ private struct GltfModel {
         let places = try attributes?["POSITION"]?.whole.map { index throws(RenderingError) in try vectors(index, of: "\(name).POSITION") } ?? []
         let corners = try primitive["indices"]?.whole.map { index throws(RenderingError) in try rows(index, of: "\(name).indices").indices() } ?? Array(0..<UInt32(places.count))
         let (triangles, lines) = Self.faces(corners, as: Mode(rawValue: primitive["mode"]?.whole ?? 4) ?? .triangles)
+        let normals: PolygonMesh.Column<SIMD3<Float>>? = try column("NORMAL") { start, values, lanes in lanes < 3 ? .zero : SIMD3(values[start], values[start + 1], values[start + 2]) }
+        let coordinates: PolygonMesh.Column<SIMD2<Float>>? = try column("TEXCOORD_0") { start, values, lanes in lanes < 2 ? .zero : SIMD2(values[start], 1 - values[start + 1]) }
+        let colors: PolygonMesh.Column<SIMD4<Float>>? = try column("COLOR_0") { start, values, lanes in
+            lanes < 3 ? .one : SIMD4(values[start], values[start + 1], values[start + 2], lanes > 3 ? values[start + 3] : 1)
+        }
         return PolygonMesh(
-            name: name, positions: .single(places), corners: triangles,
-            normals: try column("NORMAL") { start, values, lanes in lanes < 3 ? .zero : SIMD3(values[start], values[start + 1], values[start + 2]) },
-            coordinates: try column("TEXCOORD_0") { start, values, lanes in lanes < 2 ? .zero : SIMD2(values[start], 1 - values[start + 1]) },
-            colors: try column("COLOR_0") { start, values, lanes in lanes < 3 ? .one : SIMD4(values[start], values[start + 1], values[start + 2], lanes > 3 ? values[start + 3] : 1) },
-            slots: [UInt32](repeating: slot, count: triangles.count / 3), lines: lines)
+            name: name, positions: .single(places), corners: triangles, normals: normals, coordinates: coordinates, colors: colors, slots: [UInt32](repeating: slot, count: triangles.count / 3),
+            lines: lines)
     }
 
     private static func faces(_ corners: [UInt32], as mode: Mode) -> (triangles: [UInt32], lines: [SIMD2<UInt32>]) {
@@ -188,7 +193,7 @@ private struct GltfModel {
     }
 
     func looks(of mesh: Int) -> [ModelAssembly.Look] {
-        (document.root["meshes"].rows.at(mesh)?["primitives"].rows ?? []).map { primitive in primitive["material"]?.whole.map { material in .material(String(material)) } ?? .plain }
+        (document.root["meshes"].rows.at(mesh)?["primitives"].rows ?? []).map { primitive in primitive["material"]?.whole.map { material in ModelAssembly.Look.material(String(material)) } ?? .plain }
     }
 
     // --- [NODES]
@@ -229,6 +234,7 @@ private struct GltfModel {
         }
         let (moves, turns, scales) = (try column("TRANSLATION"), try column("ROTATION"), try column("SCALE"))
         let count = [moves, turns, scales].compactMap(\.self).map { column in column.values.count / column.lanes }.min() ?? 0
+        try RenderingError.require(count <= ModelFile.mostPlaced, .capacity(count, limit: ModelFile.mostPlaced))
         func row(_ column: (lanes: Int, values: [Float])?, _ copy: Int, _ lanes: Int) -> [Double]? {
             column.flatMap { column in column.lanes < lanes ? nil : (0..<lanes).map { lane in Double(column.values[copy * column.lanes + lane]) } }
         }

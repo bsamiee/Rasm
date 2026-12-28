@@ -37,13 +37,16 @@ private struct UsdModel {
     private(set) var sources: [String: (prim: USDPrim, isColored: Bool)] = [:]
     private(set) var points: [(prim: USDPrim, place: UsdPlace)] = []
 
+    private var placedCount = 0
+
     init(_ file: ModelFile) { self.file = file }
 
     // --- [WALKING]
 
-    mutating func places(from start: [UsdVisit], in assembly: inout ModelAssembly, depth: Int = 0) -> [UsdPlace] {
+    mutating func places(from start: [UsdVisit], in assembly: inout ModelAssembly, depth: Int = 0) throws(RenderingError) -> [UsdPlace] {
         var (waiting, places): ([UsdVisit], [UsdPlace]) = (start.reversed(), [])
         while let visit = waiting.popLast() {
+            try count(1)
             let (prim, name) = (visit.prim, visit.prim.shownName)
             let isShown = !["guide", "proxy"].contains((prim.held("purpose") as USDToken?)?.string)
             let own = prim.transform(at: .earliest).map(\.simd) ?? matrix_identity_double4x4
@@ -58,9 +61,10 @@ private struct UsdModel {
             case "Mesh", "Cube", "Sphere", "Cylinder", "Cone", "Capsule", "Plane", "BasisCurves":
                 let look = binding.map { binding in ModelAssembly.Look.material(binding.address) } ?? prim.color.map(ModelAssembly.Look.color) ?? .plain
                 sources[prim.path.description] = (prim, binding == nil)
-                places.append(placed([look] + prim.subsets.map { subset in subset.binding.map { binding in .material(binding.address) } ?? look }))
+                places.append(placed([look] + prim.subsets.map { subset in subset.binding.map { binding in ModelAssembly.Look.material(binding.address) } ?? look }))
             case "Points": points.append((prim, placed([])))
-            case "PointInstancer": places += copies(by: prim, visit: UsdVisit(prim: prim, group: visit.group, transform: transform, binding: binding, isHidden: isHidden), in: &assembly, depth: depth)
+            case "PointInstancer":
+                places += try copies(by: prim, visit: UsdVisit(prim: prim, group: visit.group, transform: transform, binding: binding, isHidden: isHidden), in: &assembly, depth: depth)
             case "Camera": assembly.losses.append(.camera(name))
             case "SkelAnimation": assembly.losses.append(.animation(name))
             case "Skeleton": assembly.losses.append(.attribute("skeleton", of: name))
@@ -76,7 +80,12 @@ private struct UsdModel {
         return places
     }
 
-    private mutating func copies(by prim: USDPrim, visit: UsdVisit, in assembly: inout ModelAssembly, depth: Int) -> [UsdPlace] {
+    private mutating func count(_ added: Int) throws(RenderingError) {
+        placedCount += added
+        try RenderingError.require(placedCount <= ModelFile.mostPlaced, .capacity(placedCount, limit: ModelFile.mostPlaced))
+    }
+
+    private mutating func copies(by prim: USDPrim, visit: UsdVisit, in assembly: inout ModelAssembly, depth: Int) throws(RenderingError) -> [UsdPlace] {
         let name = prim.shownName
         let targets = depth < Self.deepest && prim.hasRelationship(named: "prototypes") ? prim.relationship(named: "prototypes").targets : []
         let (kinds, moves) = (prim.rows("protoIndices") { (row: Int32) in Int(row) }, prim.rows("positions") { (row: USDValue.Vec3f) in SIMD3<Double>(row.simd) })
@@ -86,11 +95,12 @@ private struct UsdModel {
         let isSound = kinds.count == moves.count && !targets.isEmpty
         assembly.losses += isSound ? [] : [.shape(name, kind: "PointInstancer")]
         let group = assembly.group(name, in: visit.group)
-        let prototypes = (isSound ? targets : []).map { target in
-            places(
+        let prototypes = try (isSound ? targets : []).map { target throws(RenderingError) in
+            try places(
                 from: [UsdVisit(prim: prim.stage.prim(at: target), group: group, binding: visit.binding, isHidden: visit.isHidden)].filter { visit in visit.prim.isValid }, in: &assembly,
                 depth: depth + 1)
         }
+        try count(kinds.reduce(0) { sum, kind in sum + (prototypes.indices.contains(kind) ? prototypes[kind].count : 0) })
         return kinds.enumerated().filter { copy, kind in prototypes.indices.contains(kind) && !unseen.contains(copy < names.count ? names[copy] : Int64(copy)) }.flatMap { copy, kind in
             let size = copy < sizes.count ? sizes[copy] : .one
             let turn = copy < turns.count ? simd_normalize(turns[copy]) : simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
@@ -123,12 +133,14 @@ private struct UsdModel {
     }
 
     private func lines(of prim: USDPrim) -> PolygonMesh {
-        let counts = prim.rows("curveVertexCounts") { (row: Int32) in max(Int(row), 0) }
+        let places = prim.rows("points") { (row: USDValue.Vec3f) in row.simd }
+        let stated = prim.rows("curveVertexCounts") { (row: Int32) in max(Int(row), 0) }
+        let counts = stated.reduce(0, +) <= places.count ? stated : []
         let isClosed = (prim.held("wrap") as USDToken?)?.string == "periodic"
         let lines = zip(counts, counts.reductions(0, +)).flatMap { count, start in
             (0..<(isClosed ? count : max(count - 1, 0))).map { step in SIMD2(UInt32(clamping: start + step), UInt32(clamping: start + (step + 1) % max(count, 1))) }
         }
-        return PolygonMesh(name: prim.shownName, positions: .single(prim.rows("points") { (row: USDValue.Vec3f) in row.simd }), lines: lines)
+        return PolygonMesh(name: prim.shownName, positions: .single(places), lines: lines)
     }
 
     private func polygons(of prim: USDPrim, isColored: Bool, losses: inout [ModelImport.Loss]) -> PolygonMesh {
@@ -141,10 +153,7 @@ private struct UsdModel {
             name: name, positions: .single(prim.rows("points") { (row: USDValue.Vec3f) in row.simd }), counts: counts.allSatisfy { count in count == 3 } ? [] : counts,
             corners: prim.rows("faceVertexIndices") { (row: Int32) in UInt32(exactly: row) ?? .max })
         mesh.normals = prim.column(hasMeshNormals ? "primvars:normals" : "normals", unless: hasMeshNormals ? .whole : .vertex) { (row: USDValue.Vec3f) in row.simd }
-        mesh.coordinates = maps.first.flatMap { map in
-            prim.column(map) { (row: USDValue.Vec2f) in row.simd } ?? prim.column(map) { (row: USDValue.Vec2h) in SIMD2<Float>(row.simd) }
-                ?? prim.column(map) { (row: USDValue.Vec2d) in SIMD2<Float>(row.simd) }
-        }
+        mesh.coordinates = maps.first.flatMap { map in prim.coordinates(map) }
         let colors = isColored ? prim.column("primvars:displayColor") { (row: USDValue.Vec3f) in SIMD4(row.simd, 1) } : nil
         mesh.colors = colors.flatMap { colors in colors.values.count > 1 ? colors : nil }
         mesh.holes = Set(prim.rows("holeIndices") { (row: Int32) in row })
@@ -193,6 +202,13 @@ extension USDPrim {
         return values.isEmpty ? nil : PolygonMesh.Column(values: values, rows: chosen.isEmpty ? nil : chosen, rate: rate)
     }
 
+    fileprivate func coordinates(_ name: String) -> PolygonMesh.Column<SIMD2<Float>>? {
+        let single = column(name) { (row: USDValue.Vec2f) in row.simd }
+        let half = column(name) { (row: USDValue.Vec2h) in SIMD2<Float>(row.simd) }
+        let double = column(name) { (row: USDValue.Vec2d) in SIMD2<Float>(row.simd) }
+        return single ?? half ?? double
+    }
+
     fileprivate var binding: UsdBinding? {
         ["material:binding:full", "material:binding"].lazy.compactMap { name in hasRelationship(named: USDToken(name)) ? relationship(named: USDToken(name)) : nil }.compactMap { bound in
             bound.targets.first.map { target in UsdBinding(address: target.description, isStronger: (bound.metadata("bindMaterialAs") as USDToken?)?.string == "strongerThanDescendants") }
@@ -222,12 +238,17 @@ extension PolygonMesh {
         switch kind {
         case "Cube":
             let half = number("size", 2) / 2
-            let places = (0..<8).map { corner in SIMD3(corner & 1 == 0 ? -half : half, corner & 2 == 0 ? -half : half, corner & 4 == 0 ? -half : half) }
+            let places = (0..<8).map { corner in
+                func side(_ bit: Int) -> Float { corner & bit == 0 ? -half : half }
+                return SIMD3(side(1), side(2), side(4))
+            }
             return Self(name: name, positions: .single(places), counts: [Int32](repeating: 4, count: 6), corners: [0, 4, 6, 2, 1, 3, 7, 5, 0, 1, 5, 4, 2, 6, 7, 3, 0, 2, 3, 1, 4, 5, 7, 6])
         case "Plane":
             let half = SIMD2(number("width", 2), number("length", 2)) / 2
-            let places = [SIMD2<Float>(-1, -1), SIMD2(1, -1), SIMD2(1, 1), SIMD2(-1, 1)].map { side in side * half }.map { side in
-                [SIMD3(0, side.y, -side.x), SIMD3(side.x, 0, -side.y), SIMD3(side.x, side.y, 0)][axis]
+            let sides: [SIMD2<Float>] = [SIMD2(-half.x, -half.y), SIMD2(half.x, -half.y), half, SIMD2(-half.x, half.y)]
+            let places = sides.map { side in
+                let ways: [SIMD3<Float>] = [SIMD3(0, side.y, -side.x), SIMD3(side.x, 0, -side.y), SIMD3(side.x, side.y, 0)]
+                return ways[axis]
             }
             return Self(name: name, positions: .single(places), counts: [4], corners: [0, 1, 2, 3])
         case "Sphere": return turned(Band.arc(radius: number("radius", 1), from: -.pi / 2, to: .pi / 2, steps: 24))
@@ -268,7 +289,7 @@ extension ModelFile {
         var assembly = try ModelAssembly(self, up: stage.upAxis.string == "Z" ? SIMD3(0, 0, 1) : SIMD3(0, 1, 0), meters: stage.metersPerUnit)
         assembly.losses += (stage.hasAuthoredMetersPerUnit ? [] : [.unit(meters: stage.metersPerUnit)]) + missing(from: stage.rootLayer).map(ModelImport.Loss.file)
         var model = UsdModel(self)
-        let places = model.places(from: stage.pseudoRoot.children.map { prim in UsdVisit(prim: prim, group: assembly.root) }, in: &assembly)
+        let places = try model.places(from: stage.pseudoRoot.children.map { prim in UsdVisit(prim: prim, group: assembly.root) }, in: &assembly)
         var lost: [ModelImport.Loss] = []
         let meshes = try await meshes(Array(places.map(\.source).uniqued()), in: &assembly) { source throws(RenderingError) in model.mesh(at: source, losses: &lost) }
         places.compactMap { place in meshes[place.source].map { mesh in (place: place, mesh: mesh) } }.forEach { place, mesh in

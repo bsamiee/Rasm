@@ -86,13 +86,13 @@ private struct PlyScan {
 
     private func numbers(_ names: [String]) throws(RenderingError) -> [Float] {
         var held = [Float](repeating: 0, count: names.count * vertices.count)
-        try held.withUnsafeMutableBytes { bytes throws(RenderingError) in try unsafe read(Self.fields(names, as: .float), of: vertices, into: bytes) }
+        try held.withUnsafeMutableBufferPointer { rows throws(RenderingError) in try unsafe read(Self.fields(names, as: .float), of: vertices, into: UnsafeMutableRawBufferPointer(rows)) }
         return held
     }
 
     private func places() throws(RenderingError) -> [Double] {
         var held = [Double](repeating: 0, count: 3 * vertices.count)
-        try held.withUnsafeMutableBytes { bytes throws(RenderingError) in try unsafe read(Self.fields(["x", "y", "z"], as: .double), of: vertices, into: bytes) }
+        try held.withUnsafeMutableBufferPointer { rows throws(RenderingError) in try unsafe read(Self.fields(["x", "y", "z"], as: .double), of: vertices, into: UnsafeMutableRawBufferPointer(rows)) }
         return held
     }
 
@@ -167,8 +167,8 @@ private struct PlyScan {
         switch kind(of: "x") {
         case .double?:
             let held = try places()
-            let origin = Self.bounds(of: held).center
-            storage.write((0..<vertices.count).lazy.map { row in packed_float3(SIMD3<Float>(SIMD3(held[3 * row], held[3 * row + 1], held[3 * row + 2]) - origin)) }, to: .positions)
+            let origin = BoundingBox((0..<vertices.count).lazy.map { row in Self.place(row, in: held) }).center
+            storage.write((0..<vertices.count).lazy.map { row in packed_float3(SIMD3<Float>(Self.place(row, in: held) - origin)) }, to: .positions)
             return origin
         case .some, nil:
             try unsafe read(Self.fields(["x", "y", "z"], as: .float), of: vertices, into: UnsafeMutableRawBufferPointer(storage.rows(.positions, as: packed_float3.self)))
@@ -176,7 +176,7 @@ private struct PlyScan {
         }
     }
 
-    private static func bounds(of places: [Double]) -> BoundingBox { BoundingBox((0..<(places.count / 3)).lazy.map { row in SIMD3(places[3 * row], places[3 * row + 1], places[3 * row + 2]) }) }
+    private static func place(_ row: Int, in places: [Double]) -> SIMD3<Double> { SIMD3(places[3 * row], places[3 * row + 1], places[3 * row + 2]) }
 
     func polygons() throws(RenderingError) -> PolygonMesh {
         let place = faces?.properties.firstIndex { property in property.name == list(["vertex_indices", "vertex_index"])?.name }
@@ -193,9 +193,10 @@ private struct PlyScan {
         case (_, _): throw file.refusal(.absent, at: "face", "names no vertices in its faces")
         }
         let held = try places()
-        var mesh = PolygonMesh(name: file.title, positions: .double((0..<vertices.count).map { row in SIMD3(held[3 * row], held[3 * row + 1], held[3 * row + 2]) }), counts: counts, corners: corners)
         let normals = try holds(["nx", "ny", "nz"]) ? numbers(["nx", "ny", "nz"]) : []
-        mesh.normals = normals.isEmpty ? nil : PolygonMesh.Column(values: (0..<vertices.count).map { row in SIMD3(normals[3 * row], normals[3 * row + 1], normals[3 * row + 2]) }, rate: .vertex)
+        let facing: [SIMD3<Float>] = stride(from: 0, to: normals.count, by: 3).map { first in SIMD3(normals[first], normals[first + 1], normals[first + 2]) }
+        var mesh = PolygonMesh(name: file.title, positions: .double((0..<vertices.count).map { row in Self.place(row, in: held) }), counts: counts, corners: corners)
+        mesh.normals = facing.isEmpty ? nil : PolygonMesh.Column(values: facing, rate: .vertex)
         mesh.colors = try colors().map { color in PolygonMesh.Column(values: (0..<vertices.count).map(color), rate: .vertex) }
         return mesh
     }
@@ -207,7 +208,7 @@ private struct PlyScan {
     func points(turned turn: simd_double4x4) throws(RenderingError) -> PointRows {
         let held = try places()
         return PointRows(
-            places: (0..<vertices.count).map { row in simd_make_double3(turn * SIMD4(held[3 * row], held[3 * row + 1], held[3 * row + 2], 1)) },
+            places: (0..<vertices.count).map { row in simd_make_double3(turn * SIMD4(Self.place(row, in: held), 1)) },
             colors: try colors().map { color in (0..<vertices.count).map { row in simd_make_float3(color(row)) } } ?? [])
     }
 
@@ -220,23 +221,27 @@ private struct PlyScan {
         let (rest, lanes) = (degree.coefficients - 1, Self.shape.count + 3 * (degree.coefficients - 1))
         let held = try numbers(Self.shape + (0..<(3 * rest)).map { index in "f_rest_\(index)" })
         await file.progress?(0.5)
-        let bounds = BoundingBox((0..<vertices.count).lazy.map { row in SIMD3(Double(held[lanes * row]), Double(held[lanes * row + 1]), Double(held[lanes * row + 2])) }).transformed(by: turn)
+        @Sendable func lane(_ first: Int, of row: Int) -> SIMD3<Float> { SIMD3(held[lanes * row + first], held[lanes * row + first + 1], held[lanes * row + first + 2]) }
+        let bounds = BoundingBox((0..<vertices.count).lazy.map { row in SIMD3<Double>(lane(0, of: row)) }).transformed(by: turn)
         let origin = bounds.center
         let cloud = try await file.splats(vertices.count, degree: degree, from: origin, within: bounds) { range in
             (
                 range.map { row in
-                    let at = lanes * row
-                    let place = simd_make_double3(turn * SIMD4(Double(held[at]), Double(held[at + 1]), Double(held[at + 2]), 1))
-                    let turned = simd_float3x3(simd_normalize(simd_quatf(ix: held[at + 8], iy: held[at + 9], iz: held[at + 10], r: held[at + 7])))
-                    return SplatCloud.Splat(
-                        center: SIMD3<Float>(place - origin), opacity: 1 / (1 + exp(-held[at + 3])),
-                        axes: axes * turned * simd_float3x3(diagonal: SIMD3(exp(held[at + 4]), exp(held[at + 5]), exp(held[at + 6]))))
+                    let place = simd_make_double3(turn * SIMD4(SIMD3<Double>(lane(0, of: row)), 1))
+                    let turned = simd_float3x3(simd_normalize(simd_quatf(ix: held[lanes * row + 8], iy: held[lanes * row + 9], iz: held[lanes * row + 10], r: held[lanes * row + 7])))
+                    let size = lane(4, of: row)
+                    let sized = simd_float3x3(diagonal: SIMD3<Float>(exp(size.x), exp(size.y), exp(size.z)))
+                    let share: Float = 1 / (1 + exp(-held[lanes * row + 3]))
+                    return SplatCloud.Splat(center: SIMD3<Float>(place - origin), opacity: share, axes: axes * turned * sized)
                 },
                 range.flatMap { row in
-                    let at = lanes * row
-                    let color = SIMD3(held[at + 11], held[at + 12], held[at + 13]) * SplatCloud.Harmonic.evenShare + 0.5
-                    let slope = ((color + 0.01).decodedSRGB - (color - 0.01).decodedSRGB) / 0.02
-                    let others = (0..<rest).map { index in SplatCloud.Harmonic(slope * SIMD3(held[at + 14 + index], held[at + 14 + rest + index], held[at + 14 + 2 * rest + index])) }
+                    let color: SIMD3<Float> = lane(11, of: row) * SplatCloud.Harmonic.evenShare + 0.5
+                    let (below, above) = ((color - 0.01).decodedSRGB, (color + 0.01).decodedSRGB)
+                    let slope: SIMD3<Float> = (above - below) / 0.02
+                    let others = (0..<rest).map { index in
+                        let first = lanes * row + 14 + index
+                        return SplatCloud.Harmonic(slope * SIMD3<Float>(held[first], held[first + rest], held[first + 2 * rest]))
+                    }
                     return [SplatCloud.Harmonic(even: color.decodedSRGB)] + others
                 }
             )

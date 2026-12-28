@@ -48,8 +48,10 @@ struct MeshStorage: Sendable {
     // --- [ROWS]
 
     @unsafe func rows<Row: BitwiseCopyable>(_ column: Column, as _: Row.Type = Row.self) -> UnsafeMutableBufferPointer<Row> {
-        let first = unsafe columns[column].map { held in unsafe buffer.contents().advanced(by: held.start).assumingMemoryBound(to: Row.self) }
-        return unsafe UnsafeMutableBufferPointer(start: first, count: count(of: column))
+        switch columns[column] {
+        case let held?: unsafe UnsafeMutableBufferPointer(start: buffer.contents().advanced(by: held.start).assumingMemoryBound(to: Row.self), count: held.count)
+        case nil: unsafe UnsafeMutableBufferPointer(start: nil, count: 0)
+        }
     }
 
     @unsafe func column<Row: BitwiseCopyable>(_ column: Column) -> UnsafePointer<Row>? { unsafe UnsafePointer(rows(column).baseAddress) }

@@ -10,7 +10,7 @@ internal import OrderedCollections
 public import Rendering
 internal import Synchronization
 public import UniformTypeIdentifiers
-public import simd
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -85,6 +85,7 @@ public struct ModelImport: Sendable {
 
 struct ModelFile: Sendable {
     static let share = 0.8
+    static let mostPlaced = 1 << 20
     private static let batch = 1 << 22
 
     let url: URL
@@ -203,7 +204,7 @@ struct ModelAssembly: Sendable {
 
     mutating func place(_ mesh: SurfaceMesh, named name: String, in group: ModelGroup.ID, at transform: simd_double4x4 = matrix_identity_double4x4, wearing looks: [Look], isHidden: Bool = false) {
         let placed = turn * transform
-        let isPlaced = (placed.columns.0 + placed.columns.1 + placed.columns.2 + placed.columns.3).sum().isFinite
+        let isPlaced = [placed.columns.0, placed.columns.1, placed.columns.2, placed.columns.3].allSatisfy { column in column.sum().isFinite }
         let materials = looks.allSatisfy { look in look == .plain } ? [] : looks.map { look in material(look) }
         objects += isPlaced ? [ModelObject(id: Self.next(), name: name, group: group, mesh: mesh, transform: placed, materials: materials, isHidden: isHidden)] : []
         losses += isPlaced ? [] : [.mesh(name, file.refusal(at: name, "places \(name) at no number"))]
