@@ -10,7 +10,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Render;
@@ -54,36 +53,6 @@ internal closed record PictureKind {
         internal Option<PixelExtent> Analysis { get; init; }
     }
     internal sealed record Channel(RenderChannel Source) : PictureKind;
-}
-
-[SmartEnum]
-internal sealed partial class PartBy {
-    public static readonly PartBy Material = new("Part.Material", PlaneRole.MaterialId, static source => source is CoverageSource.Materials);
-    public static readonly PartBy Object = new("Part.Object", PlaneRole.ObjectId, static source => source is CoverageSource.Objects);
-    public static readonly PartBy Light = new("Pill.Light", None, static source => source is CoverageSource.Light { Channel: var channel } && channel == EdgeChannel.Luma);
-    public static readonly PartBy Distance = new("Pill.Distance", PlaneRole.Depth, static source => source is CoverageSource.Distance);
-    public static readonly PartBy Hue = new("Part.Hue", None, static source => source is CoverageSource.Color);
-    public static readonly PartBy Gradient = new("Part.Gradient", None, static source => source is CoverageSource.Ramp);
-
-    public string Caption { get; }
-    internal Option<PlaneRole> Guide { get; }
-
-    [UseDelegateFromConstructor]
-    public partial bool Matches(CoverageSource source);
-
-    public bool Available(GradedFrame frame) => Guide.ForAll(role => role == PlaneRole.Depth ? frame.DepthRange.IsSome : frame.CanIdentify(role));
-}
-
-[SmartEnum]
-internal sealed partial class VaryBy {
-    public static readonly VaryBy Place = new("Vary.Place");
-    public static readonly VaryBy Distance = new("Pill.Distance");
-    public static readonly VaryBy Light = new("Pill.Light");
-    public static readonly VaryBy Patches = new("Vary.Patches");
-    public static readonly VaryBy Frames = new("Vary.Frames");
-    public static readonly VaryBy Unlike = new("Vary.Unlike");
-
-    public string Caption { get; }
 }
 
 internal closed record PictureTool {
@@ -195,7 +164,7 @@ internal closed record PictureTool {
         }
     }
 
-    internal sealed record Part(Guid Effect, PartBy By) : PictureTool {
+    internal sealed record Part(Guid Effect, CoverageSource By) : PictureTool {
         internal int Occurrence { get; init; }
     }
     internal sealed record Vary(Guid Effect, Key Setting) : PictureTool;

@@ -62,7 +62,7 @@ public sealed class PictureTests(Studio studio, Fixtures fixtures) {
         Effect last = first with { Id = Guid.NewGuid(), Where = new CoverageSource.Materials([Guid.NewGuid()]) };
         Workspace room = Studio.Room(doc) with {
             Stack = EffectChain.Validated([first, last]).ThrowIfFail(),
-            View = new WorkspaceView { Open = [first.Id, last.Id], Tool = Some<PictureTool>(new PictureTool.Part(first.Id, PartBy.Object)) },
+            View = new WorkspaceView { Open = [first.Id, last.Id], Tool = Some<PictureTool>(new PictureTool.Part(first.Id, new CoverageSource.Objects())) },
         };
 
         PictureKind.Isolated shown = Assert.IsType<PictureKind.Isolated>(room.Shown(

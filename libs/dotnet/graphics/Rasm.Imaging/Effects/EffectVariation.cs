@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -10,6 +11,23 @@ using Rasm.Imaging.Skies;
 namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("What a setting of an effect varies along in place of holding one value")]
+public closed record VariationAxis {
+    public sealed record Place(CoverageSource Source) : VariationAxis;
+
+    public sealed record Time(MotionCurve Curve) : VariationAxis;
+
+    [Description("From one of the elements an effect scatters to the next")]
+    public sealed record Element : VariationAxis;
+
+    [Description("Whether another is the same axis, whatever line, range or curve each states")]
+    public bool Alike(VariationAxis other)
+        => (this, other) switch {
+            (Place { Source: var own }, Place { Source: var others }) => own.Alike(others),
+            _ => GetType() == other.GetType(),
+        };
+}
 
 public sealed record EffectVariation {
     private sealed record Slots(Property<Effect> Value, Property<Effect, Option<Coverage>> Follows, Property<Effect, float> Least);
@@ -108,9 +126,10 @@ public sealed record EffectVariation {
 
     public Seq<Property<Effect, float>> Elements => Effect.Read(new ElementReader(Setting.Key));
 
-    public Option<MotionCurve.Keys> Keys
-        => Effect.Motions.Find(motion => motion.Setting == Setting.Key && motion.Curve is MotionCurve.Keys { Points.Count: >= 2 })
-            .Bind(static motion => motion.Curve is MotionCurve.Keys keys ? Some(keys) : None);
+    [Description("What the setting varies along, none while it holds one value")]
+    public Option<VariationAxis> Axis
+        => Moving.Map<VariationAxis>(static curve => new VariationAxis.Time(curve))
+            || (Differs ? Some<VariationAxis>(new VariationAxis.Element()) : Layers.Head.Map<VariationAxis>(static layer => new VariationAxis.Place(layer.Source)));
 
     public Seq<CoverageLayer> Layers => _slots.Follows.Read(Effect).Flatten().Map(static value => value.Layers).IfNone([]);
 
@@ -122,32 +141,40 @@ public sealed record EffectVariation {
                 select (First: end * double.Lerp(floor, 1d, (float)layer.At(Fraction.MinValue)),
                         Second: end * double.Lerp(floor, 1d, (float)layer.At(Fraction.MaxValue))));
 
-    public bool Moves => Effect.Motions.Exists(motion => motion.Setting == Setting.Key);
+    [Description("The curve that moves the value from its one end to the other over a length of time")]
+    public Option<MotionCurve> Over(NodaTime.Duration length)
+        => (Ends || Setting.Number(Effect).Map(value => (First: Setting.Measure(Effect).IfNone(Scale.Free).Nearest(value * Least).At, Second: value)))
+            .Map<MotionCurve>(ends => new MotionCurve.Keys([
+                new MotionKey(NodaTime.Duration.Zero, ends.First, Easing.Linear), new MotionKey(length, ends.Second, Easing.Linear),
+            ]));
 
-    public bool Differs => !Moves && Elements.Exists(field => field.Read(Effect).Exists(static value => value is not 0f));
+    private Option<MotionCurve> Moving => Effect.Motions.Find(motion => motion.Setting == Setting.Key).Map(static motion => motion.Curve);
+
+    private Option<MotionCurve.Keys> Keys => Moving.Bind(static curve => curve is MotionCurve.Keys { Points.Count: >= 2 } keys ? Some(keys) : None);
+
+    private bool Differs => Moving.IsNone && Elements.Exists(field => field.Read(Effect).Exists(static value => value is not 0f));
 
     private float Least => _slots.Least.Read(Effect).IfNone(0f);
 
-    private EffectVariation Still => this with { Effect = Effect with { Motions = Effect.Motions.Filter(motion => motion.Setting != Setting.Key).Strict() } };
-
     // --- [EDITS]
 
-    public Fin<Effect> Driven(CoverageSource source)
-        => Replaced(still => still.WithLayers(still.Layers.Head.Map(layer => layer with { Source = source }).IfNone(() => new CoverageLayer(source)).Cons(still.Layers.Skip(1))));
-
-    public Fin<Effect> Driven(NodaTime.Duration length) => Replaced(still => Timed(still.Effect, length));
-
-    public Fin<Effect> Scattered()
-        => Replaced(static still => still.Elements.FoldM(still.Effect, static (current, property) =>
-            property.Read(current).Exists(static held => held is not 0f) ? current : property.Written(current, 1f)).As(), keepsEnds: false);
-
-    private Fin<Effect> Replaced(Func<EffectVariation, Fin<Effect>> drive, bool keepsEnds = true)
-        => (Differs ? Still.Evened() : Still.Effect).Bind(effect => drive(this with { Effect = effect }))
-            .Bind(next => (Moves && keepsEnds ? Ends : None).Map(pair => (this with { Effect = next }).WithEnds(pair)).IfNone(next));
-
-    public Fin<Effect> Flattened()
-        => Still.WithLayers(Coverage.Whole.Layers).Bind(clear => _slots.Least.Written(clear, 0f))
-            .Bind(clear => Differs ? (this with { Effect = clear }).Evened() : clear);
+    [Description("Varies the setting along another axis in place of the one it has, or gives it one value again. A place takes over the ends a motion had")]
+    public Fin<Effect> Along(Option<VariationAxis> axis)
+        => from evened in Differs ? Elements.FoldM(Effect, static (current, field) => field.Written(current, 0f)).As() : Effect
+           let still = this with { Effect = evened with { Motions = evened.Motions.Filter(motion => motion.Setting != Setting.Key).Strict() } }
+           from whole in still.WithLayers([]).Bind(clear => _slots.Least.Written(clear, 0f))
+           from varied in axis.Match<Fin<Effect>>(
+               Some: chosen => chosen switch {
+                   VariationAxis.Place { Source: var source } =>
+                       still.WithLayers(still.Layers.Head.Map(layer => layer with { Source = source }).IfNone(source).Cons(still.Layers.Skip(1))),
+                   VariationAxis.Time { Curve: var curve } => whole with { Motions = whole.Motions.Add(new Motion(Setting.Key, curve)) },
+                   VariationAxis.Element => Elements.FoldM(whole, static (current, field) =>
+                       field.Read(current).Exists(static held => held is not 0f) ? current : field.Written(current, 1f)).As(),
+               },
+               None: () => whole)
+           from kept in Ends.Filter(_ => Moving.IsSome && axis.Exists(static chosen => chosen is VariationAxis.Place))
+               .Map(ends => (this with { Effect = varied }).WithEnds(ends)).IfNone(varied)
+           select kept;
 
     public Fin<Effect> Swapped()
         => Keys.IsSome
@@ -170,18 +197,6 @@ public sealed record EffectVariation {
                 return Effect with { Motions = Effect.Motions.Map(motion => motion.Setting == Setting.Key ? motion with { Curve = next } : motion).Strict() };
             },
             None: () => Spread(ends.First, ends.Second));
-
-    private Fin<Effect> Timed(Effect still, NodaTime.Duration length)
-        => Setting.Number(Effect).ToFin(Fault.Of(ImagingReason.Mismatch, Setting.Key)).Map(value => {
-            (double first, double second) = Ends.IfNone((Setting.Measure(Effect).IfNone(Scale.Free).Nearest(value * Least).At, value));
-            return still with {
-                Motions = still.Motions.Add(new Motion(Setting.Key, new MotionCurve.Keys([
-                    new MotionKey(NodaTime.Duration.Zero, first, Easing.Linear), new MotionKey(length, second, Easing.Linear),
-                ]))),
-            };
-        });
-
-    private Fin<Effect> Evened() => Elements.FoldM(Effect, static (current, property) => property.Written(current, 0f)).As();
 
     private Fin<Effect> Leading(Func<CoverageLayer, Fin<CoverageLayer>> change)
         => Layers.Head.Match(Some: layer => change(layer).Bind(next => WithLayers(next.Cons(Layers.Skip(1)))), None: () => Effect);
