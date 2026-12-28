@@ -53,7 +53,7 @@ MEANING("Surface at a place, every lane the tile leaves out as it was given") [[
         const uint number = numbers[lane];
         const uint target = metal::min(number, uint(shading_surface_tile_lanes) - 1U);
         const uint4 held = corners + lane;
-        values[target] = number == target ? metal::dot(weights, float4(cells[held.x], cells[held.y], cells[held.z], cells[held.w])) : values[target];
+        values[target] = number == target ? metal::dot(weights, float4(half4(cells[held.x], cells[held.y], cells[held.z], cells[held.w]))) : values[target];
     });
     return made;
 }
