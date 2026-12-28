@@ -76,26 +76,6 @@ struct Ring_place {
 
 // --- [CURVES]
 
-static inline auto curve_side_turn(const float bulge) -> float { return 4.0F * metal::atan(bulge); }
-
-static inline auto curve_side_length(const float2 chord, const float bulge) -> float {
-    const float span = metal::length(chord);
-    return bulge != 0.0F ? span * (1.0F + bulge * bulge) * metal::atan(bulge) / bulge : span;
-}
-
-static inline auto curve_side_along(const Outline_side side, const float3 from, const float2 to, const Surface_location at) -> Dual<2> {
-    const float2 chord = to - from.xy;
-    const float bulge = from.z;
-    const float2 heading = safe_normalize(chord);
-    const auto arced = [&] {
-        const float2 middle(heading.y, -heading.x);
-        const float radius = metal::length(chord) * (1.0F + bulge * bulge) / (4.0F * bulge);
-        const float angle = metal::precise::atan2(wedge(middle, side.normal), metal::dot(middle, side.normal));
-        return with<&Dual<2>::value>(side.turning(at) * radius, 0.5F * curve_side_length(chord, bulge) + radius * angle);
-    };
-    return bulge != 0.0F ? arced() : plane_axis({at.point - float3(from.xy, 0.0F), at.dx, at.dy}, heading);
-}
-
 inline auto material_zone::placed(const Surface_location at) const -> Curve_place {
     struct Nearest {
         Curve_place place;
