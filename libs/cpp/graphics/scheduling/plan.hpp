@@ -417,7 +417,7 @@ private:
 
     static constexpr auto counted_from_one(std::uint16_t texels) -> std::uint16_t { return static_cast<std::uint16_t>(texels + 1U); }
 
-    static constexpr auto spacing(const scheduling_resource& resource) -> std::uint32_t { return std::max(resource.step, 1U); }
+    static constexpr auto spacing(const scheduling_resource& resource, std::uint32_t level = 1U) -> std::uint32_t { return std::max(resource.step, 1U) << (std::max(level, 1U) - 1U); }
 
     auto reads_picture(std::uint32_t made) const -> bool {
         const auto selection = selected();
@@ -443,7 +443,7 @@ private:
                     std::ranges::for_each(
                         step.arguments | std::views::filter([](const scheduling_argument& argument) static { return argument.resource != 0U && argument.access == scheduling_access_read; }),
                         [&](const scheduling_argument& argument) {
-                            const auto pixels = spacing(resources_[argument.resource - 1U]);
+                            const auto pixels = spacing(resources_[argument.resource - 1U], argument.level);
                             const auto wanted = std::uint64_t{decided} + (std::uint64_t{argument.reach[axis]} - 1U) * pixels;
                             const auto rounded = std::min((wanted + pixels - 1U) / pixels * pixels, std::uint64_t{whole});
                             margins[argument.resource] = argument.reach[axis] == 0U || decided == whole ? whole : std::max(margins[argument.resource], static_cast<std::uint32_t>(rounded));
@@ -452,8 +452,9 @@ private:
             const auto widest = std::ranges::max(margins);
             return widest == whole ? 0U : widest + 1U;
         };
-        const auto aligned = std::ranges::fold_left(
-            std::views::indices(resources_.size()) | std::views::filter(used), 1U, [&](std::uint32_t held, std::size_t index) { return std::lcm(held, spacing(resources_[index])); });
+        const auto aligned = std::ranges::fold_left(std::views::indices(resources_.size()) | std::views::filter(used), 1U, [&](std::uint32_t held, std::size_t index) {
+            return std::lcm(held, spacing(resources_[index], resources_[index].levels));
+        });
         const auto blocked = std::ranges::fold_left(std::views::indices(steps_.size()), aligned, [&](std::uint32_t held, std::size_t index) {
             std::uint32_t texel{1U};
             touches(steps_[index], [&](std::uint32_t resource, scheduling_access access) { texel = access != scheduling_access_read && resource != 0U ? spacing(resources_[resource - 1U]) : texel; });

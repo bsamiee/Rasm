@@ -69,7 +69,7 @@ typedef struct scheduling_resource {
     const scheduling_plan* _Nullable made MEANING("Passes that make a prepared resource. They write the caller's resource of the same role and may read the caller's others");
     uint32_t zeroed MEANING("1 for a buffer that starts as zeros, as a counter does");
     uint32_t pair MEANING("Number of the pair for one kept between frames");
-    uint32_t step MEANING("Pixels of the finished picture that one texel spans along a side. 0 counts as 1");
+    uint32_t step MEANING("Pixels of the finished picture that one texel spans along a side, at its first level. 0 counts as 1");
     uint32_t reserved;
 } scheduling_resource;
 
@@ -103,7 +103,8 @@ typedef struct scheduling_argument {
     uint32_t level MEANING("One mip level, counted from 1. 0 for all of them");
     uint32_t plane MEANING("One plane or depth slice, counted from 1. 0 for all of them");
     scheduling_stage stage;
-    uint16_t reach MEANING("Texels around the matching place, along each axis, that decide the result of a thread, counted from 1. 0 for all of the resource")[2];
+    uint16_t reach MEANING(
+        "Texels around the matching place, along each axis, that decide the result of a thread, counted from 1 at the level it names, or at the first. 0 for all of the resource")[2];
     uint64_t offset;
     uint64_t size;
     const void* _Nullable bytes;
