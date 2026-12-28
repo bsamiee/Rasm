@@ -12,7 +12,6 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -29,7 +28,7 @@ struct Particle_bed {
     Surface_state state;
     Dual<2> grains;
     Dual<2> compaction = 0.0F;
-    Dual<2> skin MEANING("Meters of its skin left over the bodies") = 0.0F;
+    Dual<2> covered MEANING("Share of the face its skin still closes over the bodies, 0 where they lie bare to the depth washed around them") = 0.0F;
     float3 host MEANING("Dry color of the matter bodies lie in, without its skin and the tone between its grains") = state.surface.base.rgb;
 
     auto surface() const -> Surface_state { return state.raised(grains); }
@@ -84,8 +83,7 @@ typedef struct material_skin {
 } material_skin;
 
 typedef struct ROLE(substance, 0.1F) material_matrix {
-    material_constituent body MEANING(
-        "Fines and binder once set and dry. Where none is stated there is no matrix and the surface beneath stays");
+    material_constituent body MEANING("Fines and binder once set and dry. Where none is stated there is no matrix and the surface beneath stays");
     material_skin skin MEANING("What the making of its face left over it, which wear opens from the crests down");
     float recess PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of the fines brushed, washed, blasted or etched from between its grains, which show past the thickness of the skin")
         USUAL(0.0F, 0.002F);
@@ -260,7 +258,7 @@ inline auto material_matrix::crest() const -> float {
         return {
             .state = filled.with<&Surface_state::height, &Surface_state::coat>(laid.height, laid.coat),
             .grains = (bands.height - bands.support) * amplitude + filled.height,
-            .skin = max(left, 0.0F),
+            .covered = covered,
             .host = host
         };
     };
