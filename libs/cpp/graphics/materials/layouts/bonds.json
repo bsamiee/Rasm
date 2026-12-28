@@ -1135,6 +1135,48 @@
                 }
             ],
             "divisions": [{ "drawing": "squares" }]
+        },
+        "graduated": {
+            "synonyms": ["diminishing courses"],
+            "joints": ["perpend", "bed"],
+            "kinds": ["stretcher"],
+            "divisions": [
+                {
+                    "base": "courses",
+                    "units": [
+                        { "span": [0, 1.275, 0], "inside": "slates" },
+                        { "span": [0, 1.2196, 0], "inside": "slates" },
+                        { "span": [0, 1.1643, 0], "inside": "slates" },
+                        { "span": [0, 1.1089, 0], "inside": "slates" },
+                        { "span": [0, 1.0536, 0], "inside": "slates" },
+                        { "span": [0, 0.9982, 0], "inside": "slates" },
+                        { "span": [0, 0.9429, 0], "inside": "slates" },
+                        { "span": [0, 0.8875, 0], "inside": "slates" },
+                        { "span": [0, 0.8321, 0], "inside": "slates" },
+                        { "span": [0, 0.8018, 0], "inside": "slates" },
+                        { "span": [0, 0.7714, 0], "inside": "slates" },
+                        { "span": [0, 0.7411, 0], "inside": "slates" },
+                        { "span": [0, 0.7107, 0], "inside": "slates" },
+                        { "span": [0, 0.6804, 0], "inside": "slates" },
+                        { "span": [0, 0.65, 0], "inside": "slates" }
+                    ]
+                },
+                {
+                    "name": "slates",
+                    "axis": "along",
+                    "cut": "last",
+                    "joint": "perpend",
+                    "stray": [1, 0, 0],
+                    "shuffled": 1,
+                    "units": [
+                        { "span": [0.4, 0, 0], "kind": "stretcher" },
+                        { "span": [0.7, 0, 0], "kind": "stretcher" },
+                        { "span": [1, 0, 0], "kind": "stretcher" },
+                        { "span": [1.3, 0, 0], "kind": "stretcher" },
+                        { "span": [1.75, 0, 0], "kind": "stretcher" }
+                    ]
+                }
+            ]
         }
     }
 }
