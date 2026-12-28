@@ -40,13 +40,16 @@ internal sealed record OrderedWalls(MaterialDesign Design, UnitsNet.Length Forme
         => new(finish.Design, finish.Formed, state.Selected.Map(static row => (row.Target, row.Revision)).Strict(), state.Bench.SettingOut.Map(static held => (held.Along, held.Up, held.Return)));
 }
 
-internal sealed record Blend(MaterialRows Lots, Option<(MaterialRows Lots, MaterialRows Clays)> Kiln, Seq<(string Entry, string Title)> Names) {
+internal sealed record Blend(MaterialPart<material_units> Units, Option<(MaterialRows Lots, MaterialRows Clays)> Kiln, Seq<(string Entry, string Title)> Names) {
     private const double Started = 0.1;
     private const int Texels = 128;
 
+    internal MaterialRows Lots { get; } = Units.Rows(static (ref material_units units) => ref units.lots);
+    private MaterialControl<Vector2> Pack { get; } = Units.Part(static (ref material_units units) => ref units.gathering).Control(static (ref material_gathering gathering) => ref gathering.pack);
+
     internal static Seq<Blend> Of(MaterialDesign design)
-        => design.Parts<material_units>().Map(static units => units.Rows(static (ref material_units held) => ref held.lots))
-            .Map(lots => new Blend(lots, Fired(design, lots.Step), lots.In<material_lot>(design).Map(static (lot, index) => lot.Name.Map(static name => (name, LocalText.Culture.TextInfo.ToTitleCase(name)))
+        => design.Parts<material_units>()
+            .Map(units => new Blend(units, Fired(design, units.Step), units.Rows(static (ref material_units held) => ref held.lots).In<material_lot>(design).Map(static (lot, index) => lot.Name.Map(static name => (name, LocalText.Culture.TextInfo.ToTitleCase(name)))
                 .IfNone(() => (string.Create(CultureInfo.InvariantCulture, $"[{index}]"), string.Create(LocalText.Culture, $"Lot {index + 1}")))).Strict()))
             .Filter(static blend => !blend.Names.IsEmpty).Strict();
 
@@ -54,7 +57,11 @@ internal sealed record Blend(MaterialRows Lots, Option<(MaterialRows Lots, Mater
         => design.Step(step).Bind(static held => held.Record<material_fired_clay>()).Map(_ =>
             (design.Rows(step, static (ref material_fired_clay clay) => ref clay.kiln.lots), design.Rows(step, static (ref material_fired_clay clay) => ref clay.clays)));
 
-    private Key KeyOf(int index) => new Key.Path([new Key.Named(Lots.Place.IfFail(Lots.Step)), new Key.Named(Names[index].Entry)]);
+    private Key Home => new Key.Named(Lots.Place.IfFail(Lots.Step));
+
+    private Key KeyOf(string row) => new Key.Named(row).Under(Home);
+
+    private Key KeyOf(int index) => KeyOf(Names[index].Entry);
 
     // --- [SHARES]
 
@@ -104,7 +111,7 @@ internal sealed record Blend(MaterialRows Lots, Option<(MaterialRows Lots, Mater
 
     private Field<StudioState, Shares> Bar(StudioState state) {
         HashMap<Key, Unicolour> colors = state.Bench.Colors.Map(static held => held.Colors).IfNone([]);
-        return Row.Of<StudioState, Shares>("Shares", Read, Weighed, key: Some<Key>(new Key.Named(Lots.Place.IfFail(Lots.Step))))
+        return Row.Of<StudioState, Shares>("Shares", Read, Weighed, key: Some(Home))
             .Drawn(bound => new ShareEditor(bound) {
                 Lists = false,
                 Face = index => new TrackSegment(KeyOf(index), Names[index].Title, 0f) { Color = colors.Find(KeyOf(index)).Map<ColorValue>(static color => new ColorValue.Fixed(color)) },
@@ -161,21 +168,36 @@ internal sealed record Blend(MaterialRows Lots, Option<(MaterialRows Lots, Mater
            from burned in fired.Place
            from next in Edited(state, clays.Add(clay.Title, new material_clay()) + MaterialEdit.Preset($"{made}.{clay.Title}", clay.Name)
                + fired.Add(clay.Title, new material_fired_lot()) + MaterialEdit.Choose($"{burned}.{clay.Title}.{nameof(material_fired_lot.clay)}", clay.Title)
-               + Lots.Add(clay.Title, new material_lot { gathered = Sorted(state) ? 1f : 0f }) + Lots.Weigh(shares))
+               + Lots.Add(clay.Title, new material_lot { gathered = Sorted(state) ? 1f / Packs(state).Open : 0f }) + Lots.Weigh(shares))
            select next;
 
     // --- [ORDER]
 
     private MaterialControl<float> Gathered(int index) => Lots.Control(Names[index].Entry, static (ref material_lot lot) => ref lot.gathered);
 
-    private bool Sorted(StudioState state) => state.Finish.Exists(finish => Names.Map((_, index) => Gathered(index).In(finish.Design)).Somes().Exists(static held => held.Value >= 0.5f));
+    private bool Sorted(StudioState state) => state.Finish.Exists(finish => Pack.Origin(finish.Design) == Some(MaterialOrigin.Author));
+
+    private double PerSquareMeter(MaterialDesign design) => new UnitLayout(design, Units).Numbers switch { var (length, height, beside, above) => 1d / ((length + beside) * (height + above)) };
+
+    private PackOrder Packs(StudioState state)
+        => (from finish in state.Finish.Filter(_ => Sorted(state))
+            from pack in Pack.In(finish.Design)
+            from shared in Names.Map((_, index) => Gathered(index).In(finish.Design)).Somes().Map(static held => held.Value).Find(static share => share > 0f)
+            let open = int.Max(1, (int)float.Round(1f / shared))
+            select state.Bench.Packs with { Open = open, Size = int.Max(1, (int)double.Round((double)pack.Value.X * pack.Value.Y * PerSquareMeter(finish.Design) / open)) }).IfNone(state.Bench.Packs);
+
+    private Fin<StudioState> Laid(StudioState state, PackOrder order, bool sorted) {
+        (UnitsNet.Length along, UnitsNet.Length up) = state.Finish.Map(finish => order.Reach(PerSquareMeter(finish.Design))).IfNone((UnitsNet.Length.Zero, UnitsNet.Length.Zero));
+        return Edited(state with { Bench = state.Bench with { Packs = order } }, Names.Map((_, index) => sorted ? Gathered(index).Set(1f / order.Open) : Gathered(index).Reset())
+            .Fold(sorted ? Pack.Set(new Vector2((float)along.Meters.ToDouble(), (float)up.Meters.ToDouble())) : Pack.Reset(), static (held, edit) => held + edit));
+    }
 
     private static Seq<(Option<string> Lot, int Count)> Counts(StudioState state) => state.Bench.Order.ToSeq().Bind(static held => held.Lots);
 
     private static int Count(StudioState state) => Counts(state).Sum(static lot => lot.Count);
 
     private Fin<(Seq<int> Packs, Shares Mix, int Spare)> Bought(StudioState state)
-        => Read(state).ToFin(Fault.Of(RhinoReason.Missing, Lots.Step)).Bind(shares => state.Bench.Packs.Sorted(shares, Count(state)));
+        => Read(state).ToFin(Fault.Of(RhinoReason.Missing, Lots.Step)).Bind(shares => Packs(state).Sorted(shares, Count(state)));
 
     private string Told(StudioState state)
         => (state.Bench.Order.Bind(static held => held.Orders.Match(Succ: static _ => Option<string>.None, Fail: static error => Some(error.Message))), Count(state)) switch {
@@ -185,7 +207,7 @@ internal sealed record Blend(MaterialRows Lots, Option<(MaterialRows Lots, Mater
         };
 
     private string Packed(StudioState state) {
-        PackOrder order = state.Bench.Packs;
+        PackOrder order = Packs(state);
         return Sorted(state)
             ? Bought(state).Match(
                 Succ: bought => string.Create(LocalText.Culture, $"{bought.Packs.Sum(identity):N0} packs of {order.Size:N0}: {Listed(bought.Packs)}. {bought.Spare:N0} left over."),
@@ -197,12 +219,17 @@ internal sealed record Blend(MaterialRows Lots, Option<(MaterialRows Lots, Mater
 
     private Group<StudioState> Order => new(
         Row.Show<StudioState>("Count", state => new View.Text(Told(state)) { Role = TypeRole.Note }),
-        Row.Of<StudioState, bool>("Packs of one lot", state => Some(Sorted(state)), (state, sorted) => Edited(state, Names.Map((_, index) => Gathered(index).Set(sorted ? 1f : 0f)).Fold(MaterialEdit.Empty, static (held, edit) => held + edit)),
-            key: Some<Key>(new Key.Named(nameof(material_lot.gathered)).Under(new Key.Named(Lots.Place.IfFail(Lots.Step))))) with {
-            Help = "On, each lot comes in packs of its own, so lay from a pack of every lot at once for the whole wall. Off, the maker blended the mix into every pack.",
+        Row.Of<StudioState, bool>("Packs of one lot", state => Some(Sorted(state)), (state, sorted) => Laid(state, Packs(state), sorted), key: Some(KeyOf(nameof(material_units.gathering)))) with {
+            Help = "On, each pack holds one lot, and lots come out in patches unless many packs stand open. Off, the maker blended the mix into every pack. Patches show on walls with maps of their own, which Lay Again and Form on These Walls give them.",
         },
-        Row.Of(Property.Of(static (StudioState state) => state.Bench.Packs.Size) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(0d)) }) with {
-            Name = "In a pack",
+        Row.Of<StudioState, int>("Packs open at once", state => Some(Packs(state).Open), (state, open) => Laid(state, Packs(state) with { Open = open }, sorted: true),
+            static _ => new Domain<int>.Measured(Scale.Count.Above(0d)), Some(KeyOf(nameof(PackOrder.Open)))) with {
+            Shown = Sorted,
+            Help = "How many the bricklayer takes bricks from at a time. With a pack of every lot open for the whole wall, no patches are left.",
+        },
+        Row.Of<StudioState, int>("In a pack", state => Some(Packs(state).Size), (state, size) => Sorted(state) ? Laid(state, Packs(state) with { Size = size }, sorted: true)
+                : state with { Bench = state.Bench with { Packs = state.Bench.Packs with { Size = size } } },
+            static _ => new Domain<int>.Measured(Scale.Count.Above(0d)), Some(KeyOf(nameof(PackOrder.Size)))) with {
             Help = "Packs of facing bricks hold about 370 to 520. Ask the maker.",
         },
         Row.Of(Property.Of(static (StudioState state) => state.Bench.Packs.Breakage) with { Domain = static _ => new Domain<double>.Measured(Scale.Percent.Below(0.5d)) }) with { Name = "For breakage" },
