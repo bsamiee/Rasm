@@ -42,7 +42,7 @@ const mockVision = Effect.fnUntraced(function* (reply: unknown, status: number =
     const [{ ffi, functions, createValue }, stack] = yield* Effect.all([Ffi, Ffi.scopedStack]);
     const { functions: libc } = yield* Effect.acquireDisposable(Effect.sync(() => ffi.dlopen(null, { pipe: { arguments: ['pointer'], return: 'i32' } })));
     const job = yield* Effect.fromResult(createValue(yield* encodeReply(reply), stack));
-    const start = (...[, , , completion]: Parameters<typeof functions.darwin_vision_text_start>) => {
+    const start: typeof functions.darwin_vision_text_start = (_image, _input, _length, completion) => {
         assertInstanceOf(completion, Int32Array);
         const descriptors = Int32Array.of(-1, -1);
         assert.strictEqual(libc.pipe(descriptors), 0);
@@ -133,8 +133,15 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
     suite.effect(
         'copies the reply once after the completion pipe closes',
         Effect.fnUntraced(function* () {
-            const { vision, copied, closed, job } = yield* mockVision([LINE], darwin_vision_status_ready, (writer) => queueMicrotask(() => closeSync(writer)));
-            const lines = yield* vision.recognizeText(IMAGE, textRequest);
+            const writers = yield* Ffi.scopedStack;
+            const { vision, copied, closed, job } = yield* mockVision([LINE], darwin_vision_status_ready, (writer) => {
+                writers.adopt(writer, closeSync);
+            });
+            const pending = yield* vision.recognizeText(IMAGE, textRequest).pipe(Effect.forkChild({ startImmediately: true }));
+            assertUndefined(pending.pollUnsafe());
+            assert.strictEqual(copied.mock.calls.length, 0);
+            writers.dispose();
+            const lines = yield* Fiber.join(pending);
             assert.deepStrictEqual(
                 lines.map(({ text, confidence }) => ({ text, confidence })),
                 [{ text: 'Cell', confidence: 0.72 }],

@@ -80,7 +80,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
         Schema.decodeTo(
             Schema.toType(AutomationError),
             SchemaTransformation.transform({
-                decode: (wire) => AutomationError.make('name' in wire ? { ...Struct.omit(wire, ['name']), domain: wire.name, reason: { _tag: 'foreign' } } : { ...Struct.omit(wire, ['_tag']), domain: wire._tag, reason: isNamed(wire.reason) ? { _tag: wire.reason } : { _tag: 'reported', code: wire.reason } }),
+                decode: (wire) => AutomationError.make('name' in wire ? { ...Struct.omit(wire, ['name']), domain: wire.name, reason: { _tag: 'foreign' } } : { ...Struct.omit(wire, ['_tag']), domain: wire._tag, reason: reasonOf(wire.reason) }),
                 encode: (error) => {
                     const { domain, reason, values, message, recoverySuggestion, cause } = error;
                     return {
@@ -130,6 +130,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
 
 const codeOf = Reason.matchOrElse({ reported: ({ code }) => code }, ({ _tag }): string => _tag);
 const isNamed = Schema.is(Schema.Literals(Struct.keys(Struct.omit(SEVERITY, ['foreign', 'reported']))));
+const reasonOf = (code: string) => (isNamed(code) ? Reason.cases[code].make({}) : Reason.cases.reported.make({ code }));
 const isThrown = Schema.is(Schema.Union([AutomationError, SearchError]));
 const textOf = (value: unknown) => (Predicate.isString(value) ? value : Formatter.format(value));
 const Unread = Schema.Json.pipe(Schema.decodeTo(Schema.toType(AutomationError), SchemaTransformation.transform({ decode: (unread) => AutomationError.make({ domain: 'Defect', reason: { _tag: 'foreign' }, message: textOf(unread) }), encode: Struct.get('message') })));

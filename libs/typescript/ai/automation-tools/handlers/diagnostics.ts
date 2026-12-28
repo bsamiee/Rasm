@@ -27,14 +27,19 @@ const diagnostics = ({ logFolders = () => Effect.succeed([]), serverLogFolders =
             onDefined: Effect.fnUntraced(function* (address) {
                 const row = yield* findUnclaimed(address);
                 const state = yield* handle.get(TargetState.Current);
-                const exact = Option.orElse(decodeInstance(address), () => state.selected.pipe(Option.filter(({ bundle }) => bundle === row.url.href), Option.map(Struct.get('instance'))));
-                const [instance, folders] = yield* Effect.all([
-                    Option.match(exact, {
-                        onSome: (id) => Effect.succeed(Option.some(id)),
-                        onNone: () => Effect.map(client.instances.get, (listed) => Option.liftPredicate(state.matching(listed, row).matched, Predicate.isTupleOf(1)).pipe(Option.map(([each]) => each.instance))),
-                    }).pipe(Effect.result),
-                    AutomationError.toResult(logFolders(row)),
-                ], { concurrency: 'unbounded' });
+                const exact = Option.orElse(decodeInstance(address), () =>
+                    state.selected.pipe(
+                        Option.filter(({ bundle }) => bundle === row.url.href),
+                        Option.map(Struct.get('instance')),
+                    ),
+                );
+                const [instance, folders] = yield* Effect.all(
+                    [
+                        Option.match(exact, { onSome: Effect.succeedSome, onNone: () => Effect.map(client.instances.get, (listed) => Option.liftPredicate(state.matching(listed, row).matched, Predicate.isTupleOf(1)).pipe(Option.map(([each]) => each.instance))) }).pipe(Effect.result),
+                        AutomationError.toResult(logFolders(row)),
+                    ],
+                    { concurrency: 'unbounded' },
+                );
                 const report = yield* client.diagnostics({ ...options, application: { url: row.url, ...Result.getSuccess(instance).pipe(Option.flatten, Option.bindTo('instance'), Option.getOrUndefined) }, folders: Result.getOrElse(folders, () => []) });
                 return { ...report, unreadable: [...Array.getFailures([instance, folders]), ...report.unreadable] };
             }),

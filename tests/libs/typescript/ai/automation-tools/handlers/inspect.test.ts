@@ -49,16 +49,8 @@ it.effect('keeps hit and text positions distinct on the same image and returns i
         const answer = { matches: [], visited: 1, limits: [] };
         const range = { _tag: 'value', value: { _tag: 'range', location: 5, length: 2 } } as const;
         const line = { _tag: 'value', value: { _tag: 'integer', value: '3' } } as const;
-        const response = (query: InterfaceQuery) =>
-            query.parameterized === undefined
-                ? { inspection: query.inspection?.xml === undefined ? { root: reference, unbound: 0, nodes: [] } : graph }
-                : { parameterized: { reference, observation: query.parameterized._tag === 'lineForIndex' ? line : range } };
-        const { call } = yield* open({
-            client: {
-                capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }),
-                query: ({ query }) => Ref.update(requests, Array.append(query)).pipe(Effect.as({ ...answer, ...response(query) })),
-            },
-        });
+        const response = (query: InterfaceQuery) => (query.parameterized === undefined ? { inspection: query.inspection?.xml === undefined ? { root: reference, unbound: 0, nodes: [] } : graph } : { parameterized: { reference, observation: query.parameterized._tag === 'lineForIndex' ? line : range } });
+        const { call } = yield* open({ client: { capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }), query: ({ query }) => Ref.update(requests, Array.append(query)).pipe(Effect.as({ ...answer, ...response(query) })) } });
         yield* call('applications', opening);
         yield* call('view');
         const point = { at: [150, 245], in: window.number, space: 'screen' } as const;
@@ -67,20 +59,28 @@ it.effect('keeps hit and text positions distinct on the same image and returns i
         const { value, content } = yield* call('inspect', { ...point, inspection });
         const text = yield* call('inspect', { in: { _tag: 'window', id: window.number }, at: [25, 22.5], parameterized: { _tag: 'rangeForPosition', at: [11.5, 62] } });
         const bound = yield* call('inspect', { in: reference, space: 'screen', parameterized: { _tag: 'rangeForPosition', at: [-23.5, 70] } });
-        const offsets = [{ _tag: 'lineForIndex', index: 6 }, { _tag: 'rangeForLine', line: 3 }, { _tag: 'rangeForIndex', index: 6 }] as const;
+        const offsets = [
+            { _tag: 'lineForIndex', index: 6 },
+            { _tag: 'rangeForLine', line: 3 },
+            { _tag: 'rangeForIndex', index: 6 },
+        ] as const;
         const reads = yield* Effect.forEach(offsets, (parameterized) => call('inspect', { in: reference, parameterized }));
         const root: InterfaceQuery['root'] = { _tag: 'point', at: point.at, window: window.number };
+        const element: InterfaceQuery['root'] = { _tag: 'element', ref: reference };
         assert.deepStrictEqual(yield* Ref.get(requests), [
             { root, inspection: {} },
             { root, inspection },
             { root, parameterized: { _tag: 'rangeForPosition', at: [123, 324] } },
-            { root: { _tag: 'element', ref: reference }, parameterized: { _tag: 'rangeForPosition', at: [-23.5, 70] } },
-            ...offsets.map((parameterized) => ({ root: { _tag: 'element', ref: reference }, parameterized })),
+            { root: element, parameterized: { _tag: 'rangeForPosition', at: [-23.5, 70] } },
+            ...offsets.map((parameterized) => ({ root: element, parameterized })),
         ]);
         const expected = { reference, observation: range, visited: 1, limits: [] };
         assert.deepStrictEqual(text.value['parameterized'], { ...expected, window: window.number, at: point.at });
         assert.deepStrictEqual(bound.value['parameterized'], expected);
-        assert.deepStrictEqual(reads.map((read) => read.value['parameterized']), [{ ...expected, observation: line }, expected, expected]);
+        assert.deepStrictEqual(
+            reads.map((read) => read.value['parameterized']),
+            [{ ...expected, observation: line }, expected, expected],
+        );
         const projected = { root: reference, unbound: 0, nodes: [], visited: 1, limits: [], window: window.number, at: point.at };
         assert.deepStrictEqual(omitted.value['inspection'], projected);
         assert.deepStrictEqual(value['inspection'], projected);
@@ -200,7 +200,7 @@ it.effect.each(['unanswered', 'unresponsive', 'circuitOpen'] as const)('coalesce
                     Match.orElse(() => Effect.succeed({ sequence: 5, elements: canvas(control(2, 'done', { text: 'Done' })) })),
                 );
             });
-            const { call, publish } = yield* open({ read: (scope) => scope._tag === 'application' ? read : Effect.succeed({ sequence: 0, elements: [] }) });
+            const { call, publish } = yield* open({ read: (scope) => (scope._tag === 'application' ? read : Effect.succeed({ sequence: 0, elements: [] })) });
             const happen = (sequence: number, change: InstanceEvent['change']) => publish(InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change }));
             const focused = { _tag: 'focused', control: 2, kind: 'action' } as const;
             yield* call('applications', opening);

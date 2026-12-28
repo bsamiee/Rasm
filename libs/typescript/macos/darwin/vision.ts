@@ -121,10 +121,17 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/vision', {
                     const image = yield* Effect.fromResult(create(stack, called, functions.CGImageCreate, width, height, bits, bits * channels, data.byteLength / height, space, sdk.constants.kCGImageAlphaLast, provider, null, 0, sdk.constants.kCGRenderingIntentDefault));
                     const completion = Int32Array.of(-1);
                     const started = Effect.acquireRelease(
-                        checkErrno(called, () => start(image, payload, payload.byteLength, completion), (handle) => handle === 0n),
+                        checkErrno(
+                            called,
+                            () => start(image, payload, payload.byteLength, completion),
+                            (handle) => handle === 0n,
+                        ),
                         (job) => Effect.sync(() => functions.darwin_vision_request_close(job)),
                     );
-                    const { job, bytes } = yield* Ffi.readDescriptor(called, Effect.map(started, (job) => ({ job, fd: completion[0] ?? -1 })));
+                    const { job, bytes } = yield* Ffi.readDescriptor(
+                        called,
+                        Effect.map(started, (handle) => ({ job: handle, fd: completion[0] ?? -1 })),
+                    );
                     yield* Stream.runDrain(bytes);
                     const result = new BigUint64Array(1);
                     const status = functions.darwin_vision_request_copy_result(job, result);

@@ -51,7 +51,7 @@ class PeerRegistry<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClien
                     const previous = yield* TxSubscriptionRef.modify(peers, (peersByKey) => [Record.get(peersByKey, peer.key), Record.set(peersByKey, peer.key, peer)]);
                     yield* Effect.logDebug('peer connected');
                     yield* onConnection(peer).pipe(Effect.ignoreCause({ log: 'Unhandled', message: 'PeerRegistry onConnection failed' }), Effect.provideService(Scope.Scope, scope), Effect.forkIn(scope, { startImmediately: true }));
-                    yield* Effect.forEach(Option.toArray(previous), ({ disconnect }) => Effect.andThen(disconnect(supersededClose), Effect.logInfo('peer replaced by a newer one of its key')), { discard: true });
+                    yield* Option.match(previous, { onNone: () => Effect.void, onSome: ({ disconnect }) => disconnect(supersededClose) });
                 });
                 const onDisconnect = Effect.flatMap(Deferred.await(connectedPeer), (peer) =>
                     Effect.andThen(

@@ -93,7 +93,7 @@ const AutomationToolkit = {
     layerNoDeps,
     layer: <R = never>({ identify, ...options }: Options & NonNullable<Parameters<typeof ApplicationCatalog.layer<Error, R>>[0]> = {}): Layer.Layer<
         Target | ApplicationCatalog | InterfaceMaps,
-        Layer.Error<typeof DarwinHost.layer> | Layer.Error<ReturnType<typeof ApplicationCatalog.layer<Error, R>>> | Layer.Error<ReturnType<typeof InterfaceMaps.layer>>,
+        Layer.Error<typeof DarwinHost.layer> | Layer.Error<ReturnType<typeof layerNoDeps>> | Layer.Error<ReturnType<typeof InterfaceMaps.layer>>,
         Cli | Path.Path | Layer.Services<ReturnType<typeof ApplicationCatalog.layer<Error, R>>> | Layer.Services<ReturnType<typeof InterfaceMaps.layer>> | Exclude<Layer.Services<ReturnType<typeof layerNoDeps>>, ApplicationCatalog | InterfaceMaps | DarwinHost>
     > =>
         Layer.unwrap(
@@ -103,50 +103,47 @@ const AutomationToolkit = {
                 return layerNoDeps({ ...options, serverLogFolders: [{ url }] }).pipe(Layer.provideMerge([ApplicationCatalog.layer({ identify }), InterfaceMaps.layer({ folder: state })]), Layer.provide(DarwinHost.layer));
             }),
         ),
-    serve: Effect.fnUntraced(
-        function* <A, E, R, const Settings extends Parameters<typeof Command.withGlobalFlags>[1] = readonly []>({
-            program,
-            registrations,
-            settings,
-            ...server
-        }: {
-            readonly description: string;
-            readonly instructions?: string | undefined;
-            readonly registrations: Layer.Layer<A, E, R>;
-            readonly settings?: Settings | undefined;
-            readonly program?: Readonly<Record<'identifier' | 'version' | 'executable', string>> | undefined;
-        }) {
-            const { longestSide, keyFrames, rows, logEntries } = yield* AutomationTools.Limits;
-            const limits = {
-                longestSide: limitSetting('longest-side', longestSide, 'Longest side in pixels of each image a view returns'),
-                keyFrames: limitSetting('key-frames', keyFrames, 'Most key frames of a recording that names no number'),
-                rows: limitSetting('rows', rows, 'Rows of a collection one read returns'),
-                logEntries: limitSetting('log-entries', logEntries, 'Newest log lines and entries of each kind where diagnostics names no limit'),
-            };
-            const { current } = Context.get(yield* Layer.build(Launchd.layer), Launchd);
-            const job = yield* current;
-            const { identifier, version, executable } = yield* Effect.fromOption(
-                Option.orElse(Option.fromUndefinedOr(program), () => job),
-                () => new Cause.NoSuchElementError('no launch agent runs this program, state its identifier, version and executable in program'),
-            );
-            const exitWindow = Option.map(Option.flatMap(job, Struct.get('exitTimeout')), Duration.divideUnsafe(2));
-            const listener = Option.flatMap(job, ({ sockets }) => Array.findFirst(Record.values(sockets), ({ address }) => Option.isSome(address)));
-            return yield* Cli.serve({
-                ...server,
-                identifier,
-                version,
-                settings: [...Record.values(limits), ...(settings ?? Array.empty<never>())],
-                registrations: registrations.pipe(Layer.provide(Layer.effect(AutomationTools.Limits, Effect.all(limits))), Layer.provideMerge(AutomationClient.layer(executable, Record.getSomes({ forceKillAfter: exitWindow })))),
-                ended: AutomationClient.use(Struct.get('ended')),
-                address: Option.getOrUndefined(Option.flatMap(listener, Struct.get('address'))),
-                activate: Option.getOrUndefined(Option.map(listener, Struct.get('activate'))),
-                gracefulShutdownTimeout: Option.getOrUndefined(exitWindow),
-                configProvider: Option.getOrUndefined(Option.map(job, Struct.get('preferences'))),
-                telemetry: (options) => NodeTelemetry.layerSystem(options).pipe(Layer.provide([UnifiedLog.layer, KernelStatistics.layer])),
-            });
-        },
-        Effect.scoped,
-    ),
+    serve: Effect.fnUntraced(function* <A, E, R, const Settings extends Parameters<typeof Command.withGlobalFlags>[1] = readonly []>({
+        program,
+        registrations,
+        settings,
+        ...server
+    }: {
+        readonly description: string;
+        readonly instructions?: string | undefined;
+        readonly registrations: Layer.Layer<A, E, R>;
+        readonly settings?: Settings | undefined;
+        readonly program?: Readonly<Record<'identifier' | 'version' | 'executable', string>> | undefined;
+    }) {
+        const { longestSide, keyFrames, rows, logEntries } = yield* AutomationTools.Limits;
+        const limits = {
+            longestSide: limitSetting('longest-side', longestSide, 'Longest side in pixels of each image a view returns'),
+            keyFrames: limitSetting('key-frames', keyFrames, 'Most key frames of a recording that names no number'),
+            rows: limitSetting('rows', rows, 'Rows of a collection one read returns'),
+            logEntries: limitSetting('log-entries', logEntries, 'Newest log lines and entries of each kind where diagnostics names no limit'),
+        };
+        const { current } = Context.get(yield* Layer.build(Launchd.layer), Launchd);
+        const job = yield* current;
+        const { identifier, version, executable } = yield* Effect.fromOption(
+            Option.orElse(Option.fromUndefinedOr(program), () => job),
+            () => new Cause.NoSuchElementError('no launch agent runs this program, state its identifier, version and executable in program'),
+        );
+        const exitWindow = Option.map(Option.flatMap(job, Struct.get('exitTimeout')), Duration.divideUnsafe(2));
+        const listener = Option.flatMap(job, ({ sockets }) => Array.findFirst(Record.values(sockets), ({ address }) => Option.isSome(address)));
+        return yield* Cli.serve({
+            ...server,
+            identifier,
+            version,
+            settings: [...Record.values(limits), ...(settings ?? Array.empty<never>())],
+            registrations: registrations.pipe(Layer.provide(Layer.effect(AutomationTools.Limits, Effect.all(limits))), Layer.provideMerge(AutomationClient.layer(executable, Record.getSomes({ forceKillAfter: exitWindow })))),
+            ended: AutomationClient.use(Struct.get('ended')),
+            address: Option.getOrUndefined(Option.flatMap(listener, Struct.get('address'))),
+            activate: Option.getOrUndefined(Option.map(listener, Struct.get('activate'))),
+            gracefulShutdownTimeout: Option.getOrUndefined(exitWindow),
+            configProvider: Option.getOrUndefined(Option.map(job, Struct.get('preferences'))),
+            telemetry: (options) => NodeTelemetry.layerSystem(options).pipe(Layer.provide([UnifiedLog.layer, KernelStatistics.layer])),
+        });
+    }, Effect.scoped),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

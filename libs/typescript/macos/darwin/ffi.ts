@@ -88,9 +88,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         const directory = isSea() ? join(dirname(execPath), '..', 'Frameworks') : UndefinedOr.map(findPackageJSON(import.meta.url), (manifest) => join(dirname(manifest), 'native'));
         const libraries = new Map<string, DynamicLibrary>();
         const library = (image: string) =>
-            isAbsolute(image) || directory === undefined
-                ? libraries.getOrInsertComputed(image, (installed) => libraryStack.use(new ffi.DynamicLibrary(installed)))
-                : bundledImages.getOrInsertComputed(join(directory, relative('@rpath', image)), (installed) => new ffi.DynamicLibrary(installed));
+            isAbsolute(image) || directory === undefined ? libraries.getOrInsertComputed(image, (installed) => libraryStack.use(new ffi.DynamicLibrary(installed))) : bundledImages.getOrInsertComputed(join(directory, relative('@rpath', image)), (installed) => new ffi.DynamicLibrary(installed));
         const resolve = Function.memoize((definition: Definition) => library(definition.image).getFunction<FunctionSignature>(definition.symbol, definition));
         const bind = <const Definitions extends Record.ReadonlyRecord<string, Definition>>(definitions: Definitions) =>
             Struct.map(
@@ -154,10 +152,15 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
                         const keys = new BigUint64Array(count);
                         const values = new BigUint64Array(count);
                         functions.CFDictionaryGetKeysAndValues(dictionary, keys, values);
-                        const pairs = Array.zipWith(keys, values, (key, value) => Option.all([
-                            Option.map(Option.filter(read(key), (item) => Predicate.isString(item) || (leaves.length > 0 && (Predicate.isNumber(item) || Predicate.isBigInt(item)))), String),
-                            read(value),
-                        ]));
+                        const pairs = Array.zipWith(keys, values, (key, value) =>
+                            Option.all([
+                                Option.map(
+                                    Option.filter(read(key), (item) => Predicate.isString(item) || (leaves.length > 0 && (Predicate.isNumber(item) || Predicate.isBigInt(item)))),
+                                    String,
+                                ),
+                                read(value),
+                            ]),
+                        );
                         return Option.map(collect(pairs), Record.fromEntries);
                     },
                 ],
@@ -206,8 +209,8 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
                 (value, _, stack) => create(stack, creating, functions.darwin_cf_number_create_uint64, value),
             ),
             Match.when(Match.bigint, (value) => Result.fail(PlatformError.badArgument({ ...creating, description: `${value} lies outside ${BigInt.asIntN(64, 1n << 63n)} to ${BigInt.asUintN(64, -1n)}` }))),
-            Match.when(Match.number, (value, _, stack) => Number.isFinite(value) ? create(stack, creating, functions.CFNumberCreate, null, kCFNumberFloat64Type, Float64Array.of(value)) : Result.fail(PlatformError.badArgument({ ...creating, description: `property list number ${value} is not finite` }))),
-            Match.when(Predicate.isUint8Array, (bytes, _, stack) => create(stack, creating, functions.CFDataCreate, null, bytes, bytes.byteLength)),
+            Match.when(Match.number, (value, _, stack) => (Number.isFinite(value) ? create(stack, creating, functions.CFNumberCreate, null, kCFNumberFloat64Type, Float64Array.of(value)) : Result.fail(PlatformError.badArgument({ ...creating, description: `property list number ${value} is not finite` })))),
+            Match.when(Predicate.isUint8Array, (data, _, stack) => create(stack, creating, functions.CFDataCreate, null, data, data.byteLength)),
             Match.when(DateTime.isDateTime, (date, _, stack) => create(stack, creating, functions.CFDateCreate, null, (DateTime.toEpochMillis(date) - kCFAbsoluteTimeIntervalSince1970 * 1000) / 1000)),
             Match.when(Array.isArray<PropertyList>, (items, _, stack) => Result.flatMap(createValues(items, stack), (refs) => create(stack, creating, functions.CFArrayCreate, null, refs, refs.length, symbols.kCFTypeArrayCallBacks()))),
             Match.orElse((record, _, stack) =>
@@ -293,16 +296,18 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         Effect.acquireRelease(
             Effect.flatMap(acquire, (resource) => {
                 const { fd } = resource;
-                return Effect.try({
-                    try: () => ({ resource, socket: new Socket({ fd, readable: true, writable: false }) }),
-                    catch: systemError({ ...call, syscall: Socket.name, pathOrDescriptor: fd }),
-                }).pipe(Effect.tapError(() => Effect.sync(() => closeSync(fd))));
+                return Effect.try({ try: () => ({ resource, socket: new Socket({ fd, readable: true, writable: false }) }), catch: systemError({ ...call, syscall: Socket.name, pathOrDescriptor: fd }) }).pipe(Effect.tapError(() => Effect.sync(() => closeSync(fd))));
             }),
-            ({ socket }) => Effect.sync(() => { socket.destroy(); }),
-        ).pipe(Effect.map(({ resource, socket }) => {
-            const read = { ...call, syscall: 'read', pathOrDescriptor: resource.fd };
-            return { ...resource, read, bytes: fromReadable<Buffer, PlatformError.PlatformError>({ evaluate: () => socket, onError: systemError(read), readSize, closeOnDone: false }) };
-        }));
+            ({ socket }) =>
+                Effect.sync(() => {
+                    socket.destroy();
+                }),
+        ).pipe(
+            Effect.map(({ resource, socket }) => {
+                const read = { ...call, syscall: 'read', pathOrDescriptor: resource.fd };
+                return { ...resource, read, bytes: fromReadable<Buffer, PlatformError.PlatformError>({ evaluate: () => socket, onError: systemError(read), readSize, closeOnDone: false }) };
+            }),
+        );
 
     // --- [ERRORS]
 
@@ -342,14 +347,23 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
                 .map((row) => decode(rows.subarray(row * size)))
                 .toArray();
     };
-    static readonly readRows = <E, R>(size: number, ask: (area: Buffer | null) => Effect.Effect<number, E, R>, call: Call = { module: Ffi.key, method: 'readRows' }) =>
-        Effect.gen(function* () {
+    static readonly readRows = Effect.fnUntraced(
+        function* <E, R>(size: number, ask: (area: Buffer | null) => Effect.Effect<number, E, R>, call: Call) {
             const area = Buffer.alloc((yield* ask(null)) + size);
-            const length = yield* ask(area);
-            return yield* area.length - length < size
-                ? Effect.fail(PlatformError.systemError({ _tag: 'UnexpectedEof', ...call, description: `filled ${length} of ${area.length} bytes with rows of ${size}` }))
-                : length % size === 0 ? Effect.succeed(area.subarray(0, length)) : Effect.fail(Ffi.invalidError(call, `${length} bytes end inside a row of ${size}`));
-        }).pipe(Effect.retry({ times: 1, while: (error) => PlatformError.isPlatformError(error) && (error.reason._tag === 'UnexpectedEof' || error.reason.cause === constants.errno.ENOMEM) }));
+            const length = yield* ask(area).pipe(
+                Effect.filterOrFail(
+                    (count) => area.length - count >= size,
+                    (count) => PlatformError.systemError({ _tag: 'UnexpectedEof', ...call, description: `filled ${count} of ${area.length} bytes with rows of ${size}` }),
+                ),
+                Effect.filterOrFail(
+                    (count) => count >= 0 && count % size === 0,
+                    (count) => Ffi.invalidError(call, `${count} bytes do not form rows of ${size}`),
+                ),
+            );
+            return area.subarray(0, length);
+        },
+        Effect.retry({ times: 1, while: (error) => PlatformError.isPlatformError(error) && (error.reason._tag === 'UnexpectedEof' || error.reason.cause === constants.errno.ENOMEM) }),
+    );
     static readonly decodeEnum = <const Name extends string, Value extends number | string>(group: Record.ReadonlyRecord<Name, Value>, value: [NoInfer<Value>] extends [number] ? number : [NoInfer<Value>] extends [string] ? string : never, call: Call): Effect.Effect<Name, PlatformError.PlatformError> =>
         Record.findFirst(group, (member) => Object.is(member, value)).pipe(
             Option.map(([name]) => name),

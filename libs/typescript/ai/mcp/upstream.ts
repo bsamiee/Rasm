@@ -44,7 +44,7 @@ type Offers<P, R> = Stream.Stream<readonly Upstream<P>[], never, R>;
 type OfferedBy<Sources> = Sources extends readonly (infer Source)[] ? Source : Sources;
 type CallArguments = Record.ReadonlyRecord<string, unknown>;
 type Refused = McpSchema.InternalError | McpSchema.InvalidParams;
-type Route<P> = (offers: Array.NonEmptyReadonlyArray<Upstream<P>>, args: CallArguments) => Effect.Effect<Upstream<P>, McpSchema.InvalidParams>;
+type Route<P> = (offers: Array.NonEmptyReadonlyArray<Upstream<P>>, args: CallArguments) => Effect.Effect<Upstream<P>, Refused>;
 type ToolRoutes<P> = Record.ReadonlyRecord<string, { readonly tool: McpSchema.Tool; readonly sources: Array.NonEmptyReadonlyArray<Upstream<P>> }>;
 type Forward<P> = <B, E, R>(id: string, args: CallArguments, use: (source: Upstream<P>) => Effect.Effect<B, E, R>) => Effect.Effect<B, E | Refused, R>;
 

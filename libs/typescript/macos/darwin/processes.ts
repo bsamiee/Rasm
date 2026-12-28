@@ -29,9 +29,15 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             Effect.suspend(() => {
                 const record = Buffer.alloc(kinfo_proc.size);
                 const called = call(method, functions.sysctl, pid);
-                return sysctl(called, Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid))(record).pipe(
-                    Effect.filterOrFail((length) => length === 0 || length === record.length, (length) => Ffi.invalidError(called, `wrote ${length} of ${record.length} bytes`)),
-                    Effect.map((length) => length === 0 ? Option.none() : Option.some(decodeRecord(record))),
+                return sysctl(
+                    called,
+                    Int32Array.of(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid),
+                )(record).pipe(
+                    Effect.filterOrFail(
+                        (length) => length === 0 || length === record.length,
+                        (length) => Ffi.invalidError(called, `wrote ${length} of ${record.length} bytes`),
+                    ),
+                    Effect.map((length) => (length === 0 ? Option.none() : Option.some(decodeRecord(record)))),
                 );
             });
         const list = call('list', functions.sysctl);
@@ -47,7 +53,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             const started = startOf(record);
             return {
                 pid,
-                instance: String(started),
+                instance: started.toString(),
                 started: DateTime.makeUnsafe(Number(started / 1000n)),
                 ppid: record['kp_eproc.e_ppid'],
                 pgid: record['kp_eproc.e_pgid'],
@@ -62,7 +68,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         const verify = ({ pid, instance }: Instance, method: string) =>
             find(pid, method).pipe(
                 Effect.filterOrFail(
-                    Option.exists((record) => String(startOf(record)) === instance),
+                    Option.exists((record) => startOf(record).toString() === instance),
                     () => Ffi.notFoundError(call(method, functions.sysctl, pid), `instance ${instance} of process ${pid} exited`),
                 ),
                 Effect.asVoid,
@@ -101,7 +107,10 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const info = Buffer.alloc(vnode_fdinfowithpath.size);
                 const called = call('openFiles', functions.proc_pidfdinfo, pid);
                 yield* checkErrno(called, () => functions.proc_pidfdinfo(pid, descriptor, PROC_PIDFDVNODEPATHINFO, info, info.length), isUnread).pipe(
-                    Effect.filterOrFail((length) => length === info.length, (length) => Ffi.invalidError(called, `descriptor ${descriptor} wrote ${length} of ${info.length} bytes`)),
+                    Effect.filterOrFail(
+                        (length) => length === info.length,
+                        (length) => Ffi.invalidError(called, `descriptor ${descriptor} wrote ${length} of ${info.length} bytes`),
+                    ),
                 );
                 const file = decodeFile(info);
                 return {
@@ -119,7 +128,7 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
         return {
             list: Effect.gen(function* () {
                 const listed = yield* Effect.forEach(decodeRecords(yield* readTable), (record) => toEntry(record, 'list'));
-                const running = new Map(decodeStarts(yield* readTable).map((record) => [record['kp_proc.p_pid'], String(startOf(record))]));
+                const running = new Map(decodeStarts(yield* readTable).map((record) => [record['kp_proc.p_pid'], startOf(record).toString()]));
                 return listed.filter(({ pid, instance }) => running.get(pid) === instance);
             }),
             instance: read,
@@ -153,7 +162,12 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 yield* zero >= header && start <= area.length ? Effect.void : Effect.fail(Ffi.invalidError(called, `KERN_PROCARGS2 held no complete executable in ${area.length} bytes`));
                 const count = area.readInt32LE();
                 const ends = Array.unfold({ from: start, remaining: count }, ({ from, remaining }) =>
-                    remaining > 0 ? Option.map(Option.liftPredicate(area.indexOf(0, from), (end) => end >= 0), (end) => [end, { from: end + 1, remaining: remaining - 1 }] as const) : Option.none(),
+                    remaining > 0
+                        ? Option.map(
+                              Option.liftPredicate(area.indexOf(0, from), (end) => end >= 0),
+                              (end) => [end, { from: end + 1, remaining: remaining - 1 }] as const,
+                          )
+                        : Option.none(),
                 );
                 yield* ends.length === count ? Effect.void : Effect.fail(Ffi.invalidError(called, `KERN_PROCARGS2 held ${ends.length} strings for ${count} arguments`));
                 const offset = (index: number) => (ends[index - 1] ?? start - 1) + 1;
@@ -163,7 +177,13 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                     get environment() {
                         const from = offset(count);
                         const end = area.indexOf('\0\0', from - 1);
-                        return end === -1 ? Option.none() : Option.some(Record.fromEntries(Array.filterMap(area.toString('utf-8', from, end).split('\0').toReversed(), (variable) => Result.liftPredicate(variable.indexOf('='), (equals) => equals > 0, Function.constVoid).pipe(Result.map((equals) => [variable.slice(0, equals), variable.slice(equals + 1)] as const)))));
+                        return end === -1
+                            ? Option.none()
+                            : Option.some(
+                                  Record.fromEntries(
+                                      Array.filterMap(area.toString('utf-8', from, end).split('\0').toReversed(), (variable) => Result.liftPredicate(variable.indexOf('='), (equals) => equals > 0, Function.constVoid).pipe(Result.map((equals) => [variable.slice(0, equals), variable.slice(equals + 1)] as const))),
+                                  ),
+                              );
                     },
                 };
             }),

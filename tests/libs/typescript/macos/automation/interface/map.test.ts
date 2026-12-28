@@ -403,14 +403,15 @@ describe(InterfaceMap, () => {
     it('learns no route from a step that proved nothing', () => {
         const read = observedMap(newDocument);
         const address = { container: DIALOG, control: UNITS };
-        const unproven = (['unanswered', 'exit', 'unchanged', 'posted', 'delivered'] as const).map((proof) => read.recordRoute({
-            address,
-            outcome: Result.succeed(Action.StepOutcome.make({
-                proof,
-                route: { _tag: 'window', number: 7 },
-                inputDelivery: { posted: 2, processReceipt: proof === 'delivered', receivedEvent: proof === 'delivered' ? 2 : 1, uncertain: proof !== 'delivered' },
-            })),
-        }));
+        const unproven = (
+            [
+                ['unanswered', 1],
+                ['exit', 1],
+                ['unchanged', 1],
+                ['posted', 1],
+                ['delivered', 2],
+            ] as const
+        ).map(([proof, receivedEvent]) => read.recordRoute({ address, outcome: Result.succeed(Action.StepOutcome.make({ proof, route: { _tag: 'window', number: 7 }, inputDelivery: { posted: 2, processReceipt: proof === 'delivered', receivedEvent, uncertain: proof !== 'delivered' } })) }));
         assert.deepStrictEqual(unproven, Array.replicate(read, unproven.length));
         assert.strictEqual(read.recordRoute({ address, outcome: Result.succeed(Action.StepOutcome.make({ proof: 'change' })) }), read);
     });
