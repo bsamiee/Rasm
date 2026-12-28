@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -205,6 +206,30 @@ typedef struct metal_sampled_spectrum {
     SPECTRAL_TABLE
 } metal_sampled_spectrum;
 
+typedef enum lamp_spectrum : uint32_t {
+    lamp_spectrum_color MEANING("Daylight filtered to the color of the lamp"),
+    lamp_spectrum_thermal MEANING("A glowing body at a temperature: filament, flame, ember"),
+    lamp_spectrum_daylight MEANING("A phase of daylight at a color temperature"),
+    lamp_spectrum_sampled MEANING("Power measured at even steps: tube, diode, discharge")
+} lamp_spectrum;
+
+typedef struct fluorescence {
+    packed_float3 color COLOR("Color of the light given off, linear Rec.709");
+    float yield PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Photons given off for each one absorbed");
+    float center PARAMETER(parameter_unit_micrometer, 0.3F, 0.7F, "Wavelength absorbed most") USUAL(0.36F, 0.55F);
+    float width PARAMETER(parameter_unit_micrometer, 0.0F, 0.2F, "Standard deviation of the band absorbed around it") USUAL(0.01F, 0.04F);
+} fluorescence;
+
+typedef struct lamp_emitter {
+    lamp_spectrum spectrum MEANING("Where the power at each wavelength comes from");
+    float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 25000.0F, "Temperature of a glowing body, or the color temperature of daylight") USUAL(1800.0F, 7500.0F);
+    metal_sampled_spectrum sampled MEANING("Power of a measured lamp in any unit, none outside its steps");
+#ifdef __METAL_VERSION__
+    auto fluoresced(const fluorescence body, const float3 radiance) const -> float3;
+#endif
+    SPECTRUM
+} lamp_emitter;
+
 typedef struct metal_color_spectrum {
     packed_float3 coefficients PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Quadratic in wavelength under a sigmoid, constant first");
     SPECTRUM
@@ -270,6 +295,7 @@ static_assert(sizeof(metal_sampled_spectrum) == 72U && sizeof(metal_color_spectr
 static_assert(sizeof(metal_dye) == 16U && sizeof(metal_dielectric) == 112U && sizeof(metal_conductor) == 168U);
 static_assert(sizeof(shading_air_light) == 140U && alignof(shading_air_light) == 4U);
 static_assert(sizeof(metal_film_layer) == 16U && sizeof(metal_grating) == 12U);
+static_assert(sizeof(fluorescence) == 24U && sizeof(lamp_emitter) == 80U && alignof(lamp_emitter) == 4U);
 
 // --- [STANDARDS]
 
@@ -404,8 +430,17 @@ constexpr constant float3 fraunhofer_wavelengths(0.6562725F, 0.5875618F, 0.48613
 constexpr constant float color_span = 0.1F;
 constexpr constant float lobe_reach = 3.0F;
 constexpr constant float3 daylight_luminosity(10.67666F, 0.1930196F, 0.07642117F);
-constexpr constant float2 daylight_grid(0.38F, 0.01F);
+constexpr constant float3 primary_photons(0.937077F, 0.524087F, 0.426177F);
+constexpr constant float2 daylight_grid(0.3F, 0.01F);
 constexpr constant packed_float3 daylight_components[] = {
+    packed_float3(0.04F, 0.02F, 0.0F),
+    packed_float3(6.0F, 4.5F, 2.0F),
+    packed_float3(29.6F, 22.4F, 4.0F),
+    packed_float3(55.3F, 42.0F, 8.5F),
+    packed_float3(57.3F, 40.6F, 7.8F),
+    packed_float3(61.8F, 41.6F, 6.7F),
+    packed_float3(61.5F, 38.0F, 5.3F),
+    packed_float3(68.8F, 42.4F, 6.1F),
     packed_float3(63.4F, 38.5F, 3.0F),
     packed_float3(65.8F, 35.0F, 1.2F),
     packed_float3(94.8F, 43.4F, -1.1F),
@@ -448,6 +483,7 @@ constexpr constant packed_float3 daylight_components[] = {
     packed_float3(68.6F, -11.2F, 7.4F),
     packed_float3(65.0F, -10.4F, 6.8F)
 };
+constexpr constant float2 primary_grid(0.38F, 0.01F);
 constexpr constant packed_float3 primary_spectra[] = {
     packed_float3(0.26293F, 0.0F, 0.73707F),
     packed_float3(0.22034F, 0.0F, 0.77966F),
@@ -629,6 +665,35 @@ inline auto metal_daylight::operator()(const Wavelengths at) const -> float4 {
     return shares * spectral_rows(daylight_components, daylight_grid, at) * (luminance / (luminous_efficacy * metal::dot(shares, daylight_luminosity)));
 }
 
+// --- [LAMPS]
+
+inline auto lamp_emitter::operator()(const Wavelengths at) const -> float4 {
+    switch (spectrum) {
+    case lamp_spectrum_color:
+        return illuminant_d65(at);
+    case lamp_spectrum_thermal:
+        return metal_thermal_emitter{.temperature = temperature, .optical_depth = INFINITY}(at);
+    case lamp_spectrum_daylight:
+        return metal_daylight{.temperature = temperature, .luminance = 1.0F}(at);
+    case lamp_spectrum_sampled: {
+        const float longest = sampled.shortest + sampled.interval * float(sizeof(sampled.values) / sizeof(float) - 1U);
+        return sampled.interval > 0.0F ? metal::select(float4(0.0F), sampled(at), at.length >= sampled.shortest && at.length <= longest) : float4(0.0F);
+    }
+    }
+}
+
+inline auto lamp_emitter::fluoresced(const fluorescence body, const float3 radiance) const -> float3 {
+    constexpr float4 nodes(-2.3344142F, -0.7419638F, 0.7419638F, 2.3344142F);
+    constexpr float4 shares(0.0458759F, 0.4541241F, 0.4541241F, 0.0458759F);
+    const lamp_emitter lamp = *this;
+    const Wavelengths at{body.center + body.width * nodes, 0.0F};
+    const auto filtered = [&] { return luminous_efficacy * illuminant_d65(at) * (radiance * spectral_rows(primary_spectra, primary_grid, at)); };
+    const auto stated = [&] { return safe_div(rec709_luma(radiance), observed(visible_light, lamp).emitted.y) * lamp(at); };
+    const float4 power = spectrum == lamp_spectrum_color ? filtered() : stated();
+    const float absorbed = metal::sqrt(2.0F * M_PI_F) * body.width * metal::dot(shares * power, at.length);
+    return float3(body.color) * (body.yield * safe_div(absorbed, metal::dot(float3(body.color), primary_photons)));
+}
+
 // --- [BANDS]
 
 inline auto Band_spectrum::reflecting(const float3 color) -> Band_spectrum {
@@ -732,7 +797,7 @@ static inline auto dispersed(const uint count, const Tap tap, const metal_workin
     const auto [seen, color, whole, weight] = fold(Steps<(Most + 3U) / 4U>(samples.bundles()), Spread{}, [&](const uint bundle, const Spread held) {
         const Spectral_sample sample = samples(bundle);
         const metal::float4x3 matching = cie_1931_observer(sample.at);
-        const metal::float4x3 primaries = spectral_rows(primary_spectra, daylight_grid, sample.at);
+        const metal::float4x3 primaries = spectral_rows(primary_spectra, primary_grid, sample.at);
         const float4 power = sample.width * illuminant_d65(sample.at);
         return fold(Steps<4U>(), held, [&](const uint lane, const Spread sum) {
             const metal::float2x4 light = weighed(tap(sample.at.length[lane]));
