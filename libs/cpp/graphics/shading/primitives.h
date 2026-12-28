@@ -270,6 +270,23 @@ static inline auto segment_offset(const float2 point, const float2 start, const 
     return reach - edge * (squared > 0.0F ? metal::saturate(metal::dot(reach, edge) / squared) : 0.0F);
 }
 
+template <typename T>
+static inline auto disc_coverage(const T diameter, const float aspect) -> T {
+    const float height = metal::abs(aspect);
+    const T radius = metal::clamp(diameter, T(0.0F), T(metal::length(float2(1.0F, height))));
+    const auto chord = [&](const T distance) { return metal::sqrt(metal::max(radius - distance, T(0.0F)) * (radius + distance)); };
+    const T reach = metal::min(radius, T(1.0F));
+    const T knee = metal::min(chord(T(height)), reach);
+    const auto integrated = [&] {
+        const T low = chord(knee);
+        const T high = chord(reach);
+        const T angle = metal::precise::atan2(low * reach - knee * high, low * high + knee * reach);
+        const T area = knee + safe_div(high * reach - low * knee + radius * radius * angle, T(2.0F * height));
+        return metal::select(metal::saturate(area), reach, knee >= reach);
+    };
+    return metal::all(knee >= reach) ? reach : integrated();
+}
+
 namespace shading {
 
 static inline auto sample_position(const uint2 position) -> float2 { return float2(position) + 0.5F; }
