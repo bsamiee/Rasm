@@ -19,6 +19,7 @@ struct Listed_unit {
     float projection;
     float depth;
     float piece_depth;
+    float standing MEANING("Place within its batch from 0 to 1");
 };
 
 struct Unit_rows {
@@ -46,6 +47,7 @@ struct Unit_rows {
                 .projection = unit.projection,
                 .depth = unit.depth,
                 .piece_depth = unit.piece_depth,
+                .standing = unit.standing - 0.5F,
                 .stock = stock
             };
             each(Steps<material_cell_corners>(count), [&](const uint index) { corners[first + index] = corner(index); });
@@ -112,12 +114,13 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                     level ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F),
                     level ? face : face.yx,
                     drawn.element,
-                    unit.kind,
+                    row_at(laid.bond.kinds, unit.kind).name,
                     drawn.lot,
                     int3(unit.address),
                     unit.projection,
                     unit.whole.high[inward] - unit.whole.low[inward],
-                    unit.piece.high[inward] - unit.piece.low[inward]},
+                    unit.piece.high[inward] - unit.piece.low[inward],
+                    drawn.standing},
                 piece,
                 whole,
                 uint4(unit.low_joints[frame.lanes.x], unit.low_joints[frame.lanes.y], unit.high_joints[frame.lanes.x], unit.high_joints[frame.lanes.y]));
@@ -172,12 +175,13 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                             place.axis,
                             2.0F * (level ? half_extent * scale : (half_extent * scale).yx),
                             own.element,
-                            layout.numbered(place.kind) + 1U,
+                            own.kind,
                             own.lot,
                             int3(int2(metal::floor(place.middle / layout.grid.pitch)), 0),
                             place.rise,
                             laid.sides().z,
-                            laid.sides().z},
+                            laid.sides().z,
+                            own.standing},
                         4U,
                         corner);
                 };
@@ -221,12 +225,13 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                             place.axis,
                             layout.spanned(metal::transpose(rotation(place.axis)), (2.0F * place.half_extent - float2(laid.joint)) * scale),
                             own.element,
-                            layout.numbered(place.kind) + 1U,
+                            own.kind,
                             own.lot,
                             int3(int2(metal::floor(place.middle / layout.grid.pitch)), 0),
                             place.rise,
                             laid.sides().z,
-                            laid.sides().z},
+                            laid.sides().z,
+                            own.standing},
                         part.count,
                         finished);
                 };
