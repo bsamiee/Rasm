@@ -155,9 +155,20 @@ struct Block_rise {
 }
 
 [[kernel]] void imaging_height_fill(
-    metal::texture2d<float, metal::access::read_write> heights [[texture(0)]], metal::texture2d<float, metal::access::sample> coarser [[texture(1)]], constant Relief_domain& domain [[buffer(1)]]) {
+    metal::texture2d<float, metal::access::read_write> heights [[texture(0)]], metal::texture2d<float, metal::access::read> coarser [[texture(1)]], constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const auto around = [&] { return domain_sample(coarser, domain, shading::sample_position(pixel) * float2(texture_extent(coarser)) / float2(texture_extent(heights)), 0.0F); };
+    const auto around = [&] {
+        const float2 at = shading::sample_position(pixel) * float2(texture_extent(coarser)) / float2(texture_extent(heights)) - 0.5F;
+        const float2 base = metal::floor(at);
+        const float2 share = at - base;
+        const float2 sum = unrolled<0, 4>(float2(0.0F), [&](const int index, const float2 held) {
+            const int2 corner(index & 1, index >> 1);
+            const float height = texel(coarser, int2(base) + corner, domain.across, domain.down).r;
+            const float2 weight = metal::select(1.0F - share, share, corner != 0);
+            return present(height) ? held + weight.x * weight.y * float2(height, 1.0F) : held;
+        });
+        return float4(present(sum.x / sum.y, sum.y > 0.0F), 0.0F, 0.0F, 1.0F);
+    };
     present(heights.read(pixel).r) ? void() : heights.write(around(), pixel);
 }
 
