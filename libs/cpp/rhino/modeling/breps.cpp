@@ -637,6 +637,12 @@ extern "C" rhino_status rhino_multi_blend_create(const ON_Geometry* _Nonnull con
 
 namespace {
 
+auto require_sound(const ON_Geometry& piece) -> std::expected<void, values::Rhino_error> {
+    const auto brep = borrowed(ON_Brep::Cast(&piece));
+    const auto proxy = borrowed(ON_SurfaceProxy::Cast(&piece));
+    return require(brep ? brep->IsValidGeometry() : piece.IsValid() && (!proxy || proxy->ON_SurfaceProxy::IsValid()), values::Rhino_error::invalid);
+}
+
 auto refit(const ON_Geometry& geometry, rhino_fit_kind kind, double tolerance) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
     const auto linearize = [&]<typename Geometry>(bool (*fit)(const Geometry&, double, Geometry&)) {
         return values::as<Geometry>(geometry).and_then(
@@ -651,9 +657,10 @@ auto refit(const ON_Geometry& geometry, rhino_fit_kind kind, double tolerance) -
                         return require(RhinoStraightenBrep(staged, tolerance) > 0, values::Rhino_error::declined).transform([&staged] { staged.SetTolerancesBoxesAndFlags(false); });
                     });
                 };
-                return brep ? straighten_brep(*brep) : values::as<ON_Surface>(geometry).and_then([&](const ON_Surface& surface) {
-                    return values::modify(std::unique_ptr<ON_Surface>{surface.DuplicateSurface()}, [&](ON_Surface& staged) { return RhinoMakeG1Surface(staged, tolerance); });
-                });
+                const auto straighten_surface = [&](const ON_Surface& source) {
+                    return values::modify(std::unique_ptr<ON_Surface>{source.DuplicateSurface()}, [&](ON_Surface& staged) { return RhinoMakeG1Surface(staged, tolerance); });
+                };
+                return require_sound(geometry).and_then([&] { return brep ? straighten_brep(*brep) : values::as<ON_Surface>(geometry).and_then(straighten_surface); });
             },
             [&](magic_enum::enum_constant<rhino_fit_kind_linearize>) { return linearize(RhinoMakePiecewiseLinearSurface); },
             [&](magic_enum::enum_constant<rhino_fit_kind_polyline>) { return linearize(RhinoMakePiecewiseLinearCurve); }
@@ -733,7 +740,7 @@ auto unroll(const ON_Geometry& source, double absolute, double relative, const U
             });
     };
     const auto brep = borrowed(ON_Brep::Cast(&source));
-    return brep ? flatten(*brep) : values::as<ON_Surface>(source).and_then([&](const ON_Surface& surface) { return flatten(surface); });
+    return require_sound(source).and_then([&] { return brep ? flatten(*brep) : values::as<ON_Surface>(source).and_then([&](const ON_Surface& surface) { return flatten(surface); }); });
 }
 
 }
