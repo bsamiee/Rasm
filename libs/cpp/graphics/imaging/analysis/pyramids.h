@@ -17,9 +17,14 @@ enum { pyramid_tile_levels = 6U, pyramid_tile_threads = 1U << (pyramid_tile_leve
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Pyramid_reduction : uint32_t { pyramid_reduction_mean, pyramid_reduction_least, pyramid_reduction_greatest, pyramid_reduction_range } Pyramid_reduction;
+typedef enum __attribute__((enum_extensibility(closed))) Pyramid_reduction : uint32_t {
+    pyramid_reduction_mean,
+    pyramid_reduction_least,
+    pyramid_reduction_greatest,
+    pyramid_reduction_range
+} Pyramid_reduction;
 
-typedef enum Pyramid_reading : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Pyramid_reading : uint32_t {
     pyramid_reading_picture MEANING("The four lanes as they are. A mean counts infinite light as the greatest a half holds and what is no number as 0"),
     pyramid_reading_stops MEANING("Base-2 logarithm of light in red, premultiplied by its coverage in alpha. Where nothing is lit, coverage is 0"),
     pyramid_reading_range MEANING("Least and greatest in red and green, as a level of an earlier range holds them")
