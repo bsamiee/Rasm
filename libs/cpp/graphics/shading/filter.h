@@ -27,24 +27,6 @@ template <typename Tap>
     return blur_average(cubic_bspline_taps([&](const float2 point, const float weight) { return tap(point * interval, weight); }, grid, bool2(true)));
 }
 
-template <typename Tap, typename Weight>
-[[gnu::always_inline]] static inline auto blur_karis(const Tap tap, const float2 position, const float2 spacing, const Weight response, const float outer = 2.0F) -> float4 {
-    const auto at = [&](const float x, const float y) { return tap(position + float2(x, y) * spacing, 0.25F); };
-    const auto group = [&](const metal::float2x4 sum, const float weight) { return sum * (weight * response(blur_average(sum))); };
-    const auto middle = at(0.0F, 0.0F);
-    const auto center = at(-1.0F, -1.0F) + at(1.0F, -1.0F) + at(-1.0F, 1.0F) + at(1.0F, 1.0F);
-    const auto surrounded = [&] {
-        const auto left = at(-outer, 0.0F) + middle;
-        const auto right = at(outer, 0.0F) + middle;
-        const auto row = [&](const float y) {
-            const auto axis = at(0.0F, y);
-            return group(left + at(-outer, y) + axis, 0.125F) + group(right + axis + at(outer, y), 0.125F);
-        };
-        return row(-outer) + row(outer);
-    };
-    return blur_average(group(center, 0.5F) + (outer > 0.0F ? surrounded() : group(middle * 4.0F, 0.5F)));
-}
-
 template <typename Tap>
 [[gnu::always_inline]] static inline auto kawase_ring(const Tap tap, const float2 first) -> metal::float2x4 {
     const auto pair = [&](const float2 corner, const float2 axis) { return tap(corner, 2.0F) + tap(axis, 1.0F); };
