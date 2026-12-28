@@ -373,7 +373,7 @@ internal sealed class GltfSource {
         Seq<(string Port, MaterialExpression Value)> Tinted(Vector4 tint) {
             MaterialExpression factor = Value(tint.X, tint.Y, tint.Z, tint.W);
             MaterialExpression color = picture.Match(Some: map => Apply("ND_multiply_color4", slot.Port, map, factor), None: () => factor);
-            return Seq((slot.Port, color)) + (slot.Port is "base_color" or "diffuse" ? Seq(("alpha", Apply("ND_extract_color4", "alpha", color, Value(3)))) : []);
+            return [(slot.Port, color), .. slot.Port is "base_color" or "diffuse" ? Seq(("alpha", Apply("ND_extract_color4", "alpha", color, Value(3)))) : []];
         }
     }
 
