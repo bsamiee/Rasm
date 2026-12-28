@@ -107,7 +107,7 @@ public import SwiftUI
         let source = try textures.content()
         try RenderingError.require(interval.isFinite && interval > 0, .parameters)
         let identifiers = try graph.texture(laying: moved?.identifiers.holding(.data), sampling: .nearest, over: textures, in: frame)
-        let seen: [imaging_motion_blur_role: any MTLTexture] = try graph.textures(laying: [.depth: depth.holding(.data), .behind: behind], over: textures, in: frame)
+        let seen: [imaging_motion_blur_role: any MTLTexture] = try graph.textures(of: [.depth: depth.holding(.data), .behind: behind], over: textures, in: frame)
         let (view, poses) = try Frame_motion(camera, after: previous, covering: source).parted(over: shutter.held, after: Float(interval))
         let motion = try graph.effectTexture(like: source, format: .rgba16Float, label: "Camera.Motion")
         let record = record(behind: view.current.depth, over: frame.context.size(of: source), in: frame).held

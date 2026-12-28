@@ -102,22 +102,19 @@ internal import ShadingLayout
     private func pictures(
         of step: Step, as encoding: metal_pixel_encoding, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> [imaging_print_role: any MTLTexture] {
-        let stated: [imaging_print_role: FieldPicture] =
-            switch step {
-            case .print(_, let pictures): pictures
-            case .scan, .photograph: [:]
+        switch step {
+        case .scan, .photograph: return [:]
+        case .print(_, let pictures):
+            let held = try graph.textures(of: pictures, over: textures, in: frame) { role in
+                switch role {
+                case .picture, .beneath, .back: .picture(encoding)
+                case .stock, .stock_light, .mark: .swatch(encoding)
+                case .bends, .beneath_relief, .strokes, .positions, .normals, .outlines, .artwork: .map()
+                default: .table
+                }
             }
-        let held = try stated.map { role, picture throws(RenderingError) -> (imaging_print_role, (any MTLTexture)?) in
-            let numbers = picture.holding(.data)
-            return switch role {
-            case .picture, .beneath, .back: (role, try graph.texture(laying: picture, as: encoding, over: textures, in: frame))
-            case .stock, .stock_light, .mark: (role, try graph.texture(of: picture, as: encoding, over: textures, in: frame))
-            case .bends, .beneath_relief, .strokes, .positions, .normals, .outlines: (role, try graph.texture(laying: numbers, over: textures, in: frame))
-            case .artwork: (role, try graph.texture(laying: numbers, over: textures, in: frame)?.planes())
-            default: (role, try graph.texture(of: numbers, over: textures, in: frame))
-            }
+            return try held.mapKeyedValues { role, picture throws(RenderingError) in try role == .artwork ? picture.planes() : picture }
         }
-        return Dictionary(uniqueKeysWithValues: held).compactMapValues(\.self)
     }
 
     private func passes(

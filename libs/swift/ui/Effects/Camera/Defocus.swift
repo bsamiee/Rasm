@@ -65,7 +65,7 @@ internal import ShadingLayout
         let record = record(over: frame.context.size(of: source), in: frame, share: share.value).held
         let depth = try amount.meters.map { meters throws(RenderingError) in try graph.picture(of: meters, over: textures, in: frame) }
         let own: [imaging_defocus_role: (any MTLTexture)?] = [.depth: depth, .share: share.picture, .aperture: try graph.texture(of: opening, over: textures, in: frame)]
-        let beside: [imaging_defocus_role: any MTLTexture] = try graph.textures(laying: [.behind: behind, .grain: grain], over: textures, in: frame)
+        let beside: [imaging_defocus_role: any MTLTexture] = try graph.textures(of: [.behind: behind, .grain: grain], over: textures, in: frame)
         let measures = own.compactMapValues(\.self).merging(beside) { own, _ in own }
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(record.plan(of: input, reading: measures, into: output))]
