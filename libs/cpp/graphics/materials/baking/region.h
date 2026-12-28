@@ -306,8 +306,8 @@ MEANING("Means of a measured property over each piece of a surface, a square of 
         const uint side = table.get_height();
         const auto texel = [&](const uint entry) { return uint2(entry % side, entry / side); };
         const auto holder = [&](const uint entry) {
-            const uint2 halves(table.read(texel(entry)).xy);
-            return halves.x | (halves.y << 16U);
+            const float4 stored = table.read(texel(entry));
+            return uint(stored.x) | (uint(stored.y) << 16U);
         };
         const auto probed = [&] {
             return fold(
