@@ -306,7 +306,7 @@ internal static class ToneScope {
                                       where !workspace.Picture.LevelsPending && selected.Signal == signal
                                       from cell in WaveformAt(levels, signal, workspace.View.Spot, includeFootprints: false)
                                       let place = new Vector2((cell.Index % plot.Columns + 0.5f) / plot.Columns, (cell.Index / plot.Columns + 0.5f) / plot.Rows)
-                                      select new LinkedCursor(place) { Channel = channel, Point = new SeriesPoint(s_field, new DataPoint(cell.Index, place)) { Key = cell.Key } };
+                                      select new LinkedCursor { At = place, Channel = channel, Point = (s_field, new DataPoint(cell.Index, place), cell.Key) };
         return new Chart(new Series(Words(read.X) + " / " + Words(read.Y), plot) { Key = s_field, Role = s_signal, Color = ink }) {
             Plane = axes,
             Channel = scope is VideoScope.Waveform ? channel : None,
