@@ -14,8 +14,12 @@ internal import Testing
 
 @MainActor @Observable private final class Catalog {
     var sections: [[IndexPath]] = []
-    var visible: [UUID: IndexPath] = [:]
+    private(set) var detail: (mount: UUID, pane: IndexPath)?
     var width: CGFloat?
+
+    var lastPane: IndexPath? { sections.last { !$0.isEmpty }?.last }
+
+    func show(_ pane: IndexPath?, from mount: UUID) { detail = pane.map { (mount, $0) } ?? detail.flatMap { $0.mount == mount ? nil : $0 } }
 }
 
 private struct Pane: View {
@@ -27,8 +31,8 @@ private struct Pane: View {
 
     var body: some View {
         let current = navigation?.isCurrent != false ? pane : nil
-        Text(verbatim: "\(pane.section).\(pane.item)").onAppear { catalog.visible[mount] = current }.onChange(of: current) { _, current in catalog.visible[mount] = current }.onDisappear {
-            catalog.visible[mount] = nil
+        Text(verbatim: "\(pane.section).\(pane.item)").onAppear { catalog.show(current, from: mount) }.onChange(of: current) { _, current in catalog.show(current, from: mount) }.onDisappear {
+            catalog.show(nil, from: mount)
         }
     }
 }
@@ -37,8 +41,7 @@ private struct Shell: View {
     let catalog: Catalog
 
     var body: some View {
-        let selection = catalog.sections.last { !$0.isEmpty }?.last
-        SettingsShell(selection: selection.map(Binding<IndexPath>.constant), isSearchable: false) {
+        SettingsShell(selection: catalog.lastPane.map(Binding<IndexPath>.constant), isSearchable: false) {
             ForEach(catalog.sections.enumerated(), id: \.offset) { index, panes in
                 Section("\(index)") { ForEach(panes, id: \.self) { pane in Pane(pane: pane, catalog: catalog).settingsPane("\(index).\(pane.item)", systemImage: "gear", id: pane) } }
             }
@@ -64,10 +67,10 @@ private struct Shell: View {
             try await watchdog.run(mutation) {
                 catalog.sections = counts.enumerated().map { section, count in (0..<count).map { IndexPath(item: $0, section: section) } }
                 let panes = catalog.sections.joined()
-                let expected = Set(panes.suffix(1))
+                let expected = catalog.lastPane
                 window.setContentSize(size)
                 window.layoutIfNeeded()
-                try #require(await Observations { catalog.width == size.width && Set(catalog.visible.values) == expected }.contains(true))
+                try #require(await Observations { catalog.width == size.width && catalog.detail?.pane == expected }.contains(true))
                 window.layoutIfNeeded()
                 let sidebar = table(in: host)
                 let rows = sidebar?.numberOfRows ?? 0

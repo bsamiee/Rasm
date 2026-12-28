@@ -994,11 +994,11 @@ public actor WindowController: Service {
             case let started?: started.revision
             case nil: throw WindowControlError.layoutNotFound(id.rawValue.uuidString)
             }
-        func report(_ placement: WorkspacePlacementProgress) -> Bool {
+        @Sendable func report(_ placement: WorkspacePlacementProgress) -> Bool {
             onProgress(placement)
             return placement.pending == 0
         }
-        _ = await updates.first { $0.revision == revision && report($0) }
+        _ = await updates.first { @Sendable placement in placement.revision == revision && report(placement) }
         try WindowControlError.checkCancellation()
     }
 

@@ -298,7 +298,7 @@ struct WindowServerSession: Sendable {
             } catch { return (await apply(motion: .instant, excluding: gone, sources: sources), [error]) }
 
             pictures?.show()
-            let stopped = await eased.steps(clock: clock).first { progress in
+            let stopped = await eased.steps(clock: clock).first { @MainActor @Sendable progress in
                 do throws(WindowServerError) {
                     try WindowServerError.checkCancellation()
                     try refresh(at: progress)

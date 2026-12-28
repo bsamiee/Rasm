@@ -367,7 +367,7 @@ public enum AutomationServer: Sendable {
             } catch .cancelled { return }
         }
         var app = AppLifecycle(scopes: [AutomationRequest.self]) { serving ? [service] : [] }
-        app.loginItems = serving ? nil : { $0 }
+        app.loginItems = serving ? nil : { @MainActor @Sendable services in services }
         app.disclaimsResponsibility = serving
         app.main()
     }
