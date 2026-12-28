@@ -169,12 +169,9 @@ internal static class MaskTool {
     }
 
     private static Option<PictureKind> Preview(Workspace workspace, GradedFrame frame, Guid effect, Coverage coverage, bool dim = true)
-        => Some<PictureKind>(coverage switch {
-            { Layers.IsEmpty: true } => new PictureKind.Graded(workspace.EffectiveStack),
-            var supported when supported.Needs.Guides.ForAll(guide => frame.Source.Roles.Exists(held => held == guide))
-                => new PictureKind.Isolated(workspace.EffectiveStack, supported, DimOutside: dim, CoverageControls.Outline) { Effect = Some(effect) },
-            _ => new PictureKind.Graded(workspace.EffectiveStack),
-        });
+        => Some<PictureKind>(!coverage.Layers.IsEmpty && coverage.Needs.Guides.ForAll(guide => frame.Source.Roles.Exists(held => held == guide))
+            ? new PictureKind.Isolated(workspace.EffectiveStack, coverage, DimOutside: dim, CoverageControls.Outline) { Effect = Some(effect) }
+            : new PictureKind.Graded(workspace.EffectiveStack));
 
     private static Key PartKey(PictureTool.Part tool) => new Key.Ordinal((uint)tool.Occurrence).Under(new Key.Named(tool.By.Caption))
         .Under(new Key.Named(nameof(PictureTool.Part))).Under(PanelInterface.KeyOf(tool.Effect));
