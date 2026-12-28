@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using System.Numerics.Tensors;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
@@ -22,10 +21,10 @@ public enum PolarUnrolling {
 
 public sealed record RadialWarp([property: Description("Swelling of the middle above 0, pinching below")][property: Range(-1f, 1f)] float Swell = 0f)
     : IEffect<RadialWarp> {
-    [Description("Middle as a share of the picture")] public Vector2 Center { get; init; } = new(0.5f);
+    [Description("Middle as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
     [Description("Distance from the middle at which turn and swell end")] public ShortSideLength Radius { get; init; } = ShortSideLength.Create(0.5f);
 
-    [Description("Shares of across and down that turn and swell leave alone. One of them whole gives a cylinder in place of a ball")] public Vector2 Held { get; init; }
+    [Description("Shares of across and down that turn and swell leave alone. One of them whole gives a cylinder in place of a ball")][Usual(0d, 1d)] public Vector2 Held { get; init; }
     [Description("Turn at the middle")][Usual(-double.Tau, double.Tau)] public Angle Turn { get; init; } = Angle.Zero;
 
     [Description("How far out the turn holds before it dies away, 0 for the same turn up to the radius")][Range(0f, 100f)] public float Falloff { get; init; } = 1f;
@@ -51,31 +50,26 @@ public sealed record RadialWarp([property: Description("Swelling of the middle a
             && ((float)Radius is 0f || (Swell is 0f && Turn == Angle.Zero));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Fault.Unless(
-                TensorPrimitives.IsFiniteAll([Center.X, Center.Y, Held.X, Held.Y, (float)Turn.Radians, (float)ArmAngle.Radians, (float)MirrorAngle.Radians, (float)Feather.Revolutions])
-                    && Swell is >= -1f and <= 1f && Falloff is >= 0f and <= 100f && Arms is >= 0 and <= 1000 && Mirrors is >= 0 and <= 1000
-                    && Zoom is >= -24f and <= 24f,
-                ImagingReason.Range, this)
-            .Map(_ => new Warp(new WarpMap.Drawn(this)) {
-                Sampler = Wound && Sampler.Across == WrapMode.Mirror ? Sampler with { Across = WrapMode.Periodic } : Sampler,
-                Seam = Wound ? (float)Feather.Revolutions : 0f,
-            }.Result);
+        => new Warp(new WarpMap.Drawn(this)) {
+            Sampler = Wound && Sampler.Across == WrapMode.Mirror ? Sampler with { Across = WrapMode.Periodic } : Sampler,
+            Seam = Wound ? (float)Feather.Revolutions : 0f,
+        }.Result;
 
     private bool Wound => Unrolling is PolarUnrolling.Disc;
 }
 
-public sealed record WaveWarp([property: Range(1, 64)] int Count = 5, float MinAmplitude = 1f / 7f, [property: Usual(0d, 2d)] float MaxAmplitude = 1f, float Rate = 0f, int Seed = 0)
+public sealed record WaveWarp([property: Range(1, 64)] int Count = 5, [property: Usual(0d, 2d)] float MinAmplitude = 1f / 7f, [property: Usual(0d, 2d)] float MaxAmplitude = 1f, [property: Usual(-2d, 2d)] float Rate = 0f, int Seed = 0)
     : IEffect<WaveWarp> {
-    [Description("Middle of the waves as a share of the picture")] public Vector2 Center { get; init; } = new(0.5f);
+    [Description("Middle of the waves as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
     [Description("Exponential decay per short side from the center of the waves")][Range(0f, float.MaxValue)] public float Decay { get; init; }
 
     [Description("Turn of the movement in waves that run in rings, 0 along the spoke and 90 degrees around it. None runs straight waves")]
     public Option<Angle> Ring { get; init; }
-    [Description("Radius within which rings move the picture")] public ShortSideLength Radius { get; init; } = ShortSideLength.Create(0.5f);
+    [Description("Radius within which rings move the picture")][Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength Radius { get; init; } = ShortSideLength.Create(0.5f);
     public WaveProfile Profile { get; init; } = WaveProfile.Sine;
-    public ShortSideLength MinWavelength { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
-    public ShortSideLength MaxWavelength { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(120d));
-    public Vector2 Amount { get; init; } = new(0.006f);
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength MinWavelength { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength MaxWavelength { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(120d));
+    [Usual(0d, 0.05d)] public Vector2 Amount { get; init; } = new(0.006f);
     public Angle Direction { get; init; } = Angle.Zero;
     public Angle Spread { get; init; } = Angle.Zero;
     public Angle Phase { get; init; } = Angle.Zero;
@@ -93,16 +87,10 @@ public sealed record WaveWarp([property: Range(1, 64)] int Count = 5, float MinA
     public EffectNeeds Needs => Idle || Rate is 0f ? EffectNeeds.None : Clock.Needs;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Fault.Unless(
-                Count is >= 1 and <= 64 && float.IsNormal(MinWavelength) && float.IsNormal(MaxWavelength) && Decay is >= 0f and < float.PositiveInfinity
-                    && TensorPrimitives.IsFiniteAll([
-                        Center.X, Center.Y, MinAmplitude, MaxAmplitude, Amount.X, Amount.Y, Rate, (float)Direction.Radians, (float)Spread.Radians, (float)Phase.Revolutions])
-                    && Ring.ForAll(turn => float.IsNormal(Radius) && float.IsFinite((float)turn.Radians)),
-                ImagingReason.Range, this)
-            .Map(_ => new Warp(new WarpMap.Drawn(this with {
-                Phase = Angle.FromRevolutions(double.Ieee754Remainder((double)Phase.Revolutions - Rate * Clock.At(context).Held.TotalSeconds, 1d)),
-                Rate = 0f,
-            }, context.Seeded(Seed))) { Sampler = Sampler }.Result);
+        => new Warp(new WarpMap.Drawn(this with {
+            Phase = Angle.FromRevolutions(double.Ieee754Remainder((double)Phase.Revolutions - Rate * Clock.At(context).Held.TotalSeconds, 1d)),
+            Rate = 0f,
+        }, context.Seeded(Seed))) { Sampler = Sampler }.Result;
 }
 
 public sealed record Turbulence(int Seed = 0) : IEffect<Turbulence>, IDomains<Turbulence> {
@@ -113,7 +101,7 @@ public sealed record Turbulence(int Seed = 0) : IEffect<Turbulence>, IDomains<Tu
     public NoiseSource Noise { get; init; } = new(
         NoiseBasis.Perlin.Default, ShortSideLength.Create(0.05f), ShortSideLength.Create(0.022f), DriftX: 0f, DriftY: 0.35f, Evolution: 0.35f);
 
-    [Description("Horizontal and vertical displacement in short sides")] public Vector2 Amount { get; init; } = new(0.008f, 0.007f);
+    [Description("Horizontal and vertical displacement in short sides")][Usual(0d, 0.05d)] public Vector2 Amount { get; init; } = new(0.008f, 0.007f);
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.MinValue };
 
     public Sampler Sampler { get; init; } = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp);
@@ -137,9 +125,8 @@ public sealed record Turbulence(int Seed = 0) : IEffect<Turbulence>, IDomains<Tu
     public EffectNeeds Needs => !Idle && Noise.Animated ? Clock.Needs : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from noise in Noise.Validated()
-           from valid in Fault.Unless(Vector2.AllWhereAllBitsSet(Vector2.IsFinite(Amount)), ImagingReason.Range, Amount)
-           select new Warp(new WarpMap.Drawn(this, context.Seeded(Seed), noise.Animated ? Clock.At(context).Held.TotalSeconds : 0d)) { Sampler = Sampler }.Result;
+        => Noise.Validated().Map(noise =>
+            new Warp(new WarpMap.Drawn(this, context.Seeded(Seed), noise.Animated ? Clock.At(context).Held.TotalSeconds : 0d)) { Sampler = Sampler }.Result);
 }
 
 public sealed record EdgeCurl(
@@ -153,22 +140,18 @@ public sealed record EdgeCurl(
     public bool Idle => Curl is 0f && Pinch is 0f;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Fault.Unless(Band is > 0f and <= 0.5f && Curl is >= -10f and <= 10f && Pinch is >= -1f and <= 1f, ImagingReason.Range, this)
-            .Map(_ => new Warp(new WarpMap.Drawn(this)) { Sampler = Sampler }.Result);
+        => new Warp(new WarpMap.Drawn(this)) { Sampler = Sampler }.Result;
 }
 
 public sealed record BrushStroke(
     [property: Description("Doublings by which the middle shrinks above 0 and grows below")][property: Range(-16f, 16f)] float Pressure = 0f,
     [property: Description("How early the brush softens toward its rim, 0 for a hard one")][property: Range(0f, 100f)] float Falloff = 2f) {
-    [Description("Middle of the way the brush went, as a share of the picture")] public Vector2 Center { get; init; } = new(0.5f);
-    [Description("Way the brush moved while it pressed, in short sides")] public Vector2 Travel { get; init; }
+    [Description("Middle of the way the brush went, as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
+    [Description("Way the brush moved while it pressed, in short sides")][Usual(-0.5d, 0.5d)] public Vector2 Travel { get; init; }
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(0.2f);
     [Description("Angle the middle turns")] public Angle Turn { get; init; } = Angle.Zero;
 
     internal bool Idle => (float)Radius is 0f || (this is { Pressure: 0f, Travel: { X: 0f, Y: 0f } } && Turn == Angle.Zero);
-
-    internal bool IsValid
-        => TensorPrimitives.IsFiniteAll([Center.X, Center.Y, Travel.X, Travel.Y, (float)Turn.Radians]) && Pressure is >= -16f and <= 16f && Falloff is >= 0f and <= 100f;
 }
 
 public sealed record Liquify : IEffect<Liquify> {
@@ -180,7 +163,5 @@ public sealed record Liquify : IEffect<Liquify> {
     public bool Idle => Strokes.ForAll(static stroke => stroke.Idle);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Strokes.Filter(static stroke => !stroke.Idle)
-            .Traverse(static stroke => Fault.Unless(stroke.IsValid, ImagingReason.Range, stroke).Map(_ => stroke)).As()
-            .Map(drawn => new Warp(new WarpMap.Drawn(this with { Strokes = drawn })) { Sampler = Sampler }.Result);
+        => new Warp(new WarpMap.Drawn(this with { Strokes = Strokes.Filter(static stroke => !stroke.Idle) })) { Sampler = Sampler }.Result;
 }

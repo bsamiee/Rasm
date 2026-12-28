@@ -94,14 +94,13 @@ public sealed record PixelSort(
     [Range(0f, 1f)] public float Share { get; init; } = 1f;
 
     [Description("Maximum random shift of the sort thresholds on each row, in the selected key's units")]
-    public float Jitter { get; init; }
+    [Range(0d, double.PositiveInfinity), Usual(0d, 0.5d)] public float Jitter { get; init; }
 
     public int Seed { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Fault.Unless(Jitter is >= 0f and < float.PositiveInfinity && Raggedness is >= 0f and <= 1f && Share is >= 0f and <= 1f, ImagingReason.Range, (Jitter, Raggedness, Share))
-            .Map(_ => Some<EffectResult>(new Picture.Sorted(input, new SortOrder.Spans(Key, context.Encoding, Low, High) {
-                Stops = Stops, Heading = Heading, Descending = Descending, Jitter = Jitter, Raggedness = Raggedness, Share = Share, Seed = Seed,
-                Length = Length.Map(length => int.Max(2, (int)double.Round(length.Pixels(context.Extent), MidpointRounding.ToEven))).IfNone(0),
-            })));
+        => Some<EffectResult>(new Picture.Sorted(input, new SortOrder.Spans(Key, context.Encoding, Low, High) {
+            Stops = Stops, Heading = Heading, Descending = Descending, Jitter = Jitter, Raggedness = Raggedness, Share = Share, Seed = Seed,
+            Length = Length.Map(length => int.Max(2, (int)double.Round(length.Pixels(context.Extent), MidpointRounding.ToEven))).IfNone(0),
+        }));
 }

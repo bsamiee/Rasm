@@ -84,7 +84,7 @@ public sealed record LineEngraving : IEffect<LineEngraving>, IDomains<LineEngrav
         DomainRule.Of(static (LineEngraving state) => state.Map, static _ => EffectFiles.Picture),
     ];
 
-    [Usual(0.002d, 0.03d)] public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true), Usual(0.002d, 0.03d)] public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
     public Hatch_layer First { get; init; } = MediaTypes.hatch_layer_engraved;
     public Hatch_layer Crossing { get; init; } = MediaTypes.hatch_layer_engraved_crossing;
     public Unicolour Ink { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);
@@ -96,7 +96,7 @@ public sealed record LineEngraving : IEffect<LineEngraving>, IDomains<LineEngrav
     [Description("Share in which lines swell until they lay as much ink as the picture is dark")]
     [Range(0f, 1f)] public float Toning { get; init; }
 
-    public float Bend { get; init; } = 1f;
+    [Usual(0d, 2d)] public float Bend { get; init; } = 1f;
     public Option<string> Map { get; init; }
     public EngravingRelief Relief { get; init; } = EngravingRelief.Height;
 
@@ -104,8 +104,7 @@ public sealed record LineEngraving : IEffect<LineEngraving>, IDomains<LineEngrav
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = new(context.Working, new Transfer.Linear());
-        return from valid in Fault.Unless((float)Spacing > 0f && float.IsFinite(Bend), ImagingReason.Range, (Spacing, Bend))
-               from map in Map.Traverse(context.Image).As()
+        return from map in Map.Traverse(context.Image).As()
                let spacing = float.Max(1f, (float)Spacing.Pixels(context.Canvas))
                let drawn = new Picture.Filtered(input.Converted(context.Encoding, light), new ImageFilter.Hatched(
                    [First with { spacing = spacing }, Crossing with { spacing = spacing }], context.Working.Linear(Ink), context.Working.Linear(Paper), context.Working) {

@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.IO.Hashing;
 using System.Numerics;
-using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -17,13 +16,13 @@ namespace Rasm.Imaging.Warping;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record AffineTransform([property: Range(0f, float.MaxValue, MinimumIsExclusive = true), Usual(0.5d, 2d)] float Zoom = 1f) : IEffect<AffineTransform> {
-    public Vector2 Offset { get; init; } = Vector2.Zero;
+    [Usual(-0.5d, 0.5d)] public Vector2 Offset { get; init; } = Vector2.Zero;
     public Angle Rotation { get; init; } = Angle.Zero;
-    public Vector2 Stretch { get; init; } = Vector2.One;
-    [Range(-double.Pi / 2d, double.Pi / 2d)] public Angle SkewX { get; init; } = Angle.Zero;
-    [Range(-double.Pi / 2d, double.Pi / 2d)] public Angle SkewY { get; init; } = Angle.Zero;
+    [Range(0f, float.MaxValue, MinimumIsExclusive = true), Usual(0.5d, 2d)] public Vector2 Stretch { get; init; } = Vector2.One;
+    [Range(-double.Pi / 2d, double.Pi / 2d, MinimumIsExclusive = true, MaximumIsExclusive = true)] public Angle SkewX { get; init; } = Angle.Zero;
+    [Range(-double.Pi / 2d, double.Pi / 2d, MinimumIsExclusive = true, MaximumIsExclusive = true)] public Angle SkewY { get; init; } = Angle.Zero;
     public UnitPoint Pivot { get; init; } = UnitPoint.Center;
-    public Vector2 Travel { get; init; } = Vector2.Zero;
+    [Usual(-0.5d, 0.5d)] public Vector2 Travel { get; init; } = Vector2.Zero;
     public Angle Turn { get; init; } = Angle.Zero;
     public Shake Shake { get; init; } = Shake.Default;
     public Shutter Shutter { get; init; } = Shutter.Instant;
@@ -40,16 +39,11 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
         double open = Shutter.Seconds.TotalSeconds + Shutter.Read;
         bool swept = (Travel, Turn, Zoom) != (Vector2.Zero, Angle.Zero, 1f) || (!Shake.Still && open > 0d);
         Matrix4x4 rest = Back(Offset, (float)Rotation.Radians, Stretch, new Vector2((float)SkewX.Radians, (float)SkewY.Radians));
-        return Fault.Unless(
-                TensorPrimitives.IsFiniteAll([Offset.X, Offset.Y, (float)Rotation.Radians, Travel.X, Travel.Y, (float)Turn.Radians]) && float.IsNormal(Zoom) && Zoom > 0f
-                    && Vector2.GreaterThanAll(Stretch, Vector2.Zero) && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(Vector2.One / Stretch) & Vector2.IsFinite(Stretch))
-                    && double.Abs((double)SkewX.Radians) < double.Pi / 2d && double.Abs((double)SkewY.Radians) < double.Pi / 2d && Shake.IsValid,
-                ImagingReason.Range, this)
-            .Map(_ => (Warp.Exposed(Shutter, swept ? Moments(extent, open) : 1, (share, seconds) => {
-                Matrix4x4 moved = Back(Travel * (float)share, (float)((double)Turn.Radians * share), new Vector2(float.Pow(Zoom, (float)share)), Vector2.Zero)
-                    * (Shake.Still ? rest : Shake.At(start + seconds, context.Seeded(Shake.Seed), extent) * rest);
-                return moved.IsIdentity ? [] : [new WarpMap.Homography(moved)];
-            }) with { Sampler = Sampler }).Result);
+        return (Warp.Exposed(Shutter, swept ? Moments(extent, open) : 1, (share, seconds) => {
+            Matrix4x4 moved = Back(Travel * (float)share, (float)((double)Turn.Radians * share), new Vector2(float.Pow(Zoom, (float)share)), Vector2.Zero)
+                * (Shake.Still ? rest : Shake.At(start + seconds, context.Seeded(Shake.Seed), extent) * rest);
+            return moved.IsIdentity ? [] : [new WarpMap.Homography(moved)];
+        }) with { Sampler = Sampler }).Result;
 
         Matrix4x4 Back(Vector2 offset, float turn, Vector2 scale, Vector2 skew) {
             Vector2 pivot = extent.Point(Pivot.Vector);
@@ -74,7 +68,7 @@ public sealed record Shake(
     [Description("Slow changes of direction per second")][Range(0f, 1000f), Usual(0d, 2d)] public float Sway { get; init; } = 0.8f;
     [Description("Share of motion at the faster rate")][Range(0f, 1f)] public float Tremor { get; init; } = 0.25f;
     [Description("Share of roll following horizontal sway")][Range(0f, 1f)] public float Coupling { get; init; } = 0.5f;
-    [Description("Short sides the picture commonly strays, rarely past three times as far")] public Vector2 Amplitude { get; init; } = Vector2.Zero;
+    [Description("Short sides the picture commonly strays, rarely past three times as far")][Usual(0d, 0.05d)] public Vector2 Amplitude { get; init; } = Vector2.Zero;
     [Description("Angle it commonly turns, rarely past three times as far")] public Angle Rotation { get; init; } = Angle.Zero;
     [Description("Layers of motion, each twice as fast as the one before")][Range(1, 8)] public int Layers { get; init; } = 3;
     [Description("Size of a layer over the one below it")][Range(0f, 1f)] public float Roughness { get; init; } = 0.5f;
@@ -83,10 +77,6 @@ public sealed record Shake(
     public static Shake Default { get; } = new();
 
     public bool Still => (Amplitude, Rotation, Zoom) == (Default.Amplitude, Default.Rotation, Default.Zoom);
-
-    internal bool IsValid
-        => Still || (TensorPrimitives.IsFiniteAll([(float)Rotation.Radians, Amplitude.X, Amplitude.Y]) && Rate is >= 0f and <= 1000f && Sway is >= 0f and <= 1000f
-            && Tremor is >= 0f and <= 1f && Coupling is >= 0f and <= 1f && Roughness is >= 0f and <= 1f && Layers is >= 1 and <= 8 && Zoom > 0f && float.IsNormal(Zoom));
 
     [Description("Takes a pixel of the shaken picture to the still one, a number of seconds in")]
     internal Matrix4x4 At(double seconds, HashSeed seed, PixelExtent extent)

@@ -29,9 +29,8 @@ public sealed record LensProfile([property: Usual(0d, 0.15d)] double Dispersion 
     public bool Idle => this is { Dispersion: 0d, Lens: { K1: 0d, K2: 0d, P1: 0d, P2: 0d, K3: 0d } };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Fault.Unless(double.IsFinite(Dispersion) && Order is >= 0f and <= 8f && Fit is >= 0f and <= 1f && Squeeze is >= 0.5f and <= 2f, ImagingReason.Range, (Dispersion, Order, Fit, Squeeze))
-            .Map(_ => context.Camera.Bind(static camera => camera.Rectilinear)
-                .Bind(rendering => new Warp(Map(rendering)) { Sampler = Sampler, Fringe = Dispersion is 0d ? None : Some(Fringe(rendering)) }.Result));
+        => context.Camera.Bind(static camera => camera.Rectilinear)
+            .Bind(rendering => new Warp(Map(rendering)) { Sampler = Sampler, Fringe = Dispersion is 0d ? None : Some(Fringe(rendering)) }.Result);
 
     [Description("Way between the picture a perfect lens gives and the one this lens gives")]
     public WarpMap.Lens Map(Projection.Rectilinear rendering) {

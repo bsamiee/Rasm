@@ -133,7 +133,7 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
                 from width in lines.Width.Traverse(value => context.Varied(input, value)).As()
                 let ink = context.Encoded(lines.Line)
                 let fill = lines.Fill.Map(context.Encoded)
-                from tone in lines.Toned(input, context, fill, ink, Softening)
+                let tone = lines.Toned(input, context, fill, ink, Softening)
                 let strength = Operator == EdgeOperator.Canny && lines.WidthByStrength > 0f
                     ? Some(EdgeOperator.Sobel.Detected(input, Source, context.Working, Softening.Pixels(context.Canvas)))
                     : None
@@ -159,20 +159,19 @@ public sealed record EdgeLines([property: Usual(0.02d, 0.5d)] float Threshold = 
     public float WidthByStrength { get; init; }
     public Option<Varying<ShortSideLength>> Width { get; init; } = Some<Varying<ShortSideLength>>(ShortSideLength.Create(PixelExtent.Reference.Share(1d)));
 
-    internal Fin<Option<Picture>> Toned(Picture input, EffectContext context, Option<SignalLight> fill, SignalLight ink, Option<ShortSideLength> softening)
-        => ToneStrength is 0f || fill.IsNone ? Option<Picture>.None
-            : Fault.Unless(ToneStrength is >= 0f and <= 1f, ImagingReason.Range, ToneStrength).Map(_ => fill.Map<Picture>(paper => {
-                Picture luminance = new Picture.Positional(new Picture.Point(input.Straight, context.Signal.Decode),
-                    new PositionalOperation.EdgeSource(EdgeChannel.Luma, context.Working));
-                Picture bounded = new Picture.Point(luminance, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
-                double sigma = (ToneSoftening || softening).Pixels(context.Canvas);
-                Picture field = sigma is 0d ? bounded : new Picture.Filtered(bounded, new ImageFilter.Gaussian(sigma, WrapMode.Mirror));
-                Vector3 start = paper.Linear.AsVector3();
-                Vector3 span = ToneStrength * (ink.Linear.AsVector3() - start);
-                return new Picture.Point(field, ColorTransform.Of([
-                    new ColorTransform.Affine(Gamut.Columns(rgb => rgb.X * span) with { Translation = start }), paper.Encoding,
-                ]));
-            }));
+    internal Option<Picture> Toned(Picture input, EffectContext context, Option<SignalLight> fill, SignalLight ink, Option<ShortSideLength> softening)
+        => fill.Filter(_ => ToneStrength is not 0f).Map<Picture>(paper => {
+            Picture luminance = new Picture.Positional(new Picture.Point(input.Straight, context.Signal.Decode),
+                new PositionalOperation.EdgeSource(EdgeChannel.Luma, context.Working));
+            Picture bounded = new Picture.Point(luminance, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
+            double sigma = (ToneSoftening || softening).Pixels(context.Canvas);
+            Picture field = sigma is 0d ? bounded : new Picture.Filtered(bounded, new ImageFilter.Gaussian(sigma, WrapMode.Mirror));
+            Vector3 start = paper.Linear.AsVector3();
+            Vector3 span = ToneStrength * (ink.Linear.AsVector3() - start);
+            return new Picture.Point(field, ColorTransform.Of([
+                new ColorTransform.Affine(Gamut.Columns(rgb => rgb.X * span) with { Translation = start }), paper.Encoding,
+            ]));
+        });
 }
 
 public sealed record EdgeAntialias(
@@ -186,7 +185,6 @@ public sealed record EdgeAntialias(
     bool IEffect<EdgeAntialias>.Idle => Protection == Some(Coverage.Whole);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from valid in Fault.Unless(Threshold is >= 0f and <= 1f && Search is >= 1 and <= byte.MaxValue, ImagingReason.Range, (Threshold, Search))
-           from protection in Protection.Traverse(coverage => coverage.Plane(input, context)).As()
-           select Some(context.Replacement(new Finishing.Antialiasing(input, protection.Flatten(), context.Working.Luminance, context.Signal is not Transfer.Linear, Threshold, Search)));
+        => Protection.Traverse(coverage => coverage.Plane(input, context)).As().Map(protection => Some(context.Replacement(
+            new Finishing.Antialiasing(input, protection.Flatten(), context.Working.Luminance, context.Signal is not Transfer.Linear, Threshold, Search))));
 }

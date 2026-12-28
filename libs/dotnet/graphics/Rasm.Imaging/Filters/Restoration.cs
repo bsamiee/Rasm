@@ -28,9 +28,8 @@ public sealed record Deband(
     bool IEffect<Deband>.Idle => (float)Radius is 0f && Dither is 0f;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from valid in Fault.Unless(Threshold is >= 0f and <= 1f && Dither is >= 0f and <= 4f, ImagingReason.Range, (Threshold, Dither))
-           let radius = (float)double.Min(Radius.Pixels(context.Canvas), int.Max(context.Extent.Width, context.Extent.Height))
-           select Some(context.Replacement(new Finishing.Debanding(input, radius, Threshold, Dither)));
+        => Some(context.Replacement(new Finishing.Debanding(
+            input, (float)double.Min(Radius.Pixels(context.Canvas), int.Max(context.Extent.Width, context.Extent.Height)), Threshold, Dither)));
 }
 
 public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Amount = 1f) : IEffect<Defringe> {
@@ -82,7 +81,6 @@ public closed record Dehaze : IEffect<Dehaze> {
             Measured measured => Removed(new HazeRemoval(Strength) { Selectivity = measured.Selectivity, Spread = measured.Spread }),
             Depth depth =>
                 from distances in context.Required(PlaneRole.Depth)
-                from valid in Fault.Unless(depth.Density is >= 0f and < float.PositiveInfinity, ImagingReason.Range, depth.Density)
                 let veil = context.Field(new ProceduralField.DepthVeil(distances, depth.Density))
                 let radius = (int)double.Round(double.Min(int.Max(context.Extent.Width, context.Extent.Height), depth.RefinementRadius.Pixels(context.Canvas)), MidpointRounding.ToEven)
                 from removed in Removed(new HazeRemoval(Strength, Some(context.Working.Linear(depth.Air).AsVector3())) {
