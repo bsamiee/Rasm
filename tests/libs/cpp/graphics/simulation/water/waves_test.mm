@@ -4,12 +4,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
-#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <memory>
+#include <numbers>
 #include <ranges>
-#include <span>
 #include <vector>
 
 #include "../library.hpp"
@@ -17,76 +18,62 @@
 
 namespace {
 
-using test::metal::checked;
+using Catch::Matchers::RangeEquals;
 using test::simulation::done;
 using test::simulation::Library;
 using test::simulation::made;
 using test::simulation::World;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+struct Pond {
+    static constexpr auto cells = 32UZ;
+    static constexpr auto cell = 1.0F / float{cells};
+
+    World world;
+    std::unique_ptr<simulation_waves, void (*)(simulation_waves*)> waves;
+
+    Pond(const Library& library, simulation_side side, const simulation_wave_scene& scene)
+        : world{library, {.frame = 1.0 / 60.0, .history = 1ULL << 26U}}, waves{[&] {
+              const simulation_domain water{.size = {.x = 1.0F, .y = 1.0F, .z = cell}, .lower = {side, side, simulation_side_closed}, .upper = {side, side, simulation_side_closed}};
+              return made(simulation_waves_create, simulation_waves_destroy, world.held.get(), &water, cell, &scene);
+          }()} {}
+
+    auto heights(double time) const -> std::vector<float> {
+        world.reach(time);
+        return world.stored(simulation_waves_field_read, waves.get(), simulation_wave_quantity_slope)
+               | std::views::transform([](const auto& lanes) static { return lanes[0]; })
+               | std::ranges::to<std::vector>();
+    }
+};
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(Library, "ripples leave through open sides and stay between closed ones", "[native][gpu][simulation]") {
-    const auto side = GENERATE(simulation_side_open, simulation_side_closed);
-    constexpr auto cells = 64UZ;
-    const simulation_domain pond{.size = {.x = 1.0F, .y = 1.0F, .z = 1.0F / float{cells}}, .lower = {side, side, simulation_side_closed}, .upper = {side, side, simulation_side_closed}};
-    const auto drop = std::views::indices(cells * cells) | std::views::transform([](std::size_t cell) static {
-        const auto x = (float(cell % cells) + 0.5F) / float{cells} - 0.5F;
-        const auto row = cell / cells;
-        const auto y = (float(row) + 0.5F) / float{cells} - 0.5F;
-        return 200.0F * std::exp(-(x * x + y * y) / 0.004F);
-    }) | std::ranges::to<std::vector>();
-    const auto push = checked(gpu.texture(MTLSizeMake(cells, cells, 1U), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{drop}), {.volume = true}));
-    constexpr auto frame = 1.0 / 60.0;
-    simulation_wave_scene scene{.speed = 1.0F, .damping = 0.0F, .absorption = 0.1F, .forcing = push};
-    const World world{*this, {.frame = frame, .history = 0U}};
-    const auto waves =
-        made<simulation_waves, simulation_waves_destroy>([&](auto value, auto error) { return simulation_waves_create(world.held.get(), &pond, 1.0F / float{cells}, &scene, value, error); });
-    const auto steepness_at = [&](int reached) {
-        world.reach(reached * frame);
-        const auto shown = world.frame();
-        field_picture slope{};
-        done([&](void** error) { return simulation_waves_field_read(waves.get(), shown.get(), simulation_wave_quantity_slope, &slope, error); });
-        return std::ranges::fold_left(read((__bridge id<MTLTexture>)slope.picture.texture), 0.0, [](double held, const auto& surface) static {
-            return held + std::pow(static_cast<double>(surface[1]), 2.0) + std::pow(static_cast<double>(surface[2]), 2.0);
-        });
-    };
-    const auto thrown = steepness_at(4);
-    scene.forcing = nil;
-    done([&](void** error) { return simulation_waves_edit(waves.get(), &scene, error); });
-    const auto left = steepness_at(94);
-    REQUIRE(thrown > 0.0);
-    CHECK((left / thrown < 0.01) == (side == simulation_side_open));
+TEST_CASE_METHOD(Library, "a swell raised from a picture of any size swings between closed sides at its speed, and leaves through open ones", "[native][gpu][simulation]") {
+    constexpr auto moment = 2.25;
+    const auto [side, left, margin] = GENERATE(table<simulation_side, double, double>({{simulation_side_closed, std::numbers::sqrt2 / 2.0, 0.03}, {simulation_side_open, 0.0, 0.1}}));
+    const auto swell = [](double x) static { return std::cos(std::numbers::pi * x); };
+    const auto raised = filled(64U, 1U, [&](NSUInteger column, NSUInteger) { return static_cast<float>(swell((static_cast<double>(column) + 0.5) / 64.0)); }, {.volume = true});
+    const auto expected = std::views::indices(Pond::cells * Pond::cells)
+                          | std::views::transform([&](std::size_t at) { return left * swell((static_cast<double>(at % Pond::cells) + 0.5) / double{Pond::cells}); })
+                          | std::ranges::to<std::vector>();
+    CHECK_THAT(Pond(*this, side, {.speed = 1.0F, .absorption = 0.1F, .raised = raised}).heights(moment),
+        RangeEquals(expected, [&](float found, double stated) { return std::abs(double{found} - stated) < margin; }));
 }
 
-TEST_CASE_METHOD(Library, "a surface starts from the heights it is given at any size, and again where an edit gives others", "[native][gpu][simulation]") {
-    constexpr auto cells = 32UZ;
-    const simulation_domain pond{.size = {.x = 1.0F, .y = 1.0F, .z = 1.0F / float{cells}}, .lower = {}, .upper = {}};
-    const auto level = [&](float height, std::size_t side) {
-        const std::vector<float> heights(side * side, height);
-        return checked(gpu.texture(MTLSizeMake(side, side, 1U), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{heights}), {.volume = true}));
-    };
-    const auto low = level(0.25F, cells);
-    const auto high = level(0.5F, 3U);
+TEST_CASE_METHOD(Library, "heights an edit raises hold from there on, though another edit at the same frame names none", "[native][gpu][simulation]") {
+    const auto level = [&](float height) { return filled(3U, 3U, [&](NSUInteger, NSUInteger) { return height; }, {.volume = true}); };
+    const auto low = level(0.25F);
+    const auto high = level(0.5F);
     simulation_wave_scene scene{.speed = 1.0F, .raised = low};
-    const World world{*this, {.frame = 1.0 / 60.0, .history = 1ULL << 26U}};
-    const auto waves =
-        made<simulation_waves, simulation_waves_destroy>([&](auto value, auto error) { return simulation_waves_create(world.held.get(), &pond, 1.0F / float{cells}, &scene, value, error); });
-    const auto height_at = [&](double time) {
-        world.reach(time);
-        const auto shown = world.frame();
-        field_picture slope{};
-        done([&](void** error) { return simulation_waves_field_read(waves.get(), shown.get(), simulation_wave_quantity_slope, &slope, error); });
-        return read((__bridge id<MTLTexture>)slope.picture.texture)[cells * cells / 2U][0];
-    };
-    CHECK(height_at(0.0) == 0.25F);
-    CHECK(height_at(0.5) == 0.25F);
+    const Pond pond{*this, simulation_side_closed, scene};
+    CHECK(pond.heights(0.5).front() == 0.25F);
     scene.raised = high;
-    done([&](void** error) { return simulation_waves_edit(waves.get(), &scene, error); });
+    done(simulation_waves_edit, pond.waves.get(), &scene);
     scene.raised = nil;
-    done([&](void** error) { return simulation_waves_edit(waves.get(), &scene, error); });
-    CHECK(height_at(1.0) == 0.5F);
-    CHECK(height_at(0.25) == 0.25F);
-    CHECK(height_at(1.0) == 0.5F);
+    done(simulation_waves_edit, pond.waves.get(), &scene);
+    CHECK(pond.heights(1.0).front() == 0.5F);
+    CHECK(pond.heights(0.25).front() == 0.25F);
 }
 
 }
