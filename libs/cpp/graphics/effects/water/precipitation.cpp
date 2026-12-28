@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -151,17 +152,15 @@ auto populations_of(const effect_precipitation_scene& scene, const shading_camer
     constexpr auto classes = std::uint32_t{class_middles.size()};
     const auto& look = scene.look;
     const auto doublings = static_cast<std::uint32_t>(std::clamp(std::ceil(std::log2(look.farthest / look.nearest)), 1.0F, static_cast<float>(effect_precipitation_most_doublings)));
-    return overlapping(spells)
-           | std::views::transform([&](const Falling& falling) {
-                 const auto falls =
-                     kinds | std::views::filter([&](effect_precipitation_kind kind) { return drops_of(look, falling.spell.fall, kind).crowding > 0.0F; }) | std::ranges::to<std::vector>();
-                 const auto each = static_cast<std::uint32_t>(falls.size()) * classes;
-                 return std::views::indices(doublings * each)
-                        | std::views::transform([&](std::uint32_t index) { return population_of(scene, camera, falling, falls[index % each / classes], index % classes, index / each); })
-                        | std::ranges::to<std::vector>();
-             })
-           | std::views::join
-           | std::ranges::to<std::vector>();
+    std::vector<effect_precipitation_population> populations{};
+    std::ranges::for_each(overlapping(spells), [&](const Falling& falling) {
+        const auto falls = kinds | std::views::filter([&](effect_precipitation_kind kind) { return drops_of(look, falling.spell.fall, kind).crowding > 0.0F; }) | std::ranges::to<std::vector>();
+        const auto each = static_cast<std::uint32_t>(falls.size()) * classes;
+        std::ranges::transform(std::views::indices(doublings * each), std::back_inserter(populations), [&](std::uint32_t index) {
+            return population_of(scene, camera, falling, falls[index % each / classes], index % classes, index / each);
+        });
+    });
+    return populations;
 }
 
 // --- [FRAME]
