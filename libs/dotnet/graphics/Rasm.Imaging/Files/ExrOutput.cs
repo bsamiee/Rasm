@@ -240,11 +240,10 @@ internal static class ExrOutput {
                    from added in IO.lift(() => parts.Iter(part => ignore(writer.AddPart(part.Header))))
                    from written in IO.liftVAsync(environment => writer.BeginAsync(environment.Token))
                    from succeeded in IO.lift(Succeeded(written))
-                   from laid in IO.lift(() => parts.Map((PartPlan part) => part with {
+                   select parts.Map((PartPlan part) => part with {
                        Lines = (int)(part.Header.Tiles?.TileSizeY ?? writer.GetBlockInfo(part.Index, 0).Region.Height),
                        Blocks = writer.GetNumBlocks(part.Index),
-                   }).Strict())
-                   select laid))
+                   }).Strict()))
            from chunks in IO.lift(() => new Chunks(stream, origin, file.Multipart, begun))
            from stored in store(chunks, begun)
            from ended in chunks.Ended
