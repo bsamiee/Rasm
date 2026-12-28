@@ -91,62 +91,6 @@ extension ViewportGeometryBuffer where Element == ViewportLineSegment {
     }
 }
 
-// --- [MESHES] --------------------------------------------------------------------------
-
-extension ViewportGeometryBuffer where Element == ViewportMeshVertex {
-    public func xray(
-        density: Float, rimExponent: Float = 2, minimumDensity: Float = 0, depthBias: Float = 0, focus: (object: UInt32, othersDensity: Float)? = nil, behind depth: any MTLTexture,
-        camera: Camera, into target: any MTLTexture, load: MTLLoadAction = .load
-    ) throws(RenderingError) -> Pass {
-        try validate(over: depth, into: target)
-        let descriptor = try MTL4RenderPassDescriptor.behind(depth, into: target, load: load)
-        descriptor.colorAttachments[1].texture = try target.device.texture(.viewportPlane(like: target, format: .rgba32Float, usage: .renderTarget, storage: .memoryless), label: "Viewport.Density")
-        descriptor.colorAttachments[1].loadAction = .clear
-        descriptor.colorAttachments[1].clearColor = MTLClearColorMake(0, 0, 0, 0)
-        descriptor.colorAttachments[1].storeAction = .dontCare
-        let settings = shader_xray(
-            camera: try camera.view(of: target), density: max(0, density), rim_exponent: max(0.01, rimExponent), facing: held(minimumDensity, in: 0...1),
-            others: held(focus?.othersDensity ?? 1, in: 0...1), focus: focus?.object ?? .max, bias: max(0, depthBias))
-        let tested = try camera.depthState(on: target.device, clip: .clamp)
-        let accumulate = Pass.RenderCommand.draw(
-            .viewport("viewport_xray_vertex", "viewport_xray_accumulate", blends: [.additive, .additive], masks: [[], .all]), .primitives(.triangle, vertexCount: count),
-            vertexBindings: [.buffer(1): .buffer(buffer)], sharedBindings: [.buffer(0): .value(settings)], state: tested)
-        let resolve = Pass.RenderCommand.draw(
-            .viewport("viewport_fullscreen_vertex", "viewport_xray_resolve", blends: [.premultipliedAlpha, .additive], masks: [.all, []]), .primitives(.triangle, vertexCount: 3))
-        return .render(descriptor: descriptor, label: "Viewport.Xray") {
-            accumulate
-            resolve
-        }
-    }
-
-    public func layeredTransparency(
-        tint: SIMD4<Float> = .one, depthBias: Float = 0, tailDepthFalloff: Float = 4, tailOpacity: Float = 1, behind depth: any MTLTexture, camera: Camera, into target: any MTLTexture,
-        load: MTLLoadAction = .load
-    ) throws(RenderingError) -> Pass {
-        try validate(over: depth, into: target)
-        let descriptor = try MTL4RenderPassDescriptor.behind(depth, into: target, load: load)
-        let settings = Pass.Argument.value(
-            shader_glass_layers(
-                camera: try camera.view(of: target), tint: tint, depth_bias: max(0, depthBias), tail_depth_falloff: held(tailDepthFalloff, in: 0...Float.greatestFiniteMagnitude),
-                tail_opacity: held(tailOpacity, in: 0...1), reserved: 0))
-        let tested = try camera.depthState(on: target.device, clip: .clamp)
-        let fullscreen = Pass.Draw.primitives(.triangle, vertexCount: 3)
-        let layers: [Pass.RenderCommand] = [
-            .draw(.viewport("viewport_fullscreen_vertex", "viewport_glass_initialize", blends: [.disabled], masks: [[]]), fullscreen),
-            .draw(
-                .viewport("viewport_glass_vertex", "viewport_glass_accumulate", blends: [.disabled], masks: [[]]), .primitives(.triangle, vertexCount: count),
-                vertexBindings: [.buffer(1): .buffer(buffer)], sharedBindings: [.buffer(0): settings], state: tested),
-            .draw(.viewport("viewport_fullscreen_vertex", "viewport_glass_resolve"), fullscreen, fragmentBindings: [.buffer(0): settings])
-        ]
-        return .render(descriptor: descriptor, label: "Viewport.Transparency") { layers }
-    }
-
-    private func validate(over positions: any MTLTexture, into target: any MTLTexture) throws(RenderingError) {
-        try target.requireExtent(of: [positions])
-        try RenderingError.require(count.isMultiple(of: 3), .parameters)
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Pass.RenderShader {
@@ -162,15 +106,6 @@ extension MTL4RenderPassDescriptor {
         descriptor.depthAttachment.texture = depth
         descriptor.depthAttachment.loadAction = .load
         descriptor.depthAttachment.storeAction = .store
-        return descriptor
-    }
-}
-
-extension MTLTextureDescriptor {
-    fileprivate static func viewportPlane(like target: any MTLTexture, format: MTLPixelFormat, usage: MTLTextureUsage, storage: MTLStorageMode) -> MTLTextureDescriptor {
-        let descriptor = texture2DDescriptor(pixelFormat: format, width: target.width, height: target.height, mipmapped: false)
-        descriptor.usage = usage
-        descriptor.storageMode = storage
         return descriptor
     }
 }

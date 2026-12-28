@@ -40,20 +40,6 @@ private enum DepthStorage: String, CaseIterable, Sendable {
     }
 }
 
-private enum MeshDraw: String, CaseIterable, Sendable {
-    case xray
-    case layeredTransparency
-
-    func pass(_ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: Camera, behind depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        switch self {
-        case .xray: try mesh.xray(density: 0.45, rimExponent: 2.2, minimumDensity: 0.1, depthBias: 0.02, behind: depth, camera: camera, into: target, load: .clear)
-        case .layeredTransparency: try mesh.layeredTransparency(tint: SIMD4(0.75, 0.88, 1, 0.5), depthBias: 0.02, behind: depth, camera: camera, into: target, load: .clear)
-        }
-    }
-}
-
-private let splatCounts: [(count: Int, degree: ViewportGaussian.Harmonics.Degree)] = [(4_096, .linear), (16_384, .cubic)]
-
 extension Resolution {
     fileprivate func geometry(on device: any MTLDevice, shift: Float = 0.08) async throws(RenderingError) -> (cameras: [Camera], positions: any MTLTexture, depth: any MTLTexture) {
         let cameras = try [0, shift].map { offset throws(RenderingError) in try defaultViewportCamera(width: width, height: height, shift: offset) }
@@ -339,21 +325,6 @@ private func registerGeometry() {
                 try graph.encode(passes)
             } answer: { _, picture in
                 drawing(on: 0.02...1)(picture, picture)
-            }
-        }
-    }
-
-    MeshDraw.allCases.forEach { mode in
-        [512, 4_096].forEach { triangles in
-            registerMetalWorkload("Viewport.\(mode.rawValue)", tags: ["triangles": "\(triangles)"]) { resolution async throws(RenderingError) in
-                let output = try resolution.output()
-                let mesh = try makeMeshVertices(triangles: triangles, device: output.device)
-                let (cameras, _, depth) = try await resolution.geometry(on: output.device, shift: 0.1)
-                return Workload(into: output) { step, graph throws(RenderingError) in
-                    try graph.encode(mode.pass(mesh, camera: cameras[cycling: step], behind: depth, into: output))
-                } answer: { _, picture in
-                    drawing(on: 1e-4...1)(picture, picture)
-                }
             }
         }
     }

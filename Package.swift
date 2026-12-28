@@ -392,13 +392,13 @@ let exported: [(target: Target, suite: Suite?)] = [
 let layouts: [Target] = [
     .target(
         name: "ChartsLayout", dependencies: ["SchedulingLayout", "ShadingLayout", "VectorLayout"], path: "libs/cpp/graphics/charts",
-        exclude: ["bins.metal", "flow.metal", "marks.metal", "scaled.metal", "series.metal"], sources: ["bins.cpp", "scaled.cpp", "series.cpp"], publicHeadersPath: ".",
+        exclude: ["bins.metal", "flow.metal", "marks.metal", "scaled.metal", "series.metal"], sources: ["bins.cpp", "flow.cpp", "scaled.cpp", "series.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]), .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"),
     .systemLibrary(name: "Meshes", path: "libs/cpp/geometry/meshes"),
     .target(
         name: "EffectsLayout", dependencies: ["ImagingLayout", "ReconstructionLayout", "SchedulingLayout", "ShadingLayout", "ViewportLayout"], path: "libs/cpp/graphics/effects",
         exclude: [
-            "environment", "ground", "imaging", "particles", "volumes", "water", "layers/body.metal", "layers/groups.metal", "layers/indirect_light.metal", "layers/interface.metal",
+            "environment", "ground", "imaging", "particles", "volumes", "water", "layers/body.metal", "layers/finishes.metal", "layers/groups.metal", "layers/indirect_light.metal", "layers/interface.metal",
             "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.metal", "sky/picture.metal",
             "sky/stars.metal", "transitions/shatter.metal", "transitions/transitions.metal"
         ], sources: ["layers/indirect_light.cpp", "sky/aurora.cpp", "sky/lightning.cpp", "transitions/scene.cpp"], publicHeadersPath: ".",
@@ -430,7 +430,7 @@ let layouts: [Target] = [
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",
         exclude: ["chains.metal", "compositing.metal", "contours.metal", "coverage.metal", "glyphs.metal", "hands.json", "media.json", "media.metal", "nearest.metal", "outlines.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiles.metal"],
-        sources: ["contours.cpp", "drawings.cpp", "fitting.cpp", "glyphs.cpp", "hands.cpp", "hatching.cpp", "nearest.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
+        sources: ["areas.cpp", "contours.cpp", "drawings.cpp", "fitting.cpp", "glyphs.cpp", "hands.cpp", "hatching.cpp", "nearest.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "ViewportLayout", dependencies: ["ImagingLayout", "SchedulingLayout", "ShadingLayout", "VectorLayout"], path: "libs/cpp/graphics/viewport",

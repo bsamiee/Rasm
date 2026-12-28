@@ -35,17 +35,6 @@ internal import simd
         #expect(near > far + 0.3)
     }
 
-    @Test func anXrayOfNothingInViewLeavesThePictureAsItWas() async throws {
-        let device = try GPU.current.device
-        let camera = try #require(Camera(clipFromScene: matrix_identity_float4x4))
-        let beside = [SIMD3<Float>(2, 2, 0.5), SIMD3(3, 2, 0.5), SIMD3(2, 3, 0.5)].map { ViewportMeshVertex(position: $0, normal: SIMD3(0, 0, -1), color: .one) }
-        let depth = try device.texture(MTLPixelFormat.depth32Float, 2, 2, usage: .renderTarget, storage: .private)
-        let picture = SIMD4<Float>(0.5, 0.25, 0.125, 1)
-        let target = try device.texture(.rgba32, 2, 2) { _, _ in picture }
-        _ = try await Renderer.shared(for: device).run([ViewportGeometryBuffer(beside, device: device).xray(density: 1, behind: depth, camera: camera, into: target)])
-        #expect(try target.raster(.rgba32)[0, 0] == picture)
-    }
-
     @Test func aStillViewIsTheMeanOfItsSamplesAndAMovedSurfaceStartsAgain() async throws {
         let device = try GPU.current.device
         let colors: [Float] = [0.25, 1, 0.5]

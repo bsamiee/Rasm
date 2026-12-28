@@ -2,7 +2,7 @@ internal import Color
 public import CoreGraphics
 internal import CoreText
 internal import EffectsLayout
-public import Imaging
+internal import Imaging
 public import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
@@ -95,6 +95,14 @@ public enum MediaEffect: Sendable {
             public var share: Float = 0
             public var ragged: Float = 0
             public var strip: Float = 0
+            public var evenness: Float = 0
+            public var joint: Float = 0
+        }
+
+        @MemberwiseInit(.public) public struct Stripes: Equatable, Sendable {
+            public var wraps: Float = 0
+            public var fall: Float = 0
+            public var grain: Float = 0
         }
 
         public var blockSize: CGFloat = 37.8
@@ -115,6 +123,9 @@ public enum MediaEffect: Sendable {
         public var jitter: CGFloat = 0
         public var smear: CGFloat = 0
         public var wrap: metal_wrap_mode_code = .clamp
+        public var layout: imaging_glitch_layout = .scattered
+        public var divided: CGFloat = 0.5
+        public var stripes: Stripes = .init()
 
         public var drivers: EffectDriver { rate > 0 ? .clock : [] }
         public var withoutFlashes: Self { with { glitch in glitch.rate = 0 } }
@@ -122,26 +133,31 @@ public enum MediaEffect: Sendable {
         private func scatter(cell: Double) -> Scatter { Scatter(spacing: cell, size: Varying(cell / 2), density: density, evenness: 0.75, levels: levels, growth: 1, seed: seed) }
 
         private func record(shortSide: Float, at context: EffectContext) -> (glitch: Glitch, blocks: shader_scatter) {
-            let scale = shortSide / 1080
-            var blocks = scatter(cell: Double(max(1 / shortSide, Float(blockSize) / 1080))).record(at: context.time, stream: Glitch.self)
+            let drawn: Float = 1 / 1080
+            var blocks = scatter(cell: Double(max(1 / shortSide, Float(blockSize) * drawn))).record(at: context.time, stream: Glitch.self)
             blocks.elements.seed.draw = context.period(rate)
-            let luma = Gamut.sRGB.luminanceWeights
-            let glitch = Glitch(
-                blocks: blocks.elements, shift: displacement * scale, freeze: freeze, heading: heading.direction, split: fringe * scale, lean: .init(x: 1, y: 0, z: -1),
-                follow: .init(x: split.x, y: 1, z: split.y), weights: SIMD2(luma.x, luma.z), aspect: Float(max(aspect, 0.125)), snap: max(0, snap) * scale, band: max(0, tearing.band) * scale,
-                tear: tearing.tear * scale, drift: tearing.drift * scale, torn: min(max(tearing.share, 0), 1), ragged: tearing.ragged * scale, strip: max(0, tearing.strip) * scale,
-                jitter: unit(jitter), smear: unit(smear), luma: unit(corruption), chroma: unit(corruption), stops: Float(min(max(0, stops), 16)), wrap: wrap, motion: .init(), carried: 0, reserved: 0)
+            var glitch = Glitch()
+            (glitch.blocks, glitch.layout, glitch.divided) = (blocks.elements, layout, unit(divided))
+            (glitch.shift, glitch.freeze, glitch.aspect, glitch.snap) = (displacement * drawn, freeze, Float(max(aspect, 0.125)), max(0, snap) * drawn)
+            (glitch.split, glitch.lean, glitch.jitter, glitch.smear) = (fringe * drawn, .init(x: 1, y: 0, z: -1), unit(jitter), unit(smear))
+            glitch.follow = .init(x: split.x, y: 1, z: split.y)
+            (glitch.heading, glitch.band, glitch.tear, glitch.drift) = (heading.direction, max(0, tearing.band) * drawn, tearing.tear * drawn, tearing.drift * drawn)
+            (glitch.torn, glitch.ragged, glitch.strip) = (min(max(tearing.share, 0), 1), tearing.ragged * drawn, max(0, tearing.strip) * drawn)
+            (glitch.evenness, glitch.joint) = (min(max(tearing.evenness, 0), 1), max(0, tearing.joint) * drawn)
+            (glitch.light, glitch.luma, glitch.chroma, glitch.stops) = (.init(rgb: .init(Gamut.sRGB.luminanceWeights)), unit(corruption), unit(corruption), Float(min(max(0, stops), 16)))
+            (glitch.wraps, glitch.fall, glitch.grain) = (min(max(stripes.wraps, 0), 64), min(max(stripes.fall, 0), 1), min(max(stripes.grain, 0), 1))
+            glitch.wrap = wrap
             return (glitch, blocks)
         }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let pixel = Float(frame.context.pixelLength)
-            let (glitch, blocks) = record(shortSide: frame.bounds.size.shortSide / pixel, at: frame.context)
-            let slide = abs(glitch.tear) + abs(glitch.drift) + abs(glitch.ragged) + simd_length(fringe) * frame.bounds.size.shortSide / 1080 / pixel
-            let moved = simd_abs(SIMD2(glitch.shift.x, glitch.shift.y)) * max(1, abs(split.x), abs(split.y)) + slide
+            let shortSide = Float(frame.bounds.size.shortSide)
+            let (glitch, blocks) = record(shortSide: shortSide / Float(frame.context.pixelLength), at: frame.context)
+            let slide = abs(glitch.tear) + abs(glitch.drift) + abs(glitch.ragged) + simd_length(SIMD2(glitch.split.x, glitch.split.y))
+            let moved = shortSide * (simd_abs(SIMD2(glitch.shift.x, glitch.shift.y)) * max(1, abs(split.x), abs(split.y)) + slide)
             return EffectDraw(
                 MediaFunction.glitch, glitch, payload: Data(elements: [blocks.density, blocks.size, blocks.gain, blocks.attractor]), images: scatter(cell: 1).pictures(in: frame.bounds.size),
-                reach: CGSize(width: CGFloat(moved.x * pixel), height: CGFloat(moved.y * pixel)))
+                reach: CGSize(width: CGFloat(moved.x), height: CGFloat(moved.y)))
         }
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -149,10 +165,9 @@ public enum MediaEffect: Sendable {
             try textures.destination.requireExtent(of: [source])
             let (glitch, blocks) = record(shortSide: Float(min(source.width, source.height)), at: frame.context)
             let maps = try GeneratedLayer.coverages(of: blocks, pictures: textures.picture, like: source, context: frame.context, session: textures.session, graph: &graph)
-            let handles: [(WritableKeyPath<Glitch, metal_table_texture>, (any MTLTexture)?)] = [
-                (\.blocks.density.coverage, maps[0]), (\.blocks.size.coverage, maps[1]), (\.blocks.gain.coverage, maps[2]), (\.blocks.attractor.coverage, maps[3])
-            ]
-            try EffectLibrary.encode(glitch.passes(from: source, attaching: handles, into: textures.destination), into: &graph, label: "Effects.Glitch")
+            let roles: [imaging_glitch_role] = [.density, .size, .gain, .attractor]
+            let coverages = Dictionary(uniqueKeysWithValues: zip(roles, maps).compactMap { role, map in map.map { (role, $0) } })
+            _ = try graph.encode(glitch.plan(of: source, coverages: coverages, into: textures.destination))
         }
     }
 

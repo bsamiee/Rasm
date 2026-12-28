@@ -50,7 +50,7 @@ extension LayerStyle {
         Self(style: effect_layer_style_shadow.placed(radius: radius, offset: offset, spread: spread), ink: .even(LayerColor(color, or: \.shadow)), opacity: opacity)
     }
 
-    public static func lifted(_ height: CGFloat, color: Color? = nil, opacity: Float = 0.5) -> Self {
+    public static func lifted(_ height: CGFloat, color: Color? = nil, opacity: Float = 1) -> Self {
         var style = effect_layer_style_lifted
         style.height = Float(max(height, 0))
         return Self(style: style, ink: .even(LayerColor(color, or: \.shadow)), opacity: opacity)

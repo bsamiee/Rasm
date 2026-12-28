@@ -211,7 +211,8 @@ module <Library>Layout {
 ### [03.2]-[SYSTEMS]
 
 Conditions sit on the package in the root list or on one target in its manifest:
-- Root `CMakeLists.txt` lists packages once in dependency order, under the systems they build on, and `tests/CMakeLists.txt` lists the rest
+- Root `CMakeLists.txt` lists packages once, under the systems they build on, and `tests/CMakeLists.txt` lists the rest
+- List a package after those it links, as CMake cannot name a target of one declared later
 - `BUILD_TESTING` takes `tests/` out of a tree, as preset `unreal` does
 - Targets building on fewer systems than their package keep the condition in the manifest
 - Use the system (`if(APPLE)`) for a target needing its SDK, and `if(TARGET <target>)` for one linking a target a tree can lack
@@ -226,6 +227,7 @@ Links of a target state what it needs, once:
 - Package info of a shared library names its public links. Static libraries it links privately are part of it
 - `find_package` takes `CONFIG REQUIRED GLOBAL`, and later packages and suites read its imported targets
 - Frameworks link through `target_frameworks`, since `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a name alone
+- `NEEDED` frameworks stay linked where nothing calls them, also beside a target that links the same one plainly
 
 ### [03.4]-[SHARED_LIBRARIES]
 
