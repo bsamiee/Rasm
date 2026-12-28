@@ -114,7 +114,7 @@ public static class FilePublication {
     public static IO<T> Serialized<T>(FolderAddress address, NamePart purpose, IO<T> body)
         => from gate in IO.lift(address.Staged<FolderPath>(purpose.To()))
            from confined in IO.lift(() => address.Confined(gate))
-           from value in FolderInterpreter.Locked(gate, address, body)
+           from value in FolderLocks.Locked(gate, address, body)
            select value;
 
     internal static IO<Unit> DistinctDestinations(Seq<FilePath> targets, Option<HashSet<string>> forbiddenKeys = default,

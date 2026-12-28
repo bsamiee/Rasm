@@ -4,19 +4,7 @@ namespace Rasm.Storage.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed partial class FolderInterpreter {
-    protected internal override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
-        => _address.ResolvedFolder(channel).Map(folder => Execution.Direct(WatchSubscription.FromSource(channel, prefix,
-            from _ in NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(() => _address.Confined(folder)).Bind(_ => IO.lift(() => Directory.CreateDirectory(folder)))))
-            from watcher in use(() => new FileWatcher(folder, prefix))
-            from started in IO.lift(watcher.Started)
-            select new Source<ChangeNotice>(
-                from notice in started.Notices.runSource
-                from at in Now
-                select new ChangeNotice(channel, notice.Key, notice.Kind, notice.Data, at)))));
-}
-
-file sealed class FileWatcher(FolderPath folder, Option<string> prefix) : IDisposable {
+internal sealed class FileWatcher(FolderPath folder, Option<string> prefix) : IDisposable {
     private readonly NoticeBuffer<(string Key, ChangeKind Kind, Option<string> Data)> _buffer
         = new(256, static _ => ("", ChangeKind.Invalidated, None));
 

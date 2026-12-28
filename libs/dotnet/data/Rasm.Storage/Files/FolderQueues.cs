@@ -115,7 +115,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
                 .Map(static steps => steps.Flatten().Strict()))));
 
     private IO<Seq<MaintenanceStep>> Maintained(FolderPath folder, MaintenanceMode mode, Retention retention)
-        => FolderInterpreter.Locked(folder, address,
+        => FolderLocks.Locked(folder, address,
             from at in now
             from files in folder.Files([s_work])
             from read in files.MapM(static file => FilePublication.Read(file, s_codec).Try().runFin.As().Map(row => (File: file, Row: row)))
@@ -146,5 +146,5 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
 
     private Fin<Execution<T>> Exclusive<T>(string queue, Func<FolderPath, Instant, IO<T>> body)
         => address.ResolvedFolder(queue).Map(folder => Execution.Direct(NativeFiles.Answered(queue,
-            IO.lift(() => address.Confined(folder.To())).Bind(_ => FolderInterpreter.Locked(folder, address, now.Bind(at => body(folder, at))))), static value => value));
+            IO.lift(() => address.Confined(folder.To())).Bind(_ => FolderLocks.Locked(folder, address, now.Bind(at => body(folder, at))))), static value => value));
 }
