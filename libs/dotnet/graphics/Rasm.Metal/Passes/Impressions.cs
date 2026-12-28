@@ -26,7 +26,7 @@ internal static unsafe class Impressions {
     internal static Fin<Work> Encode(Printing field, PixelExtent extent)
         => field switch {
             Printing.Stage { Sheet: var sheet, Wanted: var stage } => Followed(sheet).Map(chain => Staged(sheet, chain, stage, extent)),
-            Printing.Rows { Sheet: var sheet, Field: var solved } => Followed(sheet).Map(chain => Laid(sheet, chain, First(solved))),
+            Printing.Rows { Sheet: var sheet, Field: var solved } => Followed(sheet).Map(Work (chain) => Laid(sheet, chain, First(solved))),
             Printing.Bits bits => Followed(bits.Sheet).Map(chain => Exposed(bits, chain, extent)),
             Printing.Overprints { Print: var print } => Drawn(Printed(new PrintedSheet(new Picture.Frame(), extent, Vector2.One, print), new(default, default, []), [], [imaging_print_role.chart]), extent),
             Printing.Captured capture => Captured(capture, extent),
@@ -79,7 +79,7 @@ internal static unsafe class Impressions {
 
     private static uint First(int field) => (uint)imaging_print_role.rows + 2u * (uint)field;
 
-    private static Work Laid(PrintedSheet sheet, FieldChain chain, uint first) {
+    private static Work.Render Laid(PrintedSheet sheet, FieldChain chain, uint first) {
         (PlannedOperation operation, object settings) = Printed(sheet, chain, Pictured(sheet) + Guides(sheet), [(imaging_print_role)first, (imaging_print_role)(first + 1u)]);
         return new Work.Render(hash => hash.Appended((new XxHash128(), []), (settings, operation.Written, operation.Read)), (scope, node) =>
             (from made in scope.Record(operation, sheet.View.Extent)
