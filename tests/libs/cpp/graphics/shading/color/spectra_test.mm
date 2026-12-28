@@ -25,12 +25,7 @@ struct Lamp {
 
 TEST_CASE_METHOD(shading::Probes, "A color returns from the spectrum rebuilt from it, a filter outside the gamut too", "[gpu][shading][spectra]") {
     const std::vector<std::array<float, 4>> colors{
-        {0.18F, 0.18F, 0.18F, 1.0F},
-        {0.9F, 0.1F, 0.05F, 1.0F},
-        {0.7F, 0.21F, -0.03F, 1.0F},
-        {0.648F, -0.019F, 0.012F, 1.0F},
-        {-0.274F, 0.807F, -0.014F, 1.0F},
-        {-0.143F, 0.25F, 0.55F, 1.0F}
+        {0.18F, 0.18F, 0.18F, 1.0F}, {0.9F, 0.1F, 0.05F, 1.0F}, {0.7F, 0.21F, -0.03F, 1.0F}, {0.648F, -0.019F, 0.012F, 1.0F}, {-0.274F, 0.807F, -0.014F, 1.0F}, {-0.143F, 0.25F, 0.55F, 1.0F}
     };
     const auto result = probe<std::array<float, 4>>("color_spectrum_probe", colors.size(), colors);
     std::ranges::for_each(std::views::zip(colors, result), [](const auto& entry) static {
