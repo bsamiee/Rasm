@@ -87,7 +87,9 @@ public sealed class MaterialForming(TimeProvider clock) : IDesignForming {
             select picture).Bracket();
 
     private static Fin<MaterialScene> Scene(MaterialDesign design, DesignPicture asked) {
-        MaterialScene scene = MaterialScene.Swatch(design, asked.Width, asked.Extent, asked.Margin) with { Sampling = new SceneSampling { Samples = asked.Samples } };
+        MaterialScene scene = MaterialScene.Swatch(design, asked.Width, asked.Extent, asked.Margin) with {
+            Sampling = asked.Samples.Map(static samples => new SceneSampling { Samples = samples }).IfNone(static () => new SceneSampling()),
+        };
         return asked.Orthographic
             ? ViewWindow.Centered((float)asked.Width.Meters.ToDouble(), asked.Extent).Map(window => scene with {
                 Cameras = [new SceneCamera.Placed(new Camera(Matrix4x4.CreateTranslation(Vector3.UnitZ), new Projection.Orthographic(asked.Extent, window), None))],
