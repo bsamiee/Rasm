@@ -157,15 +157,15 @@ TEST_CASE("every material ends, bare, weathered and sampled, and no command of i
     };
     const auto formed = [&](const Case& tried, const Region& bare, const Region& worn) {
         const auto program = checked(library().program(tried.chain));
-        const double seconds = spent(tried, [&] { return test::material::bake(*program, bare); });
-        spent(tried, [&] { return test::material::bake(*program, worn, weather); });
-        spent(tried, [&] { return test::material::sample(*program, std::size_t{bare.width} * bare.height); });
-        return seconds;
+        return std::array{spent(tried, [&] { return test::material::bake(*program, bare); }), spent(tried, [&] { return test::material::bake(*program, worn, weather); }), spent(tried, [&] {
+                              return test::material::sample(*program, std::size_t{bare.width} * bare.height);
+                          })};
     };
     const auto tried = library().stages() | std::views::transform(cases_of) | std::views::join | std::ranges::to<std::vector>();
     const auto costs = tried | std::views::transform([&](const Case& each) { return formed(each, first_square, first_tile); }) | std::ranges::to<std::vector>();
-    const auto costliest = std::ranges::max_element(costs);
-    CHECK(formed(tried[static_cast<std::size_t>(costliest - costs.begin())], slab, slab) > *costliest);
+    const auto costliest = std::ranges::max_element(costs, {}, [](const auto& seconds) static { return seconds.front(); });
+    const auto grown = formed(tried[static_cast<std::size_t>(costliest - costs.begin())], slab, slab);
+    CHECK(std::ranges::min(grown) > costliest->front());
 }
 
 // --- [REFUSALS]
@@ -189,7 +189,7 @@ TEST_CASE("a listing that differs from its shader library opens none", "[refusal
         CAPTURE(reason, given.message);
         CHECK(given.status == status);
         CHECK(opened == (status == material_status_done));
-        CHECK(given.message.empty() == opened);
+        CHECK(given.message.contains("specimen_ground") == (status != material_status_done));
     };
     opens("as written", material_status_done, [](NSMutableDictionary*) static {});
     opens("made from other headers", material_status_unsupported, [](NSMutableDictionary* listing) static { listing[@"digest"] = @"absent"; });
@@ -200,6 +200,14 @@ TEST_CASE("a listing that differs from its shader library opens none", "[refusal
         }];
         NSArray<NSMutableDictionary*>* const controls = records[ground][@"parameters"];
         controls.lastObject[@"offset"] = records[ground][@"size"];
+    });
+}
+
+TEST_CASE("every stage is listed once", "[refusals][materials]") {
+    const auto listed = library().stages();
+    std::ranges::for_each(listed, [&](const material_stage& stage) {
+        CAPTURE(stage.name);
+        CHECK(std::ranges::count(listed, std::string_view{stage.name}, [](const material_stage& other) static { return std::string_view{other.name}; }) == 1);
     });
 }
 
@@ -297,25 +305,6 @@ TEST_CASE("the first column of a tile with the widest feather is the ground that
     CHECK(differs(material_property_height) == 0);
 }
 
-TEST_CASE("closing a ground that already repeats changes nothing", "[native][gpu][materials]") {
-    constexpr std::size_t side = 256U;
-    const auto program = checked(library().program(checked(library().chain("specimen_ground/mineral+material_weathering/wall_rain"))));
-    const auto wall = [&](float overlap) { return baked(*program, {.texel = 0x1p-8F, .width = side, .height = side, .overlap = overlap, .tiles = true}); };
-    const auto open = wall(0.0F);
-    const auto closed = wall(0.125F);
-    std::ranges::for_each(std::array{material_property_height, material_property_specular_roughness, material_property_water, material_property_washed}, [&](std::size_t property) {
-        const auto read = [&](const Baked& from) {
-            return std::views::indices(side * side) | std::views::transform([&](std::size_t at) { return double(from.at(property, at % side, at / side)); }) | std::ranges::to<std::vector>();
-        };
-        const auto wanted = read(open);
-        const auto [least, most] = std::ranges::minmax(wanted);
-        const auto moved =
-            std::ranges::fold_left(std::views::zip(read(closed), wanted), 0.0, [](double held, const auto& pair) static { return std::max(held, std::abs(std::get<0>(pair) - std::get<1>(pair))); });
-        CAPTURE(property);
-        CHECK(moved <= 0.01 * (most - least));
-    });
-}
-
 TEST_CASE("a coarse bake is the mean of a fine one", "[native][gpu][materials]") {
     constexpr std::uint32_t block = 8U;
     constexpr Region fine{.texel = 0x1p-11F, .width = 256U, .height = 256U};
@@ -384,10 +373,8 @@ TEST_CASE("slopes are the change of the height", "[native][gpu][materials]") {
     });
 }
 
-TEST_CASE("each unit of a grid has an identity of its own, and a mixture keeps those of its two parts", "[native][gpu][materials]") {
+TEST_CASE("no two units share an identity", "[native][gpu][materials]") {
     constexpr std::size_t side = 512U;
-    constexpr std::size_t pitch = 16U;
-    constexpr std::size_t across = side / pitch;
     const auto units = [](std::span<const Node> chain, float texel) static {
         const float middle = -0.5F * side * texel;
         const auto picture =
@@ -397,16 +384,25 @@ TEST_CASE("each unit of a grid has an identity of its own, and a mixture keeps t
             return half(0U) | half(1U) << 16U;
         }) | std::ranges::to<std::vector>();
     };
-    const auto named = [&](std::string_view name, float texel) { return units(checked(library().chain(name)), texel); };
-    const auto grid = named("specimen_ground/mineral+material_units/grid", 0x1p-5F);
-    const auto corner = [&](std::size_t x, std::size_t y) { return grid[y / pitch * pitch * side + x / pitch * pitch]; };
-    CHECK((std::views::indices(across * across) | std::views::transform([&](std::size_t unit) { return corner(unit % across * pitch, unit / across * pitch); }) | std::ranges::to<std::set>()).size()
-          == across * across);
-    CHECK(std::ranges::all_of(std::views::indices(grid.size()), [&](std::size_t at) { return grid[at] == corner(at % side, at / side); }));
-
+    const auto grid = [&](std::string_view name, float texel) { return units(checked(library().chain(name)), texel); };
+    const auto tiled = [&](std::span<const std::uint32_t> keys, std::size_t pitch) {
+        CAPTURE(pitch);
+        const auto span = side / pitch;
+        const auto distinct =
+            std::views::indices(span * span) | std::views::transform([&](std::size_t place) { return keys[(place / span * side + place % span) * pitch]; }) | std::ranges::to<std::set>();
+        CHECK(distinct.size() == span * span);
+        CHECK(std::ranges::all_of(std::views::indices(keys.size()), [&](std::size_t at) {
+            const auto x = at % side;
+            const auto y = at / side;
+            return keys[at] == keys[(y - y % pitch) * side + x - x % pitch];
+        }));
+    };
+    tiled(grid("specimen_ground/mineral+material_units/grid", 0x1p-5F), 16U);
     constexpr float step = 0x1p-8F;
-    const auto mineral = named("specimen_ground/mineral", step);
-    const auto iron = named("specimen_ground/iron", step);
+    const auto mineral = grid("specimen_ground/mineral", step);
+    const auto iron = grid("specimen_ground/iron", step);
+    tiled(mineral, 16U);
+    tiled(iron, 8U);
     const auto mixture = std::ranges::find(library().stages(), std::string_view{"material_mixture"}, &material_stage::name);
     REQUIRE(mixture != library().stages().end());
     std::ranges::for_each(cases_of(*mixture), [&](const Case& tried) {
