@@ -10,7 +10,7 @@ import pytest
 from rasm.datablocks.animation.curves import animate, Animation, Keyframes
 from rasm.datablocks.evaluation.depsgraph import dynamic_overrides
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.objects.collections import change_members, collection_entries, create_collection, duplicate_collection, order_members, remove_collection
+from rasm.datablocks.objects.collections import change_members, collection_entries, copy_collection, create_collection, remove_collection
 from rasm.datablocks.objects.creation import acquire_object
 from rasm.datablocks.objects.meshes import write_mesh
 from rasm.datablocks.objects.state import ObjectState, StackEntry
@@ -41,7 +41,7 @@ def test_a_duplicated_collection_points_at_its_own_copies_and_goes_alone(scene: 
     parent.objects.link(a)
     child.objects.link(b)
 
-    copied = settled(duplicate_collection(parent, scene.collection, copies=frozenset({bpy.types.Mesh})))
+    copied = settled(copy_collection(parent, parent=scene.collection, copies=(bpy.types.Collection, bpy.types.Object, bpy.types.Mesh)))
     ((copied_a,), (copied_child,)) = copied.objects, copied.children
     (copied_b,) = copied_child.objects
     assert copied_a.data not in {a.data, None}
@@ -59,8 +59,7 @@ def test_a_closed_scope_puts_members_back_in_their_place(scene: bpy.types.Scene)
     """Blender forgets where the Outliner showed a member it unlinks."""
     home = settled(create_collection("Home", parent=scene.collection))
     first, second, third = (bpy.data.objects.new(name, None) for name in ("First", "Second", "Third"))
-    settled(change_members(home, link=(first, second)))
-    settled(order_members(home, {second: 0, first: 1}))
+    settled(change_members(home, link=(first, second), entries={second: {"sort_index": 0}, first: {"sort_index": 1}}))
 
     with ExitStack() as scope:
         assert settled(change_members(home, link=(second, third), unlink=(first,), scope=scope)) == (first, third)

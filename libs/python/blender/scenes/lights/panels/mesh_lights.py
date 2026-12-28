@@ -24,6 +24,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.objects.collections import active_collection
 from rasm.datablocks.objects.creation import create_object
 from rasm.datablocks.objects.state import ObjectState
 from rasm.datablocks.rna.structs import bpy_type, context_member
@@ -126,7 +127,11 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Finished]:
             bpy_call(name, bpy.data.meshes.new, name), lambda mesh: MeshLights.light.acquire(addon.manifest.id, lambda: create_object(name, mesh, collection), fill=partial(configured, scene))
         )
 
-    return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.Collection)).bind(made).map(lambda item: Finished(reports=(("INFO", f"Added {item.name}"),)))
+    return (
+        combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer).bind(active_collection))
+        .bind(made)
+        .map(lambda item: Finished(reports=(("INFO", f"Added {item.name}"),)))
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
