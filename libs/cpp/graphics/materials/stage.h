@@ -124,6 +124,8 @@ struct Surface_surroundings {
     float finest;
     metal::array<Differential, 2> runoff;
     Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it");
+    Differential level MEANING("Height of the surface a stage lies on with its relief evened out, valid only while a film that flows over it runs"){};
+    float spanned MEANING("Meters of relief that height evens out, 0 where nobody asked") = 0.0F;
     uint region;
     MATERIAL_PROPERTIES(NOTHING, AROUND_MEMBER, NOTHING)
 

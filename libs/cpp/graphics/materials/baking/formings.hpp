@@ -16,6 +16,7 @@ struct Stage_inputs {
     std::size_t second{};
     Material_loss loss{};
     bool meets{};
+    std::size_t span{};
     std::vector<std::size_t> named{};
 };
 
@@ -27,8 +28,10 @@ struct Forming_step {
     std::size_t before{};
     std::size_t second{};
     std::size_t found{};
+    std::size_t level{};
     std::size_t after{};
     std::vector<std::size_t> named{};
+    std::size_t span{};
     std::size_t place{};
     std::size_t stands{};
     std::size_t moved{};

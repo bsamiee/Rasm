@@ -58,7 +58,7 @@ auto first_state(const Surface_location site,
     const Surface_location over = within(site, region);
     const float3 shape = metal::is_null_texture(mesh) ? float3(0.0F, 0.0F, 1.0F) : spanning_value(mesh, table, over.point.xy).xyz;
     const Surface_surroundings around{.sky = float3(0.0F, 0.0F, 1.0F), .visibility = Dual<2>(shape.z), .shapes = {{{float2(0.0F), shape.xy}}}};
-    const Surface_state bare = unformed(tiled(site, region), around, period_of(region)).with<&Surface_state::object>(Surface_object{own.object, own.instance, own.face});
+    const Surface_state bare = unformed(spread(tiled(site, region), region), around, period_of(region)).with<&Surface_state::object>(Surface_object{own.object, own.instance, own.face});
     const auto risen = [&] { return bare.raised(spanning_duals(relief, table, over.point.xy)[0].pulled_back(metal::float2x2(over.dx.xy, over.dy.xy))); };
     return metal::is_null_texture(relief) ? bare : risen();
 }

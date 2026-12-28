@@ -224,21 +224,37 @@ static inline auto widened(const Surface_state held, const float scale) -> Surfa
 
 static inline auto laid_over(const Surface_state bare, const material_film film) -> Film_laying {
     const float finest = bare.surroundings.finest;
-    const auto filled = [&] {
-        const float radius = 0.5F * M_1_PI_F * film.spanned();
-        const Surface_shape shape = bare.shape(radius);
-        const float2 broad = bare.site.differential(surface_axes(bare.site) * float3(shape.slope, 0.0F));
-        const float weight = metal::min(radius / finest, 1.0F);
-        const Dual<2> fill(-0.5F * radius * radius * (shape.convexity.x + shape.convexity.y), (broad - bare.coat.slope) * (weight * weight));
+    const float spanned = bare.surroundings.spanned;
+    const auto poured = [&](const Dual<2> fill) {
         const float deepest = film.wet() * float(film.count());
         const float fraction = metal::precise::tanh(fill.value / deepest);
         const float rate = 1.0F - fraction * fraction;
         return bare.coat + fill.mapped(deepest * fraction, rate, -2.0F * fraction * rate / deepest);
     };
+    const Dual<2> hollow = spanned > 0.0F ? bare.surroundings.level.field() - bare.coat.without_unresolved_variance() : Dual<2>();
+    const auto evened = [&] {
+        const float share = metal::min(film.spanned() / spanned, 1.0F);
+        return poured(hollow * (share * share));
+    };
+    const auto shaped = [&] {
+        const float radius = 0.5F * M_1_PI_F * film.spanned();
+        const Surface_shape shape = bare.shape(radius);
+        const float2 broad = bare.site.differential(surface_axes(bare.site) * float3(shape.slope, 0.0F));
+        const float weight = metal::min(radius / finest, 1.0F);
+        return poured({-0.5F * radius * radius * (shape.convexity.x + shape.convexity.y), (broad - bare.coat.slope) * (weight * weight)});
+    };
+    const auto crested = [&] {
+        const float radius = 0.5F * M_1_PI_F * spanned;
+        const float convexity = finest > 0.0F ? bare.shape(film.drainage).convexity.x : metal::max(-hollow.value, 0.0F) / (radius * radius);
+        return metal::saturate(convexity * film.drainage);
+    };
+    const bool flows = film.thickness * film.spanned() > 0.0F;
     return {
         .place = bare.site,
-        .level = film.thickness * film.spanned() * finest > 0.0F ? filled() : bare.coat,
-        .crest = film.drainage * finest > 0.0F ? metal::saturate(bare.shape(film.drainage).convexity.x * film.drainage) : 0.0F,
+        .level = flows && spanned > 0.0F  ? evened()
+                 : flows && finest > 0.0F ? shaped()
+                                          : bare.coat,
+        .crest = film.drainage * metal::max(finest, spanned) > 0.0F ? crested() : 0.0F,
         .worn = bare.surroundings.worn
     };
 }

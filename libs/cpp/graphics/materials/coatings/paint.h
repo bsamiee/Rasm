@@ -57,7 +57,8 @@ inline auto material_paint::over(const Surface_state bare, const Film_laying lay
         const material_coating coat = coats.first[index];
         const auto applied = [&]() -> Painted {
             const Layer_loss torn = torn_at(laid.count - 1U - index);
-            const Film_laying flowed = index > 0U ? laid_over(below.sealed, coat.film) : laying;
+            const Film_laying flowed =
+                index > 0U ? laid_over(below.sealed.with<&Surface_state::surroundings>(with<&Surface_surroundings::spanned>(below.sealed.surroundings, 0.0F)), coat.film) : laying;
             const Film_laying here = with<&Film_laying::worn>(flowed, max(laying.worn - covering(index), 0.0F));
             const Coating_sample laid_coat = coat.applied(
                 below.sealed,

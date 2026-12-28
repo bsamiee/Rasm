@@ -45,6 +45,7 @@ typedef struct Material_history {
     const device Surface_state* found;
     const device uchar* reached;
     device float* risen;
+    const device Surface_state* level;
 #else
     uint64_t kept MEANING("GPU address this step keeps the height it leaves at, 0 where nobody asks");
     uint64_t top MEANING("Of the height the stage left before, 0 in the first forming");
@@ -54,9 +55,10 @@ typedef struct Material_history {
     uint64_t found MEANING("Of the surface a break was found on");
     uint64_t reached MEANING("Of 1 for each texel an event took something from");
     uint64_t risen MEANING("Of how far its height at that depth strays from the one before, 0 where nobody asks");
+    uint64_t level MEANING("Of the surface under it, formed at a footprint that evens it out, 0 where nothing flows over it");
 #endif
     float sunk MEANING("Depth the first forming takes the stage at, where every texel is known to lose about that");
-    uint32_t reserved;
+    float spanned MEANING("Meters of relief that surface evens out");
 } Material_history;
 
 typedef struct Material_reading {
@@ -72,7 +74,7 @@ typedef struct Sampled_depth {
 } Sampled_depth;
 
 static_assert(sizeof(Sampled_depth) == 8U && sizeof(Stored_loss) == 28U && alignof(Stored_loss) == 4U);
-static_assert(sizeof(Material_history) == 72U && alignof(Material_history) == 8U);
+static_assert(sizeof(Material_history) == 80U && alignof(Material_history) == 8U);
 static_assert(sizeof(Material_reading) == 16U && alignof(Material_reading) == 4U);
 
 #ifdef __METAL_VERSION__
@@ -155,11 +157,19 @@ struct Stage_history {
 
     [[gnu::always_inline]] auto found() const -> Surface_state { return entry.found[texel]; }
 
+    auto evened(const Surface_location site) const -> Differential {
+        const Surface_location wide = entry.level[texel].site;
+        const Dual<2> coat = entry.level[texel].coat;
+        return coat.without_unresolved_variance().pulled_back(metal::float2x2(safe_div(site.footprint(), wide.footprint(), 1.0F)));
+    }
+
     [[gnu::always_inline]] auto given(const device Surface_state& before) const -> Surface_state {
         const Surface_state held = before;
         const Dual<2> worn = entry.worn != nullptr ? depth(entry.worn) : Dual<2>(entry.sunk);
         const Surface_state opened = entry.taken != nullptr ? lowered(held, taken()) : held;
-        return opened.with<&Surface_state::surroundings, &Surface_state::stock>(with<&Surface_surroundings::worn>(held.surroundings, worn), worn.value > 0.0F ? sunk(held.stock, worn) : held.stock);
+        const auto around = with<&Surface_surroundings::worn, &Surface_surroundings::level, &Surface_surroundings::spanned>(
+            held.surroundings, worn, entry.level != nullptr ? evened(held.site) : Differential(), entry.level != nullptr ? entry.spanned : 0.0F);
+        return opened.with<&Surface_state::surroundings, &Surface_state::stock>(around, worn.value > 0.0F ? sunk(held.stock, worn) : held.stock);
     }
 
     [[gnu::always_inline]] auto settle(const Surface_location stock, const Dual<2> ground, const Surface_location given, device Surface_state& after) const -> void {

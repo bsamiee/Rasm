@@ -49,6 +49,7 @@ typedef struct Material_region {
     uint32_t face;
     metal_grid_origin mapped MEANING("Place of the first texel in the maps measured around it");
     Relief_domain measured MEANING("Domain of those maps, which can end before the wall does");
+    float spanned MEANING("Meters of relief the surface is formed without, by steps as wide as half of it, 0 for the steps of a texel");
 } Material_region;
 
 static_assert(sizeof(Material_region) == 184U && __builtin_offsetof(Material_region, rows) == 96U);
@@ -125,6 +126,11 @@ static inline auto tiled(const Surface_location at, const constant Material_regi
     const float2 length = period_of(region).length;
     const auto side = [&](const float3 way) { return rotated(region.turn, way); };
     return with<&Surface_location::sides>(at, metal::float2x3(side(float3(length.x, 0.0F, 0.0F)), side(float3(0.0F, length.y, 0.0F))));
+}
+
+static inline auto spread(const Surface_location at, const constant Material_region& region) -> Surface_location {
+    const float scale = metal::max(safe_div(0.5F * region.spanned, at.footprint()), 1.0F);
+    return scale > 1.0F ? at.widened(scale) : at;
 }
 
 // --- [CURVATURE]

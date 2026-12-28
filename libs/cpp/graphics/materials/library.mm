@@ -36,6 +36,13 @@ auto Library::loss_of(std::string_view stage) const -> Material_loss {
     return found != losses.end() ? found->second : material_loss_none;
 }
 
+auto Library::remembers(std::string_view stage) const -> bool {
+    const auto flows = [](this const auto& self, const Definition& held) -> bool {
+        return held.name == film_record || std::ranges::any_of(held.parts, [&](const Definition* _Nullable part) { return part != nullptr && self(*part); });
+    };
+    return loss_of(stage) != material_loss_none || catalog->record(stage).transform(flows).value_or(false);
+}
+
 auto Library::found_losses() const -> std::map<std::string, Material_loss, std::less<>> {
     return catalog->records | std::views::transform([this](const Definition& stage) { return std::pair{stage.name, measured_loss(stage.name)}; }) | std::views::filter([](const auto& found) static {
         return found.second != material_loss_none;
@@ -46,7 +53,7 @@ auto Library::found_losses() const -> std::map<std::string, Material_loss, std::
 
 auto prepare(const Library& library, std::span<const Node> nodes) -> std::expected<void, Failure> {
     const auto loses = [&](const Node& node) { return library.loss_of(node.stage) != material_loss_none; };
-    const bool losing = std::ranges::any_of(nodes, loses);
+    const bool losing = std::ranges::any_of(nodes, [&](const Node& node) { return library.remembers(node.stage); });
     const auto varied = [](const Node& node) static { return !node.made.controls.empty(); };
     const auto kernel = [&](std::string name, const Node& node) { return stage_kernel(std::move(name), varied(node), losing, absent_parts(library, node)); };
     auto made = nodes | std::views::transform([&](const Node& node) { return kernel(node.stage, node); }) | std::ranges::to<std::vector>();
