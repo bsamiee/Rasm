@@ -37,7 +37,17 @@
         "watercolor": { "source": "Rim measured on the CC0 watercolors of C\u00e9zanne and Demuth, Cleveland Museum of Art 2021.165 and 1980.9. Remaining values estimated", "viscosity": 0.001, "drying": 600.0, "rim": 0.5, "rim_width": 0.0002, "spreading": 0.001, "straying": 0.5 },
         "gouache": { "base": "watercolor", "source": "Chosen, as cream that levels and leaves no rim", "viscosity": 0.5, "rim": 0.0, "spreading": 0.0 },
         "wet_in_wet": { "base": "watercolor", "drying": 1800.0, "rim": 0.1, "spreading": 0.006 },
-        "oil": { "source": "Chosen", "viscosity": 10000.0, "drying": 10000000.0 }
+        "oil": { "source": "Chosen", "viscosity": 10000.0, "drying": 10000000.0 },
+        "hanging_enamel": {
+            "source": "Distance between runs by the capillary length of wall paint between the two liquids of Smolka and SeGall (2011). Width of four runs on GraffitiSet001 of ambientCG, CC0. The rest chosen, for a film of 40 um that hangs still",
+            "viscosity": 0.1,
+            "drying": 600.0,
+            "tilt": 1.5,
+            "fall": 1.5707964,
+            "running": 0.015,
+            "run_width": 0.0025,
+            "run_depth": 2.0
+        }
     },
     "imaging_paint_medium": {
         "watercolor": { "palette": "watercolor", "water": "watercolor" },
@@ -45,7 +55,8 @@
         "twelve_pans": { "palette": "twelve_pans", "water": "watercolor" },
         "gouache": { "palette": "gouache", "water": "gouache" },
         "oil": { "palette": "oil", "water": "oil" },
-        "four_earths": { "palette": "four_earths", "water": "oil" }
+        "four_earths": { "palette": "four_earths", "water": "oil" },
+        "hanging_enamel": { "palette": "gouache", "water": "hanging_enamel" }
     },
     "imaging_paint_wash": { "wash": { "source": "Chosen", "strength": 1.0, "water": 0.00015, "unevenness": 0.5, "pooling": 0.03, "ending": 0.25, "bare": 0.05 }, "drop": { "base": "wash", "strength": 0.0, "water": 0.0004, "unevenness": 0.0 }, "lift": { "base": "drop", "water": 5e-5, "stirring": 0.7, "blotting": 0.9 } },
     "imaging_paint_brush": {

@@ -165,6 +165,45 @@ auto run(Plan& plan, const Studio& studio, const imaging_paint_water& water, con
     });
 }
 
+auto hanging_film(const imaging_paint_water& water) -> float {
+    const auto pull = 1000.0F * standard_gravity * std::sin(water.tilt);
+    return pull > 0.0F && water.running > 0.0F ? std::cbrt(3.0F * water.viscosity * dried_film / water.drying * water.running / pull) : 0.0F;
+}
+
+auto running(Plan& plan, const Studio& studio, const imaging_paint_water& water, Resource wet, float depth, float seconds) -> Resource {
+    constexpr auto most = 4096.0F;
+    constexpr auto rows_across = 24.0F;
+    const auto pixel = studio.work.sheet.pixel;
+    const auto width = pixel * static_cast<float>(studio.flat.extent[0]);
+    const auto height = pixel * static_cast<float>(studio.flat.extent[1]);
+    const auto along = std::cos(water.fall);
+    const auto down = std::sin(water.fall);
+    const auto length = (std::abs(along) * width) + (std::abs(down) * height);
+    const auto breadth = (std::abs(down) * width) + (std::abs(along) * height);
+    const auto hanging = hanging_film(water);
+    const auto lane = std::max({water.running, 2.0F * pixel, breadth / most});
+    const auto stride = std::max({lane / rows_across, pixel, length / most});
+    const auto thick = std::max(water.run_depth, 1.0F) * hanging;
+    const auto speed = 1000.0F * standard_gravity * std::sin(water.tilt) * thick * thick / (3.0F * water.viscosity);
+    const imaging_paint_lanes lanes{
+        .first = {std::min(along * width, 0.0F) + std::min(down * height, 0.0F), std::min(-down * width, 0.0F) + std::min(along * height, 0.0F)},
+        .lane = lane,
+        .stride = stride,
+        .hanging = hanging,
+        .farthest = std::max(speed * std::min(seconds, drying_time(water, depth)), pixel)
+    };
+    const auto films = (studio.paint.extent[2] - 1U) / 2U;
+    const auto counted = [](float size, float cell) static { return static_cast<std::uint32_t>(std::clamp(std::ceil(size / cell), 1.0F, most)); };
+    const auto content = planes(scheduling_format_rgba32_float, counted(breadth, lane), counted(length, stride), 1U + films);
+    const std::vector records{Record{water}, Record{studio.work.sheet}, Record{lanes}};
+    const auto gathered = plan.scratch(content);
+    plan.update({.function = "imaging_paint_gathered", .grid = {content.extent[0], 1U, 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(content.extent[1])},
+        gathered,
+        {.resources = {wet}, .records = records},
+        scheduling_access_written);
+    return plan.run({.function = "imaging_paint_runs"}, studio.paint, {.resources = {wet, gathered, studio.labels, studio.numbers}, .records = records});
+}
+
 // --- [STEPS]
 
 auto washed(Plan& plan, const Studio& studio, const imaging_paint_step& step, const Drawing& drawing, const Painting& held) -> Painting {
@@ -179,7 +218,9 @@ auto washed(Plan& plan, const Studio& studio, const imaging_paint_step& step, co
         {.resources = {held.paint, drawing.deposit, studio.picture, studio.mixtures, studio.optics, studio.labels, studio.numbers, studio.outlines},
             .records = {Record{step.wash}, Record{studio.work.sheet}, Record{water}}});
     const auto left = std::max(depth - (step.seconds / water.drying * dried_film), 0.0F);
-    return {.paint = runs ? run(plan, studio, water, laid[0], laid[1], depth, step.seconds) : laid[0], .ground = held.ground, .depth = left, .brushes = held.brushes, .medium = held.medium};
+    const auto hanging = hanging_film(water);
+    const auto hung = runs && hanging > 0.0F && depth > hanging ? running(plan, studio, water, laid[0], depth, step.seconds) : laid[0];
+    return {.paint = runs ? run(plan, studio, water, hung, laid[1], depth, step.seconds) : hung, .ground = held.ground, .depth = left, .brushes = held.brushes, .medium = held.medium};
 }
 
 auto placed(Plan& plan, const Studio& studio, const imaging_paint_brush& brush, float side, const Painting& held) -> Resource {
