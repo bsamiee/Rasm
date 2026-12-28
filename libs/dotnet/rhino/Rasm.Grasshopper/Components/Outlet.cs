@@ -18,10 +18,11 @@ namespace Rasm.Grasshopper.Components;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>> Write) {
-    private static readonly Outlet s_empty = new([], static (_, _) => unit);
+internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<IterationResult>> Solved) {
+    private static readonly Outlet s_empty = new([], static (_, _) => new IterationResult(static _ => unit));
     internal Seq<Error> Errors { get; private init; }
     internal bool HasPreview { get; private init; }
+    internal bool Refines { get; private init; }
     private Func<object?, Fin<object?>>? Project { get; init; }
 
     internal static Func<object?, Fin<object?>>? Projection(StateShape shape) => shape.Read(new Result(new Slot())).Project;
@@ -47,8 +48,8 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
             => typeof(T) switch {
                 var type when type == typeof(Unit) => s_empty,
                 { IsConstructedGenericType: true } type when type.GetGenericTypeDefinition() is var kind
-                    && (kind == typeof(IO<>) || kind == typeof(Fin<>) || kind == typeof(Reported<>) || kind == typeof(Previewed<>))
-                    => StateShape.Of(type.GenericTypeArguments[0]).Read(new Wrapped(this, kind == typeof(Previewed<>))),
+                    && (kind == typeof(IO<>) || kind == typeof(Fin<>) || kind == typeof(Reported<>) || kind == typeof(Previewed<>) || kind == typeof(Refined<>))
+                    => StateShape.Of(type.GenericTypeArguments[0]).Read(new Wrapped(this, kind)),
                 var type when whole.IsSome => StateShape.Of<T>() is StateShape.Sequence sequence
                     ? Distributed(sequence.Element.Read(new Result(slot, names)), type)
                     : Failed(Fault.Of(RhinoReason.Mismatched, (whole, type))),
@@ -74,16 +75,19 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
                     }));
     }
 
-    private sealed class Wrapped(Result result, bool preview) : IShapeReader<Outlet> {
+    private sealed class Wrapped(Result result, Type wrapper) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull {
             Outlet inner = result.Read<T>();
             return inner with {
-                HasPreview = preview || inner.HasPreview,
-                Write = (at, value) => value switch {
-                    Previewed<T> shown => inner.Write(at, shown.Value).Map(_ => at.Shown(shown.Preview, inner.Ports.Head, Optional((shown.Value as IPear)?.Meta))),
-                    IO<T> effect => effect.RunSafe(at.Environment).Bind(held => inner.Write(at, held)),
-                    Fin<T> outcome => outcome.Bind(held => inner.Write(at, held)),
-                    Reported<T> reported => at.Notify(reported.Notices).RunSafe(at.Environment).Bind(_ => inner.Write(at, reported.Value)),
+                HasPreview = wrapper == typeof(Previewed<>) || inner.HasPreview,
+                Refines = wrapper == typeof(Refined<>) || inner.Refines,
+                Solved = (environment, value) => value switch {
+                    Previewed<T> shown => inner.Solved(environment, shown.Value)
+                        .Map(solved => solved.With(at => at.Shown(shown.Preview, inner.Ports.Head, Optional((shown.Value as IPear)?.Meta)))),
+                    Refined<T> refined => IterationResult.Refining(refined.Coarse, refined.Finer, inner.Solved).RunSafe(environment),
+                    IO<T> effect => effect.RunSafe(environment).Bind(held => inner.Solved(environment, held)),
+                    Fin<T> outcome => outcome.Bind(held => inner.Solved(environment, held)),
+                    Reported<T> reported => IterationResult.Reported(inner.Solved(environment, reported.Value), reported.Notices),
                     _ => Fault.Of(RhinoReason.Mismatched, (typeof(T), value?.GetType())),
                 },
             };
@@ -92,13 +96,12 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
 
     private static Outlet Distributed(Outlet item, Type type)
         => item with {
-            Write = (at, value) =>
-                from sequence in Conversions.Cast<IEnumerable>(value, type)
-                let rows = toSeq(sequence.Cast<object?>()).Strict()
-                from matched in Fault.Unless(rows.Count == at.Iterations.Count, RhinoReason.Mismatched, (type, at.Iterations.Count, rows.Count))
-                from written in at.Iterations.Zip(rows).Traverse(row => item.Write(row.First, row.Second)
-                    .MapFail(error => Fault.Of(RhinoReason.Failed, type, row.First.Index, error))).As()
-                select unit,
+            Solved = (_, value) => Conversions.Cast<IEnumerable>(value, type).Map(sequence => toSeq(sequence.Cast<object?>()).Strict())
+                .Map(rows => new IterationResult(at =>
+                    from matched in Fault.Unless(rows.Count == at.Iterations.Count, RhinoReason.Mismatched, (type, at.Iterations.Count, rows.Count))
+                    from written in at.Iterations.Zip(rows).Traverse(row => item.Solved(row.First.Environment, row.Second).Bind(result => result.Write(row.First))
+                        .MapFail(error => Fault.Of(RhinoReason.Failed, type, row.First.Index, error))).As()
+                    select unit)),
         };
 
     // --- [ITEMS]
@@ -121,7 +124,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
 
     private static Outlet Single<T>(Slot slot, Wire wire, Access access, Func<object?, Fin<object?>> shape) where T : notnull {
         Port<T> port = (slot with { Fallback = None }).Leaf<T>(access, Requirement.MayBeMissing, wire);
-        return new([port], (at, value) => shape(value).Bind(held => at.Assigned(port, held))) { Project = shape };
+        return new([port], (_, value) => shape(value).Map(held => new IterationResult(at => at.Assigned(port, held)))) { Project = shape };
     }
 
     // --- [COLLECTIONS]
@@ -165,24 +168,25 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
         public Outlet Read<T>() where T : notnull
             => Wire.For<T>(Side.Output).Map(wire => {
                 Port<T> port = slot.Leaf<T>(Access.Twig, Requirement.MayBeMissing, wire);
-                return new Outlet([port], (at, value) =>
+                return new Outlet([port], (_, value) =>
                     from source in Conversions.Cast<IEnumerable<Fin<T>>>(value, port.Key)
                     let results = toSeq(source).Strict()
-                    from notified in at.Notify(results.Choose(static (index, result) => result.Match(
+                    let items = results.Map(static result => result.ToOption()).Strict()
+                    let notices = results.Choose(static (index, result) => result.Match(
                         Succ: static _ => Option<SolveNotice>.None,
-                        Fail: error => Some(SolveNotice.Warning(error.Message, index.ToString(CultureInfo.InvariantCulture)))))).RunSafe(at.Environment)
-                    from written in at.Assigned(port, results.Map(static result => result.ToOption()).Strict())
-                    select unit);
+                        Fail: error => Some(SolveNotice.Warning(error.Message, index.ToString(CultureInfo.InvariantCulture))))).Strict()
+                    select new IterationResult(at => at.Notify(notices).RunSafe(at.Environment).Bind(_ => at.Assigned(port, items))));
             }).IfNone(() => Failed(slot.Missing(typeof(T))));
     }
 
     // --- [PROJECTIONS]
 
     private static Outlet Projected<T>(Seq<(Outlet Part, Func<T, object?> Value)> parts, Func<object?, Fin<T>> read)
-        => new(parts.Bind(static part => part.Part.Ports).Strict(), (at, value) => read(value)
-            .Bind(source => parts.Traverse(part => part.Part.Write(at, part.Value(source))).As()).Map(static _ => unit)) {
+        => new(parts.Bind(static part => part.Part.Ports).Strict(), (environment, value) => read(value)
+            .Bind(source => parts.Traverse(part => part.Part.Solved(environment, part.Value(source))).As()).Map(IterationResult.Of)) {
             Errors = parts.Bind(static part => part.Part.Errors).Strict(),
             HasPreview = parts.Exists(static part => part.Part.HasPreview),
+            Refines = parts.Exists(static part => part.Part.Refines),
         };
 
     private static Outlet Rows(Slot slot, Seq<StateMember> members)
@@ -213,12 +217,14 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
         Seq<Port> ports = variants.Map((variant, index) => Slot.Placed(variant.Ports, union
             ? new Placement.Optional(slot.Category(cases.Type)) { Hidden = false }
             : new Placement.Optional(cases.Variants[index].Name))).Bind(static row => row).Strict();
-        return new(chooser.Ports + ports, (at, value) => Optional(value).Bind(cases.Unmarshal)
+        return new(chooser.Ports + ports, (environment, value) => Optional(value).Bind(cases.Unmarshal)
             .Bind(row => Conversions.Present(row.Index).Bind(at => variants.At(at)).Map(variant => (Variant: variant, row.Index, row.Payload)))
             .ToFin(Fault.Of(RhinoReason.Mismatched, (key, value?.GetType())))
-            .Bind(row => chooser.Write(at, row.Index).Bind(_ => row.Variant.Write(at, row.Payload)))) {
+            .Bind(row => chooser.Solved(environment, row.Index)
+                .Bind(chosen => row.Variant.Solved(environment, row.Payload).Map(result => result.With(chosen.Write))))) {
             Errors = variants.Bind(static variant => variant.Errors).Strict(),
             HasPreview = variants.Exists(static variant => variant.HasPreview),
+            Refines = variants.Exists(static variant => variant.Refines),
         };
     }
 
@@ -236,13 +242,12 @@ internal sealed record Outlet(Seq<Port> Ports, Func<Solving, object?, Fin<Unit>>
         });
         return named with {
             Ports = port.Cons(named.Ports),
-            Write = (at, value) =>
+            Solved = (environment, value) =>
                 from shapes in Conversions.Cast<Shapes>(value, slot.Named(typeof(T)))
-                let warnings = shapes.Refusals.Map(static row => SolveNotice.Warning(row.Error.Message, row.Source.ToString(CultureInfo.InvariantCulture)))
-                from notified in at.Notify(shapes.Findings.Map(static finding => SolveNotice.Remark(finding.ToString() ?? nameof(Finding))) + warnings).RunSafe(at.Environment)
-                from geometry in at.Assigned(port, shapes.Geometry)
-                from written in named.Write(at, shapes)
-                select unit,
+                let notices = (shapes.Findings.Map(static finding => SolveNotice.Remark(finding.ToString() ?? nameof(Finding)))
+                    + shapes.Refusals.Map(static row => SolveNotice.Warning(row.Error.Message, row.Source.ToString(CultureInfo.InvariantCulture)))).Strict()
+                from result in IterationResult.Reported(named.Solved(environment, shapes), notices)
+                select result.With(at => at.Assigned(port, shapes.Geometry)),
         };
     }
 }

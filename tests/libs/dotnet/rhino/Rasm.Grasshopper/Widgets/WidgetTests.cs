@@ -51,6 +51,17 @@ internal sealed class Lantern : IDefined<ObjectDefinition> {
             Lit.SwapIO(held => held.Add(level)), _ => Lit.SwapIO(held => held.Filter(other => other != level)).Map(unit)).Map(unit))));
 }
 
+internal sealed class KeptLantern : IDefined<ObjectDefinition> {
+    internal static Atom<Seq<int>> Lit { get; } = Atom(Seq<int>());
+
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0xd49f1c58, 0x36b0, 0x47ea, 0x9d, 0x83, 0x6c, 0x25, 0xfa, 0x07, 0xb1, 0x4e),
+        static (int level) => new Previewed<int>(level, new Func<RhinoDoc, IO<Unit>>(_ => Scopes.Acquired(
+            Lit.SwapIO(held => held.Add(level)), _ => Lit.SwapIO(held => held.Filter(other => other != level)).Map(unit)).Map(unit)))) {
+        KeepsIterations = true,
+    };
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 [Collection(typeof(Grasshopper2PlugIn))]
@@ -129,6 +140,29 @@ public sealed class WidgetTests(Fixtures fixtures) {
             select unit));
     }
 
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task AKeptPanelHoldsItsPreviewWhileItsNeighborIsReplaced() {
+        RhinoDoc model = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from graph in Definition.With<KeptLantern>(Garden.TreeFromList([1, 2]))
+            let lit = HostEvent.Of(KeptLantern.Lit)
+            from seen in IO.lift(static () => Atom(Seq<Seq<int>>()))
+            from watched in lit.Subscribe(levels => ignore(seen.Swap(held => held.Add(levels))))
+            from activated in IO.lift(() => {
+                graph.Document.Display.Enabled = true;
+                graph.Document.Display.DrawMeshes = true;
+                graph.Document.State = DocumentState.Active;
+            })
+            from first in RhinoHost.Observed(lit.Choose(static levels => Conversions.Present(levels == Seq(1, 2), unit)),
+                DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless).Map(unit))
+            from second in RhinoHost.Observed(lit.Choose(static levels => Conversions.Present(levels == Seq(1, 3), unit)),
+                IO.lift(() => graph.Component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList([1, 3]))
+                    >> DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless).Map(unit))
+            from observed in IO.lift(() => Assert.Equal<Seq<int>>([[1], [1, 2], [1, 2, 3], [1, 3]], seen.Value))
+            select unit));
+    }
+
     // --- [ASSIGNMENTS]
 
     [Fact]
@@ -146,7 +180,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             let archive = GrasshopperIO.DataBase.Node.Create(nameof(Document))
             from stored in IO.lift(() => graph.Document.Store(archive, FileContents.Objects)).OnMainThread
             from stream in use(() => new MemoryStream(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null)))
-            from reopened in new GrasshopperSource.Content(stream).Open(new Opening())
+            from reopened in Document.Open(stream)
             let restored = Assert.IsType<ModularComponent>(reopened.Objects.Find(graph.Component.InstanceId), exactMatch: false)
             from solved in DocumentSolutions.Solve(reopened, SolutionMode.Headless)
             from observed in IO.lift(() => {

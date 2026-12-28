@@ -96,7 +96,7 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
            let model = next.Model.Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))
            let holds = drawing.Holds
            from opened in Calls.Each(model.ToSeq().Bind(document => holds
-               .Filter(row => !_held.Value.Find(row.Index).Exists(active => ReferenceEquals(active.Value, row.Solve)))
+               .Filter(row => !_held.Value.Find(row.Index).Exists(active => active.Value.Preview is Func<RhinoDoc, IO<Unit>> held && held == row.Hold))
                .Map(row => Scopes.Replace(_held, row.Index, row.Hold(document).Map(_ => row.Solve)))))
            from receipt in model.Filter(_ => drawing.HasWidgets).Traverse(Mounted).As()
            from retired in Cleared(_mounts, serial => receipt.IsNone || next.Model != Some(serial))

@@ -96,6 +96,7 @@ Each case names the production change that turns it red and the metric that show
 - `ObjectPlacement` `Layered`: constraint per object pair replaces the shared `Boundary` per layer pair (`wall_ns`)
 - `ComponentSolve` `PerItem`: `DynamicInvoke` replaces the `MethodInvoker` cached per layout (`wall_ns`, `alloc_bytes`)
 - `ComponentSolve` `WholeTree`: `Whole` calls `Solved` per peer in place of once (`wall_ns`)
+- `KeptIterations` `EditOne`: `IterationInputs` compares rebuilt curves by reference, so every panel solves again in place of one (`wall_ns`)
 - `Bake` `Update`: `Matched` finds earlier objects by linear scan in place of the map each pass builds (`wall_ns`)
 - `DefinitionSummary` `Of`: `Described` decodes the document entry for each fact in place of once (`wall_ns`, `alloc_bytes`)
 - `SceneBatch` `MoveOne`: `Merged` always rebuilds `later + earlier` (`alloc_bytes`, `wall_ns`)
