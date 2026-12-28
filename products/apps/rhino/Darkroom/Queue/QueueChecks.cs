@@ -116,7 +116,7 @@ internal static class QueueChecks {
 
     private static Seq<RenderFinding> Repeated(QueuePlan plan, ViewSet set)
         => !set.Output.Overwrite ? [] : toSeq(plan.Entries
-            .Choose(static row => row.Job.Output.Map(output => (Row: row, Name: string.Join(' ', (output.Stem.Of(set.Document).ToSeq() + output.Scope).Map(static part => part.To())))))
+            .Choose(row => row.Job.Output.Map(output => (Row: row, Name: string.Join(' ', (output.Stem.Of(set.Document).ToSeq() + output.Scope).Map(static part => part.To())))))
             .GroupBy(static row => row.Name, static row => row.Row, StringComparer.OrdinalIgnoreCase))
             .Filter(static views => views.Skip(1).Any())
             .Bind(views => toSeq(views).Map(row => Refusal(plan.Checked.Document, row.Entry, row.Index, Fault.Of(RhinoReason.Taken, views.Key)))).Strict();
