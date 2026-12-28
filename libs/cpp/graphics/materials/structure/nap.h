@@ -869,7 +869,7 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     const float overlapping = 1.0F + cut * metal::length(lean) * stand.value / metal::min(spacing.x, spacing.y);
     const float evenly = 4.1F * (1.0F - mixing) / metal::max(many * share.x * share.y, 1.0F);
     const float apart = 0.49F * extent.x * extent.y;
-    const float even = cut * safe_div(apart, (disorder * disorder + growth.disorder * growth.disorder) * stand.value * stand.value * many + apart);
+    const float regular = cut * safe_div(apart, (disorder * disorder + growth.disorder * growth.disorder) * stand.value * stand.value * many + apart);
     const float pressed = safe_div(1.0F - trodden, kept) * metal::sqrt(growth.standing * (1.0F - growth.standing));
     const float leaning = free * free * (metal::powr(1.0F + straying, 0.25F) - 1.0F);
     const float longer = metal::length_squared(float3(height_spread, unevenness, pressed));
@@ -889,7 +889,7 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
         .stand = stand + 0.5F * cut * swing(spacing),
         .lean = lean,
         .layers = layers,
-        .clumping = metal::max((0.45F * (1.0F - 1.0F / many) * (1.0F - even) - 0.9F * even) / overlapping - evenly, -0.9F / metal::max(layers, 1.0F)),
+        .clumping = metal::max((0.45F * (1.0F - 1.0F / many) * (1.0F - regular) - 0.9F * regular) / overlapping - evenly, -0.9F / metal::max(layers, 1.0F)),
         .gathering = 2.0F * bunched * cut / overlapping + growth.looped * float(strands > 1U),
         .rounding = rounding,
         .splay = splay * cut,
