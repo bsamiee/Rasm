@@ -155,7 +155,7 @@ public sealed class StateShapeTests {
 
     [Fact]
     public void ValidatedValuesRoundTripThroughJsonAndTheirDeclaredFactories() {
-        RoundTrip(IconSet.Validated(14f, 1.5f).ThrowIfFail());
+        RoundTrip(IconGrid.Validated(14f, 1.5f).ThrowIfFail());
         RoundTrip(Corners.Validated(0f, 2f, 4f, 8f).ThrowIfFail());
         RoundTrip(AxisRange.Validated(5f, -2f).ThrowIfFail());
         RoundTrip(Summary.Validated(-1f, 2f, 3f, 5f, 8f).ThrowIfFail());
@@ -169,7 +169,7 @@ public sealed class StateShapeTests {
 
     [Fact]
     public void JsonRejectsValuesOutsideTheDeclaredDomain() {
-        Rejected(IconSet.Lucide, nameof(IconSet.Grid), 0f);
+        Rejected(IconGrid.Lucide, nameof(IconGrid.Size), 0f);
         Rejected(Corners.Validated(0f, 2f, 4f, 8f).ThrowIfFail(), nameof(Corners.TopLeft), -1f);
         Rejected(AxisRange.Unit, nameof(AxisRange.To), AxisRange.Unit.From);
         Rejected(Summary.Validated(-1f, 2f, 3f, 5f, 8f).ThrowIfFail(), nameof(Summary.Maximum), 4f);

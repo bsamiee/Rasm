@@ -39,7 +39,7 @@ public closed record Shape {
         public override int GetHashCode() => _hash;
     }
 
-    public sealed record Icon(IconSet Set, Outlined Outline) : Shape;
+    public sealed record Icon(IconGrid Grid, Outlined Outline) : Shape;
 
     public sealed record Placed(Shape Inner, SKRect Unit) : Shape;
 

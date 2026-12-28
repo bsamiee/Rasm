@@ -328,10 +328,10 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
                 ColorValue color = s_quietIcons.Contains(role) ? s_soft : role == StyleRole.Status ? s_accent : s_inherited;
                 HashMap<StyleState, ViewStyle> adjustments = s_iconAdjustments.Find(role).IfNone([]);
                 return (role.Is(StyleRole.Icon) ? ViewStyle.Empty : ViewStyle.Unpainted) with {
-                    Shape = glyph.ShapeFor(available.Set),
+                    Shape = glyph.ShapeFor(available.Grid),
                     Fills = role == StyleRole.Checkmark ? Seq<Paint>() : Solid(color),
                     States = glyph.States.Map((state, _) => new ViewStyle {
-                        Shape = glyph.ShapeFor(available.Set, state),
+                        Shape = glyph.ShapeFor(available.Grid, state),
                         Fills = Solid(color),
                     }).Union(adjustments, Merge: static (_, under, over) => under.Combine(over)),
                 };

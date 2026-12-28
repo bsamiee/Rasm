@@ -427,12 +427,12 @@ internal sealed record CameraPlan(Workspace Room) : View.Component {
         };
     }
 
-    private static Marker StationMarker(float size, Action<SKPathBuilder, IconSet, float> shape) {
-        IconSet set = IconSet.Lucide;
+    private static Marker StationMarker(float size, Action<SKPathBuilder, IconGrid, float> shape) {
+        IconGrid grid = IconGrid.Lucide;
         using SKPathBuilder path = new();
-        shape(path, set, set.Grid / 2f);
+        shape(path, grid, grid.Size / 2f);
         using SKPath outline = path.Detach();
-        return new(new Rasm.Skia.Media.Icon.Outlined(new Shape.Icon(set, Shape.Outlined.Validated(outline.ToSvgPathData()).ThrowIfFail())), size);
+        return new(new Rasm.Skia.Media.Icon.Outlined(new Shape.Icon(grid, Shape.Outlined.Validated(outline.ToSvgPathData()).ThrowIfFail())), size);
     }
 
     private static Pinned Linework(Seq<Vector2> points, float alpha, Seq<PathEffect> patterns = default)

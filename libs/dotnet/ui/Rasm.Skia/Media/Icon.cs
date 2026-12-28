@@ -13,23 +13,23 @@ namespace Rasm.Skia.Media;
 
 [ComplexValueObject]
 [ValidationError<Fault<SkiaReason>>]
-public sealed partial class IconSet {
-    public static IconSet Lucide { get; } = new(24f, 2f);
-    public static IconSet Tabler { get; } = new(24f, 2f);
-    public static IconSet Fluent { get; } = new(20f, 1f);
-    public static IconSet MaterialCommunity { get; } = new(24f, 2f);
+public sealed partial class IconGrid {
+    public static IconGrid Lucide { get; } = new(24f, 2f);
+    public static IconGrid Tabler { get; } = new(24f, 2f);
+    public static IconGrid Fluent { get; } = new(20f, 1f);
+    public static IconGrid MaterialCommunity { get; } = new(24f, 2f);
 
-    public float Grid { get; }
+    public float Size { get; }
     public float Stem { get; }
 
     [MethodShape]
-    public static Fin<IconSet> Validated(float grid, float stem) => TryCreate(grid, stem, out IconSet? made, out Fault<SkiaReason>? fault) ? made : fault;
+    public static Fin<IconGrid> Validated(float size, float stem) => TryCreate(size, stem, out IconGrid? made, out Fault<SkiaReason>? fault) ? made : fault;
 
-    internal SKRect Box => SKRect.Create(Grid, Grid);
+    internal SKRect Box => SKRect.Create(Size, Size);
 
-    static partial void ValidateFactoryArguments(ref Fault<SkiaReason>? validationError, ref float grid, ref float stem)
-        => validationError = grid is > 0f and < float.PositiveInfinity && stem is >= 0f and < float.PositiveInfinity
-            ? null : Fault.Of(SkiaReason.Range, (grid, stem));
+    static partial void ValidateFactoryArguments(ref Fault<SkiaReason>? validationError, ref float size, ref float stem)
+        => validationError = size is > 0f and < float.PositiveInfinity && stem is >= 0f and < float.PositiveInfinity
+            ? null : Fault.Of(SkiaReason.Range, (size, stem));
 }
 
 public closed record Icon {

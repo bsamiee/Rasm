@@ -25,7 +25,7 @@ public sealed class MediaTests(RasterFixture raster) {
     [Theory]
     [InlineData(0f, 1f)]
     [InlineData(24f, -1f)]
-    public void AnIconCannotUseAnEmptyGridOrNegativeStem(float grid, float stem) => Expect.FailedReason(IconSet.Validated(grid, stem), SkiaReason.Range);
+    public void AnIconCannotUseAnEmptyGridOrNegativeStem(float grid, float stem) => Expect.FailedReason(IconGrid.Validated(grid, stem), SkiaReason.Range);
 
     [Theory]
     [InlineData(-1f)]
