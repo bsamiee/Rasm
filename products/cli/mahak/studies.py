@@ -23,8 +23,8 @@ from rasm.cli.folders import Folders
 from rasm.cli.tasks import finished, gathered
 from rasm.mahak.comparisons import Comparison, content_digest, prepare_comparison, PreparedComparison
 from rasm.mahak.grades import Calibration, Decision, Grade, recorded, scales, standing
-from rasm.mahak.judging.judges import Client, consulted, Judge, Judgment, panel, Usage
-from rasm.mahak.judging.questions import questions, Session, stated
+from rasm.mahak.judging.judges import consult_judges, Judge, Judgment, panel, Provider, Usage
+from rasm.mahak.judging.questions import active_messages, questions, Session
 from rasm.mahak.options import ConfiguredPath, Machines, Selection, Sources
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.attributes import Attribute
@@ -209,22 +209,22 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             drawn=sum(len(window.frames) for _, windows in drawings.values() for window in windows),
             pairs=shown.pair_labels,
             judges=left,
-            each=Usage.of(asked),
+            each=Usage.from_sessions(asked),
             settles=tuple(attribute.label.casefold() for attribute in Attribute if attribute in shown.coverage.settled),
-            lacking=(*stated((few,)), *unable, *shown.missing_requirements),
+            lacking=(*active_messages((few,)), *unable, *shown.missing_requirements),
         )
         return Step(plan=plan, shown=shown, pending=pending)
 
     def waiting(self, asked: Collection[Session], /) -> tuple[Mapping[str, Usage], tuple[str, ...]]:
         """Counts what each judge has left of some questions, and says why one with any cannot be asked."""
-        left = {judge.name: Usage.of(judge.unanswered(asked)) for judge in self.judges}
+        left = {judge.name: Usage.from_sessions(judge.unanswered(asked)) for judge in self.judges}
         return left, tuple(fault.message for judge in self.judges if left[judge.name].questions for faults in judge.closed for fault in faults)
 
     def opening(self, steps: tuple[Step, ...], /) -> tuple[str, ...]:
         """Says before anything is drawn or anybody is asked what a run will do and what its judges will get."""
         drawn, asked = sum(step.plan.drawn for step in steps), tuple(chain.from_iterable(questions(step.shown) for step in steps))
         left, unable = self.waiting(asked)
-        nobody = f"nobody is asked without --judge: {' or '.join((*(client for client in Client if client.key), 'anyone you name'))} would get {Usage.of(asked)}"
+        nobody = f"nobody is asked without --judge: {' or '.join((*(provider for provider in Provider if provider.auth_header), 'anyone you name'))} would get {Usage.from_sessions(asked)}"
         return (
             f"{self.study.name} in {self.home}: {len(steps)} comparison{'' if len(steps) == 1 else 's'}, {drawn} picture{'' if drawn == 1 else 's'} to draw",
             *(tuple(f"{judge}: {usage}" for judge, usage in left.items()) or (nobody,)),
@@ -237,7 +237,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         """Takes one comparison to its grade: drawn where it has to be, kept, judged and recorded, or given no number and kept nowhere where nobody judges."""
 
         async def judged(own: Comparison, /) -> Outcome[Grade]:
-            return await to_thread.run_sync(self.settled, own, await consulted(own, self.judges))
+            return await to_thread.run_sync(self.settled, own, await consult_judges(own, self.judges))
 
         ready = Ok(step.shown) if step.pending is None else await step.pending.render(self.machine)
         return await ready.abind(judged)
@@ -343,11 +343,11 @@ async def compare(
             yield outcome  # ruff: ignore[yield-in-context-manager-in-async-generator]
     left = [name for name, outcome in ended if isinstance(outcome, Error) or any(judgment.lacking for judgment in outcome.ok.judges.values())]
     if not refused and all(isinstance(outcome, Ok) for _, outcome in ended):
-        for cleared in await gathered(*(to_thread.run_sync(judge.cleared) for judge in run.judges)):
+        for cleared in await gathered(*(to_thread.run_sync(judge.prune_pending) for judge in run.judges)):
             if isinstance(cleared, Error):
                 yield cleared
     ends = (left, f"`mahak --study {call}` goes on with {', '.join(left)}"), (steps and not run.judges, f"`mahak --study {call} --judge NAME` has it judged")
-    sys.stderr.writelines(f"{line}\n" for line in stated(ends))
+    sys.stderr.writelines(f"{line}\n" for line in active_messages(ends))
 
 
 async def _apart[T](name: str, step: Callable[[], Awaitable[Outcome[T]]], /) -> Outcome[T]:

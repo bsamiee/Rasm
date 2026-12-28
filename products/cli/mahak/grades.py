@@ -19,7 +19,7 @@ from scipy import stats
 
 from rasm.mahak.comparisons import Compared, Comparison, Role
 from rasm.mahak.judging.judges import Judgment
-from rasm.mahak.judging.questions import Defect, Difference, rubric, stated
+from rasm.mahak.judging.questions import active_messages, Defect, Difference, rubric_digest
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, HALF_STEP_LIMIT
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import ImageCodes, read_frame
@@ -108,7 +108,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
     def doubts(self) -> tuple[str, ...]:
         """Why a 9.5 of this judge does not yet mean what the scale says."""
         claims = ((self.kept, f"gives untouched originals {_PASS:g}"), (self.withheld, f"withholds {_PASS:g} from a plain loss"), (self.ordered, "puts losses in the order of their size"))
-        return stated((share.least <= 0.5, f"{claim} in only {share}") for share, claim in claims)
+        return active_messages((share.least <= 0.5, f"{claim} in only {share}") for share, claim in claims)
 
     @property
     def reach(self) -> float:
@@ -122,7 +122,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
             (untested, f"was never shown a known loss of {format_attributes(untested)}"),
             (abs(original - self.center) > self.reach, f"gives this recording {original:.1f} and the originals {self.center:.1f} ± {self.reach:.1f}"),
         )
-        return (*self.doubts, *stated(gaps))
+        return (*self.doubts, *active_messages(gaps))
 
     @override
     def __str__(self) -> str:
@@ -234,7 +234,7 @@ class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
             (len(self.findings) > 1, f"{len(self.findings) - 1} more in {self.folder}/defects"),
             *((True, f"{state.lead}: {reason}") for state in State for reason in self.reasons.get(state, ())),
         )
-        return "\n  ".join(stated(rows))
+        return "\n  ".join(active_messages(rows))
 
 
 class Listed(Grade, frozen=True, kw_only=True, omit_defaults=True):
@@ -278,7 +278,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             yield judgment.missed, f"missed a plain loss in {judgment.missed} of {shown[Role.DEGRADED]} pairs"
             yield invented, f"saw a made picture in {invented} of {shown[Role.REFERENCE]} pairs of real ones"
 
-        reasons = {judge: "; ".join(stated(mistakes(nth, judgment))) for nth, (judge, judgment) in enumerate(seated)}
+        reasons = {judge: "; ".join(active_messages(mistakes(nth, judgment))) for nth, (judge, judgment) in enumerate(seated)}
         return {judge: reason for judge, reason in reasons.items() if reason and self.comparison.anchor is None}
 
     @cached_property
@@ -290,7 +290,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         own = self.comparison
         shown = traces((frame.source for frame in own.frames), own.origins, *dict.fromkeys(frame.specimen for frame in own.frames))
-        again = (old.calibrations.values() for old in self.history if (old.study, old.digest, old.rubric) == (own.study, own.digest, rubric(own.medium)))
+        again = (old.calibrations.values() for old in self.history if (old.study, old.digest, old.rubric) == (own.study, own.digest, rubric_digest(own.medium)))
         earlier = (scale for scale in chain.from_iterable(again) if shown.isdisjoint(_pieces(*scale.originals)))
         apart = scales(old for old in self.history if old.study != own.study and shown.isdisjoint(traces(old.samples, old.origins)))
         held = {(scale.medium, scale.judge, scale.model): scale for scale in (*earlier, *apart) if own.anchor is None}
@@ -367,7 +367,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         for judge, judgment in self.judges.items():
             given, asked = judgment.usage.questions, judgment.usage.questions + judgment.lacking
             waits = f"has answered {given} of {asked} questions, and the rest wait in {judgment.folder}" if judgment.folder else f"gave no answer to {judgment.lacking} of {asked} questions"
-            yield from stated((
+            yield from active_messages((
                 (judgment.lacking, ": ".join(filter(None, (f"{judge} {waits}", "; ".join(judgment.refusals))))),
                 (judge in self.aside, f"{judge} does not count: {self.aside.get(judge)}"),
                 (judgment.repeat > 1.0, f"{judge} moved {judgment.repeat:.1f} points on pictures seen twice"),
@@ -376,7 +376,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         moved = ((name, comparison.motion.get(name, 0.0) / limit) for name, limit in (("drift", 0.03), ("flicker", 0.01)))
         yield from (f"{name} {times:.1f} times its limit" for name, times in moved if times > 1.0)
         yield from chain(self.claims(), self.memory()) if comparison.anchor is None else ()
-        yield from stated(((score >= _PASS and surest <= HALF_STEP_LIMIT, f"spread of the judges reaches {surest:.1f}"),))
+        yield from active_messages(((score >= _PASS and surest <= HALF_STEP_LIMIT, f"spread of the judges reaches {surest:.1f}"),))
 
     def claims(self) -> Iterator[str]:
         """States what a claim about a thing under study takes beside them."""
@@ -385,7 +385,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         few = tuple(item for item in settled if judges >= least > len(self.given.get(item, ())))
         unopposed = tuple(item for item in settled if judges >= least > sum(item in judgment.reference for judgment in self.counted.values()))
         apart = tuple(item for item, scores in self.given.items() if len(scores) == 2 and scores[1] - scores[0] > (0.5 if scores[1] < HALF_STEP_LIMIT else 0.0))
-        yield from stated((
+        yield from active_messages((
             (len(comparison.sources) > len(set(comparison.sources.values())), "two different things, as both sides hold the same pictures"),
             (judges < least, f"{least} independent judges, each a person or another model, and {judges} of them so far"),
             (few, f"{least} grades for {format_attributes(few)}, which the pictures show"),
@@ -401,12 +401,12 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         told = untold.least <= 0.5, f"not told from the real thing in {untold}, which does not show that most cannot be told"
         contest = f"wanted in {own.held:.3g} of {own.of}, {_contest(comparison, wanted)}. To stand beside a made thing takes {_SHARE * samples:.0f} of {samples}"
         applies, said = told if real else (own.held < _SHARE * max(own.of, samples), contest)
-        yield from stated(((proves and applies, said),))
+        yield from active_messages(((proves and applies, said),))
 
     def memory(self) -> Iterator[str]:
         """States what earlier grades of the same two things hold against this one, so that nobody asks again until the answer pleases: each judge of this study whose answers it is without, and a lower one under another name or seed."""
         own = self.comparison
-        alike = tuple(held for held in self.history if held.anchor is None and held.sources == own.sources and held.rubric == rubric(own.medium))
+        alike = tuple(held for held in self.history if held.anchor is None and held.sources == own.sources and held.rubric == rubric_digest(own.medium))
         gone = dict.fromkeys(
             " on ".join(dict.fromkeys((judge, judgment.model)))
             for held in alike
@@ -414,7 +414,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             for judge, judgment in held.judges.items()
             if not (judgment.aside or judgment.lacking or (judge in self.judges and judgment.models & self.judges[judge].models))
         )
-        yield from stated(((gone, f"{', '.join(gone)} graded this study before and has to stay in it"),))
+        yield from active_messages(((gone, f"{', '.join(gone)} graded this study before and has to stay in it"),))
         latest = {(held.study, held.seed): held.overall for held in alike if held.overall is not None}
         yield from (f"study {study} gave the same pictures {before:.1f} at seed {seed}" for (study, seed), before in latest.items() if before < _PASS and (study, seed) != (own.study, own.seed))
 
@@ -439,7 +439,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def marked(views: tuple[Frame, ...], defect: Defect, target: Path, /) -> Outcome[Path]:
             """Writes the neighborhood of a defect with a ring around it, and the same place of the reference to its right."""
             parts = tuple(frame.crop_around(defect.x, defect.y, max(CROP_SIZE // 2, 2 * defect.across + 32)) for frame in views)
-            place = defect.moved(views[0], parts[0], target.name)
+            place = defect.in_frame(views[0], parts[0], target.name)
 
             def beside(shown: tuple[ImageCodes, ...], /) -> ImageCodes:
                 rows, columns = numpy.ogrid[: parts[0].rows, : parts[0].columns]
@@ -457,7 +457,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return Finding(
                 judge=judge,
                 difference=held,
-                foreseen=tuple(dict.fromkeys(other for other, mark in alike if mark.touches(defect, comparison.pictures))),
+                foreseen=tuple(dict.fromkeys(other for other, mark in alike if mark.overlaps(defect, comparison.pictures))),
                 checked=self.counted[judge].looked,
                 millimeters=None if frame.pitch is None or Factor.WIDTH in frame.estimated else 1000.0 * frame.pitch * defect.across,
                 source=str(comparison.source_path(frame)),
@@ -473,13 +473,13 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Grades the comparison from blind ratings of all ten attributes and the verdict on likeness or preference."""
         comparison, grades = self.comparison, {item: statistics.median_low(scores) for item, scores in self.given.items()}
         score = min((_overall(grades.values()), *self.caps.values()))
-        reasons = {State.UNUSABLE: comparison.faults, State.CAPPED: tuple(self.caps), State.PROVISIONAL: tuple(self.rules(score)), State.OPEN: stated(self.addable())}
+        reasons = {State.UNUSABLE: comparison.faults, State.CAPPED: tuple(self.caps), State.PROVISIONAL: tuple(self.rules(score)), State.OPEN: active_messages(self.addable())}
         stands = comparison.anchor is None and not any(said for state, said in reasons.items() if state is not State.OPEN)
         hidden, wanted = self.shares
         return Grade(
             **{name: getattr(comparison, name) for name in Compared.__struct_fields__},
             at=at,
-            rubric=rubric(comparison.medium),
+            rubric=rubric_digest(comparison.medium),
             route=" / ".join(f"{side} {origin.route}" for side, origin in comparison.origins.items()),
             folder=str(comparison.folder),
             scope=comparison.coverage.scope,
@@ -541,7 +541,7 @@ def scales(grades: Iterable[Grade], /) -> tuple[Calibration, ...]:
     sittings = grouped(
         ((grade.medium, judge, judgment.model), (grade.anchor, judgment.candidate, judgment.original))
         for grade in grades
-        if grade.anchor is not None and not grade.reasons.get(State.UNUSABLE, ()) and grade.rubric == rubric(grade.medium)
+        if grade.anchor is not None and not grade.reasons.get(State.UNUSABLE, ()) and grade.rubric == rubric_digest(grade.medium)
         for judge, judgment in grade.judges.items()
         if judgment.candidate and judgment.original is not None and not (judgment.aside or judgment.lacking)
     )

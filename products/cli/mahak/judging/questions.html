@@ -5,29 +5,29 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>Questions about pictures</title>
         <style>
-        :root { color-scheme: light; font: 16px/1.4 system-ui, sans-serif; background: #777; color: #111; }
-        body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 27rem; height: 100vh; margin: 0; }
-        header { grid-column: 1 / -1; position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.5rem 1rem; background: #ddd; }
-        header output { margin-right: auto; }
-        main { display: grid; grid-template-columns: repeat(var(--sides), minmax(0, 1fr)); gap: 0.5rem; grid-auto-rows: max-content; align-content: start; padding: 1rem; overflow: auto; }
-        main p { grid-column: 1 / -1; margin: 0.5rem 0 0; color: #fff; }
-        figure { margin: 0; overflow: auto; max-height: 85vh; }
-        figure div { position: relative; }
-        figure.marking div { cursor: crosshair; }
-        figure.drawing div { touch-action: none; }
-        img { display: block; width: 100%; user-select: none; }
-        i { position: absolute; box-sizing: border-box; aspect-ratio: 1; translate: -50% -50%; border: 2px solid #fff; border-radius: 50%; outline: 1px solid #000; pointer-events: none; }
-        form { overflow: auto; padding: 0 1rem 2rem; background: #eee; }
-        fieldset { margin: 1rem 0; border: 0; border-top: 1px solid #999; padding: 0; }
-        legend { padding-right: 0.5rem; font-weight: 600; }
-        label { display: block; margin: 0.35rem 0; }
-        input:not([type='radio'], [type='file']), textarea, select { display: block; box-sizing: border-box; width: 100%; font: inherit; }
-        button { font: inherit; }
-        section { margin: 0.5rem 0; padding: 0.5rem; background: #ddd; }
-        [role='alert'] { padding: 0.5rem; background: #fff; }
-        table { border-collapse: collapse; font-size: 0.85em; }
-        td { padding: 0.15rem 0.4rem; border: 1px solid #999; vertical-align: top; }
-        @media (width < 60rem) { body { display: block; height: auto; } main, form { padding-inline: 0.5rem; overflow: visible; } }
+            :root { color-scheme: light; font: 16px/1.4 system-ui, sans-serif; background: #777; color: #111; }
+            body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 27rem; height: 100vh; margin: 0; }
+            header { grid-column: 1 / -1; position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding: 0.5rem 1rem; background: #ddd; }
+            header output { margin-right: auto; }
+            main { display: grid; grid-template-columns: repeat(var(--sides), minmax(0, 1fr)); gap: 0.5rem; grid-auto-rows: max-content; align-content: start; padding: 1rem; overflow: auto; }
+            main p { grid-column: 1 / -1; margin: 0.5rem 0 0; color: #fff; }
+            figure { margin: 0; overflow: auto; max-height: 85vh; }
+            figure div { position: relative; }
+            figure.marking div { cursor: crosshair; }
+            figure.drawing div { touch-action: none; }
+            img { display: block; width: 100%; user-select: none; }
+            i { position: absolute; box-sizing: border-box; aspect-ratio: 1; translate: -50% -50%; border: 2px solid #fff; border-radius: 50%; outline: 1px solid #000; pointer-events: none; }
+            form { overflow: auto; padding: 0 1rem 2rem; background: #eee; }
+            fieldset { margin: 1rem 0; border: 0; border-top: 1px solid #999; padding: 0; }
+            legend { padding-right: 0.5rem; font-weight: 600; }
+            label { display: block; margin: 0.35rem 0; }
+            input:not([type='radio'], [type='file']), textarea, select { display: block; box-sizing: border-box; width: 100%; font: inherit; }
+            button { font: inherit; }
+            section { margin: 0.5rem 0; padding: 0.5rem; background: #ddd; }
+            [role='alert'] { padding: 0.5rem; background: #fff; }
+            table { border-collapse: collapse; font-size: 0.85em; }
+            td { padding: 0.15rem 0.4rem; border: 1px solid #999; vertical-align: top; }
+            @media (width < 60rem) { body { display: block; height: auto; } main, form { padding-inline: 0.5rem; overflow: visible; } }
         </style>
     </head>
     <body>
@@ -42,338 +42,346 @@
         <main id="pictures"></main>
         <form id="answer" onsubmit="return false"></form>
         <script type="application/json" id="study">
-        {{study}}
+            {{study}}
         </script>
         <script type="module">
-        const at = (id) => document.getElementById(id);
-      const study = JSON.parse(at("study").textContent);
-      const rooms = Object.keys(study.questions);
-      const kept = (room) => `${study.study} ${room}`;
-      const started = ({ asked, marks }) => ({
-        ratings: asked.map(([position, attribute]) => ({ position, attribute, picture: `${position}-1.webp`, observation: "", defects: [] })),
-        differences: marks,
-        strengths: [],
-      });
-      const drafts = Object.fromEntries(
-        rooms.map((room) => [room, { ...started(study.questions[room]), ...JSON.parse(localStorage.getItem(kept(room)) ?? "{}") }]),
-      );
-      const view = { room: rooms[0], full: false, marking: null };
+            const byId = (id) => document.getElementById(id);
+            const study = JSON.parse(byId("study").textContent);
+            const rooms = Object.keys(study.questions);
+            const storageKey = (room) => `${study.study} ${room}`;
+            const initialDraft = ({ asked, marks }) => ({
+                ratings: asked.map(([position, attribute]) => ({ position, attribute, picture: `${position}-1.webp`, observation: "", defects: [] })),
+                differences: marks,
+                strengths: [],
+            });
+            const drafts = Object.fromEntries(
+                rooms.map((room) => [room, { ...initialDraft(study.questions[room]), ...JSON.parse(localStorage.getItem(storageKey(room)) ?? "{}") }]),
+            );
+            const view = { room: rooms[0], full: false, marking: null };
 
-      const h = (tag, props, ...children) => {
-        const node = Object.assign(document.createElement(tag), props);
-        node.append(...children.flat(Infinity));
-        return node;
-      };
-      const sideOf = (name) => name.split(/[-.]/u)[0];
-      const draft = () => drafts[view.room];
-      const keep = () => {
-        localStorage.setItem(kept(view.room), JSON.stringify(draft()));
-        progress();
-      };
-      const changed = () => {
-        keep();
-        ask();
-      };
+            const el = (tag, props, ...children) => {
+                const node = Object.assign(document.createElement(tag), props);
+                node.append(...children.flat(Infinity));
+                return node;
+            };
+            const sideOf = (name) => name.split(/[-.]/u)[0];
+            const draft = () => drafts[view.room];
+            const saveDraft = () => {
+                localStorage.setItem(storageKey(view.room), JSON.stringify(draft()));
+                updateProgress();
+            };
+            const updateForm = () => {
+                saveDraft();
+                renderForm();
+            };
 
-      const text = (label, held, key, props = {}) =>
-        h(
-          "label",
-          {},
-          label,
-          h(props.rows ? "textarea" : "input", {
-            ...props,
-            value: held[key] ?? "",
-            oninput: ({ target }) => {
-              held[key] = target.value;
-              keep();
-            },
-          }),
-        );
-      const choice = (title, options, chosen, choose) =>
-        h(
-          "fieldset",
-          {},
-          h("legend", {}, title),
-          options.map(([label, value]) =>
-            h("label", {}, h("input", { type: "radio", name: title, checked: chosen(value), onchange: () => (choose(value), changed()) }), ` ${label}`),
-          ),
-        );
-      const select = (label, options, chosen, choose) =>
-        h(
-          "label",
-          {},
-          label,
-          h(
-            "select",
-            { onchange: ({ target }) => (choose(options[target.selectedIndex][1]), changed()) },
-            options.map(([name, value]) => h("option", { selected: value === chosen }, name)),
-          ),
-        );
-      const mark = (label, side, put) =>
-        h("button", { type: "button", onclick: () => ((view.marking = { side, put }), show()) }, label);
-      const severities = Object.entries(study.severities).map(([severity, found]) => [`${severity}: ${found}`, severity]);
-      const attributes = Object.entries(study.attributes).map(([key, [label]]) => [label, key]);
-
-      const recognition = {
-        form: (held) => [
-          h("p", {}, "Name what this is made of. Then click the one place you would look at closer."),
-          text("Substance, or “uncertain”", held, "substance"),
-          text("What you see, in a sentence", held, "observation", { rows: 3 }),
-          h("p", {}, held.x === undefined ? "No place chosen yet." : "The ring shows the place you chose. Click elsewhere to move it."),
-        ],
-        marks: (held) => (held.x === undefined ? [] : [{ ...held, picture: "picture.webp", across: 80 }]),
-        done: (held) => Boolean(held.substance?.trim()) && held.x !== undefined,
-        given: ({ observation = "", substance, x, y }) => ({ observation, substance, x, y }),
-        marking: (held) => ({ side: "picture", put: ({ x, y }) => Object.assign(held, { x, y }) }),
-      };
-      const preference = {
-        form: (held) => [
-          h("p", {}, "Both show the same subject under the same conditions. Both can be real and both can be made."),
-          choice(
-            "Which would you rather have, for its quality?",
-            [
-              ["Left", "left"],
-              ["Right", "right"],
-              ["Neither more than the other", null],
-            ],
-            (value) => held.wanted === value,
-            (wanted) => Object.assign(held, { wanted }),
-          ),
-          choice(
-            "Which one is a photograph or recording of a real thing?",
-            [
-              ["Left, I saw it at once", ["left", "at once"]],
-              ["Left, after a look", ["left", "after a look"]],
-              ["Right, I saw it at once", ["right", "at once"]],
-              ["Right, after a look", ["right", "after a look"]],
-              ["I cannot tell", [null, "not at all"]],
-            ],
-            ([real, told]) => held.told === told && held.real === real,
-            ([real, told]) => Object.assign(held, { real, told }),
-          ),
-          text("What shows on the left", held, "left", { rows: 2 }),
-          text("What shows on the right", held, "right", { rows: 2 }),
-        ],
-        done: (held) => held.wanted !== undefined && held.told !== undefined,
-        given: ({ left = "", right = "", wanted, real, told }) => ({ left, right, wanted, real, told }),
-      };
-      const defects = (held, side) => [
-        held.map((defect, nth) =>
-          h(
-            "section",
-            {},
-            select(`Defect ${nth + 1}`, severities, defect.severity, (severity) => (defect.severity = severity)),
-            text("What is wrong there", defect, "loss"),
-            h("button", { type: "button", onclick: () => (held.splice(nth, 1), changed()) }, "Remove"),
-          ),
-        ),
-        mark("Mark a defect", side, (place) => held.push({ ...place, severity: "medium", loss: "" })),
-      ];
-      const ratings = {
-        form: (held, { pictures }) => [
-          h("p", {}, "Grade each side by itself. To mark a defect, press the button, then press on its middle in the picture and draw to its edge."),
-          Object.entries(Object.groupBy(held.ratings, (rating) => rating.attribute)).map(([key, group]) =>
-            h(
-              "fieldset",
-              {},
-              h("legend", {}, study.attributes[key][0]),
-              study.attributes[key][1],
-              group.map((rating) => {
-                const own = Object.keys(pictures).filter((name) => sideOf(name) === rating.position);
-                return h(
-                  "section",
-                  {},
-                  select(
-                    group.length > 1 ? `Grade of the ${rating.position}` : "Grade",
-                    [["Choose a grade", undefined], ["These pictures do not show it", null], ...study.grades.map(([grade, reads]) => [`${grade}  ${reads}`, grade])],
-                    rating.grade,
-                    (grade) => (rating.grade = grade),
-                  ),
-                  own.length > 1
-                    ? select(
-                        "Decided by",
-                        own.map((name) => [`Picture ${name.match(/\d+/u)}`, name]),
-                        rating.picture,
-                        (picture) => (rating.picture = picture),
-                      )
-                    : [],
-                  text(rating.grade === null ? "What is missing" : "What shows there", rating, "observation"),
-                  defects(rating.defects, rating.position),
+            const textField = (label, held, key, props = {}) =>
+                el(
+                    "label",
+                    {},
+                    label,
+                    el(props.rows ? "textarea" : "input", {
+                        ...props,
+                        value: held[key] ?? "",
+                        oninput: ({ target }) => {
+                            held[key] = target.value;
+                            saveDraft();
+                        },
+                    }),
                 );
-              }),
-            ),
-          ),
-        ],
-        marks: (held) => held.ratings.flatMap((rating) => rating.defects),
-        done: (held) => held.ratings.every((rating) => rating.grade !== undefined && rating.defects.every((defect) => defect.loss.trim())),
-        given: ({ ratings }) => ({ ratings }),
-      };
-      const differences = {
-        form: (held) => [
-          h("p", {}, "The sides are named now, and the grades are settled. Look at each place you marked beside the reference."),
-          held.differences.map((difference, nth) =>
-            h(
-              "section",
-              {},
-              h("strong", {}, `${nth + 1}. ${study.attributes[difference.attribute][0]}: ${difference.defect.loss}`),
-              choice(
-                `Does the reference bear out mark ${nth + 1}?`,
-                [
-                  ["Yes, this is a loss", true],
-                  ["No", false],
+            const radioGroup = (title, options, isChosen, onChoose) =>
+                el(
+                    "fieldset",
+                    {},
+                    el("legend", {}, title),
+                    options.map(([label, value]) =>
+                        el("label", {}, el("input", { type: "radio", name: title, checked: isChosen(value), onchange: () => (onChoose(value), updateForm()) }), ` ${label}`),
+                    ),
+                );
+            const selectField = (label, options, chosen, onChoose) =>
+                el(
+                    "label",
+                    {},
+                    label,
+                    el(
+                        "select",
+                        { onchange: ({ target }) => (onChoose(options[target.selectedIndex][1]), updateForm()) },
+                        options.map(([name, value]) => el("option", { selected: value === chosen }, name)),
+                    ),
+                );
+            const markButton = (label, side, onPlace) =>
+                el("button", { type: "button", onclick: () => ((view.marking = { side, put: onPlace }), renderPictures()) }, label);
+            const severities = Object.entries(study.severities).map(([severity, found]) => [`${severity}: ${found}`, severity]);
+            const attributes = Object.entries(study.attributes).map(([key, [label]]) => [label, key]);
+
+            const recognition = {
+                form: (held) => [
+                    el("p", {}, "Name what this is made of. Then click the one place you would look at closer."),
+                    textField("Substance, or “uncertain”", held, "substance"),
+                    textField("What you see, in a sentence", held, "observation", { rows: 3 }),
+                    el("p", {}, held.x === undefined ? "No place chosen yet." : "The ring shows the place you chose. Click elsewhere to move it."),
                 ],
-                (value) => difference.borne === value,
-                (borne) => (difference.borne = borne),
-              ),
-              difference.borne
-                ? [
-                    ["What the candidate shows", "candidate"],
-                    ["What the reference shows", "reference"],
-                    ["The likeliest cause", "cause"],
-                    ["Another cause", "alternative"],
-                    ["What would tell the two apart", "test"],
-                  ].map(([label, key]) => text(label, difference, key))
-                : [],
-            ),
-          ),
-          h(
-            "fieldset",
-            {},
-            h("legend", {}, "A loss you only see now"),
-            select("It concerns", attributes, held.adds ?? attributes[0][1], (adds) => (held.adds = adds)),
-            text("What is wrong", held, "loss"),
-            mark("Mark its place", "candidate", (place) => {
-              const defect = { ...place, severity: "medium", loss: held.loss?.trim() || "a loss" };
-              held.differences.push({ attribute: held.adds ?? attributes[0][1], defect, candidate: "", reference: "", cause: "", alternative: "", test: "", borne: true });
-              held.loss = "";
-            }),
-          ),
-          text("What should be kept, one strength on each line", { get kept() { return held.strengths.join("\n"); }, set kept(lines) { held.strengths = lines.split("\n"); } }, "kept", { rows: 4 }),
-        ],
-        marks: (held) => held.differences.filter((difference) => difference.borne !== false).map((difference) => difference.defect),
-        done: (held) => held.differences.every((difference) => difference.borne !== undefined),
-        given: (held) => ({
-          differences: held.differences.filter((difference) => difference.borne).map(({ borne, ...difference }) => difference),
-          strengths: held.strengths.filter((strength) => strength.trim()),
-        }),
-      };
-      const matters = [recognition, preference, ratings, differences];
-      const matter = (room) => matters[Number.parseInt(room, 10) - 1];
-      const done = (room) => matter(room).done(drafts[room]);
-
-      const wording = (words) =>
-        words.split("\n\n").map((block) =>
-          block.startsWith("|")
-            ? h(
-                "table",
-                {},
-                block
-                  .split("\n")
-                  .filter((line) => !line.startsWith("| :-"))
-                  .map((line) => h("tr", {}, line.split(" | ").map((cell) => h("td", {}, cell.replace(/^\| | \|$/gu, ""))))),
-              )
-            : h("p", {}, block.split("\n").flatMap((line) => [line, h("br")])),
-        );
-
-      const progress = () => {
-        const answered = rooms.filter(done).length;
-        at("place").value = rooms.length
-          ? `Question ${rooms.indexOf(view.room) + 1} of ${rooms.length}. ${answered} answered${answered === rooms.length ? ", all of them. Save them now." : "."}`
-          : "Nothing is left to answer. Thank you.";
-      };
-      const place = (event, image, [columns, rows]) => {
-        const box = image.getBoundingClientRect();
-        const within = (share, count) => Math.min(Math.max(Math.floor(share * count), 0), count - 1);
-        return { x: within((event.clientX - box.left) / box.width, columns), y: within((event.clientY - box.top) / box.height, rows) };
-      };
-      const ring = ({ x, y, across }, [columns, rows]) => {
-        const node = h("i", {});
-        Object.assign(node.style, { left: `${((x + 0.5) / columns) * 100}%`, top: `${((y + 0.5) / rows) * 100}%`, width: `${(across / columns) * 100}%` });
-        return node;
-      };
-      const show = () => {
-        const question = study.questions[view.room];
-        const names = Object.keys(question.pictures);
-        const sides = new Set(names.map(sideOf)).size;
-        const marks = matter(view.room).marks?.(draft()) ?? [];
-        const marking = view.marking ?? matter(view.room).marking?.(draft());
-        const panes = names.map((name) => {
-          const size = question.pictures[name];
-          const image = h("img", { src: `${view.room}/${name}`, alt: name, draggable: false });
-          const stage = h("div", {}, image, marks.filter((held) => held.picture === name).map((held) => ring(held, size)));
-          stage.style.width = view.full ? `${size[0] / devicePixelRatio}px` : "100%";
-          const pane = h("figure", { className: marking?.side === sideOf(name) ? `marking ${view.marking ? "drawing" : ""}` : "" }, stage);
-          stage.onpointerdown = (event) => {
-            if (marking?.side !== sideOf(name)) return;
-            stage.setPointerCapture(event.pointerId);
-            const middle = place(event, image, size);
-            const reach = (moved) => {
-              const edge = place(moved, image, size);
-              return Math.min(Math.max(Math.round(2 * Math.hypot(edge.x - middle.x, edge.y - middle.y)), 24), Math.max(...size));
+                marks: (held) => (held.x === undefined ? [] : [{ ...held, picture: "picture.webp", across: 80 }]),
+                done: (held) => Boolean(held.substance?.trim()) && held.x !== undefined,
+                given: ({ observation = "", substance, x, y }) => ({ observation, substance, x, y }),
+                marking: (held) => ({ side: "picture", put: ({ x, y }) => Object.assign(held, { x, y }) }),
             };
-            const drawing = stage.appendChild(ring({ ...middle, across: 24 }, size));
-            stage.onpointercancel = () => drawing.remove();
-            stage.onpointermove = (moved) => (drawing.style.width = `${(reach(moved) / size[0]) * 100}%`);
-            stage.onpointerup = (moved) => {
-              marking.put({ picture: name, ...middle, across: reach(moved) });
-              view.marking = null;
-              changed();
-              show();
+            const preference = {
+                form: (held) => [
+                    el("p", {}, "Both show the same subject under the same conditions. Both can be real and both can be made."),
+                    radioGroup(
+                        "Which would you rather have, for its quality?",
+                        [
+                            ["Left", "left"],
+                            ["Right", "right"],
+                            ["Neither more than the other", null],
+                        ],
+                        (value) => held.wanted === value,
+                        (wanted) => Object.assign(held, { wanted }),
+                    ),
+                    radioGroup(
+                        "Which one is a photograph or recording of a real thing?",
+                        [
+                            ["Left, I saw it at once", ["left", "at once"]],
+                            ["Left, after a look", ["left", "after a look"]],
+                            ["Right, I saw it at once", ["right", "at once"]],
+                            ["Right, after a look", ["right", "after a look"]],
+                            ["I cannot tell", [null, "not at all"]],
+                        ],
+                        ([real, told]) => held.told === told && held.real === real,
+                        ([real, told]) => Object.assign(held, { real, told }),
+                    ),
+                    textField("What shows on the left", held, "left", { rows: 2 }),
+                    textField("What shows on the right", held, "right", { rows: 2 }),
+                ],
+                done: (held) => held.wanted !== undefined && held.told !== undefined,
+                given: ({ left = "", right = "", wanted, real, told }) => ({ left, right, wanted, real, told }),
             };
-          };
-          return pane;
-        });
-        const numbered = panes.flatMap((pane, nth) => (nth % sides || !question.captions?.[nth / sides] ? [pane] : [h("p", {}, question.captions[nth / sides]), pane]));
-        panes.forEach((pane, nth) => {
-          const beside = panes.filter((_, other) => other !== nth && Math.floor(other / sides) === Math.floor(nth / sides));
-          pane.onscroll = () => beside.forEach((other) => other.scrollTo(pane.scrollLeft, pane.scrollTop));
-        });
-        at("pictures").style.setProperty("--sides", sides);
-        at("pictures").replaceChildren(...numbered);
-      };
-      const ask = () => {
-        const question = study.questions[view.room];
-        const top = at("answer").scrollTop;
-        at("answer").replaceChildren(
-          ...(question.refused ? [h("p", { role: "alert" }, `Your last answer could not be read: ${question.refused}`)] : []),
-          ...matter(view.room).form(draft(), question).flat(Infinity),
-          h("details", {}, h("summary", {}, "The question in full, with what each grade looks like"), wording(question.text)),
-        );
-        at("answer").scrollTop = top;
-      };
-      const go = (room) => {
-        Object.assign(view, { room: room ?? view.room, marking: null });
-        progress();
-        if (!view.room) return;
-        ask();
-        show();
-        at("answer").scrollTop = at("pictures").scrollTop = document.documentElement.scrollTop = 0;
-      };
+            const defectList = (held, side) => [
+                held.map((defect, nth) =>
+                    el(
+                        "section",
+                        {},
+                        selectField(`Defect ${nth + 1}`, severities, defect.severity, (severity) => (defect.severity = severity)),
+                        textField("What is wrong there", defect, "loss"),
+                        el("button", { type: "button", onclick: () => (held.splice(nth, 1), updateForm()) }, "Remove"),
+                    ),
+                ),
+                markButton("Mark a defect", side, (place) => held.push({ ...place, severity: "medium", loss: "" })),
+            ];
+            const assessment = {
+                form: (held, { pictures }) => [
+                    el("p", {}, "Grade each side by itself. To mark a defect, press the button, then press on its middle in the picture and draw to its edge."),
+                    Object.entries(Object.groupBy(held.ratings, (rating) => rating.attribute)).map(([key, group]) =>
+                        el(
+                            "fieldset",
+                            {},
+                            el("legend", {}, study.attributes[key][0]),
+                            study.attributes[key][1],
+                            group.map((rating) => {
+                                const own = Object.keys(pictures).filter((name) => sideOf(name) === rating.position);
+                                return el(
+                                    "section",
+                                    {},
+                                    selectField(
+                                        group.length > 1 ? `Grade of the ${rating.position}` : "Grade",
+                                        [["Choose a grade", undefined], ["These pictures do not show it", null], ...study.grades.map(([grade, reads]) => [`${grade}  ${reads}`, grade])],
+                                        rating.grade,
+                                        (grade) => (rating.grade = grade),
+                                    ),
+                                    own.length > 1
+                                        ? selectField(
+                                            "Decided by",
+                                            own.map((name) => [`Picture ${name.match(/\d+/u)}`, name]),
+                                            rating.picture,
+                                            (picture) => (rating.picture = picture),
+                                        )
+                                        : [],
+                                    textField(rating.grade === null ? "What is missing" : "What shows there", rating, "observation"),
+                                    defectList(rating.defects, rating.position),
+                                );
+                            }),
+                        ),
+                    ),
+                ],
+                marks: (held) => held.ratings.flatMap((rating) => rating.defects),
+                done: (held) => held.ratings.every((rating) => rating.grade !== undefined && rating.defects.every((defect) => defect.loss.trim())),
+                given: ({ ratings }) => ({ ratings }),
+            };
+            const diagnosis = {
+                form: (held) => [
+                    el("p", {}, "The sides are named now, and the grades are settled. Look at each place you marked beside the reference."),
+                    held.differences.map((difference, nth) =>
+                        el(
+                            "section",
+                            {},
+                            el("strong", {}, `${nth + 1}. ${study.attributes[difference.attribute][0]}: ${difference.defect.loss}`),
+                            radioGroup(
+                                `Does the reference bear out mark ${nth + 1}?`,
+                                [
+                                    ["Yes, this is a loss", true],
+                                    ["No", false],
+                                ],
+                                (value) => difference.borne === value,
+                                (borne) => (difference.borne = borne),
+                            ),
+                            difference.borne
+                                ? [
+                                    ["What the candidate shows", "candidate"],
+                                    ["What the reference shows", "reference"],
+                                    ["The likeliest cause", "cause"],
+                                    ["Another cause", "alternative"],
+                                    ["What would tell the two apart", "test"],
+                                ].map(([label, key]) => textField(label, difference, key))
+                                : [],
+                        ),
+                    ),
+                    el(
+                        "fieldset",
+                        {},
+                        el("legend", {}, "A loss you only see now"),
+                        selectField("It concerns", attributes, held.adds ?? attributes[0][1], (adds) => (held.adds = adds)),
+                        textField("What is wrong", held, "loss"),
+                        markButton("Mark its place", "candidate", (place) => {
+                            const defect = { ...place, severity: "medium", loss: held.loss?.trim() || "a loss" };
+                            held.differences.push({ attribute: held.adds ?? attributes[0][1], defect, candidate: "", reference: "", cause: "", alternative: "", test: "", borne: true });
+                            held.loss = "";
+                        }),
+                    ),
+                    textField(
+                        "What should be kept, one strength on each line",
+                        {
+                            get kept() { return held.strengths.join("\n"); },
+                            set kept(lines) { held.strengths = lines.split("\n"); },
+                        },
+                        "kept",
+                        { rows: 4 },
+                    ),
+                ],
+                marks: (held) => held.differences.filter((difference) => difference.borne !== false).map((difference) => difference.defect),
+                done: (held) => held.differences.every((difference) => difference.borne !== undefined),
+                given: (held) => ({
+                    differences: held.differences.filter((difference) => difference.borne).map(({ borne, ...difference }) => difference),
+                    strengths: held.strengths.filter((strength) => strength.trim()),
+                }),
+            };
+            const forms = [recognition, preference, assessment, diagnosis];
+            const formFor = (room) => forms[Number.parseInt(room, 10) - 1];
+            const isComplete = (room) => formFor(room).done(drafts[room]);
 
-      at("size").onclick = () => {
-        view.full = !view.full;
-        at("size").textContent = view.full ? "Fit to the window" : "Show at full size";
-        show();
-      };
-      at("back").onclick = () => go(rooms[rooms.indexOf(view.room) - 1]);
-      at("next").onclick = () => go(rooms[rooms.indexOf(view.room) + 1]);
-      at("save").onclick = () => {
-        const answers = Object.fromEntries(rooms.filter(done).map((room) => [room, matter(room).given(drafts[room])]));
-        const file = new Blob([JSON.stringify([new Date().toISOString(), answers, drafts])], { type: "application/json" });
-        const link = h("a", { href: URL.createObjectURL(file), download: "answers.json" });
-        link.click();
-        URL.revokeObjectURL(link.href);
-        at("place").value = "Saved as answers.json in your downloads. Put it beside this page, or send it back to whoever gave you this folder.";
-      };
-      at("open").onchange = async ({ target }) => {
-        const [, , saved] = JSON.parse(await target.files[0].text());
-        rooms.filter((room) => room in saved).forEach((room) => {
-          drafts[room] = saved[room];
-          localStorage.setItem(kept(room), JSON.stringify(drafts[room]));
-        });
-        go(rooms.find((room) => !done(room)));
-      };
-      go(rooms.find((room) => !done(room)));
+            const renderMarkdown = (words) =>
+                words.split("\n\n").map((block) =>
+                    block.startsWith("|")
+                        ? el(
+                            "table",
+                            {},
+                            block
+                                .split("\n")
+                                .filter((line) => !line.startsWith("| :-"))
+                                .map((line) => el("tr", {}, line.split(" | ").map((cell) => el("td", {}, cell.replace(/^\| | \|$/gu, ""))))),
+                        )
+                        : el("p", {}, block.split("\n").flatMap((line) => [line, el("br")])),
+                );
+
+            const updateProgress = () => {
+                const answered = rooms.filter(isComplete).length;
+                byId("place").value = rooms.length
+                    ? `Question ${rooms.indexOf(view.room) + 1} of ${rooms.length}. ${answered} answered${answered === rooms.length ? ", all of them. Save them now." : "."}`
+                    : "Nothing is left to answer. Thank you.";
+            };
+            const pixelFromEvent = (event, image, [columns, rows]) => {
+                const box = image.getBoundingClientRect();
+                const clamp = (share, count) => Math.min(Math.max(Math.floor(share * count), 0), count - 1);
+                return { x: clamp((event.clientX - box.left) / box.width, columns), y: clamp((event.clientY - box.top) / box.height, rows) };
+            };
+            const defectRing = ({ x, y, across }, [columns, rows]) => {
+                const node = el("i", {});
+                Object.assign(node.style, { left: `${((x + 0.5) / columns) * 100}%`, top: `${((y + 0.5) / rows) * 100}%`, width: `${(across / columns) * 100}%` });
+                return node;
+            };
+            const renderPictures = () => {
+                const question = study.questions[view.room];
+                const names = Object.keys(question.pictures);
+                const sides = new Set(names.map(sideOf)).size;
+                const marks = formFor(view.room).marks?.(draft()) ?? [];
+                const marking = view.marking ?? formFor(view.room).marking?.(draft());
+                const panes = names.map((name) => {
+                    const size = question.pictures[name];
+                    const image = el("img", { src: `${view.room}/${name}`, alt: name, draggable: false });
+                    const stage = el("div", {}, image, marks.filter((held) => held.picture === name).map((held) => defectRing(held, size)));
+                    stage.style.width = view.full ? `${size[0] / devicePixelRatio}px` : "100%";
+                    const pane = el("figure", { className: marking?.side === sideOf(name) ? `marking ${view.marking ? "drawing" : ""}` : "" }, stage);
+                    stage.onpointerdown = (event) => {
+                        if (marking?.side !== sideOf(name)) return;
+                        stage.setPointerCapture(event.pointerId);
+                        const center = pixelFromEvent(event, image, size);
+                        const diameter = (moved) => {
+                            const edge = pixelFromEvent(moved, image, size);
+                            return Math.min(Math.max(Math.round(2 * Math.hypot(edge.x - center.x, edge.y - center.y)), 24), Math.max(...size));
+                        };
+                        const drawing = stage.appendChild(defectRing({ ...center, across: 24 }, size));
+                        stage.onpointercancel = () => drawing.remove();
+                        stage.onpointermove = (moved) => (drawing.style.width = `${(diameter(moved) / size[0]) * 100}%`);
+                        stage.onpointerup = (moved) => {
+                            marking.put({ picture: name, ...center, across: diameter(moved) });
+                            view.marking = null;
+                            updateForm();
+                            renderPictures();
+                        };
+                    };
+                    return pane;
+                });
+                const numbered = panes.flatMap((pane, nth) => (nth % sides || !question.captions?.[nth / sides] ? [pane] : [el("p", {}, question.captions[nth / sides]), pane]));
+                panes.forEach((pane, nth) => {
+                    const beside = panes.filter((_, other) => other !== nth && Math.floor(other / sides) === Math.floor(nth / sides));
+                    pane.onscroll = () => beside.forEach((other) => other.scrollTo(pane.scrollLeft, pane.scrollTop));
+                });
+                byId("pictures").style.setProperty("--sides", sides);
+                byId("pictures").replaceChildren(...numbered);
+            };
+            const renderForm = () => {
+                const question = study.questions[view.room];
+                const top = byId("answer").scrollTop;
+                byId("answer").replaceChildren(
+                    ...(question.refused ? [el("p", { role: "alert" }, `Your last answer could not be read: ${question.refused}`)] : []),
+                    ...formFor(view.room).form(draft(), question).flat(Infinity),
+                    el("details", {}, el("summary", {}, "The question in full, with what each grade looks like"), renderMarkdown(question.text)),
+                );
+                byId("answer").scrollTop = top;
+            };
+            const selectRoom = (room) => {
+                Object.assign(view, { room: room ?? view.room, marking: null });
+                updateProgress();
+                if (!view.room) return;
+                renderForm();
+                renderPictures();
+                byId("answer").scrollTop = byId("pictures").scrollTop = document.documentElement.scrollTop = 0;
+            };
+
+            byId("size").onclick = () => {
+                view.full = !view.full;
+                byId("size").textContent = view.full ? "Fit to the window" : "Show at full size";
+                renderPictures();
+            };
+            byId("back").onclick = () => selectRoom(rooms[rooms.indexOf(view.room) - 1]);
+            byId("next").onclick = () => selectRoom(rooms[rooms.indexOf(view.room) + 1]);
+            byId("save").onclick = () => {
+                const answers = Object.fromEntries(rooms.filter(isComplete).map((room) => [room, formFor(room).given(drafts[room])]));
+                const file = new Blob([JSON.stringify([new Date().toISOString(), answers, drafts])], { type: "application/json" });
+                const link = el("a", { href: URL.createObjectURL(file), download: "answers.json" });
+                link.click();
+                URL.revokeObjectURL(link.href);
+                byId("place").value = "Saved as answers.json in your downloads. Put it beside this page, or send it back to whoever gave you this folder.";
+            };
+            byId("open").onchange = async ({ target }) => {
+                const [, , saved] = JSON.parse(await target.files[0].text());
+                rooms.filter((room) => room in saved).forEach((room) => {
+                    drafts[room] = saved[room];
+                    localStorage.setItem(storageKey(room), JSON.stringify(drafts[room]));
+                });
+                selectRoom(rooms.find((room) => !isComplete(room)));
+            };
+            selectRoom(rooms.find((room) => !isComplete(room)));
         </script>
     </body>
 </html>

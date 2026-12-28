@@ -1,4 +1,4 @@
-"""The questions of a study, one matter to each with the few pictures it needs and the sides hidden until every blind answer is in, and the forms of their answers."""
+"""Evaluation sessions: blind questions, revealed diagnosis, answer schemas, and image export."""
 
 from bisect import bisect
 from collections import Counter
@@ -8,13 +8,13 @@ from functools import cache
 from itertools import batched, product, starmap
 import math
 from pathlib import Path
-from typing import Annotated, Final
+from typing import Annotated, Final, Self
 
 import msgspec
 import numpy
 
 from rasm.mahak.comparisons import Comparison, Pair, Position, Role, shuffled
-from rasm.mahak.rubric.attributes import Attribute, Discrimination, Severity, GRADE_STEPS, rubric_tables
+from rasm.mahak.rubric.attributes import Attribute, Discrimination, GRADE_STEPS, rubric_tables, Severity
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import ImageCodes, visit_frames
 from rasm.mahak.views.frames import Frame, Side
@@ -28,7 +28,7 @@ from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_ASSESS: Final = (
+_ASSESSMENT_PROMPT: Final = (
     "Pictures with the same number show the same place under the same conditions. A picture marked as reduced holds finer detail than it shows, so use it for what is visible from afar. All others are at full size.\n\n"
     "Return one rating for each side and attribute listed below. Grade each side by itself on the scale at the end. For each rating:\n"
     "1. Name the picture that decides it and say in one or two sentences what shows there.\n"
@@ -45,7 +45,7 @@ type Answer = Recognition | Preference | Assessment | Diagnosis
 
 
 class Defect(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """A visible loss, its center and width in pixels from the top left of a picture."""
+    """Visible defect located by center `(x, y)` and diameter `across` in picture pixels."""
 
     picture: str
     x: int
@@ -54,14 +54,14 @@ class Defect(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     severity: Severity
     loss: str
 
-    def moved(self, own: Frame, other: Frame, name: str, /) -> "Defect":
-        """The same loss in another cut of its source, under the name of that picture."""
+    def in_frame(self, own: Frame, other: Frame, name: str, /) -> Self:
+        """Maps this defect from `own` into another crop `other` of the same source under `name`."""
         x, y = own.map_pixel_to(other, self.x, self.y)
         across = round(self.across * own.reduction / other.reduction)
         return copy.replace(self, picture=name, x=x, y=y, across=min(max(1, across), max(other.size)))
 
-    def touches(self, other: "Defect", pictures: Mapping[str, Frame], /) -> bool:
-        """Whether two defects meet in the source both their pictures were cut out of."""
+    def overlaps(self, other: Self, pictures: Mapping[str, Frame], /) -> bool:
+        """Whether two defects intersect in source pixel space."""
         own, beside = pictures[self.picture], pictures[other.picture]
         apart = math.dist(own.source_pixel(self.x, self.y), beside.source_pixel(other.x, other.y))
         reach = self.across * own.reduction + other.across * beside.reduction
@@ -69,7 +69,7 @@ class Defect(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 class Recognition(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """The substance of one picture and the place to look at closer."""
+    """Unprompted substance identification and point of interest for closer inspection."""
 
     observation: str
     substance: str
@@ -78,7 +78,7 @@ class Recognition(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 class Preference(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """What shows on each side of one pair, the side wanted and the one that shows a real thing, None for neither."""
+    """Side-by-side descriptions, quality preference, and authenticity discrimination (`None` for neither)."""
 
     left: str
     right: str
@@ -88,7 +88,7 @@ class Preference(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 class Rating(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """One attribute of one side, its grade None where the pictures do not show it."""
+    """Single attribute rating for one side, with `grade` set to `None` when unobservable."""
 
     position: Position
     attribute: Attribute
@@ -99,20 +99,20 @@ class Rating(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
     @property
     def score(self) -> float | None:
-        """The step of the scale at or below its grade and what its defects leave of it."""
+        """Rubric step at or below both `grade` and the ceiling imposed by marked defects."""
         found = Counter(defect.severity for defect in self.defects)
         leaves = (severity.leaves[min(count, len(severity.leaves)) - 1] for severity, count in found.items())
         return None if self.grade is None else GRADE_STEPS[max(bisect(GRADE_STEPS, min((self.grade, *leaves)) + 1e-9) - 1, 0)]
 
 
 class Assessment(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """The ratings of both sides in one condition."""
+    """Per-side attribute ratings for one matched viewing condition."""
 
     ratings: tuple[Rating, ...]
 
 
 class Difference(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """A defect of the candidate beside the reference, with its likely cause, another one, and what would tell them apart."""
+    """Confirmed candidate defect beside the reference, with candidate cause, alternative, and discriminating test."""
 
     attribute: Attribute
     defect: Defect
@@ -124,17 +124,17 @@ class Difference(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
 
 class Diagnosis(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    """The differences a judge bears out with the sides named, and the strengths to keep."""
+    """Post-reveal confirmed differences and candidate strengths to preserve."""
 
     differences: tuple[Difference, ...]
     strengths: tuple[str, ...]
 
 
-# --- [QUESTIONS]
+# --- [SESSIONS]
 
 
 class Session(msgspec.Struct, frozen=True, kw_only=True):
-    """One question to a judge who has seen nothing before it. Kept from the judge are what it is `about`, the position of the candidate, the picture spoiled on purpose and whether it comes `again`."""
+    """Self-contained judge prompt with pictures, expected answer `form`, and hidden evaluation metadata."""
 
     form: type[Answer]
     question: str
@@ -148,28 +148,28 @@ class Session(msgspec.Struct, frozen=True, kw_only=True):
     captions: tuple[str, ...] = ()
 
     def identity(self, *asked: object) -> str:
-        """Names it by all an answer follows from and by who is `asked`, never by its comparison, so that an answer serves wherever the question comes up."""
-        return content_hash(Session, *asked, self.question, schema(self.form), {name: frame.identity for name, frame in self.pictures.items()}, self.spoiled, self.again).hex()
+        """Content hash over prompt, schema, frame identities, flags, and `asked` judge identity."""
+        return content_hash(Session, *asked, self.question, answer_schema(self.form), {name: frame.identity for name, frame in self.pictures.items()}, self.spoiled, self.again).hex()
 
     def files(self, study: Path, /) -> Mapping[str, Path]:
-        """Where the folder of a study keeps its pictures."""
+        """Study picture file path for each displayed picture name."""
         return {name: study / "pictures" / f"{content_hash(Frame, frame.identity, name == self.spoiled).hex()}.webp" for name, frame in self.pictures.items()}
 
     @property
     def sides(self) -> Mapping[Position | None, Side]:
-        """Whose pictures stand at each position."""
+        """Mapping from anonymous `Position` to candidate or reference `Side`."""
         return {position: Side.CANDIDATE if position is self.candidate else Side.REFERENCE for position in Position}
 
-    def traced(self, defect: Defect, comparison: Comparison, /) -> Defect:
-        """The same defect in the picture of the comparison its own was cut out of."""
+    def map_defect(self, defect: Defect, comparison: Comparison, /) -> Defect:
+        """Translates a session-local `defect` back into the corresponding comparison frame."""
         own = self.pictures[defect.picture]
-        return defect.moved(own, comparison.pictures[own.file], own.file)
+        return defect.in_frame(own, comparison.pictures[own.file], own.file)
 
-    def flaws(self, answer: Answer, /) -> Iterator[tuple[bool, str]]:
-        """States what would keep an answer in the right form from being one to this question, by its field, with whether it does."""
+    def validation_errors(self, answer: Answer, /) -> Iterator[tuple[bool, str]]:
+        """Yields `(violated, message)` semantic checks for `answer` against this session's pictures and fields."""
         sizes = {(name, frame.side): frame.size for name, frame in self.pictures.items()}
 
-        def stray(defect: Defect, side: Side, /) -> bool:
+        def is_invalid_defect(defect: Defect, side: Side, /) -> bool:
             columns, rows = sizes.get((defect.picture, side), (0, 0))
             return not (0 <= defect.x < columns and 0 <= defect.y < rows and 0 < defect.across <= max(columns, rows) and defect.loss.strip())
 
@@ -187,27 +187,26 @@ class Session(msgspec.Struct, frozen=True, kw_only=True):
                 for at, rating in enumerate(ratings):
                     side = self.sides[rating.position]
                     yield (rating.picture, side) not in sizes, f"$.ratings[{at}].picture is no picture of the {rating.position}"
-                    yield from ((stray(defect, side), f"$.ratings[{at}].defects[{nth}] names no loss inside a picture of the {rating.position}") for nth, defect in enumerate(rating.defects))
+                    yield from ((is_invalid_defect(defect, side), f"$.ratings[{at}].defects[{nth}] names no loss inside a picture of the {rating.position}") for nth, defect in enumerate(rating.defects))
             case Diagnosis(differences=differences):
-                yield from ((stray(held.defect, Side.CANDIDATE), f"$.differences[{at}].defect names no loss inside a picture of the {Side.CANDIDATE}") for at, held in enumerate(differences))
+                yield from ((is_invalid_defect(held.defect, Side.CANDIDATE), f"$.differences[{at}].defect names no loss inside a picture of the {Side.CANDIDATE}") for at, held in enumerate(differences))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def stated(rows: Iterable[tuple[object, str]], /) -> tuple[str, ...]:
-    """Keeps what is said by the rules that apply."""
-    return tuple(said for applies, said in rows if applies)
+def active_messages(rows: Iterable[tuple[object, str]], /) -> tuple[str, ...]:
+    """Selects messages whose paired condition evaluates truthy."""
+    return tuple(message for applies, message in rows if applies)
 
 
 # --- [BLIND]
 
 
 def questions(comparison: Comparison, /) -> tuple[Session, ...]:
-    """Lists every question a judge answers before the sides are named: the substance of each side, each trial, the ratings of each condition and one of those again."""
+    """Builds all blind sessions for `comparison`: recognition, pair trials, condition assessments, and one repeat."""
 
     def trial(pair: Pair, /) -> Session:
-        """Asks about one pair, in words that follow from the reference alone, so that they are the same whether it shows two sides, two real pictures or a spoiled one."""
         both = {f"{position}.webp": comparison.pictures[file].fitted for position, file in zip(Position, (pair.left, pair.right), strict=True)}
         caption = max(both.values(), key=lambda frame: frame.side).description
         return Session(
@@ -224,7 +223,6 @@ def questions(comparison: Comparison, /) -> tuple[Session, ...]:
         )
 
     def conditions() -> Iterator[tuple[tuple[tuple[Frame, ...], ...], frozenset[Attribute]]]:
-        """Gathers a whole with its crops, several places or maps of one view, or moments of one clip, adjacent ones for what changes from one to the next."""
         every = frozenset(Attribute)
         for pairs in grouped(((pair[0].view, pair[0].view and pair[0].light, pair[0].setting), pair) for pair in comparison.views if not pair[0].is_clip).values():
             held = grouped((pair[0].source_key, pair) for pair in pairs).values()
@@ -240,25 +238,25 @@ def questions(comparison: Comparison, /) -> tuple[Session, ...]:
                 adjacent = tuple(tuple(frame.crop_around(x, y) for frame in pair) for pair in ordered[start : start + CLIP_RUN])
                 yield adjacent, frozenset((Attribute.VARIETY, Attribute.DETAIL, Attribute.MOTION))
 
-    named = (
+    recognition_prompt = (
         "Say in one or two sentences what you see in this picture. Then name the physical substance with the most specific ordinary noun you can support, or write 'uncertain'. "
         "Last, give the center of the one place you would look at closer, in pixels from the top left."
     )
     stills = (pair for pair in comparison.views if comparison.medium is Medium.MATERIAL and pair[0].is_whole_still)
     neutral = min(stills, key=lambda pair: pair[0].view not in {None, View.ARM} or pair[0].light not in {"", Light.OVERCAST}, default=())
     held = tuple(conditions())
-    shown = tuple(_rated(comparison, *condition) for condition in held)
+    shown = tuple(_assessment_session(comparison, *condition) for condition in held)
     twice = sorted(zip(shown, held, strict=True), key=lambda row: comparison.rng(f"again {row[0].about}").random())[:1]
     return (
-        *(Session(form=Recognition, question=named, pictures={"picture.webp": frame.fitted}) for frame in shuffled(comparison.rng("recognition"), neutral)),
+        *(Session(form=Recognition, question=recognition_prompt, pictures={"picture.webp": frame.fitted}) for frame in shuffled(comparison.rng("recognition"), neutral)),
         *map(trial, comparison.pairs),
         *shown,
-        *(_rated(comparison, *condition, again=True) for _, condition in twice),
+        *(_assessment_session(comparison, *condition, again=True) for _, condition in twice),
     )
 
 
-def closer(comparison: Comparison, seen: Iterable[tuple[Session, Recognition]], /) -> tuple[Session, ...]:
-    """Shows at full size, on both sides, the places a judge picked in wholes it saw reduced."""
+def closeup_sessions(comparison: Comparison, seen: Iterable[tuple[Session, Recognition]], /) -> tuple[Session, ...]:
+    """Builds full-resolution assessment crops around points picked during recognition on reduced stills."""
     chosen = (
         (pair, *own.map_pixel_to(comparison.pictures[own.file], held.x, held.y))
         for session, held in seen
@@ -267,21 +265,20 @@ def closer(comparison: Comparison, seen: Iterable[tuple[Session, Recognition]], 
         if max(pair[0].size) > WHOLE_SIZE and any(own.file == frame.file for frame in pair)
     )
     places = tuple(tuple(frame.crop_around(x, y) for frame in pair) for pair, x, y in chosen)
-    return (_rated(comparison, places, lead="closer "),) if places else ()
+    return (_assessment_session(comparison, places, lead="closer "),) if places else ()
 
 
-def _rated(comparison: Comparison, pairs: tuple[tuple[Frame, ...], ...], among: frozenset[Attribute] = frozenset(Attribute), /, *, lead: str = "", again: bool = False) -> Session:
-    """Asks for ratings of both sides of matched pictures, or of the only one, in what they show `among` some attributes, and in what the loss of a calibration takes from them. The candidate stands on a side drawn by what the question is about, and on the other where it comes `again`."""
+def _assessment_session(comparison: Comparison, pairs: tuple[tuple[Frame, ...], ...], among: frozenset[Attribute] = frozenset(Attribute), /, *, lead: str = "", again: bool = False) -> Session:
     about, positions = f"{lead}{' '.join(pair[0].match_label for pair in pairs)}", tuple(Position)[: len(pairs[0])]
     lost = frozenset[Attribute]() if comparison.anchor is None else comparison.anchor.attributes
     shown = among & lost.union(*(pair[0].attributes for pair in pairs))
     attributes = tuple(item for item in Attribute if item in shown)
     candidate = positions[(int(comparison.rng(about).integers(len(positions))) + again) % len(positions)]
-    captions = _numbered(comparison, (pair[0].fitted for pair in pairs))
+    captions = _frame_captions(comparison, (pair[0].fitted for pair in pairs))
     sides = "Left and right are two sources of one subject." if len(positions) > 1 else f"There is one source. Use {candidate} for every rating."
     return Session(
         form=Assessment,
-        question="\n\n".join((f"{sides} {_ASSESS}", "\n".join(("The numbers show:", *captions)), comparison.medium.context(attributes), rubric_tables(attributes))),
+        question="\n\n".join((f"{sides} {_ASSESSMENT_PROMPT}", "\n".join(("The numbers show:", *captions)), comparison.medium.context(attributes), rubric_tables(attributes))),
         pictures={f"{position}-{nth}.webp": pair[position is not candidate].fitted for nth, pair in enumerate(pairs, 1) for position in positions},
         about=about,
         candidate=candidate,
@@ -292,26 +289,26 @@ def _rated(comparison: Comparison, pairs: tuple[tuple[Frame, ...], ...], among: 
 
 
 @cache
-def rubric(medium: Medium, /) -> str:
-    """Identifies every word all assessments of a medium share, so that a judge's scale settled on other words stops counting."""
-    return content_hash(Session, _ASSESS, medium.context(), rubric_tables()).hex()
+def rubric_digest(medium: Medium, /) -> str:
+    """Digest over the shared assessment wording and rubric tables of `medium`."""
+    return content_hash(Session, _ASSESSMENT_PROMPT, medium.context(), rubric_tables()).hex()
 
 
 # --- [REVEALED]
 
 
-def diagnosis(comparison: Comparison, marked: tuple[Difference, ...], /) -> tuple[Session, ...]:
-    """Shows a judge the most severe of its own marks at full size beside the reference, and nothing to one that marked nothing."""
+def diagnosis_sessions(comparison: Comparison, marked: tuple[Difference, ...], /) -> tuple[Session, ...]:
+    """Builds a post-reveal diagnosis session showing top blind defects at full size beside the reference."""
     opposite = grouped((own.file, other) for own, other in comparison.matching.pairs)
     shown = tuple((nth, held, comparison.pictures[held.defect.picture], max(CROP_SIZE, round(1.5 * held.defect.across))) for nth, held in enumerate(marked[:CLIP_RUN], 1))
     pictures = {f"{side}-{nth}.webp": frame.crop_around(held.defect.x, held.defect.y, size) for nth, held, own, size in shown for side, frame in zip(Side, (own, *opposite.get(own.file, ())), strict=False)}
     names = tuple(f"{Side.CANDIDATE}-{nth}.webp" for nth, *_ in shown)
-    marks = tuple(copy.replace(held, defect=held.defect.moved(own, pictures[name], name)) for name, (_, held, own, _) in zip(names, shown, strict=True))
+    marks = tuple(copy.replace(held, defect=held.defect.in_frame(own, pictures[name], name)) for name, (_, held, own, _) in zip(names, shown, strict=True))
     lines = (
         f"{nth}  {held.attribute.label}, {held.defect.severity}, {held.defect.across} wide at x {held.defect.x} y {held.defect.y} in {held.defect.picture}: {held.defect.loss}"
         for nth, held in enumerate(marks, 1)
     )
-    attributes, captions = tuple(dict.fromkeys(held.attribute for held in marks)), _numbered(comparison, (pictures[name] for name in names))
+    attributes, captions = tuple(dict.fromkeys(held.attribute for held in marks)), _frame_captions(comparison, (pictures[name] for name in names))
     lead = (
         "Files starting with candidate show the thing under study, and those starting with reference show what it is measured against. The same number is the same place. "
         "The grades are settled and cannot change.\n\n"
@@ -335,49 +332,47 @@ def diagnosis(comparison: Comparison, marked: tuple[Difference, ...], /) -> tupl
     return (Session(form=Diagnosis, question="\n\n".join(question), pictures=pictures, marks=marks, captions=captions),) if marks else ()
 
 
-# --- [FORMS]
+# --- [SCHEMAS]
 
 
 @cache
-def schema(form: type[Answer], /) -> Mapping[str, object]:
-    """The form of an answer in JSON Schema, without the notes this product keeps on its own types."""
+def answer_schema(form: type[Answer], /) -> Mapping[str, object]:
+    """JSON Schema for `form` with docstring-derived `title` and `description` entries stripped."""
 
-    def plain(node: object, /) -> object:
+    def strip_notes(node: object, /) -> object:
         match node:
             case dict():
-                return {key: plain(value) for key, value in node.items() if key not in {"title", "description"}}
+                return {key: strip_notes(value) for key, value in node.items() if key not in {"title", "description"}}
             case list():
-                return list(map(plain, node))
+                return list(map(strip_notes, node))
             case _:
                 return node
 
     _, held = msgspec.json.schema_components((form,), ref_template="#/$defs/{name}")
-    parts = {name: plain(part) for name, part in held.items()}
+    parts = {name: strip_notes(part) for name, part in held.items()}
     return {**msgspec.convert(parts.pop(form.__name__), dict[str, object]), **({"$defs": parts} if parts else {})}
 
 
 # --- [PICTURES]
 
 
-def drawn(comparison: Comparison, sessions: Iterable[Session], /) -> Outcome[tuple[Path, ...]]:
-    """Writes the pictures of some questions the study does not hold yet, each source read once. A spoiled one keeps 8 levels and every sixth pixel, a loss any judge who looks can see."""
+def write_session_images(comparison: Comparison, sessions: Iterable[Session], /) -> Outcome[tuple[Path, ...]]:
+    """Writes missing session images under the study folder, degrading spoiled controls to 6x6 blocks and 8 levels."""
     lacking = {path: (session.pictures[name], name == session.spoiled) for session in sessions for name, path in session.files(Path(comparison.home)).items() if not path.is_file()}
     rows = tuple(lacking.items())
 
-    def kept(at: int, codes: ImageCodes, /) -> Outcome[Path]:
+    def save_image(at: int, codes: ImageCodes, /) -> Outcome[Path]:
         path, (_, spoiled) = rows[at]
         down, across = (numpy.arange(count) // 6 * 6 for count in codes.shape[:2])
         return write_codes(path, codes[down][:, across] // 32 * 32 + 16 if spoiled else codes)
 
-    return visit_frames(((frame, comparison.source_path(frame)) for _, (frame, _) in rows), kept)
+    return visit_frames(((frame, comparison.source_path(frame)) for _, (frame, _) in rows), save_image)
 
 
-def _numbered(comparison: Comparison, frames: Iterable[Frame], /) -> tuple[str, ...]:
-    """Says what each number shows without naming a side or a producer."""
-
-    def line(nth: int, frame: Frame, /) -> str:
+def _frame_captions(comparison: Comparison, frames: Iterable[Frame], /) -> tuple[str, ...]:
+    def format_line(nth: int, frame: Frame, /) -> str:
         whole = comparison.pictures.get(copy.replace(frame, crop=0).file, comparison.pictures[frame.file])
         times = frame.reduction / whole.reduction
         return f"{nth}  {frame.description}{f', reduced {times:.2g} times' if times > 1.001 else ''}"
 
-    return tuple(starmap(line, enumerate(frames, 1)))
+    return tuple(starmap(format_line, enumerate(frames, 1)))
