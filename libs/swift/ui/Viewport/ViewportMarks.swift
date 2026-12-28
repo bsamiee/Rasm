@@ -65,19 +65,28 @@ extension ViewportSurfaces {
 
     public func ghosted(
         _ rows: [viewport_mark], as marks: viewport_marks = .hidden, behind scene: Points, within tolerance: Float = 0.02, into ink: any MTLTexture, graph: inout PassGraph
+    ) throws(RenderingError) -> [Pass] { try marked(rows, as: marks, where: .hidden, behind: scene, within: tolerance, into: ink, graph: &graph) }
+
+    private func marked(
+        _ rows: [viewport_mark], as marks: viewport_marks, where reading: viewport_reading, behind scene: Points, within tolerance: Float, into ink: any MTLTexture, graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
-        let depths = try Self.plane(.rg32Float, SIMD2(ink.width, ink.height), label: "Viewport.Hidden", graph: &graph)
-        let hidden = viewport_measure.standard.with { measure in (measure.reading, measure.tolerance) = (.hidden, tolerance) }
+        let depths = try Self.plane(.rg32Float, SIMD2(ink.width, ink.height), label: "Viewport.Seen", graph: &graph)
+        let measure = viewport_measure.standard.with { measure in (measure.reading, measure.tolerance) = (reading, tolerance) }
         let read = marks.with { marks in marks.weights = packed_float3(x: 1, y: 0, z: 0) }
-        return [.plan(try measured(hidden, behind: scene, into: depths)), .plan(try marked(rows, as: read, toned: depths, into: ink))]
+        return [.plan(try measured(measure, behind: scene, into: depths)), .plan(try marked(rows, as: read, toned: depths, into: ink))]
     }
 
     public static func capped(
-        _ meshes: [ViewportMesh], cut section: ViewportSection, in rows: [viewport_mark] = viewport_mark.hatch(angle: .radians(.pi / 4)), as marks: viewport_marks = .capped, from camera: Camera,
-        pixel: Float = 1, into ink: any MTLTexture, graph: inout PassGraph
-    ) throws(RenderingError) -> Pass.Plan {
+        _ meshes: [ViewportMesh], cut section: ViewportSection, in rows: [viewport_mark] = viewport_mark.hatch(angle: .radians(.pi / 4)), as marks: viewport_marks = .capped, behind scene: Points? = nil,
+        within tolerance: Float = 0.002, from camera: Camera, pixel: Float = 1, into ink: any MTLTexture, graph: inout PassGraph
+    ) throws(RenderingError) -> [Pass] {
         try RenderingError.require(!section.isNotched, .unsupported, at: "section", stating: "What a notch leaves can stand before a cut, so its cuts are marked on the whole surfaces")
         let caps = try Self(of: meshes, cut: section, showing: [], from: camera, width: ink.width, height: ink.height, pixel: pixel, graph: &graph)
-        return try caps.marked(rows, as: marks, into: ink)
+        switch scene {
+        case let scene?:
+            let full = marks.with { marks in (marks.tone, marks.gamma) = (SIMD2(repeating: -.greatestFiniteMagnitude), 1) }
+            return try caps.marked(rows, as: full, where: .seen, behind: scene, within: tolerance, into: ink, graph: &graph)
+        case nil: return [.plan(try caps.marked(rows, as: marks, into: ink))]
+        }
     }
 }
