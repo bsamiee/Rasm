@@ -90,6 +90,11 @@ struct Printed_films {
     Resource lamp;
 };
 
+struct Raised_dots {
+    Print_raster marks{};
+    std::vector<Resource> planes{};
+};
+
 struct Exposing {
     Resource tones;
     Resource thresholds;
@@ -97,7 +102,7 @@ struct Exposing {
     Resource tooth;
     Resource toner;
     std::vector<Resource> rows;
-    std::vector<Resource> dots;
+    Raised_dots dots;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -218,6 +223,18 @@ auto carries(const Shop& shop) -> float { return tallest(laid(shop.proof.sheet.m
 
 auto moves(const Shop& shop) -> float {
     return (2.0F * tallest(laid(shop.proof.sheet.curls) | std::views::transform([&](const Paper_curl& curl) { return turned_up(shop.proof.sheet, curl); }))) + carries(shop);
+}
+
+auto strays(const Shop& shop) -> float {
+    constexpr float deviations = 5.0F;
+    const float farthest = 0.5F * std::hypot(shop.proof.sheet.paper.size.x, shop.proof.sheet.paper.size.y);
+    const auto far = [](const packed_float2& way) static { return std::hypot(way.x, way.y); };
+    return tallest(shop.plates | std::views::transform([&](const Print_plate& plate) {
+        const auto& press = plate.press;
+        const float turned = std::abs(plate.turn) + (deviations * press.skew) + std::abs(plate.stretch);
+        const float again = std::max(press.ghost > 0.0F ? far(press.ghost_offset) : 0.0F, press.feed.lift > 0.0F ? press.feed.circumference : 0.0F);
+        return far(plate.offset) + (deviations * press.misregistration) + (turned * farthest) + far(press.slur) + again;
+    }));
 }
 
 auto windowed(const Shop& shop, const Sheet_view& view, float reach, float texel, bool turned = false) -> Sheet_view {
@@ -460,20 +477,46 @@ auto separated(Plan& plan, const Shop& shop) -> Resource {
     });
 }
 
-auto dots_of_head(Plan& plan, const Shop& shop, Resource tones) -> std::vector<Resource> {
+auto dots_of_head(Plan& plan, const Shop& shop, const Sheet_view& view, Resource tones) -> Raised_dots {
+    struct Part {
+        std::uint32_t first;
+        std::uint32_t count;
+        float ratio;
+    };
+
+    const auto& process = shop.proof.process;
     const auto& head = shop.proof.head;
-    const auto dots = [](float length, float resolution) static { return std::max(static_cast<std::uint32_t>(std::ceil(length / inch * resolution)), 1U); };
-    const auto raster = plane(scheduling_format_rgba8_unorm, dots(shop.proof.process.size.x, head.marks.resolution.x), dots(shop.proof.process.size.y, head.marks.resolution.y));
-    return std::views::indices(head.marks.resolution.x > 0.0F ? shop.groups : 0U) | std::views::transform([&](std::uint32_t group) {
-        const auto raised = plan.scratch(raster);
-        imaging_dither dither{};
-        dither.rounding.max_code = static_cast<float>(head.sizes);
-        dither.rounding.amount = 1.0F;
-        dither.errors = head.errors;
-        dither.errors.seed += group;
-        diffuse(plan, dither, {.scene = tones, .plane = group + 1U}, raised, raster);
-        return raised;
-    }) | std::ranges::to<std::vector>();
+    const float stray = strays(shop);
+    const auto passed = diffusion_reach(head.errors);
+    const auto part = [&](float resolution, float size, float middle, std::uint32_t shown, std::uint32_t beside, std::uint32_t pixels) {
+        const float dots = resolution / inch;
+        const float whole = std::max(std::ceil(size * dots), 1.0F);
+        const float half = bends(shop) ? std::numeric_limits<float>::infinity() : (0.5F * static_cast<float>(shown) * view.texel) + stray;
+        const auto padding = static_cast<float>((2U * beside) + print_limit_reach + print_limit_footprint);
+        const float first = std::clamp(std::floor((middle + (0.5F * size) - half) * dots) - padding, 0.0F, whole - 1.0F);
+        const float last = std::clamp(std::ceil((middle + (0.5F * size) + half) * dots) + padding, first + 1.0F, whole);
+        return Part{.first = static_cast<std::uint32_t>(first), .count = static_cast<std::uint32_t>(last - first), .ratio = static_cast<float>(pixels) / whole};
+    };
+    const auto raised = [&] {
+        const auto across = part(head.marks.resolution.x, process.size.x, view.center.x - process.place.x, view.columns, passed[0], shop.proof.columns);
+        const auto down = part(head.marks.resolution.y, process.size.y, view.center.y - process.place.y, view.rows, passed[1], shop.proof.rows);
+        const auto raster = plane(scheduling_format_rgba8_unorm, across.count, down.count);
+        Raised_dots dots{.marks = head.marks};
+        dots.marks.origin = {across.first, down.first};
+        dots.planes = std::views::indices(shop.groups) | std::views::transform([&](std::uint32_t group) {
+            const auto dotted = plan.scratch(raster);
+            imaging_dither dither{};
+            dither.rounding.max_code = static_cast<float>(head.sizes);
+            dither.rounding.amount = 1.0F;
+            dither.rounding.dither.origin = dots.marks.origin;
+            dither.errors = head.errors;
+            dither.errors.seed += group;
+            diffuse(plan, dither, {.scene = tones, .plane = group + 1U, .ratio = {across.ratio, down.ratio}}, dotted, raster);
+            return dotted;
+        }) | std::ranges::to<std::vector>();
+        return dots;
+    };
+    return head.marks.resolution.x > 0.0F ? raised() : Raised_dots{};
 }
 
 auto exposed(Plan& plan, const Shop& shop, const Exposing& from, const Sheet_view& view, Resource place, Plate_exposure exposure, bool finished) -> Resource {
@@ -486,17 +529,17 @@ auto exposed(Plan& plan, const Shop& shop, const Exposing& from, const Sheet_vie
     };
     const auto marked = [&] {
         const auto edges = finished ? plan.result(print_role_edges, content) : plan.scratch(content);
-        std::ranges::for_each(std::views::zip(std::views::iota(0U), from.dots), [&](const auto& row) {
+        std::ranges::for_each(std::views::zip(std::views::iota(0U), from.dots.planes), [&](const auto& row) {
             const auto& [group, raised] = row;
             auto arguments = one_plane(plan, edges, group + 1U, raised, 0U);
             arguments.push_back(plan.bound(arguments, place, scheduling_access_read));
             plan.add({.function = "imaging_raster_marks", .grid = {view.columns, view.rows, 1U}, .cut = scheduling_axis_flags_all},
                 std::move(arguments),
-                {.records = {Record{shop.proof.head.marks}, seen(shop, view), Record{group}}, .constants = {named}});
+                {.records = {Record{from.dots.marks}, seen(shop, view), Record{group}}, .constants = {named}});
         });
         return edges;
     };
-    return from.dots.empty() || (finished && plan.holds(print_role_edges)) ? screened() : marked();
+    return from.dots.planes.empty() || (finished && plan.holds(print_role_edges)) ? screened() : marked();
 }
 
 auto pressed(Plan& plan, const Shop& shop, const Exposing& from, const Sheet_view& view, Resource place, bool finished) -> Resource {
@@ -617,6 +660,7 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
     const auto& process = shop.proof.process;
     Plan plan{request, print_role_sheet};
     const auto view = view_of(shop, request);
+    const auto around = surroundings(shop, view);
     const auto paths = rip_paths(plan, shop);
     const auto sheet = formed(plan, shop, view, paths, true);
     const auto inks = ink_table(plan, shop);
@@ -630,10 +674,9 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
         .tooth = plan.supplied(print_role_tooth),
         .toner = plan.supplied(print_role_toner, pictured),
         .rows = rows_along_form(plan, shop, plan.supplied(print_role_picture, pictured), tones),
-        .dots = dots_of_head(plan, shop, tones)
+        .dots = dots_of_head(plan, shop, around.value_or(view), tones)
     };
     const auto impressions = pressed(plan, shop, from, view, bends(shop) ? sheet.place : Resource::none, true);
-    const auto around = surroundings(shop, view);
     const Printed_films films{
         .impressions = impressions,
         .surroundings = around.transform([&](const Sheet_view& wider) { return pressed(plan, shop, from, wider, Resource::none, false); }).value_or(Resource::none),

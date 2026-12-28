@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/analysis/stripes.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -172,11 +173,12 @@ typedef struct SUBJECT(pattern) Print_raster {
     uint32_t band PARAMETER(parameter_unit_one, 0.0F, 512.0F, "Rows one pass of the head prints");
     float banding PARAMETER(parameter_unit_meter, -0.001F, 0.001F, "Error of the sheet's advance between passes");
     uint32_t seed SEED("Dead elements and the way each mark strays");
+    metal_grid_origin origin SUPPLIED("Dot of the whole print at the first one of the raster handed in, which covers what a view shows");
 } Print_raster;
 
 static_assert(sizeof(Screen_mark) == 52U && sizeof(Screen_lattice) == 12U && sizeof(Screen_sequence) == 16U && sizeof(Screen_grain) == 24U);
 static_assert(sizeof(Print_screen) == 192U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 148U);
-static_assert(sizeof(Print_raster) == 40U && alignof(Print_raster) == 4U);
+static_assert(sizeof(Print_raster) == 48U && alignof(Print_raster) == 4U);
 static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 36U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -483,6 +485,7 @@ static inline auto marks_edge(const Print_raster raster, const float2 point, con
     const int2 reach = int2(metal::select(float2(0.0F), metal::min(needed, float(print_limit_reach)), needed > 0.0F));
     const int2 home = int2(metal::floor(point / pitch));
     const int2 side = 2 * reach + 1;
+    const int2 first(uint2(raster.origin.x, raster.origin.y));
     const auto nearer = [&](const uint index, const float4 held) {
         const int2 at = home + int2(int(index) % side.x, int(index) / side.x) - reach;
         const auto marked = [&] {
@@ -491,7 +494,7 @@ static inline auto marks_edge(const Print_raster raster, const float2 point, con
             const bool works = raster.dropout == 0.0F || unit_draws(int4(at.x, 0, 1, 0), raster.seed).x >= raster.dropout;
             const float2 center = (float2(at) + 0.5F) * pitch + drawn + float2(0.0F, pass);
             const float2 offset = point - center;
-            const float4 on = printed(uint2(at));
+            const float4 on = printed(uint2(at - first));
             const float4 sizes = radius * metal::sqrt(on);
             const float4 corner = sizes * (1.0F - raster.roundness);
             const float4 beside = metal::abs(offset.x) - corner;
@@ -503,7 +506,7 @@ static inline auto marks_edge(const Print_raster raster, const float2 point, con
             const float4 joined = metal::min(held, distance) - overlap * overlap * safe_div(0.25F, raster.coalescence);
             return metal::select(held, joined, on > 0.0F && works);
         };
-        return metal::all(at >= 0 && uint2(at) < extent) ? marked() : held;
+        return metal::all(at >= first && at < first + int2(extent)) ? marked() : held;
     };
     return fold(Steps<(2U * print_limit_reach + 1U) * (2U * print_limit_reach + 1U)>(uint(side.x * side.y)), float4(metal::max(pitch.x, pitch.y)), nearer);
 }

@@ -25,6 +25,7 @@ struct Dither_source {
     scheduling::Resource scene;
     scheduling::Resource palette{};
     std::uint32_t plane{};
+    packed_float2 ratio{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -36,14 +37,20 @@ inline auto passes_on(const imaging_error_diffusion& errors) -> std::expected<vo
     });
 }
 
+inline auto diffusion_reach(const imaging_error_diffusion& spread) -> std::array<std::uint32_t, 2> {
+    constexpr std::uint32_t front = diffusion_front_rows;
+    const auto rows = std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(palette_limit_weights)), 1U, [&](std::uint32_t held, std::uint32_t tap) {
+        return spread.weights[tap] > 0.0F ? tap / spread.columns + 1U : held;
+    });
+    return {front * (diffusion_front_run / 2U + spread.columns) + 2U * diffusion_front_line, front + rows};
+}
+
 inline auto diffuse(scheduling::Plan& plan, const imaging_dither& dither, const Dither_source& from, scheduling::Resource picture, const scheduling_resource& content) -> void {
     using scheduling::Resource;
     constexpr std::uint32_t front = diffusion_front_rows;
     const auto& spread = dither.errors;
-    const auto rows = std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(palette_limit_weights)), 1U, [&](std::uint32_t held, std::uint32_t tap) {
-        return spread.weights[tap] > 0.0F ? tap / spread.columns + 1U : held;
-    });
-    const std::array reach{front * (diffusion_front_run / 2U + spread.columns) + 2U * diffusion_front_line, front + rows};
+    const auto reach = diffusion_reach(spread);
+    const auto rows = reach[1] - front;
     const auto sized = [&](scheduling_format format) { return scheduling::plane(format, content.extent[0], content.extent[1]); };
     const auto carried = sized(from.plane != 0U ? scheduling_format_rgba8_unorm : scheduling_format_rgba16_float);
     const auto errors = plan.scratch(carried);
@@ -68,7 +75,7 @@ inline auto diffuse(scheduling::Plan& plan, const imaging_dither& dither, const 
                          .cut = scheduling_axis_flags_all,
                          .weight = static_cast<float>(length * spread.columns * rows)},
                 arguments,
-                {.records = {scheduling::Record{dither}, scheduling::Record{Diffusion_pass{.distance = distance, .run = number, .rows = rows, .sides = sides, .length = length}}},
+                {.records = {scheduling::Record{dither}, scheduling::Record{Diffusion_pass{.distance = distance, .run = number, .rows = rows, .sides = sides, .length = length, .ratio = from.ratio}}},
                     .constants = {scheduling::constant(imaging_dither_constant_plates, from.plane != 0U)}});
         });
     };

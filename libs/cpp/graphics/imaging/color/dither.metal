@@ -137,7 +137,7 @@ struct Void_candidates {
         return Rounding_step{step.code + up / held.max_code, step.nearer + up * step.way, float4(0.0F), float4(0.0F)};
     };
     const uint2 extent = texture_extent(errors);
-    const float2 ratio = float2(texture_extent(input)) / float2(extent);
+    const float2 ratio(pass.ratio);
     const int2 origin(uint2(held.dither.origin.x, held.dither.origin.y));
     const uint2 thread = grid_position();
     const Front_row row = Front_row::of(thread.y, pass, origin.y);
@@ -182,7 +182,7 @@ struct Void_candidates {
         const float4 handed = opens ? mean() : float4(0.0F);
         const float4 phases = unit_draws(uint(row.row), spread.seed);
         const auto round_pixel = [&](const uint place, const int2 at, const float4 beside) {
-            const float4 source = plates ? area_average(input, shading::sample_position(uint2(at)) * ratio, metal::max(ratio, 1.0F)) : input.read(uint2(at));
+            const float4 source = plates ? area_average(input, shading::sample_position(uint2(at + origin)) * ratio, metal::max(ratio, 1.0F)) : input.read(uint2(at));
             const float coverage = plates ? 1.0F : association(source.a);
             const float4 tone = plates ? source : lit(metal::saturate(source / coverage));
             const Rounding_step step = open ? between_levels(tone) : between_entries(tone);

@@ -165,7 +165,8 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
     const float2 span = texel / pitch;
     const float resolved = screen_resolved(metal::min(span.x, span.y));
     const auto edges = [&](const float2 point) { return marks_edge(settings, point, texture_extent(raster), [&](const uint2 at) { return raster.read(at); }) / texel; };
-    const auto mean = [&](const float2 point) { return 0.5F - area_average(raster, point / pitch, metal::select(float2(1.0F), metal::min(span, float(print_limit_footprint)), span > 1.0F)); };
+    const float2 first = float2(uint2(settings.origin.x, settings.origin.y));
+    const auto mean = [&](const float2 point) { return 0.5F - area_average(raster, point / pitch - first, metal::select(float2(1.0F), metal::min(span, float(print_limit_footprint)), span > 1.0F)); };
     const auto marked = [&](const uint index, const uint lane) {
         return smeared(process, index, sheet, [&](const float2 place) {
             const float2 point = place - float2(process.place) + 0.5F * float2(process.size);
