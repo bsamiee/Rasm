@@ -60,14 +60,14 @@ class MaterialDefinition(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@Operator.of(MaterialDefinition, condition=ACTIVE_OBJECT, invoke=OpenFiles[MaterialDefinition](extensions=lambda _: (".mtlx",)), icon="IMPORT")
+@Operator.of(MaterialDefinition, condition=ACTIVE_OBJECT, invoke=OpenFiles[MaterialDefinition](extensions=lambda _: (".mtlx",)), icon="IMPORT", label="Import MaterialX")
 def import_materialx(call: Call[MaterialDefinition]) -> Outcome[OperatorResult]:
     """Opens a MaterialX surface, its textures and relief as editable nodes on the active object."""
     opened = materials.import_materialx(call.context, call.paths[0], call.addon.manifest.id, call.context.active_object, material_path=call.properties.material_path or None)
     return opened.map(lambda held: Finished(skipped=held.losses))
 
 
-@Operator.of(invoke=OpenFiles(extensions=lambda _: _USD), icon="IMPORT")
+@Operator.of(invoke=OpenFiles(extensions=lambda _: _USD), icon="IMPORT", label="Import USD")
 def import_usd(call: Call) -> Outcome[OperatorResult]:
     """Imports USD geometry and turns supported MaterialX shading into editable Blender nodes."""
     layer = call.context.view_layer
@@ -82,7 +82,7 @@ def import_usd(call: Call) -> Outcome[OperatorResult]:
     )
 
 
-@Operator.of(StageExport, invoke=SaveFile[StageExport](extensions=lambda form: (form.extension,)), icon="EXPORT", options=frozenset())
+@Operator.of(StageExport, invoke=SaveFile[StageExport](extensions=lambda form: (form.extension,)), icon="EXPORT", options=frozenset(), label="Export USD Collection")
 def export_usd_collection(call: Call[StageExport]) -> Outcome[OperatorResult]:
     """Exports the current collection with named UVs, selected shading networks, and their texture dependencies."""
     context, form = call.context, call.properties

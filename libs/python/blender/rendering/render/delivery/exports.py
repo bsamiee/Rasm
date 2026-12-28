@@ -159,7 +159,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def linear(self) -> Operator[CameraView]:
         """Command writing the scene-linear render as DNG."""
-        return Operator.of(CameraView, condition=IDLE, invoke=SaveFile[CameraView](extensions=lambda _: (".dng",)), options=frozenset())(self.export_dng)
+        return Operator.of(CameraView, condition=IDLE, invoke=SaveFile[CameraView](extensions=lambda _: (".dng",)), options=frozenset(), label="Export DNG")(self.export_dng)
 
     @cached_property
     def still(self) -> Operator[Still]:
