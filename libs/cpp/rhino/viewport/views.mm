@@ -160,26 +160,15 @@ auto edit_viewport(CRhinoViewport& viewport, const rhino_viewport_edit& edit) ->
             return set_camera(viewport, camera, viewport.ViewportId(), camera.TargetPoint(), edit.records_projection);
         });
     };
-    const auto show_z_axis = [&viewport](bool visible) {
-        const auto shown = [&] { return viewport.View().m_bShowConstructionZAxis == visible; };
-        const auto show = [&] {
-            ON_3dmView changed{viewport.View()};
-            changed.m_bShowConstructionZAxis = visible;
-            viewport.SetView(changed);
-            return shown();
-        };
-        return values::require(shown() || show(), values::Rhino_error::declined);
-    };
     const auto apply = [](auto stated, auto change) static { return stated.transform(change).value_or(values::all()); };
-    return apply(borrowed(edit.state), restore).and_then([&] { return apply(borrowed(edit.projection), place); }).and_then([&] { return apply(borrowed(edit.construction_z_axis), show_z_axis); });
+    return apply(borrowed(edit.state), restore).and_then([&] { return apply(borrowed(edit.projection), place); });
 }
 
 }
 
-extern "C" rhino_status rhino_viewport_edit_apply(uint32_t document, rhino_uuid viewport, const rhino_viewport_edit* edit) noexcept {
-    return values::boundary(
-        [document, &viewport](
-            const rhino_viewport_edit& stated) { return writable_viewport_at(document, viewport).and_then([&stated](CRhinoViewport& found) { return edit_viewport(found, stated); }); },
+extern "C" rhino_status rhino_viewport_edit_apply(CRhinoViewport* viewport, const rhino_viewport_edit* edit) noexcept {
+    return values::boundary([](CRhinoViewport& target, const rhino_viewport_edit& stated) static { return values::require_main_thread().and_then([&] { return edit_viewport(target, stated); }); },
+        borrowed(viewport),
         borrowed(edit));
 }
 

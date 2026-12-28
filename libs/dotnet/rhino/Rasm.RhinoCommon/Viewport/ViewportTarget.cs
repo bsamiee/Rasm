@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport;
 
@@ -64,7 +65,7 @@ public sealed class ViewportRef : IDisposable {
 
     internal unsafe Fin<Unit> Write(rhino_viewport_edit edit, object held)
         => Native.Value<Unit>(Target, _ => Native.Sent<rhino_viewport_edit, rhino_status>(edit,
-            stated => HostNative.rhino_viewport_edit_apply(View.Document.RuntimeSerialNumber, Id, stated)), held);
+            stated => HostNative.rhino_viewport_edit_apply((CRhinoViewport*)Interop.NativeNonConstPointer(Viewport), stated)), Viewport, held);
 
     public IO<Unit> Commit => Pending.Traverse(static detail => Calls.Accepted(detail.CommitViewportChanges)).As().Map(static _ => unit).OnMainThread;
 
