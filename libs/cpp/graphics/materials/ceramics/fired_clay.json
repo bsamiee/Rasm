@@ -250,7 +250,7 @@
         "extruded": {
             "source": "A stiff column pushed through a wet die and cut at its ends. Estimates",
             "name": "extruded",
-            "marks": ["die", { "base": "wire", "faces": 2 }],
+            "marks": ["die", { "base": "wire", "sides": 2 }],
             "pores": { "base": "fired_pores", "size": 0.0026, "share": 0.009, "relief": -0.45, "raggedness": 0.25 },
             "swell": { "amplitude": 0.0002, "wavelength": 0.09, "hurst": 1.0, "ductility": 1.0 },
             "lamination": 0.004,
