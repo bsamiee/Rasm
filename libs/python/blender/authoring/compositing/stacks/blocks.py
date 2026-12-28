@@ -19,6 +19,7 @@ from rasm.datablocks.rna.structs import bpy_type
 from rasm.records.faults import Outcome, present
 from rasm.records.files import read_bytes
 from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.iterables import reachable
 from rasm.records.transactions import commit, remove_on_exit, unwrap
 from rasm.render.dependencies import content_fingerprint
 
@@ -100,8 +101,11 @@ class PackedBlock(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 made = written.bind(lambda _: file.contents()).bind(lambda held: file.append({kind: held.names(kind)[:1]}, recursive=True))
                 added = frozenset(block.session_uid for block in bpy.data.all_ids) - before
                 rollback.callback(lambda: unwrap(remove_ids(tuple(block for block in bpy.data.all_ids if block.session_uid in added))))
+                linked = {library for block in bpy.data.all_ids if (library := block.library) is not None}
+                used = reachable(linked, lambda library: (parent for parent in (library.parent, library.archive_parent_library) if parent is not None))
+                empty = tuple(library for library in bpy.data.libraries if library.session_uid in added and library not in used)
                 block = made.bind(lambda held: present(self.kind, self.block.name, next(iter(held), None)))
-                return commit(block.bind(self._mark), rollback, scope)
+                return commit(block.bind(self._mark).bind(lambda held: remove_ids(empty).map(lambda _: held)), rollback, scope)
 
         return self.found().bind(lambda held: Ok(held) if held is not None else bpy_type(bpy.types.ID, self.kind).bind(appended))
 
