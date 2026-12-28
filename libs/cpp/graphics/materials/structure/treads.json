@@ -11,6 +11,6 @@
     "material_tread_face": {
         "road": { "source": "Bars flush at 1.6 mm, at least six around the tire, NHTSA TP-139-03", "tread": "zigzag", "bar_height": 0.0016, "bar_length": 0.008, "bar_spacing": 0.32 },
         "sipes": { "tread": "sipes", "turn": 1.5708 },
-        "film_seals": { "source": "Lines a roller welded between the bubbles of a film, assumed", "tread": { "depth": 0.0012, "draft": 0.0016, "spacing": 0.03015, "width": [0.0006, 0.0006] } }
+        "film_seals": { "source": "Lines a roller welded between every third row of material_stamping bubbles, estimated", "tread": { "depth": 0.0012, "draft": 0.0016, "spacing": 0.0311769, "width": [0.0006, 0.0006] } }
     }
 }
