@@ -14,8 +14,8 @@
         "streaked_calcite": { "body": { "base": "clouded_calcite" }, "core": { "base": "clouded_calcite" }, "margin": { "base": "clouded_calcite" }, "opacity": 0.95, "batter": 0.3, "core_share": 0.4, "band": 0.002, "banding": 0.8, "margin_width": 0.001, "margin_spread": 0.7, "feathering": 0.8 },
         "red_paste": {
             "base": "streaked_calcite",
-            "source": "Calcite with 15 % of hematite and 3 of magnetite, Colors mixed from measured mineral spectra, USGS splib06a",
-            "body": { "color": [0.386, 0.139, 0.0872] },
+            "source": "Calcite with 15 % of hematite and 3 of magnetite, Colors mixed from measured mineral spectra, USGS splib06a. Outdoors it dissolves before the spar of white veins, library.tee.gr m2616, Lazzarini, so it is softer here",
+            "body": { "color": [0.386, 0.139, 0.0872], "hardness": 0.2 },
             "core": { "color": [0.717, 0.384, 0.281] },
             "margin": { "color": [0.294, 0.0549, 0.031] },
             "alteration": [0.9, 0.7, 0.62],
