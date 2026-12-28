@@ -1,6 +1,5 @@
 """A comparison before anything is drawn: what stands beside a subject, what both hold and what is left to draw of them."""
 
-from collections import ChainMap
 from collections.abc import Iterable, Iterator, Mapping
 import copy
 from functools import partial
@@ -73,7 +72,8 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
             case None:
                 return self.comparison.assembled({**self.captured, **sides}).bind(Comparison.exposed).map(measured).bind(Comparison.written)
             case kept:
-                return copy.replace(kept, rasters={**kept.rasters, **ChainMap(*(evidence.rasters for evidence in sides.values()))}).written()
+                drawings = {source: file for evidence in sides.values() for source, file in evidence.rasters.items()}
+                return copy.replace(kept, rasters={**kept.rasters, **drawings}).written()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -214,7 +214,7 @@ def _kept(comparison: Comparison, captured: Mapping[Side, Evidence], /) -> Compa
     """The account a study holds of a comparison where that shows all that is planned, under the names and the files of today."""
     match Comparison.account(comparison.folder).found():
         case Ok(Some(kept)) if {frame.file for frame in comparison.frames if not frame.crop} <= kept.pictures.keys():
-            rasters = {**kept.rasters, **ChainMap(*(evidence.rasters for evidence in captured.values()))}
+            rasters = {**kept.rasters, **{source: file for evidence in captured.values() for source, file in evidence.rasters.items()}}
             return copy.replace(kept, subject=comparison.subject, word=comparison.word, home=comparison.home, rasters=rasters)
         case _:
             return None
