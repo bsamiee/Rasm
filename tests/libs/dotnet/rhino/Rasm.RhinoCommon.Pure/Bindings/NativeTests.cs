@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Bindings;
 using Rasm.Testing;
 using Xunit;
 

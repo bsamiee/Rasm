@@ -110,7 +110,7 @@ public sealed class PresetLibraryTests(Fixtures fixtures) {
             () => Expect.RunSafeAsync(library.Add(None, "Night", shared, ValueSet.Fields("gain", 19))));
         PresetEntry<ValueSet> saved = Assert.Single(results, static result => result.IsSucc).ThrowIfFail();
         Error refused = Assert.Single(results, static result => result.IsFail).RequireFailure();
-        Assert.True(RhinoReason.Taken.IsCauseOf(refused) || StorageReason.Contended.IsCauseOf(refused), refused.Message);
+        Assert.True(refused.Only(RhinoReason.Taken) || StorageReason.Contended.IsCauseOf(refused), refused.Message);
         PresetEntry<ValueSet> kept = Assert.Single(await library.Of(None).Read.RunAsync(TestContext.Current.CancellationToken));
         Assert.Equal((saved.Id, ValueSet.Fields("gain", results[0].IsSucc ? 3 : 19)), (kept.Id, kept.Value.ThrowIfFail()));
     }
