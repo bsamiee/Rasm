@@ -65,6 +65,7 @@
         <Project Path="libs/dotnet/ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia.Eto/Rasm.Skia.Eto.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia.Charts/Rasm.Skia.Charts.csproj" />
+        <Project Path="libs/dotnet/ui/Rasm.Skia.Charts.Metal/Rasm.Skia.Charts.Metal.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia.Documents/Rasm.Skia.Documents.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />

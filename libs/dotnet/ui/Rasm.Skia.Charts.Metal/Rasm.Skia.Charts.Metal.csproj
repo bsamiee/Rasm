@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <Version>0.1.0</Version>
+        <Description>Draw large series of a Skia chart on Metal, keeping their columns on the GPU through changes of view</Description>
+        <SupportedPlatforms>macOS</SupportedPlatforms>
+    </PropertyGroup>
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="SkiaSharp" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="../../graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../../graphics/Rasm.Metal/Rasm.Metal.csproj" />
+        <ProjectReference Include="../Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../Rasm.Skia.Charts/Rasm.Skia.Charts.csproj" />
+    </ItemGroup>
+</Project>

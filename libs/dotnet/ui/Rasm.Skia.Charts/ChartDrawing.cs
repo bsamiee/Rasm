@@ -68,6 +68,9 @@ internal sealed class ChartDrawing {
         _shown = _layers.Filter(static layer => layer.Shown).Strict();
     }
 
+    internal Seq<(Series Series, PlotFrame Frame, uint Ordinal, Option<ColorAxis> Color)> Plots(SKSize room)
+        => _shown.Map(layer => (layer.Series, Framed(layer.Plane, room), layer.Ordinal, _color));
+
     private PlotPlane Following(PlotPlane own)
         => own is PlotPlane.Cartesian ? own.Dimensions.Filter(held => _rest.Dimension(held.Along) == Some(held.Axis)).Fold(own, (plane, held) =>
             _plane.Dimension(held.Along).Bind(axis => plane.WithDomain(held.Along, axis.Domain)).IfNone(plane)) : own;

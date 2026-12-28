@@ -149,6 +149,9 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     public new Fin<PlotPlane> Fitted => Fit.Map(static fit => fit.Plane);
 
+    public Fin<Seq<(Series Series, PlotFrame Frame, uint Ordinal, Option<ColorAxis> Color)>> Plots(QuantityFormat format, SKSize room)
+        => Fit.Map(fit => new ChartDrawing(this, format, fit.Plane, fit.Series, room).Plots(room));
+
     internal Selection Visible => Shown.Bind(static shown => shown.Value)
         .IfNone(() => new Selection.Many(Series.Filter(static held => held.Visible).Map(static held => held.Key).Distinct().Strict()));
 
