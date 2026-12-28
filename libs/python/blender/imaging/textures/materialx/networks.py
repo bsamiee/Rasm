@@ -27,7 +27,8 @@ from rasm.textures.errors import MaterialXError
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Operand = Node | Input | bool | float | str | tuple[float, ...] | Stated
+type Feed = Node | Input | bool | float | str | tuple[float, ...]
+type Operand = Feed | Stated
 
 
 class Stated(msgspec.Struct, frozen=True):
@@ -40,16 +41,22 @@ class Stated(msgspec.Struct, frozen=True):
         output: Output of a node that has several.
     """
 
-    value: Node | Input | bool | float | str | tuple[float, ...]
+    value: Feed
     unit: str = ""
     space: str = ""
     output: str = ""
 
 
 class Network(msgspec.Struct, frozen=True):
-    """Nodes of one document or implementation graph."""
+    """Nodes of one document or implementation graph.
+
+    Attributes:
+        graph: Document or graph that takes them.
+        labels: Names somebody gave, which programs show as they are.
+    """
 
     graph: GraphElement
+    labels: frozenset[str] = frozenset()
 
     def node(self, category: str, kind: str, /, name: str = "", **inputs: Operand | None) -> Node:
         """Adds a node of a standard category returning `kind`, its overload chosen by what it reads. An input given `None` keeps its default."""
@@ -61,9 +68,9 @@ class Network(msgspec.Struct, frozen=True):
         return node
 
     def placed(self, category: str, name: str, usual: str, kind: str, /) -> Node:
-        """Adds a bare node. A name MaterialX cannot spell stays as the one programs show, over a usual one."""
+        """Adds a bare node. A label, or a name MaterialX cannot spell, stays as the one programs show, over one it can."""
         node = self.graph.addNode(category, self.graph.createValidChildName(name if name and name.isascii() else usual), kind)
-        if not name.isascii() or (kind == MATERIAL_TYPE_STRING and name != node.getName()):
+        if name in self.labels or not name.isascii() or (kind == MATERIAL_TYPE_STRING and name != node.getName()):
             node.setAttribute(ValueElement.UI_NAME_ATTRIBUTE, name)
         return node
 
@@ -162,6 +169,16 @@ def graph_value[T](subject: object, outcome: Outcome[T], /) -> T:
             raise MaterialXError(subject, faults)
 
 
+def enclosing(port: PortElement, /) -> Document | NodeGraph:
+    """Finds the document or graph that holds a port, or the node of one."""
+    owner = port.getParent()
+    match owner.getParent() if isinstance(owner, Node) else owner:
+        case Document() | NodeGraph() as graph:
+            return graph
+        case _:
+            raise MaterialXError(port.getNamePath(), "lies in no MaterialX graph")
+
+
 def is_connected(port: PortElement, /) -> bool:
     """Whether a node or a graph feeds a port."""
     return bool(port.getNodeName() or port.getNodeGraphString() or port.getOutputString())
@@ -217,9 +234,7 @@ def graph_values[T](
     def source(port: PortElement, lineage: frozenset[str], /) -> T:
         match port:
             case Input() if name := port.getInterfaceName():
-                owner = port.getParent()
-                parent = owner.getParent() if isinstance(owner, Node) else owner
-                if interface is not None and parent == scope:
+                if interface is not None and enclosing(port) == scope:
                     return interface(name)
                 if isinstance(binding := option.of_optional(port.getInterfaceInput()), Some):
                     return resolve(binding.value, lineage)
@@ -250,4 +265,4 @@ def graph_values[T](
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Network", "Stated", "component_count", "graph_value", "graph_values", "is_connected", "selected_output"]
+__all__ = ["Network", "Stated", "component_count", "enclosing", "graph_value", "graph_values", "is_connected", "selected_output"]

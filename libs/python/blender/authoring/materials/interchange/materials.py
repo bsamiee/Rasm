@@ -15,6 +15,7 @@ from MaterialX.PyMaterialXCore import createDocument, Document, MATERIAL_TYPE_ST
 from MaterialX.PyMaterialXFormat import writeToXmlString
 import msgspec
 from msgspec import Struct
+from msgspec.structs import replace
 import numpy
 import PyOpenColorIO
 
@@ -22,7 +23,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.color import working_space
-from rasm.image_data.images import image_colorspace, read_image
+from rasm.image_data.images import image_colorspace, image_files, read_image
 from rasm.image_data.pixels import read_pixels
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.baking.cycles import Bake, bake_maps
@@ -195,13 +196,13 @@ def material_document(name: str, live: LiveTree, frame: Frame, /, *, method: str
         else:
             owner = document.addNode("volumematerial", f"{worn.getName()}_volume", "material") if terminal == "Volume" else worn
             owner.setConnectedNode(f"{terminal.lower()}shader", made)
-    if (thickness := terminals.get("Thickness")) is not None:
+    if (thickness := terminals.get("Thickness")) is not None and (depth := value(product(thickness, frame.meters_per_unit), "float")) is not None:
         port = document.addOutput(THICKNESS, "float")
-        match value(product(thickness, frame.meters_per_unit), "float"):
-            case Node() as held:
-                port.setConnectedNode(held)
-            case held:
-                port.setValue(*float_values(held))
+        if isinstance(depth, Node):
+            port.setConnectedNode(depth)
+        else:
+            (number,) = float_values(depth)
+            port.setValue(number)
     return document
 
 
@@ -212,7 +213,7 @@ def _worn(context: bpy.types.Context, wearer: bpy.types.Object | None, /) -> Rec
     """Reads the UV maps of an object by name, the drawn one blank, with their density, its bounds and its size."""
     if wearer is None:
         return Receiver()
-    held, scale = wearer.evaluated_get(context.evaluated_depsgraph_get()).data, sum(map(abs, wearer.matrix_world.to_scale())) / 3.0
+    held, scale = wearer.evaluated_get(context.evaluated_depsgraph_get()).data, sum(map(abs, float_values(wearer.matrix_world.to_scale()))) / 3.0
     if not isinstance(held, bpy.types.Mesh):
         return Receiver(world_scale=scale)
     charts = {layer.name: "" if layer.active_render is True else layer.name for layer in held.uv_layers}
@@ -229,9 +230,14 @@ def _image(pictures: _Pictures, picture: bpy.types.Image, /) -> str | None:
     stem = bpy.path.clean_name(Path(picture.name).stem) or "image"
     tiles = tuple(str(tile.number) for tile in picture.tiles) if tiled else ("",)
     packed = {str(held.tile_number) if tiled else "": bytes(held.packed_file.data) for held in picture.packed_files if held.packed_file is not None}
-    held = {tile: packed.get(tile) or Path(str(source).replace("<UDIM>", tile)) for tile in tiles}
-    if not picture.is_dirty and all(isinstance(file, bytes) or file.is_file() for file in held.values()):
-        return pictures.add(stem, source.suffix, {tile: partial(_filed, file) for tile, file in held.items()})
+    files = tuple(file for file in image_files(picture) if file.is_file())
+    held = {**(dict(zip(tiles, files, strict=True)) if len(files) == len(tiles) else {}), **packed}
+    if held.keys() >= {*tiles} and not picture.is_dirty:
+        return pictures.add(stem, source.suffix, {tile: partial(_filed, held[tile]) for tile in tiles})
+    if picture.source in {"FILE", "TILED"} and picture.filepath and not (picture.has_data or packed):
+        lost = f"{source} is gone" if not files else f"{source} has {len(files)} of its {len(tiles)} tiles"
+        pictures.losses.extend(Fault.of(TextureReason.OMITTED, picture.name, f"{lost}. The document names that path", member="its picture"))
+        return str(source)
     config = PyOpenColorIO.GetCurrentConfig()
     return pictures.hold(stem, image_colorspace(picture, config).bind(lambda space: read_image(picture, config, working=space.getName())))
 
@@ -305,12 +311,10 @@ def import_materialx(
 
 
 def image_file(path: str, settings: ImageSettings, /) -> FileImage:
-    """Declares the image at a path, or of every tile that is there, refusing one that is gone so that it costs its own input alone."""
+    """Declares the image at a path, or of every tile that is there, and says of one that is gone that it may be missing."""
     file = Path(path)
     tiles = file.name.replace("<UDIM>", "1[0-9][0-9][0-9]").replace("<UVTILE>", "u*_v*")
-    if not file.is_file() and not any(file.parent.glob(tiles)):
-        raise MaterialXError(path, "The image is missing")
-    return FileImage(path=path, settings=settings)
+    return FileImage(path=path, settings=replace(settings, missing_ok=not file.is_file() and not any(file.parent.glob(tiles))))
 
 
 def material_plan(document: Document, material: Node, scene: Scene, /) -> Outcome[MaterialPlan]:

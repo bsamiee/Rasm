@@ -14,7 +14,7 @@ import numpy
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.materials.interchange.models import index_of_refraction, MODELS, turned, WHITE
-from rasm.materials.interchange.trees import float_values, LiveTree, recorded
+from rasm.materials.interchange.trees import float_values, LiveTree, recorded, UNITS
 from rasm.materials.interchange.values import converted, Frame, InexpressibleError, packed, PortValue, ReadNode
 from rasm.materials.surfaces.closures import bsdf, closure_openpbr, openpbr_term, principled_openpbr, usual_value
 from rasm.materials.surfaces.inputs import arithmetic, product, unit_factor, value_or
@@ -23,7 +23,7 @@ from rasm.nodes.expressions.simplification import simplified
 from rasm.nodes.expressions.values import broadcast, Expr, Input, SCALAR_SOCKETS, socket_type_of, vector_math
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import length_units
-from rasm.textures.materialx.networks import Network, Operand, Stated
+from rasm.textures.materialx.networks import Feed, Network, Stated
 from rasm.textures.materialx.surfaces import OPENPBR, OPENPBR_LENGTHS
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -42,6 +42,8 @@ _LOBES: Final[Mapping[str, str]] = MappingProxyType({
     "emission_": "emission_luminance",
 })
 """Input that turns off those of a lobe, by the start of their names."""
+_SCALED: Final = frozenset((*OPENPBR_LENGTHS, "emission_luminance"))
+"""Inputs that count in the units of a scene."""
 _NONE: Final = (0.0, 0.0, 0.0)
 _RADIAL: Final = Expr.of(bpy.types.ShaderNodeTangent, socket_type=bpy.types.NodeSocketVector, members={"direction_type": "RADIAL", "axis": "Z", "uv_map": ""})
 """Direction around an object's own Z, along which Blender stretches a highlight that states none."""
@@ -54,9 +56,9 @@ _MIRROR: Final = 0.25
 # --- [WRITING]
 
 
-def shader_writer(document: Document, live: LiveTree, frame: Frame, value: Callable[[Input, str], Operand | None], kept: Callable[[Node, Expr], Node], /) -> Callable[[str, Expr], Node]:
+def shader_writer(document: Document, live: LiveTree, frame: Frame, value: Callable[[Input, str], Feed | None], kept: Callable[[Node, Expr], Node], /) -> Callable[[str, Expr], Node]:
     """Returns a function that writes the surface, volume or displacement of a material by `value`, each Blender node `kept` on what stands for it. A part no MaterialX node states raises `InexpressibleError`."""
-    network, units = Network(document), length_units()
+    network, units = Network(document, live.labels), length_units()
     node = network.node
     surface = network.definition(OPENPBR, SURFACE_SHADER_TYPE_STRING)
     reach = frame.meters_per_unit / (1.0 if frame.scene_meters is None else frame.scene_meters)
@@ -64,7 +66,7 @@ def shader_writer(document: Document, live: LiveTree, frame: Frame, value: Calla
     def told(expr: Expr, member: str, cause: str, reason: TextureReason = TextureReason.APPROXIMATED, /) -> None:
         frame.told(live.place(expr), member, cause, reason)
 
-    def optional(expr: Expr, term: Input, member: str, /) -> Operand | None:
+    def optional(expr: Expr, term: Input, member: str, /) -> Feed | None:
         """Writes a direction the surface also stands without."""
         try:
             return value(term, "vector3")
@@ -78,7 +80,7 @@ def shader_writer(document: Document, live: LiveTree, frame: Frame, value: Calla
         """Writes the inputs of OpenPBR that differ from its own defaults, those of a lobe that is off left out."""
         read = {name: term for name, term in terms.items() if _is_on(terms, name)}
 
-        def stated(name: str, kind: str, /) -> Operand | None:
+        def stated(name: str, kind: str, /) -> Feed | None:
             match name, read.get(name):
                 case "geometry_tangent" | "geometry_coat_tangent", tangent:
                     lobe, turns = ("coat", 0.0) if "coat" in name else ("specular", terms.get("tangent_turns", 0.0))
@@ -96,7 +98,7 @@ def shader_writer(document: Document, live: LiveTree, frame: Frame, value: Calla
                 case _, term:
                     return value(term, kind)
 
-        def is_usual(port: PortElement, held: Operand, /) -> bool:
+        def is_usual(port: PortElement, held: Feed, /) -> bool:
             return port.getValue() is not None and not isinstance(held, Node) and numpy.allclose(float_values(port.getValue()), float_values(held), atol=1e-6)
 
         given = {port.getName(): held for port in surface.getActiveInputs() if (held := stated(port.getName(), port.getType())) is not None and not is_usual(port, held)}
@@ -128,7 +130,7 @@ def shader_writer(document: Document, live: LiveTree, frame: Frame, value: Calla
 
     # --- [VOLUME]
 
-    def rate(term: Input, /) -> Operand | None:
+    def rate(term: Input, /) -> Feed | None:
         """Writes what a medium does along one Blender unit by the meter."""
         held = value(broadcast(_scaled(term, 1.0 / frame.meters_per_unit), bpy.types.NodeSocketColor), "color3")
         return converted(network, held, "vector3") if isinstance(held, Node) else held
@@ -185,8 +187,8 @@ def shader_writer(document: Document, live: LiveTree, frame: Frame, value: Calla
                 moved = framed(expr, simplified(vector_math("SUBTRACT", native["Vector"], native["Midlevel"])), space.lower())
             case _:
                 scale, moved = reach, framed(expr, expr, "object")
-        unit = "meter" if frame.scene_meters is None else ""
-        return kept(node("displacement", DISPLACEMENT_SHADER_TYPE_STRING, live.label(expr), displacement=Stated(moved, unit=unit), scale=value(scale, "float")), expr)
+        far = None if moved is None else Stated(moved, unit="meter" if frame.scene_meters is None else "")
+        return kept(node("displacement", DISPLACEMENT_SHADER_TYPE_STRING, live.label(expr), displacement=far, scale=value(scale, "float")), expr)
 
     def framed(expr: Expr, move: Input, space: str, /) -> Node:
         """Writes a move in the tangent frame MaterialX reads it in, along the surface, across it and out."""
@@ -325,8 +327,12 @@ def read_closure(node: ReadNode, /) -> Input:
             return terms["in"]
         case "mix" | "add" | "multiply" | "layer" if node.kind == DISPLACEMENT_SHADER_TYPE_STRING:
             raise MaterialXError(node.place, "Blender moves a surface by one displacement")
-        case "mix":
+        case "mix" if node.kind != SURFACE_SHADER_TYPE_STRING:
             return _shares(terms["mix"], terms["bg"], terms["fg"])
+        case "mix":
+            mixed = _mixed(node.controls["mix"], terms["bg"], terms["fg"])
+            returned = None if node.origin is None or mixed is None else _returned(node.origin, mixed, node.changed)
+            return mixed if returned is None else returned
         case "add":
             return _sum(terms["in1"], terms["in2"])
         case "multiply":
@@ -344,12 +350,12 @@ def read_closure(node: ReadNode, /) -> Input:
             tint = broadcast(_scaled(terms["transmission_color"], passing), bpy.types.NodeSocketColor)
             return _shares(terms["opacity"], _CLEAR, _sum(emitted, None if passing == 0.0 else _placed(bpy.types.ShaderNodeBsdfTransparent, {"Color": tint})))
         case "convert":
-            return _emission(terms["in"])
+            return _emission(node.controls["in"])
         case "uniform_edf":
-            return _emission(terms["color"])
+            return _emission(node.controls["color"])
         case "conical_edf" | "measured_edf":
             node.told("the direction it sends light in", "Blender's emission leaves a surface evenly")
-            return _emission(terms["color"])
+            return _emission(node.controls["color"])
         case "generalized_schlick_edf":
             if terms["color90"] != WHITE or terms["color0"] != WHITE:
                 node.told("the light it gives off toward its edge", "Blender's emission leaves a surface evenly")
@@ -363,21 +369,77 @@ def read_closure(node: ReadNode, /) -> Input:
             return _displaced(node)
         case category if (model := MODELS.get(category)) is not None:
             found = model(node)
-            returned = None if node.origin is None or category != OPENPBR else _amended(node.origin, found, node.changed)
+            returned = None if node.origin is None or category != OPENPBR else _amended(node.origin, _stated, found, node.changed)
             return _dimmed(_surface(found), terms.get("weight", 1.0)) if returned is None else returned
         case category:
             raise MaterialXError(node.place, "Blender has no shader like it", category)
 
 
-def _amended(origin: Expr, found: Mapping[str, Input], changed: frozenset[str], /) -> Expr | None:
+def _stated(shader: Input, cover: Input = 1.0, lights: tuple[Light, ...] = (), gain: float = 1.0, /) -> dict[str, Input]:
+    """States a shader as the one surface it is written as."""
+    return _surface_terms(*_merged(shader, cover, lights), gain)[0]
+
+
+def _returned(origin: Expr, read: Input, changed: frozenset[str], cover: Input = 1.0, lights: tuple[Light, ...] = (), gain: float = 1.0, /) -> Expr | None:
+    """Carries what another program changed below a mix into the shaders it was written from, a side that stayed as it was untouched.
+
+    Args:
+        origin: Shader the mix was written from.
+        read: What the document shows in its place.
+        changed: Inputs of the mix that state something else, as `changes` names them.
+        cover: Share of the surface it was written over.
+        lights: Emission it was written with.
+        gain: Factor its closures were written by, which makes up for the half that a sum gives each side.
+
+    Returns:
+        The shader, or nothing where it cannot hold a side.
+    """
+    leaf, covered, lit = _merged(origin, cover, lights)
+
+    def side(name: str, was: Input, now: Input, grown: float, /) -> Input:
+        if changed.isdisjoint((name, UNITS)) or not isinstance(was, Expr):
+            return was
+        if covered == grown == 1.0 and not lit:
+            return now
+        within = frozenset(held.removeprefix(f"{name}/") for held in changed if held == UNITS or held.startswith(f"{name}/"))
+        match now:
+            case Expr(kind=bpy.types.ShaderNodeMixShader):
+                held = _returned(was, now, within, covered, lit, grown)
+            case Expr(kind=bpy.types.ShaderNodeBsdfOpenPBR):
+                held = _amended(was, lambda shader: _stated(shader, covered, lit, grown), {openpbr_term(str(term)): value for term, value in now.inputs}, within)
+            case _:
+                held = None
+        return _dimmed(now, 1.0 / grown) if held is None and covered == 1.0 and not lit else held
+
+    match leaf, read:
+        case Expr(kind=bpy.types.ShaderNodeMixShader, inputs=((_, factor), (_, below), (_, above))), Expr(kind=bpy.types.ShaderNodeMixShader, inputs=((_, share), (_, low), (_, high))):
+            sides = factor if "mix" not in changed else share, side("bg", below, low, gain), side("fg", above, high, gain)
+        case Expr(kind=bpy.types.ShaderNodeAddShader, inputs=((_, first), (_, second))), Expr(kind=bpy.types.ShaderNodeMixShader, inputs=((_, 0.5), (_, low), (_, high))):
+            sides = side("bg", first, low, 2.0 * gain), side("fg", second, high, 2.0 * gain)
+        case _:
+            return None
+
+    def standing(shader: Expr, /) -> Expr:
+        """Puts the sides in their place behind the transparency and light around them."""
+        if shader is leaf:
+            return replace(shader, inputs=tuple(zip((name for name, _ in shader.inputs), sides, strict=True)))
+        return replace(shader, inputs=tuple((name, standing(term) if _is_shader(term) else term) for name, term in shader.inputs))
+
+    return None if None in sides else standing(origin)
+
+
+def _amended(origin: Expr, stated: Callable[[Expr], Mapping[str, Input]], found: Mapping[str, Input], changed: frozenset[str], /) -> Expr | None:
     """Carries what another program changed on a surface into the shader it was written from, each value to the one input that moves it and nothing else.
+
+    Args:
+        origin: Shader the surface was written from.
+        stated: States a shader as the document does.
+        found: What the document states now.
+        changed: Terms that state something else, as `changes` names them.
 
     Returns:
         The shader, a Principled BSDF stated anew where no single input does and it still holds all of the surface, or nothing.
     """
-
-    def stated(shader: Expr, /) -> dict[str, Input]:
-        return _surface_terms(*_merged(shader, 1.0, ()))[0]
 
     def shows(terms: Mapping[str, Input], name: str, /) -> bool:
         """Whether an input decides anything, as the weight of a lobe does and the rest of one that is off or behind a whole metal does not."""
@@ -395,7 +457,8 @@ def _amended(origin: Expr, found: Mapping[str, Input], changed: frozenset[str], 
 
         return next(filter(fits, _variants(shader, found[name], _term(before, name))), None)
 
-    returned = reduce(carried, sorted(changed & found.keys()), origin)
+    names = found.keys() & (changed | (_SCALED if UNITS in changed else frozenset()))
+    returned = None if "" in changed else reduce(carried, sorted(names), origin)
     if returned is not None or origin.kind is not bpy.types.ShaderNodeBsdfPrincipled:
         return returned
     made = bsdf({name: term for name, term in found.items() if shows(found, name)})
@@ -459,12 +522,17 @@ def _emission(color: Input, strength: Input = 1.0, /) -> Expr:
 
 
 def _shares(factor: Input, below: Input, above: Input, /) -> Input:
-    """Mixes two shaders, which clamps the factor on its own."""
+    """Mixes two shaders, or takes the one a number leaves alone."""
+    if isinstance(factor, int | float) and not 0.0 < factor < 1.0:
+        return above if factor >= 1.0 else below
+    return _mixed(factor, below, above)
+
+
+def _mixed(factor: Input, below: Input, above: Input, /) -> Expr | None:
+    """Mixes two shaders by a node a person can turn either way, which clamps the factor on its own."""
     match factor:
         case Expr(kind=bpy.types.ShaderNodeClamp, inputs=((_, held), (_, 0.0), (_, 1.0))):
-            return _shares(held, below, above)
-        case int() | float() if not 0.0 < factor < 1.0:
-            return above if factor >= 1.0 else below
+            return _mixed(held, below, above)
         case _:
             return None if below is above is None else Expr.of(bpy.types.ShaderNodeMixShader, factor, below, above, socket_type=bpy.types.NodeSocketShader)
 

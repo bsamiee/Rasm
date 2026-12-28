@@ -7,6 +7,7 @@ from types import MappingProxyType
 from typing import Final
 
 import bpy
+from expression import option
 from MaterialX import PyMaterialXCore
 from MaterialX.PyMaterialXCore import (
     BSDF_TYPE_STRING,
@@ -20,6 +21,7 @@ from MaterialX.PyMaterialXCore import (
     Output,
     PortElement,
     SURFACE_SHADER_TYPE_STRING,
+    ValueElement,
     VDF_TYPE_STRING,
     VOLUME_SHADER_TYPE_STRING,
 )
@@ -35,13 +37,30 @@ from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.nodes import COMPOSITES, fractal, Operation, OPERATIONS, SETTLED
-from rasm.materials.interchange.trees import changes, float_values, Link, LiveTree, OUTPUT_VALUE, Record, recorded, remember, remembered, restored, SOCKET_KINDS, SOCKET_TYPES, Term, typed_value
+from rasm.materials.interchange.trees import (
+    carried,
+    CARRIERS,
+    changes,
+    float_values,
+    Link,
+    LiveTree,
+    OUTPUT_VALUE,
+    Record,
+    recorded,
+    remember,
+    remembered,
+    restored,
+    SOCKET_KINDS,
+    SOCKET_TYPES,
+    Term,
+    typed_value,
+)
 from rasm.materials.surfaces.closures import stock_default
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.materials.surfaces.inputs import arithmetic, lanes, product, value_or
 from rasm.materials.surfaces.normals import bump, geometry_normal, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture, MATERIALX_ADDRESS
-from rasm.nodes.expressions.simplification import simplified
+from rasm.nodes.expressions.simplification import simplified, substituted
 from rasm.nodes.expressions.values import broadcast, combine_color, combine_xyz, Component, Expr, Input, math, mix, socket_type_of, vector_math, vector_rotate
 from rasm.nodes.geometry.fields import shader_attribute
 from rasm.nodes.settings.images import FileImage
@@ -51,7 +70,7 @@ from rasm.records.hashes import content_hash
 from rasm.records.iterables import reachable
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import length_units, resolved_filename, search_path
-from rasm.textures.materialx.networks import component_count, graph_value, graph_values, Network, Operand, selected_output, Stated
+from rasm.textures.materialx.networks import component_count, Feed, graph_value, graph_values, Network, Operand, selected_output, Stated
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -164,7 +183,7 @@ def texture_box(mesh: bpy.types.Mesh, /) -> tuple[tuple[float, ...], tuple[float
 # --- [WRITING]
 
 
-def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[Callable[[Input, str], Operand | None], Callable[[Node, Expr], Node]]:
+def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[Callable[[Input, str], Feed | None], Callable[[Node, Expr], Node]]:
     """Returns a function that writes a term once and answers it as a MaterialX type, or nothing for an input left to its default, and one that keeps a Blender node on what stands for it.
 
     A value MaterialX cannot state is baked over the object where the frame can, else its input keeps the value typed on the socket. Either is reported.
@@ -190,11 +209,11 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
         name = str(expr.members.get("uv_map") or "")
         return worn.charts.get(name, name) or worn.primary
 
-    def scoped(network: Network, parameters: Mapping[str, PyMaterialXCore.Input] | None = None, /) -> Callable[[Input, str], Operand | None]:
+    def scoped(network: Network, parameters: Mapping[str, PyMaterialXCore.Input] | None = None, /) -> Callable[[Input, str], Feed | None]:
         """Writes into the document, or into the graph of a definition that reads its inputs."""
         node = network.node
 
-        def value(term: Input, kind: str, /) -> Operand | None:
+        def value(term: Input, kind: str, /) -> Feed | None:
             if not isinstance(term, Expr):
                 return None if term is None else constant_operand(term, kind)
             address = term.occurrence, str(term.socket)
@@ -210,7 +229,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
             return None if held is None else converted(network, held, kind)
 
         @cache
-        def replaced(term: Expr, kind: str, cause: str, /) -> Operand | None:
+        def replaced(term: Expr, kind: str, cause: str, /) -> Feed | None:
             """Stands an image or the socket's own value in for a term, which a record keeps as the node it was unless that shows a file."""
             tap, place = live.taps[term], live.place(term)
             if (file := frame.baked(tap.source, kind)) is None:
@@ -227,7 +246,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
             return held
 
         @cache
-        def placed(source: Expr, socket: str, shape: type[bpy.types.NodeSocket], /) -> Operand | None:
+        def placed(source: Expr, socket: str, shape: type[bpy.types.NodeSocket], /) -> Feed | None:
             expr = source.at(int(socket) if socket.isdigit() else socket, shape)
             label, settings = live.label(expr), expr.members
             terms = {str(address): term for address, term in expr.inputs}
@@ -295,7 +314,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
 
         # --- [IMAGES]
 
-        def image(expr: Expr, at: Input, label: str, /) -> Operand | None:
+        def image(expr: Expr, at: Input, label: str, /) -> Feed | None:
             held = live.behind(expr).node
             picture = held.image if isinstance(held, bpy.types.ShaderNodeTexImage) else None
             if picture is None:
@@ -368,7 +387,7 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
             if body is None:
                 raise refused(expr, f"MaterialX states no {title} with these settings")
             ports = {createValidName(name.lower()): name for name in linked}
-            record = recorded(expr, named, settled, ports)
+            record = recorded(replace(expr, members={member: value for member, value in expr.members.items() if member != "label"}), named, settled, ports)
             identity = content_hash(NodeDef, record, sorted((name, SOCKET_KINDS[shape]) for name, shape in shapes.items())).hex()[:8]
             name = f"{title.lower().replace(' ', '_').replace('/', '_')}_{identity}"
             if name not in defined:
@@ -396,10 +415,10 @@ def value_writer(document: Document, live: LiveTree, frame: Frame, /) -> tuple[C
         remember(made, record)
         return made
 
-    return scoped(Network(document)), kept
+    return scoped(Network(document, live.labels)), kept
 
 
-def converted(network: Network, operand: Operand, kind: str, /) -> Operand:
+def converted(network: Network, operand: Feed, kind: str, /) -> Feed:
     """Turns a value into another MaterialX type the way Blender links one socket to another."""
     if not isinstance(operand, Node | PyMaterialXCore.Input):
         return constant_operand(operand, kind)
@@ -417,7 +436,7 @@ def converted(network: Network, operand: Operand, kind: str, /) -> Operand:
             return network.node("convert", kind, **{"in": operand})
 
 
-def constant_operand(value: Value, kind: str, /) -> Operand:
+def constant_operand(value: Value, kind: str, /) -> Feed:
     """Restates a socket's own value as a MaterialX type, colors in linear Rec.709."""
     lanes = float_values(value)
     match kind:
@@ -472,6 +491,7 @@ class PortValue(Struct, frozen=True):
         encoding: Color space of a file name.
         unit: MaterialX unit of distance.
         strength: Set for a height that waits for the normal map turning it into a bump.
+        labeled: Node that holds a number, vector or color under the label somebody gave it.
     """
 
     value: Input
@@ -479,6 +499,7 @@ class PortValue(Struct, frozen=True):
     encoding: str = ""
     unit: str = ""
     strength: Input = None
+    labeled: Expr | None = None
 
     @property
     def term(self) -> Input:
@@ -486,6 +507,11 @@ class PortValue(Struct, frozen=True):
         if self.strength is not None:
             raise MaterialXError("heighttonormal", "Blender turns a height into a normal only at its normalmap")
         return self.value
+
+    @property
+    def control(self) -> Input:
+        """The term for whatever takes it as it is, a labeled number as the node that holds it."""
+        return value_or(self.labeled, self.term)
 
     @property
     def numbers(self) -> NDArray[numpy.float64] | None:
@@ -512,7 +538,7 @@ class Scene(Exchange, frozen=True, kw_only=True):
 
     Attributes:
         lengths: Meters in a length of OpenPBR without a unit, `None` where its own unit holds.
-        load: Declares the image at a path with its color space.
+        load: Declares the image at a path with its color space, one that may be missing where nothing is there.
     """
 
     lengths: float | None = None
@@ -537,7 +563,7 @@ class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
         inputs: Value of each input.
         kinds: MaterialX type of each input.
         origin: Shader it was written from, as it was then, absent where that no longer stands without what is gone.
-        changed: Inputs that state something else since, every one where the scene counts in other units.
+        changed: Inputs that state something else since, as `changes` names them.
     """
 
     scene: Scene
@@ -554,6 +580,11 @@ class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Expression or literal of each input."""
         return {name: held.term for name, held in self.inputs.items()}
 
+    @cached_property
+    def controls(self) -> Mapping[str, Input]:
+        """The terms for whatever takes them as they are, a labeled number as the node that holds it."""
+        return {name: held.control for name, held in self.inputs.items()}
+
     @property
     def is_colored(self) -> bool:
         """Whether the output is a color."""
@@ -565,7 +596,7 @@ class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     def named(self, /, **ports: str) -> dict[str, Input]:
         """Reads the terms a model states as they are, by the names it gives them."""
-        return {term: self.terms[port] for term, port in ports.items()}
+        return {term: self.controls[port] for term, port in ports.items()}
 
     def told(self, member: str, cause: str, reason: TextureReason = TextureReason.APPROXIMATED, /) -> None:
         """Reports what Blender cannot hold of it."""
@@ -576,6 +607,7 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
     """Returns a reader of the values in a document, a node kept from Blender as it was and any other that shades by `closure`."""
     search = search_path()
     config = PyOpenColorIO.GetCurrentConfig()
+    known = set[Expr]()
 
     def literal(port: PortElement, /) -> PortValue:
         kind, value = port.getType(), port.getValue()
@@ -590,7 +622,12 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
                 return PortValue(resolved_filename(port, search) if kind == "filename" else value, encoding=port.getActiveColorSpace())
             case PyMaterialXCore.Matrix33() | PyMaterialXCore.Matrix44():
                 if value != value.IDENTITY:
-                    scene.told(port.getParent().getNamePath(), "its matrix", "Blender's shaders hold none, so what passes through it stays as it is", TextureReason.OMITTED)
+                    scene.told(
+                        option.of_optional(port.getParent()).default_value(port).getNamePath(),
+                        "its matrix",
+                        "Blender's shaders hold none, so what passes through it stays as it is",
+                        TextureReason.OMITTED,
+                    )
                 return PortValue(None)
             case _ if component_count(kind) == 0:
                 raise MaterialXError(port.getNamePath(), "Blender's shaders hold no value like it", kind)
@@ -614,7 +651,7 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
                 return literal(ports[name])
 
         if isinstance(record := remembered(declaration), Record) and not changes(declaration, record):
-            return PortValue(restored(record, linked, {record.ports[name]: read(name).term for name in ports if node.getInput(name) is not None}))
+            return PortValue(restored(record, linked, {record.ports[name]: read(name).control for name in ports if node.getInput(name) is not None}))
         origin = remembered(node)
         changed = frozenset[str]() if origin is None else changes(node, origin, scene.units)
         if origin is not None and not changed:
@@ -630,7 +667,7 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
             inputs={name: read(name) for name in ports},
             kinds={name: port.getType() for name, port in ports.items()},
             origin=returning(origin) if isinstance(origin, Record) and output.getType() == SURFACE_SHADER_TYPE_STRING else None,
-            changed=frozenset(ports) if "" in changed else changed,
+            changed=changed,
         )
         if found.kind in CLOSURES:
             return PortValue(closure(found))
@@ -644,16 +681,26 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
             return expanded(implementation, output, read)
         return replace(value, value=simplified(value.value)) if isinstance(node.getParent(), NodeGraph) and isinstance(value.value, Expr) else value
 
+    def shown(node: Node, declaration: NodeDef, output: Output, operand: Callable[[str], PortValue], /) -> PortValue:
+        """Reads a node of the document under its label, unless it only hands on what another one shows."""
+        held, label = translated(node, declaration, output, operand), node.getAttribute(ValueElement.UI_NAME_ATTRIBUTE)
+        if label and held.labeled is None and (not isinstance(held.value, Expr) or held.value.occurrence not in known):
+            held = labeled(held, label, output.getType())
+        if isinstance(held.value, Expr):
+            known.add(held.value.occurrence)
+        return held
+
     def expanded(graph: NodeGraph, output: Output, interface: Callable[[str], PortValue], /) -> PortValue:
         return reader(graph, interface)(selected_output(graph, output.getName()))
 
     def reader(scope: Document | NodeGraph, interface: Callable[[str], PortValue] | None = None, /) -> Callable[[PortElement | Node], PortValue]:
-        return graph_values(scope, translated, literal, interface=interface, connection=lambda port, value: replace(value, unit=port.getUnit()) if port.getUnit() else value)
+        operation = shown if interface is None else translated
+        return graph_values(scope, operation, literal, interface=interface, connection=lambda port, value: replace(value, unit=port.getUnit()) if port.getUnit() else value)
 
     def linked(name: str, /) -> Input:
         if (node := document.getNode(name)) is None:
             raise MaterialXError(name, "missing MaterialX node")
-        return whole(node).term
+        return whole(node).control
 
     def returning(record: Record, /) -> Expr | None:
         """Places the shader a node was written from, with the usual value of its socket where the node that fed it is gone."""
@@ -667,6 +714,30 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
 
     whole = reader(document)
     return whole
+
+
+def labeled(held: PortValue, label: str, kind: str, /) -> PortValue:
+    """Labels the Blender node that shows a value, and gives a number, vector or color one of its own to carry the label."""
+    match held.value:
+        case Expr() as shown:
+            main = shown.occurrence
+            named = replace(main, members={**main.members, "label": label})
+            value = named.at(shown.socket, shown.socket_type)
+
+            def over(component: Input, /) -> Input:
+                match component:
+                    case Expr() if component.occurrence is main:
+                        return named.at(component.socket, component.socket_type)
+                    case Expr():
+                        return substituted(component, shown, value, label)
+                    case number:
+                        return number
+
+            return replace(held, value=value, components=tuple(map(over, held.components)))
+        case int() | float() | tuple() as value if (shape := SOCKET_TYPES.get(kind)) is not None and shape in CARRIERS:
+            return replace(held, labeled=carried(value, shape, label))
+        case _:
+            return held
 
 
 # --- [TEXTURES]
@@ -687,10 +758,11 @@ def sampled_image(node: ReadNode, /) -> PortValue:
     width = component_count(node.kind)
     if across == "constant" and any(border.channel(index) != 0.0 for index in range(width)):
         node.told("its border", "Blender surrounds a clipped image with black")
+    picture = node.scene.load(str(file.term), ImageSettings(colorspace=known, alpha_mode="CHANNEL_PACKED"))
+    if picture.settings.missing_ok:
+        node.told("its picture", f"{picture.path} is gone. The node keeps the path, which File > External Data > Find Missing Files mends", TextureReason.OMITTED)
     texture = image_texture(
-        node.scene.load(str(file.term), ImageSettings(colorspace=known, alpha_mode="CHANNEL_PACKED")),
-        uv_frame("")[0] if coordinates.term is None else coordinates.term,
-        members={"extension": ADDRESS_MODES[across][0], "interpolation": IMAGE_INTERPOLATION[str(node.terms["filtertype"])]},
+        picture, uv_frame("")[0] if coordinates.term is None else coordinates.term, members={"extension": ADDRESS_MODES[across][0], "interpolation": IMAGE_INTERPOLATION[str(node.terms["filtertype"])]}
     )
     channels = (*(texture[name] for name in _CHANNELS), texture.at("Alpha"))[:width]
     return PortValue(texture, channels) if width > 2 else packed(channels)
@@ -881,12 +953,12 @@ def calculated(node: ReadNode, /) -> PortValue:
         case _:
             pass
     if (row := next((row for row in OPERATIONS if _answers(row, node)), None)) is not None:
-        given = (terms[name] for name in row.ports if name in terms)
+        given = (node.controls[name] for name in row.ports if name in terms)
         operands = (broadcast(term, bpy.types.NodeSocketVector) if isinstance(term, tuple) and row.returns == "vector3" else term for term in given)
         return PortValue(Expr.of(row.kind, *operands, *row.constants, members=row.members, socket=row.socket or 0, socket_type=SOCKET_TYPES[row.returns]))
     if size < 2:
         raise MaterialXError(category, kind, "Blender has no node like it")
-    lanes = ({name: PortValue(held.channel(index) if node.width(name) > 1 else held.term) for name, held in inputs.items()} for index in range(size))
+    lanes = ({name: PortValue(held.channel(index)) if node.width(name) > 1 else held for name, held in inputs.items()} for index in range(size))
     return packed(tuple(calculated(replace(node, kind="float", inputs=lane, kinds=dict.fromkeys(lane, "float"))).channel(0) for lane in lanes), color=node.is_colored)
 
 

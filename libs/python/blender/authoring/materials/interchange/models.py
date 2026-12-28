@@ -38,7 +38,7 @@ def _open_pbr(node: ReadNode, /) -> Terms:
     """Reads OpenPBR itself, its lengths in Blender units, its film in micrometers and its light by the scene's white."""
     scene, units = node.scene, length_units()
     lengths = {name: scene.distance(node.inputs[name], units[unit] if unit == "micron" else scene.meters_per_unit, unit) for name, unit in OPENPBR_LENGTHS.items()}
-    return {**node.terms, **lengths, "emission_luminance": product(node.terms["emission_luminance"], 1.0 / scene.white_luminance)}
+    return {**node.controls, **lengths, "emission_luminance": product(node.terms["emission_luminance"], 1.0 / scene.white_luminance)}
 
 
 def _standard(node: ReadNode, /) -> Terms:

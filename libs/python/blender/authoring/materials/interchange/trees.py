@@ -1,13 +1,13 @@
 """Shader nodes as expressions: read from a live tree, kept as text beside what stands for them in a document, and placed again from it."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from functools import cache
 from types import MappingProxyType
 from typing import Final, Literal
 
 import bpy
 from expression import option
-from MaterialX.PyMaterialXCore import Node, NodeDef, PortElement
+from MaterialX.PyMaterialXCore import Node, NodeDef, PortElement, SURFACE_SHADER_TYPE_STRING
 import msgspec
 from msgspec import Struct
 import numpy
@@ -37,13 +37,16 @@ SOCKET_KINDS: Final[Mapping[type[bpy.types.NodeSocket], str]] = MappingProxyType
 """MaterialX type of each socket."""
 SOCKET_TYPES: Final[Mapping[str, type[bpy.types.NodeSocket]]] = MappingProxyType({kind: shape for shape, kind in SOCKET_KINDS.items()})
 """Socket that reads each MaterialX type back, the last of several with one type."""
+UNITS: Final = "units"
+"""Name under which `changes` answers that a scene counts in other units."""
 _RECORD: Final = "blender_node"
 _STATE: Final = "blender_state"
-_CARRIERS: Final[Mapping[type[bpy.types.NodeSocket], type[bpy.types.Node]]] = {
+CARRIERS: Final[Mapping[type[bpy.types.NodeSocket], type[bpy.types.Node]]] = MappingProxyType({
     bpy.types.NodeSocketFloat: bpy.types.ShaderNodeValue,
     bpy.types.NodeSocketColor: bpy.types.ShaderNodeRGB,
     bpy.types.NodeSocketVector: bpy.types.ShaderNodeCombineXYZ,
-}
+})
+"""Node that holds a value of each kind."""
 _SUPPLIED: Final[Mapping[str, Expr]] = MappingProxyType({
     **{name.upper(): Expr.of(bpy.types.ShaderNodeNewGeometry, socket=name, socket_type=bpy.types.NodeSocketVector) for name in ("Normal", "Position", "Tangent")},
     "GENERATED": Expr.of(bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector),
@@ -83,6 +86,11 @@ class LiveTree(Struct, frozen=True):
     terminals: Mapping[str, Input]
     nodes: Mapping[Expr, LiveNode]
     taps: Mapping[Expr, Tap]
+
+    @property
+    def labels(self) -> frozenset[str]:
+        """Labels somebody gave the nodes, which a document shows as they are."""
+        return frozenset(str(expr.members["label"]) for expr in self.nodes if "label" in expr.members)
 
     def behind(self, expr: Expr, /) -> LiveNode:
         """Finds the live node of an expression, a blank one for what is written out from another."""
@@ -188,7 +196,12 @@ def remembered(element: Node | NodeDef, /) -> Record | Link | None:
 
 
 def changes(element: Node | NodeDef, record: Record | Link, units: tuple[float, ...] = (), /) -> frozenset[str]:
-    """Names each input, or output of a definition, that states something else than when the record was written, a blank name where the node itself is another or counts in other units."""
+    """Finds what states something else than when the record was written.
+
+    Returns:
+        Each input, or output of a definition, by name, and one of a surface the node mixes by the path to it, as `bg/base_color`.
+        A blank name says that the node itself is another, `bg/` the same of one it mixes, and `UNITS` that the scene counts in others.
+    """
     then, now = msgspec.json.decode(element.getAttribute(_STATE) or "{}", type=dict[str, str]), _stated(element, record, units)
     return frozenset(name for name in then.keys() | now.keys() if then.get(name) != now.get(name))
 
@@ -213,9 +226,14 @@ def _stated(element: Node | NodeDef, record: Record | Link, units: tuple[float, 
             return source.getName() if source.getName() in ends else (source.getCategory(), sorted((held.getName(), read(held)) for held in source.getInputs()))
         return port.getInterfaceName() or (value if isinstance(value, bool | str) else float_values(value))
 
-    ports = element.getInputs() if isinstance(element, Node) else (element.getImplementation() or element).getOutputs()
-    rows = {"": (element.getCategory(), units), **{port.getName(): read(port) for port in ports}}
-    return {name: content_hash(Record, held).hex()[:8] for name, held in rows.items()}
+    def rows(holder: Node | NodeDef, place: str = "", /) -> Iterator[tuple[str, object]]:
+        yield place, holder.getCategory()
+        for port in holder.getInputs() if isinstance(holder, Node) else (holder.getImplementation() or holder).getOutputs():
+            yield f"{place}{port.getName()}", read(port)
+            if (mixed := port.getConnectedNode()) is not None and mixed.getType() == SURFACE_SHADER_TYPE_STRING and mixed.getName() not in ends:
+                yield from rows(mixed, f"{place}{port.getName()}/")
+
+    return {name: content_hash(Record, held).hex()[:8] for name, held in ((UNITS, units), *rows(element))}
 
 
 # --- [TREES]
@@ -236,7 +254,11 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
         outlet = node.outputs[0]
         made = Expr(
             kind=type(node),
-            members=node_settings(node) | ({OUTPUT_VALUE: typed_value(outlet)} if type(node) in {bpy.types.ShaderNodeValue, bpy.types.ShaderNodeRGB} else {}),
+            members={
+                **node_settings(node),
+                **({OUTPUT_VALUE: typed_value(outlet)} if type(node) in {bpy.types.ShaderNodeValue, bpy.types.ShaderNodeRGB} else {}),
+                **({"label": node.label} if node.label else {}),
+            },
             inputs=tuple((inlet.socket.identifier, term(inlet)) for inlet in SocketOccurrence(outlet, groups).inputs()),
             content=next((held for read in (ColorRamp.read, CurvePoints.read) for held in read(node).to_option().to_list()), None),
             socket=outlet.identifier,
@@ -248,12 +270,7 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
     @cache
     def shared(held: SocketOccurrence, /) -> Expr:
         """Keeps one control for a group input that several nodes read."""
-        value, shape = typed_value(held.socket), base_socket(type(held.socket))
-        made = (
-            Expr(kind=_CARRIERS[shape], inputs=tuple(zip("XYZ", (*float_values(value), 0.0), strict=False)), socket="Vector", socket_type=shape)
-            if shape is bpy.types.NodeSocketVector
-            else Expr(kind=_CARRIERS[shape], members={OUTPUT_VALUE: value}, socket=0, socket_type=shape)
-        )
+        made = carried(typed_value(held.socket), base_socket(type(held.socket)))
         nodes[made] = LiveNode(f"{held.node.label or held.node.name} {held.socket.name}")
         return made
 
@@ -266,7 +283,7 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
                 return None
             case held if held != inlet and (supplied := _SUPPLIED.get(default_input(held))) is not None:
                 found = supplied
-            case held if held != inlet and base_socket(type(held.socket)) in _CARRIERS:
+            case held if held != inlet and base_socket(type(held.socket)) in CARRIERS:
                 found = shared(held)
             case held:
                 return typed_value(held.socket)
@@ -277,6 +294,14 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: Literal["ALL", "CYCLES", "
     output = tree.get_output_node(target)
     read = {inlet.identifier: term(SocketOccurrence(inlet)) for inlet in (output.inputs if output is not None else ())}
     return LiveTree({name: held for name, held in read.items() if isinstance(held, Expr) or (name == "Thickness" and held not in {None, 0.0})}, nodes, taps)
+
+
+def carried(value: Plain, shape: type[bpy.types.NodeSocket], label: str = "", /) -> Expr:
+    """Holds a number, vector or color on a node of its own, which several others can read."""
+    named = {"label": label} if label else {}
+    if shape is bpy.types.NodeSocketVector:
+        return Expr(kind=CARRIERS[shape], members=named, inputs=tuple(zip("XYZ", (*float_values(value), 0.0), strict=False)), socket="Vector", socket_type=shape)
+    return Expr(kind=CARRIERS[shape], members={OUTPUT_VALUE: value, **named}, socket=0, socket_type=shape)
 
 
 def default_input(held: SocketOccurrence, /) -> str:

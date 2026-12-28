@@ -41,7 +41,7 @@ def load_image(path: str | Path, settings: ImageSettings | None = None, /, *, ch
     """Loads a file, or every tile of a `<UDIM>` path, under the settings given.
 
     Args:
-        path: File to load, relative to the blend file when it starts with `//`. That of a sequence can still be missing, and each of its frames shows once its file is there.
+        path: File to load, relative to the blend file when it starts with `//`. That of a sequence, or one its settings let be missing, shows once the file is there.
         settings: Color space, alpha and source to give it.
         check_existing: Whether an unedited image that already reads the file alike serves in place of a new one.
         scope: Scope a new image belongs to, removed when it unwinds, as when a later step fails. Without one the image stays.
@@ -87,14 +87,14 @@ def _reading(image: bpy.types.Image, /) -> tuple[object, ...]:
 
 
 def _created(path: str, settings: ImageSettings, scope: ExitStack | None, /) -> Outcome[bpy.types.Image]:
-    """Makes the image. Blender learns color space and alpha from the file it loads, the first tile for a path with a placeholder, which names no file, and nothing for a sequence whose file is still to come."""
+    """Makes the image. Blender learns color space and alpha from the file it loads, the first tile for a path with a placeholder, which names no file, and nothing where no file is."""
     tiled, sequence = is_tiled(path), settings.source is not None
     if tiled and sequence:
         return Error(Fault.of(Reason.OUTSIDE, path, settings.source, member="tiles"))
-    awaited = sequence and not Path(bpy.path.abspath(path)).is_file()
-    members: dict[str, Value] = {"filepath_raw": path, "source": "TILED"} if tiled else {"filepath_raw": path} if awaited else {}
     first = _tiles(path).map(lambda held: str(held[1][0])) if tiled else Ok(path)
-    made = bpy_call(path, bpy.data.images.new, bpy.path.basename(path), 1, 1) if awaited else first.bind(lambda file: bpy_call(file, bpy.data.images.load, file))
+    missing = (sequence or settings.missing_ok) and not first.map(lambda file: Path(bpy.path.abspath(file)).is_file()).default_value(value=False)
+    members: dict[str, Value] = {"source": "TILED" if tiled else "FILE", "filepath": path} if tiled or missing else {}
+    made = bpy_call(path, bpy.data.images.new, bpy.path.basename(path), 1, 1) if missing else first.bind(lambda file: bpy_call(file, bpy.data.images.load, file))
     return build_id(made, lambda image: write(image, members).bind(lambda _: settings.apply(image)).map(lambda _: image), scope)
 
 

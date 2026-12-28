@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from contextvars import ContextVar
 from functools import cache, partial
 from importlib import import_module
+from posixpath import join
 from typing import Final, Literal, override, Protocol
 
 import bpy
@@ -29,7 +30,7 @@ from rasm.nodes.trees.editing import tree_of
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import data_library, read_document
-from rasm.textures.materialx.networks import Network, Operand, Stated
+from rasm.textures.materialx.networks import Feed, Network, Stated
 
 ar, geom, gf, sdf, shade, usd, mtlx = map(import_module, ("pxr.Ar", "pxr.UsdGeom", "pxr.Gf", "pxr.Sdf", "pxr.UsdShade", "pxr.Usd", "pxr.UsdMtlx"))
 
@@ -263,12 +264,15 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
         def relit(path: object, material: bpy.types.Material, /) -> None:
             """Restates the light of a Preview Surface Blender read itself, where the file states what 1 stands for."""
             surface, *_ = shade.Material(usd.Stage.GetPrimAtPath(stage, path)).ComputeSurfaceSource()
-            light, tree, strength = surface.GetInput("emissiveColor") if surface else None, material.node_tree, 'inputs["Emission Strength"].default_value'
-            candela = light.GetAttr().GetCustomDataByKey(CANDELA) if light else None
-            for node in () if candela is None or tree is None else tree.nodes:
-                if isinstance(node, bpy.types.ShaderNodeBsdfPrincipled):
-                    (held,) = float_values(node.path_resolve(strength))
-                    write(node, {strength: held * float(candela) / REFERENCE_WHITE})
+            light, strength = surface.GetInput("emissiveColor") if surface else None, 'inputs["Emission Strength"].default_value'
+            match light.GetAttr().GetCustomDataByKey(CANDELA) if light else None, material.node_tree:
+                case (int() | float()) as candela, bpy.types.ShaderNodeTree() as tree:
+                    for node in tree.nodes:
+                        if isinstance(node, bpy.types.ShaderNodeBsdfPrincipled):
+                            (held,) = float_values(node.path_resolve(strength))
+                            write(node, {strength: held * candela / REFERENCE_WHITE})
+                case _:
+                    pass
 
         seq.iter(lambda held: relit(*held))((path, material) for path, materials in created.items() if path not in installed for material in materials)
         seq.iter(lambda path: report(str(path), outcome(path)))(created.keys() | installed.keys())
@@ -314,8 +318,9 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
             outputs = definition.getActiveOutputs()
             node = scope.addNode(definition.getNodeString(), scope.createValidChildName(usd.Prim.GetName(holder)), outputs[0].getType() if len(outputs) == 1 else "multioutput")
             node.setNodeDefString(definition.getName())
-            for name, text in (usd.Prim.GetCustomDataByKey(holder, _RECORD) or {}).items():
-                node.setAttribute(name, text)
+            for name, text in ({ValueElement.UI_NAME_ATTRIBUTE: usd.Prim.GetDisplayName(holder)} | (usd.Prim.GetCustomDataByKey(holder, _RECORD) or {})).items():
+                if text:
+                    node.setAttribute(name, text)
             for port in definition.getActiveInputs():
                 if held := ports.GetInput(port.getName()):
                     linked(node, port, held.GetAttr(), _candela(held.GetAttr()) / REFERENCE_WHITE if port.getName() == "emission_luminance" else 1.0)
@@ -343,13 +348,18 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
 
         return placed
 
-    def literal(attribute: object, /) -> Operand | None:
+    def literal(attribute: object, /) -> Feed | None:
         place = usd.Attribute.GetPath(attribute)
         if usd.Attribute.GetNumTimeSamples(attribute):
             raise MaterialXError(place, "Blender reads one value where this input varies in time")
         match usd.Attribute.Get(attribute):
             case sdf.AssetPath(path=path, resolvedPath=resolved):
-                return resolved or (shade.UdimUtils.ResolveUdimPath(path, _layer(attribute)) if shade.UdimUtils.IsUdimIdentifier(path) else "") or path
+                layer = _layer(attribute)
+                return (
+                    resolved
+                    or (shade.UdimUtils.ResolveUdimPath(path, layer) if shade.UdimUtils.IsUdimIdentifier(path) else "")
+                    or (path and sdf.ComputeAssetPathRelativeToLayer(layer, join(".", path)))
+                )
             case None | bool() | int() | float() | str() as value:
                 return value
             case value:
