@@ -59,8 +59,8 @@ auto planned(const simulation_shallow_step& frame, const scheduling_request& req
     const auto cells = std::to_array(frame.cells);
     const auto& water = frame.water;
     const auto pitch = double{narrowest(frame.domain, cells)};
-    const auto speed = std::sqrt((double{shading_standard_gravity} + 0.008 * water.tension / (pitch * pitch)) * water.depth);
-    const auto steps = std::max(1.0, std::ceil(3.0 * speed * frame.interval / pitch));
+    const auto speed = std::sqrt((double{shading_standard_gravity} + 0.008 * double{water.tension} / (pitch * pitch)) * double{water.depth});
+    const auto steps = std::max(1.0, std::ceil(3.0 * speed * double{frame.interval} / pitch));
     const auto longest = static_cast<std::uint32_t>(water.dispersion > 0.0F ? +simulation_ocean_longest_side : +simulation_most_side);
     const auto spectrum = [&](std::uint32_t length, std::uint32_t axis) { return within("cells", length, 1U, water.dispersion <= 0.0F || halves(length) ? longest : 0U, axis); };
     return scheduling::every(
@@ -90,7 +90,7 @@ auto planned(const simulation_shallow_step& frame, const scheduling_request& req
                 run(plan, "simulation_shallow_carry", cells, {after}, {.resources = {before, flow, bed, walls, inflow, sea}, .records = {record}});
                 return after;
             };
-            std::ranges::fold_left(std::views::indices(count), start, advance);
+            static_cast<void>(std::ranges::fold_left(std::views::indices(count), start, advance));
             return plan;
         });
 }

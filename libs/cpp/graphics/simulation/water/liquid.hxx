@@ -14,7 +14,7 @@ inline auto liquid_sources(const simulation_liquid_step& step) -> std::expected<
         step.follows,
         offsetof(simulation_liquid_scene, sources) + 1U,
         data::outcomes::borrowed(step.sources.first, step.sources.count),
-        {.time = step.frame.time, .interval = step.frame.interval});
+        {.time = double{step.frame.time}, .interval = double{step.frame.interval}});
 }
 
 }
