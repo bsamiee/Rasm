@@ -26,7 +26,7 @@ public class MaterialPiecesBenchmarks {
         float courses = float.Round(float.Sqrt(Bricks), MidpointRounding.ToEven);
         return new() {
             Instance = MaterialInstance.Of(new LayoutWall {
-                Origin = new Vector3(shift, 0f, 0f), High = new Vector3(float.Round(Bricks / courses, MidpointRounding.ToEven) * Length, courses * Height, 0.1f), Along = MaterialLanding.Joint,
+                Lines = [new(MaterialAxis.Along, shift, MaterialLanding.Joint)], High = new Vector3(float.Round(Bricks / courses, MidpointRounding.ToEven) * Length, courses * Height, 0.1f),
             }),
         };
     }

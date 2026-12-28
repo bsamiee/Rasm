@@ -42,11 +42,10 @@ public struct MaterialName: Hashable, Sendable, ExpressibleByStringLiteral {
         public var rows: Int = 1
     }
 
-    public var origin: SIMD3<Float> = .zero
+    public var lines: [material_wall_line] = []
+    public var face: Float = 0
     public var low: SIMD3<Float> = .zero
     public var high: SIMD3<Float> = .zero
-    public var along: material_landing = .ends
-    public var up: material_landing = .ends
     public var object: UInt32 = 0
     public var outline: [material_set_corner] = []
     public var zones: [Zone] = []
@@ -189,7 +188,8 @@ extension MaterialWall {
     @unsafe func record(in arena: RecordArena) -> material_unit_object {
         let zones = unsafe zones.map { zone in unsafe zone.record(in: arena) }
         return unsafe material_unit_object(
-            origin: packed_float3(origin), low: packed_float3(low), high: packed_float3(high), along: along, up: up, object: object,
+            lines: material_wall_line_rows(first: arena.buffer(lines), count: UInt32(lines.count), offset: 0),
+            face: face, low: packed_float3(low), high: packed_float3(high), object: object,
             choices: material_unit_choice_rows(first: arena.buffer(choices), count: UInt32(choices.count), offset: 0),
             edges: material_set_corner_rows(first: arena.buffer(outline), count: UInt32(outline.count), offset: 0),
             zones: material_zone_rows(first: arena.buffer(zones), count: UInt32(zones.count), offset: 0), left: left, right: right, shared: UInt32(clamping: fewestPieces), reserved: 0)

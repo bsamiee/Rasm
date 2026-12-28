@@ -67,6 +67,19 @@ typedef enum __attribute__((enum_extensibility(closed))) material_unit_state : u
     material_unit_state_laid MEANING("As fired and placed, with shrinkage, tolerance and turn")
 } material_unit_state;
 
+typedef enum __attribute__((enum_extensibility(closed))) material_axis : uint32_t {
+    material_axis_along MEANING("Units of a course"),
+    material_axis_up MEANING("Courses, one above another"),
+    material_axis_through MEANING("Leaves of the wall, from its face inward")
+} material_axis;
+
+typedef enum __attribute__((enum_extensibility(closed))) material_row_cut : uint32_t {
+    material_row_cut_last MEANING("At its last end, the row set out from its first"),
+    material_row_cut_middle MEANING("In its middle, the row set out from both ends alike. The last end mirrors the first"),
+    material_row_cut_first MEANING("At its first end, the row set out from its last"),
+    material_row_cut_ends MEANING("Alike at both ends and never under half a unit, the row set out from its middle")
+} material_row_cut;
+
 typedef enum __attribute__((enum_extensibility(closed))) material_landing : uint32_t {
     material_landing_ends MEANING("Rows begin and end at the edges of the wall, with the quoins and closers of the bond"),
     material_landing_joint MEANING("The middle of a joint stands on the line, and the edges saw what crosses them"),
@@ -81,12 +94,23 @@ typedef struct SUBJECT(pattern) material_wall_end {
         parameter_unit_one, 0, 1, "1 to begin each course there as the next one of its height and kind: at both ends of the second of two walls that meet, at one end alone for reversed bond");
 } material_wall_end;
 
+typedef struct SUBJECT(pattern) material_wall_line {
+    material_axis axis MEANING("Along the wall for a plumb line, up for a level one");
+    float place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance along the axis from the zero of the wall");
+    material_landing landing MEANING("What stands here in the first course");
+    material_row_cut cut MEANING("Where the stretch to the next line shares its loss");
+    uint32_t shared PARAMETER(parameter_unit_one, 0, 64, "Fewest pieces to share the loss in alternate courses, 0 for as few as the narrowest piece allows");
+    uint32_t returns PARAMETER(parameter_unit_one, 0, 1, "1 to return the bond at this end of a course");
+    uint32_t joint ENTRY("bond.joints", "Movement joint ending every course here, 0 to carry the bond across where the wall continues");
+} material_wall_line;
+
+ROWS(material_wall_line);
+
 typedef struct SUBJECT(pattern) material_unit_object {
-    packed_float3 origin PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Point where the plumb line, the level line and the face of the wall meet, y up and z into the wall");
+    material_wall_line_rows lines MEANING("Lines the wall is set out from, its first on each axis placing the pattern");
+    float face PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Depth at the face of the wall, z into the wall");
     packed_float3 low PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Lower left corner of the wall at its face. An axis whose two corners are equal runs on");
     packed_float3 high PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Upper right corner at its back");
-    material_landing along MEANING("What stands on the plumb line");
-    material_landing up MEANING("What lies on the level line");
     uint32_t object MEANING("Number of the object it belongs to. A single row serves every object");
     material_unit_choice_rows choices MEANING("Units the object keeps or exchanges");
     material_set_corner_rows edges MEANING("Outline of its face and then each opening in it, as the corners of a unit and its holes. None for the whole box. Openings lie apart from each other. A "
@@ -96,6 +120,9 @@ typedef struct SUBJECT(pattern) material_unit_object {
     material_wall_end right;
     uint32_t shared PARAMETER(parameter_unit_one, 0, 64, "Fewest pieces a cut is shared over, as three alike in the middle of a pier, 0 for as few as its narrowest piece allows");
     uint32_t reserved;
+#ifdef __METAL_VERSION__
+    auto datum(const material_axis axis) const -> material_wall_line { return row_at(lines, row_named<&material_wall_line::axis>(lines, uint(axis)) + 1U); }
+#endif
 } material_unit_object;
 
 ROWS(material_unit_object);
@@ -158,7 +185,7 @@ static_assert(
     sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 12U && sizeof(material_unit_measure) == 64U && sizeof(material_unit_site) == 24U && sizeof(material_unit_seat) == 68U);
 static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 40U);
 static_assert(sizeof(material_set_unit) == 112U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
-static_assert(sizeof(material_wall_end) == 16U && sizeof(material_unit_object) == 136U && alignof(material_unit_object) == 8U);
+static_assert(sizeof(material_wall_line) == 28U && sizeof(material_wall_end) == 16U && sizeof(material_unit_object) == 136U && alignof(material_unit_object) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

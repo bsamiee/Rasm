@@ -201,6 +201,20 @@ public sealed record LayoutZone(
 public sealed record LayoutCorner(uint Number,
     [property: Description("Angle between the two walls. Omit for a square corner")] Option<UnitsNet.Angle> Angle = default);
 
+[Description("A plumb or level line the courses are set out from, in meters on the wall")]
+public sealed record LayoutLine(MaterialAxis Axis, float Place, MaterialLanding Landing = default) {
+    public MaterialRowCut Cut { get; init; }
+    public Option<int> CutPieces { get; init; }
+    public bool Returns { get; init; }
+
+    [Description("Entry of the movement joint in the bond, counted from one. Omit to carry the bond across the line where the wall continues")]
+    public Option<int> Joint { get; init; }
+
+    internal material_wall_line Parameters => new() {
+        axis = Axis, place = Place, landing = Landing, cut = Cut, shared = (uint)CutPieces.IfNone(0), returns = Returns ? 1u : 0u, joint = (uint)Joint.IfNone(0),
+    };
+}
+
 [Description("End of the rows of a wall")]
 public sealed record LayoutEnd {
     [Description("Omit where the wall stops")]
@@ -223,8 +237,10 @@ public sealed record LayoutEnd {
     A bake, a preview and a drawing that take the same wall lay the same units
     """)]
 public sealed record LayoutWall {
-    [Description("Point where the plumb line, the level line and the face of the wall meet")]
-    public Vector3 Origin { get; init; }
+    public Seq<LayoutLine> Lines { get; init; }
+
+    [Description("Depth at the face of the wall in meters")]
+    public float Face { get; init; }
 
     [Description("Lower left corner at its face")]
     public Vector3 Low { get; init; }
@@ -242,12 +258,6 @@ public sealed record LayoutWall {
     [Description("Openings of this wall with an arch over them, and rings laid into it, beside those of the design")]
     public Seq<LayoutZone> Zones { get; init; }
 
-    [Description("What stands on the plumb line")]
-    public MaterialLanding Along { get; init; }
-
-    [Description("What lies on the level line")]
-    public MaterialLanding Up { get; init; }
-
     public LayoutEnd Left { get; init; } = new();
     public LayoutEnd Right { get; init; } = new();
 
@@ -260,11 +270,13 @@ public sealed record LayoutWall {
     public Seq<LayoutChoice> Choices { get; init; }
 
     internal unsafe material_unit_object Parameters(PinnedMemory pins) {
+        material_wall_line[] lines = [.. Lines.Map(static line => line.Parameters)];
         material_unit_choice[] choices = [.. Choices.Map(choice => choice.Parameters(Object))];
         material_set_corner[] edges = [.. Outlines.Bind(static outline => outline.Shell.Cons(outline.Holes)).Map(static (ring, index) => Edges(ring, checked((ushort)index))).Flatten()];
         material_zone[] zones = [.. Zones.Map(zone => zone.Parameters(pins))];
         return new() {
-            origin = Origin, low = Low, high = High, along = Along, up = Up, @object = Object,
+            lines = new() { first = pins.Of<material_wall_line>(lines), count = (uint)lines.Length },
+            face = Face, low = Low, high = High, @object = Object,
             choices = new() { first = pins.Of<material_unit_choice>(choices), count = (uint)choices.Length },
             edges = new() { first = pins.Of<material_set_corner>(edges), count = (uint)edges.Length },
             zones = new() { first = pins.Of<material_zone>(zones), count = (uint)zones.Length },

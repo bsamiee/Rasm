@@ -732,10 +732,32 @@ auto layout_record(const material_design& design, std::span<const material_node>
 auto landed(Layout_record record, material_landing along, material_landing up) -> Layout_record {
     std::ranges::for_each(record.objects, [&](const Address& at) {
         auto object = got<material_unit_object>(record.made.at(at));
-        object.along = along;
-        object.up = up;
+        const auto offset = at.offset + offsetof(material_unit_object, lines);
+        const auto target = record.made.list_at({.list = at.list, .offset = offset});
+        const auto added = [&] {
+            record.made.lists.emplace_back();
+            const auto index = record.made.lists.size();
+            record.made.links.push_back({.block = at.list, .offset = offset, .target = index});
+            return index;
+        };
+        auto& rows = record.made.lists[(target != 0U ? target : added()) - 1U];
+        const auto set = [&](material_axis axis, material_landing landing) {
+            const auto indices = std::views::indices(rows.size() / sizeof(material_wall_line));
+            const auto row = [&](std::size_t index) { return std::span{rows}.subspan(index * sizeof(material_wall_line)); };
+            const auto found = std::ranges::find_if(indices, [&](std::size_t index) { return got<material_wall_line>(row(index)).axis == axis; });
+            const auto index = static_cast<std::size_t>(found - indices.begin());
+            rows.resize(std::max(rows.size(), (index + 1U) * sizeof(material_wall_line)));
+            auto line = got<material_wall_line>(row(index));
+            line.axis = axis;
+            line.landing = landing;
+            put(row(index), line);
+        };
+        set(material_axis_along, along);
+        set(material_axis_up, up);
+        object.lines.count = static_cast<std::uint32_t>(rows.size() / sizeof(material_wall_line));
         put(record.made.at(at), object);
     });
+    record.made.linked();
     return record;
 }
 

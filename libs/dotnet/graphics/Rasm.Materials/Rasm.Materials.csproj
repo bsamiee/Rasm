@@ -6,6 +6,8 @@
         <Version>0.1.0</Version>
         <Description>Find, design, compare and form procedural materials made of stages, and read and write their maps as EXR, MaterialX, glTF, USD and packed texture sets</Description>
         <InterfaceLibrary>rasm-materials-processor</InterfaceLibrary>
+        <MaterialLooks>rasm-materials-looks</MaterialLooks>
+        <_LooksDirectory>$(NativeOutputRoot)$(NativePreset)/$(MaterialLooks)/</_LooksDirectory>
         <RecordForm>Records</RecordForm>
         <MaterialX>https://raw.githubusercontent.com/AcademySoftwareFoundation/MaterialX/v1.39.6/libraries</MaterialX>
     </PropertyGroup>
@@ -57,9 +59,11 @@
         <RecordHeader Remove="@(RecordHeader)" />
         <RecordHeader Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/layouts/unit_list.h;$(NativeSources)materials/search.h;$(NativeSources)materials/stage.h;$(NativeSources)materials/texel.h;$(NativeSources)materials/unit_lists.h" Namespace="$(RootNamespace)" />
         <RecordEnumeration Include="$(RootNamespace).MaterialAnswerKind" Declaration="material_answer_kind" />
+        <RecordEnumeration Include="$(RootNamespace).MaterialAxis" Declaration="material_axis" />
         <RecordEnumeration Include="$(RootNamespace).MaterialLanding" Declaration="material_landing" />
         <RecordEnumeration Include="$(RootNamespace).MaterialProperty" Declaration="material_property" />
         <RecordEnumeration Include="$(RootNamespace).MaterialRole" Declaration="material_role" />
+        <RecordEnumeration Include="$(RootNamespace).MaterialRowCut" Declaration="material_row_cut" />
         <RecordEnumeration Include="$(RootNamespace).MaterialSupplyBasis" Declaration="material_supply_basis" />
         <RecordEnumeration Include="$(RootNamespace).MaterialUnitState" Declaration="material_unit_state" />
         <RecordEnumeration Include="$(RootNamespace).MaterialWallEdge" Declaration="material_wall_edge" />
@@ -74,6 +78,13 @@
         <FileWrites Include="$(IntermediateOutputPath)materials.json;$(IntermediateOutputPath)materials.digest;$(IntermediateOutputPath)MaterialPresets.g.cs" />
         <UpToDateCheckInput Include="@(_MaterialListingInput)" />
         <NxRuntimeInput Include="clang -dumpversion;jq --version" />
+    </ItemGroup>
+
+    <ItemGroup Label="Measured Looks">
+        <None Include="$(_LooksDirectory)$(MaterialLooks).json" Link="$(MaterialLooks).json" Pack="true" PackagePath="contentFiles/any/any/" PackageCopyToOutput="true">
+            <CopyToOutputDirectory Condition="Exists('$(_LooksDirectory)$(MaterialLooks).json')">IfDifferent</CopyToOutputDirectory>
+        </None>
+        <None Include="$(_LooksDirectory)$(MaterialLooks)/*.webp" Link="$(MaterialLooks)/%(Filename)%(Extension)" CopyToOutputDirectory="IfDifferent" Pack="true" PackagePath="contentFiles/any/any/$(MaterialLooks)/" PackageCopyToOutput="true" />
     </ItemGroup>
 
     <ItemGroup Label="Tables">

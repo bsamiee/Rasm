@@ -241,6 +241,7 @@ struct Set_out_wall {
     Unit_box edges MEANING("What the bond fills, counted from where it starts");
     Unit_box rows MEANING("Where its rows begin and end, infinite along an axis whose edges saw them");
     Bond_corners corners;
+    Bond_lines lines;
     float3 line MEANING("Place the first unit counts from");
     uint zone MEANING("Zone its units are laid in, 0 for the wall itself");
 
@@ -1026,8 +1027,10 @@ inline auto material_units::fitted(const Pattern_period period) const -> materia
 }
 
 inline auto material_units::start(const material_unit_object& wall) const -> float2 {
-    const bool2 centered(wall.along == material_landing_middle, wall.up == material_landing_middle);
-    return origin + float3(wall.origin).xy - 0.5F * pitch() * float2(centered && !coursed());
+    const material_wall_line along = wall.datum(material_axis_along);
+    const material_wall_line up = wall.datum(material_axis_up);
+    const bool2 centered(along.landing == material_landing_middle, up.landing == material_landing_middle);
+    return origin + float2(along.place, up.place) - 0.5F * pitch() * float2(centered && !coursed());
 }
 
 MEANING("Zone of the pattern, or of the wall past those, counted from a place on the wall") inline auto material_units::zone(
@@ -1047,8 +1050,8 @@ MEANING("The wall itself under 0, or the zone counted from 1 whose courses are l
             const material_zone found = own.zone();
             const metal::float2x2 turned = rotation(found.turn);
             const Repeating_lattice frame{.stated = metal::transpose(turned), .laid = turned, .period = 0.0F};
-            const auto endless = with<&material_unit_object::low, &material_unit_object::high, &material_unit_object::left, &material_unit_object::right>(
-                wall, packed_float3(0.0F), packed_float3(0.0F), material_wall_end{}, material_wall_end{});
+            const auto endless = with<&material_unit_object::low, &material_unit_object::high, &material_unit_object::left, &material_unit_object::right, &material_unit_object::lines>(
+                wall, packed_float3(0.0F), packed_float3(0.0F), material_wall_end{}, material_wall_end{}, material_wall_line_rows{});
             return {
                 with<&Unit_module::tile, &Unit_module::bond>(whole, frame, with<&Bond_module::period, &Bond_module::closed>(whole.bond, float2(0.0F), float2(0.0F))),
                 endless,
@@ -1065,9 +1068,11 @@ MEANING("The wall itself under 0, or the zone counted from 1 whose courses are l
         const material_unit_object wall = part.wall;
         const Bond_module module = part.grid.bond;
         const bool upright = angle == 0.0F;
-        const bool3 sawn(wall.along != material_landing_ends, wall.up != material_landing_ends, false);
+        const material_landing along = wall.datum(material_axis_along).landing;
+        const material_landing up = wall.datum(material_axis_up).landing;
+        const bool3 sawn(along != material_landing_ends, up != material_landing_ends, false);
         const bool3 ended = float3(wall.high) > float3(wall.low) && bool3(upright, upright, true);
-        const float3 first(start(wall), wall.origin.z);
+        const float3 first(start(wall), wall.face);
         const float3 room(margin, margin, 0.0F);
         const float3 low = metal::select(float3(-INFINITY, -INFINITY, 0.0F), float3(wall.low) - first + room, ended);
         const float3 high = metal::select(float3(INFINITY), float3(wall.high) - first - room, ended);
@@ -1079,17 +1084,18 @@ MEANING("The wall itself under 0, or the zone counted from 1 whose courses are l
         const auto landed = [&]() __attribute__((always_inline)) {
             const Unit_place unit = module.at(float3(0.0F, 0.0F, low.z), rows, corners, part.first);
             const float3 middle = 0.5F * (float3(unit.whole.low) + float3(unit.whole.high));
-            const bool3 centered(wall.along == material_landing_middle, wall.up == material_landing_middle, false);
+            const bool3 centered(along == material_landing_middle, up == material_landing_middle, false);
             return metal::select(float3(0.0F), metal::select(float3(unit.nominal.low), middle, centered), sawn);
         };
         const float3 shift = metal::any(sawn) ? landed() : float3(0.0F);
-        return {module, {low + shift, high + shift}, rows, corners, float3(0.0F, 0.0F, wall.origin.z) - shift, part.zone, part.first};
+        const Bond_lines lines{wall.lines, wall.edges, first.xy - shift.xy, origin};
+        return {module, {low + shift, high + shift}, rows, corners, lines, float3(0.0F, 0.0F, wall.face) - shift, part.zone, part.first};
     });
 }
 
 [[gnu::always_inline]] inline auto Set_out_wall::at(const float3 place) const -> Unit_place {
     return by_reference([&]() __attribute__((always_inline)) -> Unit_place {
-        const Unit_place found = module.at(metal::clamp(place - line, float3(edges.low), float3(edges.high)), rows, corners, first);
+        const Unit_place found = module.at(metal::clamp(place - line, float3(edges.low), float3(edges.high)), rows, corners, first, lines);
         const auto moved = [&](const Unit_box box) { return Unit_box{float3(box.low) + line, float3(box.high) + line}; };
         const auto sawn = [&](const Unit_box box) { return moved(Unit_box{metal::max(float3(box.low), float3(edges.low)), metal::min(float3(box.high), float3(edges.high))}); };
         return with<&Unit_place::whole, &Unit_place::piece, &Unit_place::nominal, &Unit_place::zone>(found, moved(found.whole), sawn(found.piece), sawn(found.nominal), zone);
