@@ -152,7 +152,7 @@ public enum LabelAnchor {
 public sealed record SheetMarks(
     Seq<(LineWidth Width, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> Strokes = default,
     Seq<(string Text, (UnitsNet.Length X, UnitsNet.Length Y) At, UnitsNet.Length Height, LabelAnchor Anchor)> Labels = default,
-    Seq<(HatchFill Fill, SheetBounds LanguageExt.Area)> Fills = default) {
+    Seq<(HatchFill Fill, SheetBounds Area)> Fills = default) {
     public SheetMarks Moved(UnitsNet.Length x, UnitsNet.Length y)
         => new(
             Strokes.Map(stroke => (stroke.Width, stroke.Points.Map(point => (point.X + x, point.Y + y)).Strict())).Strict(),
