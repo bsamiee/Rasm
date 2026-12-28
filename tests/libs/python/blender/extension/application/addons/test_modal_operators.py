@@ -35,7 +35,6 @@ class _Tracking:
 
     window: Window
     name: str
-    origin: tuple[int, int]
     travel: int
     previewed: list[int] = field(default_factory=list)
     displayed: list[float] = field(default_factory=list)
@@ -47,8 +46,7 @@ class _Tracking:
         return bpy.data.objects[self.name]
 
     def send(self, kind: "rna_enums.EventTypeItems", dx: int) -> None:
-        x, y = self.origin
-        self.window.native.event_simulate(type=kind, value="NOTHING" if kind == "MOUSEMOVE" else "PRESS", x=x + dx, y=y)
+        self.window.send(kind, "NOTHING" if kind == "MOUSEMOVE" else "PRESS", dx=dx)
 
     def drag(self) -> None:
         """Moves the pointer past the drag threshold and waits for the preview."""
@@ -68,14 +66,10 @@ class _Tracking:
 @contextmanager
 def _tracking(extension: Extension, window: Window, scene: bpy.types.Scene) -> Generator[_Tracking]:
     area, region = window.area()
-    preferences = bpy.context.preferences
-    assert preferences is not None
     target = bpy.data.objects.new("Tracked", None)
     target.location.z = START
     scene.collection.objects.link(target)
-    held = _Tracking(
-        window=window, name=target.name, origin=(region.x + region.width // 2, region.y + region.height // 2), travel=int(preferences.inputs.drag_threshold * preferences.system.ui_scale) + 13
-    )
+    held = _Tracking(window=window, name=target.name, travel=window.drag_threshold + 13)
 
     def preview(_context: bpy.types.Context, start: float, travel: Travel) -> Outcome[Option[str]]:
         if travel.dragged:

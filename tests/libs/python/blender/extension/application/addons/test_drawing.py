@@ -120,8 +120,7 @@ def test_drawing_under_the_pointer_survives_file_reload(registered: Registered, 
 
     def pointed() -> None:
         drawn.clear()
-        _, region = window.area()
-        window.native.event_simulate(type="MOUSEMOVE", value="NOTHING", x=region.x + region.width // 2, y=region.y + region.height // 2)
+        window.send("MOUSEMOVE")
         window.until(lambda: bool(drawn))
 
     pointed()
