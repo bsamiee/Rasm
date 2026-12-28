@@ -106,11 +106,13 @@ public sealed record PixelSort(
 
     public Option<EffectReach> Reach(EffectContext context) => context.Reads.Bind(reads => reads(Runs(context)).ToOption());
 
-    [Description("The moves of the sort as a map, so a chain of warps with a sort in it reads the picture once, and the planes of the scene go along")]
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => new Warp(new WarpMap.Offsets(new Picture.Sorted(input, Runs(context)), Matrix4x4.CreateScale(1f / context.Extent.ShortSide) with { M33 = 0f }) { Sampling = Sampling.Nearest }) {
+    [Description("The moves of the sort as a map, so a chain of warps with a sort in it reads the picture once, and the planes of the scene go along. A mix fades from the picture to the sorted one, where Share stops pixels on their way")]
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        Warp moves = new(new WarpMap.Offsets(new Picture.Sorted(input, Runs(context)), Matrix4x4.CreateScale(1f / context.Extent.ShortSide) with { M33 = 0f }) { Sampling = Sampling.Nearest }) {
             Sampler = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp),
-        }.Result;
+        };
+        return Some<EffectResult>(new EffectResult.Replacement(input.Through(moves)) { Moves = Some(moves) });
+    }
 
     private SortOrder.Spans Runs(EffectContext context)
         => new(Key, context.Encoding, Low, High) {
