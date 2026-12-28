@@ -25,7 +25,6 @@ namespace Arches.Viewport.Drawing;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Construction {
-    private static readonly ConditionalWeakTable<Arch, Lazy<(double Extent, double Top)>> s_extents = [];
     private static readonly ConditionalWeakTable<Arch, Widget> s_settingOut = [];
     private static readonly ICache<(ArchShape Shape, Scale Rise), Seq<(double Rise, Complex Center)>> s_centers =
         new ConcurrentLruBuilder<(ArchShape, Scale), Seq<(double, Complex)>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
@@ -45,10 +44,7 @@ internal static class Construction {
     // --- [OPENING]
 
     public static Seq<Handle> Across(WidgetState<ArchState> state, Bound<double> rise, Handle crown, Option<DraftingAids> aids)
-        => rise.Domain switch {
-            Domain<double>.Measured { Scale: var scale } => Opened(state, rise, scale, crown, aids),
-            Domain<double>.Any or Domain<double>.Offered or Domain<double>.Text or Domain<double>.File => [crown],
-        };
+        => rise.Domain is Domain<double>.Measured { Scale: var scale } ? Opened(state, rise, scale, crown, aids) : [crown];
 
     private static Seq<Handle> Opened(WidgetState<ArchState> state, Bound<double> rise, Scale scale, Handle crown, Option<DraftingAids> aids) {
         ArchState held = state.Value;
@@ -71,10 +67,9 @@ internal static class Construction {
         Scalar near = center.PointerDistance() < 31d + width * 0.34d + upright * 0.18d;
         Scalar value = rise.Number().Max(-rise.Number());
         Scalar caught = scale.Detents.Fold((Scalar)0d, (any, mark) => any.Max(value.Is(mark.At)));
-        (double edge, double top) = s_extents.GetValue(arch, static geometry => new(() => Extent(geometry))).Value;
-        double margin = 0.18d * span;
-        double extent = edge + margin;
-        double heightLimit = top + margin;
+        BoundingBox contour = new(arch.Contour, Transform.PlaneToPlane(face, Rhino.Geometry.Plane.WorldXY));
+        double edge = double.Max(double.Abs(contour.Min.X), double.Abs(contour.Max.X));
+        (double extent, double heightLimit) = (edge + 0.18d * span, contour.Max.Y + 0.18d * span);
         Seq<WidgetPart> sides = Seq(1d, -1d).Map(sign => new WidgetPart { Frame = new PartFrame.Facing(ScalarPoint.On(beside, sign * (edge + 71d * unit), 0d)) }).Strict();
         Scalar side = sides[0].GivesWayTo(sides[1]).Choose(-1d, 1d);
         Readout profile = ((Readout)(held.Title + "\n")).Weighted(Font.FontWeight.Semibold);
@@ -122,13 +117,6 @@ internal static class Construction {
             placed with { Beside = placed.Beside + Seq(center, left, right, foot, head) + sides + grid.While(field).Parts + drawing.While(visible).Parts },
             .. pulls.Map(pull => pull.While(settable)),
         ];
-    }
-
-    private static (double Extent, double Top) Extent(Arch arch) {
-        Rhino.Geometry.Plane face = arch.Facing;
-        Transform toElevation = Transform.PlaneToPlane(face, Rhino.Geometry.Plane.WorldXY);
-        BoundingBox contour = new(arch.Contour, toElevation);
-        return (double.Max(double.Abs(contour.Min.X), double.Abs(contour.Max.X)), contour.Max.Y);
     }
 
     private static Widget Field(WidgetState<ArchState> state, Bound<double> width, double anchor, Bound<double> rise, double factor, double extent, double top,
@@ -181,13 +169,10 @@ internal static class Construction {
     private static Widget Levels(ArchState held, Scale scale, Bound<double> rise) {
         double current = double.Abs(held.Rise);
         double factor = ArchParts.Climb(held.Arch);
-        Seq<(Detent Mark, int Index)> marks = toSeq(scale.Detents
-            .Map(static (mark, index) => (Mark: mark, Index: index))
-            .Where(row => row.Mark.Name.Length > 0 && double.Abs(row.Mark.At - current) * factor < 0.55d * held.Span)
-            .OrderBy(row => double.Abs(row.Mark.At - current)).ThenBy(static row => row.Mark.Of.IsSome).DistinctBy(static row => row.Mark.At)).Strict();
-        return Monoid.combine(marks.Map((row, rank) => (row.Mark, row.Index, Rank: rank))
-            .Filter(row => row.Rank < 4 || held.Other(row.Mark).IsSome)
-            .Map(row => Level(held, rise, row.Mark, row.Index, row.Rank)));
+        return Monoid.combine(toSeq(scale.Detents.Map(static (mark, index) => (Mark: mark, Index: index))
+                .Where(row => row.Mark.Name.Length > 0 && double.Abs(row.Mark.At - current) * factor < 0.55d * held.Span)
+                .OrderBy(row => double.Abs(row.Mark.At - current)).ThenBy(static row => row.Mark.Of.IsSome).DistinctBy(static row => row.Mark.At))
+            .Map((row, rank) => rank < 4 || held.Other(row.Mark).IsSome ? Level(held, rise, row.Mark, row.Index, rank) : Widget.Empty));
     }
 
     private static Widget Level(ArchState held, Bound<double> rise, Detent mark, int index, int rank) {
@@ -197,7 +182,7 @@ internal static class Construction {
         double signed = double.CopySign(mark.At, held.Rise);
         bool named = rank < 4;
         Option<Arch> other = held.Other(mark);
-        return named || other.IsSome ? held.Risen(signed).ToOption().Map(next => LevelAt(next.Arch, (next.Arch.Top - arch.Facing.Origin) * arch.Up)).IfNone(Widget.Empty) : Widget.Empty;
+        return held.Risen(signed).ToOption().Map(next => LevelAt(next.Arch, (next.Arch.Top - arch.Facing.Origin) * arch.Up)).IfNone(Widget.Empty);
 
         Widget LevelAt(Arch next, double height) {
             Point3d left = arch.Facing.PointAt(-0.68d * span, height);
