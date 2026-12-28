@@ -43,6 +43,9 @@ public sealed unsafe class SimulationWorld : IDisposable {
     [Description("Waves over water, a drum or air, in a sheet or a volume")]
     public IO<WaveSimulation> Waves(SimulationDomain domain, UnitsNet.Length cell, WaveScene scene) => WaveSimulation.Of(this, _library, domain, cell, scene);
 
+    [Description("Open sea under a wind, with this many waves along a side of each band, a power of 2 from 16 to 1024")]
+    public IO<OceanSimulation> Ocean(OceanSea sea, uint side = 256u) => OceanSimulation.Of(this, _library, sea, side);
+
     internal IO<TSolver> Made<TState, TSolver>(string solver, Factory<TState> create, Func<MetalRenderer, nint, TSolver> own) where TState : unmanaged
         => (from renderer in use(Renderer.With())
             from made in _library.Made<TState, TSolver>(

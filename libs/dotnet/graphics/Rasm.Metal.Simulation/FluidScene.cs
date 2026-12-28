@@ -99,6 +99,12 @@ public sealed record FluidFuel {
     [Description("How quickly mixed fuel and oxygen burn")]
     public Frequency Rate { get; init; } = Frequency.FromPerSecond(200);
 
+    [Description("Time fuel and air that lie unevenly in a cell take to mix, over the turn of an eddy as wide as the cell. It keeps a flame as tall on coarse cells as on fine ones. 0 burns them as they meet")]
+    [Range(0d, 10d)] public float Mixing { get; init; } = 1f;
+
+    [Description("Weight of the fuel gas over that of air. 0 for as heavy as air")]
+    [Range(0d, 20d)] public float Weight { get; init; } = 0.55f;
+
     [Description("Share of unburned hot fuel that can turn to soot")]
     [Range(0d, 1d)] public float SootYield { get; init; } = 0.02f;
 
@@ -115,7 +121,7 @@ public sealed record FluidFuel {
         => new() {
             heat = (float)Heat.JoulesPerKilogram, heat_capacity = (float)HeatCapacity.JoulesPerKilogramKelvin, oxygen = Oxygen, ignition = (float)Ignition.Kelvins,
             activation = (float)Activation.Kelvins, rate = (float)Rate.PerSecond, soot_yield = SootYield, soot_growth = (float)SootGrowth.PerSecond,
-            soot_burning = (float)SootBurning.PerSecond, gas_absorption = (float)GasAbsorption.InverseMeters,
+            soot_burning = (float)SootBurning.PerSecond, gas_absorption = (float)GasAbsorption.InverseMeters, mixing = Mixing, weight = Weight,
         };
 }
 

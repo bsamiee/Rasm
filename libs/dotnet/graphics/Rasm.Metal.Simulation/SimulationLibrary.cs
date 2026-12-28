@@ -97,15 +97,6 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
             return NativeMethods.simulation_draw(library, &stated, Pace, error);
         }));
 
-    internal IO<Unit> Drawn(AtmospherePicture picture)
-        => Drawn(picture, (library, error) => {
-            simulation_atmosphere stated = new() {
-                scene = picture.Scene, sky = Pointer(picture.Sky), clouds = Pointer(picture.Clouds), radiance = Pointer(picture.Radiance), transmission = Pointer(picture.Transmission),
-                sunlight = Pointer(picture.Sunlight), panorama = Pointer(picture.Panorama), depth = Pointer(picture.Depth),
-            };
-            return NativeMethods.simulation_atmosphere_draw(library, &stated, Pace, error);
-        });
-
     private IO<Unit> Drawn<TPicture>(TPicture picture, PictureCall call) where TPicture : class
         => IO.lift(() => Native.Retained(library => {
             Fin<Unit> drawn = Called(error => call((simulation_library*)library, error), typeof(TPicture).Name);
