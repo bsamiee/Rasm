@@ -44,6 +44,7 @@
         <_BindingNumericType Include="System.Numerics.Vector4" Declaration="packed_float4" />
         <_BindingNumericType Include="System.Runtime.Intrinsics.Vector64&lt;float&gt;" Declaration="simd_float2" />
         <_BindingNumericType Include="System.Runtime.Intrinsics.Vector64&lt;uint&gt;" Declaration="simd_uint2" />
+        <_BindingNumericType Include="System.Runtime.Intrinsics.Vector64&lt;System.Half&gt;" Declaration="simd_half4" />
         <_BindingNumericType Include="System.Runtime.Intrinsics.Vector128&lt;float&gt;" Declaration="simd_float3" />
         <_BindingNumericType Include="System.Runtime.Intrinsics.Vector128&lt;float&gt;" Declaration="simd_float4" />
         <_BindingNumericType Include="System.Numerics.Quaternion" Declaration="metal_packed_quaternion" />

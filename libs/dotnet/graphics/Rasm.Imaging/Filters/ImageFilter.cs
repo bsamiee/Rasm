@@ -196,6 +196,8 @@ public closed record ImageFilter {
         [Description("Drawn strokes a step names by number: the pigment, water, load and coverage each leaves, then where and how the brush touches")]
         public Seq<(Picture Deposit, Option<Picture> Contact)> Strokes { get; init; }
     }
+    [Description("A picture behind a pane of glass that spans the canvas. Origin is where the filtered part of it starts")]
+    public sealed record Glazed(Warping.Glass Pane, PixelExtent Canvas, Point Origin, Gamut Working) : ImageFilter;
     [Description("Measures the relief a picture holds, such as its normals, its open sky or the way water runs off it")]
     public sealed record ReliefMap(ReliefGrid Grid, ReliefMeasure Measure) : ImageFilter {
         public ReliefSource Source { get; init; } = new ReliefSource.Heights();

@@ -12,7 +12,6 @@ using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Video;
-using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
@@ -127,17 +126,6 @@ internal static class ProceduralKernels {
             ProceduralField.Focus focus => Interpreted(focus.Region, focus.Frame, header =>
                 KernelRecord.Of(new metal_focus_parameters { program = header, feather = focus.Feather, power = focus.Power, cap = focus.Cap })),
             ProceduralField.Spread spread => Work.Draw((spread.Function, generated.Extent), generated.Extent, Lenses.Spread),
-            ProceduralField.Surface surface => (surface.Glass, new Glass_texture { cell = surface.Scale, seed = surface.Seed.Parameters(), edge = 2f, dome = 1f, pressed = 1f }) switch {
-                (GlassSurface.Raindrops rain, _) => surface.Drops.ToFin(Fault.Of(MetalReason.Missing, rain))
-                .Map<Work>(placed => new Work.Kernel(KernelRecord.Of(bind => new Surface_raindrops_parameters {
-                    elements = Scattering(placed, plane => bind(plane)), variation = rain.Variation, softness = rain.Softness, lens = rain.Lens,
-                    trails = rain.Trails, direction = (float)rain.Direction.Radians, length = rain.Length,
-                }))),
-                (GlassSurface.Frosted frosted, var glass) => Dispatch(glass with { pressed = 0f, roughness = 1f, octaves = frosted.Octaves.Parameters() }, []),
-                (GlassSurface.Blocks, var glass) => Dispatch(glass with { edge = 4f, corners = 1f, mean = 0.64f }, []),
-                (GlassSurface.Canvas, var glass) => Dispatch(glass with { cell = 0.5f * glass.cell, corners = 1f, woven = 1f, mean = 0.5f }, []),
-                (GlassSurface.TinyLens, var glass) => Dispatch(glass with { dome = 0.5f, mean = float.Pi / 6f }, []),
-            },
             ProceduralField.Noise noise => noise.Source.Parameters(noise.Time, noise.FourthCoordinate).Map<Work>(source => new Work.Kernel(
                 KernelRecord.Of(new metal_noise_parameters {
                     source = source, frame = noise.Frame, seed = noise.Seed.Parameters(), fourth_coordinate = noise.FourthCoordinate,

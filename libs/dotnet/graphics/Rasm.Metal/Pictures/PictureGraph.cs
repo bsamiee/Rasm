@@ -11,7 +11,6 @@ using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Video;
-using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
@@ -381,7 +380,6 @@ internal sealed class PictureGraph {
             Picture.Generated { Field: ProceduralField.DensityLayer layer } generated when layer.Source.Basis is not NoiseBasis.White =>
                 Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, layer.Source.Basis is NoiseBasis.Voronoi ? 2 : 1,
                     double.Min(double.Abs(layer.Source.ScaleX), double.Abs(layer.Source.ScaleY))),
-            Picture.Generated { Field: ProceduralField.Surface { Glass: GlassSurface.Raindrops } drops } generated => Sampled(generated, _ => drops, 3),
             Picture.Generated { Field: ProceduralField.Particles motes } generated =>
                 Sampled(generated, _ => motes, motes.Shutter > 0d ? 3 : 2),
             Picture.Generated { Field: CodedFrame coded } generated =>

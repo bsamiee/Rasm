@@ -84,6 +84,7 @@ internal static class Filtering {
                 select restored),
             ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(KernelRecord.Of(ghosts.Parameters()), target.Destination, [target.Source, wide]))),
             ImageFilter.Defocused lens => Pass(target => Lenses.Defocused(target, lens)),
+            ImageFilter.Glazed glazed => Pass(target => Panes.Glazed(target, glazed)),
             ImageFilter.Glare glare => Pass(target => Lenses.Glared(target, glare)),
             ImageFilter.LocalTone tone => Pass(target => LocalContrast.Toned(target, tone)),
             ImageFilter.Extremum extremum => Pass(target => Restoration.Extreme(target, extremum)),

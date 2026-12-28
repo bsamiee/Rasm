@@ -90,7 +90,7 @@ public sealed class EffectCatalog {
             ["scroll", "roll", "curled paper"], static (EdgeCurl state) => state.Curl),
         Registered<MapDisplacement>("map-displacement", EffectStage.SceneLight, EffectFamily.Warping, ["displace", "stmap", "uv map", "refract", "motion", "optical flow", "slit scan"]),
         Registered("glass", EffectStage.SceneLight, EffectFamily.Warping,
-            ["raindrops", "frosted", "refraction", "wet"], static (Warping.Glass state) => state.Strength),
+            ["fluted", "reeded", "frosted", "pressed", "blocks", "refraction", "window"], static (Warping.Glass state) => state.Distance),
         Registered("kaleidoscope", EffectStage.SceneLight, EffectFamily.Warping, ["mirror", "symmetry", "prism"], static (RadialWarp state) => state.Mirrors) with {
             Preset = nameof(RadialWarp.Kaleidoscope),
             State = RadialWarp.Kaleidoscope,

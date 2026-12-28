@@ -3,7 +3,6 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
-#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #endif
@@ -86,14 +85,16 @@ static inline metal_surface_properties effect_layer_material(const metal_surface
     placed.transmission_depth *= points;
     placed.thickness *= points;
     placed.coat_thickness *= points;
-    placed.subsurface_radius.xyz *= points;
+    placed.subsurface_radius.x *= points;
+    placed.subsurface_radius.y *= points;
+    placed.subsurface_radius.z *= points;
     return placed;
 }
 
 static inline float effect_layer_roughness(const float radius, const float distance, const float index, const float faces) {
-    const float reach = effect_layer_face_spread * distance * (index - 1.0F) * sqrtf(faces);
+    const float reach = effect_layer_face_spread * distance * (index - 1.0F) * __builtin_sqrtf(faces);
     const float alpha = reach > 0.0F ? 0.5F * radius / reach : 0.0F;
-    return sqrtf(alpha < 1.0F ? alpha : 1.0F);
+    return __builtin_sqrtf(alpha < 1.0F ? alpha : 1.0F);
 }
 
 MEANING("Whether what lies under a body is seen through it") static inline bool effect_layer_passes(const metal_surface_properties material, const effect_layer_content content) {
@@ -103,18 +104,18 @@ MEANING("Whether what lies under a body is seen through it") static inline bool 
 static inline float effect_layer_body_reach(const effect_layer_body* const body) {
     const metal_surface_properties* const material = &body->material;
     const effect_layer_backing* const backing = &body->backing;
-    const float index = fmaxf(material->ior, 1.0F);
+    const float index = __builtin_fmaxf(material->ior, 1.0F);
     const float figures = effect_layer_face_height(body->front) + effect_layer_face_height(body->back);
-    const float depth = backing->thickness + fabsf(body->outline.dome) + fmaxf(-body->outline.rise, 0.0F) + figures;
+    const float depth = backing->thickness + __builtin_fabsf(body->outline.dome) + __builtin_fmaxf(-body->outline.rise, 0.0F) + figures;
     const float way = depth / index + backing->distance;
-    const float shift = body->outline.rise != 0.0F || body->outline.dome != 0.0F || figures > 0.0F ? depth * sqrtf(index * index - 1.0F) + effect_layer_farthest_exit * backing->distance : 0.0F;
+    const float shift = body->outline.rise != 0.0F || body->outline.dome != 0.0F || figures > 0.0F ? depth * __builtin_sqrtf(index * index - 1.0F) + effect_layer_farthest_exit * backing->distance : 0.0F;
     const float front = material->roughness * material->roughness;
     const float back = backing->roughness * backing->roughness;
-    const float rough = effect_layer_face_spread * (index - 1.0F) * sqrtf(front * front * way * way + back * back * backing->distance * backing->distance);
+    const float rough = effect_layer_face_spread * (index - 1.0F) * __builtin_sqrtf(front * front * way * way + back * back * backing->distance * backing->distance);
     const float clouded = material->haze.w + material->subsurface.w + material->scattering.x + material->scattering.y + material->scattering.z;
-    const float passed = effect_layer_passes(*material, body->content) ? shift + 3.0F * fmaxf(rough, clouded > 0.0F ? 0.70710678F * way : 0.0F) : 0.0F;
+    const float passed = effect_layer_passes(*material, body->content) ? shift + 3.0F * __builtin_fmaxf(rough, clouded > 0.0F ? 0.70710678F * way : 0.0F) : 0.0F;
     const float beside = body->light.surroundings.x > 0.0F ? body->light.surroundings.y * (1.0F + 4.2426407F * front) : 0.0F;
-    return fmaxf(fmaxf(passed, beside), fmaxf(body->front.relief.softness, body->back.relief.softness));
+    return __builtin_fmaxf(__builtin_fmaxf(passed, beside), __builtin_fmaxf(body->front.relief.softness, body->back.relief.softness));
 }
 
 #else
