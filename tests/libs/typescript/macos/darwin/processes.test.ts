@@ -14,7 +14,7 @@ import { ChildProcess } from 'effect/process';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const PID = 700;
-const STARTED = { pid: PID, instance: '100' };
+const STARTED = { pid: PID, instance: '100123456' };
 const SHELL = '/bin/bash';
 const WAITING = 'echo; read -r line';
 const PRECISION = Duration.millis(10);
@@ -85,9 +85,8 @@ layer(Layer.mergeAll(Processes.layer, Ffi.layer, nodeServices), { excludeTestSer
             assert.deepStrictEqual({ ...Struct.pick(instance, ['ppid', 'pgid', 'uid', 'ruid', 'rgid', 'comm']), started: DateTime.startOf(instance.started, 'second'), virtual: (yield* processes.taskInfo(instance)).pti_virtual_size }, psFacts);
             assert.deepStrictEqual(instance.executable, Option.some(SHELL));
             assert.deepStrictEqual(Array.findFirst(entries, (entry) => entry.pid === pid).pipe(Option.map(Struct.omit(['stat']))), Option.some(Struct.omit(instance, ['stat'])));
-            const seconds = DateTime.toEpochMillis(psFacts.started) / 1000;
-            yield* processes.verify({ pid, instance: `${seconds}` });
-            assert.include((yield* Effect.flip(processes.verify({ pid, instance: `${seconds + 1}` }))).reason, { _tag: 'NotFound', pathOrDescriptor: pid });
+            yield* processes.verify(instance);
+            assert.include((yield* Effect.flip(processes.verify({ pid, instance: String(BigInt(instance.instance) + 1n) }))).reason, { _tag: 'NotFound', pathOrDescriptor: pid });
         }),
     );
 

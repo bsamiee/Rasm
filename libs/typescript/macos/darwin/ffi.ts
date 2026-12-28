@@ -1,12 +1,15 @@
 import { Buffer } from 'node:buffer';
 import { X509Certificate } from 'node:crypto';
 import type { DynamicLibrary, FunctionSignature, WrappedFunctionFromSignature } from 'node:ffi';
+import { closeSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
+import { Socket } from 'node:net';
 import { constants } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { execPath } from 'node:process';
 import { isSea } from 'node:sea';
 import { getSystemErrorMap } from 'node:util';
+import { fromReadable } from '@effect/platform-node/NodeStream';
 import { Format } from '@rasm/intl/format';
 import { systemError } from '@rasm/process/system-error';
 import { Array, Context, DateTime, Effect, Function, Layer, Match, Option, PlatformError, Predicate, Record, Result, type Scope, Struct, UndefinedOr } from 'effect';
@@ -15,6 +18,7 @@ import { sdk } from '#/sdk';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const bundledImages = new Map<string, DynamicLibrary>();
 const READERS = {
     i8: (record, { offset }) => record.readInt8(offset),
     u8: (record, { offset }) => record.readUInt8(offset),
@@ -83,7 +87,10 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         const libraryStack = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
         const directory = isSea() ? join(dirname(execPath), '..', 'Frameworks') : UndefinedOr.map(findPackageJSON(import.meta.url), (manifest) => join(dirname(manifest), 'native'));
         const libraries = new Map<string, DynamicLibrary>();
-        const library = (image: string) => libraries.getOrInsertComputed(image, (installed) => libraryStack.use(new ffi.DynamicLibrary(isAbsolute(installed) || directory === undefined ? installed : join(directory, relative('@rpath', installed)))));
+        const library = (image: string) =>
+            isAbsolute(image) || directory === undefined
+                ? libraries.getOrInsertComputed(image, (installed) => libraryStack.use(new ffi.DynamicLibrary(installed)))
+                : bundledImages.getOrInsertComputed(join(directory, relative('@rpath', image)), (installed) => new ffi.DynamicLibrary(installed));
         const resolve = Function.memoize((definition: Definition) => library(definition.image).getFunction<FunctionSignature>(definition.symbol, definition));
         const bind = <const Definitions extends Record.ReadonlyRecord<string, Definition>>(definitions: Definitions) =>
             Struct.map(
@@ -102,18 +109,21 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             using stack = new DisposableStack();
             return Option.flatMap(adopt(stack, copied), read);
         };
-        const readData = (data: bigint) => {
+        const bytes = (data: bigint, copy: boolean) => {
             const length = Number(functions.CFDataGetLength(data));
-            return length === 0 ? Buffer.alloc(0) : ffi.toBuffer(functions.CFDataGetBytePtr(data), length);
+            return length === 0 ? Buffer.alloc(0) : ffi.toBuffer(functions.CFDataGetBytePtr(data), length, copy);
         };
-        const readString = (text: bigint) => readCopied(functions.CFStringCreateExternalRepresentation(null, text, kCFStringEncodingUTF16LE, 0), (data) => Option.some(readData(data).toString('utf16le')));
+        const readData = (data: bigint) => bytes(data, true);
+        const readString = (text: bigint) => readCopied(functions.CFStringCreateExternalRepresentation(null, text, kCFStringEncodingUTF16LE, 0), (data) => Option.some(bytes(data, false).toString('utf16le')));
         const readNumber = (number: bigint) => {
             const integer = new BigUint64Array(1);
-            const float = new Float64Array(1);
             return Match.value(functions.darwin_cf_number_read_integer(number, integer)).pipe(
                 Match.when(darwin_cf_integer_representation_signed, () => Option.fromUndefinedOr(new BigInt64Array(integer.buffer)[0])),
                 Match.when(darwin_cf_integer_representation_unsigned, () => Option.fromUndefinedOr(integer[0])),
-                Match.orElse(() => (functions.CFNumberGetValue(number, kCFNumberFloat64Type, float) === 0 ? Option.none() : Option.fromUndefinedOr(float[0]))),
+                Match.orElse(() => {
+                    const float = new Float64Array(1);
+                    return functions.CFNumberGetValue(number, kCFNumberFloat64Type, float) === 0 ? Option.none() : Option.filter(Option.fromUndefinedOr(float[0]), Number.isFinite);
+                }),
                 Option.map((value) => {
                     const converted = Number(value);
                     return Number.isSafeInteger(converted) ? converted : value;
@@ -126,13 +136,17 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
                 .map((index) => read(functions.CFArrayGetValueAtIndex(array, index)))
                 .toArray();
         const reader = <Leaf>(leaves: readonly Reader<Leaf>[]) => {
+            const collect = <A>(values: readonly Option.Option<A>[]) => {
+                const decoded = Array.getSomes(values);
+                return Option.liftPredicate(decoded, (items) => leaves.length > 0 || items.length === values.length);
+            };
             const readers: readonly Reader<Leaf>[] = [
                 [functions.CFStringGetTypeID, readString],
                 [functions.CFNumberGetTypeID, readNumber],
                 [functions.CFBooleanGetTypeID, (boolean) => Option.some(functions.CFBooleanGetValue(boolean) !== 0)],
                 [functions.CFDateGetTypeID, (date) => DateTime.make(Math.round((functions.CFDateGetAbsoluteTime(date) + kCFAbsoluteTimeIntervalSince1970) * 1000))],
                 [functions.CFDataGetTypeID, (data) => Option.some(readData(data))],
-                [functions.CFArrayGetTypeID, (array) => Option.some(Array.getSomes(readElements(array, read)))],
+                [functions.CFArrayGetTypeID, (array) => collect(readElements(array, read))],
                 [
                     functions.CFDictionaryGetTypeID,
                     (dictionary) => {
@@ -140,7 +154,11 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
                         const keys = new BigUint64Array(count);
                         const values = new BigUint64Array(count);
                         functions.CFDictionaryGetKeysAndValues(dictionary, keys, values);
-                        return Option.some(Record.fromEntries(Array.getSomes(Array.zipWith(keys, values, (key, value) => Option.all([Option.map(Option.filter(read(key), Predicate.or(Predicate.isString, Predicate.or(Predicate.isNumber, Predicate.isBigInt))), String), read(value)])))));
+                        const pairs = Array.zipWith(keys, values, (key, value) => Option.all([
+                            Option.map(Option.filter(read(key), (item) => Predicate.isString(item) || (leaves.length > 0 && (Predicate.isNumber(item) || Predicate.isBigInt(item)))), String),
+                            read(value),
+                        ]));
+                        return Option.map(collect(pairs), Record.fromEntries);
                     },
                 ],
                 ...leaves,
@@ -188,7 +206,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
                 (value, _, stack) => create(stack, creating, functions.darwin_cf_number_create_uint64, value),
             ),
             Match.when(Match.bigint, (value) => Result.fail(PlatformError.badArgument({ ...creating, description: `${value} lies outside ${BigInt.asIntN(64, 1n << 63n)} to ${BigInt.asUintN(64, -1n)}` }))),
-            Match.when(Match.number, (value, _, stack) => create(stack, creating, functions.CFNumberCreate, null, kCFNumberFloat64Type, Float64Array.of(value))),
+            Match.when(Match.number, (value, _, stack) => Number.isFinite(value) ? create(stack, creating, functions.CFNumberCreate, null, kCFNumberFloat64Type, Float64Array.of(value)) : Result.fail(PlatformError.badArgument({ ...creating, description: `property list number ${value} is not finite` }))),
             Match.when(Predicate.isUint8Array, (bytes, _, stack) => create(stack, creating, functions.CFDataCreate, null, bytes, bytes.byteLength)),
             Match.when(DateTime.isDateTime, (date, _, stack) => create(stack, creating, functions.CFDateCreate, null, (DateTime.toEpochMillis(date) - kCFAbsoluteTimeIntervalSince1970 * 1000) / 1000)),
             Match.when(Array.isArray<PropertyList>, (items, _, stack) => Result.flatMap(createValues(items, stack), (refs) => create(stack, creating, functions.CFArrayCreate, null, refs, refs.length, symbols.kCFTypeArrayCallBacks()))),
@@ -250,11 +268,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
             sysctl: (call: Call, mib: Int32Array) => (area: Buffer | null) =>
                 Effect.suspend(() => {
                     const length = BigUint64Array.of(BigInt(area?.length ?? 0));
-                    return checkErrno(
-                        { ...call, syscall: functions.sysctl.name },
-                        () => functions.sysctl(mib, mib.length, area, length, null, 0n),
-                        (result, errno) => result < 0 && errno !== constants.errno.ENOMEM,
-                    ).pipe(Effect.map(() => Number(length[0])));
+                    return checkErrno({ ...call, syscall: functions.sysctl.name }, () => functions.sysctl(mib, mib.length, area, length, null, 0n)).pipe(Effect.map(() => Number(length[0])));
                 }),
             checkMach: checkCode(sdk.enumerations.kern_return_t, (code) => ffi.toString(functions.mach_error_string(code)) ?? undefined),
             checkNotify: checkCode(sdk.enumerations.notify_status, Function.constUndefined),
@@ -275,6 +289,21 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     static readonly layer = Layer.effect(this, this.make);
     static readonly scopedStack = Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
 
+    static readonly readDescriptor = <A extends { readonly fd: number }, R>(call: Call, acquire: Effect.Effect<A, PlatformError.PlatformError, R>, readSize?: number) =>
+        Effect.acquireRelease(
+            Effect.flatMap(acquire, (resource) => {
+                const { fd } = resource;
+                return Effect.try({
+                    try: () => ({ resource, socket: new Socket({ fd, readable: true, writable: false }) }),
+                    catch: systemError({ ...call, syscall: Socket.name, pathOrDescriptor: fd }),
+                }).pipe(Effect.tapError(() => Effect.sync(() => closeSync(fd))));
+            }),
+            ({ socket }) => Effect.sync(() => { socket.destroy(); }),
+        ).pipe(Effect.map(({ resource, socket }) => {
+            const read = { ...call, syscall: 'read', pathOrDescriptor: resource.fd };
+            return { ...resource, read, bytes: fromReadable<Buffer, PlatformError.PlatformError>({ evaluate: () => socket, onError: systemError(read), readSize, closeOnDone: false }) };
+        }));
+
     // --- [ERRORS]
 
     static readonly describeCall =
@@ -291,7 +320,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         const failure = { ...call, description: UndefinedOr.match(description, { onUndefined: () => label, onDefined: (text) => `${text} (${label})` }) };
         return Option.match(
             Option.flatMap(name, (member) => Record.get(ERROR_TAGS, member)),
-            { onNone: () => systemError({ ...failure, code: Option.getOrUndefined(name) })(), onSome: (_tag) => PlatformError.systemError({ ...failure, _tag }) },
+            { onNone: () => systemError({ ...failure, code: Option.getOrUndefined(name) })(code), onSome: (_tag) => PlatformError.systemError({ ...failure, _tag }) },
         );
     };
 
@@ -313,11 +342,14 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
                 .map((row) => decode(rows.subarray(row * size)))
                 .toArray();
     };
-    static readonly readRows = <E, R>(size: number, ask: (area: Buffer | null) => Effect.Effect<number, E, R>): Effect.Effect<Buffer, E, R> =>
-        ask(null).pipe(
-            Effect.map((length) => Buffer.alloc(length + size)),
-            Effect.flatMap((area) => Effect.flatMap(ask(area), (length) => (area.length - length < size ? Ffi.readRows(size, ask) : Effect.succeed(area.subarray(0, length))))),
-        );
+    static readonly readRows = <E, R>(size: number, ask: (area: Buffer | null) => Effect.Effect<number, E, R>, call: Call = { module: Ffi.key, method: 'readRows' }) =>
+        Effect.gen(function* () {
+            const area = Buffer.alloc((yield* ask(null)) + size);
+            const length = yield* ask(area);
+            return yield* area.length - length < size
+                ? Effect.fail(PlatformError.systemError({ _tag: 'UnexpectedEof', ...call, description: `filled ${length} of ${area.length} bytes with rows of ${size}` }))
+                : length % size === 0 ? Effect.succeed(area.subarray(0, length)) : Effect.fail(Ffi.invalidError(call, `${length} bytes end inside a row of ${size}`));
+        }).pipe(Effect.retry({ times: 1, while: (error) => PlatformError.isPlatformError(error) && (error.reason._tag === 'UnexpectedEof' || error.reason.cause === constants.errno.ENOMEM) }));
     static readonly decodeEnum = <const Name extends string, Value extends number | string>(group: Record.ReadonlyRecord<Name, Value>, value: [NoInfer<Value>] extends [number] ? number : [NoInfer<Value>] extends [string] ? string : never, call: Call): Effect.Effect<Name, PlatformError.PlatformError> =>
         Record.findFirst(group, (member) => Object.is(member, value)).pipe(
             Option.map(([name]) => name),

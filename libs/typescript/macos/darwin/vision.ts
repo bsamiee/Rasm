@@ -3,10 +3,8 @@ import { Locale } from '@rasm/intl/locale';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Context, type Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, Semaphore, Stream, Struct } from 'effect';
-import { SecureRandom } from 'effect/crypto';
+import { Array, Context, type Duration, Effect, Layer, Match, Option, PlatformError, Record, Schema, SchemaGetter, SchemaTransformation, Semaphore, Stream, Struct } from 'effect';
 import { Ffi } from '#/ffi';
-import { DarwinNotifications } from '#/notifications';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,7 +35,7 @@ const Text = Schema.Struct({
     alignment: Schema.optionalKey(Schema.String),
     lines: Schema.Array(Line),
     words: Schema.optionalKey(Line.fields.words),
-    detectedData: Schema.Array(Schema.Struct({ text: Schema.optionalKey(Schema.String), details: Schema.Json, bounds: Bounds })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    detectedData: Schema.optionalKey(Schema.Array(Schema.Struct({ text: Schema.optionalKey(Schema.String), details: Schema.Json, bounds: Bounds }))),
 });
 
 const Span = Schema.Tuple([Schema.Natural, Schema.Natural]);
@@ -85,14 +83,14 @@ const request = {
     maximumCandidateCount: Schema.optionalKey(Schema.Int),
 };
 const TextRequest = Schema.Struct({ ...request, level: Schema.Literals(['Accurate', 'Fast']) });
-const DocumentRequest = Schema.Struct({ ...request, detectsBarcodes: Schema.optionalKey(Schema.Boolean) });
+const DocumentRequest = Schema.Struct({ ...request, detectsBarcodes: Schema.optionalKey(Schema.Boolean), detectsData: Schema.optionalKey(Schema.Boolean) });
 
 class Vision extends Context.Service<Vision>()('@rasm/darwin/vision', {
     make: Effect.gen(function* () {
-        const [{ ffi, functions, symbols, create, readCopied, readString }, notifications, admission] = yield* Effect.all([Ffi, DarwinNotifications, Semaphore.make(1)]);
+        const [{ ffi, functions, symbols, checkErrno, create, readCopied, readString }, admission] = yield* Effect.all([Ffi, Semaphore.make(1)]);
         const module: string = Vision.key;
         const describe = Ffi.describeCall(module);
-        const { darwin_vision_status_pending, darwin_vision_status_ready } = sdk.enumerations.darwin_vision_status;
+        const { darwin_vision_status_ready } = sdk.enumerations.darwin_vision_status;
         const recognize = <Options extends object, Reply>(method: string, start: typeof functions.darwin_vision_text_start, { defaults, request: requestSchema, reply: replySchema }: { readonly defaults: Options; readonly request: Schema.Codec<Options, unknown>; readonly reply: Schema.Codec<Reply, unknown> }) => {
             const called = describe(method, start);
             const invalid = (cause: string | Error) => Ffi.invalidError(called, cause);
@@ -118,21 +116,19 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/vision', {
                     const isWhole = Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0 && data.length === width * height * channels;
                     yield* isWhole ? Effect.void : Effect.fail(badArgument({ description: `${data.length} samples hold no ${width}x${height} image of ${channels} channels` }));
                     const bits = sdk.constants.CHAR_BIT * data.BYTES_PER_ELEMENT;
-                    const bytes = yield* Effect.fromResult(create(stack, called, functions.CFDataCreate, null, data, data.byteLength));
-                    const provider = yield* Effect.fromResult(create(stack, called, functions.CGDataProviderCreateWithCFData, bytes));
+                    const pixels = yield* Effect.fromResult(create(stack, called, functions.CFDataCreate, null, data, data.byteLength));
+                    const provider = yield* Effect.fromResult(create(stack, called, functions.CGDataProviderCreateWithCFData, pixels));
                     const image = yield* Effect.fromResult(create(stack, called, functions.CGImageCreate, width, height, bits, bits * channels, data.byteLength / height, space, sdk.constants.kCGImageAlphaLast, provider, null, 0, sdk.constants.kCGRenderingIntentDefault));
-                    const name = `${module}/${SecureRandom.uuidV7Unsafe()}`;
-                    const posted = yield* notifications.watch([name]);
-                    const job = yield* Effect.acquireRelease(Effect.sync(() => start(image, payload, payload.byteLength, name)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...called, description: 'could not start recognition' }))), (started) =>
-                        Effect.sync(() => functions.darwin_vision_request_close(started)),
+                    const completion = Int32Array.of(-1);
+                    const started = Effect.acquireRelease(
+                        checkErrno(called, () => start(image, payload, payload.byteLength, completion), (handle) => handle === 0n),
+                        (job) => Effect.sync(() => functions.darwin_vision_request_close(job)),
                     );
+                    const { job, bytes } = yield* Ffi.readDescriptor(called, Effect.map(started, (job) => ({ job, fd: completion[0] ?? -1 })));
+                    yield* Stream.runDrain(bytes);
                     const result = new BigUint64Array(1);
-                    const { status, text } = yield* posted.pipe(
-                        Stream.mapEffect(() => Effect.sync(() => ({ status: functions.darwin_vision_request_copy_result(job, result), text: readCopied(result[0] ?? 0n, readString) }))),
-                        Stream.filter((read) => read.status !== darwin_vision_status_pending),
-                        Stream.runHead,
-                        Effect.flatMap(Effect.fromOption(() => invalid('recognition notification stream ended'))),
-                    );
+                    const status = functions.darwin_vision_request_copy_result(job, result);
+                    const text = readCopied(result[0] ?? 0n, readString);
                     const reply = yield* Effect.fromOption(
                         Option.filter(text, () => status === darwin_vision_status_ready),
                         () => invalid(`recognition ended with status ${status} and no reply`),
@@ -152,7 +148,7 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/vision', {
     static readonly Line = Line;
     static readonly Container = Container;
     static readonly layerNoDeps = Layer.effect(this, this.make);
-    static readonly layer = this.layerNoDeps.pipe(Layer.provide([DarwinNotifications.layer, Ffi.layer]));
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide(Ffi.layer));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
