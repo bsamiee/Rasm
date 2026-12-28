@@ -18,16 +18,21 @@
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/parameter.h"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
+#include "plans.hpp"
 #include "surfaces.hpp"
 
 extern "C" {
+#include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/warping/maps.h"
+#include "graphics/imaging/warping/pixel_sort.h"
 #include "graphics/imaging/warping/resampling.h"
 #include "graphics/imaging/warping/strokes.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/motion.h"
 #include "graphics/shading/textures.h"
 }
 
@@ -43,6 +48,7 @@ using test::metal::Compute_harness;
 constexpr std::array<std::int64_t, 3> moment_counts{1, 4, 16};
 constexpr std::array<std::int64_t, 2> plane_counts{1, 4};
 constexpr std::array<std::int64_t, 3> stroke_counts{1, 64, 8192};
+constexpr std::array scans{Extent{.width = 3840U, .height = 2160U}, Extent{.width = 7680U, .height = 4320U}, Extent{.width = 16'384U, .height = 16'384U}};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -150,6 +156,49 @@ auto strokes_workload(const Compute_harness& harness, const benchmark::State& st
     });
 }
 
+auto sort_work(const benchmark::State& state, bool follows) -> Work {
+    static constexpr motion_field drift{.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = 1.0F, .moment = 0.0F, .confident = 1U, .fit = picture_fit_stretched};
+    constexpr auto grain = [](std::uint32_t x, std::uint32_t y) static { return (37U * x + 53U * y) % 101U; };
+    constexpr float steps = 128.0F;
+    const auto width = extent_of(state).width;
+    std::vector<Given> given{{.role = imaging_sort_role_scene, .texel = [](std::uint32_t x, std::uint32_t y) static {
+                                  const float light = static_cast<float>(grain(x, y)) / steps;
+                                  return texel_of(light, light, light);
+                              }}};
+    given.insert(given.end(), follows ? 1U : 0U, {.role = imaging_sort_role_motion, .texel = [](std::uint32_t, std::uint32_t) static { return texel_of(1.0F, 4.0F, 1.0F); }});
+    return {
+        .planner = graphics::scheduling::planner_of(imaging_sort_plan),
+        .record = std::make_shared<const imaging_sort>(imaging_sort{
+            .spans =
+                {.measure = imaging_measure_light,
+                    .encoding = {},
+                    .light = {.rgb = rec709_luminance},
+                    .stops = 0U,
+                    .low = 0.0F,
+                    .high = 1.0F,
+                    .margin = 0.0F,
+                    .descending = 0U,
+                    .jitter = 0.0F,
+                    .length = 0U,
+                    .raggedness = 0.0F,
+                    .angle = 0.4F,
+                    .share = 1.0F,
+                    .seed = {}},
+            .motion = follows ? &drift : nullptr,
+            .hold = 0.0F,
+            .interval = 0.0F
+        }),
+        .picture = imaging_sort_role_picture,
+        .given = std::move(given),
+        .holds = [=](std::span<const Texel> texels) {
+            const auto found = texels | std::views::transform([](const Texel& texel) static { return static_cast<std::uint64_t>(float{texel.lanes[0]} * steps); });
+            const auto wanted = std::views::indices(texels.size())
+                                | std::views::transform([width](std::size_t at) { return std::uint64_t{grain(static_cast<std::uint32_t>(at % width), static_cast<std::uint32_t>(at / width))}; });
+            return follows ? std::ranges::max(found) <= 100U : std::ranges::fold_left(found, std::uint64_t{}, std::plus{}) == std::ranges::fold_left(wanted, std::uint64_t{}, std::plus{});
+        }
+    };
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -167,6 +216,8 @@ auto register_warping(const std::expected<std::shared_ptr<Bench_context>, std::s
     });
     register_workload(context, "imaging/warping/together", std::bind_back(warp_workload, Chain::panorama, true), Parameter{.name = "planes", .values = plane_counts});
     register_workload(context, "imaging/warping/strokes", strokes_workload, Parameter{.name = "strokes", .values = stroke_counts});
+    sized(register_plan("imaging/warping/sort/lines", std::bind_back(sort_work, false)), scans);
+    sized(register_plan("imaging/warping/sort/field", std::bind_back(sort_work, true)), std::span{scans}.first(2U));
 }
 
 }
