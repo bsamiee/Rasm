@@ -25,7 +25,7 @@ from rasm.mahak.subjects.captures import Evidence
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.windows import Window
-from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, completed, Fault, Faults, Outcome, Reason
 from rasm.records.files import make_folder, move, RecordFile
 from rasm.records.hashes import content_hash
 from rasm.records.traversal import reachable
@@ -125,8 +125,16 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
                         target = work[int(place)].folder
                         return kept(path, target).map(lambda said: refused.update({target: said} if said else {}))
 
+            def told(faults: Faults, /) -> Faults:
+                """Says what the machine printed in place of the command that ran it."""
+                match faults[0].cause:
+                    case subprocess.CalledProcessError(returncode=status, output=printed):
+                        return Fault.of(Reason.FAILED, f"drawing on {' '.join(self.words) or 'this machine'}", refusal(printed or "") or f"It printed nothing and ended with status {status}")
+                    case _:
+                        return faults
+
             done = run_with_files(("mahak", "draw") if self.words else here, request, received, command=self.words, scratch=self.folder)
-            return done.bind(lambda _: Ok((workers[0], refused)) if workers else Error(Fault.of(Reason.ABSENT, "the drawing machine", member="answer")))
+            return done.map_error(told).bind(lambda _: Ok((workers[0], refused)) if workers else Error(Fault.of(Reason.ABSENT, "the drawing machine", member="answer")))
 
         return await to_thread.run_sync(exchanged, limiter=self.limiter)
 
@@ -184,9 +192,9 @@ def answered(folder: Path, program: str, /) -> Outcome[None]:
     return Ok(None)
 
 
-def refusal(printed: bytes, /) -> str:
+def refusal(printed: str | bytes, /) -> str:
     """Tells why a tool refused by what it printed, the lines that name an error before the last ones."""
-    lines = printed.decode(errors="replace").strip().splitlines()
+    lines = (printed if isinstance(printed, str) else printed.decode(errors="replace")).strip().splitlines()
     return "\n".join(dict.fromkeys((*(line for line in lines if "error" in line.casefold()), *lines[-LAST:])))[:SPOKEN]
 
 
