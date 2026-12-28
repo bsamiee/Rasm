@@ -378,10 +378,13 @@ struct Builder {
             return refused(material_refusal_circular, place, std::format("waits for itself: {}, then {}", names, key));
         };
         const auto enter = [&] {
+            struct Visit {
+                std::reference_wrapper<std::vector<std::string>> path;
+                ~Visit() { path.get().pop_back(); }
+            };
             waiting.push_back(key);
-            auto outcome = work();
-            waiting.pop_back();
-            return outcome;
+            const Visit visit{.path = waiting};
+            return work();
         };
         return known != waiting.end() ? circle() : enter();
     }
