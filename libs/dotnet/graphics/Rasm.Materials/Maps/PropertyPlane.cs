@@ -315,7 +315,7 @@ internal sealed unsafe class MappedLanes {
         File.Copy(_path, target.To(), overwrite: true);
         using SafeFileHandle file = File.OpenHandle(target.To(), FileMode.Open, FileAccess.ReadWrite);
         RandomAccess.Write(file, Encoding.UTF8.GetBytes(header.Next), _start((int)_lanes.Values.Min(static lane => lane.Starts[0])).IndexOf(Encoding.UTF8.GetBytes(header.Held)));
-        foreach ((PropertyPlane plane, LaneSamples samples) in planes.SelectMany(static plane => plane.Samples, static (plane, samples) => (plane, samples))) {
+        foreach ((PropertyPlane plane, LaneSamples samples) in planes.Bind(static plane => toSeq(plane.Samples).Map(samples => (plane, samples)))) {
             (ImmutableArray<long> starts, Func<int, ReadOnlySpan<float>> rows) = _lanes[(plane.Channel.Property, samples.Lane)];
             foreach (Rectangle part in ReferenceEquals(samples.Rows, rows) && samples.Gain is 1f && samples.Corner == plane.Window.Location ? [] : samples.Seen) {
                 _ = Parallel.For(part.Top, part.Bottom, y => {

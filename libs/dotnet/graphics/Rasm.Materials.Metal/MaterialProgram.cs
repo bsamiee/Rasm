@@ -10,6 +10,7 @@ using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Textures;
+using Rasm.Traversals;
 
 namespace Rasm.Materials.Metal;
 

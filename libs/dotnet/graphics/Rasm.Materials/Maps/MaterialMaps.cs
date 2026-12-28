@@ -298,24 +298,13 @@ public sealed record MaterialMaps {
     internal static Func<int, Vector4> Resized(PixelFrame picture, PixelExtent size, (WrapMode Across, WrapMode Down) edges, bool blended = true) {
         Vector2 ratio = new((float)picture.Size.Width / size.Width, (float)picture.Size.Height / size.Height);
         (Func<int, int> across, Func<int, int> down) = (Folded(edges.Across, picture.Size.Width), Folded(edges.Down, picture.Size.Height));
-        return (picture.Size == size, blended) switch {
-            (true, _) => index => picture[index],
-            (false, false) => index => {
-                Vector2 at = Center(index);
-                return At((int)at.X, (int)at.Y);
-            },
-            (false, true) => index => {
-                Vector2 at = Center(index) - new Vector2(0.5f);
-                (int x, int y) = ((int)float.Floor(at.X), (int)float.Floor(at.Y));
-                (float right, float below) = (at.X - x, at.Y - y);
-                return Vector4.Lerp(Vector4.Lerp(At(x, y), At(x + 1, y), right), Vector4.Lerp(At(x, y + 1), At(x + 1, y + 1), right), below);
-            },
-        };
-
-        Vector2 Center(int index) {
+        return picture.Size == size ? index => picture[index] : index => {
             (int row, int column) = int.DivRem(index, size.Width);
-            return (new Vector2(column, row) + new Vector2(0.5f)) * ratio;
-        }
+            Vector2 at = ((new Vector2(column, row) + new Vector2(0.5f)) * ratio) - new Vector2(blended ? 0.5f : 0f);
+            (int x, int y) = ((int)float.Floor(at.X), (int)float.Floor(at.Y));
+            (float right, float below) = (at.X - x, at.Y - y);
+            return blended ? Vector4.Lerp(Vector4.Lerp(At(x, y), At(x + 1, y), right), Vector4.Lerp(At(x, y + 1), At(x + 1, y + 1), right), below) : At(x, y);
+        };
 
         Vector4 At(int x, int y) => picture[(down(y) * picture.Size.Width) + across(x)];
 
@@ -323,6 +312,6 @@ public sealed record MaterialMaps {
             black: static size => at => int.Clamp(at, 0, size - 1),
             clamp: static size => at => int.Clamp(at, 0, size - 1),
             periodic: static size => at => ((at % size) + size) % size,
-            mirror: static size => at => (((at % (2 * size)) + (2 * size)) % (2 * size)) switch { var turn when turn >= size => (2 * size) - 1 - turn, var turn => turn });
+            mirror: static size => at => (((at % (2 * size)) + (2 * size)) % (2 * size)) switch { var turn => int.Min(turn, (2 * size) - 1 - turn) });
     }
 }
