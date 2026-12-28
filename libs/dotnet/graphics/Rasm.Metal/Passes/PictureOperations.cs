@@ -274,7 +274,7 @@ internal static class PictureOperations {
             }, imaging_noise_mask_role.mask),
             Finishing or DrawnIsolines or Matching or Printing or Tiling or VectorView or ProceduralField.DepthVeil or ProceduralField.DepthMeters or ProceduralField.UnitNormals
                 or ProceduralField.PaintedFlame or ProceduralField.Slice or ProceduralField.Starfield or ProceduralField.ScatterSites or ProceduralField.PopulationLayer or ProceduralField.ReferencePicture
-                or ProceduralField.DensityLayer or ProceduralField.ColorFieldLayer or ProceduralField.DamagedSignal or ProceduralField.STMap => Fault.Of(ImagingReason.Unsupported, field.GetType()),
+                or ProceduralField.DensityLayer or ProceduralField.ColorFieldLayer or ProceduralField.DamagedSignal or ProceduralField.STMap or SurfacePlane => Fault.Of(ImagingReason.Unsupported, field.GetType()),
         };
 
     private static Fin<PlannedOperation> Found(

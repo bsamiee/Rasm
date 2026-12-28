@@ -217,13 +217,14 @@ internal sealed class CommandScope {
     internal IO<HashMap<uint, IMTLResource>> Record(PlannedOperation operation, PixelExtent size, params Seq<PlannedSource> into) {
         return from read in operation.Read.MapM(row => Standing(row.Role, row.Source))
                from written in operation.Written.Map((role, index) => (Role: role, Source: into.At(index).IfNone(new PlannedSource(Option<IMTLTexture>.None)))).MapM(row => Standing(row.Role, row.Source, filled: false))
+               from reached in operation.Reached.MapM(source => Standing(0u, source))
                from stream in operation.Kept.Traverse(Kept).As()
-               from made in IO.lift(() => Recorded(read.Filter(static resource => resource.Object.IsSome) + written, stream))
+               from made in IO.lift(() => Recorded(read.Filter(static resource => resource.Object.IsSome) + written, reached.Choose(static resource => resource.Object).Strict(), stream))
                select made + toHashMap(written.Choose(static resource => resource.Object.Map(held => (resource.Role, held))));
 
-        Fin<HashMap<uint, IMTLResource>> Recorded(Seq<PlannedResource> resources, Option<GraphicsStream> stream)
+        Fin<HashMap<uint, IMTLResource>> Recorded(Seq<PlannedResource> resources, Seq<IMTLResource> reached, Option<GraphicsStream> stream)
             => GraphicsSession.Of(Renderer).Bind(session => GraphicsSession.Shaders(Renderer, operation.Library).Bind(shaders => {
-                using PlannedCall call = new(operation, operation.Size.IfNone(size), resources) { Stream = stream, Shaders = shaders };
+                using PlannedCall call = new(operation, operation.Size.IfNone(size), resources) { Reached = reached, Stream = stream, Shaders = shaders };
                 return session.Record(Stream, call, operation.Name);
             }));
     }
@@ -382,7 +383,9 @@ internal sealed class CommandScope {
             (nint address, IDisposable owner) = plan.Record();
             ignore(Stream.Resources.Keep(owner));
             return address;
-        }, plan.Writes, plan.Reads.Map(static read => (read.Role, new PlannedSource(read.Resource))).Strict()) { Library = plan.Library, Kept = plan.Kept };
+        }, plan.Writes, plan.Reads.Map(static read => (read.Role, new PlannedSource(read.Resource))).Strict()) {
+            Library = plan.Library, Kept = plan.Kept, Reached = plan.Reached.Map(static read => new PlannedSource(read)).Strict(),
+        };
         return outputs is [KernelOutput.Picture { Channels: 4 } only]
             ? Produced(node, only.Extent.IfNone(plan.Size), destination => Record(operation, plan.Size, destination).Map(static _ => unit)).Map(static image => new Made(image))
             : from matched in IO.lift(Fault.Unless(outputs.Count == plan.Writes.Count, ImagingReason.Mismatch, (outputs.Count, plan.Writes.Count)))

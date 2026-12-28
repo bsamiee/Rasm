@@ -79,7 +79,7 @@ internal static class Videos {
                 held.Signal.Moves ? imaging_glitch_role.moves : imaging_glitch_role.torn, [
                     (imaging_glitch_role.picture, held.Signal.Codes), (imaging_glitch_role.motion, held.Signal.Motion.Map(static way => way.Vectors)),
                     .. held.Chain.Pictures.Map(static (picture, number) => (imaging_glitch_role.followed + (uint)number, new PlannedSource(picture))),
-                ]) with { Reached = (sites.ToSeq() + stream.ToSeq()).Map(static texture => (IMTLResource)texture).Strict() }));
+                ]) with { Reached = (sites.ToSeq() + stream.ToSeq()).Map(static texture => new PlannedSource(Some(texture))).Strict() }));
 
     private static unsafe imaging_glitch Torn(FieldChain chain, metal_table_texture sites, metal_table_texture stream, PinnedMemory pins) {
         imaging_glitch stated = MemoryMarshal.Read<imaging_glitch>(chain.Record.Span);

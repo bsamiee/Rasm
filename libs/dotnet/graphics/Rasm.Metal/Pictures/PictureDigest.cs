@@ -1,8 +1,8 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO.Hashing;
-using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -87,11 +87,7 @@ internal sealed record PictureDigest(
             Half number => (digest.Integer(BitConverter.HalfToUInt16Bits(number)), edges),
             float number => (digest.Integer(BitConverter.SingleToUInt32Bits(number)), edges),
             double number => (digest.Integer(BitConverter.DoubleToUInt64Bits(number)), edges),
-            byte[] bytes => (digest.Bytes(bytes), edges),
-            int[] numbers => (digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan())), edges),
-            float[] numbers => (digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan())), edges),
-            double[] numbers => (digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan())), edges),
-            Vector4[] numbers => (digest.Bytes(MemoryMarshal.AsBytes(numbers.AsSpan())), edges),
+            System.Array rows when shape.Plain => (digest.Bytes(Stored(rows)), edges),
             ReadOnlyMemory<byte> bytes => (digest.Bytes(bytes.Span), edges),
             ReadOnlyMemory2D<float> grid => (Range(0, grid.Height).Fold(digest.Integer(grid.Height).Integer(grid.Width), (written, row) =>
                 written.Bytes(MemoryMarshal.AsBytes(grid.Span.GetRowSpan(row)))), edges),
@@ -108,6 +104,11 @@ internal sealed record PictureDigest(
             }),
         };
     }
+
+    [Description("Rows of any plain type as they lie in memory, so that a mesh is hashed as fast as it is read")]
+    private static ReadOnlySpan<byte> Stored(System.Array rows)
+        => rows.GetType().GetElementType() is { } row
+            ? MemoryMarshal.CreateReadOnlySpan(ref MemoryMarshal.GetArrayDataReference(rows), checked(rows.Length * RuntimeHelpers.SizeOf(row.TypeHandle))) : [];
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Listed((XxHash128 Digest, Seq<UInt128> Edges) held, Seq<object?> items)
         => items.FoldM((held.Digest.Integer(items.Count), held.Edges), Appended).As();

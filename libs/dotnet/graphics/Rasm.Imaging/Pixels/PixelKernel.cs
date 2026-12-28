@@ -262,6 +262,9 @@ public sealed record KernelPlan(
     [property: Description("Address of the settings the planner reads, and what keeps them in place until they are read")] Func<(nint Address, IDisposable Owner)> Record) {
     public Seq<(uint Role, KernelResource Resource)> Reads { get; init; } = [];
 
+    [Description("What the settings or the rows it reads name by address alone, as the buffers of a mesh")]
+    public Seq<KernelResource> Reached { get; init; } = [];
+
     [Description("Role of each output of the run, in their order. A picture without an extent takes the size and format the planner gives it")]
     public Seq<uint> Writes { get; init; } = [];
 
@@ -279,7 +282,7 @@ public sealed class KernelRun(KernelWork work, params Seq<KernelOutput> outputs)
     public KernelWork Work { get; } = work;
     public Seq<KernelOutput> Outputs { get; } = outputs.Strict();
 
-    public Seq<KernelResource> Reads => Work switch { PixelKernel kernel => kernel.Reads, KernelPlan plan => plan.Reads.Map(static read => read.Resource) };
+    public Seq<KernelResource> Reads => Work switch { PixelKernel kernel => kernel.Reads, KernelPlan plan => plan.Reads.Map(static read => read.Resource) + plan.Reached };
 
     [Description("What computes, whatever numbers it computes with")]
     public object Function => Work switch { PixelKernel kernel => (kernel.Library, kernel.Entry), KernelPlan plan => (plan.Library, plan.Planner) };
