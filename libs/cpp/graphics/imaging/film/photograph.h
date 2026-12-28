@@ -35,7 +35,10 @@ typedef enum __attribute__((enum_extensibility(closed))) film_role : uint32_t {
     film_role_transmitted MEANING("Light the last film lets through, 1 for no film, with the share of film in alpha. A caller can lay a picture under a hole in it and go on"),
     film_role_projected MEANING("Light on the screen, before the lens softens it"),
     film_role_picture MEANING("Finished picture, premultiplied with the coverage of the scene"),
-    film_role_heat MEANING("Heat, gelatin and hole of the burn over the whole frame. A small picture of the frame gives it, and the windows of a large one go on from it")
+    film_role_heat MEANING("Heat, gelatin and hole of the burn over the whole frame. A small picture of the frame gives it, and the windows of a large one go on from it"),
+    film_role_returned MEANING("Light the base of the camera film returns to its layers, over the whole frame and of any size. A small picture of the frame gives it, and each window of a large one "
+                               "then reads what is near to it alone"),
+    film_role_print_returned MEANING("The same light in the print")
 } film_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_film_burn_role : uint32_t {
