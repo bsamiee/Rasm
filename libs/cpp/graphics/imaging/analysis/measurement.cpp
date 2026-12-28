@@ -171,10 +171,7 @@ auto carried(const imaging_measurement& measurement, const scheduling_request& r
     return every(sized(request, longest),
         within("row_count", measurement.row_count, 1.0, most_rows),
         asked(measurement.ranks, [](const imaging_ranks& ranks) static { return within("ranks.count", ranks.count, 1.0, imaging_ranks_limit); }),
-        asked(measurement.palette,
-            [](const imaging_palette& palette) static {
-                return every(within("palette.count", palette.count, 1.0, imaging_palette_limit), within("palette.turns", palette.turns, 1.0, imaging_palette_turn_limit));
-            }),
+        asked(measurement.palette, [](const imaging_palette& palette) static { return entry_within_limits<&imaging_measurement::palette>(palette, 0U, palette.count, palette.turns); }),
         asked(measurement.scope,
             [](const imaging_scope_view& view) static {
                 const auto& scope = view.drawing.scope;

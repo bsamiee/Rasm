@@ -45,7 +45,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_edge_trace_role
 typedef struct SUBJECT(pattern) imaging_edge_trace {
     imaging_edge_source source MEANING("Quantity whose steps are edges, any but a hue");
     float deviation PARAMETER(parameter_unit_pixel, 0.5F, 64.0F, "Standard deviation of the softening under which finer detail shows no edge") USUAL(1.0F, 3.0F);
-    float low PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Height of a step, in the unit of the measure, that carries on an edge already begun") USUAL(0.02F, 0.2F);
+    float low PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Height of a step, in the unit of the measure, that carries on an edge already begun") USUAL(0.02F, 0.2F);
     float high PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Height of a step that begins an edge") USUAL(0.05F, 0.4F);
     uint32_t rounds PARAMETER(parameter_unit_one, 0U, 64U, "Times faint edges are followed on from those that began one, each time across a tile of 16 pixels. 0 for the latter alone") USUAL(1U, 8U);
 } imaging_edge_trace;

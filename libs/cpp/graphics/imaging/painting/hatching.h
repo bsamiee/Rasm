@@ -23,8 +23,8 @@ typedef enum __attribute__((enum_extensibility(closed))) Hatch_tool : uint32_t {
 
 typedef struct SUBJECT(pattern) Hatch_layer {
     Stroke_marks marks;
-    float spacing PARAMETER(parameter_unit_one, 1.0F, 4096.0F, "Pixels between rows");
-    float pitch PARAMETER(parameter_unit_one, 0.05F, 256.0F, "Distance between strokes along a row, in spacings. Below their length strokes overlap");
+    float spacing PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Pixels between rows") USUAL(1.0F, 4096.0F);
+    float pitch PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Distance between strokes along a row, in spacings. Below their length strokes overlap") USUAL(0.05F, 256.0F);
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in strokes");
     float angle PARAMETER(
         parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows from the form, 0 along it and a quarter turn around it. Half a turn more starts every stroke at its other end")

@@ -103,8 +103,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_antialiasing_ro
 
 typedef struct Antialias {
     Light_weights light MEANING("Shares of the channels in the light whose steps are edges");
-    float threshold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Contrast of display codes above which a step is an edge") USUAL(0.02F, 0.25F);
-    uint32_t search PARAMETER(parameter_unit_one, 1, 256, "Pixels walked along an edge to find its ends") USUAL(4, 32);
+    float threshold PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Contrast of display codes above which a step is an edge") USUAL(0.02F, 0.25F);
+    uint32_t search PARAMETER(parameter_unit_one, 0, 256, "Pixels walked along an edge to find its ends") USUAL(4, 32);
     uint32_t encoded MEANING("1 for a picture in display codes, 0 for linear light");
 } Antialias;
 
