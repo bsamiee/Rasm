@@ -247,7 +247,7 @@ Views of each medium:
 
 ### [04.1]-[MATCHING]
 
-Pictures of one view, light, setting and place stand beside each other. Pictures without a light can stand beside the other whatever that one says, and those without a view beside any. Where several fit, the one that shares most names is taken, then the one that agrees in most conditions.
+Pictures of one view, light, setting and place stand beside each other. Pictures without a light can stand beside the other whatever that one says, and those without a view beside any. Where several fit, the one that shares most of these is taken, then the file of the same name (`oak.jpg` on both sides), then the one that agrees in most conditions, then the next in order.
 
 - Drawings take the width, camera, light, thickness, exposure, pixel count and moments of the picture opposite, up to 8192 pixels a side or `--pixels`
 - Drawings beside a picture without a light stand in the first `--light`, else in `overcast`
@@ -255,14 +255,15 @@ Pictures of one view, light, setting and place stand beside each other. Pictures
 - Pictures of different widths are cropped to the meters both hold, around the middle
 - Finer pictures are reduced once, in linear light, to the texel size of the coarser. No picture is enlarged
 - Pictures of an object, and those of a camera that looks along the plane, keep their frame and need equal widths
+- Pictures along the plane from a stated distance end where the surface lies four times as far as in their middle, on both sides, as a drawn surface ends there
 - Pairs in which a side states no width stand beside each other as wholes
 - Form, elevation, distance, thickness, lamps, exposure, cadence and speed that both sides state must agree
 
-[EXPOSURE]: Cards of known reflectance settle exposure and color balance of a surface or a sheet. State its rectangle and reflectance in the capture's `card`, with a `file` of its own where it was photographed apart in the same light. Renderers state `white`, the linear value a white surface reads. Where a side leaves it open, the made picture is shown as bright on average as the photograph, and Color stays open. Films, screens, flames and scenes keep their own light.
+[EXPOSURE]: Cards of known reflectance settle exposure and color balance of a surface or a sheet. State its rectangle and reflectance in the capture's `card`, with a `file` of its own where it was photographed apart in the same light. Renderers state `white`, the linear value a white surface reads. Where a side leaves it open, the made picture is shown as bright on average as the photograph, a clip by all of its pictures together, and Color stays open. Films, screens, flames and scenes keep their own light.
 
 [THICKNESS]: Substances that pass light are also shown with the light behind them, through a thickness in meters both sides share. Coverage asks for `transmitted` light once the subject states a thickness.
 
-[CLIPS]: References decide the size, cadence and length of a clip. Pictures stand together by their time. Clips of 60 pictures a second give every second one beside a phone clip of 30, and those of 24 cannot stand beside 30. Judges see 17 pictures of a clip, runs of 5 at its start, middle and end with one between each, and only those are drawn. State `slowdown` for slowed film, or `null` where nobody knows it.
+[CLIPS]: References decide the size, cadence and length of a clip. Pictures stand together by their time. Clips of 60 pictures a second give every second one beside a phone clip of 30, and those of 24 cannot stand beside 30. Judges see 17 pictures of a clip, runs of 5 at its start, middle and end with one between each, and only those are drawn. State `slowdown` for slowed film, or `null` where nobody knows it. A clip that comes nearer states `width` at its start and `closes` at its end, and its own pictures show how fast it came between them.
 
 ### [04.2]-[COVERAGE]
 
@@ -309,7 +310,7 @@ Counts of pairs prove as much as they show independent samples:
 - Crops of one place are one sample
 - Captures of a made thing count as one sample unless they state their own `specimen`
 
-Test pairs show as many different samples as both sides hold before one comes back. State `specimen` on each capture where a manifest shows more than one piece. A design beside eight photographs of eight pieces gives eight independent pairs, and beside eight photographs of one piece it gives one.
+Test pairs show as many different samples as both sides hold before one comes back. State `specimen` on each capture where a manifest shows more than one piece, or type `#pieces` behind a folder whose pictures each show a piece of its own. A plan says how many samples the pairs hold and how many a claim takes, five beside the real thing and sixteen beside a made one. A design beside eight photographs of eight pieces gives eight independent pairs, and beside eight photographs of one piece it gives one.
 
 ### [04.5]-[LIGHTS]
 
@@ -342,26 +343,47 @@ Known limits of what is on disk:
 
 ## [06]-[STUDIES]
 
-Name what was made and what it stands beside:
+Name what was made and what it stands beside, and say behind a name what the picture cannot say itself:
 
 ```bash
-mahak wall.jpg#0.8 --reference photo.jpg#0.8 --medium material
+mahak tiles/ --reference 'museum/#photograph,15cm,pieces' --medium material   # phone photographs beside others
+mahak oak.png#render,11cm --reference sample.jpg#photograph,11cm --medium material
+mahak new-scan.mp4#scan --reference old-scan.mp4#scan --medium film
 mahak my_frames/ --reference their_frames/ --medium film --rate 24
 mahak sheet.tif#600dpi --reference specimen.tif#600dpi --medium print
 mahak material_weave/denim --reference denim-photographs/ --source libs/cpp
 ```
 
+Add `--plan` to read all of it and stop there. It says what each word was read as, which attributes the pictures settle and what to type or photograph for the rest.
+
 Without a judge, `mahak` draws what is left to draw and prints how far the textures of both sides stand apart, the furthest first with what each means (`relief too even`, `gloss follows color`). At 1 they differ as much as two parts of the reference do. Numbers find faults and pass nothing.
 
 [WORDS]: Each word names one thing. Several candidates are several words.
-- Still, clip, folder with the pictures or the maps of one thing, capture manifest, or title in a `--library`
-- Size of a picture without a manifest, behind its name: `wall.jpg#0.8` spans 0.8 m, `print.tif#600dpi` is a scan, and `wall.jpg#812,1040,3120,1052=0.3` holds 0.3 m between two pixels
-- Comparison list, a JSON array of `{"name": NAME, "candidate": WORD, "reference": WORD}` with paths that start at the list. A folder stands for the `comparisons.json` in it, and `list.json#name` for one row
+- Still, clip or GIF, folder with the pictures or the maps of one thing, capture manifest, or title in a `--library`
+- Comparison list, a JSON array of `{"name": NAME, "candidate": WORD, "reference": WORD}` with paths that start at the list. A folder stands for the `comparisons.json` in it, and `stone#granite` for one row
 - Presets (`material_weave/denim`) and design JSON of materials and prints, formed by the native library at `--source`. Blender draws them on this machine, or on those `--worker` reaches
-- Print designs with `variants` are drawn once for each, `{"variants": {"Dürer": {"edits": {"formed.0.file": "durer.tif"}}}}`. Each sheet is a specimen of its own, and photographs of several sheets are shared out among them
+- Print designs with `variants` are drawn once for each, `{"variants": {"Dürer": {"edits": {"formed.0.file": "durer.tif"}}}}`. Each sheet is a specimen of its own, and photographs of several sheets are shared out among them. `prints.json#Dürer` takes one variant of any design
+
+[KNOWN]: What a person knows of a picture or of all in a folder stands behind its name after `#`, by commas. A manifest or a map set takes it for what it leaves out.
+
+| [INDEX] | [TYPE]                                               | [SAYS]                                                     |
+| :-----: | :--------------------------------------------------- | :--------------------------------------------------------- |
+|  [01]   | `photograph`, `scan`, `render`                       | What it is, where its header names no camera or scanner    |
+|  [02]   | `0.8`, `80cm`, `120mm`, `12in`                       | Length its columns span                                    |
+|  [03]   | `600dpi`                                             | Resolution of a scan                                       |
+|  [04]   | `812,1040,3120,1052=30cm`                            | Length between two pixels, a ruler or a coin in it         |
+|  [05]   | `overcast`, `sun`, `studio`, `raking`, `transmitted` | Its light                                                  |
+|  [06]   | `hand`, `loupe` and every other view of the medium   | Its view, with the height of the camera that belongs to it |
+|  [07]   | `color`, `roughness`, `height`                       | Map it shows                                               |
+|  [08]   | `pieces`                                             | Each picture of the folder shows a piece of its own        |
+
+- File names tell the same: `raking-2.jpg` its light, and `hand-raking.jpg` its view and light
+- Cameras estimate a width by lens and focus, which is good for matching and settles nothing
+- Numbered pictures are a clip where `--rate` plays them, and in films, effects and interfaces also without it
+- Pictures of a folder that nothing opens are left out and named. One a manifest names stops its comparison
 
 [COMMANDS]:
-- `mahak shots MEDIUM` prints every picture a complete grade needs, each as the entry a manifest takes. Pictures named as it names them (`hand-raking.jpg`) need no manifest
+- `mahak shots MEDIUM` prints every picture a complete grade needs, each as the entry a manifest takes
 - `mahak draw SUBJECT --width 0.02 0.3 --light raking` draws a design or map set for its maker, and `--view sheet hand loupe` as a study shows it
 - `mahak capture SETTINGS` on a Mac solves and draws an event or a film look stated in SI units, and writes clips with their manifest into a folder for each take. `pieces` in a take gives as many clips with random draws of their own, each a sample
 - `mahak` alone lists the latest grade of each subject and what the scale of each judge is worth
@@ -455,12 +477,11 @@ Source files already use the intended display transform. Straight alpha is shown
 }
 ```
 
-Use `photograph` for a direct specimen capture, `scan` for a digitized surface, film, tape, sheet or screen, `gpu` for native Metal output, `host` for a picture out of Rhino, Blender or an app, and `exchange` for a reopened file. Include the physical specimen or object, source revision, renderer, relevant design and output transform so the record can identify what was assessed. For a scan set read as maps, Mahak records the Cycles presentation separately from its source. The CPU-lowered shader route uses the selected shader source and a Cycles scene. It evaluates pointwise stages. Neighborhood-dependent weathering takes a native capture.
+Use `photograph` for a direct specimen capture, `scan` for a digitized surface, film, tape, sheet or screen, `render` for a picture out of Rhino, Blender or an app, `gpu` for native Metal output, and `exchange` for a reopened file. A photograph or a scan states its `producer`, a render its `renderer`, and the last two also their `revision`. Include the physical specimen or object, source revision, renderer, relevant design and output transform so the record can identify what was assessed. For a scan set read as maps, Mahak records the Cycles presentation separately from its source. The CPU-lowered shader route uses the selected shader source and a Cycles scene. It evaluates pointwise stages. Neighborhood-dependent weathering takes a native capture.
 
 ### [06.3]-[BLIND]
 
 Each question goes to a judge that has seen nothing before it, and holds one matter with the few pictures it needs:
-
 1. Recognition: one plain still of each side, each alone. The judge says what it sees, names the substance and points at the place it would look at closer
 2. Preference: one pair at a time. The judge says what shows on each side, which side it wants, which side is real and how soon it could tell. The same pair with its sides swapped is another question
 3. Ratings: one view in one light at a time, a whole with four crops of it. The judge rates both anonymous sides. It cites a picture, says what shows there, marks each defect with its place and severity, and gives the grade last. Null means the pictures do not show the attribute, and it is an answer
@@ -487,7 +508,6 @@ Nobody is asked without `--judge`. The run then says how many questions and pict
 A study keeps the judges it was opened with, whatever `MAHAK_JUDGE` names. Judges typed beside its name take their place, and answers already given stay. A judge asked with a model of your choice (`gemini:gemini-4-neon`) goes by the name of that model, so two models of one service can sit side by side. Set a base address to reach a service through another host.
 
 Any other name is a person or an outside agent, who answers by hand in the folder `judges/<name>` of the study:
-
 - People open `questions.html` in any browser. It asks one question after another, takes a defect drawn on the picture and keeps every draft, so a judge can stop and go on another day
 - `Save answers` writes `answers.json`. Put it beside the page, or have the judge send it back and put it there
 - Agents answer the numbered folders, each by a fresh session. A folder holds the pictures, `question.txt` and `schema.json`, and takes `answer.json`
@@ -558,7 +578,7 @@ brick/sandfaced: 7.8 over 9 of 10, motion not shown, above 7.4 at 95%, provision
 - `provisional`: something is missing, open or unproven. The number stands with a line for each thing it `still needs`
 - `open`: something a judge can still add, such as causes, that changes neither the number nor the verdict
 
-A malformed or unreadable input is refused before anything is judged.
+A malformed input is refused before anything is judged, and so is a picture a manifest names that nothing opens.
 
 When the reference is a map set, inspect whether apparent relief comes from a displaced surface, normals or shading already in the color. Compare closer views only at native sampling density. A shot sampled sparsely in time can expose a defect, while continuous motion requires a sequence at a known cadence.
 
@@ -594,7 +614,6 @@ All media share the ten attributes, the scale and the rule for the overall grade
 ## [10]-[CALIBRATION]
 
 A judge's 9.5 counts once the judge has shown what it gives real things and what it gives known losses. Nobody settles a score by opinion. Each specimen starts from a real photograph and loses one thing by a measured amount, so the order is known before a judge sees it:
-
 1. Cut two squares from one photograph. One stays untouched on the other side of every question
 2. Take one thing out of the first in steps: relief flattened, gloss evened, detail below a size gone, a patch repeated, patches lit from the wrong side, frames held
 3. Measure how far each step stands from the untouched square in just noticeable differences, with a model of human vision. ColorVideoVDP on `standard_fhd` gives a quality `Q`, and `3.19 · (10 − Q)^1.01` gives the differences
@@ -615,11 +634,11 @@ A judge's 9.5 counts once the judge has shown what it gives real things and what
 
 Both keys sit beside `name`, `medium`, `provenance` and `captures`. Run `mahak calibration/material/*.json --study calibration-material --judge claude`. Mahak without words then lists the scale of each judge in each medium. A scale is settled when three counts over the originals each show a majority:
 
-| [INDEX] | [COUNT]                                                   | [FAILS_WHEN]                                         |
-| :-----: | :-------------------------------------------------------- | :--------------------------------------------------- |
-|  [01]   | Untouched originals given 9.5 or more                     | The judge holds the top back from real photographs   |
-|  [02]   | Plain losses, 4 differences or more, kept below 9.5       | The judge gives the top to a loss most people see    |
-|  [03]   | Steps at least 1 difference apart, in order of their size | The judge's numbers do not follow the loss           |
+| [INDEX] | [COUNT]                                                   | [FAILS_WHEN]                                       |
+| :-----: | :-------------------------------------------------------- | :------------------------------------------------- |
+|  [01]   | Untouched originals given 9.5 or more                     | The judge holds the top back from real photographs |
+|  [02]   | Plain losses, 4 differences or more, kept below 9.5       | The judge gives the top to a loss most people see  |
+|  [03]   | Steps at least 1 difference apart, in order of their size | The judge's numbers do not follow the loss         |
 
 - Scores are never corrected by a judge's bias. A harsh judge fails the first count and a mild one the second, so 9.5 means the same from every judge that remains
 - Five originals can settle a scale if none fails, and eight or ten allow one miss. Ten in each medium, one for each attribute, let every attribute be tested
