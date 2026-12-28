@@ -68,6 +68,7 @@ def neighbors(lit_wall: bpy.types.Object, camera_scene: bpy.types.Scene) -> Call
     def formed(processes: tuple[Process, ...], /) -> tuple[bpy.types.Material, bpy.types.Object, bpy.types.Object]:
         settled(place_processes(lit_wall, processes, name="Shared"))
         other = lit_wall.copy()
+        assert other is not None
         camera_scene.collection.objects.link(other)
         lit_wall.scale.x = other.scale.x = 0.5
         other.location.x = 0.6

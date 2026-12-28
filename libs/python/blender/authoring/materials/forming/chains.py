@@ -162,7 +162,7 @@ def _spaced(tree: bpy.types.NodeTree, before: tuple[bpy.types.Node, ...], node: 
     """Gives nodes that changed places each other's positions, and a node that came in one beside its lead, what lies behind moving aside."""
     order = carriers(tree)
     if node in before and frozenset(before) == frozenset(order):
-        places = tuple(tuple(held.location_absolute) for held in before)
+        places = tuple(held.location_absolute.to_tuple() for held in before)
         return completed(write(held, {"location_absolute": place}, scope=rollback).map(bool) for held, place, prior in zip(order, places, before, strict=True) if held != prior)
     if lead is None:
         return Ok(None)

@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
 from itertools import chain, count
-from typing import Annotated, Final, get_args
+from typing import Annotated, Final, get_args, TypeIs
 
 import bpy
 from expression import Error, Ok, Option, option, Some
@@ -61,8 +61,8 @@ class Placed(msgspec.Struct, frozen=True, kw_only=True):
     def of(cls, item: Process | GroupFunction[...], /) -> "Placed":
         """States where a process or a node function comes from, by its module and name."""
         named, module = (type(item), type(item).__module__) if isinstance(item, Process) else (item.body.__name__, item.body.__module__)
-        shape = _shape(item) if isinstance(item, Process) else None
-        return cls(source=item_key(module.rpartition(".")[2], named), shape=shape if isinstance(shape, dict) else {})
+        shape = _shape(item) if isinstance(item, Process) else {}
+        return cls(source=item_key(module.rpartition(".")[2], named), shape=shape if _named(shape) else {})
 
     @staticmethod
     def read(node: bpy.types.Node | None, /) -> "Option[Placed]":
@@ -163,6 +163,11 @@ class _Placement(msgspec.Struct, frozen=True):
 # --- [SHAPES]
 
 
+def _named(shape: object, /) -> TypeIs[dict[str, object]]:
+    """Whether a shape is that of a record, by the names of its fields."""
+    return isinstance(shape, dict)
+
+
 def _shape(held: object, /) -> object:
     """Values of a record that shape its group: those marked `Fixed`, and how many records a tuple holds."""
     match held:
@@ -179,7 +184,7 @@ def _shape(held: object, /) -> object:
 def _reshaped[T](held: T, shape: object, annotation: object = None, /) -> T:
     """The same record in the shape a node was placed with, leaving out what it no longer has."""
     match held, shape:
-        case msgspec.Struct(), dict():
+        case msgspec.Struct(), _ if _named(shape):
             fields = ((field.name, field.type) for field in msgspec.structs.fields(held) if field.name in shape)
             return msgspec.structs.replace(held, **{name: _reshaped(getattr(held, name), shape[name], kind) for name, kind in fields})
         case tuple(), list():
@@ -279,7 +284,7 @@ def update_processes(
         The nodes that changed.
     """
     offered = (item for group in processes.values() for start in group.values() for item in start)
-    current = {Placed.of(item).source: item for item in (*offered, shade_surface, object_value)}
+    current: dict[Identifier, Process | GroupFunction[...]] = {Placed.of(item).source: item for item in (*offered, shade_surface, object_value)}
 
     def renewed(rollback: ExitStack, node: bpy.types.Node, /) -> Outcome[tuple[bpy.types.Node, ...]]:
         match Placed.read(node):
@@ -389,11 +394,13 @@ def vary_by_object(control: bpy.types.NodeSocket, /, values: Mapping[bpy.types.O
 def _held(rollback: ExitStack, item: bpy.types.Object, name: str, value: Value, shown: bpy.types.NodeTreeInterfaceSocket | None, /) -> Outcome[None]:
     """Stores a value on an object, under the limits, unit and description of the control it answers."""
     prior = item.get(name)
-    limits = {field: getattr(shown, native, None) for field, native in (("min", "min_value"), ("max", "max_value"), ("description", "description"), ("subtype", "subtype"))}
+    natives = (("min", "min_value"), ("max", "max_value"), ("description", "description"), ("subtype", "subtype"))
+    limits = {field: limit for field, native in natives if (limit := getattr(shown, native, None)) not in {None, "", "DEFAULT"}}
 
     def stored() -> None:
         item[name] = value
-        item.id_properties_ui(name).update(**{field: limit for field, limit in limits.items() if limit not in {None, "", "DEFAULT"}})
+        for shown_as in option.of_optional(item.id_properties_ui(name)).to_list():
+            shown_as.update(**limits)
         item.update_tag()
 
     rollback.callback(partial(item.pop, name, None) if prior is None else partial(item.__setitem__, name, prior))

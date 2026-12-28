@@ -7,10 +7,10 @@ from typing import Annotated, override
 
 import msgspec
 
-from rasm.materials.forming.fields import bodies, Courses, deviate, patches, profile, ruggedness, strands
+from rasm.materials.forming.fields import bodies, Body, Courses, deviate, patches, profile, ruggedness, strands
 from rasm.materials.forming.processes import Amount, Angle, Layer, Length, number, Offset, picked, Place, Process, Share, Substance, SurfaceState, Years
 from rasm.materials.surfaces.inputs import Color
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
+from rasm.nodes.expressions.values import combine_xyz, Expr, math, mix, positive, vector_math, vector_rotate
 from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -177,20 +177,14 @@ class Breaks(Process, frozen=True, kw_only=True):
         """Strikes each size of chip in turn, each biting into what the last one left."""
         torn = ruggedness(held.stock, self.size * 0.3, self.raggedness, seed=seed + 40.0)
 
-        def struck(state: SurfaceState, chip: tuple[Expr, Input[float], Input[float]], /) -> SurfaceState:
-            inside, radius, size = chip
-            bowl = math("DIVIDE", inside, radius, clamp=True)
-            depth = bowl * (2.0 - bowl) * radius * self.slope * (1.0 + torn * self.jag)
-            return state.carved(depth, size, deviation=size * 0.05)
+        def struck(state: SurfaceState, chip: tuple[int, Body], /) -> SurfaceState:
+            index, body = chip
+            size, margin = self.size * 0.5**index, held.half_extent - abs(held.within - body.offset)
+            near = math("MINIMUM", margin["X"], margin["Y"]) < body.radius * 0.6
+            bowl = math("DIVIDE", mix(near * (body.shade < self.share), body.radius * -1.0, body.inside), body.radius, clamp=True)
+            return state.carved(bowl * (2.0 - bowl) * body.radius * self.slope * (1.0 + torn * self.jag), size, deviation=size * 0.05)
 
-        strewn = bodies(held.stock, self.size, 0.1 * (self.halvings + 1), raggedness=0.35, halvings=self.halvings, seed=seed)
-        chips = (
-            (mix(near * (body.shade < self.share), body.radius * -1.0, body.inside), body.radius, self.size * 0.5**index)
-            for index, body in enumerate(strewn)
-            for margin in (held.half_extent - abs(held.within - body.offset),)
-            for near in (math("MINIMUM", margin["X"], margin["Y"]) < body.radius * 0.6,)
-        )
-        return reduce(struck, chips, held)
+        return reduce(struck, enumerate(bodies(held.stock, self.size, 0.1 * (self.halvings + 1), raggedness=0.35, halvings=self.halvings, seed=seed)), held)
 
 
 # --- [JOINTS]

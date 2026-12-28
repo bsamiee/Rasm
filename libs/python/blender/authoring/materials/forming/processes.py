@@ -7,7 +7,7 @@ from functools import cache, reduce
 from inspect import cleandoc, Parameter, Signature
 from itertools import starmap
 from math import pi, tau
-from typing import Annotated, get_type_hints, override, Self
+from typing import Annotated, get_type_hints, override, Self, TypeGuard
 
 import bpy
 import msgspec
@@ -390,8 +390,13 @@ class _Body:
 
 def picked[R: msgspec.Struct](kind: type[Enum], choice: Enum | Expr, custom: R, /) -> R:
     """Record a named case holds, one menu selecting every control of it, a case that holds none taking the custom one."""
-    rows = {case: tuple(part.value for _, part in controls(custom if case.value is None else case.value)) for case in kind}
+    rows = {case: tuple(part.value for _, part in controls(custom if case.value is None else case.value) if _fills(part.value)) for case in kind}
     return replace_controls(custom, dict(zip((key for key, _ in controls(custom)), menu_switches(choice, rows), strict=True)))
+
+
+def _fills(value: object, /) -> TypeGuard[Input]:
+    """Whether a value can fill a socket, as every control of a named case does."""
+    return isinstance(value, Expr | float | tuple)
 
 
 def summary(documented: object, /) -> str:
