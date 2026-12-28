@@ -311,7 +311,7 @@ struct Level {
     const float under = -(stance.z + metal::dot(slope, stance.xy)) * metal::rsqrt(1.0F + metal::length_squared(slope));
     const auto caught = [&] { return horizon(falling, 10.0F * metal::max(process->ground.scale, step_length()), height - capillary, -INFINITY) > safe_div(-stance.z, steepness, INFINITY); };
     const auto clinging = [&] { return metal::max(process->ground.clinging, 1.85F * capillary * metal::sqrt(1.0F - under * under) / metal::powr(under, 1.5F)); };
-    arrivals.write(float4(arriving * float(borders.chart(pixel) != 0U), under > 0.0F && !caught() ? clinging() / storm.film : INFINITY, 0.0F), pixel);
+    arrivals.write(float4(arriving * float(borders.chart(pixel) != 0U), under > 0.0F && !caught() ? safe_div(clinging(), storm.film, INFINITY) : INFINITY, 0.0F), pixel);
 }
 
 [[kernel]] void imaging_erosion_begin(metal::array<metal::texture2d<float, metal::access::write>, plane_runoff> made [[texture(0)]],
