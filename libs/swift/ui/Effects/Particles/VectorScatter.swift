@@ -3,7 +3,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import Vector
-public import VectorLayout
+internal import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
