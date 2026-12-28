@@ -23,7 +23,7 @@ public closed record Vignette : IEffect<Vignette> {
     public sealed record Outline(
         [property: Range(0f, 2f)][property: Usual(0.2d, 1.4d)] float Width = 0.8f,
         [property: Range(0f, 2f)][property: Usual(0.2d, 1.4d)] float Height = 0.8f,
-        [property: Range(0f, 1f)] float Roundness = 1f) : Vignette, IDomains<Outline> {
+        float Roundness = 1f) : Vignette, IDomains<Outline> {
         public static Seq<DomainRule<Outline>> Domains { get; } = [
             DomainRule.Of(static (Outline state) => state.Roundness,
                 static state => state.Elliptical ? Scale.Percent.Within(state.Roundness, state.Roundness) : Scale.Percent),

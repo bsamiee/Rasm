@@ -1,7 +1,5 @@
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
-using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -86,16 +84,16 @@ public closed record Measurement {
 
         public Option<Picture> Present { get; init; }
 
-        [Range(0.001f, 1f)][Usual(0.03d, 0.12d)] public float Likeness { get; init; } = 0.06f;
+        public float Likeness { get; init; } = 0.06f;
 
-        [Range(0d, double.Pi / 2d)][Usual(0.35d, 1.05d)] public UnitsNet.Angle Height { get; init; } = UnitsNet.Angle.FromRadians(0.7m);
+        public UnitsNet.Angle Height { get; init; } = UnitsNet.Angle.FromRadians(0.7m);
 
         public Option<(NodaTime.Duration Interval, NodaTime.Duration Settling)> Clip { get; init; }
 
         public bool Shaped => Within.IsSome || Normals.IsSome || Depth.IsSome;
     }
 
-    public sealed record Noise([property: Range(1, 12)] int Levels = 5) : Measurement, IMeasurement<NoiseProfile> {
+    public sealed record Noise(int Levels = 5) : Measurement, IMeasurement<NoiseProfile> {
         public Fraction Smooth { get; init; } = Fraction.Clamped(0.25f);
 
         public float ClippingLevel { get; init; } = float.PositiveInfinity;

@@ -1,6 +1,4 @@
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -112,7 +110,7 @@ public closed record SurfaceReading {
 
         public float Ambient { get; init; }
 
-        [Range(0f, 1f)] public float Aspect { get; init; } = 1f;
+        public float Aspect { get; init; } = 1f;
     }
 
     public sealed record Openness(AmbientOcclusion Search) : SurfaceReading;
@@ -123,7 +121,7 @@ public closed record SurfaceReading {
 
     public sealed record Fitted(
         UnitsNet.Length Reach,
-        [property: Range(1, 256)] int Samples = 32) : SurfaceReading;
+        int Samples = 32) : SurfaceReading;
 
     public sealed record Exposure(Terrain Ground) : SurfaceReading {
         public Seq<(Vector3 Toward, float Light)> Suns { get; init; }
@@ -131,17 +129,17 @@ public closed record SurfaceReading {
 
         public Vector3 Up { get; init; } = Vector3.UnitZ;
 
-        [Range(0d, double.Pi / 2d)] public UnitsNet.Angle Radius { get; init; } = UnitsNet.Angle.FromDegrees(0.2666m);
+        public UnitsNet.Angle Radius { get; init; } = UnitsNet.Angle.FromDegrees(0.2666m);
 
-        [Range(0f, 1f)] public float Falloff { get; init; }
+        public float Falloff { get; init; }
 
-        [Range(1, 4096)][Usual(8d, 256d)] public int Rays { get; init; } = 64;
+        public int Rays { get; init; } = 64;
 
-        [Range(0f, 0.995f)] public float Contrast { get; init; }
+        public float Contrast { get; init; }
 
-        [Range(0d, double.PositiveInfinity)][Usual(0d, 0.05d)] public UnitsNet.Length Lift { get; init; } = UnitsNet.Length.FromCentimeters(1);
+        public UnitsNet.Length Lift { get; init; } = UnitsNet.Length.FromCentimeters(1);
 
-        [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Reach { get; init; } = UnitsNet.Length.FromKilometers(1);
+        public UnitsNet.Length Reach { get; init; } = UnitsNet.Length.FromKilometers(1);
     }
 }
 

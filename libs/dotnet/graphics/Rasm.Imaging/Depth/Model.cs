@@ -1,8 +1,6 @@
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
-using Rasm.Editing.Properties;
 using Rasm.Geometry.Meshes;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -72,7 +70,7 @@ public sealed record ModelBody(MeshBody Mesh) {
 public sealed record ModelSection(params Seq<ScenePlane> Planes) {
     public bool Notched { get; init; }
 
-    [Range(0d, double.PositiveInfinity)][Usual(0d, 0.001d)] public UnitsNet.Length Tolerance { get; init; } = UnitsNet.Length.FromMillimeters(0.1d);
+    public UnitsNet.Length Tolerance { get; init; } = UnitsNet.Length.FromMillimeters(0.1d);
 }
 
 // --- [MODELS]
@@ -118,27 +116,27 @@ public sealed record Model(params Seq<ModelBody> Bodies) {
 public sealed record ModelLayers(Model Model) {
     public Unicolour Tint { get; init; } = Css.White;
 
-    [Range(0f, 1f)] public float Facing { get; init; } = 1f;
+    public float Facing { get; init; } = 1f;
 
-    [Range(0f, float.MaxValue)][Usual(1d, 8d)] public float Rim { get; init; } = 2f;
+    public float Rim { get; init; } = 2f;
 
     public Option<(uint First, uint Count)> Focus { get; init; }
 
-    [Range(0f, 1f)] public float Others { get; init; } = 0.2f;
+    public float Others { get; init; } = 0.2f;
 
-    [Range(0f, 1f)] public float Hidden { get; init; }
+    public float Hidden { get; init; }
 
     public Option<UnitsNet.Length> Fade { get; init; }
 
-    [Range(0f, 1f)][Usual(0d, 0.05d)] public float Bias { get; init; } = 0.001f;
+    public float Bias { get; init; } = 0.001f;
 
     public Option<UnitsNet.Length> Stain { get; init; }
 
-    [Range(0, 4)] public int Ordered { get; init; } = 4;
+    public int Ordered { get; init; } = 4;
 
-    [Range(0f, float.MaxValue)][Usual(0d, 4d)] public float Falloff { get; init; } = 0.5f;
+    public float Falloff { get; init; } = 0.5f;
 
-    [Range(0f, 1f)] public float Rest { get; init; } = 1f;
+    public float Rest { get; init; } = 1f;
 
     public Option<Picture> Nearest { get; init; }
 }

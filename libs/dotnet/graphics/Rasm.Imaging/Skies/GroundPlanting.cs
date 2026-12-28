@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -7,8 +6,7 @@ namespace Rasm.Imaging.Skies;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record GroundPlanting(GroundCover Cover,
-    [property: MaxLength(64)] params Seq<GroundPlant> Plants) {
+public sealed record GroundPlanting(GroundCover Cover, params Seq<GroundPlant> Plants) {
     public static GroundPlanting Lawn { get; } = new(GroundCover.Lawn, GroundPlant.Lawn);
     public static GroundPlanting Meadow { get; } = new(GroundCover.Meadow, GroundPlant.Meadow, GroundPlant.DryGrass);
     public static GroundPlanting Wheat { get; } = new(GroundCover.Field, GroundPlant.Wheat);

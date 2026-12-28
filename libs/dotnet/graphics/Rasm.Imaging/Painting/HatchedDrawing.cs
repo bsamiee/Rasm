@@ -84,13 +84,13 @@ public sealed record HatchedDrawing(
 
 public sealed record HatchFilter(Seq<HatchLayer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
     public Angle Hand { get; init; } = Angle.FromDegrees(45d);
-    [Range(0f, 1f)] public float Following { get; init; } = 1f;
+    public float Following { get; init; } = 1f;
     public FormLead Lead { get; init; } = new();
     public double Smoothing { get; init; } = 1.5d;
-    [Range(0f, 1f)] public float Toning { get; init; }
+    public float Toning { get; init; }
     public Option<(HatchRelief Kind, Picture Picture, float Bend)> Relief { get; init; }
-    [Range(0f, 1f)] public float Contrast { get; init; }
+    public float Contrast { get; init; }
     public Seq<(Option<Picture> Form, Option<Picture> Area)> Grounds { get; init; }
-    [Range(0f, 1f)] public float Slack { get; init; } = 0.5f;
+    public float Slack { get; init; } = 0.5f;
     public uint Seed { get; init; }
 }

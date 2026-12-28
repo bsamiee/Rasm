@@ -69,7 +69,6 @@ public sealed record Glass : IEffect<Glass> {
 
     public WrapMode Down { get; init; } = WrapMode.Mirror;
 
-    [MaxLength(32)]
     public Seq<EffectLamp> Lamps { get; init; }
 
     public Option<EffectReach> Reach(EffectContext context)

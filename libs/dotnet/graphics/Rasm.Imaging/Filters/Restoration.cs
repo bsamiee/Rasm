@@ -1,9 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
-using System.Linq.Expressions;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
@@ -156,14 +154,9 @@ public closed record Dehaze : IEffect<Dehaze> {
 public sealed record DepthVeil(Picture Distances, float Density) : PictureGenerator;
 
 public sealed record NoiseRemoval(
-    [property: Range(0f, 8f)] float Luminance = 1f,
-    [property: Range(0f, 8f)] float Chroma = 2f) : IEffect<NoiseRemoval>, IDomains<NoiseRemoval> {
+    [property: Range(0f, 8f)][property: Usual(0d, 3d)] float Luminance = 1f,
+    [property: Range(0f, 8f)][property: Usual(0d, 3d)] float Chroma = 2f) : IEffect<NoiseRemoval> {
     public static NoiseRemoval Default { get; } = new();
-
-    public static Seq<DomainRule<NoiseRemoval>> Domains { get; } = [
-        .. Seq<Expression<Func<NoiseRemoval, float>>>(static state => state.Luminance, static state => state.Chroma)
-            .Map(static strength => DomainRule.Of(strength, static _ => Scale.Free.Within(0d, 8d) with { Usual = Some((0d, 3d)) })),
-    ];
 
     [Range(1, 12)] public int Levels { get; init; } = 5;
 

@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Cameras;
@@ -43,7 +42,7 @@ public sealed record Accumulation {
 
     public Angle Turn { get; init; } = Angle.FromDegrees(25);
 
-    [Range(0, 16)] public int Rounds { get; init; } = 4;
+    public int Rounds { get; init; } = 4;
 
     public float Settled { get; init; } = 32f;
 }
@@ -99,9 +98,9 @@ public closed record ViewReconstruction {
         uint Frame) : ViewReconstruction {
         public Vector2 Jitter { get; init; }
 
-        [Range(1f, 65535f)] public float Samples { get; init; } = 1f;
+        public float Samples { get; init; } = 1f;
 
-        [Range(1f, 65535f)] public float Settled { get; init; } = 256f;
+        public float Settled { get; init; } = 256f;
     }
 
     public sealed record Accumulated(

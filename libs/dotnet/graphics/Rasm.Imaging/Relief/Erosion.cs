@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Wacton.Unicolour;
@@ -10,14 +9,14 @@ namespace Rasm.Imaging.Relief;
 public sealed record ErosionStorm(
     UnitsNet.Length Rain,
     float Storms) {
-    [Range(0f, 1f)] public float Behind { get; init; }
+    public float Behind { get; init; }
     public Option<Vector3> Up { get; init; }
     public Vector2 Slant { get; init; }
-    [Range(0f, 1f)] public float Scatter { get; init; }
+    public float Scatter { get; init; }
     public UnitsNet.ReciprocalLength Film { get; init; }
     public Option<(UnitsNet.Length Depth, Unicolour Color)> Fall { get; init; }
     public (UnitsNet.Length Right, UnitsNet.Length Down) Push { get; init; }
-    [Range(0f, 100f)] public float Wake { get; init; }
+    public float Wake { get; init; }
 }
 
 public sealed record ErosionGround(
@@ -28,7 +27,7 @@ public sealed record ErosionGround(
 
     // --- [WATER]
 
-    [Range(0f, 8f)] public float Gathering { get; init; }
+    public float Gathering { get; init; }
     public UnitsNet.ReciprocalLength Soaking { get; init; }
     public UnitsNet.Length Drying { get; init; }
     public UnitsNet.Length Clinging { get; init; } = UnitsNet.Length.FromMillimeters(0.05d);
@@ -36,8 +35,8 @@ public sealed record ErosionGround(
 
     // --- [WEAR]
 
-    [Range(0f, 16f)] public float Selectivity { get; init; }
-    [Range(0f, 1f)] public float Beating { get; init; }
+    public float Selectivity { get; init; }
+    public float Beating { get; init; }
     public UnitsNet.Length Rounding { get; init; }
     public float Capacity { get; init; }
     public UnitsNet.ReciprocalLength Abrasion { get; init; }

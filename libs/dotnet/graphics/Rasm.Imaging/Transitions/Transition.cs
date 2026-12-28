@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Film;
@@ -30,7 +29,7 @@ public sealed partial record Transition {
     public Seq<TransitionGuide> Missing(TransitionMoment moment) => Needs.Filter(guide => !moment.Holds(guide)).Strict();
 }
 
-public sealed record TransitionMoment([property: Range(0d, 1d)] float Progress) {
+public sealed record TransitionMoment(float Progress) {
     public uint Frame { get; init; }
 
     public Option<float> Rate { get; init; }

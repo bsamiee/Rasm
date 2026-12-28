@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Masks;
@@ -12,7 +11,7 @@ namespace Rasm.Imaging.Relief;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RegionRule(LevelRange Levels) {
-    [Range(0, 3)] public int Channel { get; init; }
+    public int Channel { get; init; }
     public float Step { get; init; } = float.PositiveInfinity;
     public bool Diagonal { get; init; }
     public Option<int> Capacity { get; init; }
@@ -21,7 +20,7 @@ public sealed record RegionRule(LevelRange Levels) {
 public sealed record RegionStock {
     public Vector3 SpreadMeters { get; init; }
     public Angle Turn { get; init; }
-    [Range(0f, 1f)] public float Tilt { get; init; }
+    public float Tilt { get; init; }
     public UnitsNet.Length Rise { get; init; }
     public uint Seed { get; init; }
 

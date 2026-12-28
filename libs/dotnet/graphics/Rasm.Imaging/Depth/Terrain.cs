@@ -1,7 +1,5 @@
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
-using Rasm.Editing.Properties;
 using Rasm.Geometry.Meshes;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Pixels;
@@ -14,9 +12,9 @@ public sealed record Terrain(
     Picture Heights,
     ScenePlane Plane,
     UnitsNet.Length Width, UnitsNet.Length Length) {
-    [Range(0d, double.PositiveInfinity)] public UnitsNet.Length Rise { get; init; } = UnitsNet.Length.FromMeters(1);
+    public UnitsNet.Length Rise { get; init; } = UnitsNet.Length.FromMeters(1);
 
-    [Range(1, 512)][Usual(64d, 256d)] public int Steps { get; init; } = 192;
+    public int Steps { get; init; } = 192;
 
     public uint Object { get; init; } = 1u;
     public uint Material { get; init; }

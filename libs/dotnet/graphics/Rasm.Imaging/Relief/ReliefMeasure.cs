@@ -1,6 +1,4 @@
-using System.ComponentModel.DataAnnotations;
 using System.Numerics;
-using Rasm.Editing.Properties;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 
@@ -16,10 +14,9 @@ public sealed record ReliefGrid(UnitsNet.Length Width, UnitsNet.Length Height) {
 }
 
 public closed record ReliefSource {
-    public sealed record Heights([property: Range(0, 3)] int Channel = 0) : ReliefSource;
+    public sealed record Heights(int Channel = 0) : ReliefSource;
 
-    public sealed record Normals(
-        [property: Range(0, 32)][property: Usual(0, 4)] int Cycles = 2) : ReliefSource;
+    public sealed record Normals(int Cycles = 2) : ReliefSource;
 }
 
 public sealed record ReliefMesh(
@@ -34,17 +31,16 @@ public closed record ReliefMeasure {
     public sealed record Heights : ReliefMeasure;
 
     public sealed record Normals : ReliefMeasure {
-        [Range(0, 15)]
         public int Halvings { get; init; }
     }
 
-    public sealed record EdgeDistance([property: Range(0f, 1f, MinimumIsExclusive = true)] float Level = 0.5f) : ReliefMeasure;
+    public sealed record EdgeDistance(float Level = 0.5f) : ReliefMeasure;
 
-    public sealed record Variance([property: Range(0, 15)] int Halvings) : ReliefMeasure;
+    public sealed record Variance(int Halvings) : ReliefMeasure;
 
     public sealed record Sky(UnitsNet.Length Radius) : ReliefMeasure {
-        [Range(1, 64)] public Option<int> Directions { get; init; }
-        [Range(1, 256)] public Option<int> Steps { get; init; }
+        public Option<int> Directions { get; init; }
+        public Option<int> Steps { get; init; }
 
         public imaging_relief_sky_view Parameters() => new() { radius = (float)Radius.Meters, slices = (uint)Directions.IfNone(0), steps = (uint)Steps.IfNone(0) };
     }
@@ -64,7 +60,7 @@ public closed record ReliefMeasure {
         public UnitsNet.Angle Turn { get; init; }
         public Option<Picture> Paths { get; init; }
         public Option<UnitsNet.Length> Decay { get; init; }
-        [Range(1, 256)] public int Steps { get; init; } = 16;
+        public int Steps { get; init; } = 16;
         public Option<(Picture Rank, int Channel, bool Highest)> Extreme { get; init; }
     }
 
@@ -80,7 +76,7 @@ public sealed record ReliefMap(ReliefGrid Grid, ReliefMeasure Measure) : ImageFi
     public Option<ReliefMesh> Mesh { get; init; }
 }
 
-public sealed record ReliefPadding(ReliefMesh Mesh, [property: Range(0, 32768)][property: Usual(2, 32)] int Reach = 16) : ImageFilter {
+public sealed record ReliefPadding(ReliefMesh Mesh, int Reach = 16) : ImageFilter {
     public Option<PlaneRole> Role { get; init; }
     public Option<(Picture Painted, Picture Positions, Vector2 Corner)> Tile { get; init; }
 }

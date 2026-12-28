@@ -71,7 +71,6 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
     [Usual(0d, 1d)]
     public float Wear { get; init; }
 
-    [MaxLength(4)]
     public Seq<Clip> Drives { get; init; }
 
     public Option<string> Wall { get; init; }

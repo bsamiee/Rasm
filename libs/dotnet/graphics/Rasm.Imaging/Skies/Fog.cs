@@ -1,7 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -25,12 +24,8 @@ public closed record Fog : IEffect<Fog> {
     }
 
     public sealed record Depth(
-        [property: Range(0d, double.PositiveInfinity)][property: Usual(0d, 1d)] float Variation = 0f, int Seed = 0) : Fog, IDomains<Depth> {
-        public static Seq<DomainRule<Depth>> Domains { get; } = [
-            DomainRule.Of(static (Depth state) => state.Density.Value, static _ => Scale.Free.Within(0d, 20d) with { Usual = Some((0d, 3d)) }),
-        ];
-
-        [Range(0d, 20d)] public Varying<float> Density { get; init; } = 1f;
+        [property: Range(0d, double.PositiveInfinity)][property: Usual(0d, 1d)] float Variation = 0f, int Seed = 0) : Fog {
+        [Range(0d, 20d)][Usual(0d, 3d)] public Varying<float> Density { get; init; } = 1f;
         public UnitsNet.Length Start { get; init; }
         [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)]
         public UnitsNet.Length Visibility { get; init; } = UnitsNet.Length.FromMeters(300);

@@ -66,7 +66,7 @@ public sealed record Outlines(params Seq<ContourLine> Lines) : ImageFilter {
     public Option<LensProjection> Lens { get; init; }
     public Vector4 Paper { get; init; }
     public Option<Picture> Under { get; init; }
-    [Range(0d, 1d)] public float Kept { get; init; } = 1f;
+    public float Kept { get; init; } = 1f;
     public Option<(PixelExtent Extent, System.Drawing.Point Origin)> Window { get; init; }
 }
 
@@ -243,7 +243,7 @@ public sealed record InkLines : IEffect<InkLines> {
 }
 
 public sealed record CoherentLines(float Width, float Threshold, float Softness, float Coherence, Vector4 Ink, Vector4 Paper, Gamut Working, double Smoothing = 1.5d) : ImageFilter {
-    [Range(0d, 65504d)] public float Fill { get; init; }
+    public float Fill { get; init; }
     public Option<Picture> Form { get; init; }
 }
 

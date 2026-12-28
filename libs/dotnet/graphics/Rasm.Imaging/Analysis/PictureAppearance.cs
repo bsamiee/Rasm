@@ -144,13 +144,13 @@ public sealed record AppearanceSearch {
 
     public static AppearanceSearch Default { get; } = new();
 
-    [Range(0f, float.MaxValue)] public float Color { get; init; } = 1f;
+    public float Color { get; init; } = 1f;
 
-    [Range(0f, float.MaxValue)] public float Texture { get; init; } = 2f;
+    public float Texture { get; init; } = 2f;
 
-    [Range(0f, 8f)] public float Stops { get; init; } = 1f;
+    public float Stops { get; init; } = 1f;
 
-    [Range(0f, 1f)] public float Tint { get; init; } = 0.15f;
+    public float Tint { get; init; } = 0.15f;
 
     [Range(0f, 0.9f)] public float Unmatched { get; init; }
 

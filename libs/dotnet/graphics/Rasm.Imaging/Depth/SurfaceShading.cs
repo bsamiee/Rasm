@@ -301,13 +301,13 @@ public sealed record TriplanarTexture(
 
     public bool Signed { get; init; }
 
-    [Range(1f, 32f)][Usual(1d, 16d)] public float Sharpness { get; init; } = 4f;
+    public float Sharpness { get; init; } = 4f;
 
-    [Range(0f, 1f)] public float Shifting { get; init; }
+    public float Shifting { get; init; }
 
-    [Range(0f, 1f)] public float Turning { get; init; }
+    public float Turning { get; init; }
 
-    [Range(1f, 16f)][Usual(1d, 8d)] public float Blend { get; init; } = 4f;
+    public float Blend { get; init; } = 4f;
 
     public Option<uint> Material { get; init; }
     public int Seed { get; init; }
