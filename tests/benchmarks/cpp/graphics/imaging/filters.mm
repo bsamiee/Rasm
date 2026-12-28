@@ -8,6 +8,8 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <numbers>
+#include <ranges>
 #include <span>
 #include <string>
 #include <utility>
@@ -20,7 +22,9 @@
 
 extern "C" {
 #include "graphics/imaging/filters/blur.h"
+#include "graphics/imaging/filters/convolution.h"
 #include "graphics/imaging/filters/edges.h"
+#include "graphics/shading/textures.h"
 }
 
 namespace bench::imaging {
@@ -106,6 +110,47 @@ auto smeared(bool turning, float dispersion) {
     };
 }
 
+auto correlated(std::vector<imaging_correlation_filter> filters, std::vector<float> weights, imaging_correlation_joining joining, std::function<bool(std::span<const Texel>)> holds) {
+    struct Bank {
+        std::vector<imaging_correlation_filter> filters;
+        std::vector<float> weights;
+        imaging_correlation correlation;
+    };
+
+    const auto bank = std::make_shared<Bank>(Bank{.filters = std::move(filters), .weights = std::move(weights), .correlation = {}});
+    bank->correlation = {
+        .filters = bank->filters.data(),
+        .filter_count = bank->filters.size(),
+        .weights = bank->weights.data(),
+        .weight_count = bank->weights.size(),
+        .joining = joining,
+        .gain = 1.0F,
+        .across = metal_wrap_mode_code_clamp,
+        .down = metal_wrap_mode_code_clamp
+    };
+    return [bank, holds = std::move(holds)](const benchmark::State&) -> Work {
+        return {
+            .planner = graphics::scheduling::planner_of(imaging_correlation_plan),
+            .record = std::shared_ptr<const void>{bank, &bank->correlation},
+            .picture = imaging_correlation_role_answer,
+            .given = {{.role = imaging_correlation_role_picture, .texel = painted}},
+            .holds = holds
+        };
+    };
+}
+
+constexpr auto square(std::uint32_t side) -> imaging_correlation_filter {
+    return {.width = side, .height = side, .left = -static_cast<std::int32_t>(side / 2U), .top = -static_cast<std::int32_t>(side / 2U)};
+}
+
+auto cone(std::uint32_t side) -> std::vector<float> {
+    const auto middle = 0.5F * static_cast<float>(side - 1U);
+    const auto height = [=](std::uint32_t at) { return 1.0F + middle - std::hypot(static_cast<float>(at % side) - middle, static_cast<float>(at / side) - middle) / std::numbers::sqrt2_v<float>; };
+    const auto taps = std::views::indices(side * side) | std::views::transform(height);
+    const auto total = std::ranges::fold_left(taps, 0.0F, std::plus{});
+    return taps | std::views::transform([=](float tap) { return tap / total; }) | std::ranges::to<std::vector>();
+}
+
 auto contoured(const benchmark::State&) -> Work {
     constexpr std::uint32_t side = 64U;
 
@@ -160,6 +205,16 @@ auto register_filters(const std::expected<std::shared_ptr<Bench_context>, std::s
     add("imaging/path_blur/straight", smeared(false, 0.0F));
     add("imaging/path_blur/parted", smeared(false, 1.0F));
     add("imaging/path_blur/turning", smeared(true, 0.0F));
+    std::ranges::for_each(std::array{3U, 9U, 15U}, [&](std::uint32_t side) {
+        add("imaging/correlation/square/" + std::to_string(side), correlated({square(side)}, cone(side), imaging_correlation_joining_sum, unchanged));
+        add("imaging/correlation/parted/" + std::to_string(side),
+            correlated({square(side)}, std::vector(std::size_t{side} * side, 1.0F / static_cast<float>(side * side)), imaging_correlation_joining_sum, unchanged));
+    });
+    add("imaging/correlation/gradients",
+        correlated({square(3U), square(3U)},
+            {-3.0F, 0.0F, 3.0F, -10.0F, 0.0F, 10.0F, -3.0F, 0.0F, 3.0F, -3.0F, -10.0F, -3.0F, 0.0F, 0.0F, 0.0F, 3.0F, 10.0F, 3.0F},
+            imaging_correlation_joining_norm,
+            [](std::span<const Texel> texels) static { return std::ranges::all_of(texels, [](const Texel& texel) static { return std::abs(float{texel.lanes[0]}) <= 0.02F; }); }));
     add("imaging/contours/parted", contoured);
 }
 

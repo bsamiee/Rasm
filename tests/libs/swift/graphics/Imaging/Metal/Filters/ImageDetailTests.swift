@@ -8,7 +8,7 @@ internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.gpu) struct ImageConvolutionTests {
+@Suite(.gpu) struct ImageDetailTests {
     @Test(arguments: [(false, Float(0.65)), (true, Float(0.25))]) func addsTheDetailOfAPictureToASmallerEstimate(isDenoised: Bool, speck: Float) async throws {
         let device = try GPU.current.device
         let gray = { (value: Float) in SIMD4<Float>(value, value, value, 1) }
@@ -16,7 +16,7 @@ internal import Testing
         let reference = try device.texture(.rgba32, 2, 2) { _, _ in gray(0.5) }
         let estimate = try device.texture(.rgba32, 2, 2) { _, _ in gray(0.25) }
         let output = try device.output(.rgba32, 8, 8)
-        _ = try await Renderer.shared(for: device).run(ImageConvolution.restoringDetail(of: source, from: reference, to: estimate, into: output, isDenoised: isDenoised))
+        _ = try await Renderer.shared(for: device).run(ImageDetail.restored(of: source, from: reference, to: estimate, into: output, isDenoised: isDenoised))
         let pixels = try output.raster(.rgba32)
         expectNoDifference([pixels[4, 4], pixels[0, 0]].map(\.x).map { value in (value * 1_000).rounded() / 1_000 }, [speck, 0.25])
     }

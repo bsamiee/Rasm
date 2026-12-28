@@ -8,35 +8,6 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum ImageEdges: Sendable {
-    public enum Magnitude: Sendable {
-        case maximum
-        case rootSumOfSquares
-    }
-
-    public static func response(of source: any MTLTexture, operators: [ImageConvolution], magnitude: Magnitude, gain: Float, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.requireMatchingExtent([source], target)
-        let bank = ImageConvolution.sharingWindow(operators)
-        let weights = bank.flatMap(\.weights)
-        try RenderingError.require(gain.isFinite && operators.dropFirst().allSatisfy { held in held.across == operators[0].across && held.down == operators[0].down }, .parameters)
-        try RenderingError.require(weights.count <= Convolution.tapLimit, .capacity(weights.count, limit: Convolution.tapLimit))
-        let strongest: UInt32 =
-            switch magnitude {
-            case .maximum: 1
-            case .rootSumOfSquares: 0
-            }
-        return switch (bank.first, UInt32(exactly: bank.count)) {
-        case (let first?, let count?):
-            [
-                try first.sweep(
-                    weights: target.device.buffer(copying: weights.span), into: target, reading: source, function: "imaging_edge_response",
-                    parameters: .value(imaging_edge_filters(window: first.window, count: count, strongest: strongest, gain: gain)))
-            ]
-        default: throw .unmet(.parameters)
-        }
-    }
-}
-
 @MemberwiseInit(.public) public struct ImageContours: Sendable {
     public enum Mark: Sendable {
         case mask(any MTLTexture, above: Float)

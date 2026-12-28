@@ -26,11 +26,7 @@
 extern "C" {
 #include "graphics/imaging/camera/bloom.h"
 #include "graphics/imaging/camera/vignetting.h"
-#include "graphics/imaging/filters/convolution.h"
-#include "graphics/imaging/filters/edges.h"
 #include "graphics/imaging/filters/local_tone.h"
-#include "graphics/imaging/painting/kuwahara.h"
-#include "graphics/imaging/painting/region_mask.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 }
@@ -47,87 +43,10 @@ using test::metal::Step;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr MTLSize tile_group{.width = 32U, .height = 8U, .depth = 1U};
-constexpr float sector_uniformity = 2.0F;
-
-constexpr std::array<std::int64_t, 3> convolution_sides{3, 9, 15};
-constexpr std::array<std::int64_t, 2> edge_filter_counts{2, 4};
 constexpr std::array<std::int64_t, 2> bloom_levels{4, 8};
 constexpr std::array<std::int64_t, 1> timing_bloom_levels{8};
-constexpr std::array<std::int64_t, 3> sector_radii{4, 8, 12};
-
-constexpr std::array<float, 18> scharr_gradients{
-    3.0F / 32.0F,
-    0.0F,
-    -3.0F / 32.0F,
-    10.0F / 32.0F,
-    0.0F,
-    -10.0F / 32.0F,
-    3.0F / 32.0F,
-    0.0F,
-    -3.0F / 32.0F,
-    3.0F / 32.0F,
-    10.0F / 32.0F,
-    3.0F / 32.0F,
-    0.0F,
-    0.0F,
-    0.0F,
-    -3.0F / 32.0F,
-    -10.0F / 32.0F,
-    -3.0F / 32.0F
-};
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-constexpr auto centered(std::uint32_t width, std::uint32_t height) noexcept -> Convolution {
-    return Convolution{
-        .width = width,
-        .height = height,
-        .origin_x = -static_cast<std::int32_t>(width / 2U),
-        .origin_y = -static_cast<std::int32_t>(height / 2U),
-        .across = metal_wrap_mode_code_clamp,
-        .down = metal_wrap_mode_code_clamp
-    };
-}
-
-auto gaussian_of(std::uint32_t reach, float sigma) -> std::vector<float> {
-    const auto weights = std::views::iota(-static_cast<std::int32_t>(reach), static_cast<std::int32_t>(reach) + 1)
-                         | std::views::transform([sigma](std::int32_t tap) { return std::exp(-0.5F * std::pow(static_cast<float>(tap) / sigma, 2.0F)); })
-                         | std::ranges::to<std::vector>();
-    const float total = std::ranges::fold_left(weights, 0.0F, std::plus{});
-    return weights | std::views::transform([total](float weight) { return weight / total; }) | std::ranges::to<std::vector>();
-}
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
-
-auto convolution_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    const auto side = static_cast<std::uint32_t>(state.range(2));
-    const Convolution window = centered(side, side);
-    const std::uint32_t reach = side / 2U;
-    const auto row = gaussian_of(reach, std::max(0.5F, static_cast<float>(reach) / 3.0F));
-    const auto weights =
-        std::views::indices(row.size() * row.size()) | std::views::transform([&row](std::size_t at) { return row[at / row.size()] * row[at % row.size()]; }) | std::ranges::to<std::vector>();
-    return lift(
-        [&](id<MTLBuffer> settings, id<MTLBuffer> taps) {
-            return filter_of(harness, extent, {.entry = "imaging_correlation", .buffers = {{.index = 0, .buffer = settings}, {.index = 2, .buffer = taps}}, .threadgroup = tile_group}, {});
-        },
-        harness.upload(std::views::single(window)),
-        harness.upload(weights));
-}
-
-auto edge_response_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    const auto filters = static_cast<std::uint32_t>(state.range(2));
-    const imaging_edge_filters record{.window = centered(3U, 3U), .count = filters, .strongest = 0U, .gain = 1.0F};
-    const auto weights = std::views::indices(filters * 9U) | std::views::transform([](std::size_t at) { return scharr_gradients[at % scharr_gradients.size()]; }) | std::ranges::to<std::vector>();
-    return lift(
-        [&](id<MTLBuffer> settings, id<MTLBuffer> taps) {
-            return filter_of(harness, extent, {.entry = "imaging_edge_response", .buffers = {{.index = 0, .buffer = settings}, {.index = 2, .buffer = taps}}, .threadgroup = tile_group}, {});
-        },
-        harness.upload(std::views::single(record)),
-        harness.upload(weights));
-}
 
 auto bloom_workload(const Compute_harness& harness, const benchmark::State& state, Commit_mode mode) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
@@ -172,50 +91,6 @@ auto bloom_workload(const Compute_harness& harness, const benchmark::State& stat
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         image_of(harness, extent, 0U),
         image_of(harness, extent, 1U));
-}
-
-auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    const auto radius = static_cast<float>(state.range(2));
-    const auto reach = static_cast<std::uint32_t>(std::ceil(3.0F * sector_uniformity));
-    const Convolution across = centered((2U * reach) + 1U, 1U);
-    const Convolution down = centered(1U, (2U * reach) + 1U);
-    return lift(
-        [&](id<MTLBuffer> across_window,
-            id<MTLBuffer> down_window,
-            id<MTLBuffer> blur,
-            id<MTLBuffer> settings,
-            id<MTLBuffer> brush,
-            id<MTLTexture> tensor,
-            id<MTLTexture> row,
-            id<MTLTexture> smooth,
-            id<MTLTexture> paint,
-            id<MTLTexture> output) {
-            const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
-                return {
-                    kernel({.entry = "imaging_structure_tensor"}, extent, tensor, {source}),
-                    kernel({.entry = "imaging_correlation", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, row, {tensor}, {across_window}),
-                    kernel({.entry = "imaging_correlation", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, smooth, {row}, {down_window}),
-                    kernel({.entry = "kuwahara_sectors", .constants = {{.index = region_constant_numbers, .value = 0U}, {.index = region_constant_labels, .value = 0U}}},
-                        extent,
-                        paint,
-                        {source, smooth},
-                        {settings}),
-                    kernel({.entry = "brush_resolve"}, extent, output, {source, paint, smooth}, {brush})
-                };
-            };
-            return sampled_workload(harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, frame);
-        },
-        harness.upload(std::views::single(across)),
-        harness.upload(std::views::single(down)),
-        harness.upload(gaussian_of(reach, sector_uniformity)),
-        harness.upload(std::views::single(Kuwahara_sectors_parameters{.radius = uniform_varying(radius), .sharpness = 8.0F, .eccentricity = 1.0F, .finish = {}})),
-        harness.upload(std::views::single(Brush_resolve_parameters{.finish = {}, .impasto = 1.0F, .length = 2.0F * radius, .bristle = std::max(1.0F, radius / 4.0F)})),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
 auto local_tone_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
@@ -311,11 +186,8 @@ auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::st
     const auto full_hd = [&](std::string_view name, auto build, Parameter parameter) {
         sized(*benchmark::RegisterBenchmark(std::string{name}, [context, build](benchmark::State& state) { workload_case(state, context, build); }), full_hd_only, parameter);
     };
-    register_workload(context, "imaging/filters/convolution", convolution_workload, Parameter{.name = "side", .values = convolution_sides});
-    register_workload(context, "imaging/optics/edge_response", edge_response_workload, Parameter{.name = "filters", .values = edge_filter_counts});
     register_workload(context, "imaging/optics/bloom", std::bind_back(bloom_workload, Commit_mode::unmeasured), Parameter{.name = "levels", .values = bloom_levels});
     full_hd("imaging/optics/bloom/pass_timing", std::bind_back(bloom_workload, Commit_mode::pass_timestamps), {.name = "levels", .values = timing_bloom_levels});
-    full_hd("imaging/optics/kuwahara/sectors", kuwahara_sectors_workload, {.name = "radius", .values = sector_radii});
     register_workload(context, "imaging/optics/local_tone", local_tone_workload);
     register_workload(context, "imaging/optics/lens_program", lens_program_workload);
 }

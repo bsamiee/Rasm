@@ -64,40 +64,6 @@ auto following(imaging_contour_line& line, const field_node& node, const field_c
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A bank of filters answers with its strongest filter or the root of the sum of their squares", "[gpu][optics]") {
-    const auto [strongest, expected] = GENERATE(table<std::uint32_t, float>({{0U, 10.0F}, {1U, 8.0F}}));
-    CAPTURE(strongest);
-    constexpr NSUInteger side = 7;
-    constexpr NSUInteger middle = side / 2;
-    constexpr auto taps = 9UZ;
-    with_image(side, side, [&](const Image& image) {
-        const auto dot = image.plane(side, side, [](NSUInteger x, NSUInteger y) static {
-            const float light = x == middle && y == middle ? 1.0F : 0.0F;
-            return std::array{light, light, light, 1.0F};
-        });
-        const imaging_edge_filters filters{
-            .window = {.width = 3U, .height = 3U, .origin_x = -1, .origin_y = -1, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp},
-            .count = 2U,
-            .strongest = strongest,
-            .gain = 2.0F
-        };
-        std::array<float, 2 * taps> weights{};
-        std::ranges::fill(weights | std::views::take(taps), 3.0F);
-        std::ranges::fill(weights | std::views::drop(taps), -4.0F);
-        const auto actual = image.pass(
-            {.entry = "imaging_edge_response",
-                .buffers = {{.index = 0, .buffer = image.uniform(filters)}, {.index = 2, .buffer = checked(image.gpu.upload(weights))}},
-                .textures = {{.index = 1, .texture = dot}},
-                .threadgroup = MTLSizeMake(4, 2, 1)});
-        image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& texel) {
-            CAPTURE(x, y);
-            const bool near = x + 1 >= middle && x <= middle + 1 && y + 1 >= middle && y <= middle + 1;
-            const float answer = near ? expected : 0.0F;
-            CHECK_THAT(texel, Catch::Matchers::RangeEquals(std::array{answer, answer, answer, 1.0F}, test::Tolerance{1e-5}));
-        });
-    });
-}
-
 TEST_CASE("A traced edge is one pixel wide and goes on where it fades, as far as its rounds reach", "[gpu][optics]") {
     const auto [rounds, whole] = GENERATE(table<std::uint32_t, bool>({{0U, false}, {4U, true}}));
     CAPTURE(rounds);

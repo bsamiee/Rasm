@@ -177,33 +177,6 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     output.write(float4(float3(crests.read(position).r > 0.75F), 1.0F), position);
 }
 
-[[host_name("imaging_edge_response")]] [[kernel]] void edge_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant imaging_edge_filters& filters [[buffer(0)]],
-    const device float* weights [[buffer(2)]],
-    const uint2 local [[thread_position_in_threadgroup]],
-    const uint2 size [[threads_per_threadgroup]]) {
-    struct Answers {
-        float3 sum;
-        float3 held;
-    };
-
-    threadgroup float4 tile[convolution::tile_texels];
-    const uint2 position = grid_position();
-    const uint taps = filters.window.width * filters.window.height;
-    const bool strongest = filters.strongest != 0U;
-    const auto answered = [&](const auto read) {
-        const Answers all = fold(Steps<uint(convolution_tap_limit)>(filters.count * taps), Answers{float3(0.0F), float3(0.0F)}, [&](const uint index, const Answers state) {
-            const uint tap = index % taps;
-            const float3 sum = metal::fma(read(uint2(tap % filters.window.width, tap / filters.window.width)).rgb, float3(weights[index]), state.sum);
-            const auto joined = [&] { return strongest ? metal::max(state.held, metal::abs(sum)) : metal::fma(sum, sum, state.held); };
-            return tap + 1U < taps ? Answers{sum, state.held} : Answers{float3(0.0F), joined()};
-        });
-        return float4((strongest ? all.held : metal::fast::sqrt(all.held)) * filters.gain, 1.0F);
-    };
-    output.write(convolution::windowed(tile, filters.window, input, position, local, size, answered), position);
-}
-
 [[host_name("imaging_edge_matte")]] [[kernel]] void edge_matte(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], constant Edge_matte& edge [[buffer(0)]]) {
     const uint2 position = grid_position();

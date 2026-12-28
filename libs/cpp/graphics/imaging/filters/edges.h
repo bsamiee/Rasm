@@ -1,6 +1,5 @@
 #pragma once
 
-#include "convolution.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/keying.h"
 #include "graphics/imaging/masks/selection.h"
@@ -47,13 +46,6 @@ typedef struct SUBJECT(pattern) imaging_edge_trace {
     float high PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Height of a step that begins an edge") USUAL(0.05F, 0.4F);
     uint32_t rounds PARAMETER(parameter_unit_one, 0U, 64U, "Times faint edges are followed on from those that began one, each time across a tile of 16 pixels. 0 for the latter alone") USUAL(1U, 8U);
 } imaging_edge_trace;
-
-typedef struct imaging_edge_filters {
-    Convolution window MEANING("Window all the filters share. A smaller filter lies in it with taps of 0 around its own");
-    uint32_t count MEANING("Filters, whose taps together stay within the limit of one convolution");
-    uint32_t strongest MEANING("1 for the strongest answer of the filters, 0 for the root of the sum of their squares");
-    float gain;
-} imaging_edge_filters;
 
 // --- [CONTOURS]
 
@@ -127,7 +119,6 @@ typedef struct Adaptive_sharpen_parameters {
 
 static_assert(sizeof(imaging_edge_source) == 16U && alignof(imaging_edge_source) == 4U);
 static_assert(sizeof(imaging_edge_trace) == 32U && alignof(imaging_edge_trace) == 4U);
-static_assert(sizeof(imaging_edge_filters) == 36U && alignof(imaging_edge_filters) == 4U);
 static_assert(sizeof(imaging_contour_line) == 44U && alignof(imaging_contour_line) == 4U && __builtin_offsetof(imaging_contour_line, width) == 16U);
 static_assert(sizeof(imaging_contour_sheet) == 108U && alignof(imaging_contour_sheet) == 4U && __builtin_offsetof(imaging_contour_sheet, canvas) == 72U);
 static_assert(__builtin_offsetof(imaging_contour_sheet, paper) == 88U && sizeof(imaging_contour_search) == 20U && alignof(imaging_contour_search) == 4U);
