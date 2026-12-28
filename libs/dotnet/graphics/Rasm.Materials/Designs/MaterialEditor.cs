@@ -198,7 +198,7 @@ public static class MaterialEditor {
                 Weight = rows.Weight.ToOption().Map<Func<MaterialDesign, MaterialRow, float>>(_ => (_, row) => rows.Weights(row.Design).Bind(shares => shares.Rows.At(row.Number)).Map(static share => (float)share.Part).IfNone(0f)),
                 Added = Row.Choose<MaterialDesign, Option<MaterialPreset>>("Add", _ => record.Presets.IsEmpty ? [None] : record.Presets.Map(static preset => Some(preset)),
                     (held, preset) => held.Edit(MaterialEdit.Stated($"{list}[]", ("base", MaterialEdit.Text(preset.Map(static chosen => chosen.Name)))))) with {
-                    Face = (_, preset) => new Item<Option<MaterialPreset>>(preset.Map(static chosen => chosen.Title).IfNone(record.Title)) { Section = preset.Map(static chosen => chosen.Family) },
+                    Face = (_, preset) => new Item<Option<MaterialPreset>>(preset.Map(static chosen => chosen.Title).IfNone(record.Title)) { Section = preset.Bind(static chosen => chosen.Family) },
                 },
             };
 

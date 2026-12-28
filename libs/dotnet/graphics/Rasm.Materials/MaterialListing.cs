@@ -74,7 +74,7 @@ public sealed record MaterialPreset<TRecord> where TRecord : unmanaged {
     public string Name { get; }
 
     public string Title => Stated.Title;
-    public string Family => Stated.Family;
+    public Option<string> Family => Stated.Family;
 
     [Description("Where its numbers come from")]
     public Option<string> Source => Stated.Source;
@@ -316,7 +316,7 @@ internal sealed record MaterialPlace(MaterialParameter Parameter, int Offset) {
 internal sealed record MaterialPreset {
     public string Name { get; init; } = "";
     public string Title { get; init; } = "";
-    public string Family { get; init; } = "";
+    public Option<string> Family { get; init; }
     public Option<string> Source { get; init; }
     public Seq<string> Synonyms { get; init; }
     public Option<PictureAppearance> Appearance { get; init; }
@@ -339,7 +339,7 @@ internal sealed record MaterialRecord(string Name, string Title, int Size) {
     public Option<material_role> Role { get; init; }
 
     public string Meaning { get; init; } = "";
-    public string Family { get; init; } = "";
+    public Option<string> Family { get; init; }
     public Option<parameter_subject> Subject { get; init; }
     public Seq<string> Synonyms { get; init; }
 
@@ -456,7 +456,7 @@ public sealed record MaterialListing {
 
     private static JsonObject Formed(JsonObject stage) => new() { ["formed"] = new JsonArray(stage) };
 
-    private ListedMaterial Listed(MaterialPreset stated, string name, Option<material_role> role, (Option<string> Kind, string Family) held, JsonObject design, MaterialLooks.Look? look)
+    private ListedMaterial Listed(MaterialPreset stated, string name, Option<material_role> role, (Option<string> Kind, Option<string> Family) held, JsonObject design, MaterialLooks.Look? look)
         => new(name, stated.Title) {
             Role = role, Kind = held.Kind, Family = held.Family, Source = stated.Source, Terms = stated.Synonyms, Design = design.ToJsonString(),
             Appearance = look is null ? stated.Appearance : Looks.Own(role, look.Appearance),
