@@ -5,6 +5,7 @@ from math import floor, log10
 from typing import Final, TYPE_CHECKING
 
 from idprop.types import IDPropertyArray
+import msgspec
 import numpy
 
 from rasm.bindings.listing import Choice
@@ -51,7 +52,10 @@ def plain_value(held: object, /) -> object:
 
 
 def hold(holder: BpyStruct, key: str, control: Control, value: Value, usual: Value, unit: float, /) -> None:
-    """Writes a control on a holder, with its limits, menu and meaning, and its usual value as the one Blender resets to."""
+    """Writes a control on a holder, with its limits, menu and meaning, and its usual value as the one Blender resets to. A choice the listing no longer has stays, named as lost in the menu."""
+    listed = {case.name for case in control.cases}
+    lost = dict.fromkeys(name for name in (value, usual) if isinstance(name, str) and listed and not control.entries and name not in listed)
+    control = msgspec.structs.replace(control, cases=(*control.cases, *(Choice(name=name, value=-1, title=f"{label(name)}, no longer listed") for name in lost)))
     held, standard = _property(control, value, unit), _property(control, usual, unit)
     if isinstance(standard, tuple) and not isinstance(held, tuple):
         held = (held,) * len(standard)

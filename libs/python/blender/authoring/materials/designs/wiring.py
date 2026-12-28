@@ -129,8 +129,10 @@ class Text(msgspec.Struct, frozen=True, eq=False):
         listing, document = design.library.listing, design.document
 
         def whole() -> Mapping[str, Text]:
-            chains, shared = dict[str, Text](), _record(document.get("fields"))
-            main = _Reader(listing, {**listing.chains, **_record(document.get("chains"))}, chains, shared, shared).read(document.get("formed"), document.get("weathered"))
+            chains, shared, definitions = dict[str, Text](), _record(document.get("fields")), {**listing.chains, **_record(document.get("chains"))}
+            fields = dict.fromkeys((*shared, *(name for held in definitions.values() for name in _record(_record(held).get("fields")))))
+            called = distinct_names(zip(fields, fields), most=63)
+            main = _Reader(listing, definitions, chains, shared, shared, called).read(document.get("formed"), document.get("weathered"))
             return {**chains, "": main}
 
         return catch(whole, exception=LookupError)().map_error(partial(Fault.of, Reason.INVALID, "material design"))
@@ -138,18 +140,19 @@ class Text(msgspec.Struct, frozen=True, eq=False):
     @staticmethod
     def of_stage(listing: Listing, document: Mapping[str, object], /) -> "Text":
         """Reads one stage with the fields it states in line."""
-        return _Reader(listing, {}, {}, {}, {}).read([document], None)
+        return _Reader(listing, {}, {}, {}, {}, {}).read([document], None)
 
 
 @dataclasses.dataclass(slots=True, eq=False)
 class _Reader:
-    """Walks the rows of a design or a chain. `shared` holds the fields of the whole design, and `fields` those the chain states itself."""
+    """Walks the rows of a design or a chain. `shared` holds the fields of the whole design, `fields` those the chain states itself, and `called` the name each has on a node, whose label and sockets Blender cuts at 63 bytes."""
 
     listing: Listing
     definitions: Mapping[str, object]
     chains: dict[str, Text]
     shared: Mapping[str, object]
     fields: Mapping[str, object]
+    called: Mapping[str, str]
     prefix: str = ""
     titled: Mapping[str, str] = MappingProxyType({})
     holds: dict[str, Step | Laying] = dataclasses.field(default_factory=dict)
@@ -165,7 +168,7 @@ class _Reader:
             self.field(name, "")
         relief = self.surface(first, start, None)
         surface = self.surface(second, "weathered", relief)
-        borrowed = tuple(name for place, name in self.names.items() if self.prefix and name and place.startswith("fields."))
+        borrowed = tuple(place.removeprefix("fields.") for place, name in self.names.items() if self.prefix and name and place.startswith("fields."))
         roles = {place: held.stage.role if isinstance(held, Step) else held.role for place, held in self.holds.items()}
         return Text(Wiring(roles=roles, names=self.names, sources=self.sources, paused=frozenset(self.paused), surface=surface, relief=None if self.prefix else relief), self.holds, borrowed)
 
@@ -174,7 +177,7 @@ class _Reader:
         if name not in self.chains:
             definition = self.definitions[name]
             held = {"stages": definition} if isinstance(definition, list) else _record(definition)
-            self.chains[name] = _Reader(self.listing, self.definitions, self.chains, self.shared, _record(held.get("fields")), f"chains.{name}.").read(held.get("stages"), None)
+            self.chains[name] = _Reader(self.listing, self.definitions, self.chains, self.shared, _record(held.get("fields")), self.called, f"chains.{name}.").read(held.get("stages"), None)
         return self.chains[name]
 
     def surface(self, held: object, place: str, before: str | None, /) -> str | None:
@@ -197,12 +200,12 @@ class _Reader:
             constant = isinstance(own, Step) and own.stage.name == CONSTANT == given.get("stage")
             held = Step(place=place, stage=self.listing.stages[CONSTANT], document=given).values.get("value") if constant else None
             if held is None:
-                taken[socket] = self.field(field, f"{place}.fields.{socket}")
+                taken[self.called[socket]] = self.field(field, f"{place}.fields.{socket}")
             else:
-                values[socket] = plain(held)
-        times = msgspec.convert(repeat.get("times", 1), int, strict=False)
+                values[self.called[socket]] = plain(held)
+        times, counter = msgspec.convert(repeat.get("times", 1), int, strict=False), str(repeat.get("field", ""))
         wears = all(laid.wiring.roles[step] is Role.WEAR for step in laid.wiring.steps)
-        return self.put(place, str(row.get("name", "")), Laying(chain=name, role=Role.WEAR if wears else Role.SUBSTANCE, values=values, times=times, counter=str(repeat.get("field", ""))), taken)
+        return self.put(place, str(row.get("name", "")), Laying(chain=name, role=Role.WEAR if wears else Role.SUBSTANCE, values=values, times=times, counter=self.called.get(counter, counter)), taken)
 
     def field(self, held: object, place: str, /) -> str:
         """Place of a field, one stated in line or by its name."""
@@ -210,7 +213,7 @@ class _Reader:
             return self.described(_record(held), place, "", {})
         own = held in self.fields
         at = f"{self.prefix if own else ''}fields.{held}"
-        return at if at in self.holds else self.described(_record((self.fields if own else self.shared)[held]), at, held, {})
+        return at if at in self.holds else self.described(_record((self.fields if own else self.shared)[held]), at, self.called[held], {})
 
     def described(self, row: Mapping[str, object], place: str, name: str, taken: dict[str, str], /) -> str:
         """Reads a stage or a field with every field it follows and reads, and every surface it names."""
@@ -249,13 +252,14 @@ def followers(document: Mapping[str, object], path: str = "", /) -> Iterator[tup
                 yield from followers(row, place)
 
 
-def distinct_names[T](rows: Iterable[tuple[T, str]], /) -> Mapping[T, str]:
-    """Names a design accepts, without dots and brackets, a repeated one told apart by a number."""
+def distinct_names[T](rows: Iterable[tuple[T, str]], /, *, most: int) -> Mapping[T, str]:
+    """Names a design accepts, without dots and brackets, a repeated one told apart by a number, none longer than the bytes Blender holds of it."""
     taken = set[str]()
 
     def named(text: str, /) -> str:
         stem = text.translate(str.maketrans(".[]", "___")).strip() or "_"
-        name = next(name for index in count(1) if (name := stem if index == 1 else f"{stem}_{index}") not in taken)
+        ends = ("" if index == 1 else f"_{index}" for index in count(1))
+        name = next(name for end in ends if (name := stem.encode()[: most - len(end)].decode(errors="ignore") + end) not in taken)
         taken.add(name)
         return name
 

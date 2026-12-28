@@ -219,7 +219,7 @@ def show_design_control(call: Call[StepChoice]) -> Outcome[OperatorResult]:
 
 @Operator.of(StepChoice, condition=ACTIVE_OBJECT & Offered(), icon="BRUSH_DATA")
 def paint_design_picture(call: Call[StepChoice]) -> Outcome[OperatorResult]:
-    """Starts painting the picture a field reads: its image where it has one, else an attribute of the mesh, made and named after the field where none is chosen."""
+    """Starts painting the picture a field reads: its image where it has one, else the color attribute or vertex group it names, a new attribute with the name of the field where none is chosen."""
     path, tools = call.properties.control, call.context.tool_settings
 
     def painted(tree: DesignTree, node: StageNode | GroupNode, receiver: bpy.types.Object, /) -> Outcome[str]:
@@ -230,7 +230,16 @@ def paint_design_picture(call: Call[StepChoice]) -> Outcome[OperatorResult]:
             tools.image_paint.mode, tools.image_paint.canvas = "IMAGE", slot.image
             return Ok("TEXTURE_PAINT")
         name = slot.attribute or tree.names[node]
-        held = mesh.color_attributes.get(name) or mesh.color_attributes.new(name, "FLOAT_COLOR", "POINT")
+        held = mesh.color_attributes.get(name)
+        if slot.attribute and held is None:
+            other, group = mesh.attributes.get(name), receiver.vertex_groups.get(name)
+            if other is not None:
+                remedy = f"It holds {other.data_type} by {other.domain}. Convert it under Object Data > Attributes, or clear its name on the field to paint a new one"
+                return Error(Fault.of(Reason.UNMET, name, remedy, member="a color by point or face corner, which a brush paints"))
+            if group is not None:
+                receiver.vertex_groups.active = group
+                return Ok("WEIGHT_PAINT")
+        held = held or mesh.color_attributes.new(name, "FLOAT_COLOR", "POINT")
         mesh.color_attributes.active_color, slot.attribute = held, held.name
         return Ok("VERTEX_PAINT")
 

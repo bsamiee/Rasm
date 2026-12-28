@@ -74,7 +74,7 @@ class StagedTree(bpy.types.NodeTree):
     def names(self) -> Mapping["StageNode | GroupNode", str]:
         """Name of every step and field in a design: its label, else what it is, told apart by a number."""
         nodes = (node for node in self.nodes if isinstance(node, StageNode | GroupNode))
-        return distinct_names((node, node.label or (name_key(node.stage) if isinstance(node, StageNode) else node.draw_label())) for node in nodes)
+        return distinct_names(((node, node.label or (name_key(node.stage) if isinstance(node, StageNode) else node.draw_label())) for node in nodes), most=63)
 
     @property
     def laid(self) -> tuple["StagedTree", ...]:

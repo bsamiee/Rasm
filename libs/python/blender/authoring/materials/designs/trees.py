@@ -590,7 +590,7 @@ def _inlet(node: StageNode | GroupNode, control: str, /) -> Outcome[FieldSocket]
 
 def _titles(trees: Iterable[DesignTree], /) -> Mapping[DesignTree, str]:
     """Name of each tree as a chain."""
-    return distinct_names((tree, tree.name) for tree in trees)
+    return distinct_names(((tree, tree.name) for tree in trees), most=255)
 
 
 def _picture(slot: MaterialDesignSlot, source: object, /) -> dict[str, object]:
