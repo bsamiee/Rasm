@@ -212,9 +212,9 @@ internal sealed class ParameterLayout {
                     _ => unit,
                 };
                 return (parameter, created) switch {
-                    (NumberParameter held, NumberParameter { Hint: { } range }) => ignore(held.Hint = range),
-                    (IntegerParameter held, IntegerParameter { Hint: { } range }) => ignore(held.Hint = range),
-                    (FieldParameter held, FieldParameter { Hint: { } range }) => ignore(held.Hint = range),
+                    (NumberParameter held, NumberParameter current) => ignore(held.Hint = current.Hint),
+                    (IntegerParameter held, IntegerParameter current) => ignore((held.Hint, held.IsIndex) = (current.Hint, current.IsIndex)),
+                    (FieldParameter held, FieldParameter current) => ignore(held.Hint = current.Hint),
                     _ => unit,
                 };
             },

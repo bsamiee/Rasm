@@ -302,14 +302,10 @@ public sealed class DocumentEdit {
             let sourceIds = toHashSet(sources.Map(static source => source.InstanceId))
             from paired in Fault.Unless(sources.Count > 0 && targets.Count > 0 && !targets.Exists(target => sourceIds.Contains(target.InstanceId)),
                 RhinoReason.Invalid, middle.InstanceId)
-            from wired in (sources.Count, targets.Count) switch {
-                (1, 1) when sources[0].Outputs.IndexOf(targets[0].InstanceId) < 0 =>
-                    Fault.Unless(Connections.CutOutMiddleMan(sources[0], middle, targets[0], actions), RhinoReason.Declined, middle.InstanceId),
-                _ => (from right in targets from left in sources select (Left: left, Right: right))
-                    .FoldM(unit, (_, pair) => Linked(pair.Left, pair.Right,
-                        pair.Left.Outputs.IndexOf(pair.Right.InstanceId) >= 0 ? int.MaxValue : pair.Left.Outputs.IndexOf(middle.InstanceId),
-                        pair.Right.Inputs.IndexOf(pair.Left.InstanceId) >= 0 ? int.MaxValue : pair.Right.Inputs.IndexOf(middle.InstanceId), actions)).As(),
-            }
+            from wired in (from right in targets from left in sources select (Left: left, Right: right))
+                .FoldM(unit, (_, pair) => Linked(pair.Left, pair.Right,
+                    pair.Left.Outputs.IndexOf(pair.Right.InstanceId) >= 0 ? int.MaxValue : pair.Left.Outputs.IndexOf(middle.InstanceId),
+                    pair.Right.Inputs.IndexOf(pair.Left.InstanceId) >= 0 ? int.MaxValue : pair.Right.Inputs.IndexOf(middle.InstanceId), actions)).As()
             from deleted in Dropped(document, middle, actions)
             select unit);
 

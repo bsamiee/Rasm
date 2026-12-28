@@ -9,6 +9,7 @@ using Grasshopper2.Display;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
+using Grasshopper2.Parameters.Standard;
 using Grasshopper2.Types.Assistant;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
@@ -192,6 +193,8 @@ internal sealed class ComponentHost {
         IDataAccess first = iterations[0];
         return new([
             run.Units, run.Document.Map(static model => model.RuntimeSerialNumber), run.Frame, Ports.Timed ? run.Animation : None,
+            .. run.Layout.Inputs.Map<object?>(static input => (input.InstanceId, input.Access,
+                input is IntegerParameter { IsIndex: true } index ? index.Indexing : IndexModifier.None)),
             .. Ports.Inputs.Filter(static port => port.Placement is Placement.Panel or Placement.Pinned)
                 .Map<object?>(port => port.Setting(Owner).IfFail(static error => error)),
             .. (toSeq(Enumerable.Range(0, first.CountIn)).Filter(index => first.AccessIn(index) is Access.Tree) + Ports.Common.Bind(port => run.Layout.Inlets(port)))

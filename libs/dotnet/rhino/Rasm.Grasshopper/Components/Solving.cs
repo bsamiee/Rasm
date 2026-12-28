@@ -78,9 +78,12 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
 
     internal ITree Shaped(int index, ITree tree) => _paths.Find(index).Map(tree.WithPaths).IfNone(tree);
 
-    internal Unit Kept(int index, Paths paths) => ignore(_paths = _paths.AddOrUpdate(index, paths));
-
     internal Unit Labelled(int iteration, string text) => ignore(_labels = _labels.Add((iteration, text)));
+
+    internal void Stage(IDataAccess access, int index, ITree tree) {
+        access.SetTree(index, tree);
+        _paths = access.Iterations is 1 ? _paths.AddOrUpdate(index, tree.Paths) : _paths;
+    }
 
     internal void Stage(Widgets.WidgetInstances source, object row)
         => _widgets = _widgets.AddOrUpdate(source, _widgets.Find(source).IfNone([]).Add(row));
@@ -265,14 +268,7 @@ public sealed class Solving : IProgress<double> {
 
     internal Unit Write(Action write) => Writes.Add(write);
 
-    internal Unit Written(int index, ITree tree)
-        => Write(Count switch {
-            1 => () => {
-                Access.SetTree(index, tree);
-                _ = _run.Kept(index, tree.Paths);
-            },
-            _ => () => Access.SetTree(index, tree),
-        });
+    internal Unit Written(int index, ITree tree) => Write(() => _run.Stage(Access, index, tree));
 
     internal Unit Publish<T>(Widgets.WidgetInstances<T> source, Widgets.Instance<T> row) where T : notnull => Write(() => _run.Stage(source, row));
 
