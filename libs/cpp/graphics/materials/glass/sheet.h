@@ -249,9 +249,9 @@ inline auto material_glass_trails::operator()(const Surface_location at, const P
     const auto laid = [&] {
         const Surface_location swayed = sway > 0.0F ? at.moved(float3(bearing(threads.orientation + M_PI_2_F), 0.0F), undulation(at, float3(reach), threads.seed) * sway) : at;
         const Strand_guide path = straight_guide(swayed, 0.0F, period);
-        const Dual<2> thread = threads.relief(path);
+        const Dual<2> risen = threads.relief(path);
         const Dual<2> hung = drops.relief(path);
-        return metal::min(threads.depth, drops.depth) < 0.0F ? thread + hung : max(thread, hung);
+        return metal::min(threads.depth, drops.depth) < 0.0F ? risen + hung : max(risen, hung);
     };
     return threads.active() ? laid() : Dual<2>();
 }
