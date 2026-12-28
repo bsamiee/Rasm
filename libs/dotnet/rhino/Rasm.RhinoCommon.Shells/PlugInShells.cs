@@ -22,6 +22,9 @@ internal sealed record ShellRow(string TypeId, string Name, bool Exposed) {
 }
 
 internal sealed record ShellOptions(string Body, HostOutputKind Kind, ImmutableArray<ShellRow> Shells, ImmutableArray<string> Registrations, ImmutableArray<string> Fields) {
+    internal string Toolbars { get; private init; } = "";
+    internal bool WritesToolbars { get; private init; }
+
     internal string BodyName => Path.GetFileNameWithoutExtension(Body);
 
     internal static ShellOptions Read(AnalyzerConfigOptions global) {
@@ -35,7 +38,10 @@ internal sealed record ShellOptions(string Body, HostOutputKind Kind, ImmutableA
             Enum.TryParse(Value("RhinoOutputKind"), ignoreCase: true, out HostOutputKind kind) ? kind : HostOutputKind.None,
             [.. Rows("PlugInShellTypes").Select(ShellRow.Read).Where(static row => row.TypeId.Length > 0)],
             [.. Rows("PlugInRegistrationTypes").Distinct(StringComparer.Ordinal)],
-            [.. Rows("PlugInProjectedFieldTypes").Distinct(StringComparer.Ordinal)]);
+            [.. Rows("PlugInProjectedFieldTypes").Distinct(StringComparer.Ordinal)]) {
+            Toolbars = Value("PlugInToolbarMember"),
+            WritesToolbars = bool.TryParse(Value("WritesRhinoToolbars"), out bool writes) && writes,
+        };
     }
 }
 
@@ -68,6 +74,9 @@ internal static class ShellDiagnostics {
         "{0} projects colliding member {1} from {2}", typeof(ShellDiagnostics).Namespace, DiagnosticSeverity.Error, isEnabledByDefault: true);
     internal static readonly DiagnosticDescriptor s_outputContract = new("SHELL010", "Host output contract is violated",
         "Host output kind {0} is incompatible with {1}: {2}", typeof(ShellDiagnostics).Namespace, DiagnosticSeverity.Error, isEnabledByDefault: true);
+    internal static readonly DiagnosticDescriptor s_unwrittenToolbars = new("SHELL011", "Nothing writes the toolbars a plug-in declares",
+        "{0} is set, but this project has no toolbar writer. Rhino reads toolbars from a .rui file beside the plug-in, so it shows none of these.",
+        typeof(ShellDiagnostics).Namespace, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     internal static Diagnostic At(this DiagnosticDescriptor rule, Location site, params object[] values) => Diagnostic.Create(rule, site, values);
 

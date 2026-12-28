@@ -48,6 +48,7 @@
         <PublishDocumentationFile>false</PublishDocumentationFile>
         <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
         <PlugInRegistrationTypes>$(PlugInRegistrationTypes)|T:$(MSBuildThisFileName).PlugIns.Registrations|T:$(MSBuildThisFileName).Render.RenderRegistrations</PlugInRegistrationTypes>
+        <PlugInToolbarMember>P:$(MSBuildThisFileName).Toolbars.RuiFile.Toolbars</PlugInToolbarMember>
         <_PlugInMark Condition="Exists('icons/mark.svg')">icons/mark.svg</_PlugInMark>
         <_PlugInTonedMark>$(_PlugInAssetDir)mark.svg</_PlugInTonedMark>
         <_PlugInIcon Condition="Exists('icons/mark.ico')">icons/mark.ico</_PlugInIcon> <!-- Finished files, for authors without the programs that paint an SVG mark -->
@@ -70,7 +71,7 @@
 
     <ItemGroup Label="Analyzer Options">
         <EditorConfigFiles Include="$(MSBuildThisFileDirectory)Rasm.RhinoCommon.globalconfig" />
-        <CompilerVisibleProperty Include="RhinoOutputKind;PlugInBody;PlugInShellTypes;PlugInRegistrationTypes;PlugInProjectedFieldTypes" />
+        <CompilerVisibleProperty Include="RhinoOutputKind;PlugInBody;PlugInShellTypes;PlugInRegistrationTypes;PlugInProjectedFieldTypes;PlugInToolbarMember;WritesRhinoToolbars" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Host Shell" Condition="'$(_IsRhinoShellOutput)' == 'true'">
