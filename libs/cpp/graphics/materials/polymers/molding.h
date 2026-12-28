@@ -101,17 +101,11 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_register {
 struct Melt_front {
     Dual<2> time = INFINITY;
     Dual_vector<2, 2> offset MEANING("Meters from the gate it came from, to the right and down");
-    float rate = 1.0F;
     uint gate = 0U;
 
     auto poured() const -> bool { return metal::isfinite(time.value); }
 
     auto direction() const -> Dual_vector<2, 2> { return offset * safe_div(1.0F, length(offset)); }
-};
-
-struct Melt_fronts {
-    Melt_front first;
-    Melt_front second;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -129,17 +123,18 @@ struct Melt_fronts {
     const Surface_location at = held.site;
     const float pixel = at.footprint();
     const auto place = in_plane(at);
-    const Melt_fronts melt = fold(Steps<field_rows_limit>(components.count), Melt_fronts{}, [&](const uint index, const Melt_fronts found) {
+    const auto melt = fold(Steps<field_rows_limit>(components.count), metal::array<Melt_front, 2>{}, [&](const uint index, const metal::array<Melt_front, 2> found) {
         const material_mold_component gate = components.first[index];
         const auto entered = [&] {
-            return over_copies(place - float2(gate.position), copy_steps(held.period, float2(gate.pitch)), found, [&](const Dual_vector<2, 2> offset, const Melt_fronts ahead) {
-                const Melt_front front{length(offset) / gate.rate + gate.delay, offset, gate.rate, index};
-                return front.time.value < ahead.first.time.value ? Melt_fronts{front, ahead.first} : front.time.value < ahead.second.time.value ? Melt_fronts{ahead.first, front} : ahead;
+            return over_copies(place - float2(gate.position), copy_steps(held.period, float2(gate.pitch)), found, [&](const Dual_vector<2, 2> offset, const metal::array<Melt_front, 2> ahead) {
+                const Melt_front front{length(offset) / gate.rate + gate.delay, offset, index};
+                const bool leads = front.time.value < ahead[0].time.value;
+                return front.time.value < ahead[1].time.value ? metal::array<Melt_front, 2>{{leads ? front : ahead[0], leads ? ahead[0] : front}} : ahead;
             });
         };
         return gate.rate > 0.0F ? entered() : found;
     });
-    const Melt_front filling = melt.first;
+    const Melt_front filling = melt[0];
     const auto toward = filling.direction();
     const auto wave = [&](const float size, const uint stream) { return undulation(at, float3(size), branch(seed, stream)); };
 
@@ -174,9 +169,9 @@ struct Melt_fronts {
         return so.with<&Surface_state::surface, &Surface_state::flakes>(dulled(turned, 0.25F * weld_loss, line.value), so.flakes.thinned(1.0F - lost)).raised(line * -weld_depth);
     };
     const auto joined = [&](const Surface_state so) {
-        const auto against = melt.second.direction();
-        const Dual<2> grade = length(against * (1.0F / melt.second.rate) - toward * (1.0F / filling.rate));
-        return welded(so, mound(safe_div(melt.second.time - filling.time, grade), weld_width, pixel) * 0.5F * (1.0F - dot(toward, against)));
+        const auto against = melt[1].direction();
+        const Dual<2> grade = length(against * (1.0F / components.first[melt[1].gate].rate) - toward * (1.0F / components.first[filling.gate].rate));
+        return welded(so, mound(safe_div(melt[1].time - filling.time, grade), weld_width, pixel) * 0.5F * (1.0F - dot(toward, against)));
     };
     const auto silvered = [&](const Surface_state so) {
         const auto thrown = with<&material_strands::seed>(splay, branch(splay.seed, filling.gate));
@@ -223,7 +218,7 @@ struct Melt_fronts {
 
     const Surface_state taken = copied();
     const Surface_state flowed = surge > 0.0F && filling.poured() ? stalled(taken) : taken;
-    const Surface_state met = weld_width > 0.0F && melt.second.poured() ? joined(flowed) : flowed;
+    const Surface_state met = weld_width > 0.0F && melt[1].poured() ? joined(flowed) : flowed;
     const Surface_state streaked = splay.active() && filling.poured() ? silvered(met) : met;
     const Surface_state filled = jet.length * jet.width > 0.0F && filling.poured() ? jetted(streaked) : streaked;
     return fold(Steps<field_rows_limit>(components.count), filled.raised(warp > 0.0F ? wave(span, 4U) * warp - sink : -sink), left);

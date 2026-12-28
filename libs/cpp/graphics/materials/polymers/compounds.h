@@ -102,8 +102,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
         constexpr float floors = 0.5F;
         constexpr float level = 0.99F;
         const float3 outward = held.site.normal();
-        const Dual<2> worn = max(held.surroundings.worn, 0.0F);
-        const Dual<2> below = metal::dot(outward, held.stock.normal()) < level ? max(held.site.along(outward) - held.stock.along(outward), 0.0F) : worn;
+        const Dual<2> below = max(metal::dot(outward, held.stock.normal()) < level ? held.site.along(outward) - held.stock.along(outward) : held.surroundings.worn, 0.0F);
         const Dual<2> open = 1.0F - (skin > 0.0F ? exp(below * (-1.0F / skin)) : Dual<2>(1.0F)) * closing;
 
         const Surface_location risen = lay_axes(turn, stretch) * held.stock;
@@ -121,9 +120,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
         const float steep = (depth * depth / (inward * inward)) * (1.0F - spread + spread * spread / 3.0F) * (2.0F * easing / (2.0F * easing - 1.0F));
         const Dual<2> hollow = (bowl * seen + mean * (1.0F - seen)) * open * (size * depth) + held.stock.hidden(steep * open.value * open.value * (1.0F - cell.covered.value), seen);
 
-        const Surface_location whole = held.stock.moved(held.stock.normal(), worn);
-        const Surface_location face =
-            (metal::transpose(shading::basis(whole.normal(), float3(1.0F, 0.0F, 0.0F))) * whole).shifted(float3(cell.draw.value, metal::fract(cell.draw.value * 0x1p12F), 0.0F));
+        const Surface_location face = (metal::transpose(shading::basis(outward, float3(1.0F, 0.0F, 0.0F))) * held.site).shifted(float3(cell.draw.value, metal::fract(cell.draw.value * 0x1p12F), 0.0F));
         const Dual<2> sunk = fold(Steps<field_rows_limit>(openings.count), hollow, [&](const uint index, const Dual<2> before) {
             return max(before - openings.first[index].landed(face, turn).rise * smoothstep(0.0F, floors * size * depth, before), min(before, 0.0F));
         });
@@ -159,20 +156,9 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
     const auto risen = [&] {
         const float share = metal::saturate(cover * uneven(held.site, patch, contrast, seed).value) * (1.0F - held.wear);
         const metal_surface_properties host = held.surface;
-        const float bare = 1.0F - hiding;
-        const auto covered = with<&metal_surface_properties::base,
-            &metal_surface_properties::subsurface,
-            &metal_surface_properties::transmission,
-            &metal_surface_properties::roughness,
-            &metal_surface_properties::haze_roughness,
-            &metal_surface_properties::coat_roughness>(host,
-            metal::mix(host.base, float4(float3(color), 1.0F), hiding),
-            float4(host.subsurface.rgb, host.subsurface.a * bare),
-            float4(host.transmission.rgb, host.transmission.a * bare),
-            mixed_roughness(roughness, host.roughness, host.coat.a),
-            metal::max(host.haze_roughness, roughness),
-            roughness);
-        return held.replaced(covered, share, held.constituent).with<&Surface_state::deposit>(metal::max(held.deposit, share * hiding));
+        const auto dull = with<&metal_surface_properties::roughness, &metal_surface_properties::haze_roughness, &metal_surface_properties::coat_roughness>(
+            host, mixed_roughness(roughness, host.roughness, host.coat.a), metal::max(host.haze_roughness, roughness), roughness);
+        return held.replaced(phase_mixed(dull, dielectric_surface(float3(color), roughness), hiding), share, held.constituent).with<&Surface_state::deposit>(metal::max(held.deposit, share * hiding));
     };
     return cover > 0.0F ? risen() : held;
 }
