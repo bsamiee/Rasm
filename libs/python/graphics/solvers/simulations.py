@@ -27,6 +27,10 @@ class Solver(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     library: "SolverLibrary"
     native: Handle
 
+    def open(self, path: Path, /) -> Outcome["Frame"]:
+        """Open the fluid at the time kept in an OpenVDB file without stepping the world."""
+        return self.library.create("simulation_fluid_open", path, self.native, bytes(path)).map(lambda handle: Frame(library=self.library, native=handle))
+
     def edit(self, **records: object) -> Outcome[None]:
         """Changes what drives the solver from the next frame that is solved. A frame solved again at the time the simulation stands at takes the change as well.
 
@@ -49,6 +53,10 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def time(self) -> float:
         """Seconds since the simulation started."""
         return msgspec.convert(self.library.functions["simulation_frame_time_read"](self.native), float)
+
+    def keep(self, solver: Solver, path: Path, /) -> Outcome[None]:
+        """Write the fluid fields of this frame to an OpenVDB file."""
+        return self.library.call("simulation_fluid_keep", path, solver.native, self.native, bytes(path))
 
     def play(self, solver: Solver, later: "Frame", shot: float, /, *, keys: tuple[tuple[float, float], ...] = (), loop: bool = False) -> Outcome["Frame"]:
         """Carries a flow from this frame and a later one to the time of a shot, leaving the simulation where it stands.

@@ -115,6 +115,13 @@ public sealed unsafe class SimulationWorld : IDisposable {
     [Description("Last whole frame, which any thread may take while the next is solved")]
     public Option<SimulationFrame> Latest => _world.Retained(Reached);
 
+    [Description("Open a kept flow at the time of its OpenVDB file, without changing the clock")]
+    public IO<SimulationFrame> Open(Solver<FluidScene> flow, string path)
+        => IO.lift(() => flow.Read(solver => SimulationLibrary.Made((frame, error) => {
+            using PinnedMemory pins = new();
+            return NativeMethods.simulation_fluid_open((simulation_fluid*)solver, pins.Text(path), (simulation_frame**)frame, error);
+        }, path).Map(frame => new SimulationFrame(_library, frame, Interval))));
+
     [Description("Brings every solver to the frame nearest to a time, earlier or later, and hands out that frame. One call runs at a time and the others wait for it. Cancelled, the world stands where it stood")]
     public IO<SimulationFrame> Advance(NodaTime.Duration time, Option<IProgress<double>> progress = default)
         => (from turn in use(IO.liftAsync(environment => _turn.WaitAsync(environment.Token).ToUnit()), _ => _turn.Release())
@@ -238,6 +245,13 @@ public sealed unsafe class SimulationFrame : IDisposable {
             simulation_play play = playback.Record(pins);
             return NativeMethods.simulation_fluid_play((simulation_fluid*)solver, (simulation_frame*)before, (simulation_frame*)after, &play, shot.TotalSeconds, (simulation_frame**)made, error);
         }, shot).Map(frame => new SimulationFrame(_library, frame, _interval))))));
+
+    [Description("Write the fluid grids of this frame to an OpenVDB file")]
+    public IO<Unit> Keep(Solver<FluidScene> flow, string path)
+        => IO.lift(() => flow.Read(solver => _frame.Retained(frame => SimulationLibrary.Called(error => {
+            using PinnedMemory pins = new();
+            return NativeMethods.simulation_fluid_keep((simulation_fluid*)solver, (simulation_frame*)frame, pins.Text(path), error);
+        }, path))));
 
     // --- [VOLUMES]
 

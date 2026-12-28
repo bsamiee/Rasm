@@ -1,8 +1,10 @@
 internal import CoreGraphics
+public import Foundation
+internal import SchedulingLayout
 public import EffectsLayout
 internal import Encoding
 internal import MemberwiseInit
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
@@ -144,6 +146,78 @@ public import SimulationLayout
         unsafe (volume.place.basis, volume.extent, volume.time) = (.frame, packed_float3(SIMD3(1, 1, flown.grid.size.z)), 0)
         let texture = try flown.texture(role, into: &graph)
         return unsafe Field(volume, .picture(.texture(texture), at: \.picture))
+    }
+
+    // --- [RECORDING]
+
+    public struct Snapshot: Sendable {
+        fileprivate let record: simulation_recording
+        fileprivate let textures: [(any MTLTexture)?]
+
+        public var time: Double { record.seconds }
+
+        public func field(_ quantity: simulation_quantity) -> Field? {
+            var scene = unsafe simulation_fluid_scene()
+            unsafe (scene.air.temperature, scene.air.density, scene.fuel.heat) = (record.temperature, record.density, record.heat)
+            return withUnsafePointer(to: scene) { given in
+                var step = unsafe simulation_fluid_step()
+                let shape = textures[Int(simulation_fluid_role.velocity.rawValue)]
+                unsafe step.cells = (UInt32(shape?.width ?? 1), UInt32(shape?.height ?? 1), UInt32(shape?.depth ?? 1))
+                unsafe (step.scene, step.domain, step.steps, step.time, step.interval) = (given, record.domain, 1, record.seconds - record.step, record.step)
+                var volume = unsafe field_picture()
+                let role = unsafe simulation_fluid_field_place(&step, quantity, &volume)
+                return textures[Int(role.rawValue)].map { texture in unsafe Field(volume, .picture(.texture(texture), at: \.picture)) }
+            }
+        }
+
+        private static func transfer(_ held: Self?, file: URL, queue: any MTL4CommandQueue, library: URL?) throws(RenderingError) -> Self {
+            let name = "simulation_recording_transfer"
+            let call = switch unsafe NativeLibrary.resolve(name, as: (@convention(c) @Sendable (
+                UnsafeMutableRawPointer, UnsafePointer<CChar>, UnsafeMutablePointer<simulation_recording>, UnsafeMutablePointer<UnsafeMutableRawPointer?>, UInt32,
+                UnsafeMutablePointer<UnsafeMutableRawPointer?>
+            ) -> scheduling_status).self, in: library?.path(percentEncoded: false), keepLoaded: true) {
+            case let found?: found
+            case nil: throw RenderingError.functionNotFound([name])
+            }
+            var record = held?.record ?? simulation_recording()
+            var slots: [UnsafeMutableRawPointer?] = unsafe held?.textures.map { texture in
+                unsafe texture.map { image in unsafe Unmanaged.passUnretained(image as AnyObject).toOpaque() }
+            } ?? Array(repeating: nil, count: Int(simulation_fluid_role.measures.rawValue))
+            defer { withExtendedLifetime((call.library, held, queue)) {} }
+            try unsafe RenderingError.settling { error in
+                unsafe file.path(percentEncoded: false).withCString { path in
+                    unsafe call.function(Unmanaged.passUnretained(queue as AnyObject).toOpaque(), path, &record, &slots, held == nil ? 1 : 0, error)
+                }
+            }
+            return unsafe held ?? Self(record: record, textures: slots.map { slot in unsafe slot.flatMap { pointer in unsafe Unmanaged<AnyObject>.fromOpaque(pointer).takeRetainedValue() as? any MTLTexture } })
+        }
+
+        public static func open(_ file: URL, on queue: any MTL4CommandQueue, library: URL? = nil) throws(RenderingError) -> Self {
+            try transfer(nil, file: file, queue: queue, library: library)
+        }
+
+        public func keep(at file: URL, on queue: any MTL4CommandQueue, library: URL? = nil) throws(RenderingError) {
+            _ = try Self.transfer(self, file: file, queue: queue, library: library)
+        }
+    }
+
+    public func snapshot(of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Snapshot {
+        let flown = try flown(from: textures, in: frame, into: &graph)
+        let step = flown.last.seconds / Double(max(1, steps))
+        let record = unsafe simulation_recording(
+            domain: flown.grid.domain, seconds: playback.at(frame.context.time).time, temperature: flown.design.volume(of: .temperature).volume.offset,
+            density: step > 0 ? flown.design.volume(of: .pressure).volume.scale * Float(step) : air.density, step: step, heat: flown.design.volume(of: .heat).volume.scale)
+        let grids = try (0..<simulation_fluid_role.measures.rawValue).map { index throws(RenderingError) -> (any MTLTexture)? in
+            switch simulation_fluid_role(rawValue: index) {
+            case let role? where role != .air && role != .walls && role != .picture && flown.stream.states(of: role, at: flown.last.index).current != nil:
+            let source = try flown.texture(role, into: &graph)
+            let target = try source.device.texture(.volume(source.pixelFormat, of: SIMD3(source.width, source.height, source.depth)))
+            try graph.encode(.copy(from: source, to: target))
+            return target
+            case nil, .some: return nil
+            }
+        }
+        return Snapshot(record: record, textures: grids)
     }
 
     // --- [DRAWING]

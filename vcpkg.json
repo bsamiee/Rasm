@@ -20,6 +20,7 @@
     "libwebp",
     "magic-enum",
     "oidn",
+    "openvdb",
     "sqlite-vec",
     "unordered-dense",
     "utf8proc",
@@ -131,6 +132,12 @@
           "name": "oidn",
           "platform": "osx & arm64"
         }
+      ]
+    },
+    "openvdb": {
+      "description": "Read and write simulation frames as sparse volumes",
+      "dependencies": [
+        "openvdb"
       ]
     },
     "sqlite-vec": {
