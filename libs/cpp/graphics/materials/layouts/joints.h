@@ -137,7 +137,7 @@ MEANING("Distance from the middle of the line over half its width, far off where
 MEANING("A joint filled by another surface over the share of the area it takes, less where wear went through a filling that lies so far back") [[gnu::always_inline]] static inline auto pointed(
     const Surface_state unit, const Surface_state filling, const float recess = INFINITY, const Dual<2> area = 1.0F) -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
-        const auto filled = [&] {
+        const auto filled = [&]() __attribute__((always_inline)) {
             const Surface_state faces = faced(unit);
             const Dual<2> below = faces.coat - filling.coat;
             const Dual<2> over = shape_coverage(below, metal::sqrt(12.0F * below.variance));

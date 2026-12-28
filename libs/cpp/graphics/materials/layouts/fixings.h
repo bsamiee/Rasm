@@ -130,7 +130,7 @@ struct Fixing_rows {
     template <typename State, typename Step>
     [[gnu::always_inline]] auto near(const State initial, const Step step) const -> State {
         const float2 local = safe_div(place.value() - origin, pitch);
-        return fold(Steps<4U>(), initial, [&](const uint index, const State before) {
+        return fold(Steps<4U>(), initial, [&](const uint index, const State before) __attribute__((always_inline)) {
             const float row = limited(metal::floor(local.y) + float(index >> 1U), 1);
             return step(before, at(float2(limited(metal::floor(local.x - shifted(row)) + float(index & 1U), 0), row)));
         });
@@ -143,7 +143,7 @@ struct Fixing_rows {
                 const float row = limited(metal::rint(local.y), 1);
                 return at(float2(limited(metal::rint(local.x), 0), row));
             };
-            const auto closest = [&] {
+            const auto closest = [&]() __attribute__((always_inline)) {
                 return near(Fixing{}, [](const Fixing before, const Fixing next) __attribute__((always_inline)) { return next.distance().value < before.distance().value ? next : before; });
             };
             return stagger > 0.0F || 8.0F * stray > metal::min(pitch.x, pitch.y) ? closest() : level();

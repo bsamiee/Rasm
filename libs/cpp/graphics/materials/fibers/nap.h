@@ -638,7 +638,7 @@ struct Tuft_search {
                         step(held.state, Found_strand{own, laid, course, laid.crest + laid.runs[int(leg)], layers.height(rank), held.above, 1.0F - layers.clear(rank)}), held.above * layers.clear(rank)
                     };
                 },
-                [&](const Descent held) { return held.above > 0.0F; })
+                [&](const Descent& held) { return held.above > 0.0F; })
                 .state;
         });
     }

@@ -491,7 +491,7 @@ template <typename Level>
                 const auto run = outline.around(place, found.edge, float2(print.area / length, length), rim.pitch);
                 return with<&material_tread::pitch>(rim, run.pitch)(run.along, rim_width + found.edge);
             };
-            const auto borne = [&] {
+            const auto borne = [&]() __attribute__((always_inline)) {
                 const Dual<2> domed = outline.crown * squared(saturate(1.0F + found.edge / max(found.radius, finest_relief)));
                 const bool bordered = drawn && rim_width * rim.pitch > 0.0F && found.edge.value > -rim_width;
                 const Dual<2> relief = (bordered ? lugged() : tread(place[1], place[0])) + (face.field != 0U ? engraved() : Dual<2>());
@@ -626,7 +626,7 @@ template <typename Press>
         const Dual<2> yielding = stone > 0.0F ? (relief - grain).without_unresolved_variance() : relief;
         const Impression left = press(ground, damp, Impression{.rise = yielding});
         const Dual<2> moved = (left.rise - yielding).without_unresolved_variance();
-        const auto pressed = [&] {
+        const auto pressed = [&]() __attribute__((always_inline)) {
             const Surface_state broken = breaking.broken(held, left.pressed);
             const Dual<2> loose = around.loose;
             const Dual<2> lying = loose.value > 0.0F ? max(loose + moved, 0.0F) : loose;
@@ -664,22 +664,22 @@ template <typename Press>
 
     const auto crossed = [&](const material_bearing& ground, const Dual<2>& damp, const Impression& untrodden) __attribute__((always_inline)) -> Impression {
         const float load = metal::powr(metal::max(passes, 1.0F), repeated * ground.stiffening);
-        const auto section = [&](const float carried) { return ground.under(indenter.pressure * load * carried, print.breadth, damp, Dual<2>()); };
+        const auto section = [&](const float carried) __attribute__((always_inline)) { return ground.under(indenter.pressure * load * carried, print.breadth, damp, Dual<2>()); };
         const float margin = print.reach + section(metal::exp(heaviest * unevenness)).reach() + material_bearing::strewn * ground.crumb;
-        const auto landed = [&](const Impression& before, const Dual_vector<2, 2>& place, const float2 ahead, const float draw, const uint name) {
+        const auto landed = [&](const Impression& before, const Dual_vector<2, 2>& place, const float2 ahead, const float draw, const uint name) __attribute__((always_inline)) {
             const float own = unevenness > 0.0F ? load * lognormal(unevenness, normal_quantile(draw)) : load;
             return indenter.pressed(before, {ground, damp, at, convexity, print}, place, ahead, own, name, [] { return 0.0F; });
         };
-        const auto crossing = [&](const uint index, const Impression& before) {
+        const auto crossing = [&](const uint index, const Impression& before) __attribute__((always_inline)) {
             const uint own = index > 0U ? branch(lanes.seed, uint(material_track_crossings) + index) : lanes.seed;
             const material_lanes ways = with<&material_lanes::direction, &material_lanes::seed>(lanes, lanes.direction + disorder * (2.0F * unit_draws(uint2(branch(own, 3U))).x - 1.0F), own);
             const float2 ahead = bearing(ways.direction);
             const Lane_place place = ways.placed(at, step, held.period);
-            const auto rolled = [&](const Track_lane& way, const Impression& so) {
+            const auto rolled = [&](const Track_lane& way, const Impression& so) __attribute__((always_inline)) {
                 const Dual<2> beside = ways.gauge > 0.0F ? abs(way.across) - 0.5F * ways.gauge : way.across;
                 return landed(so, {{{beside, way.along}}}, ahead, way.draw.y, way.name ^ (uint(way.across.value < 0.0F) << 1U));
             };
-            const auto trodden = [&](const Track_lane& way, const int count, const Impression& so) {
+            const auto trodden = [&](const Track_lane& way, const int count, const Impression& so) __attribute__((always_inline)) {
                 const uint4 words = hashed(int4(place.lattice.wrapped(int2(count, way.index)), 0, 1), ways.seed);
                 const float4 draw = unit_draws(words);
                 const float hand = (count & 1) == 0 ? -1.0F : 1.0F;
@@ -691,7 +691,7 @@ template <typename Press>
                 const float middle = way.along.value / step - way.draw.w;
                 const float reached = (margin + pixel.value) / step + 0.5F * loose;
                 const float first = metal::ceil(middle - reached);
-                return fold(Steps<material_track_steps>(metal::floor(middle + reached) - first + 1.0F), so, [&](const uint order, const Impression& earlier) {
+                return fold(Steps<material_track_steps>(metal::floor(middle + reached) - first + 1.0F), so, [&](const uint order, const Impression& earlier) __attribute__((always_inline)) {
                     return trodden(way, int(first) + int(order), earlier);
                 });
             };
@@ -721,7 +721,7 @@ template <typename Press>
 [[gnu::always_inline]] inline auto material_imprints::operator()(const Surface_state held) const -> Surface_state {
     const float2 period = held.period.length;
     return impressed(held, strength, breaking, wetness, [&](const material_bearing& ground, const Dual<2>& damp, const Impression& untouched) __attribute__((always_inline)) {
-        const auto pressed = [&](const uint index, const Impression& before, const Surface_location& at, const auto resting) {
+        const auto pressed = [&](const uint index, const Impression& before, const Surface_location& at, const auto resting) __attribute__((always_inline)) {
             const material_imprint mark = marks.first[index];
             const float2 ahead = bearing(mark.direction);
             const float2 aside = at.point.xy - float2(mark.place);
@@ -734,9 +734,12 @@ template <typename Press>
         const auto resting = [&](const uint index, const float3 middle) {
             const Surface_location under{middle, float3(0.0F), float3(0.0F)};
             const auto even = [](const uint, const float3) { return 0.0F; };
-            return fold(Steps<field_rows_limit>(index), Impression{}, [&](const uint earlier, const Impression& before) { return pressed(earlier, before, under, even); }).rise.value;
+            return fold(Steps<field_rows_limit>(index), Impression{}, [&](const uint earlier, const Impression& before) __attribute__((always_inline)) {
+                return pressed(earlier, before, under, even);
+            }).rise.value;
         };
-        return fold(Steps<field_rows_limit>(marks.count), untouched, [&](const uint index, const Impression& before) { return pressed(index, before, held.site, resting); });
+        return fold(
+            Steps<field_rows_limit>(marks.count), untouched, [&](const uint index, const Impression& before) __attribute__((always_inline)) { return pressed(index, before, held.site, resting); });
     });
 }
 

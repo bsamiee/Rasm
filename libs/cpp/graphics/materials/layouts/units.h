@@ -855,7 +855,7 @@ public:
                     const float3 own = laid.corner(index);
                     return float3(departed(own.xy), own.z);
                 };
-                const auto whole = [&] {
+                const auto whole = [&]() __attribute__((always_inline)) {
                     const Unit_place unit = with<&Unit_place::projection>(laid.unit(0U), kind.projection);
                     return held.pair.met(with<&Unit_contact::mirrored>(contact(unit, frame, trim, laid.outline.count(), corner), laid.copy.mirrored));
                 };

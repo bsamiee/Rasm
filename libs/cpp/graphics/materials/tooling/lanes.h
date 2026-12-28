@@ -94,7 +94,7 @@ template <typename State, typename Step>
         const float span = margin + 0.5F * (place.stray + gauge + place.pixel.value);
         const float first = metal::ceil((place.across.value - span) / spacing);
         const float count = metal::floor((place.across.value + span) / spacing) - first + 1.0F;
-        return fold(Steps<material_track_lanes>(count), start, [&](const uint order, const State& held) {
+        return fold(Steps<material_track_lanes>(count), start, [&](const uint order, const State& held) __attribute__((always_inline)) {
             const float index = first + float(order);
             const uint4 words = hashed(int4(wrapped_index(int(index), place.rows), 0, 0, 0), seed);
             const float4 draw = unit_draws(words);

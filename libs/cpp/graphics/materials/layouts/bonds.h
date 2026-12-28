@@ -757,7 +757,7 @@ public:
             };
             const Part part = fold(Steps<material_bond_halvings>(row.halvings), Part{block(cell), 0U}, parted);
             const int2 own = wrapped(cell);
-            const auto cut = [&](const Unit_place& found, const int lane) {
+            const auto cut = [&](const Unit_place& found, const int lane) __attribute__((always_inline)) {
                 const float2 clay = float2(part.box[lane], part.box[lane + 2]) + start[lane] + 0.5F * float2(gap[lane], -gap[lane]);
                 return found.cut(lane, clay, float2(held.piece.low[lane], held.piece.high[lane]), gap[lane], row.joint, own[lane]);
             };
@@ -804,7 +804,7 @@ public:
             const uint own = drawing.letter(place);
             const material_bond_letter letter = row_at(drawing.letters, own);
             const int2 whole(extent.x, extent.y * (drawing.step != 0U ? extent.x : 1));
-            const auto parted = [&](const Unit_place& found, const int side, const uint seam) {
+            const auto parted = [&](const Unit_place& found, const int side, const uint seam) __attribute__((always_inline)) {
                 const Drawn_places grid = grids[side];
                 const int2 one(int(side == 0), int(side == 1));
                 const auto joined = [&](const int way) {

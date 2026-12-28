@@ -255,7 +255,7 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_rind {
     constexpr float narrowest = 0.5F;
     constexpr float mean_mouth = 7.0F / 12.0F;
     const float slope = rise / radius;
-    const auto strewed = [&] {
+    const auto strewed = [&]() __attribute__((always_inline)) {
         const Dual<2> opened = mouth * burst > 0.0F ? saturate(mouth * (1.0F + rough(at, patch_wavelength * radius, brownian, branch(seed, 1U)) / farthest_deviation)) : Dual<2>();
         const auto lifted = [&](const Layer_loss held, const Boolean_element<2> place) __attribute__((always_inline)) {
             const Dual<2> away = length(place.local);
