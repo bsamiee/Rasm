@@ -26,6 +26,9 @@
         "cleft": { "source": "Split out of that log along its rays", "distance": 0.16, "angle": 1.5708, "height": -0.9, "turn": 1.2, "match": "slip", "shared": 1, "seed": 3 },
         "turned": { "source": "Blank of that log for a lathe, and for an object with places of its own", "base": "cleft", "angle": 0.0, "height": -1.6, "turn": -0.6 },
         "peeled": { "source": "Sheet turned off that log against the knife, as a column wears it", "base": "cleft", "distance": 0.2, "angle": 0.0, "height": -2.6, "turn": 0.0, "arc": 5.0, "feed": 0.0009 },
+        "clipped": { "synonyms": ["rotary sheets"], "source": "Sheets clipped 1.37 m wide from one peel and laid in the order they came off it: US EPA, AP-42 of 2002, as lgmadeiras.com cites it. Length as for a door", "base": "rotary", "leaf": [2.1, 1.37], "match": "slip" },
+        "around_a_column": { "source": "Sheets that go once round a column and meet at joints 2.4 m apart along it, each from a log of its own", "base": "peeled", "leaf": [2.4, 0.0], "match": "random", "shared": 0, "stem_scatter": 3.0, "turn_scatter": 6.2832 },
+        "wound": { "source": "A peeled sheet laid round a post at a slant in strips, which lie beside one another as they came off the log", "base": "rotary", "match": "slip" },
         "resawn": { "distance": 0.12, "feed": 0.012, "kerf": 0.002, "flitch": 2, "match": "book", "stem_scatter": 3.0, "pith_scatter": 0.03, "turn_scatter": 6.2832, "seed": 3 },
         "pith_up": { "base": "plain", "flipped": 0.5 },
         "log": { "source": "Peeled stem left round", "radius": 0.11, "wall": 0.11, "bow": 0.03, "bow_length": 3.0, "stem_scatter": 3.0, "turn_scatter": 6.2832, "reversed": 0.5, "seed": 3 },
@@ -79,6 +82,7 @@
         "panel": { "base": "plank_floor", "tolerance": { "reach": 1.0, "span": 10.0 }, "edge": "square", "size": [2.4, 0.12], "joint": [0.0, 0.0], "depth": 0.0002, "bond": { "base": "raking", "divisions": { "stretchers": { "advance": [0.383, 0, 0] } } }, "turns": 1, "seed": 52 },
         "cladding_matched": { "base": "cladding", "turns": 1, "seed": 53 },
         "slabs": { "base": "panel", "size": [2.6, 0.62], "joint": [0.006, 0.006], "seed": 54 },
+        "winding": { "source": "Turns of a sheet 0.3 m wide, 40 degrees off the level. An example", "base": "panel", "size": [3.0, 0.3], "angle": 0.698, "seed": 65 },
         "logs": { "base": "culms", "size": [4.8, 0.22], "tolerance": { "size": [0.0, 0.01] }, "angle": 0.0, "seed": 59 },
         "sheathing": { "base": "slabs", "source": "Strand board of 1.25 by 2.5 m, sold with 3 mm to spare for a gap", "size": [2.497, 1.247], "joint": [0.003, 0.003], "depth": 0.018, "angle": 1.5708, "seed": 60 },
         "glulam": { "base": "panel", "source": "Lamellae of 45 mm, 33 in curved members, under glue lines of 0.1 mm at most: Swedish Wood, Glulam Handbook 1, 2024", "size": [4.8, 0.045], "joint": [0.0001, 0.0001], "seed": 61 }

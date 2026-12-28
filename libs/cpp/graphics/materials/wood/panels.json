@@ -45,7 +45,7 @@
     "material_panel_substance": {
         "birch_veneer": { "wood": { "wood": "birch", "stem": "pole", "grain": "straight", "trees": 1 }, "veneer": { "base": "rotary", "distance": 0.14, "feed": 0.0015, "pith_scatter": 0.03, "stem_scatter": 1.2 }, "checks": "birch" },
         "spruce_boards": { "wood": { "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 12 }, "veneer": "plain" },
-        "pine_veneer": { "wood": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 1 }, "veneer": { "base": "rotary", "distance": 0.16, "feed": 0.003, "pith_scatter": 0.03, "stem_scatter": 1.2 }, "checks": "pine" }
+        "pine_veneer": { "wood": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 1 }, "veneer": { "base": "rotary", "distance": 0.16, "arc": 6.25, "feed": 0.003, "pith_scatter": 0.03, "stem_scatter": 1.2 }, "checks": "pine" }
     },
     "material_panel_damp": {
         "wet_seasons": { "source": "Plywood outdoors, its edges open and its face blistered. Reach and height estimated", "reach": 0.03, "swelling": 0.08, "parting": 2.6, "blister": 0.0022, "places": { "share": 0.18, "size": 0.813, "finest": 0.186, "hurst": 0.9, "border": 0.03, "seed": 17 } },

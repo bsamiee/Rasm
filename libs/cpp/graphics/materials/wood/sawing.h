@@ -19,7 +19,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
-    simd_float2 leaf PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and width of a leaf of veneer, 0 for a face in one piece") USUAL(0.0F, 3.0F);
+    simd_float2 leaf PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and width of a leaf of veneer, 0 along a side it runs on without a joint, as a sheet peeled round the log does")
+        USUAL(0.0F, 3.0F);
     float distance PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Distance from the pith to the middle of the face, the first of a matched row") USUAL(0.02F, 0.3F);
     float height PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Place up the stem of the middle of the piece, before its scatter") USUAL(0.0F, 6.0F);
     float across PARAMETER(parameter_unit_meter, -2.0F, 2.0F, "Place of the middle of the piece across that face, before its scatter") USUAL(-0.3F, 0.3F);
@@ -58,11 +59,17 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
 
     auto leafed() const -> bool { return match != material_match_continuous && metal::any(leaf > 0.0F); }
 
-    MEANING("Girth of the log along the side of a tile a peel runs round it, 0 for a flat cut and at a slant, which no tile closes") auto girth() const -> float2 {
-        return metal::select(float2(0.0F), float2(safe_div(math_tau, arc)), metal::abs(bearing(direction)).yx > 1.0F - 0x1p-20F);
+    MEANING("Whether the knife goes round the log, so sheets clipped from its cut follow one another along the peel") auto peels() const -> bool {
+        constexpr float centered = 0x1p-4F;
+        return metal::abs(arc * distance - 1.0F) < centered;
     }
 
-    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{grid_steps(leafed() ? row() * leaf : girth())}}; }
+    MEANING("Girth of the log along the side of a tile a peel runs round it, 0 for a flat cut, along a side that ends at joints, and at a slant, which no tile closes") auto girth() const -> float2 {
+        const bool2 onward = metal::abs(bearing(direction)).yx > 1.0F - 0x1p-20F;
+        return metal::select(float2(0.0F), float2(safe_div(math_tau, arc)), onward && !(leafed() && leaf > 0.0F));
+    }
+
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{grid_steps(metal::select(girth(), row() * leaf, leafed() && leaf > 0.0F))}}; }
 
     auto cut(const Surface_state held, const Dual<2> level = {}, const Dual_vector<3, 2> motion = {}) const -> struct Wood_cut;
 #endif
@@ -145,12 +152,14 @@ struct Wood_cut {
 
     // --- [PATH_OF_THE_KNIFE]
 
-    const Lattice_repeat turns = Lattice_repeat::fitted(leafed() ? Pattern_period() : tile, girth());
+    const Lattice_repeat turns = Lattice_repeat::fitted(tile, girth());
     const bool closed = metal::any(turns.count > 0.0F);
     const float curve = closed ? math_tau / metal::max(turns.pitch.x, turns.pitch.y) : arc;
     const float wider = safe_div(1.0F, curve) - safe_div(1.0F, arc);
-    const Dual<2> along = local[1] + place.y;
-    const Dual<2> depth = (own[2] + front + level.without_unresolved_variance()) * side - piece.depth(feed, kerf, side) - along * (closed ? 0.0F : feed * arc / math_tau);
+    const bool rolled = match == material_match_slip && peels();
+    const float clipped = leafed() ? leaves.pitch.y : pieced ? 2.0F * half_extent.y : 0.0F;
+    const Dual<2> along = local[1] + (place.y + (rolled ? piece.order * clipped : 0.0F));
+    const Dual<2> depth = (own[2] + front + level.without_unresolved_variance()) * side - (rolled ? 0.0F : piece.depth(feed, kerf, side)) - along * (closed ? 0.0F : feed * arc / math_tau);
     const float turned = along.value * curve;
     const float2 onward = bearing(-turned);
     const float2 outward(-onward.y, onward.x);
