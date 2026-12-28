@@ -5,7 +5,9 @@
 #include "slots.h" // IWYU pragma: export
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/relief/domain.h"
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "texel.h"
@@ -86,9 +88,14 @@ struct Surface_surroundings {
     metal::array<Differential, 2> runoff;
     Dual<2> loose;
     Dual<2> water;
-    Dual<2> worn;
+    Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it");
     float washed;
     uint region;
+    float3 matter MEANING("Dry color of the loose grains, linear Rec.709") = 0.0F;
+    float3 facing MEANING("Unit gravity along the raster's right and down, then the outward normal against up") = float3(0.0F, 1.0F, 0.0F);
+    float flow MEANING("Meters of surface above whose rain passes here") = 0.0F;
+    float rain MEANING("Share of open rain that arrives") = 1.0F;
+    float splash MEANING("Share of the rain thrown back from the ground that arrives") = 0.0F;
 
     auto shape(const float reach) const -> Surface_shape {
         const float scale = metal::clamp(metal::log2(safe_div(reach, finest)) / float(material_shape_octaves), 0.0F, float(material_shape_scales - 1));
@@ -98,12 +105,73 @@ struct Surface_surroundings {
     }
 };
 
+struct Surface_piece {
+    uint key MEANING("0 where nothing parts it");
+    float depth MEANING("Meters the walls around it reach below the face");
+};
+
+struct Surface_pieces {
+    Surface_piece through MEANING("Between the cracks and cuts that part the whole body");
+    Surface_piece within MEANING("Between those that end inside the body");
+
+    auto finest() const -> Surface_piece { return within.key != 0U ? within : through; }
+
+    auto met(const float crack) const -> uint { return through.key ^ (crack > 0.0F && 2.0F * within.depth >= crack ? within.key : 0U); }
+
+    auto parted(const uint name, const float wall) const -> Surface_pieces {
+        const uint key = mixed_word(name);
+        return wall > 0.0F ? Surface_pieces{through, {within.key ^ key, within.key != 0U ? metal::min(within.depth, wall) : wall}} : Surface_pieces{{through.key ^ key, INFINITY}, within};
+    }
+
+    auto lowered(const float loss) const -> Surface_pieces {
+        return loss < within.depth ? Surface_pieces{through, {within.key, within.depth - metal::max(loss, 0.0F)}} : Surface_pieces{through, {0U, 0.0F}};
+    }
+};
+
+struct Surface_object {
+    uint object;
+    uint instance;
+    uint face;
+};
+
+struct Unit_identity {
+    uint element MEANING("The piece itself. Every draw of clay, firing, tone and damage starts from it") = 0U;
+    uint place MEANING("Its address in the layout, which a replacement inherits") = 0U;
+    uint kind MEANING("Entry of the layout's kinds, as stretcher, header, glazed or plug") = 0U;
+    uint lot MEANING("Entry of the layout's lots") = 0U;
+};
+
+struct Surface_unit {
+    Unit_identity own{};
+    Unit_identity neighbor MEANING("Unit across the nearest joint, element 0 where none is in reach"){};
+    Surface_location within MEANING("Sample in the unit's own frame: x along its length, y across its height, z out of its laid face, from the middle of that face"){};
+    metal::packed_float3 half_extent MEANING("Finished half length, height and depth, with joint, setback and growth taken off"){INFINITY, INFINITY, INFINITY};
+    metal::packed_float3 center MEANING("Center in layout coordinates, the same in every repeat of a tile"){0.0F, 0.0F, 0.0F};
+    metal::packed_float3 along{1.0F, 0.0F, 0.0F};
+    metal::packed_float3 neighbor_center{0.0F, 0.0F, 0.0F};
+    metal::packed_float3 neighbor_half_extent{0.0F, 0.0F, 0.0F};
+    metal::packed_float3 neighbor_along{0.0F, 0.0F, 0.0F};
+    metal::packed_float2 period{0.0F, 0.0F};
+    metal::packed_int3 address MEANING("Place along its course, course, and layer into the wall"){0, 0, 0};
+    float projection MEANING("Meters its kind or figure stands proud of the wall line, before tolerance, tilt and bow") = 0.0F;
+    float standing = 0.0F;
+    float layers = 1.0F;
+    float mirrored = 1.0F;
+    uint piece = 0U;
+    uint sawn = 0U;
+    uint face MEANING("Side of the unit in view: 0 the laid face, 1 an end, 2 a bed") = 0U;
+    uint joint MEANING("Division that parts it from the unit beside, so a bed, a perpend, a ring and a panel edge can be pointed apart") = 0U;
+    Differential broken MEANING("Share of the texel broken"){};
+    Differential break_depth MEANING("Meters the break lies under the finished face"){};
+    Dual<2> opening MEANING("Distance to the nearest opening through the layout, positive inside it") = INFINITY;
+};
+
 struct Surface_state {
     metal_surface_properties surface;
     Surface_surroundings surroundings;
     Surface_location site;
     Surface_location stock;
-    float2 period;
+    Pattern_period period;
     Dual<2> height;
     Dual<2> coat;
     Dual<2> edge;
@@ -123,6 +191,17 @@ struct Surface_state {
     uint constituent;
     Differential strain{};
     Surface_corner corner{};
+    Dual<2> hardness MEANING("Mohs over 10") = 0.3F;
+    Dual<2> pore_depth MEANING("Meters the open pores reach below the face"){};
+    float heat MEANING("Kelvin the piece reached in firing, 0 where it was never fired") = 0.0F;
+    float age MEANING("Years since this face was laid or opened, infinite where it is as old as the body") = INFINITY;
+    float contact MEANING("Meters through the air to the nearest other piece, 0 where they touch") = INFINITY;
+    float corner_distance MEANING("Meters to the nearest inside corner") = INFINITY;
+    float2 displacement MEANING("Meters the surface moved to the right and down") = 0.0F;
+    uint lot MEANING("Lot of the layout the piece came from") = 0U;
+    Surface_pieces pieces{};
+    Surface_unit unit{};
+    Surface_object object{};
 
     template <auto... Member, typename... Values>
     [[gnu::always_inline]] auto with(const Values... values) const -> Surface_state {
@@ -172,7 +251,7 @@ template <typename Stage>
 
 [[gnu::always_inline]] static inline auto unformed(const Surface_location at,
     const Surface_surroundings surroundings = {.sky = float3(material_texel_unformed().sky), .visibility = Dual<2>(material_texel_unformed().visibility)},
-    const float2 period = float2(0.0F)) -> Surface_state {
+    const Pattern_period period = {}) -> Surface_state {
     return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .period = period, .edge = material_texel_unformed().edge_distance, .bed = -INFINITY};
 }
 

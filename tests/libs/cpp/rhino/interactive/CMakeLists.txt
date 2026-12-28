@@ -1,43 +1,11 @@
 project(rasm-rhino-interactive-tests LANGUAGES CXX OBJCXX)
 
-# --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-find_package(compiler-rt REQUIRED GLOBAL COMPONENTS fuzzer)
-
-# --- [FIXTURES] -------------------------------------------------------------------------
-
-add_library(rasm-rhino-interactive-model OBJECT scene/lists_fuzzer.mm)
-target_sources(rasm-rhino-interactive-model PRIVATE FILE_SET HEADERS FILES scene/lists_fuzzer.hpp)
-target_link_libraries(
-    rasm-rhino-interactive-model
-    PRIVATE compiler-rt::fuzzer
-    PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope unordered_dense::unordered_dense
-)
-reuse_rhino_headers(rasm-rhino-interactive-model)
-
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [CATCH2]
+# --- [CASES]
 
-add_rhino_suite(
-    gestures/edge_slides_test.mm
-    gestures/inputs_test.mm
-    gestures/magnets_test.mm
-    gumball_test.mm
-    hosts/entries_test.mm
-    hosts/grips_test.mm
-    hosts/hosts_test.mm
-    hosts/overlay_test.mm
-    scene/evaluations_test.mm
-    scene/formats_test.mm
-    scene/labels_test.mm
-    scene/lists_test.mm
-    scene/primitive_builds_test.mm
-    scene/primitive_picking_test.mm
-    scene/programs_test.mm
-)
-target_link_libraries(${PROJECT_NAME} PRIVATE rasm-rhino-scene-fixture rasm-rhino-interactive-model rasm-rhino-objects)
+add_rhino_suite(${PROJECT_NAME} LIBRARIES rasm-rhino-scene-fixture rasm-rhino-objects rhino_sdk_cpp::RhMaterialEditor)
 
 # --- [FUZZING]
 
-fuzz_suite(rasm-rhino-interactive-fuzzer SEEDS "${CMAKE_CURRENT_SOURCE_DIR}/scene/lists_fuzzer_seed_corpus" LIBRARIES rasm-rhino-interactive-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)
+fuzz_suite(rasm-rhino-interactive-fuzzer scene/lists_fuzzer.mm LIBRARIES rasm-rhino-scene-fixture rasm-rhino-objects rhino_sdk_cpp::RhMaterialEditor rhino_sdk_cpp::OpenImageIO)

@@ -3,17 +3,16 @@
 #include "graphics/shading/textures.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/aperture.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/distortion.h"
 #include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/light/optics.h"
-#include "graphics/shading/color/perceptual.h"
-#include "graphics/shading/camera.h"
+#include "graphics/shading/light/transport.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/properties.h"
-#include "graphics/shading/light/transport.h"
-#include "graphics/vector/bezier.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -98,47 +97,40 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
 
 // --- [FIELDS]
 
-[[kernel]] void bezier_probe(device packed_float2* output [[buffer(0)]], const device packed_float2* curves [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const device packed_float2* const sample = curves + 4U * index;
-    const Quadratic_arc arc{float2(sample[0]), float2(sample[1]), float2(sample[2])};
-    const float2 point = float2(sample[3]);
-    output[index] = packed_float2(float(arc.winding(point)), metal::length_squared(arc.closest(point).offset));
-}
-
-[[kernel]] void primitive_probe(device Field_sample* output [[buffer(0)]],
+[[kernel]] void primitive_probe(device Shape_sample<float>* output [[buffer(0)]],
     const device metal_field_instruction_parameters* instructions [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
     uint index [[thread_position_in_grid]]) {
-    output[index] = field_composed(instructions[index], float2(points[index]), field_empty(), field_empty());
+    output[index] = shape_composed(instructions[index], float2(points[index]), shape_empty(), shape_empty());
 }
 
 [[kernel]] void csg_probe(
-    device Field_sample* output [[buffer(0)]], const device Field_sample* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const Field_sample a = fields[2U * index];
-    const Field_sample b = fields[2U * index + 1U];
+    device Shape_sample<float>* output [[buffer(0)]], const device Shape_sample<float>* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const Shape_sample<float> a = fields[2U * index];
+    const Shape_sample<float> b = fields[2U * index + 1U];
     const float k = amount[index];
-    output[index] = [&]() -> Field_sample {
+    output[index] = [&]() -> Shape_sample<float> {
         switch (shading_csg_case(probe_case)) {
         case shading_csg_case_inverted:
-            return field_inverted(a);
+            return shape_inverted(a);
         case shading_csg_case_union:
-            return field_union(a, b, k);
+            return shape_union(a, b, k);
         case shading_csg_case_difference:
-            return field_difference(a, b, k);
+            return shape_difference(a, b, k);
         case shading_csg_case_intersection:
-            return field_intersection(a, b, k);
+            return shape_intersection(a, b, k);
         case shading_csg_case_morph:
-            return field_morph(a, b, k);
+            return shape_morph(a, b, k);
         }
     }();
 }
 
-[[kernel]] void field_vm_probe(device Field_sample* output [[buffer(0)]],
+[[kernel]] void field_vm_probe(device Shape_sample<float>* output [[buffer(0)]],
     const device uchar* records [[buffer(1)]],
     constant metal_field_program_parameters& program [[buffer(2)]],
     const device packed_float2* points [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
-    output[index] = field_sample(records, program, float2(points[index]));
+    output[index] = shape_sample(records, program, float2(points[index]));
 }
 
 [[kernel]] void spot_probe(device packed_float2* output [[buffer(0)]], constant uint& side [[buffer(1)]], uint index [[thread_position_in_grid]]) {

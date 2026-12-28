@@ -122,7 +122,7 @@ typedef struct ROLE(finish, 1.0F) material_units {
     template <typename Forming>
     auto laid(const Surface_state held, const Forming forming) const -> struct Laid_unit;
 
-    auto module(const float2 period) const -> struct Unit_module;
+    auto module(const Pattern_period period) const -> struct Unit_module;
 #endif
     STAGE
 } material_units;
@@ -299,6 +299,12 @@ struct Unit {
     uint key;
     uint part;
     float2 center;
+    float2 solid;
+    float2 along;
+    float projection;
+    bool sawn;
+
+    auto identity() const -> Unit_identity { return {key, key, part, 0U}; }
 };
 
 struct Unit_pair {
@@ -316,6 +322,8 @@ struct Laid_unit {
     float2 period = 0.0F;
     Dual<2> opening = INFINITY;
     Dual<2> wear;
+
+    operator Surface_state() const { return state; }
 
     auto clipped(const Surface_state finished, const float solid = 1.0F) const -> Surface_state {
         return finished.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(finished.surface, finished.surface.opacity * coverage(-opening).value * solid));
@@ -580,15 +588,13 @@ static inline auto turned_by(const metal::float2x2 frame, const Surface_location
 static inline auto outline_variation(const material_tolerance tolerance, const float2 period, const Surface_location at, const uint seed) -> Dual_vector<2, 2> {
     const auto drawn = [&] {
         const float reach = metal::max(tolerance.reach, finest_relief);
-        const Lattice_repeat repeat = Lattice_repeat::fitted(period, float2(reach));
-        const float2 frequency = 1.0F / repeat.pitch;
         const float detail = metal::log2(reach / finest_relief);
         const float keep = tolerance.raggedness;
         const float gain = tolerance.wander * summed_octaves(keep, detail + 1.0F) / (noise_deviation * metal::sqrt(summed_octaves(keep * keep, detail + 1.0F)));
-        const metal::float2x2 pixel(at.dx.xy * frequency, at.dy.xy * frequency);
+        const metal::float2x2 pixel(at.dx.xy, at.dy.xy);
         const auto field = [&](const int lane) {
-            const auto wave = fbm(branch(seed, uint(lane)), {.detail = detail, .roughness = keep, .lacunarity = 2.0F}).tiled(int2(repeat.count));
-            return wave(at.point.xy * frequency, pixel).pulled_back(pixel) * gain;
+            const auto wave = fbm(branch(seed, uint(lane)), {.detail = detail, .roughness = keep, .lacunarity = 2.0F}).repeating(period, reach);
+            return wave(at.point.xy, pixel).pulled_back(pixel) * gain;
         };
         return Dual_vector<2, 2>::made(field);
     };
@@ -745,6 +751,7 @@ struct Unit_layout {
         const metal::float2x2 framed = metal::transpose(axes);
         const metal::float2x2 turn = rotation(math_tau * metal::floor(pose.facing * float(units.turns)) / float(metal::max(units.turns, 1U)));
         const metal::float2x2 seated = turn * framed;
+        const metal::float2x2 unseated = metal::transpose(seated);
         const Surface_location within = turned_by(seated, local);
         const Surface_location stock{within.point + float3(seated * center, 0.0F) + (pose.slab - 0.5F) * float3(units.cut), within.dx, within.dy};
         const auto bounds = [](const metal::float2x2 frame, const float2 size) { return metal::max(metal::abs(frame[0]) * size.x + metal::abs(frame[1]) * size.y, finest_relief); };
@@ -752,6 +759,8 @@ struct Unit_layout {
         const float2 extent = curved ? metal::max(found.sector, finest_relief) : bounds(framed, found.half_extent);
         const float2 interval(metal::length(axes[0] * units.joint), metal::length(axes[1] * units.joint));
         const float2 taken = metal::saturate(1.0F - (interval + setback) / (2.0F * extent));
+        const float2 growth(metal::dot(metal::abs(axes[0]), pose.growth), metal::dot(metal::abs(axes[1]), pose.growth));
+        const float2 solid = metal::max(extent - 0.5F * (interval + setback) + growth, finest_relief);
         const auto crowned = [&] {
             const Surface_location face = turned_by(framed, local);
             const material_crown warp{.rise = found.distortion.bow, .fullness = 2.0F, .share = 1.0F, .rolls = 1U};
@@ -771,7 +780,11 @@ struct Unit_layout {
             stock,
             metal::max(pose.words.x, 1U),
             found.part,
-            center
+            center,
+            bounds(turn, solid),
+            pose.turned * unseated[0],
+            found.rise,
+            metal::all(found.direction == 0.0F)
         };
     }
 
@@ -1276,11 +1289,11 @@ struct Unit_layout {
 
 // --- [SURFACE_SAMPLING]
 
-inline auto material_units::module(const float2 period) const -> Unit_module {
+inline auto material_units::module(const Pattern_period period) const -> Unit_module {
     constexpr uint longest = 64U;
     const float2 asked = metal::max(size + joint, finest_relief);
     const bool celled = tessellation == material_tessellation_cell;
-    const bool woven = metal::any(float4(cell.along).zw != 0.0F) && metal::any(period > 0.0F);
+    const bool woven = metal::any(float4(cell.along).zw != 0.0F) && metal::any(period.length > 0.0F);
     const float ratio = !celled ? 0.0F : cell.ratio > 0.0F ? cell.ratio : woven ? metal::rint(asked.x / asked.y) : 0.0F;
     const float height = ratio > 0.0F ? metal::max(asked.y, asked.x / ratio) : asked.y;
     const float2 pitch(ratio > 0.0F ? ratio * height : asked.x, height);
@@ -1297,10 +1310,10 @@ inline auto material_units::module(const float2 period) const -> Unit_module {
         const uint rows = fold(Steps<longest>(), 1U, [](const uint, const uint held) { return held + 1U; }, open);
         return first.y == 0.0F ? metal::abs(first.x) : rows <= longest ? metal::abs(winding(rows) * first.x + float(rows) * second.x) : 0.0F;
     };
-    const bool2 requested = period > 0.0F && angle == 0.0F;
+    const bool2 requested = period.length > 0.0F && angle == 0.0F;
     const float2 repeat = celled && metal::any(requested) ? float2(closed(along, up), closed(along.yx, up.yx)) : pitch * (tessellation == material_tessellation_ashlar ? 2.0F : 1.0F);
-    const Lattice_repeat fitted = Lattice_repeat::fitted(metal::select(float2(0.0F), period, requested), repeat);
-    return {pitch, loose.spare, safe_div(fitted.pitch, repeat, float2(1.0F)), metal::select(float2(0.0F), period, fitted.count > 0.0F)};
+    const Lattice_repeat fitted = Lattice_repeat::fitted({metal::select(float2(0.0F), period.length, requested), period.stretch}, repeat);
+    return {pitch, loose.spare, safe_div(fitted.pitch, repeat, float2(1.0F)), metal::select(float2(0.0F), period.length, fitted.count > 0.0F)};
 }
 
 template <typename Forming>
@@ -1351,6 +1364,28 @@ inline auto material_units::laid(const Surface_state held, const Forming forming
     const Dual<2> bed = held.height + (joined ? mix(unit.face, neighbor.face, toward) : unit.face);
 
     const Unit_damage damage = edge.breaks.lost(pair.first.corner.distance(), unit_coverage(outline), unit.stock, unit.key);
+    const auto upright = [&](const float2 heading) {
+        const float2 turned = rotation(angle) * heading;
+        return float3(turned.x, -turned.y, 0.0F);
+    };
+    const float3 datum(origin.x, -origin.y, 0.0F);
+    const Surface_unit record{
+        .own = unit.identity(),
+        .neighbor = joined ? neighbor.identity() : Unit_identity{},
+        .within = unit.within * float3(1.0F, -1.0F, 1.0F),
+        .half_extent = float3(unit.solid, 0.0F),
+        .center = datum + upright(unit.center),
+        .along = upright(unit.along),
+        .neighbor_center = datum + upright(neighbor.center),
+        .neighbor_half_extent = float3(neighbor.solid, 0.0F),
+        .neighbor_along = upright(neighbor.along),
+        .period = grid.period,
+        .projection = unit.projection,
+        .sawn = uint(unit.sawn),
+        .broken = damage.wear,
+        .break_depth = damage.loss,
+        .opening = opening.aperture
+    };
     return {
         held.with<&Surface_state::stock,
                 &Surface_state::period,
@@ -1361,8 +1396,9 @@ inline auto material_units::laid(const Surface_state held, const Forming forming
                 &Surface_state::element,
                 &Surface_state::part,
                 &Surface_state::wear,
-                &Surface_state::corner>(
-                unit.stock, float2(0.0F), outline, bed, gap, depth, unit.key, unit.part, damage.wear.value, with<&Surface_corner::visibility>(pair.first.corner, joined ? seen : 1.0F))
+                &Surface_state::corner,
+                &Surface_state::unit>(
+                unit.stock, float2(0.0F), outline, bed, gap, depth, unit.key, unit.part, damage.wear.value, with<&Surface_corner::visibility>(pair.first.corner, joined ? seen : 1.0F), record)
             .raised(unit.face + edge.fall(outline, depth) - damage.loss),
         unit.within,
         unit.half_extent,
@@ -1374,6 +1410,10 @@ inline auto material_units::laid(const Surface_state held, const Forming forming
 }
 
 inline auto material_units::laid(const Surface_state held) const -> Laid_unit { return laid(held, Unit_distortion{}); }
+
+static inline auto pierced(const Surface_state unit, const float solid = 1.0F) -> Surface_state {
+    return unit.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(unit.surface, unit.surface.opacity * coverage(-unit.unit.opening).value * solid));
+}
 
 inline auto material_units::operator()(const Surface_state held) const -> Surface_state {
     const Laid_unit unit = laid(held);

@@ -9,8 +9,8 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/organic/leaf.h"
 #include "graphics/materials/structure/relief.h"
-#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/gradient_noise.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -112,7 +112,7 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
     const bool sprung = blades > 1U;
     const bool clumped = clumping * clump > 0.0F;
     const Dual<2> ground = substrate.height * (1.0F - draping);
-    const Dual<2> strayed = turning * mottle > 0.0F ? ruggedness(at, mottle, brownian, branch(seed, 4U)) : Dual<2>();
+    const Dual<2> strayed = turning * mottle > 0.0F ? ruggedness(at, mottle, metal::exp2(-brownian), branch(seed, 4U)) : Dual<2>();
     const metal::float2x2 screen(at.dx.xy, at.dy.xy);
 
     const auto piece = [&](const Litter_piece heap, const float2 offset, const float angle, const float extent, const uint name) __attribute__((always_inline)) -> Litter_piece {

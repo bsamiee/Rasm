@@ -131,7 +131,7 @@ inline auto material_motif::painted(const Surface_state held, const Dual<2> wear
     -> Surface_state {
     const Dual<2> across = plane_axis(within, float2(1.0F, 0.0F)) * (1.0F / half_extent.x);
     const Dual<2> up = plane_axis(within, float2(0.0F, 1.0F)) * (1.0F / half_extent.y);
-    const Dual<2> strayed = wander > 0.0F ? ruggedness(held.stock, reach, brownian, seed) * (wander / metal::min(half_extent.x, half_extent.y)) : Dual<2>();
+    const Dual<2> strayed = wander > 0.0F ? ruggedness(held.stock, reach, metal::exp2(-brownian), seed) * (wander / metal::min(half_extent.x, half_extent.y)) : Dual<2>();
     const auto reflected = [&](const material_decoration_symmetry symmetry) -> Dual_vector<2, 2> {
         const Dual<2> beside = abs(across);
         const Dual<2> above = abs(up);

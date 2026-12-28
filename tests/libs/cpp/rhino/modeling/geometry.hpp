@@ -10,8 +10,8 @@
 #include <functional>
 #include <memory>
 
-#include "catch2/string_makers.hpp"
 #include "rhino/values/errors.h"
+#include "testing/string_makers.hpp"
 
 namespace test {
 

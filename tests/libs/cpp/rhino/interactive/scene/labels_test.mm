@@ -9,9 +9,9 @@
 #include <ranges>
 #include <vector>
 
-#include "catch2/string_makers.hpp"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/screens.hpp"
+#include "testing/string_makers.hpp"
 
 namespace rhino::interactive::scene {
 

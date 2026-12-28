@@ -159,7 +159,7 @@ struct Outline_arc_writer {
         const uint base = contour.first_curve + round * simd_lanes;
         const uint at = round * simd_lanes + lane;
         const bool own = at < contour.curve_count;
-        const float length = own ? cubic_curve(curves[contour.first_curve + at]).length(1.0F) : 0.0F;
+        const float length = own ? Cubic_lengths::of(cubic_curve(curves[contour.first_curve + at])).whole() : 0.0F;
         const float preceding = held.distance + metal::simd_prefix_exclusive_sum(length);
         const uint extended = extended_at(at);
         const uint below = metal::extract_bits(extended, 0U, lane);

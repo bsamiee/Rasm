@@ -14,7 +14,7 @@ file(GLOB implementations CONFIGURE_DEPENDS "*.mm")
 
 add_library(${PROJECT_NAME} SHARED ${implementations})
 target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS BASE_DIRS ../../.. FILES simulation.h PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../../.. FILES ${private_headers})
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-effects-layouts rasm-pacing PRIVATE rasm-scheduling)
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-effects-layouts rasm-scheduling-pace PRIVATE rasm-scheduling)
 target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-exported_symbol,_simulation_*")
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 

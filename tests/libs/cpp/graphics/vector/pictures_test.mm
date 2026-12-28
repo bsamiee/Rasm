@@ -20,10 +20,10 @@
 #include <utility>
 #include <vector>
 
-#include "catch2/tolerance.hpp"
 #include "graphics/shading/color/blending.h"
-#include "graphics/vector/pictures/picture.h"
+#include "graphics/vector/picture.h"
 #include "metal/compute_harness.hpp"
+#include "testing/tolerance.hpp"
 
 namespace {
 
@@ -125,7 +125,7 @@ struct Bench {
     test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
     id<MTLCommandQueue> queue = [gpu.device() newCommandQueue];
     std::unique_ptr<vector_library, std::constant_wrapper<vector_library_destroy>> library = made<vector_library, vector_library_destroy>([this](auto value, auto error) {
-        const vector_shaders shaders{.path = VECTOR_SHADERS, .bytes = nullptr, .size = 0U};
+        const vector_shaders shaders{.path = LIBRARY_SHADERS, .bytes = nullptr, .size = 0U};
         return vector_library_open(vector_interface_digest(), (__bridge void*)gpu.device(), &shaders, nullptr, scheduling_pace_shared, value, error);
     });
 

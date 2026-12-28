@@ -3,9 +3,9 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/visualization.h"
+#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -15,7 +15,7 @@ struct Comparison {
 
     auto aligned(const float2 at) const -> float2 { return transform(held.alignment) * float3(at, 1.0F); }
 
-    auto behind(const float2 at, const float2 pixel) const -> float { return field_coverage(held.divider - at[held.vertical & 1U], pixel[held.vertical & 1U]); }
+    auto behind(const float2 at, const float2 pixel) const -> float { return shape_coverage(held.divider - at[held.vertical & 1U], pixel[held.vertical & 1U]); }
 
     template <typename First, typename Second>
     auto level(const First first, const Second second) const -> float {

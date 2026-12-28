@@ -77,11 +77,11 @@ static inline auto zone_sample(const overlay_zone_instance zone, const float2 po
     const float diagonal = metal::saturate(0.5F + safe_div(0.5F * along, metal::abs(toward.x) + metal::abs(toward.y)));
     const float4 paint = metal::mix(zone.look[0], zone.look[1], diagonal * metal::max(zone.activity, uniforms.accent));
     const float gain = 1.0F + frame.headroom * zone.activity;
-    const float hairline = field_stroke(distance + 0.5F * border_width, border_width, band) * (frame.thickness > 0.0F ? illumination.edge(slope) : 1.0F);
-    const float ring = halo > 0.0F ? field_stroke(distance - 0.5F * halo, zone.look[3].w, band) * zone.activity * uniforms.halo_strength : 0.0F;
+    const float hairline = outline_coverage(distance + 0.5F * border_width, border_width, band) * (frame.thickness > 0.0F ? illumination.edge(slope) : 1.0F);
+    const float ring = halo > 0.0F ? outline_coverage(distance - 0.5F * halo, zone.look[3].w, band) * zone.activity * uniforms.halo_strength : 0.0F;
     return overlay_surface(frame,
         {blend_normal_premul(premultiply(float4(paint.rgb * gain, overlay_opacity(paint.a, zone.opaque))), glass.matter),
-            field_coverage(distance, band),
+            shape_coverage(distance, band),
             overlay_shadow(frame, zone.shadow),
             premultiply(float4(uniforms.glow_color.rgb * gain, uniforms.glow_color.a), overlay_glow(frame, distance, glow_radius) * zone.activity),
             premultiply(zone.look[2], metal::saturate(hairline + ring)),
@@ -196,12 +196,12 @@ static inline auto guide_marks(const overlay_tiling_guide_instance guide, const 
     const float2 local = in.point - box.center;
     const Field_contour edge = box.contour(local, float4(guide.corner_radius), true);
     const float band = overlay_band(edge, frame.pixel);
-    const float inside = field_coverage(edge.distance, band);
+    const float inside = shape_coverage(edge.distance, band);
     const Guide_marks marks = guide_marks(guide, local, box.half_size, in.point - guide.pointer);
-    const float outline = marks.outlined ? field_stroke(edge.distance + 0.5F * guide.line_width, guide.line_width, band) : 0.0F;
-    const float ink = metal::max3(outline, field_stroke(marks.line, guide.line_width, frame.pixel), field_coverage(marks.grip, frame.pixel));
+    const float outline = marks.outlined ? outline_coverage(edge.distance + 0.5F * guide.line_width, guide.line_width, band) : 0.0F;
+    const float ink = metal::max3(outline, outline_coverage(marks.line, guide.line_width, frame.pixel), shape_coverage(marks.grip, frame.pixel));
     return overlay_surface(frame,
-        {premultiply(guide.secondary_color), inside * field_coverage(marks.region, frame.pixel), 0.0F, float4(0.0F), premultiply(guide.primary_color, ink * inside)},
+        {premultiply(guide.secondary_color), inside * shape_coverage(marks.region, frame.pixel), 0.0F, float4(0.0F), premultiply(guide.primary_color, ink * inside)},
         guide.progress,
         in.position.xy);
 }

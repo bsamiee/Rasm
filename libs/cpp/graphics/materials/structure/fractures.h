@@ -297,12 +297,12 @@ inline auto material_attitude::operator()() const -> metal::float3x3 {
 
 template <uint Most>
 static inline auto patches(const Surface_location at, const float3 pitch, const uint seed) -> Unevenness<Dual<2>> {
-    constexpr float lasting = brownian * brownian;
+    const float lasting = metal::exp2(-2.0F * brownian);
     const float whole = summed_octaves(lasting, float(Most));
     const float reached = metal::clamp(1.0F - metal::log2(metal::max((at * (1.0F / pitch)).footprint(), FLT_MIN)), 0.0F, float(Most));
     const Dual<2> level = fold(Steps<Most>(metal::ceil(reached)), Dual<2>(), [&](const uint octave, const Dual<2>& held) {
-        const float size = metal::exp2(-float(octave));
-        return held + size * metal::saturate(reached - float(octave)) * undulation(at, size * pitch, branch(seed, octave));
+        const float amplitude = metal::exp2(-brownian * float(octave)) * metal::saturate(reached - float(octave));
+        return held + undulation(at, pitch * metal::exp2(-float(octave)), branch(seed, octave)) * amplitude;
     });
     return {level / metal::sqrt(whole), summed_octaves(lasting, reached) / whole};
 }

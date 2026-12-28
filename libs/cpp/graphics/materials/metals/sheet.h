@@ -182,11 +182,14 @@ struct Periodic_sheet_coordinates {
 
 // --- [PERIODIC_COORDINATES]
 
-static inline auto sheet_coordinates(const Surface_location at, const float angle, const float2 module, const float2 period, const float2 multiple = float2(1.0F)) -> Periodic_sheet_coordinates {
+static inline auto sheet_coordinates(const Surface_location at, const float angle, const float2 module, const Pattern_period period, const float2 multiple = float2(1.0F))
+    -> Periodic_sheet_coordinates {
     const Strand_guide guide = straight_guide(at, angle);
     const float2 heading = metal::abs(bearing(angle));
-    const float2 span = metal::min(heading.x, heading.y) * metal::max(period.x, period.y) < at.footprint() ? float2(metal::dot(heading, period), metal::dot(heading.yx, period)) : float2(0.0F);
-    const Lattice_repeat repeat = Lattice_repeat::fitted(span, module, multiple);
+    const float2 span = metal::min(heading.x, heading.y) * metal::max(period.length.x, period.length.y) < at.footprint()
+                            ? float2(metal::dot(heading, period.length), metal::dot(heading.yx, period.length))
+                            : float2(0.0F);
+    const Lattice_repeat repeat = Lattice_repeat::fitted({span, period.stretch}, module, multiple);
     const float2 scale = safe_div(module, repeat.pitch, float2(1.0F));
     return {{guide.along * scale.x, guide.across * scale.y, false}, repeat};
 }

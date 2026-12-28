@@ -174,7 +174,7 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
         const auto leveled = [](const float height, const float reach) { return Mark{metal::abs(height) - reach, 2.0F * reach, float2(0.0F, 1.0F)}.area(); };
         const float peaks = envelope ? leveled(point.y, half_size.y) : Mark::of(rounded_box(half_size, metal::min(half_size.x, half_size.y)), point).area();
         const float loudness = leveled(at.y - 0.5F * style.viewport.y, 0.5F * style.viewport.y * metal::sqrt(level.z));
-        const float4 tint = metal::mix(style.remaining, style.played, field_coverage(at.x - style.viewport.x * style.playhead, 1.0F));
+        const float4 tint = metal::mix(style.remaining, style.played, shape_coverage(at.x - style.viewport.x * style.playhead, 1.0F));
         return premultiply(tint, peaks * metal::mix(1.0F - style.rms_contrast, 1.0F, loudness));
     };
     return bar.finite_count > 0U ? shaded() : float4(0.0F);

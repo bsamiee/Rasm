@@ -58,7 +58,7 @@ internal static class Reprojections {
                         Taps = TileReads(record.motion) + 8L * long.Min(blur.Taps, 2L * (long)float.Ceiling(record.motion.reach) + 1L),
                     }, [blur.Picture, blur.Motion, maxima, depth])),
             Reprojection.Velocity moved =>
-                new Work.Kernel(Kernel(new Camera_velocity { current = moved.Current.Metric(), previous = moved.Previous.Parameters() }, taps: 4L) with { Constants = DepthPicture }, [moved.Depth]),
+                new Work.Kernel(Kernel(new Frame_motion { current = moved.Current.Metric(), previous = moved.Previous.Parameters() }), [moved.Depth]),
             Reprojection.Flow { Settings: var settings } flow =>
                 from valid in Fault.Unless(settings is {
                     Contrast: > 0f and <= 1f, Outlier: > 0f and <= 1f, Steps: > 0 and <= (int)InternalMetalTypes.optical_flow_most_steps,

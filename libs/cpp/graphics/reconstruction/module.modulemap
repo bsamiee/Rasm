@@ -1,5 +1,3 @@
-extern module Denoising "denoising/module.modulemap"
-
 module ReconstructionLayout {
     use ShadingLayout
     umbrella "."

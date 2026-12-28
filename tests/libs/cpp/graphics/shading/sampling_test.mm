@@ -18,8 +18,8 @@
 #include <utility>
 #include <vector>
 
-#include "catch2/tolerance.hpp"
 #include "dispatch.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/shading/textures.h"

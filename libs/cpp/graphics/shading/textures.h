@@ -21,6 +21,8 @@ typedef enum metal_sampling_code : uint32_t { metal_sampling_code_nearest, metal
 
 typedef enum metal_sampling_limit : uint32_t { metal_sampling_limit_reach = 8U } metal_sampling_limit;
 
+typedef enum picture_fit : uint32_t { picture_fit_stretched, picture_fit_contained, picture_fit_covering } picture_fit;
+
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif
@@ -65,6 +67,11 @@ static inline auto wrapped_index(const metal_wrap_mode_code wrap, const Index in
         return wrap == metal_wrap_mode_code_mirror ? metal::min(positive, period - 1 - positive) : positive;
     };
     return metal::all(inside) ? index : period > 0 ? cycled() : metal::select(metal::min(metal::max(index, Index(0)), Index(extent - 1)), Index(-1), wrap == metal_wrap_mode_code_black && !inside);
+}
+
+static inline auto fitted_scale(const picture_fit fit, const float2 extent, const float2 size) -> float2 {
+    const float2 widths = extent / size;
+    return fit == picture_fit_stretched ? float2(1.0F) : widths / (fit == picture_fit_contained ? metal::min(widths.x, widths.y) : metal::max(widths.x, widths.y));
 }
 
 // --- [READS]

@@ -71,7 +71,7 @@ inline auto material_fading::operator()(const Surface_state held) const -> Surfa
 inline auto material_stain::operator()(const Surface_state held) const -> Surface_state {
     constexpr float smallest = 0.3F;
     constexpr float sharpness = 0.15F;
-    const float stray = raggedness > 0.0F ? raggedness * ruggedness(held.stock, size, brownian, branch(seed, 1U)).value : 0.0F;
+    const float stray = raggedness > 0.0F ? raggedness * ruggedness(held.stock, size, metal::exp2(-brownian), branch(seed, 1U)).value : 0.0F;
     const float edge = metal::max(sharpness * rim, held.stock.footprint());
     const auto spilled = [&](const float sum, const Strewn<2> spill) {
         const float inside = spill.radius * (1.0F + stray - metal::length(spill.local.value()));

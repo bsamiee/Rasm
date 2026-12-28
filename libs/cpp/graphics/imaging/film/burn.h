@@ -1,14 +1,14 @@
 #pragma once
 
 #include "emulsions.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/textures.h"
 #endif
 
@@ -272,7 +272,7 @@ PRESET Film_burn film_burn_cleared_emulsion = {
                 return metal::length_squared(offset) <= (mature + margin) * (mature + margin) ? blister() : best;
             });
         const float projected = M_PI_F * found.radius * found.radius * elongation / (window * window);
-        const float share = metal::mix(mean_cover, metal::min(projected, field_coverage(-found.inside, window)), resolved_scale) * (1.0F - held.covered);
+        const float share = metal::mix(mean_cover, metal::min(projected, shape_coverage(-found.inside, window)), resolved_scale) * (1.0F - held.covered);
         const float unsharp = 0.7F * focus / found.radius;
         const float steep = 1.0F - metal::smoothstep(0.1F + 0.25F * found.tone - unsharp, 0.42F + 0.45F * found.tone + unsharp, found.depth());
         const float dome = metal::mix(0.2F, 0.66F, metal::saturate(found.radius / (0.5F * burn.blister)) * (1.0F - 0.45F * found.tone));

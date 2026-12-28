@@ -22,8 +22,6 @@
 #include "bench/oracle.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/library_session.hpp"
-#include "rhino/runtime.hpp"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
@@ -31,6 +29,8 @@
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/viewport/displays.hpp"
+#include "rhino_host/library_session.hpp"
+#include "rhino_host/runtime.hpp"
 
 namespace bench::interactive {
 

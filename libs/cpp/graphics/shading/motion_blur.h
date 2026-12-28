@@ -3,24 +3,16 @@
 #include "parameter.h"
 #include "primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
 #include "geometry.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/random/sequences.h"
+#include "motion.h"
 #include "textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { metal_motion_most_taps = 256, metal_motion_most_tile = 64, metal_motion_most_neighbors = 32 };
-
-#ifdef __METAL_VERSION__
-namespace shading {
-
-constexpr metal::sampler flow_linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-constexpr metal::sampler flow_nearest(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::nearest);
-
-}
-#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

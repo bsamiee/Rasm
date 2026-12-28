@@ -1,6 +1,6 @@
 #include "combustion.h"
 #include "fluids.h"
-#include "graphics/effects/particles.h"
+#include "graphics/effects/particles/flight.h"
 #include "graphics/shading/numerics/reservation.h"
 #include "particles.h"
 

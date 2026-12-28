@@ -1,8 +1,4 @@
-if(APPLE)
-    project(rasm-reconstruction VERSION 0.1.0 DESCRIPTION "Kernels and MetalFX bindings that rebuild a clean view from noisy frames and their history" LANGUAGES C)
-else()
-    project(rasm-reconstruction DESCRIPTION "Kernels that rebuild a clean view from noisy frames and their history" LANGUAGES C)
-endif()
+project(rasm-reconstruction VERSION 0.1.0 DESCRIPTION "Kernels and MetalFX bindings that rebuild a clean view from noisy frames and their history" LANGUAGES C)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 

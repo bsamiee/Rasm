@@ -73,7 +73,7 @@ struct Measured_shape {
 
     auto bevel(const float2 facing, const float depth) const -> float { return metal::dot(nearest.yz, facing) * glow_share(-nearest.x, depth); }
 
-    auto stroke(const float width, const shader_stroke_position position) const -> float { return field_stroke(nearest.x - 0.5F * width * (float(position) - 1.0F), width, 1.0F); }
+    auto stroke(const float width, const shader_stroke_position position) const -> float { return outline_coverage(nearest.x - 0.5F * width * (float(position) - 1.0F), width, 1.0F); }
 };
 
 struct Sampled_shape {

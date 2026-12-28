@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-#include "../shading/dispatch.hpp"
+#include "metal/compute_harness.hpp"
 
 namespace {
 
@@ -64,20 +64,27 @@ constexpr auto distance_reference = [](const std::array<std::array<float, 2>, 4>
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-struct Curves : shading::Probes {
-    auto observe(const std::vector<std::array<std::array<float, 2>, 4>>& curves, auto&& compare) const -> void {
-        const auto actual = probe<std::array<float, 2>>("bezier_probe", curves.size(), curves);
+auto observe(const std::vector<std::array<std::array<float, 2>, 4>>& curves, auto&& compare) -> void {
+    @autoreleasepool {
+        using test::metal::checked;
+        const auto harness = checked(test::metal::Compute_harness::open());
+        const auto output = checked(harness.buffer(curves.size() * sizeof(std::array<float, 2>)));
+        const auto input = checked(harness.upload(curves));
+        const std::vector steps{
+            test::metal::Step{test::metal::Dispatch{.entry = "bezier_probe", .grid = MTLSizeMake(curves.size(), 1, 1), .buffers = {{.index = 0, .buffer = output}, {.index = 1, .buffer = input}}}}
+        };
+        const auto actual = checked(harness.run(steps).and_then([&](const auto&) { return harness.read<std::array<float, 2>>(output); }));
         std::ranges::for_each(std::views::zip(curves, actual), [&compare](const auto& entry) {
             const auto& [curve, got] = entry;
             CAPTURE(curve);
             compare(curve, got);
         });
     }
-};
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(Curves, "Quadratic winding agrees with independent polyline crossings including half-open vertices", "[gpu][shading][bezier]") {
+TEST_CASE("Quadratic winding agrees with independent polyline crossings including half-open vertices", "[gpu][vector][bezier]") {
     const auto signs = std::views::indices(8U) | std::views::transform([](unsigned mask) {
         return std::array{
             std::array<float, 2>{-1, (mask & 1U) ? 1.0F : -1.0F}, std::array<float, 2>{2, (mask & 2U) ? 3.0F : -3.0F}, std::array<float, 2>{3, (mask & 4U) ? 1.0F : -1.0F}, std::array<float, 2>{0, 0}
@@ -97,7 +104,7 @@ TEST_CASE_METHOD(Curves, "Quadratic winding agrees with independent polyline cro
     observe(std::views::concat(signs, limits) | std::ranges::to<std::vector>(), [](const auto& curve, const auto& got) static { CHECK_THAT(got[0], WithinAbs(winding_reference(curve), 0)); });
 }
 
-TEST_CASE_METHOD(Curves, "A quadratic distance finds the global minimum even on a folded or collapsed segment", "[gpu][shading][bezier]") {
+TEST_CASE("A quadratic distance finds the global minimum even on a folded or collapsed segment", "[gpu][vector][bezier]") {
     constexpr std::array across{-3.0F, -0.125F, 0.0F, 0.1F, 0.15F, 3.0F};
     constexpr std::array above{-1.0F, 1.0F, 2.0F};
     const auto arch = std::views::indices(across.size() * above.size()) | std::views::transform([&](std::size_t index) {

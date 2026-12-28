@@ -279,7 +279,7 @@ inline auto material_firing::operator()(const Surface_state held) const -> Surfa
         const float2 center = (grid.origin + 0.5F) * pitch;
         const Surface_location within{float3((grid.local - 0.5F) * pitch, held.stock.point.z), held.stock.dx, held.stock.dy};
         const uint piece = held.element > 0U ? held.element : metal::max(hashed(grid.neighbor<true>(int2(0)), kiln.seed).x, 1U);
-        const Kiln_exposure exposure = kiln.exposure(piece, center, held.period);
+        const Kiln_exposure exposure = kiln.exposure(piece, center, held.period.length);
         const Unit_distortion shape = exposure.distortion(kiln);
         const material_crown warp{.rise = shape.bow, .fullness = 2.0F, .share = 1.0F, .rolls = 1U};
         const auto inset = [&](const Dual_vector<2, 2> normal) { return abs(normal[0]) * shape.shrinkage.x + abs(normal[1]) * shape.shrinkage.y; };
@@ -291,7 +291,7 @@ inline auto material_firing::operator()(const Surface_state held) const -> Surfa
     const auto formed = [&] {
         const auto batch = with<&material_kiln::population>(kiln, held.element > 0U ? material_population{} : kiln.population);
         const uint piece = held.element > 0U ? held.element : held.surroundings.region;
-        return kiln.fired(held, batch.exposure(piece, held.site.point.xy, held.period));
+        return kiln.fired(held, batch.exposure(piece, held.site.point.xy, held.period.length));
     };
     return metal::all(float2(blank) > 0.0F) && !metal::isfinite(held.bed.value) ? cut() : formed();
 }

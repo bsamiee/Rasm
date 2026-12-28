@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/random/hash.h"
 #include "shapes.h"
 
 namespace {
@@ -39,7 +39,7 @@ struct Placed_copy {
 
 struct Copies {
     metal::array<Placed_copy, copies_most> latest;
-    metal::array<Field_sample, copies_most> fields;
+    metal::array<Shape_sample<float>, copies_most> fields;
     metal::array<float2, copies_most> slopes;
     metal::array<float2, copies_most> covers;
 };
@@ -106,21 +106,21 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
         return distance < held.x ? float2(distance, float(chain)) : held;
     };
     const uint first_chain = uint(fold(Steps<bolt_trunk_chains>(trunk_chains), float2(INFINITY, 0.0F), nearest).y);
-    const auto trace = [&](const uint chain, const Field_sample held) {
+    const auto trace = [&](const uint chain, const Shape_sample<float> held) {
         const uint2 span = chain_range(chain);
         const uint segments = metal::max(span.y - span.x, 2U) - 1U;
-        return fold(Steps<bolt_chain_segments>(segments), held, [&](const uint step, const Field_sample stroke) {
+        return fold(Steps<bolt_chain_segments>(segments), held, [&](const uint step, const Shape_sample<float> stroke) {
             const float4 a = nodes[span.x + step];
             const float4 b = nodes[metal::min(span.x + step + 1U, span.y - 1U)];
-            return b.w != 0.0F ? bolt_nearer(stroke, field_sample(capsule(a.xy, b.xy, a.z, b.z), point)) : stroke;
+            return b.w != 0.0F ? bolt_nearer(stroke, shape_sample(capsule(a.xy, b.xy, a.z, b.z), point)) : stroke;
         });
     };
-    const auto sweep_chains = [&](const uint chain, const Field_sample best) {
+    const auto sweep_chains = [&](const uint chain, const Shape_sample<float> best) {
         const Bolt_chain bounds = chains[chain];
         const float reach = best.distance + bounds.radius;
         return chain != first_chain && bounds.active && reach >= 0.0F && box_distance_squared(point, bounds.bounds) <= reach * reach ? trace(chain, best) : best;
     };
-    const Field_sample stroke = fold(Steps<bolt_max_chains>(chain_count), trace(first_chain, field_empty()), sweep_chains);
+    const Shape_sample<float> stroke = fold(Steps<bolt_max_chains>(chain_count), trace(first_chain, shape_empty()), sweep_chains);
     const float corona = parameters.gain * bolt_corona(stroke, parameters.reach);
     output.write(float4(stroke.distance, stroke.width, corona, metal::saturate(corona)), position);
 }
@@ -131,7 +131,7 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
     constant Shape_layer& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float4 sampled = distances.read(position);
-    const Field_sample field{sampled.x, sampled.y};
+    const Shape_sample<float> field{sampled.x, sampled.y};
     const auto frame = transform(parameters.frame);
     const float2 point = frame * float3(shading::sample_position(position), 1.0F);
     const float2 coverage = shape_coverages(parameters, field, point, seeded(parameters.seed), noise_footprint(frame));
@@ -181,7 +181,7 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
         uint count;
     };
 
-    each(Steps<copies_most>(count), [&](const uint slot) { copies.fields[slot] = field_empty(); });
+    each(Steps<copies_most>(count), [&](const uint slot) { copies.fields[slot] = shape_empty(); });
     const auto opened = [&](const uint group) {
         constexpr metal::array<float2, copies_taps> beside{{float2(0.0F), float2(0.5F, 0.0F), float2(-0.5F, 0.0F), float2(0.0F, 0.5F), float2(0.0F, -0.5F)}};
         const uint slot = place(group / copies_taps);
@@ -189,12 +189,12 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
         const bool read = side == 0U || !facing_of(slot).upright();
         return Tap{placed(slot, copies.latest[slot].offset + pixel * beside[side]) / copies.latest[slot].scale, slot, side, read ? parameters.program.count : 0U};
     };
-    fold_groups(Steps<copies_steps>(), count * copies_taps, Field_stack<>{instructions}, opened, [&](const Tap tap, const uint step, const Field_stack<> held) __attribute__((always_inline)) {
-        const Field_stack<> stack = (step == 0U ? Field_stack<>{instructions} : held).stepped(tap.point);
+    fold_groups(Steps<copies_steps>(), count * copies_taps, Shape_stack<>{instructions}, opened, [&](const Tap tap, const uint step, const Shape_stack<> held) __attribute__((always_inline)) {
+        const Shape_stack<> stack = (step == 0U ? Shape_stack<>{instructions} : held).stepped(tap.point);
         const auto closed = [&]() __attribute__((always_inline)) {
             const float scale = copies.latest[tap.slot].scale;
             const float risen = (tap.side % 2U == 1U ? scale : -scale) * stack.samples[0].distance;
-            copies.fields[tap.slot] = tap.side == 0U ? Field_sample{stack.samples[0].distance * scale, stack.samples[0].width * scale} : copies.fields[tap.slot];
+            copies.fields[tap.slot] = tap.side == 0U ? Shape_sample<float>{stack.samples[0].distance * scale, stack.samples[0].width * scale} : copies.fields[tap.slot];
             copies.slopes[tap.slot] = tap.side == 0U ? float2(0.0F) : copies.slopes[tap.slot] + (tap.side < 3U ? float2(risen, 0.0F) : float2(0.0F, risen));
             return stack;
         };
@@ -203,7 +203,7 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
     const auto styled = [&](const uint slot) __attribute__((always_inline)) {
         return with<&Shape_layer::band>(style, style.band * (facing_of(slot).upright() ? 1.0F : metal::max(metal::length(copies.slopes[slot]) / pixel, 1.0F)));
     };
-    const auto oriented = [&](const uint slot) { return inverted ? field_inverted(copies.fields[slot]) : copies.fields[slot]; };
+    const auto oriented = [&](const uint slot) { return inverted ? shape_inverted(copies.fields[slot]) : copies.fields[slot]; };
     const uint2 rough = fold(Steps<copies_most>(count), uint2(copies_most), [&](const uint rank, const uint2 held) {
         const uint slot = place(count - 1U - rank);
         copies.covers[slot] = shape_coverages(styled(slot), oriented(slot), 0.0F);

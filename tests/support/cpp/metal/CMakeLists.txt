@@ -27,9 +27,104 @@ target_sources(rasm-test-metal INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES com
 set_source_files_properties(compute_harness.hpp image.hpp PROPERTIES LANGUAGE OBJCXX)
 target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-test-catch2 rasm-shading)
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [EXECUTABLES]
+
+function(add_metal_executable target)
+    cmake_parse_arguments(PARSE_ARGN metal "" "LISTING" "SOURCES;LIBRARIES;OPTIONS")
+    add_folder_executable(${target} SOURCES ${metal_SOURCES} LIBRARIES rasm-test-metal-compute ${metal_LIBRARIES})
+    file(GLOB_RECURSE units CONFIGURE_DEPENDS "*.metal")
+    set(kernels "")
+    set(providers "")
+    foreach(library IN LISTS metal_LIBRARIES)
+        get_property(type TARGET ${library} PROPERTY TYPE)
+        get_property(provided TARGET ${library} PROPERTY SOURCE_SET_kernels)
+        if(TARGET ${library}_metallib)
+            target_compile_definitions(${target} PRIVATE "LIBRARY_SHADERS=\"$<TARGET_FILE_DIR:${library}>/${library}.metallib\"")
+        elseif(provided AND NOT type STREQUAL SHARED_LIBRARY)
+            list(APPEND kernels ${provided})
+            list(APPEND providers ${library})
+        endif()
+    endforeach()
+    set(listing "")
+    if(metal_LISTING)
+        set(listing LISTING ${metal_LISTING} INTERFACE ${units})
+    endif()
+    if(units)
+        target_metallib(${target} SOURCES ${units} ${kernels} INCLUDE_TARGETS ${metal_LIBRARIES} OPTIONS ${metal_OPTIONS} ${listing})
+    elseif(providers)
+        target_metallib(${target} INCLUDE_TARGETS ${providers} OPTIONS ${metal_OPTIONS})
+    endif()
+endfunction()
+
+function(add_metal_benchmark target)
+    add_metal_executable(${target} SOURCES "*.mm" ${ARGN})
+    target_link_libraries(${target} PRIVATE rasm-bench-metal)
+endfunction()
+
+# --- [CASES]
+
+function(discover_metal_cases target)
+    cmake_parse_arguments(PARSE_ARGN cases "" "SPEC" "")
+    string(JOIN [=[\\\\$<SEMICOLON>]=] validation MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1)
+    target_link_libraries(${target} PRIVATE rasm-test-metal)
+    discover_cases(
+        ${target}
+        SPEC "${cases_SPEC}~[native]"
+        RESOURCE_LOCK
+        gpu
+        ENVIRONMENT
+        "${validation}"
+        ${cases_UNPARSED_ARGUMENTS}
+    )
+    discover_cases(${target} SPEC "${cases_SPEC}[native]" RESOURCE_LOCK gpu ${cases_UNPARSED_ARGUMENTS})
+endfunction()
+
+function(add_metal_suite target)
+    cmake_parse_arguments(PARSE_ARGN suite "" "TIMEOUT" "")
+    add_metal_executable(${target} SOURCES "*_test.mm" ${suite_UNPARSED_ARGUMENTS})
+    if(NOT CMAKE_DISABLE_PRECOMPILE_HEADERS)
+        target_precompile_headers(${target} REUSE_FROM rasm-test-metal-tests)
+    endif()
+    set(timeout "")
+    if(DEFINED suite_TIMEOUT)
+        set(timeout TIMEOUT ${suite_TIMEOUT})
+    endif()
+    discover_metal_cases(${target} ${timeout})
+endfunction()
+
 # --- [TESTS] ----------------------------------------------------------------------------
 
 add_executable(rasm-test-metal-tests compute_test.mm)
-target_link_libraries(rasm-test-metal-tests PRIVATE rasm-test-metal)
 target_metallib(rasm-test-metal-tests SOURCES compute_probe.metal)
-catch2_suite(rasm-test-metal-tests GPU TIMEOUT 60)
+discover_metal_cases(rasm-test-metal-tests)
+target_precompile_headers(
+    rasm-test-metal-tests
+    PRIVATE
+        <Metal/MTLPixelFormat.h>
+        <Metal/MTLTexture.h>
+        <Metal/MTLTypes.h>
+        <catch2/catch_test_macros.hpp>
+        <catch2/generators/catch_generators.hpp>
+        <catch2/matchers/catch_matchers_range_equals.hpp>
+        <algorithm>
+        <array>
+        <bit>
+        <cmath>
+        <concepts>
+        <cstddef>
+        <cstdint>
+        <expected>
+        <format>
+        <functional>
+        <initializer_list>
+        <optional>
+        <ranges>
+        <source_location>
+        <span>
+        <string>
+        <utility>
+        <variant>
+        <vector>
+)

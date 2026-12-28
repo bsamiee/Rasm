@@ -19,10 +19,10 @@
 #include <utility>
 #include <vector>
 
-#include "catch2/corpus.hpp"
-#include "catch2/string_makers.hpp"
 #include "data/handles/slot_map.hpp"
 #include "slot_map_fuzzer.hpp"
+#include "testing/corpus.hpp"
+#include "testing/string_makers.hpp"
 
 namespace data::handles {
 

@@ -17,11 +17,8 @@
 #include <utility>
 #include <vector>
 
-#include "catch2/string_makers.hpp"
-#include "rhino/evaluated_list.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/library_session.hpp"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/geometry.hpp"
@@ -29,6 +26,9 @@
 #include "rhino/values/pixels.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/drawings.h"
+#include "rhino_host/evaluated_list.hpp"
+#include "rhino_host/library_session.hpp"
+#include "testing/string_makers.hpp"
 
 namespace {
 

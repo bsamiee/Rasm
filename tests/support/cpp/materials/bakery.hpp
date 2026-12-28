@@ -22,7 +22,7 @@
 
 #include "appearance.hpp"
 #include "graphics/materials/materials.h"
-#include "graphics/pacing/pace.h"
+#include "graphics/scheduling/pace.h"
 #include "metal/compute.hpp"
 
 namespace test::material {

@@ -1,10 +1,10 @@
 #pragma once
 
 #include "emulsions.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -216,8 +216,8 @@ PRESET Film_marks film_marks_tape = {.shape = film_mark_code_stroke, .place = fi
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/textures.h"
 #include "stocks.h"
 
@@ -265,7 +265,7 @@ struct Film_mark {
         return noise(at, scale, 2U * stream) + weaker * noise(at, scale / finer, 2U * stream + 1U);
     }
 
-    auto covered(const float edge, const float width) const -> float { return field_coverage(edge, blur) * metal::saturate(width / blur); }
+    auto covered(const float edge, const float width) const -> float { return shape_coverage(edge, blur) * metal::saturate(width / blur); }
 
     auto held(const float share, const float force) const -> Film_wear { return {share * kind.depth * metal::saturate(1.0F - kind.depth_spread * force), share * kind.opacity}; }
 

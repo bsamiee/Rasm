@@ -1,8 +1,9 @@
 #pragma once
 
+#include "frame.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/color/spectra.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -23,8 +24,6 @@ typedef enum film_stock_code : uint32_t {
     film_stock_code_vision_2383,
     film_stock_code_measured
 } film_stock_code;
-
-typedef enum film_stage_code : uint32_t { film_stage_code_camera, film_stage_code_print } film_stage_code;
 
 typedef enum film_spread_code : uint32_t { film_spread_code_light, film_spread_code_inhibitor, film_spread_code_lens } film_spread_code;
 

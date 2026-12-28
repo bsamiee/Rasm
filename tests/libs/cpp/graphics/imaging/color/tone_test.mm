@@ -10,8 +10,8 @@
 #include <limits>
 #include <ranges>
 
-#include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/color/aces.h"
@@ -23,12 +23,12 @@ namespace imaging {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Hable's filmic curve clips negative light and scales its response to the white point", "[gpu][color]") {
-    constexpr Tone_curve_hable_parameters settings{.statistic = {}, .tone_curve = {}, .white = 11.2F, .a = 0.15F, .b = 0.5F, .c = 0.1F, .d = 0.2F, .e = 0.02F, .f = 0.3F};
-    constexpr auto source = std::to_array<std::array<float, 4>>({{-0.125F, settings.white, -1, 0.5F}, {0.5F, 1, 4, 0.75F}});
+    const Tone_curve_rational_parameters settings = tone_curve_hable({}, 0.15F, 0.5F, 0.1F, 0.2F, 0.02F, 0.3F, 11.2F);
+    const auto source = std::to_array<std::array<float, 4>>({{-0.125F, settings.white, -1, 0.5F}, {0.5F, 1, 4, 0.75F}});
     constexpr double white_response = 66556.0 / 91785.0;
     constexpr auto expected = std::to_array<std::array<double, 4>>({{0, 1, 0, 0.5}, {(52.0 / 417) / white_response, (47.0 / 213) / white_response, (346.0 / 669) / white_response, 0.75}});
     with_image(source.size(), 1, [&](const Image& image) {
-        const auto actual = image.color_program("tone_curve_hable", settings, source);
+        const auto actual = image.color_program("tone_curve_rational", settings, source);
         CHECK_THAT(actual | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{1e-6, 1e-6}));
     });
 }
@@ -103,12 +103,12 @@ TEST_CASE("Every inverse tone curve returns the scene light its curve took", "[g
             CHECK_THAT(restored | std::views::join, Catch::Matchers::RangeEquals(scene | std::views::join, test::Tolerance{1e-6, 5e-3}));
         };
         const auto within = [](auto& settings) static -> Tone_curve_parameters& { return settings.tone_curve; };
-        const auto itself = [](Tone_curve_parameters& settings) static -> Tone_curve_parameters& { return settings; };
-        returns("tone_curve_peak", Tone_curve_peak_parameters{.middle_gray = 0.18F, .shown_gray = 0.18F, .contrast = 1.2F, .peak = 4}, within);
-        returns("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.white = 1, .exponent = 1.5F, .skew = 1, .middle_gray = 0.18F}, within);
-        returns("tone_curve_reinhard", Tone_curve_parameters{}, itself);
-        returns("tone_curve_reinhard_extended", Tone_curve_reinhard_extended_parameters{.white = 16}, within);
-        returns("tone_curve_hable", Tone_curve_hable_parameters{.white = 11.2F, .a = 0.22F, .b = 0.3F, .c = 0.1F, .d = 0.2F, .e = 0.01F, .f = 0.3F}, within);
+        returns("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.white = 1, .exponent = 1.5F, .skew = 1, .middle_gray = 0.18F, .shown_gray = 0.18F}, within);
+        returns("tone_curve_sigmoid", Tone_curve_sigmoid_parameters{.white = 4, .exponent = 1.2F * 4 / (4 - 0.1F), .skew = 1, .middle_gray = 0.18F, .shown_gray = 0.1F}, within);
+        returns("tone_curve_rational", tone_curve_reinhard({}, tone_curve_white_none, 1), within);
+        returns("tone_curve_rational", tone_curve_reinhard({}, tone_curve_white_bent, 16), within);
+        returns("tone_curve_rational", tone_curve_hable({}, 0.22F, 0.3F, 0.1F, 0.2F, 0.01F, 0.3F, 11.2F), within);
+        returns("tone_curve_rational", tone_curve_aces_fitted({}), within);
     });
 }
 

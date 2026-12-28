@@ -19,10 +19,10 @@
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
 #include "rhino/render/windows.h"
-#include "rhino/runtime.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/pixels.h"
+#include "rhino_host/runtime.hpp"
 
 namespace bench {
 

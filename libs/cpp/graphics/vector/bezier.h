@@ -31,6 +31,8 @@ static inline auto quadratic_roots(const Quadratic_equation equation, const floa
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [QUADRATICS]
+
 template <typename T>
 struct Quadratic_sample {
     T position;
@@ -171,6 +173,144 @@ struct Quadratic_arc {
             return Nearest{within ? metal::min(held.squared, metal::length_squared(arc.closest(point).offset)) : held.squared, held.winding + (crossed ? arc.winding(point) : 0)};
         });
         return metal::copysign(metal::sqrt(nearest.squared), nearest.winding == 0 ? 1.0F : -1.0F);
+    }
+};
+
+// --- [CUBICS]
+
+struct Boundary {
+    float2 point;
+    float2 heading;
+
+    static auto beside(const float2 center, const float2 along, const float reach) -> float2 {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+        return center + reach * float2(-along.y, along.x);
+    }
+};
+
+struct Cubic_curve {
+    float2 start;
+    float2 start_control;
+    float2 end_control;
+    float2 end;
+
+    auto extended() const -> bool { return metal::any(start != end) || metal::any(start != start_control) || metal::any(end != end_control); }
+
+    auto straight() const -> bool {
+        const float2 chord = end - start;
+        const float limit = metal::length_squared(chord) * 0x1p-20F;
+        return metal::any(chord != 0.0F) && metal::abs(wedge(chord, start_control - start)) <= limit && metal::abs(wedge(chord, end_control - start)) <= limit
+               && metal::dot(start_control - start, chord) >= 0.0F && metal::dot(end - end_control, chord) >= 0.0F && metal::dot(end_control - start_control, chord) >= 0.0F;
+    }
+
+    auto evened() const -> Cubic_curve {
+        const float2 third = (end - start) / 3.0F;
+        return straight() ? Cubic_curve{start, start + third, end - third, end} : *this;
+    }
+
+    auto at(const float t) const -> float2 {
+        const float2 a = metal::mix(start, start_control, t);
+        const float2 b = metal::mix(start_control, end_control, t);
+        const float2 c = metal::mix(end_control, end, t);
+        return t <= 0.0F ? start : t >= 1.0F ? end : metal::mix(metal::mix(a, b, t), metal::mix(b, c, t), t);
+    }
+
+    auto velocity(const float t) const -> float2 {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+        const float2 a = start_control - start;
+        const float2 b = end_control - start_control;
+        const float2 c = end - end_control;
+        return 3.0F * metal::mix(metal::mix(a, b, t), metal::mix(b, c, t), t);
+    }
+
+    auto acceleration(const float t) const -> float2 { return 6.0F * metal::mix((end_control - start_control) - (start_control - start), (end - end_control) - (end_control - start_control), t); }
+
+    auto direction(const float t) const -> float2 {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+        const float2 along = velocity(t);
+        const float2 chord = end - start;
+        const float least = FLT_EPSILON * metal::max3(metal::length_squared(chord), metal::length_squared(start_control - start), metal::length_squared(end_control - end));
+        const auto limiting = [&] {
+            const float2 near = t < 0.5F ? end_control - start : end - start_control;
+            return safe_normalize(metal::length_squared(near) > least ? near : chord);
+        };
+        const float2 unit = metal::length_squared(along) > least ? metal::normalize(along) : limiting();
+        return metal::any(unit != 0.0F) ? unit : float2(1.0F, 0.0F);
+    }
+
+    auto parallel(const float t, const float reach, const float slope = 0.0F) const -> Boundary {
+#pragma METAL fp math_mode(safe)
+        const float2 along = direction(t);
+        const float2 moving = velocity(t);
+        const float speed = metal::length(moving);
+        const float bend = straight() || speed == 0.0F ? 0.0F : wedge(moving, acceleration(t)) / (speed * speed * speed);
+        const float progress = 1.0F - bend * reach;
+        const float2 moved = present(progress) ? progress * along + slope * float2(-along.y, along.x) : along;
+        return {Boundary::beside(at(t), along, reach), metal::any(moved != 0.0F) ? moved : along};
+    }
+
+    auto between(const float2 range) const -> Cubic_curve {
+        const float third = (range.y - range.x) / 3.0F;
+        const float2 from = at(range.x);
+        const float2 to = at(range.y);
+        return {from, from + third * velocity(range.x), to - third * velocity(range.y), to};
+    }
+
+    auto length(const float2 range) const -> float {
+        constexpr float2 nodes(0.3399810436F, 0.8611363116F);
+        constexpr float2 weights(0.6521451549F, 0.3478548451F);
+        const float half_width = 0.5F * (range.y - range.x);
+        const float middle = 0.5F * (range.x + range.y);
+        const auto speeds = [&](const float node) { return metal::length(velocity(middle - half_width * node)) + metal::length(velocity(middle + half_width * node)); };
+        return half_width * metal::dot(weights, float2(speeds(nodes.x), speeds(nodes.y)));
+    }
+};
+
+struct Cubic_lengths {
+    static constexpr constant uint pieces = 8U;
+
+    Cubic_curve curve;
+    metal::array<float, pieces + 1U> traveled;
+
+    static auto place(const uint piece) -> float { return float(piece) / float(pieces); }
+
+    static auto of(const Cubic_curve curve) -> Cubic_lengths {
+        const bool straight = curve.straight();
+        metal::array<float, pieces + 1U> traveled{};
+        each(Steps<pieces>(), [&](const uint piece) {
+            const float2 range(place(piece), place(piece + 1U));
+            traveled[piece + 1U] = traveled[piece] + (straight ? metal::distance(curve.at(range.x), curve.at(range.y)) : curve.length(range));
+        });
+        return {curve, traveled};
+    }
+
+    auto whole() const -> float { return traveled[pieces]; }
+
+    auto until(const float t) const -> float {
+        const uint piece = metal::min(uint(t * float(pieces)), pieces - 1U);
+        return traveled[piece] + curve.length(float2(place(piece), t));
+    }
+
+    auto parameter(const float share) const -> float {
+        constexpr float settled = 0x1p-18F;
+        const float wanted = share * whole();
+        const auto solved = [&] {
+            const uint piece = partition_point(0U, pieces - 1U, [&](const uint index) { return traveled[index + 1U] <= wanted; });
+            const float inside = safe_div(wanted - traveled[piece], traveled[piece + 1U] - traveled[piece]);
+            return fold(
+                Steps<6U>(),
+                float2((float(piece) + inside) / float(pieces), 1.0F),
+                [&](const uint, const float2 held) {
+                    const float next = metal::saturate(held.x - safe_div(until(held.x) - wanted, metal::length(curve.velocity(held.x))));
+                    return float2(next, metal::abs(next - held.x));
+                },
+                [](const float2 held) { return held.y > settled; })
+                .x;
+        };
+        return share <= 0.0F ? 0.0F : share >= 1.0F ? 1.0F : solved();
     }
 };
 

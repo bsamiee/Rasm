@@ -94,6 +94,24 @@ static inline auto dielectric_surface(const float3 color = metal_surface_propert
     return with<&metal_surface_properties::base, &metal_surface_properties::roughness>(metal_surface_properties_dielectric, float4(color, metal_surface_properties_dielectric.base.a), roughness);
 }
 
+struct Mixture {
+    float2 weights;
+
+    static auto of(const float share, const float2 carried) -> Mixture {
+        const float2 split(1.0F - share, share);
+        const float2 received = split * carried;
+        const bool earlier = received.x < received.y;
+        const float lesser = safe_div(metal::min(received.x, received.y), received.x + received.y, earlier ? split.x : split.y);
+        const float2 shares(lesser, 1.0F - lesser);
+        return {earlier ? shares : shares.yx};
+    }
+
+    template <typename T>
+    auto mean(const T first, const T second) const -> T {
+        return weights.x * first + weights.y * second;
+    }
+};
+
 struct Highlight {
     float share;
     float roughness;
@@ -102,14 +120,7 @@ struct Highlight {
 
 [[gnu::always_inline]] static inline auto phase_mixed(const metal_surface_properties first, const metal_surface_properties second, const float share) -> metal_surface_properties {
     const auto blended = [&]() -> metal_surface_properties {
-        const float2 split(1.0F - share, share);
-        const auto shares = [&](const auto light) {
-            const float2 received = split * float2(first.opacity * light(first), second.opacity * light(second));
-            const bool earlier = received.x < received.y;
-            const float lesser = safe_div(metal::min(received.x, received.y), received.x + received.y, earlier ? split.x : split.y);
-            const float2 weights(lesser, 1.0F - lesser);
-            return earlier ? weights : weights.yx;
-        };
+        const auto shares = [&](const auto light) { return Mixture::of(share, {first.opacity * light(first), second.opacity * light(second)}).weights; };
         const auto mean = [](const float2 by, const auto a, const auto b) { return by.x * a + by.y * b; };
         const auto tint = [&](const float2 weighed, const float2 reached, const float4 a, const float4 b) { return float4(mean(weighed, a.rgb, b.rgb), mean(reached, a.a, b.a)); };
         const auto fourth = [](const auto value) { return value * value * (value * value); };
@@ -183,7 +194,7 @@ struct Highlight {
             .haze = broad.share,
             .haze_spread = paired ? metal::saturate(safe_div(broad.roughness - core.roughness, 1.0F - core.roughness)) : 0.0F,
             .retroreflection = mean(mirrored, first.retroreflection, second.retroreflection),
-            .opacity = mean(split, first.opacity, second.opacity),
+            .opacity = metal::mix(first.opacity, second.opacity, share),
             .transmission = float4(cleared, mean(insulating, first.transmission.a, second.transmission.a)),
             .scattering = mean(clear, first.scattering, second.scattering),
             .transmission_depth = depth,

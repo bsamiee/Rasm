@@ -17,8 +17,7 @@ find_program(node node REQUIRED)
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(compile_metal units includes)
-    set(config "${CMAKE_SOURCE_DIR}/.config/metal.cfg")
-    set(arguments "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" ${library_OPTIONS} "$<LIST:TRANSFORM,$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${includes}>>,PREPEND,-I>")
+    set(arguments ${metal_options} ${library_OPTIONS} "$<LIST:TRANSFORM,$<REMOVE_DUPLICATES:$<PATH:NORMAL_PATH,${includes}>>,PREPEND,-I>")
     string(SHA256 variant "${arguments}")
     foreach(unit IN LISTS units)
         cmake_path(ABSOLUTE_PATH unit NORMALIZE)
@@ -31,8 +30,8 @@ function(compile_metal units includes)
         endif()
         add_custom_command(
             OUTPUT "${air}"
-            COMMAND "${node}" "${driver}" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" "$<$<NOT:${debug_info}>:-strip-debug>" --config "${config}" "${arguments}"
-            DEPENDS "${unit}" "${config}" ${driver_sources} "${nx}/cpp/includes.ts" "${nx}/metal/textures/module.modulemap" "${nx}/metal/textures/textures.h"
+            COMMAND "${node}" "${driver}" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" "$<$<NOT:${debug_info}>:-strip-debug>" "${arguments}"
+            DEPENDS "${unit}" "${metal_config}" ${driver_sources} "${nx}/cpp/includes.ts" "${nx}/metal/textures/module.modulemap" "${nx}/metal/textures/textures.h"
             DEPFILE "${air}.d"
             COMMAND_EXPAND_LISTS
             VERBATIM
@@ -47,7 +46,7 @@ function(stamp_units units folder)
     add_custom_command(
         OUTPUT "${folder}/digest" "${folder}/layout.metal"
         COMMAND
-            "${CMAKE_COMMAND}" "-Dinterface_root=${CMAKE_SOURCE_DIR}" "-Dinterface_include=${CMAKE_SOURCE_DIR}/libs/cpp" "-Dinterface_headers=${units}" "-Dinterface_depfile=${folder}/dependencies"
+            "${CMAKE_COMMAND}" "-Dinterface_root=${CMAKE_SOURCE_DIR}" "-Dinterface_include=$<REMOVE_DUPLICATES:${includes}>" "-Dinterface_headers=${units}" "-Dinterface_depfile=${folder}/dependencies"
             "-Dinterface_output=${folder}/digest;${folder}/layout.metal" "-Dinterface_content=@digest@;[[visible]] void layout_@digest@() {}" -P "${script}"
         DEPENDS ${units} "${script}"
         DEPFILE "${folder}/dependencies"
@@ -68,12 +67,15 @@ function(target_metallib target)
         set(debug_info "$<NOT:$<CONFIG:Release>>")
     endif()
 
+    set(metal_config "${CMAKE_SOURCE_DIR}/.config/metal.cfg")
+    set(metal_options --config .config/metal.cfg "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+
     # --- [COMPILATION]
 
     set(air_files "")
     set(units "${library_SOURCES}")
+    list(TRANSFORM library_INCLUDE_TARGETS REPLACE "^(.+)$" "$<TARGET_PROPERTY:\\1,INTERFACE_INCLUDE_DIRECTORIES>" OUTPUT_VARIABLE includes)
     if(library_SOURCES)
-        list(TRANSFORM library_INCLUDE_TARGETS REPLACE "^(.+)$" "$<TARGET_PROPERTY:\\1,INTERFACE_INCLUDE_DIRECTORIES>" OUTPUT_VARIABLE includes)
         compile_metal("${library_SOURCES}" "${includes}")
     else()
         foreach(provider IN LISTS library_INCLUDE_TARGETS)
@@ -124,10 +126,8 @@ function(target_metallib target)
     string(REGEX REPLACE "^.+$" CODEGEN codegen "${library_EMBEDDED_IN}")
     add_custom_command(
         OUTPUT "${output}"
-        COMMAND
-            "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}" "$<${debug_info}:-frecord-sources>" --
-            ${air_files}
-        DEPENDS ${air_files} ${driver_sources} ${codegen}
+        COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" ${metal_options} "$<${debug_info}:-frecord-sources>" -- ${air_files}
+        DEPENDS ${air_files} "${metal_config}" ${driver_sources} ${codegen}
         COMMAND_EXPAND_LISTS
         VERBATIM
     )

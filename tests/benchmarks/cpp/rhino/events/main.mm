@@ -13,10 +13,10 @@
 #include "bench/runner.hpp"
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
-#include "rhino/runtime.hpp"
 #include "rhino/session/library.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/events.h"
+#include "rhino_host/runtime.hpp"
 
 namespace bench {
 

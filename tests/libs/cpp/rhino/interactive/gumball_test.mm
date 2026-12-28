@@ -9,14 +9,14 @@
 #include <optional>
 #include <utility>
 
-#include "rhino/headless_document.hpp"
 #include "rhino/interactive/gestures/handles.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/gumball.h"
-#include "rhino/library_session.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
+#include "rhino_host/headless_document.hpp"
+#include "rhino_host/library_session.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

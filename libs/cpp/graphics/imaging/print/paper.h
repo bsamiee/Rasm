@@ -1,8 +1,8 @@
 #pragma once
 
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/color/spectra.h"
 #include "inks.h"
 #include "screens.h"
 #ifdef __METAL_VERSION__
@@ -402,7 +402,7 @@ static inline auto stained(const Paper_age age, const float2 point, const float 
         height.slope,
         point + crushed.pull,
         metal::min(metal::min(ripped, punched), burns ? burned.x : INFINITY),
-        metal::max(worn, field_coverage(printed, texel)),
+        metal::max(worn, shape_coverage(printed, texel)),
         browning,
         burns ? charred(sheet.burn, burned.x, strands, texel) : 0.0F
     };

@@ -47,15 +47,15 @@
         <BindingHeader Include="$(NativeIncludeRoot)graphics/effects/particles/populations.h" MethodClassName="PopulationTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="Rasm.Imaging.Procedural;Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/effects/coverage.h;$(NativeIncludeRoot)graphics/effects/transitions.h" MethodClassName="TransitionTypes" Layout="true" Namespace="$(RootNamespace)" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/**/*.h;$(NativeIncludeRoot)graphics/reconstruction/*.h;$(NativeIncludeRoot)graphics/effects/environment/stars.h"
-            Exclude="$(NativeIncludeRoot)graphics/imaging/color/blue_noise.h;$(NativeIncludeRoot)graphics/imaging/video/displays.h;$(NativeIncludeRoot)graphics/imaging/film/emulsions.h;$(NativeIncludeRoot)graphics/imaging/video/panels.h;$(NativeIncludeRoot)graphics/imaging/video/tubes.h;$(NativeIncludeRoot)graphics/imaging/video/signals.h;$(NativeIncludeRoot)graphics/imaging/print/*.h;$(NativeIncludeRoot)graphics/imaging/procedural/shapes.h;$(NativeIncludeRoot)graphics/imaging/relief/*.h"
+            Exclude="$(NativeIncludeRoot)graphics/imaging/color/blue_noise.h;$(NativeIncludeRoot)graphics/imaging/video/displays.h;$(NativeIncludeRoot)graphics/imaging/film/emulsions.h;$(NativeIncludeRoot)graphics/imaging/film/frame.h;$(NativeIncludeRoot)graphics/imaging/video/panels.h;$(NativeIncludeRoot)graphics/imaging/video/tubes.h;$(NativeIncludeRoot)graphics/imaging/video/signals.h;$(NativeIncludeRoot)graphics/imaging/print/*.h;$(NativeIncludeRoot)graphics/imaging/procedural/shapes.h;$(NativeIncludeRoot)graphics/imaging/relief/*.h"
             MethodClassName="InternalMetalTypes" Layout="true" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Using="Rasm.Imaging.Effects.Atmosphere;Rasm.Imaging.Materials;Rasm.Imaging.Media;Rasm.Imaging.Procedural;Rasm.Imaging.Shading" Presets="false" FoldedConstants="neural_group_height" />
     </ItemGroup>
 
     <ItemGroup Label="Native Library">
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/pacing/pace.h" MethodClassName="PaceTypes" Namespace="$(RootNamespace).Commands" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/scheduling/pace.h" MethodClassName="PaceTypes" Namespace="$(RootNamespace).Commands" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
         <NativeLibrary Include="$(_NativeLibrary)" />
         <NativeLibrary Include="oidn-metal;oidn-metal_core;oidn-metal_device_metal" NxImplicitDependency="$(_NativeLibrary)" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/reconstruction/denoising/denoiser.h" Namespace="$(RootNamespace).Pipelines" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/denoising/denoiser.h" Namespace="$(RootNamespace).Pipelines" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files">

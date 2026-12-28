@@ -15,64 +15,113 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-#define ANNOTATED(...)
+#define ANNOTATED(name, ...)
 #define PRESET constant
 #else
-#define ANNOTATED(...) [[clang::annotate(__VA_ARGS__)]]
+#define ANNOTATED(name, ...) [[clang::annotate(name, name, __VA_ARGS__)]]
 #define PRESET static const
 #endif
 
 #define PARAMETER(unit, least, most, meaning) ANNOTATED("parameter", unit, least, most, meaning)
 #define USUAL(least, most) ANNOTATED("usual", least, most)
-#define COLOR(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.0F, meaning, 3)
-#define REFLECTANCE(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.1F, meaning, 3)
-#define TINT(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 16.0F, meaning, 3)
+#define COLOR(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.0F, meaning)
+#define REFLECTANCE(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.1F, meaning)
+#define TINT(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 16.0F, meaning)
 #define MEANING(text) ANNOTATED("meaning", text)
+#define TITLED(text) ANNOTATED("title", text)
+#define LANES(...) ANNOTATED("lanes", __VA_ARGS__)
+#define SUBJECT(subject) ANNOTATED("subject", parameter_subject_##subject)
+#define PER_PIECE ANNOTATED("per_piece", 1)
+#define SHARE(meaning) ANNOTATED("share", meaning)
+#define SEED(meaning) ANNOTATED("seed", meaning)
+#define ENTRY(list, meaning) ANNOTATED("entry", list, meaning)
+#define SURFACE(meaning) ANNOTATED("surface", meaning)
+#define WORD(meaning) ANNOTATED("word", meaning)
+#define SUPPLIED(meaning) ANNOTATED("supplied", meaning)
+#define SLOT(kind) ANNOTATED("slot", #kind)
+#define UCUM(code) ANNOTATED("ucum", code)
+
+#define PARAMETER_SCALARS(APPLY) \
+    APPLY(float32, float) \
+    APPLY(uint32, uint32_t) \
+    APPLY(int32, int32_t) \
+    APPLY(uint16, uint16_t) \
+    APPLY(uint8, uint8_t)
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#define PARAMETER_SCALAR(name, type) parameter_scalar_##name ANNOTATED("scalar", #type),
+
+typedef enum parameter_scalar : uint32_t { PARAMETER_SCALARS(PARAMETER_SCALAR) } parameter_scalar;
+
+#undef PARAMETER_SCALAR
+
+typedef enum parameter_subject : uint32_t {
+    parameter_subject_form MEANING("Size and shape of the thing itself"),
+    parameter_subject_pattern MEANING("How pieces, threads or marks are laid out"),
+    parameter_subject_joints MEANING("What stands between the pieces"),
+    parameter_subject_variation MEANING("How one piece differs from the next"),
+    parameter_subject_color MEANING("Color, pigment, dye and ink"),
+    parameter_subject_tone MEANING("Exposure, contrast and how light turns to dark"),
+    parameter_subject_relief MEANING("Height, depth and texture under the hand"),
+    parameter_subject_light MEANING("Shine, clearness, scattering and given light"),
+    parameter_subject_age MEANING("Wear, weather, damage and years"),
+    parameter_subject_motion MEANING("Speed, travel and change in time"),
+    parameter_subject_quality MEANING("Steps and samples, which change the cost and leave the look")
+} parameter_subject;
+
 typedef enum parameter_unit : uint32_t {
-    parameter_unit_one,
-    parameter_unit_meter,
-    parameter_unit_micrometer,
-    parameter_unit_per_meter,
-    parameter_unit_radian,
-    parameter_unit_year,
-    parameter_unit_kelvin,
-    parameter_unit_candela_per_square_meter,
-    parameter_unit_second,
-    parameter_unit_hertz,
-    parameter_unit_per_square_meter
+    parameter_unit_one UCUM("1"),
+    parameter_unit_meter UCUM("m"),
+    parameter_unit_micrometer UCUM("um"),
+    parameter_unit_per_meter UCUM("m-1"),
+    parameter_unit_per_square_meter UCUM("m-2"),
+    parameter_unit_radian UCUM("rad"),
+    parameter_unit_second UCUM("s"),
+    parameter_unit_year UCUM("a"),
+    parameter_unit_hertz UCUM("Hz"),
+    parameter_unit_per_second UCUM("s-1"),
+    parameter_unit_meter_per_second UCUM("m.s-1"),
+    parameter_unit_millimeter_per_hour UCUM("mm.h-1"),
+    parameter_unit_meter_per_second_squared UCUM("m.s-2"),
+    parameter_unit_square_meter_per_second UCUM("m2.s-1"),
+    parameter_unit_radian_per_second UCUM("rad.s-1"),
+    parameter_unit_kilogram_per_meter UCUM("kg.m-1"),
+    parameter_unit_kilogram_per_square_meter UCUM("kg.m-2"),
+    parameter_unit_kilogram_per_cubic_meter UCUM("kg.m-3"),
+    parameter_unit_kilogram_per_meter_to_the_fourth UCUM("kg.m-4"),
+    parameter_unit_square_meter_per_kilogram UCUM("m2.kg-1"),
+    parameter_unit_milligram_per_square_meter_day UCUM("mg.m-2.d-1"),
+    parameter_unit_newton_per_meter UCUM("N.m-1"),
+    parameter_unit_newton_per_cubic_meter UCUM("N.m-3"),
+    parameter_unit_pascal UCUM("Pa"),
+    parameter_unit_pascal_second UCUM("Pa.s"),
+    parameter_unit_kelvin UCUM("K"),
+    parameter_unit_per_kelvin UCUM("K-1"),
+    parameter_unit_joule UCUM("J"),
+    parameter_unit_joule_per_square_meter UCUM("J.m-2"),
+    parameter_unit_joule_per_kilogram UCUM("J.kg-1"),
+    parameter_unit_joule_per_kilogram_kelvin UCUM("J.kg-1.K-1"),
+    parameter_unit_watt_per_square_meter UCUM("W.m-2"),
+    parameter_unit_watt_per_cubic_meter UCUM("W.m-3"),
+    parameter_unit_watt_per_steradian UCUM("W.sr-1"),
+    parameter_unit_watt_per_square_meter_steradian UCUM("W.m-2.sr-1"),
+    parameter_unit_watt_per_cubic_meter_steradian UCUM("W.m-3.sr-1"),
+    parameter_unit_candela_per_square_meter UCUM("cd.m-2"),
+    parameter_unit_stop UCUM("{stop}") MEANING("Doublings of light"),
+    parameter_unit_short_side UCUM("{short_side}") MEANING("Share of the whole picture's shorter side"),
+    parameter_unit_drawing UCUM("{drawing}") MEANING("Length in the units of the page or the points supplied, until a host places them"),
+    parameter_unit_pixel UCUM("{pixel}") MEANING("Pixels of the picture written")
 } parameter_unit;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#if !defined(__METAL_VERSION__) && __STDC_HOSTED__
-static inline const char* _Nonnull parameter_unit_code(const parameter_unit unit) {
-    switch (unit) {
-    case parameter_unit_one:
-        return "1";
-    case parameter_unit_meter:
-        return "m";
-    case parameter_unit_micrometer:
-        return "um";
-    case parameter_unit_per_meter:
-        return "m-1";
-    case parameter_unit_radian:
-        return "rad";
-    case parameter_unit_year:
-        return "a";
-    case parameter_unit_kelvin:
-        return "K";
-    case parameter_unit_candela_per_square_meter:
-        return "cd/m2";
-    case parameter_unit_second:
-        return "s";
-    case parameter_unit_hertz:
-        return "Hz";
-    case parameter_unit_per_square_meter:
-        return "m-2";
+static inline uint32_t parameter_scalar_size(const parameter_scalar scalar) {
+    switch (scalar) {
+#define PARAMETER_SIZE(name, type) \
+    case parameter_scalar_##name: \
+        return sizeof(type);
+        PARAMETER_SCALARS(PARAMETER_SIZE)
+#undef PARAMETER_SIZE
     }
-    return "";
 }
-#endif

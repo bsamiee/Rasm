@@ -9,8 +9,8 @@
 #include <cstdint>
 #include <limits>
 
-#include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/filters/outlines.h"
