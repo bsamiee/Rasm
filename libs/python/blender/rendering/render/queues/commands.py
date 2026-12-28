@@ -192,7 +192,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         return (
             CliCommand(key=RunCommand.PREPARE, decoder=msgspec.json.Decoder(PrepareArguments), run=partial(prepared, dispatcher)),
             CliCommand(key=RunCommand.SUPERVISE, decoder=msgspec.json.Decoder(Run), run=partial(supervised, dispatcher)),
-            CliCommand.native(RunCommand.WORK, partial(worked, dispatcher)),
+            CliCommand(key=RunCommand.WORK, decoder=Ok, run=partial(worked, dispatcher)),
             CliCommand(key=RunCommand.RENDER, decoder=msgspec.json.Decoder(RenderFrames), run=partial(commanded, dispatcher)),
         )
 
