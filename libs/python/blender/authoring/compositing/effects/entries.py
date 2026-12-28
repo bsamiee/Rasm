@@ -391,10 +391,10 @@ def place_group[R: CompositorRecord](
     attach: Callable[[bpy.types.NodeTree, ExitStack], Outcome[PlacedEffect[R]]],
     /,
     *,
-    shape: Callable[[NodeGroup], NodeGroup] = lambda group: group,
+    define: Callable[..., Outcome[NodeGroup]] = effect_group,
     scope: ExitStack | None = None,
 ) -> Outcome[PlacedEffect[R]]:
-    """Builds a group for an effect, hands it to `attach` for what runs it, and enters the values of the entry."""
+    """Builds a group for an effect by `define`, hands it to `attach` for what runs it, and enters the values of the entry."""
     structure = effect.structure(entry)
 
     def entered(held: PlacedEffect[R]) -> Outcome[PlacedEffect[R]]:
@@ -404,8 +404,8 @@ def place_group[R: CompositorRecord](
     with ExitStack() as rollback:
         placed = (
             group_context(scene, namespace)
-            .bind(lambda context: effect_group(effect, structure, context, scope=rollback))
-            .bind(lambda group: shape(group).install(namespace, source=scene, scope=rollback))
+            .bind(lambda context: define(effect, structure, context, scope=rollback))
+            .bind(lambda group: group.install(namespace, source=scene, scope=rollback))
             .bind(lambda tree: attach(tree, rollback))
             .bind(entered)
         )

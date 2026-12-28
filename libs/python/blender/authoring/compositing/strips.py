@@ -52,7 +52,12 @@ FADER: Final = Socket(key="sequencer_fader", kind=bpy.types.NodeSocketFloatFacto
 
 @final
 class StripEffect[R: CompositorRecord = CompositorRecord](PlacedEffect[R], frozen=True, kw_only=True):
-    """An effect a strip runs, whose group carries a name of its own and, in a strip that is the effect, the fade of the strip."""
+    """An effect a strip runs, whose group carries a name of its own and, in a strip that is the effect, the fade of the strip.
+
+    `display` marks an effect that reads display color.
+    """
+
+    display: bool = False
 
     @property
     @override
@@ -61,7 +66,7 @@ class StripEffect[R: CompositorRecord = CompositorRecord](PlacedEffect[R], froze
 
     @override
     def definition(self, structure: Entry[R], context: GroupContext, _tree: bpy.types.NodeTree, /, *, scope: ExitStack | None = None) -> Outcome[NodeGroup]:
-        return effect_group(self.effect, structure, context, scope=scope).map(partial(_strip_group, whole=isinstance(self.owner, bpy.types.CompositorStrip)))
+        return _strip_group(self.effect, structure, context, whole=isinstance(self.owner, bpy.types.CompositorStrip), display=self.display, scope=scope)
 
 
 @final
@@ -80,7 +85,7 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
 
     @override
     def _held[R: CompositorRecord](self, effect: CompositorEffect[R], owner: GroupUser | bpy.types.CompositorNodeGroup, /) -> PlacedEffect[R]:
-        return StripEffect(effect=effect, scene=self.scene, owner=owner, namespace=self.namespace)
+        return StripEffect(effect=effect, scene=self.scene, owner=owner, namespace=self.namespace, display=self.catalog.reads_display(effect.kind))
 
     @override
     def _added[R: CompositorRecord](self, effect: CompositorEffect[R], entry: Entry[R], index: int, name: str | None, scope: ExitStack | None, /) -> Outcome[PlacedEffect[R]]:
@@ -89,7 +94,8 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
             placed = self._taken(made, rollback).bind(lambda modifier: write(modifier, {"node_group": group}).bind(lambda _: self._moved(modifier.name, index)).map(lambda _: modifier))
             return placed.map(lambda modifier: self._held(effect, modifier))
 
-        return _picture_alone(effect, entry, self.scene).bind(lambda _: place_group(effect, entry, self.scene, self.namespace, modified, shape=partial(_strip_group, whole=False), scope=scope))
+        define = partial(_strip_group, whole=False, display=self.catalog.reads_display(effect.kind))
+        return _picture_alone(effect, entry, self.scene).bind(lambda _: place_group(effect, entry, self.scene, self.namespace, modified, define=define, scope=scope))
 
     def _taken(self, made: Outcome[bpy.types.StripModifier], rollback: ExitStack, /) -> Outcome[bpy.types.SequencerCompositorModifierData]:
         return remove_on_exit(rollback, self.holder.modifiers.remove, made).bind(partial(typed, bpy.types.SequencerCompositorModifierData, self.holder))
@@ -248,12 +254,12 @@ def add_effect_strip[R: CompositorRecord](
             return (
                 remove_on_exit(rollback, strips.remove, strip.map_error(partial(Fault.of, BlenderReason.REFUSED, strips)))
                 .bind(partial(typed, bpy.types.CompositorStrip, strips))
-                .bind(lambda held: write(held, {"node_group": group}).map(lambda _: StripEffect(effect=effect, scene=owner, owner=held, namespace=namespace)))
+                .bind(lambda held: write(held, {"node_group": group}).map(lambda _: StripEffect(effect=effect, scene=owner, owner=held, namespace=namespace, display=display)))
             )
 
-        chosen = present(strips, limits.identifier, free)
+        chosen, display = present(strips, limits.identifier, free), catalog.reads_display(effect.kind)
         return combined(chosen, _picture_alone(effect, entry, owner)).bind(
-            lambda index, _: place_group(effect, entry, owner, namespace, partial(made, index), shape=partial(_strip_group, whole=True), scope=scope)
+            lambda index, _: place_group(effect, entry, owner, namespace, partial(made, index), define=partial(_strip_group, whole=True, display=display), scope=scope)
         )
 
     return combined(scene, catalog.find(type(entry.record))).bind(added)
@@ -268,9 +274,15 @@ def _strip_key(kind: Identifier, /, *, whole: bool) -> Identifier:
     return item_key(kind, "strip_effect" if whole else "strip")
 
 
-def _strip_group(group: NodeGroup, /, *, whole: bool) -> NodeGroup:
-    interface = msgspec.structs.replace(group.interface, inputs=(FADER, *group.interface.inputs)) if whole else group.interface
-    return msgspec.structs.replace(group, key=_strip_key(group.key, whole=whole), interface=interface)
+def _strip_group[R: CompositorRecord](effect: CompositorEffect[R], structure: Entry[R], context: GroupContext, /, *, whole: bool, display: bool, scope: ExitStack | None = None) -> Outcome[NodeGroup]:
+    """Builds the group an effect needs on a strip, which hands it scene-linear light. One that reads display color works in the space the sequencer blends its strips in."""
+
+    def shaped(group: NodeGroup) -> NodeGroup:
+        interface = msgspec.structs.replace(group.interface, inputs=(FADER, *group.interface.inputs)) if whole else group.interface
+        return msgspec.structs.replace(group, key=_strip_key(group.key, whole=whole), interface=interface)
+
+    space = context.scene.sequencer_colorspace_settings.name if display else None
+    return effect_group(effect, structure, msgspec.structs.replace(context, space=space), scope=scope).map(shaped)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
