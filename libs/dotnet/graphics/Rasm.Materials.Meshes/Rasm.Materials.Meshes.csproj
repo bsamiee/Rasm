@@ -5,7 +5,6 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Measure the shelter, rain, edges, contact and curvature of a mesh among the meshes around it, as the properties a material design reads</Description>
-        <SupportedPlatforms>macOS</SupportedPlatforms>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

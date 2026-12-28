@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
-using System.Runtime.Versioning;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
@@ -52,7 +51,6 @@ public sealed class DesignMaps(Func<MaterialDesign, IO<MaterialLibrary>> library
 
     // --- [OBJECTS]
 
-    [SupportedOSPlatform("macos")]
     public IO<FinishMaps> Maps(LaidObject surface)
         => Stated(surface.Finish.Design).Map(stated => new FinishMaps(
             ContentKeys.Of(nameof(LaidObject), hash => hash.Integer(stated.Design).Integer(surface.Digest)),
@@ -63,7 +61,6 @@ public sealed class DesignMaps(Func<MaterialDesign, IO<MaterialLibrary>> library
                                          stream => Formed(stated.Library, program, surface.Texel(extent), part, properties, stream)))
                                      select maps).Bracket()));
 
-    [SupportedOSPlatform("macos")]
     private static IO<Unit> Formed(MaterialLibrary library, MaterialProgram program, UnitsNet.Length pitch, LaidDomain part, Seq<material_property> properties, Stream stream)
         => (from extent in IO.lift(PixelExtent.Validated(part.Area.Width, part.Area.Height))
             from points in use(library.Texture(extent))

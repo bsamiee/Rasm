@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Runtime.Versioning;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Maps;
@@ -18,7 +17,6 @@ namespace Rasm.RhinoCommon.Render.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("Forms procedural materials on the objects that wear them, from what is measured around each. An object gets a material of its own, and the design stays one for all of them. Whatever the measurement asks for, only what a finish reads is measured")]
-[SupportedOSPlatform("macos")]
 public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     private sealed record Sheet(MeasuredObject Measured) : MaterialPlacement(TextureMappingType.MeshMappingPrimitive) {
         public override IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes)

@@ -93,7 +93,7 @@ internal sealed class Building {
     internal static IO<Unit> Show(RhinoDoc doc, Option<WallMeasure> held)
         => Of(doc)._held.SwapMaybeIO(prior => Conversions.Present(prior != held, held)).Map(unit);
 
-    internal static IO<Unit> Load { get; } = when(IO.lift(static () => FormedMaterial.Forming.IsSucc), DocumentEvents.Each(static doc => Forming.Follow(doc))).As();
+    internal static IO<Unit> Load { get; } = when(IO.lift(static () => DesignMaterial.Forming.IsSucc), DocumentEvents.Each(static doc => Forming.Follow(doc))).As();
 
     internal static IO<Unit> Follow(RhinoDoc doc)
         => from scope in IO.env
@@ -158,7 +158,7 @@ internal sealed class Building {
         => IO.lift(state.Stored.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialEntry)))).Bind(entry => new MaterialTarget.Uses(entry.Id).Reached(state.Document));
 
     private static IO<Seq<ReachedSurface>> Shared(StudioState state, Seq<PlacedObject> changed)
-        => changed.IsEmpty || FormedMaterial.Forming.IsFail ? IO.pure(Seq<ReachedSurface>())
+        => changed.IsEmpty || DesignMaterial.Forming.IsFail ? IO.pure(Seq<ReachedSurface>())
             : Wearing(state).Bind(rows => rows.Filter(row => row.Placed.Within.IsEmpty && changed.Exists(placed => placed.Path == row.Placed.Path)).Strict()
                 .FilterM(row => row.Material(state.Document).Map(static worn => worn is DesignMaterial))).Bracket();
 
@@ -189,7 +189,7 @@ internal sealed class Building {
         },
         Row.Run<StudioState>("Form on These Walls", static state => Forming.Assign(state.Document, Walls(state)).Bind(static made =>
             IO.lift(Fault.Unless(!made.IsEmpty, RhinoReason.Missing, nameof(DesignMaterial))))) with {
-            Shown = static state => FormedMaterial.Forming.IsSucc && state.Bench.Guided && !state.Selected.IsEmpty && !state.Selected.ForAll(static row => row.IsFormed),
+            Shown = static state => DesignMaterial.Forming.IsSucc && state.Bench.Guided && !state.Selected.IsEmpty && !state.Selected.ForAll(static row => row.IsFormed),
             Help = "Give the selected walls maps of their own, sheltered, rained on and worn as they stand here. They keep the shared design, and form again when the building changes.",
         },
         Row.Run<StudioState>("Show the Shared Maps", static state => ObjectForming.Release(state.Document, Walls(state)).Map(static _ => unit)) with {

@@ -3,7 +3,6 @@ using System.Drawing;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Meshes;
@@ -52,7 +51,6 @@ public sealed record LaidDomain(
 }
 
 [Description("A measured object with the place of every spot of it in a material, as a finish lies on it")]
-[SupportedOSPlatform("macos")]
 public sealed record LaidObject {
     private const int Largest = 1 << 14;
     private const int Margin = 3;
@@ -125,7 +123,7 @@ public sealed record LaidObject {
 
     [Description("Maps of the finish on this object, with what stands around it. Read answers a picture of the whole object at the sizes its Extent gives")]
     public IO<FinishMaps> Maps()
-        => from forming in IO.lift(static () => FormedMaterial.Forming)
+        => from forming in IO.lift(static () => DesignMaterial.Forming)
            from maps in new DesignMaps(forming.Library).Maps(this)
            select maps;
 

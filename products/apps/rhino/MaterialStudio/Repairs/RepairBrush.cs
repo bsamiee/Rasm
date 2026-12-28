@@ -227,7 +227,7 @@ internal sealed class RepairBrush {
     // --- [CONTROLS]
 
     private static Option<string> Unshown(StudioState state)
-        => (state.Painted.IsEmpty, FormedMaterial.Forming.IsSucc, state.Painted.Exists(static row => !row.Placed.Within.IsEmpty)) switch {
+        => (state.Painted.IsEmpty, DesignMaterial.Forming.IsSucc, state.Painted.Exists(static row => !row.Placed.Within.IsEmpty)) switch {
             (true, _, _) or (false, true, false) => None,
             (false, false, _) => "Changed strokes show as outlines. The wall shows them once a Mac opens this model.",
             (false, true, true) => "Walls inside a block show their repairs as outlines.",
