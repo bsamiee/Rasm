@@ -144,8 +144,8 @@ public struct AuthoredRecord: Equatable, Sendable {
 }
 
 public protocol FieldFollower: Editable {
-    associatedtype Record: BitwiseCopyable
-    var members: [FieldMember<Record>] { get set }
+    associatedtype Member
+    var members: [Member] { get set }
 }
 
 public struct FieldMember<Record: BitwiseCopyable>: Equatable, Sendable { package let part: AuthoredRecord.Member }
@@ -190,7 +190,9 @@ extension FieldMember: Codable {
 }
 
 extension FieldFollower {
-    public func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { with { holder in holder.members.append(.varying(member, following: following)) } }
+    public func varying<Record: BitwiseCopyable>(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self where Member == FieldMember<Record> {
+        with { holder in holder.members.append(.varying(member, following: following)) }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
