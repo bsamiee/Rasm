@@ -7,44 +7,25 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Outlines_identity_parameters {
-    uint32_t first;
-} Outlines_identity_parameters;
+typedef struct imaging_outline_marks {
+    float crease MEANING("Cosine of the angle between two normals below which their surfaces meet in a crease");
+    float step MEANING("Bend in depth, as a share of the depth itself, from which a surface ends in front of another");
+    uint32_t orthographic MEANING("1 where depth is seen without perspective");
+} imaging_outline_marks;
 
-typedef struct Outlines_crease_parameters {
-    uint32_t first;
-    float cosine;
-} Outlines_crease_parameters;
-
-typedef struct Outlines_silhouette_parameters {
-    uint32_t first;
-    float step_squared;
-    uint32_t orthographic;
-} Outlines_silhouette_parameters;
-
-typedef struct Outline_claim {
-    uint32_t first;
-} Outline_claim;
-
-typedef struct Outlines_parameters {
-    metal_varying_parameters pixels;
-    float alignment;
-    uint32_t first;
-    uint32_t has_taper;
-    float near;
-    uint32_t has_world_width;
-    float meters;
-    metal_camera_parameters camera;
-    float wobble;
+typedef struct imaging_outlines {
+    metal_varying_parameters pixels MEANING("Width of the line in pixels, and the most a width in meters may take");
+    float alignment MEANING("Side of the edge the line lies on, -1 for the nearer surface, 0 for half on each, 1 for the farther one");
+    float near MEANING("Meters within which a line takes the end of its taper. A deeper one reads the taper at near / depth");
+    float meters MEANING("Width in the scene, 0 for a width in pixels alone");
+    metal_camera_parameters camera MEANING("View the scene is seen from, for a width in meters");
+    float wobble MEANING("Pixels a line strays from its edge");
     float breaks MEANING("Share of a line left as gaps");
-    float spacing;
+    float spacing MEANING("Pixels from one stray or gap to the next");
     int32_t seed;
-} Outlines_parameters;
+    uint32_t reserved;
+} imaging_outlines;
 
-static_assert(sizeof(Outlines_identity_parameters) == 4U && alignof(Outlines_identity_parameters) == 4U);
-static_assert(sizeof(Outlines_crease_parameters) == 8U && alignof(Outlines_crease_parameters) == 4U);
-static_assert(sizeof(Outlines_silhouette_parameters) == 12U && alignof(Outlines_silhouette_parameters) == 4U);
-static_assert(sizeof(Outline_claim) == 4U && alignof(Outline_claim) == 4U);
-static_assert(sizeof(Outlines_parameters) == 208U && alignof(Outlines_parameters) == 8U);
-static_assert(__builtin_offsetof(Outlines_parameters, alignment) == 16U);
-static_assert(__builtin_offsetof(Outlines_parameters, camera) == 40U);
+static_assert(sizeof(imaging_outline_marks) == 12U && alignof(imaging_outline_marks) == 4U);
+static_assert(sizeof(imaging_outlines) == 200U && alignof(imaging_outlines) == 8U);
+static_assert(__builtin_offsetof(imaging_outlines, alignment) == 16U && __builtin_offsetof(imaging_outlines, camera) == 28U);
