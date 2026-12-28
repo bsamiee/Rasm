@@ -112,7 +112,6 @@ constexpr auto sun_apart = std::numbers::pi_v<float> / 30.0F;
 constexpr auto sun_contrast = 12.0F;
 constexpr auto sun_margin = 3.0F;
 constexpr auto least_cut = 8UZ;
-constexpr std::array maps_of_light{&metal_light::picture, &metal_light::profile};
 constexpr auto plane_count = sizeof(material_picture) / sizeof(void*);
 constexpr auto first_guide = offsetof(material_picture, normals) / sizeof(void*);
 constexpr auto depth_plane = offsetof(material_picture, depths) / sizeof(void*);
@@ -151,9 +150,7 @@ struct Leveled_texture {
 struct Lighting {
     std::uint64_t identity;
     material_light_rig rig;
-    std::vector<metal_light> stated;
     std::vector<metal_light> lights;
-    std::vector<light_mask> stated_masks;
     std::vector<light_mask> masks;
     std::vector<lamp_emitter> emitters;
     std::vector<lamp_source> sources;
@@ -366,20 +363,20 @@ struct material_scene {
 
 namespace {
 
+struct Lamps {
+    std::vector<std::byte> records;
+    std::uint32_t count;
+    id<MTLBuffer> masks;
+};
+
 struct Drawing {
     const Shapes& shapes;
     const Lighting& lighting;
-    std::vector<std::byte> lamps;
-    id<MTLBuffer> masks;
+    Lamps lamps;
     std::vector<id<MTLAllocation>> reached;
     id<MTLBuffer> _Nullable traced_openings;
     id<MTLBuffer> _Nullable shaded_openings;
     std::vector<id>& kept;
-};
-
-struct Lamps {
-    std::vector<std::byte> records;
-    id<MTLBuffer> masks;
 };
 
 struct Drawn_part {
@@ -1229,7 +1226,7 @@ auto usual_rig(const Library& library) -> material_light_rig {
 auto alike(const Lighting& standing, const material_light_rig& rig) -> bool {
     const auto same = [](const auto& held, const auto& stated) static { return std::ranges::equal(std::as_bytes(std::span{held}), std::as_bytes(stated)); };
     const auto beside = [](const material_light_rig& held) static { return facts(held.panorama, held.backdrop, held.turn, held.gain, held.sun, held.size, held.side, held.filtered_side); };
-    return beside(standing.rig) == beside(rig) && same(standing.stated, rows_of(rig.lights)) && same(standing.stated_masks, rows_of(rig.masks)) && same(standing.emitters, rows_of(rig.emitters));
+    return beside(standing.rig) == beside(rig) && same(standing.lights, rows_of(rig.lights)) && same(standing.masks, rows_of(rig.masks)) && same(standing.emitters, rows_of(rig.emitters));
 }
 
 auto accepted(const Library& library, const material_light_rig& rig) -> std::expected<void, Failure> {
@@ -1419,50 +1416,38 @@ auto make_lighting(const Library& library, const material_light_rig& wanted, std
         return std::move(storing.outcome).and_then([&] { return surround(library, rig, std::move(maps)); });
     };
     const auto lit = [&](Surrounding_maps maps) {
-        const auto lights = rows_of(rig.lights);
-        const auto masks = rows_of(rig.masks);
         auto lighting = std::make_shared<Lighting>(Lighting{
             .identity = made.fetch_add(1U, std::memory_order_relaxed) + 1U,
             .rig = rig,
-            .stated = lights | std::ranges::to<std::vector>(),
-            .lights = lights | std::ranges::to<std::vector>(),
-            .stated_masks = masks | std::ranges::to<std::vector>(),
-            .masks = masks | std::ranges::to<std::vector>(),
+            .lights = rows_of(rig.lights) | std::ranges::to<std::vector>(),
+            .masks = rows_of(rig.masks) | std::ranges::to<std::vector>(),
             .emitters = rows_of(rig.emitters) | std::ranges::to<std::vector>(),
             .sources = rows_of(rig.emitters) | std::views::transform([](const lamp_emitter& emitter) static {
                 return lamp_source{.emitter = emitter, .rendering = shading_lamp_rendering(emitter)};
             }) | std::ranges::to<std::vector>(),
-            .textures = former != nullptr ? former->textures : std::vector<Leveled_texture>{},
+            .textures = {},
             .reached = {maps.radiance, maps.filtered},
             .maps = maps,
             .environment = {.radiance = {handle(maps.radiance)}, .filtered = {handle(maps.filtered)}, .turn = rig.turn, .gain = rig.gain}
         });
-        lighting->lights.append_range(filled(maps.sun) | std::views::transform([&](const Panorama_sun& sun) { return sun_lamp(sun, rig); }));
-        lighting->rig.lights.first = lighting->stated.data();
-        lighting->rig.masks.first = lighting->stated_masks.data();
+        lighting->rig.lights.first = lighting->lights.data();
+        lighting->rig.masks.first = lighting->masks.data();
         lighting->rig.emitters.first = lighting->emitters.data();
-        const auto held = [&](Schedule& schedule, id<MTLTexture> image) -> std::expected<id<MTLTexture>, Failure> {
-            const auto known = std::ranges::find(lighting->textures, image, &Leveled_texture::given);
-            const auto made = [&](id<MTLTexture> ready) { return lighting->textures.emplace_back(image, ready).ready; };
-            return known != lighting->textures.end() ? std::expected<id<MTLTexture>, Failure>{known->ready} : leveled(library, schedule, image).transform(made);
-        };
-        const auto linked = [&](Schedule& schedule, metal_filtered_texture& map) {
-            return each(filled(supplied(map)), [&](id<MTLTexture> image) {
-                return held(schedule, image).transform([&](id<MTLTexture> ready) {
-                    map = {handle(ready)};
-                    lighting->reached.push_back(ready);
-                });
+        const auto known = former != nullptr ? std::span<const Leveled_texture>{former->textures} : std::span<const Leveled_texture>{};
+        std::set<id<MTLTexture> _Nullable> given{};
+        std::ranges::for_each(lighting->lights, [&](const metal_light& light) { given.insert_range(std::array{supplied(light.picture), supplied(light.profile)}); });
+        std::ranges::for_each(lighting->masks, [&](const light_mask& mask) { given.insert(supplied(mask.picture)); });
+        const auto readied = [&](Schedule& schedule, id<MTLTexture> image) {
+            const auto held = std::ranges::find(known, image, &Leveled_texture::given);
+            return (held != known.end() ? std::expected<id<MTLTexture>, Failure>{held->ready} : leveled(library, schedule, image)).transform([&](id<MTLTexture> ready) {
+                lighting->textures.push_back({.given = image, .ready = ready});
+                lighting->reached.push_back(ready);
             });
         };
         const auto encoded = [&](Schedule& schedule) {
-            const auto mapped = [&](metal_light& light) { return each(maps_of_light, [&](auto slot) { return linked(schedule, light.*slot); }); };
-            const auto masked = [&](light_mask& mask) { return linked(schedule, mask.picture); };
-            return each(lighting->lights, mapped).and_then([&] { return each(lighting->masks, masked); });
+            return each(given | std::views::filter([](id<MTLTexture> _Nullable image) static { return image != nil; }), [&](id<MTLTexture> image) { return readied(schedule, image); });
         };
-        return library.queue->submit(encoded).transform([&] {
-            std::erase_if(lighting->textures, [&](const Leveled_texture& texture) { return !std::ranges::contains(lighting->reached, static_cast<id<MTLAllocation>>(texture.ready)); });
-            return std::shared_ptr<const Lighting>{std::move(lighting)};
-        });
+        return library.queue->submit(encoded).transform([&] { return std::shared_ptr<const Lighting>{std::move(lighting)}; });
     };
     const auto relit = [&] { return (surrounded ? std::expected<Surrounding_maps, Failure>{former->maps} : opened()).and_then(lit); };
     return former != nullptr && alike(*former, rig) ? std::expected<std::shared_ptr<const Lighting>, Failure>{former} : accepted(library, rig).and_then(relit);
@@ -1526,7 +1511,12 @@ auto lamps_of(const Lighting& lighting, const material_bounds& bounds, const gra
     const bool stands = lighting.rig.size > 0.0F;
     const auto size = stands ? lighting.rig.size : std::max(simd_reduce_max(high - low), least_radius);
     const auto middle = stands ? simd_float3(0.0F) : simd_mix(low, high, simd_float3(0.5F));
+    const auto readied = [&](metal_filtered_texture map) {
+        const auto known = std::ranges::find(lighting.textures, supplied(map), &Leveled_texture::given);
+        return metal_filtered_texture{.handle = known != lighting.textures.end() ? handle(known->ready) : 0U};
+    };
     const auto placed = [&](auto held) {
+        held.picture = readied(held.picture);
         held.center = stored(size * loaded(held.center) + middle);
         held.across = stored(size * loaded(held.across));
         held.up = stored(size * loaded(held.up));
@@ -1536,15 +1526,19 @@ auto lamps_of(const Lighting& lighting, const material_bounds& bounds, const gra
     return buffer(memory, std::as_bytes(std::span{masks})).transform([&](id<MTLBuffer> table) {
         const auto lit = [&](const metal_light& light) {
             auto lamp = placed(light);
+            lamp.profile = readied(light.profile);
             lamp.center = light.shape == metal_light_shape_distant ? light.center : lamp.center;
             lamp.masks = table.gpuAddress;
             lamp.mask_count = static_cast<std::uint32_t>(masks.size());
             return lamp;
         };
-        const auto lamps = lighting.lights.empty() ? std::vector<metal_light>(1U) : lighting.lights | std::views::transform(lit) | std::ranges::to<std::vector>();
+        auto lamps = lighting.lights | std::views::transform(lit) | std::ranges::to<std::vector>();
+        lamps.append_range(lighting.maps.sun.transform([&](const Panorama_sun& sun) { return lit(sun_lamp(sun, lighting.rig)); }));
+        const auto count = static_cast<std::uint32_t>(lamps.size());
+        lamps.resize(std::max(lamps.size(), 1UZ));
         auto records = std::as_bytes(std::span{lamps}) | std::ranges::to<std::vector>();
         records.append_range(std::as_bytes(std::span{lighting.sources}));
-        return Lamps{.records = std::move(records), .masks = table};
+        return Lamps{.records = std::move(records), .count = count, .masks = table};
     });
 }
 
@@ -1576,7 +1570,7 @@ auto arguments_of(const Drawing& drawing, const material_path_view& view, id<MTL
     };
     const auto flat = [&] { return std::vector<Argument>{{.slot = 1U, .value = Range{.buffer = shapes.plane->record}}, {.slot = 6U, .value = bytes(shapes.placed.front().relief)}}; };
     auto arguments = openings != nil ? traced() : flat();
-    arguments.append_range(std::vector<Argument>{{.slot = 2U, .value = bytes(view)}, {.slot = 3U, .value = drawing.lamps}});
+    arguments.append_range(std::vector<Argument>{{.slot = 2U, .value = bytes(view)}, {.slot = 3U, .value = drawing.lamps.records}});
     arguments.append_range(filled(held) | std::views::transform([](id<MTLBuffer> table) static { return Argument{.slot = 5U, .value = Range{.buffer = table}}; }));
     return arguments;
 }
@@ -1939,7 +1933,7 @@ auto draw_shot(const Drawing& drawing,
             .view = sized(shot.view, extent),
             .previous = sized(before, extent).camera,
             .corner = {.x = index * static_cast<std::uint32_t>(size.width), .y = 0U},
-            .light_count = static_cast<std::uint32_t>(drawing.lighting.lights.size()),
+            .light_count = drawing.lamps.count,
             .centered = shot.centered,
             .frame = start,
             .bounces = shot.sampling.bounces,
@@ -1951,7 +1945,7 @@ auto draw_shot(const Drawing& drawing,
             .seen = seen,
             .mask_count = static_cast<std::uint32_t>(drawing.lighting.masks.size()),
             .formed = formed.held,
-            .masks = drawing.masks.gpuAddress
+            .masks = drawing.lamps.masks.gpuAddress
         };
     };
     const auto kept = [&](std::uint32_t samples, std::uint32_t frames, std::optional<material_scene::Denoiser> denoiser) {
@@ -2025,17 +2019,8 @@ auto render(material_scene& scene,
         const std::unique_lock turn{stream->turn};
         const auto size = MTLSizeMake(radiance.width / shots.size(), radiance.height, 1U);
         std::vector<id> kept{};
-        Drawing drawing{
-            .shapes = *shapes,
-            .lighting = lighting,
-            .lamps = std::move(lamps.records),
-            .masks = lamps.masks,
-            .reached = lighting.reached,
-            .traced_openings = traced,
-            .shaded_openings = shaded,
-            .kept = kept
-        };
-        drawing.reached.push_back(lamps.masks);
+        Drawing drawing{.shapes = *shapes, .lighting = lighting, .lamps = std::move(lamps), .reached = lighting.reached, .traced_openings = traced, .shaded_openings = shaded, .kept = kept};
+        drawing.reached.push_back(drawing.lamps.masks);
         std::ranges::for_each(shapes->plane, [&](const Tables& plane) { drawing.reached.append_range(plane.reached); });
         std::ranges::for_each(data::outcomes::borrowed(shapes->rays.get()), [&](const Rays& rays) { drawing.reached.append_range(rays.reached); });
         drawing.reached.append_range(std::array{filled(traced), filled(shaded)} | std::views::join);
