@@ -76,7 +76,7 @@ internal static class Models {
     internal static viewport_section Cut(Model model, Camera camera) {
         Seq<ScenePlane> planes = model.Section.Map(static section => section.Planes).IfNone([]);
         viewport_section section = new() {
-            camera = camera.Metric() with { depth = DepthRange.Around(camera, model.Bounds.IfNone((Vector3.Zero, Vector3.Zero))).Parameters(camera.Lens) },
+            camera = camera.Metric() with { depth = DepthRange.Around(camera, model.Bounds.IfNone((-Vector3.One, Vector3.One))).Parameters(camera.Lens) },
             tolerance = model.Section.Map(static section => (float)section.Tolerance.Meters).IfNone(0f),
         };
         planes.Map(plane => Surfaces.Placed(plane, model.Place)).ToArray().CopyTo(section.cut.planes);

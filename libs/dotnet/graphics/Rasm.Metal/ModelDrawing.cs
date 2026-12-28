@@ -68,14 +68,16 @@ public static class ModelDrawing {
                 from topology in IO.lift(rows.Topology)
                 from levels in IO.lift(() => Levels(model, camera, lines))
                 let view = model.Seen(camera)
-                from found in Found(renderer, room => Run(view, rows, topology.Rows, Settings(model, camera, lines, topology.Total, room), lines, levels, room), LineRoom.Of(topology.Total.Edges))
+                from found in topology.Total is (0u, 0u, _) ? IO.pure(new DrawnLines(default, default, default, default))
+                    : Found(renderer, room => Run(view, rows, topology.Rows, Settings(model, camera, lines, topology.Total, room), lines, levels, room), LineRoom.Of(topology.Total.Edges))
                 select Shown(found, lines, camera)).Bracket();
     }
 
     // --- [FINDING]
 
     private static IO<DrawnLines> Found(MetalRenderer renderer, Func<LineRoom, KernelRun> run, LineRoom room)
-        => renderer.Measured(Read(run(room))).Bind(read => room.Wider(read.Counts).Match(Some: wider => Found(renderer, run, wider), None: () => IO.pure(read)));
+        => renderer.Measured(Read(run(room))).Bind(read => room.Wider(read.Counts).Match(
+            Some: wider => wider == room ? IO.fail<DrawnLines>(Fault.Of(MetalReason.OutOfMemory, room)) : Found(renderer, run, wider), None: () => IO.pure(read)));
 
     private static Reading<DrawnLines> Read(KernelRun run)
         => (run.Rows(0).Read<viewport_line_counts>(), run.Rows(1).Read<vector_ribbon>(), run.Rows(2).Read<vector_ribbon_path>(), run.Rows(3).Read<vector_joint>())
@@ -120,22 +122,28 @@ public static class ModelDrawing {
                 single with { field = viewport_field.distance, kind = viewport_line_flags.level, plane = Surfaces.Placed(height.Plane, model.Place), material = height.Material.IfNone(single.material) },
                 Span(model, Surfaces.Placed(height.Plane, model.Place)), height.Interval.Map(static rise => (double)rise.Meters), alone: 0f)),
             ModelLevel.Value value => Repeated(single with { field = viewport_field.attribute, kind = viewport_line_flags.level }, value.Range, value.Interval.Map(static step => (double)step), value.Range.Low),
-            ModelLevel.Shade shade => shade.Lamp.From(camera).ToFin(Fault.Of(ImagingReason.Missing, shade.Lamp)).Map(lamp => single with {
+            ModelLevel.Shade shade => shade.Lamp.From(camera).ToFin(Fault.Of(ImagingReason.Missing, shade.Lamp)).Map(lamp => Seq(single with {
                 field = viewport_field.light,
                 kind = viewport_line_flags.shade,
                 light = lamp.W > 0f ? lamp : new Vector4(Vector3.Normalize(lamp.AsVector3()), 0f),
-            }),
-        }).As().Map(stated => (cuts + contours + stated).Strict());
+            })),
+        }).As().Map(stated => (cuts + contours + stated.Flatten()).Strict());
     }
 
-    [Description("Multiples of an interval within a range, or one line alone")]
-    private static viewport_level Repeated(viewport_level level, LevelRange range, Option<double> interval, float alone)
+    [Description("Multiples of an interval within a range, in as many levels as they take at the most lines one can draw, or one line alone")]
+    private static Seq<viewport_level> Repeated(viewport_level level, LevelRange range, Option<double> interval, float alone)
         => interval.Match(
             Some: rise => {
+                double most = NativeMethods.viewport_most_steps;
                 double first = double.Ceiling(range.Low / rise);
-                return level with { first = (float)(first * rise), interval = (float)rise, count = uint.CreateSaturating(double.Floor(range.High / rise) - first + 1d) };
+                double count = double.Floor(range.High / rise) - first + 1d;
+                return toSeq(Range(0, (int)double.Clamp(double.Ceiling(count / most), 0d, NativeMethods.viewport_most_levels + 1d))).Map(part => level with {
+                    first = (float)((first + part * most) * rise),
+                    interval = (float)rise,
+                    count = (uint)double.Min(count - part * most, most),
+                }).Strict();
             },
-            None: () => level with { first = alone });
+            None: () => [level with { first = alone }]);
 
     [Description("Least and greatest height of a model over a plane")]
     private static LevelRange Span(Model model, viewport_plane plane)

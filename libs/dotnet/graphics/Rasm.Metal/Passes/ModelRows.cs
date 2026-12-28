@@ -76,7 +76,7 @@ internal sealed class ModelRows : IDisposable {
         => ModelBuffers.Of(renderer).Bind(buffers => {
             ModelRows rows = new(buffers, model.Numbered);
             return rows._numbered.TraverseM(row => rows.Row(row.Body, row.Object, model.Placed(row.Body))).As().Map(bodies => {
-                rows.Bodies = [.. bodies];
+                rows.Bodies = bodies.IsEmpty ? [default] : [.. bodies];
                 return rows;
             }).MapFail(error => fun(rows.Dispose)().Return(error));
         });
