@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -38,26 +39,8 @@ public enum WidgetNeeds {
     SurfacePreview = 1 << 15,
 }
 
-public sealed record ObjectName(string Singular, string Plural);
-
 public sealed record GripInstallation<TState>(ObjectRevision Source, RhinoObject Installed, Option<TState> PreparedState) where TState : notnull {
     public bool IsCopy => Source.Id != Installed.Id;
-}
-
-public closed record GripStatePublication<TState> where TState : notnull {
-    public sealed record Source : GripStatePublication<TState>;
-
-    public sealed record Shell : GripStatePublication<TState>;
-
-    public sealed record Installed(Func<GripInstallation<TState>, IO<Unit>> Publish) : GripStatePublication<TState>;
-
-    internal IO<Unit> Published(GripInstallation<TState> edit, IO<Unit> write)
-        => this switch {
-            Source when edit.IsCopy => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, edit)),
-            Source => write,
-            Shell => unitIO,
-            Installed publication => publication.Publish(edit),
-        };
 }
 
 public sealed record ObjectResponses<TState> where TState : notnull {
@@ -67,7 +50,9 @@ public sealed record ObjectResponses<TState> where TState : notnull {
     public Func<Guid, IO<Unit>> Removed { get; init; } = static _ => unitIO;
     public Func<Guid, IO<Unit>> Detached { get; init; } = static _ => unitIO;
     public Option<Func<TState, Fidelity, IO<RhinoObject>>> Replaced { get; init; }
-    public GripStatePublication<TState> GripPublication { get; init; } = new GripStatePublication<TState>.Source();
+
+    [Description("What follows once an object with moved grips stands in the document, given the edit that writes its state. By default it writes, and refuses a copy")]
+    public Func<GripInstallation<TState>, IO<Unit>, IO<Unit>> GripsMoved { get; init; } = static (moved, write) => moved.IsCopy ? IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, moved)) : write;
 }
 
 public closed record WidgetHost {
@@ -110,13 +95,13 @@ public closed record WidgetHost {
                 .PerTurn().Signal();
     }
 
-    public sealed record DocumentObject(RhinoDoc Document, ObjectName Name) : WidgetHost {
+    public sealed record DocumentObject(RhinoDoc Document, (string Singular, string Plural) Name) : WidgetHost {
         public Seq<Guid> Associated { get; init; }
         public bool MovesWithAssociated { get; init; }
         public Option<ObjectAttributes> Attributes { get; init; }
     }
 
-    public sealed record Unselectable(RhinoDoc Document, ObjectName Name) : WidgetHost;
+    public sealed record Unselectable(RhinoDoc Document, (string Singular, string Plural) Name) : WidgetHost;
 
     public sealed record Grips(RhinoDoc Document, Guid Object) : WidgetHost {
         public bool UseManaged { get; init; }
@@ -137,7 +122,7 @@ public closed record WidgetHost {
 
     internal Fin<RhinoDoc> Active => (Held || Optional(RhinoDoc.ActiveDoc)).ToFin(Fault.Of(RhinoReason.Missing, GetType()));
 
-    internal Option<ObjectName> Named
+    internal Option<(string Singular, string Plural)> Named
         => this switch {
             DocumentObject { Name: var name } => Some(name),
             Unselectable { Name: var name } => Some(name),
@@ -326,7 +311,7 @@ public closed record WidgetHost {
                 Primitive.Geometry geometry when geometry.Display != default || geometry.Material.IsSome => WidgetNeeds.SurfacePreview,
                 Primitive.Painting => WidgetNeeds.Painting,
                 Primitive.Field or Primitive.Burst or Primitive.Inset.Model or Primitive.Inset.Texture or CameraPicture => WidgetNeeds.Metal,
-                Primitive.Geometry or Primitive.Built or Primitive.Sector or Primitive.Path
+                Primitive.Geometry or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Samples
                     or Primitive.Ruler or Primitive.Shape or Primitive.Label or Primitive.Inset.Pixels or Primitive.Image or Primitive.Object or Primitive.Grip => WidgetNeeds.None,
             })));
 }

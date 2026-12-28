@@ -673,8 +673,8 @@ internal sealed unsafe class WidgetPeer<TState>(
                        && edit.Shell.ForAll(shell => shell.Serial == receipt.replacement_serial), RhinoReason.Mismatched, receipt.request))
               from owner in IO.lift(() => Installed(receipt.installed.document, new ObjectRevision(receipt.installed.id, receipt.replacement_serial))
                   .ToFin(Fault.Of(RhinoReason.Missing, receipt.installed.id)))
-              from published in source.Responses.GripPublication is GripStatePublication<TState>.Source && Volatile.Read(ref _closing)
-                  ? unitIO : source.Responses.GripPublication.Published(new GripInstallation<TState>(edit.Source, owner, edit.State), edit.Write)
+              from published in source.Responses.GripsMoved(new GripInstallation<TState>(edit.Source, owner, edit.State),
+                  IO.lift(() => Volatile.Read(ref _closing)).Bind(closing => closing ? unitIO : edit.Write))
               select published;
 
     private static Option<RhinoObject> Installed(uint document, ObjectRevision revision)
