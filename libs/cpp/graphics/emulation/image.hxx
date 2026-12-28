@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace graphics::emulation {
 
@@ -31,23 +32,35 @@ struct Image {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto scalar_size(Image_scalar scalar) -> std::size_t {
+template <typename Visit>
+constexpr auto with_image_scalar(const Image_scalar scalar, const Visit visit) {
     switch (scalar) {
     case Image_scalar::float32:
-    case Image_scalar::uint32:
-    case Image_scalar::int32:
-        return 4U;
+        return visit(float{}, 1.0F);
     case Image_scalar::float16:
+        return visit(_Float16{}, 1.0F);
+    case Image_scalar::uint32:
+        return visit(std::uint32_t{}, 1.0F);
+    case Image_scalar::int32:
+        return visit(std::int32_t{}, 1.0F);
     case Image_scalar::uint16:
+        return visit(std::uint16_t{}, 1.0F);
     case Image_scalar::int16:
-    case Image_scalar::unorm16:
-        return 2U;
+        return visit(std::int16_t{}, 1.0F);
     case Image_scalar::uint8:
+        return visit(std::uint8_t{}, 1.0F);
     case Image_scalar::int8:
+        return visit(std::int8_t{}, 1.0F);
+    case Image_scalar::unorm16:
+        return visit(std::uint16_t{}, static_cast<float>(std::numeric_limits<std::uint16_t>::max()));
     case Image_scalar::unorm8:
-        return 1U;
+        return visit(std::uint8_t{}, static_cast<float>(std::numeric_limits<std::uint8_t>::max()));
     }
     __builtin_verbose_trap("Metal emulation", "an image holds a scalar of no kind");
+}
+
+constexpr auto scalar_size(Image_scalar scalar) -> std::size_t {
+    return with_image_scalar(scalar, [](auto stored, float) static { return sizeof(stored); });
 }
 
 }

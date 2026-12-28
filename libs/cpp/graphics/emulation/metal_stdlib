@@ -1063,34 +1063,7 @@ namespace emulation {
 using graphics::emulation::Image;
 using graphics::emulation::Image_lane;
 using graphics::emulation::Image_level;
-using graphics::emulation::Image_scalar;
-
-template <typename Visit>
-constexpr auto with_image_scalar(const Image_scalar scalar, const Visit visit) {
-    switch (scalar) {
-    case Image_scalar::float32:
-        return visit(float{}, 1.0F);
-    case Image_scalar::float16:
-        return visit(half{}, 1.0F);
-    case Image_scalar::uint32:
-        return visit(uint{}, 1.0F);
-    case Image_scalar::int32:
-        return visit(int{}, 1.0F);
-    case Image_scalar::uint16:
-        return visit(ushort{}, 1.0F);
-    case Image_scalar::int16:
-        return visit(short{}, 1.0F);
-    case Image_scalar::uint8:
-        return visit(uchar{}, 1.0F);
-    case Image_scalar::int8:
-        return visit(static_cast<signed char>(0), 1.0F);
-    case Image_scalar::unorm16:
-        return visit(ushort{}, 65535.0F);
-    case Image_scalar::unorm8:
-        return visit(uchar{}, 255.0F);
-    }
-    __builtin_verbose_trap("Metal emulation", "an image holds a scalar of no kind");
-}
+using graphics::emulation::with_image_scalar;
 
 constexpr auto wrapped(const address mode, const int at, const uint size) -> int {
     const int span = int(size);

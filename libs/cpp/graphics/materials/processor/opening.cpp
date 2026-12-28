@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -37,7 +38,6 @@
 #pragma clang assume_nonnull begin
 
 using data::outcomes::each;
-using graphics::emulation::Image_scalar;
 using graphics::emulation::kernel_named;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
@@ -154,22 +154,9 @@ auto Library::longest_side() const -> std::uint32_t { return imaging_pixel_maxim
 
 auto pixel_type(MTLPixelFormat format) -> MTLDataType {
     const auto read = [](const emulation::Texel_layout& layout) static {
-        switch (layout.scalar) {
-        case Image_scalar::float32:
-        case Image_scalar::float16:
-        case Image_scalar::unorm16:
-        case Image_scalar::unorm8:
-            return MTLDataTypeFloat;
-        case Image_scalar::uint32:
-        case Image_scalar::uint16:
-        case Image_scalar::uint8:
-            return MTLDataTypeUInt;
-        case Image_scalar::int32:
-        case Image_scalar::int16:
-        case Image_scalar::int8:
-            return MTLDataTypeInt;
-        }
-        __builtin_verbose_trap("Image_scalar", "an image holds a scalar of no kind");
+        return emulation::with_image_scalar(layout.scalar, []<typename Stored>(Stored, float full) static {
+            return !std::is_integral_v<Stored> || full > 1.0F ? MTLDataTypeFloat : std::is_unsigned_v<Stored> ? MTLDataTypeUInt : MTLDataTypeInt;
+        });
     };
     return emulation::layout_of(static_cast<std::uint32_t>(format)).transform(read).value_or(MTLDataTypeNone);
 }

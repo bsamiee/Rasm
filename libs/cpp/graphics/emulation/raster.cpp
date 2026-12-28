@@ -12,6 +12,7 @@
 #include <ranges>
 #include <span>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
@@ -23,7 +24,14 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto covered(std::uint32_t at, std::uint32_t wide, std::uint32_t narrow) { return std::views::iota(std::uint64_t{at} * wide / narrow, (std::uint64_t{at + 1U} * wide + narrow - 1U) / narrow); }
+auto covered(std::uint32_t at, std::uint32_t wide, std::uint32_t narrow) {
+    const auto first = std::uint64_t{at} * wide;
+    const auto last = first + wide;
+    return std::views::iota(first / narrow, (last + narrow - 1U) / narrow) | std::views::transform([=](std::uint64_t index) {
+        const auto start = index * narrow;
+        return std::pair{index, static_cast<double>(std::min(last, start + narrow) - std::max(first, start))};
+    });
+}
 
 template <typename Stored>
 auto texel(const Image_level& level, std::uint32_t lanes, std::uint64_t x, std::uint64_t y, std::uint64_t z) -> std::span<Stored> {
@@ -38,17 +46,20 @@ template <typename Stored>
 auto reduce(const Image_level& finer, const Image_level& coarser, std::uint32_t lanes) -> void {
     const auto averaged = [&](std::uint32_t x, std::uint32_t y, std::uint32_t z) {
         std::array<double, 4U> sums{};
-        double count{};
-        std::ranges::for_each(covered(z, finer.depth, coarser.depth), [&](std::uint64_t slice) {
-            std::ranges::for_each(covered(y, finer.height, coarser.height), [&](std::uint64_t row) {
-                std::ranges::for_each(covered(x, finer.width, coarser.width), [&](std::uint64_t column) {
-                    std::ranges::transform(texel<const Stored>(finer, lanes, column, row, slice), sums, sums.begin(), [](Stored held, double sum) static { return sum + static_cast<double>(held); });
-                    ++count;
+        double area{};
+        std::ranges::for_each(covered(z, finer.depth, coarser.depth), [&](const auto& slice) {
+            std::ranges::for_each(covered(y, finer.height, coarser.height), [&](const auto& row) {
+                std::ranges::for_each(covered(x, finer.width, coarser.width), [&](const auto& column) {
+                    const auto weight = column.second * row.second * slice.second;
+                    std::ranges::transform(texel<const Stored>(finer, lanes, column.first, row.first, slice.first), sums, sums.begin(), [weight](Stored held, double sum) {
+                        return sum + weight * static_cast<double>(held);
+                    });
+                    area += weight;
                 });
             });
         });
         std::ranges::transform(sums | std::views::take(lanes), texel<Stored>(coarser, lanes, x, y, z).begin(), [&](double sum) {
-            const auto mean = sum / count;
+            const auto mean = sum / area;
             return static_cast<Stored>(std::is_integral_v<Stored> ? std::rint(mean) : mean);
         });
     };
@@ -57,39 +68,12 @@ auto reduce(const Image_level& finer, const Image_level& coarser, std::uint32_t 
     });
 }
 
-auto reduce(Image_scalar scalar, const Image_level& finer, const Image_level& coarser, std::uint32_t lanes) -> void {
-    const auto reduction = [scalar] {
-        switch (scalar) {
-        case Image_scalar::float32:
-            return &reduce<float>;
-        case Image_scalar::float16:
-            return &reduce<_Float16>;
-        case Image_scalar::uint32:
-            return &reduce<std::uint32_t>;
-        case Image_scalar::int32:
-            return &reduce<std::int32_t>;
-        case Image_scalar::uint16:
-        case Image_scalar::unorm16:
-            return &reduce<std::uint16_t>;
-        case Image_scalar::int16:
-            return &reduce<std::int16_t>;
-        case Image_scalar::uint8:
-        case Image_scalar::unorm8:
-            return &reduce<std::uint8_t>;
-        case Image_scalar::int8:
-            return &reduce<std::int8_t>;
-        }
-        __builtin_verbose_trap("Metal emulation", "an image holds a scalar of no kind");
-    }();
-    reduction(finer, coarser, lanes);
-}
-
 }
 
 // --- [SHAPES]
 
 auto Raster_shape::level(std::uint32_t at) const -> Image_level {
-    const auto halved = [at](std::uint32_t length) { return std::max(length >> at, 1U); };
+    const auto halved = [at](std::uint32_t length) { return at < static_cast<std::uint32_t>(std::bit_width(length)) ? length >> at : 1U; };
     const Image_level extent{.width = halved(width), .height = halved(height), .depth = volume ? halved(depth) : depth};
     const auto row = std::size_t{extent.width} * lanes * scalar_size(scalar);
     return {.row = row, .slice = row * extent.height, .width = extent.width, .height = extent.height, .depth = extent.depth};
@@ -130,7 +114,9 @@ auto smaller_levels(const Image& picture, bool volume) -> std::unique_ptr<const 
             .levels = static_cast<std::uint32_t>(std::bit_width(longest)) - 1U,
         });
         const auto levels = smaller->levels();
-        std::ranges::for_each(std::views::indices(levels.size()), [&](std::size_t at) { reduce(picture.scalar, at > 0U ? levels[at - 1U] : whole, levels[at], picture.lanes); });
+        with_image_scalar(picture.scalar, [&]<typename Stored>(Stored, float) {
+            std::ranges::for_each(std::views::indices(levels.size()), [&](std::size_t at) { reduce<Stored>(at > 0U ? levels[at - 1U] : whole, levels[at], picture.lanes); });
+        });
         return smaller;
     };
     return longest > 1U ? made() : nullptr;

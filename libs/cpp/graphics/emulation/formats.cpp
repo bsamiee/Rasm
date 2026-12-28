@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 
 #include "data/outcomes/lookup.hxx"
 
@@ -11,63 +12,40 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Format {
-    std::uint32_t number;
-    Texel_layout layout;
+struct Formats {
+    Image_scalar scalar;
+    std::array<std::uint32_t, 4> numbers;
 };
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto formats = std::to_array<Format>(
-    {{.number = 125U, .layout = {.scalar = Image_scalar::float32, .lanes = 4U}},
-        {.number = 122U, .layout = {.scalar = Image_scalar::float32, .lanes = 3U}},
-        {.number = 105U, .layout = {.scalar = Image_scalar::float32, .lanes = 2U}},
-        {.number = 55U, .layout = {.scalar = Image_scalar::float32, .lanes = 1U}},
-        {.number = 115U, .layout = {.scalar = Image_scalar::float16, .lanes = 4U}},
-        {.number = 99U, .layout = {.scalar = Image_scalar::float16, .lanes = 3U}},
-        {.number = 65U, .layout = {.scalar = Image_scalar::float16, .lanes = 2U}},
-        {.number = 25U, .layout = {.scalar = Image_scalar::float16, .lanes = 1U}},
-        {.number = 123U, .layout = {.scalar = Image_scalar::uint32, .lanes = 4U}},
-        {.number = 120U, .layout = {.scalar = Image_scalar::uint32, .lanes = 3U}},
-        {.number = 103U, .layout = {.scalar = Image_scalar::uint32, .lanes = 2U}},
-        {.number = 53U, .layout = {.scalar = Image_scalar::uint32, .lanes = 1U}},
-        {.number = 124U, .layout = {.scalar = Image_scalar::int32, .lanes = 4U}},
-        {.number = 121U, .layout = {.scalar = Image_scalar::int32, .lanes = 3U}},
-        {.number = 104U, .layout = {.scalar = Image_scalar::int32, .lanes = 2U}},
-        {.number = 54U, .layout = {.scalar = Image_scalar::int32, .lanes = 1U}},
-        {.number = 113U, .layout = {.scalar = Image_scalar::uint16, .lanes = 4U}},
-        {.number = 97U, .layout = {.scalar = Image_scalar::uint16, .lanes = 3U}},
-        {.number = 63U, .layout = {.scalar = Image_scalar::uint16, .lanes = 2U}},
-        {.number = 23U, .layout = {.scalar = Image_scalar::uint16, .lanes = 1U}},
-        {.number = 114U, .layout = {.scalar = Image_scalar::int16, .lanes = 4U}},
-        {.number = 98U, .layout = {.scalar = Image_scalar::int16, .lanes = 3U}},
-        {.number = 64U, .layout = {.scalar = Image_scalar::int16, .lanes = 2U}},
-        {.number = 24U, .layout = {.scalar = Image_scalar::int16, .lanes = 1U}},
-        {.number = 73U, .layout = {.scalar = Image_scalar::uint8, .lanes = 4U}},
-        {.number = 47U, .layout = {.scalar = Image_scalar::uint8, .lanes = 3U}},
-        {.number = 33U, .layout = {.scalar = Image_scalar::uint8, .lanes = 2U}},
-        {.number = 13U, .layout = {.scalar = Image_scalar::uint8, .lanes = 1U}},
-        {.number = 74U, .layout = {.scalar = Image_scalar::int8, .lanes = 4U}},
-        {.number = 48U, .layout = {.scalar = Image_scalar::int8, .lanes = 3U}},
-        {.number = 34U, .layout = {.scalar = Image_scalar::int8, .lanes = 2U}},
-        {.number = 14U, .layout = {.scalar = Image_scalar::int8, .lanes = 1U}},
-        {.number = 110U, .layout = {.scalar = Image_scalar::unorm16, .lanes = 4U}},
-        {.number = 95U, .layout = {.scalar = Image_scalar::unorm16, .lanes = 3U}},
-        {.number = 60U, .layout = {.scalar = Image_scalar::unorm16, .lanes = 2U}},
-        {.number = 20U, .layout = {.scalar = Image_scalar::unorm16, .lanes = 1U}},
-        {.number = 70U, .layout = {.scalar = Image_scalar::unorm8, .lanes = 4U}},
-        {.number = 45U, .layout = {.scalar = Image_scalar::unorm8, .lanes = 3U}},
-        {.number = 30U, .layout = {.scalar = Image_scalar::unorm8, .lanes = 2U}},
-        {.number = 10U, .layout = {.scalar = Image_scalar::unorm8, .lanes = 1U}},
-        {.number = 92U, .layout = {.scalar = Image_scalar::float16, .lanes = 4U}},
-        {.number = 252U, .layout = {.scalar = Image_scalar::float32, .lanes = 1U}}});
+constexpr std::array formats{
+    Formats{.scalar = Image_scalar::float32, .numbers = {55U, 105U, 122U, 125U}},
+    Formats{.scalar = Image_scalar::float16, .numbers = {25U, 65U, 99U, 115U}},
+    Formats{.scalar = Image_scalar::uint32, .numbers = {53U, 103U, 120U, 123U}},
+    Formats{.scalar = Image_scalar::int32, .numbers = {54U, 104U, 121U, 124U}},
+    Formats{.scalar = Image_scalar::uint16, .numbers = {23U, 63U, 97U, 113U}},
+    Formats{.scalar = Image_scalar::int16, .numbers = {24U, 64U, 98U, 114U}},
+    Formats{.scalar = Image_scalar::uint8, .numbers = {13U, 33U, 47U, 73U}},
+    Formats{.scalar = Image_scalar::int8, .numbers = {14U, 34U, 48U, 74U}},
+    Formats{.scalar = Image_scalar::unorm16, .numbers = {20U, 60U, 95U, 110U}},
+    Formats{.scalar = Image_scalar::unorm8, .numbers = {10U, 30U, 45U, 70U}}
+};
 
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto layout_of(std::uint32_t format) -> std::optional<Texel_layout> { return data::outcomes::find(formats, format, &Format::number).transform(&Format::layout); }
+auto layout_of(std::uint32_t format) -> std::optional<Texel_layout> {
+    const auto number = format == 92U ? 115U : format == 252U ? 55U : format;
+    return data::outcomes::find(formats, [number](const Formats& row) { return std::ranges::contains(row.numbers, number); }).transform([number](const Formats& row) {
+        return Texel_layout{.scalar = row.scalar, .lanes = 1U + static_cast<std::uint32_t>(std::ranges::distance(row.numbers.begin(), std::ranges::find(row.numbers, number)))};
+    });
+}
 
-auto format_of(const Texel_layout& layout) -> std::uint32_t { return data::outcomes::find(formats, layout, &Format::layout).transform(&Format::number).value_or(0U); }
+auto format_of(const Texel_layout& layout) -> std::uint32_t {
+    const auto read = [&](const Formats& row) { return layout.lanes > 0U && layout.lanes <= row.numbers.size() ? row.numbers[layout.lanes - 1U] : 0U; };
+    return data::outcomes::find(formats, layout.scalar, &Formats::scalar).transform(read).value_or(0U);
+}
 
 }
