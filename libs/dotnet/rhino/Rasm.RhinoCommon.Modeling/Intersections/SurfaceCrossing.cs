@@ -63,13 +63,13 @@ public sealed record SurfaceCrossing : IOperation<(Surface First, Surface Second
     private unsafe Fin<(Seq<rhino_surface_crossing> Rows, Seq<Curve> Curves)> Crossed(Tolerances tolerances, (Surface First, Surface Second) subject) {
         using RowReceiver<Seq<rhino_surface_crossing>> crossings = RowReceiver.Of<rhino_surface_crossing, rhino_surface_crossing>(subject, static row => row);
         using RowReceiver<Seq<Curve>> curves = RowReceiver.Geometry(subject, static made => Calls.Validated<Curve>(made.ValueUnsafe(), nameof(SurfaceCrossing)));
-        Fin<byte> called = Native.Value<byte>(subject, _ => {
+        Fin<byte> called = curves.Explained(Native.Value<byte>(subject, _ => {
             rhino_surface_intersection options = new() {
                 tolerance = tolerances.Absolute, overlap = OverlapTolerance.IfNone(0d), fitting = FittingTolerance.IfNone(0d), a = Within.First.Lowered, b = Within.Second.Lowered,
             };
             return ModelingNative.rhino_surface_crossings_read(
                 (void*)Interop.NativeGeometryConstPointer(subject.First), (void*)Interop.NativeGeometryConstPointer(subject.Second), &options, crossings.Rows, curves.Rows);
-        }, subject.First, subject.Second);
+        }, subject.First, subject.Second));
         return from rows in crossings.Take(called)
                from held in curves.Take(called)
                select (rows, held);

@@ -18,6 +18,9 @@ public sealed unsafe class RowReceiver<T> : IDisposable {
 
     public rhino_rows Rows => new() { context = (void*)GCHandle<RowReceiver.Delivery>.ToIntPtr(_context), receive = &RowReceiver.Received };
 
+    public Fin<TValue> Explained<TValue>(Fin<TValue> called)
+        => called.MapFail(error => _received.Bind(static received => received.Match(Succ: static _ => Option<Error>.None, Fail: static fault => Some(fault))).IfNone(error));
+
     public Fin<T> Take<TValue>(Fin<TValue> called) {
         Fin<T> taken = _received.Match(
             Some: received => received.Bind(value => called.Map(_ => value)),

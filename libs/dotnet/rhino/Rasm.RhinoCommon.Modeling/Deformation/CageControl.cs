@@ -150,8 +150,8 @@ public sealed record CageControl(CageShape Shape) {
         using RowReceiver<Fin<(rhino_control_kind Kind, CageControl Control)>> definition = RowReceiver.Spanned<rhino_control_definition, Fin<(rhino_control_kind, CageControl)>>(
             cage.ObjectType, static rows => Raised(rows[0]));
         using RowReceiver<Seq<GeometryBase>> guides = RowReceiver.Geometry(cage.ObjectType, static made => Calls.Validated<GeometryBase>(made.ValueUnsafe(), nameof(CageShape)));
-        Fin<byte> called = Native.Value<byte>(cage.ObjectType,
-            _ => ModelingNative.rhino_morph_control_read((void*)Interop.NativeGeometryConstPointer(cage), definition.Rows, guides.Rows), cage);
+        Fin<byte> called = guides.Explained(Native.Value<byte>(cage.ObjectType,
+            _ => ModelingNative.rhino_morph_control_read((void*)Interop.NativeGeometryConstPointer(cage), definition.Rows, guides.Rows), cage));
         return from stated in definition.Take(called)
                from read in stated
                from held in guides.Take(called)

@@ -126,7 +126,7 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
                 .Map(piece => (piece, LanguageExt.Seq.createRange(new ReadOnlySpan<int>(row.sources, checked((int)row.source_count))), row.open)));
         using RowReceiver<Seq<rhino_mesh_boolean_fact>> facts = RowReceiver.Of<rhino_mesh_boolean_fact, rhino_mesh_boolean_fact>(settings.kind, static fact => fact);
         using RowReceiver<Seq<string>> log = RowReceiver.Of<rhino_text, string>(settings.kind, Native.Text);
-        Fin<rhino_mesh_boolean_outcome> called = Observed(observer, progress => Native.Cancelable(cancellation => {
+        Fin<rhino_mesh_boolean_outcome> called = pieces.Explained(Observed(observer, progress => Native.Cancelable(cancellation => {
             fixed (nint* first = firsts)
             fixed (nint* second = seconds) {
                 rhino_mesh_boolean request = settings with {
@@ -141,7 +141,7 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
                 return Native.Value<rhino_mesh_boolean_outcome>(settings.kind,
                     outcome => ModelingNative.rhino_mesh_boolean_create(stated, outcome, pieces.Rows, facts.Rows, log.Rows), meshes.First, meshes.Others);
             }
-        }, token));
+        }, token)));
         return from noted in facts.Take(called)
                from written in log.Take(called)
                from outcome in called
