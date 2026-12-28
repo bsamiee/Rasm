@@ -231,6 +231,10 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
                 .Bind(stored => IO.lift(() => (MaterialTexture.Colored(slot.Role) ? MaterialSampling.Recoded(stored, Gamma, 1f) : Fin.Succ(stored)).Map(static pixels => Some(pixels)))))
             : IO.pure(Option<PixelFrame>.None);
 
+    [Description("Texels of its pictures, or none where every slot is the same everywhere")]
+    internal IO<Option<PixelExtent>> Extent
+        => Files.Head.Traverse(static file => Imaging.Files.ImageFile.Open(file.To(), static image => image.Pixels(new()).Map(static pixels => pixels.Extent))).As();
+
     internal IO<MaterialBake> Coded(float gamma) {
         MaterialBake next = this with { Gamma = gamma };
         return gamma == Gamma || !IsAvailable ? IO.pure(this) : InBackground(toSeq(Slots).MapM(slot => MaterialTexture.Colored(slot.Role) switch {
