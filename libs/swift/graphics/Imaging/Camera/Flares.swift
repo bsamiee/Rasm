@@ -1,10 +1,11 @@
+internal import Algorithms
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ImageFlare: Sendable {
+public struct ImageFlare: Equatable, Sendable {
     fileprivate struct Parts: Sendable {
         var glass = Lens_prescription()
         var ghosts = imaging_ghost_copies()
@@ -21,11 +22,19 @@ public struct ImageFlare: Sendable {
 
     public init(_ flare: imaging_flare = .init()) { self.flare = flare }
 
-    public init(_ look: imaging_flare_scene) {
+    @safe public init(_ look: imaging_flare_scene) {
         unsafe self.init(look.flare)
         unsafe elements = Array(UnsafeBufferPointer(start: look.elements.first, count: Int(look.elements.count)))
         unsafe colors = Array(UnsafeBufferPointer(start: look.colors.first, count: Int(look.colors.count)))
         unsafe (glass, ghosts, shafts) = (look.glass?.pointee, look.ghosts?.pointee, look.shafts?.pointee)
+    }
+
+    public static func == (left: Self, right: Self) -> Bool {
+        let rows = left.lamps.elementsEqual(right.lamps, by: identical) && left.elements.elementsEqual(right.elements, by: identical) && left.colors.elementsEqual(right.colors, by: identical)
+        let glass = [left.glass].compacted().elementsEqual([right.glass].compacted(), by: identical)
+        let ghosts = [left.ghosts].compacted().elementsEqual([right.ghosts].compacted(), by: identical)
+        let shafts = [left.shafts].compacted().elementsEqual([right.shafts].compacted(), by: identical)
+        return identical(left.flare, right.flare) && rows && glass && ghosts && shafts
     }
 
     public func plan(
@@ -53,5 +62,22 @@ public struct ImageFlare: Sendable {
                 }
             }
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ImageFlare {
+    public static let classic = unsafe Self(.classic)
+    public static let anamorphic = unsafe Self(.anamorphic)
+    public static let phone = unsafe Self(.phone)
+}
+
+extension imaging_flare_element {
+    public init(_ shape: imaging_flare_shape, size: Float, light: SIMD3<Float> = .one, colors: Range<Int> = 0..<0) {
+        self.init()
+        (self.shape, self.size, self.light) = (shape, size, .init(light))
+        (copies, first, last, spacing) = (1, 1, 1, 1)
+        self.colors = imaging_flare_ramp(first: UInt32(colors.lowerBound), count: UInt32(colors.count), offset: 0)
     }
 }
