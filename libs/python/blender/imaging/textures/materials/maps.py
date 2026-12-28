@@ -58,7 +58,7 @@ class OpenPBR(msgspec.Struct, frozen=True, eq=False):
 
     - `terms`: `(rows, columns, lanes)` by input name, `(1, 1, lanes)` where one value holds everywhere. Lobes of zero weight are left out
     - `axes`: Stretch of the `specular`, `coat` and `haze` highlights as a vector at twice its angle, x right and y up, its length the anisotropy
-    - `haze`: Share and roughness of the wider highlight, which OpenPBR has no input for
+    - `haze`: Color of a second highlight, the share of that color it takes from the first, and its roughness, which OpenPBR has no input for
     - `omitted`: Properties the bake holds that no term carries
     """
 
@@ -224,7 +224,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
 
         specular, along = highlight(rough, moment)
         coat, across = highlight(given["coat_roughness"], self["coat_anisotropy"])
-        wide, crossed = highlight(rough + self["haze_spread"] * (1.0 - rough), (1.0 - 2.0 * self["haze_crossing"]) * moment)
+        wide, crossed = highlight(self["haze_roughness"], self["haze_anisotropy"])
 
         optical, densest = (-numpy.log(numpy.clip(color[..., :3], tiny, 1.0)) for color in (self["transmission_color"], self.reach("transmission_color")[0]))
         clearing = 1.0 / max(1.0, float((self.reach("scattering")[1, :3] * densest).max()), float(densest.max()) / -math.log(1e-5))
@@ -240,8 +240,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             "specular_roughness": specular,
             "transmission_color": numpy.exp(-span * optical),
             "transmission_depth": span * given["transmission_depth"],
-            "transmission_scatter": span * scattering[..., :3] * optical,
-            "transmission_scatter_anisotropy": scattering[..., 3:],
+            "transmission_scatter": span * scattering * optical,
             "transmission_dispersion_scale": self["dispersion"],
             "transmission_dispersion_abbe_number": one,
             "subsurface_radius": farthest,
@@ -257,11 +256,16 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             if term.endswith(measure) and term not in {"base_weight", "specular_weight"} and not self.reach(name)[1, lanes].any()
         )
         carried = _WIRED | _RELIEF | {name for name, _ in fed.values()}
+        unused = tuple(name for name in ("haze", "fluorescence") if not self.reach(name)[1, 3:].any())
         return OpenPBR(
             terms={term: plane for term, plane in terms.items() if not term.startswith(idle)},
             axes={"specular": along, "coat": across, "haze": crossed},
-            haze=numpy.concatenate(numpy.broadcast_arrays(self["haze"], wide), axis=-1),
-            omitted=tuple(name for name in self.listing.stored if name not in carried and (self.reach(name) != numpy.array(self.listing.channels[name].unformed, numpy.float32)).any()),
+            haze=numpy.dstack([numpy.broadcast_to(plane, (*numpy.broadcast_shapes(self["haze"].shape[:2], wide.shape[:2]), plane.shape[-1])) for plane in (self["haze"], wide)]),
+            omitted=tuple(
+                name
+                for name in self.listing.stored
+                if name not in carried and not name.startswith(unused) and (self.reach(name) != numpy.array(self.listing.channels[name].unformed, numpy.float32)).any()
+            ),
         )
 
     # --- [FILES]
