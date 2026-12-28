@@ -193,7 +193,8 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                 uint4(unit.low_joints[frame.lanes.x], unit.low_joints[frame.lanes.y], unit.high_joints[frame.lanes.x], unit.high_joints[frame.lanes.y]),
                 placed);
         };
-        solid&& frame.holds(placed(stands_in(whole, piece))) ? listed() : void();
+        const bool here = solid && frame.holds(placed(stands_in(whole, piece)));
+        here ? listed() : void();
         return held + 1U;
     };
     const auto aslant = [&](const float side) {
