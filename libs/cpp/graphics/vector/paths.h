@@ -145,6 +145,8 @@ static inline bool vector_stroke_measured(const vector_stroke stroke) { return s
 
 #ifndef __METAL_VERSION__
 
+#if __STDC_HOSTED__
+
 // --- [CURVES]
 
 static inline vector_curve vector_cubic(const simd_float2 start, const simd_float2 start_control, const simd_float2 end_control, const simd_float2 end) {
@@ -164,6 +166,8 @@ static inline vector_curve vector_conic(const simd_float2 start, const simd_floa
 }
 
 static inline vector_curve vector_line(const simd_float2 start, const simd_float2 end) { return vector_cubic(start, start + (end - start) / 3.0F, end + (start - end) / 3.0F, end); }
+
+#endif
 
 // --- [PATHS]
 
@@ -203,7 +207,7 @@ vector_paths_measure(const vector_curve* _Nullable curves,
     const vector_contour* _Nullable contours,
     uint32_t contour_count,
     uint32_t first_contour,
-    simd_float3x3 transform,
+    metal_packed_float3x3 transform,
     vector_span* _Nullable spans);
 
 #pragma clang assume_nonnull begin
@@ -321,10 +325,12 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_length_unit : ui
     vector_length_unit_viewport_long_side
 } vector_length_unit;
 
+#if __STDC_HOSTED__
 static inline float vector_length_in_pixels(const float length, const vector_length_unit unit, const simd_uint2 viewport) {
     const simd_float2 extent = simd_float(viewport);
     const simd_float4 sides = {extent.x, extent.y, simd_reduce_min(extent), simd_reduce_max(extent)};
     return unit == vector_length_unit_pixels ? length : length * sides[unit - vector_length_unit_viewport_width];
 }
+#endif
 
 #endif

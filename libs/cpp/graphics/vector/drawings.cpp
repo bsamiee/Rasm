@@ -562,7 +562,7 @@ auto written(const vector_drawing& drawing, const Drawing_rows& rows, const Prep
         rows.contours.data(),
         static_cast<std::uint32_t>(rows.contours.size()),
         0U,
-        simd_matrix(simd_float3{1.0F, 0.0F, 0.0F}, simd_float3{0.0F, 1.0F, 0.0F}, simd_float3{0.0F, 0.0F, 1.0F}),
+        {.c0 = {1.0F, 0.0F, 0.0F}, .c1 = {0.0F, 1.0F, 0.0F}, .c2 = {0.0F, 0.0F, 1.0F}},
         spans.data());
     const auto paints = mixed(rows.paints);
     Block_writer writer{room};

@@ -249,13 +249,8 @@ auto measure(Window& window, const Block& block, const Projective& view) -> void
                 const auto last = spans[item.first_curve + item.curve_count - 1U].contour + 1U;
                 window.measured.push_back({.instance = batch.first_instance + copy * batch.item_count + row - batch.first_item, .first_span = static_cast<std::uint32_t>(place)});
                 window.spans.resize(place + item.curve_count);
-                vector_paths_measure(curves.data(),
-                    static_cast<std::uint32_t>(curves.size()),
-                    contours.data(),
-                    last,
-                    spans[item.first_curve].contour,
-                    simd_matrix(simd_float3{matrix.c0.x, matrix.c0.y, matrix.c0.z}, simd_float3{matrix.c1.x, matrix.c1.y, matrix.c1.z}, simd_float3{matrix.c2.x, matrix.c2.y, matrix.c2.z}),
-                    std::span{window.spans}.subspan(place).data());
+                vector_paths_measure(
+                    curves.data(), static_cast<std::uint32_t>(curves.size()), contours.data(), last, spans[item.first_curve].contour, matrix, std::span{window.spans}.subspan(place).data());
             });
         });
     });
