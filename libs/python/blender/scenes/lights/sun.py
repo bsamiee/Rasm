@@ -102,7 +102,7 @@ def channels(follower: SunFollower, /, *, all_models: bool = False) -> tuple[tup
         case bpy.types.ShaderNodeTexSky(sky_type=model), str(path):
             angles: tuple[tuple[str, Callable[[SunPosition], NDArray[numpy.float64]]], ...] = (
                 (f"{path}.sun_elevation", lambda position: position.elevation),
-                (f"{path}.sun_rotation", lambda position: -position.rotation),
+                (f"{path}.sun_rotation", lambda position: position.rotation),
             )
             directions: tuple[tuple[str, Callable[[SunPosition], NDArray[numpy.float64]]], ...] = tuple(
                 (f"{path}.sun_direction[{axis}]", lambda position, axis=axis: position.vectors[:, axis]) for axis in range(3)
