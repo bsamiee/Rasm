@@ -5,7 +5,7 @@
         "two_way": { "base": "aluminum", "share": 0.6 },
         "old_silver": {
             "base": "silver",
-            "tarnish": { "matter": "acanthite", "age": 2.0, "thickness": 7e-8, "spread": 0.7, "size": 0.05, "seed": 5 },
+            "tarnish": { "matter": "acanthite", "age": 2.0, "thickness": 0.07, "spread": 0.7, "size": 0.05, "seed": 5 },
             "veil": 0.12,
             "loss": { "fronts": { "preference": { "seam": 4.0, "reach": 0.02, "clustering": 1.4, "cluster": 0.12 }, "sites": { "spacing": 0.02, "delay": 260.0, "speed": 9e-5, "speed_spread": 2.0, "raggedness": 0.7, "generations": 2 }, "grain": 0.012 }, "age": 110.0 },
             "halo": 0.004,

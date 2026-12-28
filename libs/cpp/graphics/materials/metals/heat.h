@@ -76,7 +76,7 @@ inline auto material_glow::operator()(const Surface_state held) const -> Surface
 }
 
 inline auto material_heat_tint::over(const Surface_state held, const float relief) const -> Surface_state {
-    constexpr float thickest = 1.0e-5F;
+    constexpr float thickest = 10.0F;
     const auto grown = [&] {
         const float growth = order * metal::log(hold / period) + activation * (1.0F / reference - 1.0F / metal::max(heat(held.site), 1.0F));
         const material_tarnish oxide = with<&material_tarnish::thickness>(film, metal::min(film.thickness * metal::exp(growth), thickest));
