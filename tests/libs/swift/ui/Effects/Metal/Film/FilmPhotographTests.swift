@@ -26,8 +26,10 @@ struct FilmPhotographTests {
 
     @Test func aFrameDevelopsTheMomentItWasShotAtAndHoldsItWhereTheFilmStands() {
         let backward = Self.stuck.with { film in (film.gauge.rate, film.stop) = (-18, nil) }
+        let stopped = Self.stuck.with { film in film.stop = imaging_film_stop(start: 0.5, length: 2, crawl: 0, settling: 0) }
         #expect([0.03, 0.5, 9].map(Self.stuck.sceneTime) == [0, 0.5, 0.5])
         #expect(backward.sceneTime(at: 0.53) == 0.5)
         #expect(Self.stuck.with { film in film.seconds = 0.25 }.sceneTime(at: 9) == 0.25)
+        #expect([0.5, 1.5, 3].map(ImageEffectChain([Datamosh(), stopped]).sourceTime) == [0.5, 0.5, 1])
     }
 }

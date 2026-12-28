@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import Fixtures
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SimulationLayout
@@ -38,8 +39,11 @@ private struct Film {
         do throws(any Error) { for time in times { try await show(effect, at: time) } }
     }
 
-    func render(_ effect: some ComputeEffect, at time: Double) async throws -> Raster<SIMD4<Float16>> {
-        try await session.render(frame(at: time)) { frame in try await submit(effect, in: frame) }
+    func render(_ effect: some ComputeEffect, at time: Double, sending sent: () -> Void = {}) async throws -> Raster<SIMD4<Float16>> {
+        try await session.render(frame(at: time)) { frame in
+            sent()
+            return try await submit(effect, in: frame)
+        }
     }
 }
 
@@ -75,6 +79,15 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
         let rendered = try await Film().render(effect, at: 0.5)
         #expect(Set(rendered.values).count > 100)
         expectNoDifference(shown.values, rendered.values)
+    }
+
+    @Test func aTapeSoughtShowsThePictureItPlaysAndRunsOnlyWhatDecidesIt() async throws {
+        let (tape, preview, sent) = (PlayedVideo(display: imaging_display()), try Film(), Mutex(0))
+        try await preview.play(tape, through: frames(30, to: 4))
+        let shown = try await preview.show(tape, at: 4)
+        let sought = try await Film().render(tape, at: 4) { sent.withLock { count in count += 1 } }
+        #expect(sent.withLock(\.self) < 60)
+        expectNoDifference(sought.values, shown.values)
     }
 
     // --- [READERS]
