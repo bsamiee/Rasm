@@ -193,7 +193,7 @@ auto picked(test::metal::Picture_run& picture, id<MTLTexture> /*target*/, const 
         const auto measured = call<graphics_session_open>([device newMTL4CommandQueue], nullptr, std::out_ptr(session))
                                   .and_then([&] { return test::metal::block_of(artwork.stated()); })
                                   .and_then([&](const std::vector<std::byte>& block) {
-                                      test::metal::Picture_run picture{session.get(), device, block, {stated.seen(extent)}, extent.width, extent.height};
+                                      test::metal::Picture_run picture{*session, device, block, {stated.seen(extent)}, extent.width, extent.height};
                                       return again(picture, target, artwork).and_then([&] {
                                           return measure_gpu(state, [&] {
                                               const auto before = graphics_session_usage_read(session.get()).seconds;
