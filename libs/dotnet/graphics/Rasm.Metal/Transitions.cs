@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
-using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Transitions;
@@ -31,16 +30,12 @@ public static class Transitions {
             Seq<TransitionGuide> missing = transition.Missing(moment);
             return from timed in Fault.Unless(moment.Progress is >= 0f and <= 1f, ImagingReason.Range, moment.Progress)
                    from guided in Fault.Unless(missing.IsEmpty, ImagingReason.Missing, missing)
-                   select new KernelRun(new KernelPlan(typeof(Transitions).Assembly, BundledNativeLibrary.Export(nameof(Planners.effect_transition_plan)), extent, PlannedRun.Pinned(_ => stated)) {
-                       Reads = Seq<(effect_transition_role Role, Option<Picture> Picture)>(
-                               (effect_transition_role.first, first), (effect_transition_role.second, second),
-                               (effect_transition_role.motion, moment.Motion.Map(static held => held.Vectors)), (effect_transition_role.returning, moment.Returning.Map(static held => held.Vectors)),
-                               (effect_transition_role.first_depth, moment.Depths.Map(static held => held.First)), (effect_transition_role.second_depth, moment.Depths.Map(static held => held.Second)),
-                               (effect_transition_role.guide, moment.Order), (effect_transition_role.density, moment.Density))
-                           .Choose(static row => row.Picture.Map(picture => ((uint)row.Role, (KernelResource)picture))).Strict(),
-                       Writes = [(uint)(reading is TransitionReading.Arrival ? effect_transition_role.arrival : effect_transition_role.picture)],
-                       Version = XxHash128.HashToUInt128(MemoryMarshal.AsBytes<effect_transition>([stated])),
-                   }, new KernelOutput.Picture(extent)).Picture();
+                   select PlannedOperation.Of(nameof(Planners.effect_transition_plan), stated, reading is TransitionReading.Arrival ? effect_transition_role.arrival : effect_transition_role.picture, [
+                       (effect_transition_role.first, first), (effect_transition_role.second, second),
+                       (effect_transition_role.motion, moment.Motion.Map(static held => held.Vectors)), (effect_transition_role.returning, moment.Returning.Map(static held => held.Vectors)),
+                       (effect_transition_role.first_depth, moment.Depths.Map(static held => held.First)), (effect_transition_role.second_depth, moment.Depths.Map(static held => held.Second)),
+                       (effect_transition_role.guide, moment.Order), (effect_transition_role.density, moment.Density),
+                   ]).Run(extent, Some(XxHash128.HashToUInt128(MemoryMarshal.AsBytes<effect_transition>([stated]))), new KernelOutput.Picture(extent)).Picture();
         }
     }
 }

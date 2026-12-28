@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Numerics;
-using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Patterns;
@@ -48,15 +47,11 @@ public sealed record SpriteScene(Camera Camera, KernelRows Rows) {
 
     [Description("One drawing with what is asked of it, an output for each reading in their order")]
     public KernelRun Run(params Seq<SpriteReading> readings)
-        => new(new KernelPlan(typeof(SpriteScene).Assembly, BundledNativeLibrary.Export(nameof(Planners.effect_sprites_plan)), Camera.Lens.Extent, PlannedRun.Pinned(_ => Stated())) {
-            Reads = Seq<(effect_sprites_role Role, Option<KernelResource> Resource)>(
-                    (effect_sprites_role.sprites, Rows), (effect_sprites_role.count, Count.Map(static rows => (KernelResource)rows)), (effect_sprites_role.scene, Scene.Map(static picture => (KernelResource)picture)),
-                    (effect_sprites_role.depth, Depth.Map(static picture => (KernelResource)picture)), (effect_sprites_role.pictures, Pictures.Map(static pictures => (KernelResource)pictures)),
-                    (effect_sprites_role.light, Volumes.Map(static held => (KernelResource)held.Light)), (effect_sprites_role.transmission, Volumes.Map(static held => (KernelResource)held.Transmission)),
-                    (effect_sprites_role.froxel_light, Slices.Map(static slices => (KernelResource)slices.Light)), (effect_sprites_role.froxel_transmission, Slices.Map(static slices => (KernelResource)slices.Transmission)))
-                .Choose(static row => row.Resource.Map(resource => ((uint)row.Role, resource))).Strict(),
-            Writes = readings.Map(static reading => (uint)reading).Strict(),
-        }, readings.Map(KernelOutput (reading) => reading is SpriteReading.Picture ? new KernelOutput.Picture(Camera.Lens.Extent) : new KernelOutput.Picture(Channels: 1)));
+        => PlannedOperation.Of(nameof(Planners.effect_sprites_plan), _ => Stated(), readings.Map(static reading => (effect_sprites_role)reading), [
+            (effect_sprites_role.sprites, Rows), (effect_sprites_role.count, PlannedSource.Of(Count)), (effect_sprites_role.scene, Scene), (effect_sprites_role.depth, Depth),
+            (effect_sprites_role.pictures, PlannedSource.Of(Pictures)), (effect_sprites_role.light, Volumes.Map(static held => held.Light)), (effect_sprites_role.transmission, Volumes.Map(static held => held.Transmission)),
+            (effect_sprites_role.froxel_light, PlannedSource.Of(Slices.Map(static slices => slices.Light))), (effect_sprites_role.froxel_transmission, PlannedSource.Of(Slices.Map(static slices => slices.Transmission))),
+        ]).Run(Camera.Lens.Extent, version: None, readings.Map(KernelOutput (reading) => reading is SpriteReading.Picture ? new KernelOutput.Picture(Camera.Lens.Extent) : new KernelOutput.Picture(Channels: 1)));
 
     private Option<VolumeSlices> Slices => Volumes.Bind(static held => held.Slices);
 

@@ -21,16 +21,10 @@ public static class SurroundingLight {
             PixelExtent extent = camera.Lens.Extent;
             effect_froxels cut = Cut(held);
             KernelOutput slices = new KernelOutput.Volume(PixelExtent.Validated((extent.Width - 1) / scene.View.Pixels + 1, (extent.Height - 1) / scene.View.Pixels + 1).ThrowIfFail(), scene.View.Slices);
-            KernelRun run = new(new KernelPlan(typeof(SurroundingLight).Assembly, BundledNativeLibrary.Export(nameof(NativeMethods.effect_volume_plan)), extent, PlannedRun.Pinned(pins => LitVolumes.Stated(held, pins))) {
-                Reads = [
-                    .. depth.Map(static picture => ((uint)effect_volume_role.depth, (KernelResource)picture)).ToSeq(),
-                    .. grids.Map(static (grid, number) => ((uint)effect_volume_role.grid + (uint)number, (KernelResource)grid.Cells)),
-                ],
-                Writes = [
-                    (uint)effect_volume_role.light, (uint)effect_volume_role.transmission,
-                    (uint)effect_volume_role.froxel_light, (uint)effect_volume_role.froxel_transmission, (uint)effect_volume_role.froxel_fluence,
-                ],
-            }, new KernelOutput.Picture(extent), new KernelOutput.Picture(extent), slices, slices, slices);
+            KernelRun run = (LitVolumes.Stated(held) with {
+                Written = Seq(effect_volume_role.light, effect_volume_role.transmission, effect_volume_role.froxel_light, effect_volume_role.froxel_transmission, effect_volume_role.froxel_fluence)
+                    .Map(PlannedOperation.Number).Strict(),
+            }).Run(extent, version: None, new KernelOutput.Picture(extent), new KernelOutput.Picture(extent), slices, slices, slices);
             return new SurroundingVolumes(run.Picture(0), run.Picture(1)) {
                 Slices = new VolumeSlices(run.Volume(2), run.Volume(3), UnitsNet.Length.FromMeters(cut.reach)) { Growth = cut.growth, Fluence = run.Volume(4) },
             };
