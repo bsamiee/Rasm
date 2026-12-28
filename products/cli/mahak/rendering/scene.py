@@ -65,6 +65,9 @@ def fringed(window: Window, maps: MaterialMaps, medium: Medium, /) -> bool:
     """Tells whether red and blue part by a pixel behind a body, as in a bead or cut glass, by the slant nine tenths of its face stay under.
 
     Where they do not, dispersion adds the grain of rays of one color each and nothing else.
+
+    Returns:
+        Whether to trace it.
     """
     first, facing = window.frames[0], maps["geometry_coat_normal"]
     camera, index = Camera.of(first, window), float(numpy.median(maps["specular_ior"]))

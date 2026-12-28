@@ -88,6 +88,9 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
         """Lays what is typed over the study a folder holds, candidates in place of all of it, and judges in place of its own where they are typed or nobody `called` the study by its name.
 
         It goes on by the library it was drawn by until a source is typed. One a variable names stands in only where it has none.
+
+        Returns:
+            The study a run goes on with.
         """
 
         def laid[S: (Settings, Sources)](typed: S, own: S, /) -> S:

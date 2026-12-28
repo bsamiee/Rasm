@@ -341,6 +341,9 @@ class Medium(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Reads it from the texels that pass at least half as much light as the clearest, as deep as those say where no depth is stated.
 
         It takes as little as 2 in 100 of them, so a seed or a speck decides nothing, or as much as most do where no far side ends it.
+
+        Returns:
+            The one medium its whole inside holds, what a place takes beyond it left to its faces.
         """
         passed = maps["transmission_color"][..., 3:]
         clear = (passed > 0.0) & (passed >= 0.5 * passed.max())
