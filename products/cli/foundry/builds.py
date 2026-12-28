@@ -7,7 +7,7 @@ from importlib import metadata
 from importlib.util import find_spec
 from pathlib import Path
 import sys
-from typing import get_args, Self
+from typing import get_args, override, Self
 lazy from collections import Counter
 lazy from collections.abc import Callable, Iterable
 lazy import hashlib
@@ -55,6 +55,11 @@ class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     duration: timedelta
     hash: str | None = None
     current: bool = False
+
+    @override
+    def __str__(self) -> str:
+        """Returns the face, how long it took, and whether its build was kept."""
+        return f"{self.face}, {self.duration.total_seconds():.1f} s{', unchanged' if self.current else ''}"
 
 
 class _Stamp(msgspec.Struct, frozen=True, array_like=True):

@@ -1,1 +1,1 @@
-"""Process settings, command dispatch, telemetry, and result output for Cyclopts applications."""
+"""Command-line programs over cyclopts."""
