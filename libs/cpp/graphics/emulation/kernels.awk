@@ -159,7 +159,11 @@ function scan(line, core, plain_text) {
     plain_text = unit
     while (gsub(/\([^()]*\)/, "", plain_text)) {
     }
-    if (size < 64 && (plain_text ~ /[()]/ || !match(plain_text, /[{;]/))) {
+    if (plain_text ~ /\)/ && plain_text !~ /\(/) {
+        release()
+        return
+    }
+    if (plain_text ~ /\(/ || !match(plain_text, /[{;]/)) {
         return
     }
     if (scope[nested] == "record" || substr(plain_text, RSTART, 1) == "{") {
