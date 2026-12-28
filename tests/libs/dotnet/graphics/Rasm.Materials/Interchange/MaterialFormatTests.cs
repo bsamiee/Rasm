@@ -168,7 +168,6 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
     [InlineData("Wall_MaskMap", "base_metalness", "visibility", "wear", "-joined_roughness")]
     [InlineData("Wall_AlbedoTransparency", "color.0", "color.1", "color.2", "geometry_opacity")]
     [InlineData("T_Wall_ORM", "visibility", "joined_roughness", "base_metalness")]
-    [InlineData("wall_arm_2k", "visibility", "joined_roughness", "base_metalness")]
     [InlineData("Wall_NormalDX", "geometry_normal.0", "-geometry_normal.1", "geometry_normal.2")]
     [InlineData("Wall_Glossiness", "-joined_roughness")]
     public async Task ATextureIsKnownByTheNameItsExporterGives(string name, params string[] lanes) {
@@ -176,6 +175,18 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         TextureMatch match = Assert.Single(await TextureSet.Match([.. Directory.EnumerateFiles(folder)]).RunAsync(TestContext.Current.CancellationToken));
 
         Assert.Equal(Some(toSeq(lanes).Map(static lane => TextureLane.Of(lane).ThrowIfFail()).Strict()), match.File.Map(static file => file.Channels));
+    }
+
+    [Theory]
+    [InlineData(2, "wall_diff_4k", "wall_mrao_4k")]
+    [InlineData(3, "wall_d", "wall_n", "wall_orm")]
+    [InlineData(0, "brass_rod_1", "brass_rod_2")]
+    [InlineData(0, "wall_arm_1", "wall_hand_1")]
+    public async Task SmallLettersCountBesideAMapToldByItsWordAlone(int told, params string[] names) {
+        string folder = await FolderAsync([.. names.Select(static name => (name, (PixelContent)new PixelContent.Values(), (Func<int, int, Vector4>)(static (_, _) => new(0.5f))))]);
+        Seq<TextureMatch> matches = await TextureSet.Match([.. Directory.EnumerateFiles(folder)]).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(told, matches.Count(static match => match.File.IsSome));
     }
 
     [Fact]
@@ -217,10 +228,11 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AReaderWithTwoHighlightsKeepsTheHazeOfTheFaceApart() {
-        material_texel texel = Sampled((await ReturnedAsync(new MaterialX(), s_hazed, "maple.mtlx")).Maps, 0);
-
-        Expect.Close(new(0.5f, 0.45f, 0.425f, 1f), texel.Values(material_property.color), 5e-3f);
-        Expect.Close([0.1f, 0.2f, 0.6f, 0f], [texel.surface.roughness, texel.surface.haze[3], texel.surface.haze_roughness, texel.surface.haze_within], 5e-3f);
+        foreach (MaterialFormat format in new MaterialFormat[] { new MaterialX(), new UsdMaterials() }) {
+            material_texel texel = Sampled((await ReturnedAsync(format, s_hazed, $"maple{format.Extensions[0]}")).Maps, 0);
+            Expect.Close(new(0.5f, 0.45f, 0.425f, 1f), texel.Values(material_property.color), 5e-3f);
+            Expect.Close([0.1f, 0.2f, 0.6f, 0f], [texel.surface.roughness, texel.surface.haze[3], texel.surface.haze_roughness, texel.surface.haze_within], 5e-3f);
+        }
     }
 
     // --- [MATERIALX]
