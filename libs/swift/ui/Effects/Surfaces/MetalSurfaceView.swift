@@ -5,8 +5,8 @@ internal import Host
 internal import Imaging
 public import Interface
 @unsafe @preconcurrency internal import Metal
-internal import MetalFX
 @unsafe @preconcurrency public import QuartzCore
+internal import ReconstructionLayout
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -384,7 +384,7 @@ private struct SurfaceHostState: Sendable {
             capabilities = shown
             let toneMapping = configuration.toneMapping.metadata
             let mapsTones = toneMapping != nil
-            let upscales = configuration.upscaling == .spatial && content.program.work.makesPasses && MTLFXSpatialScalerDescriptor.supportsMetal4FX(device)
+            let upscales = configuration.upscaling == .spatial && content.program.work.makesPasses && reconstruction_support_read(device).enlargement.metal4 != 0
             let dynamicRange = shown.preferredDynamicRange(
                 for: configuration.pixels, preference: configuration.dynamicRangePreference, budget: budget, isFocused: unsafe window?.isKeyWindow ?? true)
             let signature = SurfaceDisplaySignature(

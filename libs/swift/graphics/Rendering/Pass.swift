@@ -1,7 +1,6 @@
 internal import Algorithms
 internal import Encoding
 @unsafe @preconcurrency public import Metal
-public import MetalFX
 public import SchedulingLayout
 internal import Synchronization
 
@@ -307,22 +306,6 @@ public struct Pass: Sendable {
     ) -> Self {
         let usages = reads.map { PassResourceUsage(resource: $0, access: .read(stages: stages)) } + writes.map { PassResourceUsage(resource: $0, access: .write(stages: stages)) }
         return .recorded(label) { graph throws(RenderingError) in try graph.computePass(label: label, usages: usages, body) }
-    }
-
-    public static func upscale(_ source: any MTLTexture, to target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode = .linear) -> Self {
-        .recorded("MetalFX spatial", filling: target) { graph throws(RenderingError) in try graph.encode(scaling: source, to: target, mode: mode) }
-    }
-
-    public static func upscale(_ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler) -> Self {
-        .recorded("MetalFX temporal", filling: frame.output) { graph throws(RenderingError) in try graph.encode(frame, using: upscaler) }
-    }
-
-    public static func denoise(_ frame: TemporalDenoiser.Frame, using denoiser: TemporalDenoiser) -> Self {
-        .recorded("MetalFX denoiser", filling: frame.output) { graph throws(RenderingError) in try graph.encode(frame, using: denoiser) }
-    }
-
-    public static func interpolate(_ frame: FrameInterpolator.Frame, using interpolator: FrameInterpolator) -> Self {
-        .recorded("MetalFX interpolation", filling: frame.output) { graph throws(RenderingError) in try graph.encode(frame, using: interpolator) }
     }
 
     public static func model(_ tensors: [Binding: any MTLTensor], function: String = "main", library: Library? = nil, inputDimensions: [Int: [Int]] = [:]) -> Self {

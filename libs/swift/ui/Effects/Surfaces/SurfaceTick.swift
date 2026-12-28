@@ -1,7 +1,8 @@
 internal import Foundation
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
-internal import MetalFX
 @unsafe @preconcurrency internal import QuartzCore
+internal import ReconstructionLayout
 internal import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -54,7 +55,7 @@ struct SurfaceTick: Sendable {
     var isStale: Bool { deadline - CACurrentMediaTime() <= 0 }
 
     func frame(
-        at time: Double, drawing size: CGSize, by renderer: Renderer, on ring: FrameRing, upscaling mode: MTLFXSpatialScalerColorProcessingMode
+        at time: Double, drawing size: CGSize, by renderer: Renderer, on ring: FrameRing, upscaling mode: reconstruction_color_mode
     ) throws(RenderingError) -> (frame: Frame, finish: [Pass]) {
         let whole = renderer.frame(for: drawable.texture, at: time, on: ring)
         switch size {

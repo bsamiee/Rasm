@@ -47,9 +47,6 @@ public import Tagged
         case visibleFunctionTable
         case accelerationStructure
         case depthStencilState
-        case spatialScaler
-        case temporalScaler
-        case frameInterpolator
         case denoiser
         case materials
         case plan
@@ -114,7 +111,6 @@ public import Tagged
         case bindingReflection
         case rayTracing
         case deviceFamily(MTLGPUFamily)
-        case metalFX
         case gainRange
         case headroom(ClosedRange<Float>)
         case parameters

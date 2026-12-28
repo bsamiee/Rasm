@@ -3,8 +3,8 @@ public import Imaging
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
-internal import MetalFX
 @unsafe @preconcurrency public import QuartzCore
+internal import ReconstructionLayout
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -82,4 +82,4 @@ public import Rendering
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension PixelContract { var upscaling: MTLFXSpatialScalerColorProcessingMode { dynamicRange.isExtended ? .hdr : drawableColorSpace == drawableColorSpace.linear ? .linear : .perceptual } }
+extension PixelContract { var upscaling: reconstruction_color_mode { dynamicRange.isExtended ? .hdr : drawableColorSpace == drawableColorSpace.linear ? .linear : .perceptual } }
