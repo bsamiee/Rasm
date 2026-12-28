@@ -17,6 +17,8 @@ public sealed record PlacementParts(Vector3d Position, Vector3d Scale, Vector3d 
 public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     public Option<Transform> Local { get; init; }
 
+    private Transform Moved => Local.IfNone(Transform.Identity);
+
     // --- [OBJECTS]
 
     public static int AvailableChannel(params Seq<RhinoObject> owners)
@@ -35,9 +37,7 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     public IO<Unit> Assign(RhinoObject rhinoObject)
         => IO.lift(() => Fault.Unless((Mapping.MappingType is TextureMappingType.OcsMapping) == (Channel == ObjectAttributes.OCSMappingChannelId),
             RhinoReason.Mismatched, (Mapping.MappingType, Channel)))
-            .Bind(_ => Calls.Accepted(() => Local.Match(
-                Some: local => rhinoObject.SetTextureMapping(Channel, Mapping, local),
-                None: () => rhinoObject.SetTextureMapping(Channel, Mapping)) is not 0)).OnMainThread;
+            .Bind(_ => Calls.Accepted(() => rhinoObject.SetTextureMapping(Channel, Mapping, Moved) is not 0)).OnMainThread;
 
     public static IO<Unit> Framed(RhinoObject owner, Plane frame)
         => Scopes.Acquired(Calls.Of(() => TextureMapping.CreateOcsMapping(frame)))
@@ -54,22 +54,29 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     public IO<PlacementParts> Parts
         => IO.lift(() => {
             Mapping.Decompose(
-                Local.IfNone(Transform.Identity), out Vector3d position, out Vector3d scale, out Vector3d rotation, out Vector3d offset, out Vector3d repeat, out Vector3d turn);
+                Moved, out Vector3d position, out Vector3d scale, out Vector3d rotation, out Vector3d offset, out Vector3d repeat, out Vector3d turn);
             return new PlacementParts(position, scale, rotation, offset, repeat, turn);
         });
 
     public IO<Seq<(Point3d Texture, int Side)>> Evaluate(Seq<(Point3d Point, Vector3d Normal)> samples)
-        => IO.lift(() => {
-            Transform local = Local.IfNone(Transform.Identity);
-            Transform normals = local.Transpose();
-            return local.TryGetInverse(out Transform points) switch {
-                true => Calls.Each(samples, Fin<(Point3d Texture, int Side)> (sample, index) =>
-                    Mapping.Evaluate(sample.Point, sample.Normal, out Point3d texture, points, normals) switch {
-                        0 => Fault.Of(RhinoReason.Declined, sample.Point, index),
-                        var side => (texture, side),
-                    }),
-                false => Fault.Of(RhinoReason.Declined, local),
-            };
+        => (from points in IO.lift(Fin<Transform> () => Moved.TryGetInverse(out Transform inverse) switch {
+            true => inverse,
+            false => Fault.Of(RhinoReason.Declined, Moved),
+        })
+            from sheet in Scopes.Acquired(Calls.Maybe(() => Mapping.TryGetMappingMesh(out Mesh? held) ? held : null))
+            from found in IO.lift(() => Calls.Each(samples, (sample, index) => sheet.Match(
+                Some: mesh => Drawn(mesh, Mapping.PrimitiveTransform * (points * sample.Point), index),
+                None: () => Mapping.Evaluate(sample.Point, sample.Normal, out Point3d texture, points, Moved.Transpose()) switch {
+                    0 => Fin.Fail<(Point3d Texture, int Side)>(Fault.Of(RhinoReason.Declined, sample.Point, index)),
+                    var side => Fin.Succ((texture, side)),
+                })))
+            select found).Bracket();
+
+    private Fin<(Point3d Texture, int Side)> Drawn(Mesh sheet, Point3d point, int index)
+        => Optional(sheet.ClosestMeshPoint(point, maximumDistance: 0d)).ToFin(Fault.Of(RhinoReason.Declined, point, index)).Map(found => {
+            MeshFace face = sheet.Faces[found.FaceIndex];
+            Seq<(double Share, Point2f At)> corners = toSeq(found.T).Map((share, corner) => (share, sheet.TextureCoordinates[face[corner]])).Strict();
+            return (Mapping.UvwTransform * new Point3d(corners.Sum(static corner => corner.Share * corner.At.X), corners.Sum(static corner => corner.Share * corner.At.Y), 0d), 1);
         });
 
     // --- [COORDINATES]
@@ -79,14 +86,13 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
                             from meshes in IO.lift(() => MeshRequest.Tessellate(shape, MeshType.Render, Some(parameters)))
                             select toSeq(meshes)).Bracket())
             .Map(meshes => {
-                Transform local = Local.IfNone(Transform.Identity);
-                _ = meshes.Iter(mesh => mesh.SetTextureCoordinates(Mapping, local, lazy: false, seamCheck: true));
+                _ = meshes.Iter(mesh => mesh.SetTextureCoordinates(Mapping, Moved, lazy: false, seamCheck: true));
                 return meshes;
             }).OnMainThread;
 
     public IO<(Mesh Mesh, int Dimension, Seq<Point3d> Coordinates)> Prepare(Mesh source)
         => Prepared(source, mesh => {
-            Transform local = Local.IfNone(Transform.Identity);
+            Transform local = Moved;
             mesh.SetCachedTextureCoordinates(Mapping, ref local);
         }, mesh => mesh.GetCachedTextureCoordinates(Mapping.Id));
 
