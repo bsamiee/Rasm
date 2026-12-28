@@ -179,7 +179,7 @@ def _impression(design: PrintDesign, source: PressSource, subject: str, /) -> Ou
 
 def _sheets(stages: Sequence[Mapping[str, object]], before: tuple[_Sheet, ...] = (), face: tuple[float, float] | None = None, /) -> tuple[_Sheet, ...]:
     def parse_nested(key: str, held: tuple[_Sheet, ...], size: tuple[float, float] | None = None, /) -> tuple[_Sheet, ...]:
-        return _sheets(msgspec.convert(look[key], tuple[dict[str, object], ...]), held, size) if key in look else held
+        return _sheets(msgspec.convert(look[key], tuple[dict[str, object], ...]), held, size) if key in look else ()
 
     match grouped((msgspec.convert(stage.get("stage"), str), stage) for stage in stages):
         case {"print": ({"stage": _, **look},), **inputs} if inputs.keys() <= {"picture", "stroke"}:
@@ -195,16 +195,16 @@ def _sheets(stages: Sequence[Mapping[str, object]], before: tuple[_Sheet, ...] =
         case _:
             raise ValueError("a print states the size of its paper, sheet.paper.size as [width, height] in meters, and what is printed on its back takes that paper")
     under = parse_nested("on", before)
-    behind = parse_nested("back", under, size)
+    behind = parse_nested("back", under or before, size)
     return (
-        *behind,
+        *(behind or under or before),
         _Sheet(
             look={**{key: value for key, value in look.items() if key not in {"on", "back", "impression"}}, "sheet": sheet},
             pictures=pictures,
             strokes=strokes,
             size=size,
             impression=msgspec.convert(look.get("impression", 0), int),
-            beneath=len(under) if "on" in look else 0,
-            back=len(behind) if "back" in look else 0,
+            beneath=len(under),
+            back=len(behind),
         ),
     )

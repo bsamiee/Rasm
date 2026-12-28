@@ -95,7 +95,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
             return _cached_reports(place.parent for place, _, _ in pictures).bind(plan_missing)
 
         def collect_evidence() -> Outcome[Evidence]:
-            refused = {folder.parent: report.refused for folder, report in arrived.items()}
+            refused = {folder.parent: f"refused. {report.refused}" for folder, report in arrived.items() if report.refused}
             return _cached_reports(place.parent for place, _, _ in pictures).map(lambda held: _evidence(drawing, pictures, held, refused))
 
         pictures = tuple(chain.from_iterable(map(cache_targets, regions)))
@@ -172,13 +172,12 @@ def _execute_request(folder: Path, program: str, /) -> Outcome[None]:
 def run_command(*command: str | Path, folder: Path | None = None) -> Outcome[bytes]:
     """Runs an external command and returns stdout bytes, or a failure fault with formatted diagnostics."""
     try:
-        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, cwd=folder, check=False)
+        return Ok(subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, cwd=folder, check=True).stdout)
     except OSError as error:
         return Error(Fault.of(Reason.FAILED, Path(command[0]).name, error))
-    if done.returncode == 0:
-        return Ok(done.stdout)
-    said = _failure(done.returncode, (done.stdout + done.stderr).decode(errors="replace"))
-    return Error(Fault.of(Reason.FAILED, Path(command[0]).name, f"{said}{_oom_hint(done.returncode)}"))
+    except subprocess.CalledProcessError as stopped:
+        said = _failure(stopped.returncode, (stopped.stdout + stopped.stderr).decode(errors="replace"))
+        return Error(Fault.of(Reason.FAILED, Path(command[0]).name, f"{said}{_oom_hint(stopped.returncode)}"))
 
 
 def _oom_hint(status: int, /) -> str:
@@ -190,7 +189,7 @@ def _oom_hint(status: int, /) -> str:
 
 def _failure(status: int, printed: str, /) -> str:
     lines, number = printed.strip().splitlines(), -status if status < 0 else status - 128
-    crash = lines.index("# backtrace") if "# backtrace" in lines else len(lines)
+    crash = next((at for at, line in enumerate(lines) if line == "# backtrace"), len(lines))
     excerpt = dict.fromkeys((*[line for line in lines[:crash] if "error" in line.casefold()][:8], *lines[:crash][-8:], *lines[crash:]))
     name = next((item.name for item in signal.Signals if item == number), str(number))
     ending = f"was ended by {name}, {signal.strsignal(number)}" if number in signal.valid_signals() else f"ended with status {status}"
@@ -200,7 +199,7 @@ def _failure(status: int, printed: str, /) -> str:
 def _blender(blender: Path | None, /) -> Outcome[str]:
     places = (str(blender),) if blender is not None else tuple(filter(None, (os.environ.get("BLENDER_BIN"), "blender", "/Applications/Blender.app/Contents/MacOS/Blender")))
     absent = Fault.of(Reason.ABSENT, "this machine", f"Looked for {', '.join(places)}", member="Blender")
-    return next((Ok(path) for place in places if (path := shutil.which(place))), Error(absent))
+    return next((Ok(path) for path in map(shutil.which, places) if path is not None), Error(absent))
 
 
 @cache
@@ -276,7 +275,7 @@ def _evidence(drawing: Drawing, pictures: Iterable[tuple[Path, SurfaceRegion, Fr
     rows = tuple((place, region, frame, held.get(place)) for place, region, frame in pictures)
     rendered = tuple((region, frame, place.name, *found) for place, region, frame, found in rows if found is not None)
     reports = tuple(report for *_, report in rendered)
-    missing = grouped((refused.get(place.parent, ""), frame.match_label) for place, _, frame, found in rows if found is None)
+    missing = grouped((refused.get(place.parent, "not drawn"), frame.match_label) for place, _, frame, found in rows if found is None)
     origin, settings = drawing.provenance, grouped(chain.from_iterable(report.settings.items() for report in reports))
     earlier = {"source renderer": origin.renderer, "source transform": origin.output_transform}
     return Evidence(
@@ -289,6 +288,6 @@ def _evidence(drawing: Drawing, pictures: Iterable[tuple[Path, SurfaceRegion, Fr
             settings={**origin.settings, **{name: unique_joined(values) for name, values in settings.items()}, **{name: value for name, value in earlier.items() if value}},
         ),
         faults=tuple(dict.fromkeys(chain.from_iterable(report.faults for report in reports))),
-        omitted=tuple(f"{', '.join(matches)}: {f'refused. {said}' if said else 'not drawn'}" for said, matches in missing.items()),
+        omitted=tuple(f"{', '.join(matches)}: {said}" for said, matches in missing.items()),
         motion={name: max(shares) for name, shares in grouped(chain.from_iterable(report.motion.items() for report in reports)).items()},
     )

@@ -120,7 +120,7 @@ class SurfaceMesh(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True
         """Writes a float face attribute selecting which front/back polygons belong to layer `name`."""
         covered = numpy.full(len(self.mesh.polygons), back, numpy.float32)
         covered[: len(self.quads)] = cells
-        if self.depth and self.bottom is None:
+        if self._side_quads.size:
             covered[len(self.quads) : 2 * len(self.quads)] = cells
         layers = self.mesh.attributes
         layer = layers.get(name) or layers.new(name, "FLOAT", "FACE")

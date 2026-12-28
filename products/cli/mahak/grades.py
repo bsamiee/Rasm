@@ -221,7 +221,7 @@ class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
                 ))
             case _:
                 parts = ("no grade" if self.judges else "not judged",)
-        flags = (state for state in (_State.CAPPED, _State.PROVISIONAL) if self.reasons.get(state))
+        flags = (state for state in (_State.CAPPED, _State.PROVISIONAL) if self.reasons.get(state, ()))
         return f"{self.subject}: {', '.join((*parts, *flags))}"
 
     @override
@@ -424,11 +424,13 @@ class _Panel(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         own, (samples, _) = wanted[Side.CANDIDATE], comparison.sample_limits
         proves = judges and Side.REFERENCE in comparison.origins and (not comparison.pairs or comparison.independent_samples >= samples)
-        match real:
-            case True if proves and untold.lower_bound <= 0.5:
-                yield f"not told from the real thing in {untold}, which does not show that most cannot be told"
-            case False if proves and own.held < _MIN_PREFERENCE_SHARE * max(own.of, samples):
-                yield f"wanted in {own.held:.3g} of {own.of}, {_contest_summary(comparison, wanted)}. To stand beside a made thing takes {_MIN_PREFERENCE_SHARE * samples:.0f} of {samples}"
+        yield from active_messages((
+            (proves and real and untold.lower_bound <= 0.5, f"not told from the real thing in {untold}, which does not show that most cannot be told"),
+            (
+                proves and not real and own.held < _MIN_PREFERENCE_SHARE * max(own.of, samples),
+                f"wanted in {own.held:.3g} of {own.of}, {_contest_summary(comparison, wanted)}. To stand beside a made thing takes {_MIN_PREFERENCE_SHARE * samples:.0f} of {samples}",
+            ),
+        ))
 
     def _open_notes(self) -> Iterator[tuple[object, str]]:
         for judge, causes in self.gaps.items():

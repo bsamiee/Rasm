@@ -158,7 +158,9 @@ def _start_time(playback: Playback, take: Take, progress: Progress, /) -> Outcom
                 match playback.field(moment, field, progress=progress):
                     case Error() as refused:
                         return refused
-                    case Ok(volume) if exceeds_threshold(volume):
+                    case Ok(volume) if not exceeds_threshold(volume):
+                        continue
+                    case Ok():
                         return Ok(moment)
             return Error(Fault.of(Reason.ABSENT, f"{trigger.within:g} s of {trigger.solver}", member=f"{trigger.field} over {trigger.level:g} above {trigger.height:g} m"))
         case start:

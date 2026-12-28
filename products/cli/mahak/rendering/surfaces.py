@@ -15,6 +15,7 @@ from rasm.mahak.rendering.meshes import Extent, GRID_CELLS, specimen_mesh, Surfa
 from rasm.mahak.views.regions import SurfaceRegion
 from rasm.mahak.views.shots import Channel, Form
 from rasm.materials.baking.positions import UnwrappedMesh
+from rasm.materials.surfaces.inputs import value_or
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_oklab
 from rasm.rasters.files.buffers import reduced
 from rasm.records.transactions import unwrap
@@ -53,11 +54,6 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Physical bounds `((0, width), (0, height))` in meters."""
         return (0.0, self.covered[0]), (0.0, self.covered[1])
 
-    @property
-    def samples(self) -> tuple[int, int]:
-        """Mesh vertex grid dimensions `(columns, rows)`, capped at twice `GRID_CELLS`."""
-        return min(self.shape[0], 2 * GRID_CELLS), min(self.shape[1], 2 * GRID_CELLS)
-
     def sample_fine(self, cells: Extent, /) -> tuple[MaterialMaps, Extent]:
         """Evaluates full-resolution texels covering `cells` plus a 1-texel border."""
         spans = zip(cells, self.shape, self.covered, strict=True)
@@ -65,15 +61,15 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         across, down = ((first * texel, last * texel) for first, last, texel in (columns, rows))
         return self.baked(Window(columns[0], rows[0], columns[1] - columns[0], rows[1] - rows[0]), ()), (across, down)
 
-    def mesh_relief(self, maps: MaterialMaps, /) -> Plane | None:
+    def mesh_relief(self, maps: MaterialMaps, samples: tuple[int, int], /) -> Plane | None:
         """Downsamples full-resolution height to the vertex grid when `maps` is not already at that resolution."""
-        (columns, rows), (wide, high) = self.shape, self.samples
+        (columns, rows), (wide, high) = self.shape, samples
         match maps.extent:
             case (h, w) if (h, w) == (high, wide):
                 return None
             case (r, c) if (r, c) == (rows, columns):
                 height = maps.outermost
-                return None if height.size == 1 else unwrap(reduced(height, (0.0, 0.0, columns, rows), self.samples))
+                return None if height.size == 1 else unwrap(reduced(height, (0.0, 0.0, columns, rows), samples))
             case _:
                 heights = numpy.empty((high, wide, 1), numpy.float32)
                 for band in Window.cut((high, wide), (max(1, MAX_TEXELS * high // (rows * columns)), wide)):
@@ -123,7 +119,11 @@ def procedural_surface(evaluator: SurfaceLibrary | Program, region: SurfaceRegio
         shifted = [xyz_to_oklab(color(region.pitch, 64, shift * region.pitch / 16.0) @ BT709_RGB_TO_XYZ.T)[..., 0] for shift in range(16)]
         return {"drift": float(numpy.ptp(means, 0).max() / max(float(means.mean()), 1e-4)), "flicker": float(numpy.std(shifted, 0).mean())}
 
-    create_raster = partial(evaluator.raster, pace=_EVAL_PACE) if isinstance(evaluator, Program) else evaluator.raster
+    create_raster, response = (
+        (partial(evaluator.raster, pace=_EVAL_PACE), evaluator.library.native.functions["material_lamp_response"])
+        if isinstance(evaluator, Program)
+        else (evaluator.raster, evaluator.image.shading_lamp_response)
+    )
     match evaluator, first.form:
         case Program(), Form.OBJECT:
             body, face_raster = _object_surface(evaluator, region, up)
@@ -142,7 +142,7 @@ def procedural_surface(evaluator: SurfaceLibrary | Program, region: SurfaceRegio
 
     return Surface(
         body=body,
-        response=evaluator.library.native.functions["material_lamp_response"] if isinstance(evaluator, Program) else evaluator.image.shading_lamp_response,
+        response=response,
         back=back,
         shape=region.texels,
         covered=region.size,
@@ -241,7 +241,7 @@ def _surface_faults(maps: MaterialMaps, limits: tuple[Mapping[str, Plane], ...],
     ranges = {name: (numpy.min([held[name][0] for held in limits], 0), numpy.max([held[name][1] for held in limits], 0)) for name in limits[0]}
     for name, (lows, highs) in ranges.items():
         held, low, high = maps.listing.channels[name], float(lows.min()), float(highs.max())
-        least, most = -math.inf if held.least is None else held.least, math.inf if held.most is None else held.most
+        least, most = value_or(held.least, -math.inf), value_or(held.most, math.inf)
         if not (math.isfinite(low) and math.isfinite(high)):
             yield f"{name} holds a number the library lost"
         elif not least - 1e-5 <= low <= high <= most + 1e-5:

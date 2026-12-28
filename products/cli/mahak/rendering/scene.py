@@ -1,7 +1,7 @@
 """Blender worker script: shades a surface on a mesh and renders lit views and channel maps."""
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from functools import lru_cache
+from functools import cache, lru_cache
 from itertools import pairwise, starmap
 import math
 from pathlib import Path
@@ -47,19 +47,6 @@ _RULING_SPACING: Final = 0.01
 # --- [GEOMETRY]
 
 
-def _geometry(surface: Surface, region: SurfaceRegion, maps: MaterialMaps, /) -> tuple[SurfaceMesh, Medium]:
-    first, across = region.frames[0], region.size
-    whole = surface.body or (specimen_mesh(across[0], first.thickness) if first.form is Form.OBJECT else None)
-    crossed = Medium.of(maps, first.thickness if whole is None else whole.depth)
-    medium = crossed if not crossed.dispersion or _needs_dispersion(region, maps, crossed, whole) else msgspec.structs.replace(crossed, dispersion=0.0)
-    margin = 0.0 if first.shot.sheet_repeats else max(0.25 * max(across), 4.0 * medium.depth)
-    if whole is not None:
-        return whole, medium
-    spans, texels = (across, region.texels) if surface.tiled else (surface.covered, surface.shape)
-    samples = min(texels[0], 2 * GRID_CELLS), min(texels[1], 2 * GRID_CELLS)
-    return flat_mesh(across, spans, samples, margin, medium.depth), medium
-
-
 def _add_backdrop(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
     place = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Position", socket_type=bpy.types.NodeSocketVector)
     lines = tuple(values.math("LESS_THAN", values.math("PINGPONG", place[axis], 0.5 * _RULING_SPACING), 0.015 * _RULING_SPACING) for axis in ("X", "Y"))
@@ -67,7 +54,7 @@ def _add_backdrop(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
     add_plane(scene, "backdrop", 4.0 * span, Expr.of(bpy.types.ShaderNodeBsdfTranslucent, paper)).location = (0.0, 0.0, -depth)
 
 
-def _needs_dispersion(region: SurfaceRegion, maps: MaterialMaps, medium: Medium, body: SurfaceMesh | None, /) -> bool:
+def _needs_dispersion(region: SurfaceRegion, maps: MaterialMaps, medium: Medium, body: SurfaceMesh, /) -> bool:
     def slope_quantile(facing: Plane, /) -> float:
         return float(numpy.quantile(numpy.arctan2(numpy.hypot(facing[..., 0], facing[..., 1]), numpy.abs(facing[..., 2])), 0.9))
 
@@ -77,7 +64,7 @@ def _needs_dispersion(region: SurfaceRegion, maps: MaterialMaps, medium: Medium,
     camera = SceneCamera.from_frame(first, region)
     lean = math.cos(camera.elevation) / math.sqrt(index**2 - math.cos(camera.elevation) ** 2)
     through = medium.depth * lean * (1.0 + lean**2) / index * abs(math.sin(camera.elevation))
-    wedge = max(slope_quantile(maps["geometry_coat_normal"]), slope_quantile(body.normals) if body is not None else 0.0)
+    wedge = max(slope_quantile(maps["geometry_coat_normal"]), slope_quantile(body.normals) if body.bottom is not None else 0.0)
     return medium.dispersion * (index - 1.0) * (through + (first.backdrop or camera.away) * wedge) > region.pitch
 
 
@@ -96,19 +83,22 @@ def _camera_tiles(surface: Surface, body: SurfaceMesh, maps: MaterialMaps, heigh
 
 
 def _shader(
-    surface: Surface, region: SurfaceRegion, body: SurfaceMesh, medium: Medium, maps: MaterialMaps, heights: Plane | None, mark: Callable[[str, MaterialMaps | None], None], /
+    surface: Surface, body: SurfaceMesh, medium: Medium, maps: MaterialMaps, heights: Plane | None, mark: Callable[[str, Mapping[str, Plane]], None], /
 ) -> Callable[[Box | None, tuple[Lamp, ...]], None]:
     ground = medium.face(maps)
-    behind = None if surface.back is None else medium.face(surface.back())
-    if behind is not None:
+
+    @cache
+    def sample_back(read: Callable[[], MaterialMaps], /) -> MaterialMaps:
+        behind = medium.face(read())
         body.write_face_mask("back", numpy.zeros(1, numpy.bool), back=True)
-        mark("building", behind)
+        mark("building", behind.surveyed.limits)
+        return behind
 
     @lru_cache(maxsize=1)
     def sample_tile(cells: Box, /) -> tuple[MaterialMaps, Extent]:
         area = body.cell_extent(cells)
         held, reach = surface.sample_fine(area)
-        mark("forming", held)
+        mark("forming", held.surveyed.limits)
         body.write_face_mask("near", body.cells_within(area))
         return medium.face(held), reach
 
@@ -127,8 +117,8 @@ def _shader(
         if cells is not None:
             detail = layer("near", *sample_tile(cells), illumination)
             yield "near", msgspec.structs.replace(detail, mesh_height=value_or(base.mesh_height, base.outermost))
-        if behind is not None:
-            yield "back", layer("back", behind, ((0.0, region.size[0]), (0.0, region.size[1])), illumination)
+        if surface.back is not None:
+            yield "back", layer("back", sample_back(surface.back), surface.extent, illumination)
 
     @lru_cache(maxsize=1)
     def shade(cells: Box | None, lamps: tuple[Lamp, ...], /) -> None:
@@ -138,7 +128,7 @@ def _shader(
         terms = {**first.outputs(1.0, layers=((shader_attribute(name), fields) for name, fields in over)), "volume": medium.shader()}
         method = "BOTH" if first.bumped or any(fields.bumped for _, fields in over) else "DISPLACEMENT"
         body.mesh.materials.append(unwrap(install_surface(SCENE_NAMESPACE, terms, SCENE_NAMESPACE, method=method)))
-        mark("building", None)
+        mark("building", {})
 
     return shade
 
@@ -147,15 +137,26 @@ def _render_views(surface: Surface, region: SurfaceRegion, out: Path, /) -> Repo
     first, scene = region.frames[0], create_scene(SCENE_NAMESPACE)
     events: list[tuple[str, float, float, Mapping[str, Plane]]] = [("", perf_counter(), 0.0, {})]
 
-    def mark(step: str, sampled: MaterialMaps | None = None, /) -> None:
-        limits = sampled.surveyed.limits if sampled is not None else {}
+    def mark(step: str, limits: Mapping[str, Plane], /) -> None:
         events.append((step, perf_counter(), peak_memory_gb(), limits))
 
-    split = not surface.tiled and math.prod(surface.shape) > MAX_TEXELS
-    maps = surface.coarse(surface.samples) if split else surface.sample_fine(surface.extent)[0]
-    heights = None if first.form is Form.OBJECT or surface.tiled else surface.mesh_relief(maps)
-    mark("forming", maps)
-    body, medium = _geometry(surface, region, maps)
+    spans, texels, split = (region.size, region.texels, False) if surface.tiled else (surface.covered, surface.shape, math.prod(surface.shape) > MAX_TEXELS)
+    grid = min(texels[0], 2 * GRID_CELLS), min(texels[1], 2 * GRID_CELLS)
+    maps = surface.coarse(grid) if split else surface.sample_fine(surface.extent)[0]
+
+    def geometry() -> tuple[SurfaceMesh, Medium, Plane | None]:
+        if first.form is Form.OBJECT:
+            mark("forming", maps.surveyed.limits)
+            body = surface.body or specimen_mesh(region.size[0], first.thickness)
+            return body, Medium.of(maps, body.depth), None
+        heights = None if surface.tiled else surface.mesh_relief(maps, grid)
+        mark("forming", maps.surveyed.limits)
+        medium = Medium.of(maps, first.thickness)
+        margin = 0.0 if first.shot.sheet_repeats else max(0.25 * max(region.size), 4.0 * medium.depth)
+        return flat_mesh(region.size, spans, grid, margin, medium.depth), medium, heights
+
+    body, crossed, heights = geometry()
+    medium = crossed if not crossed.dispersion or _needs_dispersion(region, maps, crossed, body) else msgspec.structs.replace(crossed, dispersion=0.0)
     unwrap(create_object(SCENE_NAMESPACE, body.mesh, scene.collection))
     if (coverage := maps.sampled("sheet_coverage")) is not None and coverage.any():
         sheet = unwrap(sheet_mesh(maps, body.points, body.normals, body.quads, body.uv_coords(surface.extent), SCENE_NAMESPACE))
@@ -163,7 +164,7 @@ def _render_views(surface: Surface, region: SurfaceRegion, out: Path, /) -> Repo
             unwrap(create_object(SCENE_NAMESPACE, sheet, scene.collection))
     if first.backdrop is not None:
         _add_backdrop(scene, max(region.size), first.backdrop + body.depth)
-    shade = _shader(surface, region, body, medium, maps, heights, mark)
+    shade = _shader(surface, body, medium, maps, heights, mark)
 
     def expose(camera: SceneCamera, frames: tuple[Frame, ...], /) -> tuple[int, Mapping[str, float]]:
         camera.attach_to(scene)
@@ -176,7 +177,7 @@ def _render_views(surface: Surface, region: SurfaceRegion, out: Path, /) -> Repo
             light, counts = render_region(scene, part)
             canvases[frame.source][top:bottom, left:right] = encode_srgb(light)
             share = float(counts.sum()) / (frame.rows * frame.columns)
-            mark("drawing")
+            mark("drawing", {})
             return share
 
         samples = grouped((frame.source, draw(part, cells, frame)) for part, cells in tiles for frame in frames)
@@ -201,14 +202,14 @@ def _render_views(surface: Surface, region: SurfaceRegion, out: Path, /) -> Repo
     )
 
 
-def _render_maps(surface: Surface, region: SurfaceRegion, out: Path, /) -> Report:
+def _render_maps(surface: Surface, region: SurfaceRegion, out: Path, /) -> dict[str, tuple[int, int]]:
     planes = surface.channel_planes()
     for channel, plane in planes.items():
         numpy.save(out / f"{channel}.npy", plane, allow_pickle=False)
     shown = tuple((frame.source, frame.channel) for frame in region.frames if frame.channel in planes)
     for name, channel in shown:
         unwrap(write_codes(out / f"{name}.png", encode_channel(channel, planes[channel])))
-    return Report(pictures=dict.fromkeys((name for name, _ in shown), surface.shape))
+    return dict.fromkeys((name for name, _ in shown), surface.shape)
 
 
 def _render_job(folder: Path, out: Path, /) -> Report:
@@ -221,9 +222,9 @@ def _render_job(folder: Path, out: Path, /) -> Report:
         case spans:
             surface = mapped_surface(maps, spans, tiled=region.frames[0].shot.sheet_repeats > 1)
     channels = {frame.channel for frame in region.frames}
-    plain = _render_maps(surface, region, out) if region.frames[0].crop or channels != {None} else Report()
+    plain = _render_maps(surface, region, out) if region.frames[0].crop or channels != {None} else {}
     report = _render_views(surface, region, out) if None in channels else Report()
-    return msgspec.structs.replace(report, pictures={**plain.pictures, **report.pictures}, renderer=f"Blender {bpy.app.version_string} {bpy.app.build_hash.decode()} CYCLES")
+    return msgspec.structs.replace(report, pictures={**plain, **report.pictures}, renderer=f"Blender {bpy.app.version_string} {bpy.app.build_hash.decode()} CYCLES")
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
