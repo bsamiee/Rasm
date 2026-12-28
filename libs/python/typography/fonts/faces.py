@@ -166,12 +166,12 @@ class _Named(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
 
     @property
     def typographic(self) -> str:
-        """Typographic family name, the suffix naming a face that forms its own family (`Bannai Outline`)."""
+        """Typographic family name, the suffix naming a face that forms its own family (`Naskh Outline`)."""
         return self.family if self.suffix is None else f"{self.family} {self.suffix}"
 
     @property
     def postscript(self) -> str:
-        """PostScript name ufo2ft writes from the typographic family and style, names joined without spaces (`BannaiOutline-Regular`)."""
+        """PostScript name ufo2ft writes from the typographic family and style, names joined without spaces (`NaskhOutline-Regular`)."""
         normalized: str = normalizeStringForPostscript(normalizeNameForPostscript(f"{self.typographic}-{self.style}"))
         return normalized
 
