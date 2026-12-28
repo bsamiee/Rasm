@@ -72,7 +72,8 @@ public sealed partial class DisplayChoice {
     // --- [WATCHING]
 
     private static Unit Watched() {
-        _ = s_raised.Swap(static _ => Current);
+        HashSet<DisplayChoice> initial = Current;
+        _ = s_raised.Swap(_ => initial);
         return OperatingSystem.IsMacOS() ? AppKitDisplay.Watch() : OperatingSystem.IsWindows() ? WindowsDisplay.Watch() : unit;
     }
 
@@ -155,12 +156,12 @@ public sealed partial class DisplayChoice {
         internal static Seq<(bool Holds, DisplayChoice Choice)> Choices {
             get {
                 HighContrast contrast = new((uint)sizeof(HighContrast), Flags: 0, Scheme: 0);
-                int animates = 1;
+                int animates;
                 _ = SystemParametersInfoW(ReadHighContrast, contrast.Size, &contrast, 0);
-                _ = SystemParametersInfoW(ReadClientAreaAnimation, 0, &animates, 0);
+                bool reduced = SystemParametersInfoW(ReadClientAreaAnimation, 0, &animates, 0) is not 0 && animates is 0;
                 bool strong = (contrast.Flags & HighContrastOn) is not 0;
                 bool opaque = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is 0;
-                return Seq((Holds: strong, Choice: MoreContrast), (Holds: opaque, Choice: LessTransparency), (Holds: animates is 0, Choice: LessMotion), (Holds: strong, Choice: WithoutColor));
+                return Seq((Holds: strong, Choice: MoreContrast), (Holds: opaque, Choice: LessTransparency), (Holds: reduced, Choice: LessMotion), (Holds: strong, Choice: WithoutColor));
             }
         }
 
