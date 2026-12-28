@@ -88,7 +88,8 @@ public sealed record ReachedSurface(PlacedObject Placed, Seq<ComponentIndex> Fac
             Some: face => new SurfaceTarget(Placed.Object.Id, face), None: () => SurfaceTarget.Whole(Wearer.Id))).Bind(shown => shown.Material(doc)).OnMainThread;
 
     public IO<GeometryBase> Shape
-        => Placed.Object.Geometry.DuplicateFaces(Faces).Bind(part => Scopes.Transfer(() => part.Duplicate(), copy =>
+        => Calls.Of(() => Placed.Object.Geometry).Bind(geometry => geometry.DuplicateFaces(Faces))
+            .Bind(part => Scopes.Transfer(() => part.Duplicate(), copy =>
                 (Placed.Placement.IsIdentity ? IO.pure(copy) : Step.Transformed<GeometryBase>(Placed.Placement).Run(copy))
                     .Map(moved => Calls.Disposed(Seq(copy).Filter(held => !ReferenceEquals(held, moved))).Return(moved))))
             .Bracket().OnMainThread;
