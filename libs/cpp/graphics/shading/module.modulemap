@@ -3,5 +3,6 @@ module ShadingLayout {
     exclude header "fields/members.hpp"
     exclude header "fields/visits.hpp"
     exclude header "limits.hpp"
+    exclude header "vectors.hpp"
     export *
 }

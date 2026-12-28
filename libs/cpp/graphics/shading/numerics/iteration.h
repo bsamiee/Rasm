@@ -3,6 +3,8 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
+#include "graphics/shading/parameter.h"
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 template <uint Most>
