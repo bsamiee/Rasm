@@ -109,7 +109,8 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_stitching {
     auto segments() const -> uint { return metal::subsat(stitch.points.count, 1U); }
 
     auto spread() const -> float {
-        return fold(Steps<field_rows_limit>(stitch.points.count), 0.0F, [&](const uint index, const float held) { return metal::max(held, metal::abs(point(index).y)); });
+        return fold(
+            Steps<field_rows_limit>(stitch.points.count), 0.0F, [&](const uint index, const float held) { return metal::max(held, metal::abs(point(index).y) * float(point(index).z > 0.0F)); });
     }
 
     auto breadth() const -> float { return spread() * metal::max(width, lines.widest()); }
