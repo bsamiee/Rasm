@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Drawing.Imaging;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
@@ -26,7 +27,23 @@ public closed record CaptureOutput {
 
     public sealed record Svg(IterableNE<PageSource> Pages, PageText Text) : CaptureOutput;
 
-    public sealed record Pictures(IterableNE<PictureSource> Sources, FileExtension Extension, Func<Bitmap, Option<double>, Stream, IO<Unit>> Encode) : CaptureOutput;
+    public sealed record Pictures(IterableNE<PictureSource> Sources, FileExtension Extension) : CaptureOutput {
+        private static readonly FrozenDictionary<FileExtension, ImageFormat> s_formats = new (string Extension, ImageFormat Format)[] {
+            (".png", ImageFormat.Png), (".jpg", ImageFormat.Jpeg), (".jpeg", ImageFormat.Jpeg), (".tif", ImageFormat.Tiff), (".tiff", ImageFormat.Tiff), (".bmp", ImageFormat.Bmp),
+        }.ToFrozenDictionary(static row => FileExtension.Create(row.Extension), static row => row.Format);
+
+        public Option<Func<Bitmap, Option<double>, Stream, IO<Unit>>> Encode { get; init; }
+
+        internal Fin<Func<Bitmap, Option<double>, Stream, IO<Unit>>> Encoder
+            => Encode.Match(
+                Some: static stated => Fin.Succ(stated),
+                None: () => s_formats.TryGetValue(Extension, out ImageFormat? format)
+                    ? Fin.Succ<Func<Bitmap, Option<double>, Stream, IO<Unit>>>((bitmap, density, stream) => IO.lift(() => {
+                        _ = density.Iter(dots => bitmap.SetResolution((float)dots, (float)dots));
+                        bitmap.Save(stream, format);
+                    }))
+                    : Fault.Of(RhinoReason.Unsupported, Extension));
+    }
 
     public sealed record Video(VideoSource Source, VideoSettings Settings, FileExtension Extension) : CaptureOutput;
 }
@@ -79,6 +96,15 @@ public static class Captures {
                     .IterM(identity).Map(static _ => Seq<(OutputName Name, FilePath Path)>()),
         }).Bracket();
 
+    public static IO<Unit> Save(RhinoDoc doc, PictureSource source, FilePath file)
+        => (from extension in IO.lift(file.Extension.ToFin(Fault.Of(RhinoReason.Unsupported, file)))
+            from planned in Planned(doc, new CaptureOutput.Pictures(IterableNE.singleton(source), extension))
+            from written in planned.Items switch {
+                [var item] => Publish(item, file, extension, FileWriteMode.Overwrite, Durability.ContentAndDirectory),
+                var many => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, many.Count)),
+            }
+            select written).Bracket();
+
     public static IO<Unit> Print(RhinoDoc doc, IterableNE<PageSource> pages, PageText text, string printer, int copies = 1)
         => (from valid in IO.lift(Fault.Unless(copies > 0, RhinoReason.OutOfRange, copies))
             from planned in Paged(doc, pages)
@@ -100,8 +126,11 @@ public static class Captures {
             CaptureOutput.Svg svg => Paged(doc, svg.Pages).Map(pages => (FileExtension.Create(".svg"),
                 pages.Map(page => Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream =>
                     page.Decorated(svg.Text).Bind(settings => Calls.Of(() => ViewCapture.CaptureToSvg(settings)).OnMainThread).Bind(xml => IO.lift(() => xml.Save(stream))))))),
-            CaptureOutput.Pictures pictures => pictures.Sources.MapM(source => source.Shots(doc)).Map(shots => (pictures.Extension, shots.Flatten().Map(shot =>
-                Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream => shot.Bind(taken => pictures.Encode(taken.Bitmap, taken.Density, stream)))))),
+            CaptureOutput.Pictures pictures =>
+                from encode in IO.lift(pictures.Encoder)
+                from shots in pictures.Sources.MapM(source => source.Shots(doc))
+                select (pictures.Extension, shots.Flatten().Map(shot =>
+                    Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream => shot.Bind(taken => encode(taken.Bitmap, taken.Density, stream))))),
             CaptureOutput.Video video => IO.pure((video.Extension,
                 Seq(Right<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(staged => video.Source.Recorded(doc, staged, video.Settings))))),
         };

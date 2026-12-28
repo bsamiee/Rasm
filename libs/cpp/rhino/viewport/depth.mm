@@ -124,7 +124,7 @@ auto read_depth(CRhinoDisplayPipeline& pipeline, Depth_area area, std::span<floa
     });
 }
 
-auto client_depth(const CRhinoViewport& shown, rhino_screen_point client) -> std::expected<float, values::Rhino_error> {
+auto client_hit(const CRhinoViewport& shown, rhino_screen_point client) -> std::expected<rhino_depth_hit, values::Rhino_error> {
     ON_2iPoint at{client.x, client.y};
     return values::require(shown.ClientToScreenPort(at), values::Rhino_error::out_of_range).and_then([&] { return frame_pipeline(shown); }).and_then([&](CRhinoDisplayPipeline& pipeline) {
         const auto frame = pipeline.GetFrameSize();
@@ -134,7 +134,13 @@ auto client_depth(const CRhinoViewport& shown, rhino_screen_point client) -> std
                 return ON_2iPoint{std::min(port.left, port.right) + local.x, std::min(port.top, port.bottom) + local.y};
             });
         });
-        return values::present(physical, values::Rhino_error::out_of_range).and_then([&](ON_2iPoint pixel) { return depth_at(pipeline, frame, pixel); });
+        return values::present(physical, values::Rhino_error::out_of_range).and_then([&](ON_2iPoint pixel) {
+            const auto located = [pixel](float depth, const ON_Xform& to_world) {
+                return rhino_depth_hit{.world = std::bit_cast<rhino_point>(to_world * ON_3dPoint{pixel.x + 0.5, pixel.y + 0.5, static_cast<double>(depth)}), .depth = depth, .reserved = 0U};
+            };
+            return values::build_from(
+                located, depth_at(pipeline, frame, pixel), buffer_projection(projection).and_then([](const ON_Viewport& camera) static { return projection_of(camera, ON::screen_cs, ON::world_cs); }));
+        });
     });
 }
 
@@ -152,10 +158,10 @@ extern "C" rhino_status rhino_depth_read(void* pipeline, int32_t frame_height, r
         values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
 }
 
-extern "C" rhino_status rhino_depth_client_read(void* viewport, rhino_screen_point client, float* depth) noexcept {
+extern "C" rhino_status rhino_depth_client_read(void* viewport, rhino_screen_point client, rhino_depth_hit* hit) noexcept {
     return values::boundary(
-        values::borrowed(depth),
-        [client](const CRhinoViewport& shown) { return values::require_main_thread().and_then([&] { return client_depth(shown, client); }); },
+        values::borrowed(hit),
+        [client](const CRhinoViewport& shown) { return values::require_main_thread().and_then([&] { return client_hit(shown, client); }); },
         values::borrowed(static_cast<const CRhinoViewport*>(viewport)));
 }
 
