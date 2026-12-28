@@ -169,19 +169,19 @@ def drawn(case: Basis, point: Expr, time: Input[float], offset: Expr, loss: Inpu
     def sampled() -> Expr:
         match case:
             case Perlin(texture=noise, stretch=stretch):
-                return textures.evolving(noise, (point + offset) / combine_xyz(1.0, stretch, 1.0), time)
+                return noise.evolving((point + offset) / combine_xyz(1.0, stretch, 1.0), time)
             case Voronoi(texture=texture) | Gabor(texture=texture) | Magic(texture=texture):
-                return textures.evolving(texture, point + offset, time)
+                return texture.evolving(point + offset, time)
             case Wave(texture=wave):
                 travel = math("MULTIPLY_ADD", time, -tau, 0.0 if wave.phase_offset is None else wave.phase_offset)
                 return msgspec.structs.replace(wave, phase_offset=travel).node(point + vector_math("MULTIPLY", offset, (0.0, 0.0, 1.0)))
             case White(texture=noise, spacing=spacing):
-                return textures.evolving(noise, vector_math("FLOOR", (point + offset) / combine_xyz(spacing, spacing, 1.0)), math("FLOOR", time))
+                return noise.evolving(vector_math("FLOOR", (point + offset) / combine_xyz(spacing, spacing, 1.0)), math("FLOOR", time))
 
     density = case.cut.node(sampled() - loss)
     match case:
         case Voronoi(cell_color=cell_color):
-            color = textures.evolving(case.feature_cells, point + offset, time, socket="Color")
+            color = case.feature_cells.evolving(point + offset, time, socket="Color")
             return switch(cell_color, density, density * color["Green"]), switch(cell_color, density, color["Red"])
         case _:
             return density, density
