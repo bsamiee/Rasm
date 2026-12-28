@@ -508,10 +508,10 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             record("scheduling_pace", pace, "pace"),
             named(methods, method, "picture"),
         )
-        match prepared.map(lambda scene, view, drawn, paced, way: (scene, view, *drawn, paced, way)):
+        match prepared.map(lambda scene, view, drawn, paced, way: (scene, view, drawn, paced, way)):
             case Error(faults):
                 return Error(faults)
-            case Ok((scene, view, texture, target, paced, way)):
+            case Ok((scene, view, (texture, target), paced, way)):
                 shot = native.read("scene_shot_read", scene, view, columns / rows)
                 total, shot.sampling.method = shot.sampling.samples if samples is None else samples, way
                 for start in range(0, total, _SAMPLED):

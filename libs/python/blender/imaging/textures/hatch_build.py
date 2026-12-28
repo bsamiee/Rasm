@@ -1,4 +1,4 @@
-"""Packs the listing of the native material library into the distributions, with the library and its shaders where this platform builds them."""
+"""Packs the listing of the native material library into the distributions, with the library, its shaders and the looks of its materials where this platform builds them."""
 
 import os
 from pathlib import Path
@@ -22,6 +22,8 @@ class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
         """Packages one native build as a platform wheel, or the listing alone as a wheel for any platform, which `WHEEL_PLATFORM=any` asks for where both build.
 
+        Either holds the measured looks of the materials with their pictures where the native build has formed them.
+
         An editable install gets the listing in its environment, at the place a wheel holds it, and a warning where the declarations cannot be listed.
 
         Raises:
@@ -43,16 +45,19 @@ class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
             return shaders.with_suffix(".json"), *((shaders, shaders.with_name(f"lib{shaders.stem}.dylib")) if native else ())
 
         destinations = (*files(target), *((target.with_name("libmeshes.dylib"),) if native else ()))
+        looks = target.with_name("looks.json"), target.with_name("looks")
         if root is None:
             missing = tuple(str(file) for file in destinations if not Path(self.root, file).is_file())
             if missing:
                 raise FileNotFoundError(f"This source distribution holds no {', '.join(missing)}. Build it on {self.config['platform']}, or build the wheel from a checkout")
-            build_data["artifacts"] = [str(file) for file in destinations]
+            build_data["artifacts"] = [str(file) for file in (*destinations, *looks)]
             return
         project, meshes = self.config["projects"]
         build = root / ".artifacts" / "cmake" / self.config["configuration"]
         sources = (*files(build / project / f"{project}.metallib"), build / meshes / f"lib{meshes}.dylib") if native else (self._listed(root / "libs/cpp", listing),)
-        self.build_config.build_force_include.update(zip(map(str, sources), map(str, destinations), strict=True))
+        measured = build / project / f"{project}-looks.json"
+        formed = zip((measured, measured.with_suffix("")), looks, strict=True) if measured.is_file() else ()
+        self.build_config.build_force_include.update({str(source): str(place) for source, place in (*zip(sources, destinations, strict=True), *formed)})
 
     @staticmethod
     def _oldest_system() -> tuple[int, int] | None:
