@@ -164,7 +164,11 @@ In a low view along brickwork the near edge should hide part of the mortar. Movi
 
 Each course departs from its own line across the bed joint. [Unit tolerances](../../libs/cpp/graphics/materials/layouts/units.h) set maximum center-to-end rise and lippage in meters. The available joint limits both. Bow peaks at midspan. A deliberate lap remains an angle.
 
+[Fitted stones](../../libs/cpp/graphics/materials/stone/rock.json) share their corners and leave the stated joint between faces. With no outlines, positive `tiling.scatter` fits the stones to one another. At zero `tiling.coursing` they meet as polygons. Above zero they share beds that level out at one. Raise `pinnings` to pack the wide junctions or split a bed into stacks. The unit list carries the same corners and piece identities as the surface.
+
 [Surface tone](../../libs/cpp/graphics/materials/structure/roughness.h) takes a radius in meters and signed relief in standard deviations. Curvature, open pores, wear and distance to the edge change the log albedo within ±contrast. Independent mixing contributes at one eighth strength. Supply the current grain height even before a survey has measured curvature.
+
+For stains, [shade variation](../../libs/cpp/graphics/materials/layouts/unit_finish.h) reads the same exposure along the grain and the cut edges. Set `reach` in meters and `stain` to the linear RGB ratio of the altered surface to the fresh one. In `iron_stained` the blue channel falls most. The spread between pieces stays independent of the change within each one.
 
 ## [08]-[ORNAMENT]
 
