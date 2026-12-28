@@ -81,7 +81,7 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
     private float Reach => Felt + (float)Course.IfNone(0d);
 
     private Option<double> Course
-        => Conversions.Present(WholeBricks, Design.Controls<material_units>().Choose(units => units.Read(Design)).Map(static units => (double)units.size.Y).Filter(static height => height > 0d).Head).Flatten();
+        => Conversions.Present(WholeBricks, Design.Controls<material_units>().Choose(units => units.Read(Design)).Map(static units => (double)units.size[1]).Filter(static height => height > 0d).Head).Flatten();
 
     // --- [FIELDS]
 
@@ -138,7 +138,6 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
 internal sealed record RepairLook(Option<RepairKind> Kind, Option<string> Coat, Option<float> Reach, Option<float> Thickness);
 
 internal sealed record RepairEvent(string Strokes, string Name, Option<(string Since, double Date)> Dated) {
-    private string Basis => Name.LastIndexOf(' ') is > 0 and var at && int.TryParse(Name.AsSpan(at + 1), NumberStyles.None, CultureInfo.InvariantCulture, out _) ? Name[..at] : Name;
 
     internal static Seq<RepairEvent> Of(MaterialDesign design)
         => design.Fields.Filter(static field => field.Record<field_stroke>().IsSome).Bind(field => field.Name.ToSeq().Map(name => new RepairEvent(
@@ -181,11 +180,12 @@ internal sealed record RepairEvent(string Strokes, string Name, Option<(string S
         => Standing(design, Look(design), date).Match(Some: held => (design, held.Strokes), None: () => Copied(design, date));
 
     private Fin<(MaterialDesign Design, string Strokes)> Copied(MaterialDesign design, double date) {
-        string name = Unused(design, Basis);
+        string basis = Name.LastIndexOf(' ') is > 0 and var at && int.TryParse(Name.AsSpan(at + 1), NumberStyles.None, CultureInfo.InvariantCulture, out _) ? Name[..at] : Name;
+        string name = Unused(design, basis);
         return from own in design.Step(Name).ToFin(Fault.Of(RhinoReason.Missing, Name))
                from part in design.Lifted(Name)
                from called in part.Edit([
-                   .. toSeq(part.Steps.DistinctBy(static step => step.Place)).Filter(static step => step.Chain.IsNone)
+                   .. toSeq(part.Steps.DistinctBy(static step => step.Place, StringComparer.Ordinal)).Filter(static step => step.Chain.IsNone)
                        .Bind(step => step.Name.ToSeq().Map(held => MaterialEdit.Rename(step.Place, Called(part, held)))),
                    .. part.Fields.Choose(static field => field.Name).Filter(held => RepairPlan.Holds(Name, held)).Map(held => MaterialEdit.Rename($"fields.{held}", Called(part, held))),
                ])
@@ -195,7 +195,7 @@ internal sealed record RepairEvent(string Strokes, string Name, Option<(string S
                select (dated, made.Strokes);
 
         string Called(MaterialDesign part, string held)
-            => string.Equals(held, Name, StringComparison.Ordinal) || held.StartsWith($"{Name} ", StringComparison.Ordinal) ? $"{name}{held[Name.Length..]}"
+            => string.Equals(held, Name, StringComparison.Ordinal) || held.StartsWith($"{Name} ", StringComparison.Ordinal) ? name + held[Name.Length..]
                 : MaterialDesign.Unused(held, taken => design.Step(taken).IsSome || part.Step(taken).IsSome);
     }
 
@@ -205,7 +205,8 @@ internal sealed record RepairEvent(string Strokes, string Name, Option<(string S
 
     private static Fin<MaterialDesign> Ordered(MaterialDesign design, string name, double date)
         => design.Step(name).ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(own => {
-            string list = own.Place[..own.Place.LastIndexOf('[')];
+            if (own.Place.LastIndexOf('[') is not (>= 0 and var end)) return Fault.Of(RhinoReason.Invalid, own.Place);
+            string list = own.Place[..end];
             return design.Edit(MaterialEdit.Move(name, toSeq(Of(design).Filter(held => !string.Equals(held.Name, name, StringComparison.Ordinal) && held.Dated.Exists(dated => dated.Date > date))
                     .Bind(held => design.Step(held.Name).ToSeq().Filter(step => step.Place.StartsWith($"{list}[", StringComparison.Ordinal)).Map(step => (step.Place, held.Dated)))
                     .OrderBy(static row => row.Dated.Map(static dated => dated.Date).IfNone(double.PositiveInfinity))).Head
