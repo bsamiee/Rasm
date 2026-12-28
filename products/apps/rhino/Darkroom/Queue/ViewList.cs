@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json.Serialization;
 using Darkroom.Grading;
@@ -9,6 +10,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Render;
@@ -151,30 +153,25 @@ internal sealed record ViewSet(Seq<QueuedRender> Entries, OutputCapture Output) 
     public Option<LocalDate> Date { get; init; }
     public HashMap<Guid, EncodedBytes> Grades { get; init; }
     public HashMap<Guid, HashSet<SequenceNumber>> Saved { get; init; }
-    public bool Delivers { get; init; }
-
-    internal bool HasSidecars => Delivers && (Output.ExportLut || Output.ExportStMap);
 
     public static IO<ViewSet> Of(RhinoDoc doc, ViewList queue)
-        => IO.lift(() => new ViewSet(queue.Entries.Filter(static entry => entry.Active).Strict(), queue.Output) {
-            Document = Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption()),
+        => IO.lift(() => new ViewSet(queue.Entries.Filter(static entry => entry.Active).Strict(),
+            queue.Output with { Delivers = queue.Output.Delivers || queue.Target is QueueTarget.JobFile }) {
+            Document = doc.SavedFile,
             Date = Some(DarkroomPlugIn.Today),
-            Delivers = queue.Target is QueueTarget.JobFile,
         }).OnMainThread;
 }
 
-internal sealed record ViewWork(Guid Run, QueuedRender Entry, EncodedBytes Grade, OutputCapture Output) {
+[Description("One view as it is queued. Its look is the one it had then, or none where that could not be read")]
+internal sealed record ViewWork(Guid Run, QueuedRender Entry, Option<EncodedBytes> Grade, OutputCapture Output) {
     private static readonly StoreCodec<EffectChain> s_effects = EffectCatalog.Standard.Info;
     private static readonly StoreCodec<ViewWork> s_codec = RhinoJson.Info<ViewWork>();
     private static readonly StoreCodec<DocumentStamp> s_stamp = RhinoJson.Info<DocumentStamp>();
 
     public Option<FilePath> Document { get; init; }
     public Option<LocalDate> Date { get; init; }
-    public bool Delivers { get; init; }
 
-    internal ViewSet Alone => new([Entry], Output) {
-        Document = Document, Date = Date, Delivers = Delivers, Grades = HashMap((Entry.Id, Grade)),
-    };
+    internal ViewSet Alone => new([Entry], Output) { Document = Document, Date = Date, Grades = toHashMap(Grade.Map(held => (Entry.Id, held)).ToSeq()) };
 
     internal Fin<string> Key(DocumentStamp stamp)
         => from work in s_codec.Encode(this with { Run = Guid.Empty, Entry = Entry.RenderIdentity(), Date = None })
@@ -190,5 +187,8 @@ internal sealed record ViewWork(Guid Run, QueuedRender Entry, EncodedBytes Grade
 }
 
 internal sealed record ViewFrames(HashMap<int, KeptGeneration> Frames) {
-    internal ViewFrames With(KeptGeneration frame) => new(Frames.AddOrUpdate(frame.Moment.To(), frame));
+    [Description("The look it rendered with, where the view was queued without one")]
+    public Option<EncodedBytes> Grade { get; init; }
+
+    internal ViewFrames With(KeptGeneration frame) => this with { Frames = Frames.AddOrUpdate(frame.Moment.To(), frame) };
 }

@@ -15,7 +15,8 @@ public sealed record JobPlan(RenderJob Job, Option<FileOutput> Output, Func<JobF
     public Seq<JobFrame> Frames { get; init; }
     public Func<JobFrame, IO<Option<Seq<StagedFile>>>>? RecoverFiles { get; init; }
 
-    internal Seq<JobFrame> Planned => Frames.IsEmpty ? [new JobFrame(None, None)] : Frames;
+    [Description("Its frames, or the one of a still")]
+    public Seq<JobFrame> Planned => Frames.IsEmpty ? [new JobFrame(None, None)] : Frames;
 
     internal Fin<Unit> Continues(QueuedJob held) {
         Seq<JobFrame> frames = Planned;

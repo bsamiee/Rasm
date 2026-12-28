@@ -130,6 +130,8 @@ internal static class QueueSession {
             PanelLayout.Button(selected.IsEmpty ? Wording.Write(LocalText.Culture, "Files.Choose")
                 : Wording.Write(LocalText.Culture, "Results.Deliver", ("count", selected.Count)),
                 Conversions.Present(!selected.IsEmpty, FinishingPanel.Page(workspace, PanelInterface.Files, view => view with { DeliveryRun = run.Work.Map(static work => work.Id) })).ToFin(Wording.Reason(LocalText.Culture, "Refusal.Results.Unchosen"))),
+            .. Conversions.Present(!run.Failed.IsEmpty, PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.RetryCount", ("count", run.Failed.Count)),
+                QueueRun.Retry(workspace.Document, run.Failed.Map(static entry => entry.Id)))).ToSeq(),
             PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Close"), FinishingPanel.Page(workspace, PanelInterface.Views)),
         ] : [
             .. Conversions.Present(run.CanControlRenderer && !run.Delivering, PanelLayout.Button(Wording.Write(LocalText.Culture, run.Paused ? "Run.Resume" : "Run.Pause"),

@@ -144,7 +144,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
             from reopened in new DocumentSource.Read(model).Use(copy =>
                 from planned in jobs.MapM(job => QueuePlan.Inspect(copy, job.Work.Alone, new QueueSettings()))
                 select (Held: copy.Objects.FindId(added) is not null, Views: planned.Bind(static plan => plan.Entries).Strict()))
-            select (reopened.Held, jobs.ForAll(static job => job.Work.Delivers), reopened.Views.Map(static view => (Assert.Single(view.Job.Output.ToSeq()).Scope, view.Grade.Effects)).Strict())).OnMainThread);
+            select (reopened.Held, jobs.ForAll(static job => job.Work.Output.Delivers), reopened.Views.Map(static view => (Assert.Single(view.Job.Output.ToSeq()).Scope, view.Grade.Effects)).Strict())).OnMainThread);
 
         Assert.True(held);
         Assert.True(delivers);

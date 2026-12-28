@@ -152,7 +152,11 @@ internal static class QueueCommands {
             Ending(nameof(QueueRun.Pause), static (doc, _) => QueueRun.Pause(doc)),
             Ending(nameof(QueueRun.RenderFolder), static (doc, _) => QueueRun.RenderFolder(doc)),
             Ending(nameof(QueueRun.Resume), static (doc, _) => QueueRun.Resume(doc)),
-            Acting(nameof(QueueRun.Retry), static menu => menu.Run.Entries.Filter(entry => menu.Run.CanRetry(entry.Id)), QueueRun.Retry),
+            Ending(nameof(QueueRun.Retry), static (doc, menu) => menu.Run.Failed switch {
+                [] => Notice.Tell(Wording.Write(LocalText.Culture, "Queue.NoneFailed")),
+                var failed => QueueRun.Retry(doc, failed.Map(static entry => entry.Id)),
+            }),
+            Acting("RetryView", static menu => menu.Run.Failed, static (doc, entry) => QueueRun.Retry(doc, entry)),
             Acting(nameof(QueueRun.MoveToFront), static menu => menu.Run.Entries.Filter(entry => menu.Run.CanMove(entry.Id)), QueueRun.MoveToFront),
             Acting(nameof(QueueRun.Cancel), static menu => menu.Run.Entries.Filter(entry => menu.Run.CanCancel(entry.Id)), QueueRun.Cancel),
             Acting(nameof(QueueRun.UseEarlier), static menu => menu.Queue.Entries.Filter(entry => entry.Frames is 1 && menu.Run.Kept.ContainsKey(entry.Id)), QueueRun.UseEarlier),

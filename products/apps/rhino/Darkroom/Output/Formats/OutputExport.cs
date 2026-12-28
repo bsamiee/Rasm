@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Linq.Expressions;
@@ -98,6 +99,15 @@ internal closed record OutputExport {
     }
     internal sealed record Legend(LegendChoice Choice) : OutputExport;
 
+    [Description("What the name of its file ends on")]
+    internal NamePart Part
+        => this switch {
+            Lut => NamePart.Create("look"),
+            StMap => NamePart.Create("lens"),
+            Reference => NamePart.Create("light"),
+            Legend => NamePart.Create("legend"),
+        };
+
     public Option<FileExtension> Extension
         => this switch {
             Lut { Table.Format.Extension: var extension } => FileExtension.From(extension).ToOption(),
@@ -112,7 +122,7 @@ internal closed record OutputExport {
             Legend { Choice: var choice } => Printed(doc, stack, choice),
             Lut or StMap or Reference =>
                 from extension in IO.lift(Extension.ToFin(Fault.Of(FinishingReason.Missing, this)))
-                from document in IO.lift(() => Conversions.Present(doc.Path).Traverse(static path => FilePath.From(path)).As()).OnMainThread
+                from document in IO.lift(() => doc.SavedFile).OnMainThread
                 from path in Prompt.Of(Wording.Write(LocalText.Culture, "Export.FilePrompt"),
                     new FileRequest(new FileRules(FileChoice.Save) { Kinds = [(GetType().Name, [extension.To()])] }) {
                         Default = document.Bind(path => new Stem.DocumentName().Of(Some(path)).ToOption().Map(stem => path.Folder[stem, extension].To())),

@@ -74,10 +74,10 @@ internal sealed record DeliverySize(int Count, int WrittenCount, long WrittenByt
             long.CreateSaturating((Int128)RemainingBytes + rhs.RemainingBytes));
 }
 
-internal sealed record RenderedFrames(EncodedBytes Grade, HashMap<int, KeptGeneration> Frames, Option<OutputVersion> Version = default);
+internal sealed record RenderedFrames(Option<EncodedBytes> Grade, HashMap<int, KeptGeneration> Frames, Option<OutputVersion> Version = default);
 
 internal sealed record DeliveryView(QueuedRender Entry, Fin<FileOutput> Output, Fin<EffectChain> Look, Option<RenderedFrames> Rendered) {
-    internal Fin<EffectChain> Grade => Rendered.Match(Some: static run => ViewWork.Decoded(run.Grade), None: () => Look);
+    internal Fin<EffectChain> Grade => Rendered.Bind(static run => run.Grade).Match(Some: ViewWork.Decoded, None: () => Look);
 
     internal IO<Seq<KeptGeneration>> Kept
         => Rendered.Match(
@@ -90,20 +90,21 @@ internal sealed record DeliveryView(QueuedRender Entry, Fin<FileOutput> Output, 
 internal sealed record DeliveryRequest(OutputCapture Capture, Option<FilePath> Document, string Title, PrintResolution Print, EffectChain Stack, Seq<DeliveryView> Views) {
     internal Option<Fin<CameraView>> Lens { get; init; }
     internal Option<Guid> Run { get; init; }
-    internal HashMap<FileIdentity, (FolderPath Folder, OutputTarget Output, FileReceipt Receipt)> Published { get; init; }
+    internal HashMap<FileIdentity, (FolderPath Folder, Option<OutputTarget> Output, FileReceipt Receipt)> Published { get; init; }
 
     internal bool IsEmpty => Views.IsEmpty && !Capture.ExportLut && !Capture.ExportStMap;
 
     internal static IO<DeliveryRequest> Of(RhinoDoc doc, OutputCapture capture, LookLibrary looks, Option<Guid> activeLook, EffectChain stack, Seq<QueuedRender> entries,
         Option<HashMap<Guid, RenderedFrames>> rendered = default, Option<LocalDate> date = default, Option<FilePath> document = default)
-        => from model in RenderSettingsSource.Read(doc, settings => IO.lift(() => (Place: (doc.Path, doc.Name), Print: PrintResolution.Of(settings), DarkroomPlugIn.Today)))
-           from naming in IO.lift(capture.NamingFor(model.Place, looks, activeLook, stack, date.IfNone(model.Today), document))
+        => from naming in capture.Scoped(doc, looks, activeLook, stack, date, document)
+           from print in OutputTarget.Resolution(doc)
            from lens in Conversions.Present(capture.ExportStMap && entries.IsEmpty && rendered.IsNone, doc)
                .Traverse(static held => OutputExport.MapCamera(held).Try().runFin.As()).As()
-           let graded = rendered.IsNone && (capture.ExportStMap || capture.Targets.Exists(static target => target.UsesGrade))
-           select new DeliveryRequest(capture, naming.Document, model.Place.Name, model.Print, capture.ExportLut || lens.IsSome ? stack : EffectChain.Empty,
-               entries.Map(entry => new DeliveryView(entry, naming.Name(entry), graded ? looks.Resolve(entry.Look, stack) : EffectChain.Empty, rendered.Bind(run => run.Find(entry.Id))))
-                   .Filter(view => rendered.IsNone || view.Rendered.IsSome).Strict()) { Lens = lens };
+           let graded = capture.ExportStMap || capture.Targets.Exists(static target => target.UsesGrade)
+           select new DeliveryRequest(capture, naming.Document, naming.Title, print, capture.ExportLut || lens.IsSome ? stack : EffectChain.Empty,
+               entries.Map(entry => (Entry: entry, Run: rendered.Bind(run => run.Find(entry.Id)))).Filter(row => rendered.IsNone || row.Run.IsSome)
+                   .Map(row => new DeliveryView(row.Entry, naming.Name(row.Entry),
+                       graded && row.Run.Bind(static run => run.Grade).IsNone ? looks.Resolve(row.Entry.Look, stack) : EffectChain.Empty, row.Run)).Strict()) { Lens = lens };
 
     internal static IO<DeliveryRequest> Of(Workspace workspace)
         => Of(workspace, workspace.Run.Work.Filter(_ => workspace.UsesRunPrints).Map(static run => run.Id), workspace.Deliverable);
@@ -205,7 +206,7 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
         return !request.Capture.ExportLut && lens.IsNone ? Seq<PlannedFile>() :
             from stem in request.Capture.StemIn(request.Document, request.Title)
             from extension in table.Extension.ToFin(Fault.Of(FinishingReason.Missing, table))
-            select Conversions.Present<PlannedFile>(request.Capture.ExportLut, new PlannedFile.Auxiliary(table, (stem, new OutputName([], output.Version, [NamePart.Create("look")], None, extension)),
+            select Conversions.Present<PlannedFile>(request.Capture.ExportLut, new PlannedFile.Auxiliary(table, (stem, new OutputName([], output.Version, [table.Part], None, extension)),
                     folder[stem, extension], samples * samples * samples * 3L * 12L)).ToSeq()
                 + lens.Map(camera => LensMap(folder, stem, output, camera)).ToSeq();
     }
@@ -213,7 +214,8 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
     private static PlannedFile LensMap(FolderPath folder, NamePart stem, FileOutput output, CameraView camera,
         Option<SequenceNumber> number = default, Option<KeptGeneration> frame = default, Option<Rectangle> region = default) {
         Size extent = region.Map(static held => held.Size).IfNone(camera.Pixels);
-        return new PlannedFile.Auxiliary(new OutputExport.StMap(), (stem, new OutputName(output.Scope, output.Version, [NamePart.Create("lens")], number, OutputTarget.Exr.Suffix)),
+        OutputExport.StMap map = new();
+        return new PlannedFile.Auxiliary(map, (stem, new OutputName(output.Scope, output.Version, [map.Part], number, OutputTarget.Exr.Suffix)),
             folder[stem, OutputTarget.Exr.Suffix], long.CreateSaturating((Int128)extent.Width * extent.Height * 4 * sizeof(float))) {
             Camera = Some(camera), LensFrame = frame, Region = region,
         };
@@ -262,7 +264,7 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
 
     private Option<(FileIdentity File, (NamePart Stem, OutputName Name) Name, FileReceipt Receipt)> Written(PlannedFile file)
         => from held in Request.Published.Find(file.Identity)
-           where held.Folder == Folder && Capture.Targets.Exists(target => target == held.Output)
+           where held.Folder == Folder && held.Output.ForAll(output => Capture.Targets.Exists(target => target == output))
            from version in file.Name.Name.Version is not OutputVersioning.Next ? Some(file.Name.Name.Version)
                : file.Frame.Bind(frame => Request.Views.Find(view => view.Entry.Id == frame.Entry)).Bind(static view => view.Rendered).Bind(static run => run.Version)
                    .Map<OutputVersioning>(static number => new OutputVersioning.Pinned(number))
