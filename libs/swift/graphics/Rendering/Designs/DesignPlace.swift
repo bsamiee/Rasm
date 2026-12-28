@@ -1,3 +1,4 @@
+internal import CasePathsCore
 package import Encoding
 internal import Foundation
 
