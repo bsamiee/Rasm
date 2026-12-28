@@ -1,3 +1,6 @@
+#include <glaze/core/context.hpp>
+#include <glaze/core/write.hpp>
+#include <glaze/file/file_ops.hpp>
 #include <glaze/json/generic.hpp>
 #include <glaze/json/read.hpp>
 #include <glaze/json/write.hpp>
@@ -17,8 +20,6 @@
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <print>
@@ -154,9 +155,8 @@ auto stored(std::span<const packed_float4> texels, std::uint32_t rows, const std
     std::uint8_t* first{};
     const auto size = WebPEncodeRGB(lanes.data(), static_cast<int>(columns), static_cast<int>(rows), static_cast<int>(3U * columns), quality, &first);
     const std::unique_ptr<std::uint8_t, std::constant_wrapper<WebPFree>> held{first};
-    std::ofstream target{file, std::ios::binary};
-    std::ranges::copy(data::outcomes::borrowed(first, size), std::ostreambuf_iterator<char>{target});
-    return size > 0U && target.good() ? std::expected<void, std::string>{} : std::unexpected{std::format("{} was not written", file.string())};
+    const auto bytes = data::outcomes::borrowed(static_cast<const char*>(static_cast<const void*>(held.get())), size);
+    return size > 0U && glz::buffer_to_file(bytes, file.string()) == glz::error_code::none ? std::expected<void, std::string>{} : std::unexpected{std::format("{} was not written", file.string())};
 }
 
 // --- [LOOKS]
@@ -251,8 +251,8 @@ auto look_of(const material_library& library, const Shown& shown, const std::str
 auto write_looks(const material_library& library, const std::filesystem::path& listed, std::string_view shaders, std::span<const std::string> chosen) -> std::vector<std::string> {
     const auto pictures = listed.parent_path() / listed.stem();
     std::filesystem::create_directories(pictures);
-    std::ifstream source{listed, std::ios::binary};
-    const auto earlier = glz::read_json<glz::generic>(std::string{std::istreambuf_iterator<char>{source}, {}}).value_or(glz::generic{});
+    std::string buffer;
+    const auto earlier = glz::file_to_buffer(buffer, listed.string()) == glz::error_code::none ? glz::read_json<glz::generic>(buffer).value_or(glz::generic{}) : glz::generic{};
     const auto member = [](const glz::generic& held [[clang::lifetimebound]], std::string_view key) static {
         return data::outcomes::borrowed(held.get_if<glz::generic::object_t>()).and_then([key](const glz::generic::object_t& object [[clang::lifetimebound]]) {
             return data::outcomes::find(object, key);
@@ -283,7 +283,8 @@ auto write_looks(const material_library& library, const std::filesystem::path& l
         auto& group = shown.stage.empty() ? made["chains"] : made["stages"][shown.stage];
         look ? void(group[shown.name] = *std::move(look)) : void(refused.push_back(std::format("{}: {}", shown.key(), look.error())));
     });
-    std::ofstream{listed, std::ios::binary} << glz::write_json(made).value_or("");
+    const auto written = glz::write_file_json(made, listed.string(), buffer);
+    refused.append_range(std::views::repeat(std::format("{} was not written", listed.string()), written ? 1 : 0));
     return refused;
 }
 
@@ -295,13 +296,16 @@ auto write_looks(const material_library& library, const std::filesystem::path& l
 
 auto main(int count, char** words) -> int try {
     const auto arguments = data::outcomes::borrowed(words, static_cast<std::size_t>(count));
-    std::ifstream shaders{arguments[2]};
+    std::string shaders;
+    const bool read = glz::file_to_buffer(shaders, arguments[2]) == glz::error_code::none;
     const auto library = graphics::materials::made_by<material_library_destroy, material_library>(
         [](material_library** opened, const material_error** error) static { return material_library_open(materials_interface_digest, nullptr, nullptr, 0U, nullptr, opened, error); });
     const auto chosen = arguments.subspan(3U) | std::ranges::to<std::vector<std::string>>();
-    const auto refused = library ? graphics::materials::write_looks(**library, arguments[1], std::string{std::istreambuf_iterator<char>{shaders}, {}}, chosen) : std::vector{library.error()};
+    const auto refused = !read     ? std::vector{std::format("{} was not read", arguments[2])}
+                         : library ? graphics::materials::write_looks(**library, arguments[1], shaders, chosen)
+                                   : std::vector{library.error()};
     std::ranges::for_each(refused, [](const std::string& reason) static { std::println(stderr, "{}", reason); });
-    return library ? EXIT_SUCCESS : EXIT_FAILURE;
+    return read && library ? EXIT_SUCCESS : EXIT_FAILURE;
 } catch (const std::exception& caught) {
     std::fputs(caught.what(), stderr);
     return EXIT_FAILURE;
