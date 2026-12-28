@@ -255,6 +255,7 @@ internal static class PictureOperations {
     internal static Fin<PlannedOperation> Stated(PictureGenerator generator, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures)
         => generator switch {
             MotionBlur blur => Reprojections.Stated(blur),
+            DifferenceMap difference => Reprojections.Stated(difference),
             OpticalFlow flow => Reprojections.Stated(flow),
             JoinedMotion joined => Reprojections.Stated(joined),
             PictureBetween between => Reprojections.Stated(between),

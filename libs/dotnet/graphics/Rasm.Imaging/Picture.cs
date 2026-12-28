@@ -213,7 +213,7 @@ public closed class Picture : KernelResource {
             Generated { Generator: Tiling.Laid { Plane: not MosaicPlane.Shown } or Tiling.Typeset { Plane: not PagePlane.Shown } } => s_values,
             Generated pass => pass.Generator is DepthMeters or UnitNormals or STMap or (Printing and not (Printing.Stage { Wanted: PrintStage.Proof } or Printing.Overprints or Printing.Captured))
                 or NoiseMask or Sunlight or DamagedSignal { Moves: true }
-                or FilmTable or GainMapEncoding or OpticalFlow or CameraVelocity or JoinedMotion or Depth.SurfacePicture { Counts: true } or Depth.SurfacePlane ? s_values : s_colors,
+                or FilmTable or GainMapEncoding or OpticalFlow or DifferenceMap or CameraVelocity or JoinedMotion or Depth.SurfacePicture { Counts: true } or Depth.SurfacePlane ? s_values : s_colors,
             Pattern pattern => pattern.Stated,
             Kernel kernel => kernel.Stated,
             Filtered { Filter: ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),

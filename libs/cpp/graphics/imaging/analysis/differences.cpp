@@ -24,7 +24,10 @@ auto planned(const imaging_difference& difference, const scheduling_request& req
         const auto any = scheduling::any_size(plan.picture(scheduling_format_any));
         const auto selection = plan.supplied(imaging_difference_role_selection, any);
         const auto seen = [&](imaging_difference_role role, const imaging_difference& settings) {
-            return plan.run({.function = "imaging_difference_seen"}, plan.picture(scheduling_format_rgba16_float), {.resources = {plan.required(role, any), selection}, .records = {Record{settings}}});
+            const auto motion = role == imaging_difference_role_second ? plan.supplied(imaging_difference_role_motion, any) : scheduling::Resource::none;
+            return plan.run({.function = "imaging_difference_seen"},
+                plan.picture(scheduling_format_rgba16_float),
+                {.resources = {plan.required(role, any), selection, motion}, .records = {Record{settings}}, .reached = scheduling::everywhere});
         };
         auto moved = difference;
         moved.region = region_of(difference.region, request.width, request.height);

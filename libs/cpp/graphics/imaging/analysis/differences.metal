@@ -3,6 +3,7 @@
 #include "differences.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
@@ -11,12 +12,18 @@
 [[kernel]] void imaging_difference_seen(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     const metal::texture2d<float> selection [[texture(2)]],
+    const metal::texture2d<float> motion [[texture(3)]],
     const constant imaging_difference& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const uint2 extent = texture_extent(output);
     const float2 share = shading::sample_position(pixel) / float2(extent);
     const float compared = metal::saturate(sampled_or(selection, share, float4(1.0F)).r);
-    const auto read = [&] { return compared * differences::seen(display_decoded(differences::aligned(picture, transform(settings.alignment), share, float2(extent)), settings.encoding)); };
+    const auto read = [&] {
+        const auto flow = shading::Motion_reader::over(motion, shading_motion_field_displacement(1.0F), float2(extent));
+        const float2 moved = share + flow.velocity(shading::sample_position(pixel)).offset / float2(extent);
+        const float4 color = differences::aligned(picture, transform(settings.alignment), moved, float2(extent));
+        return compared * differences::seen(display_decoded(color, settings.encoding));
+    };
     output.write(Pixel_bounds::of(settings.region, extent).holds(pixel) && compared > 0.0F ? read() : float4(0.0F), pixel);
 }
 

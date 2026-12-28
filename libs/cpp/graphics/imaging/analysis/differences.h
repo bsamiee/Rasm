@@ -29,7 +29,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_difference_role
     imaging_difference_role_second,
     imaging_difference_role_picture
     MEANING("Distance of the two colors in Oklab in x, their step in lightness in y, above 0 where the second is lighter, and the coverage of either in w. A scale over x or y colors it"),
-    imaging_difference_role_selection MEANING("Share of each pixel compared, in red, from a picture of any size over the first one. Where it is 0 neither picture shows anything")
+    imaging_difference_role_selection MEANING("Share of each pixel compared, in red, from a picture of any size over the first one. Where it is 0 neither picture shows anything"),
+    imaging_difference_role_motion MEANING("Forward optical flow before the alignment, in pixels of the flow picture. Confidence in blue, nonpositive for no correspondence")
 } imaging_difference_role;
 
 typedef struct imaging_difference {

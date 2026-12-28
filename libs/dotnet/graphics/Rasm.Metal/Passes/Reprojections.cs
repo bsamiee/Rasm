@@ -21,6 +21,15 @@ internal static class Reprojections {
                 (imaging_motion_blur_role.scene, blur.Picture), (imaging_motion_blur_role.motion, blur.Motion), (imaging_motion_blur_role.depth, blur.Depth), (imaging_motion_blur_role.behind, blur.Behind),
             ]));
 
+    internal static PlannedOperation Stated(DifferenceMap difference)
+        => PlannedOperation.Of(nameof(Planners.imaging_difference_plan), new imaging_difference {
+            encoding = difference.Encoding.Stored, alignment = difference.Alignment, reach = difference.Reach,
+            region = difference.Region.Map(Statistics.Region).IfNone(default(shading_sample_region)),
+        }, imaging_difference_role.picture, [
+            (imaging_difference_role.first, difference.First), (imaging_difference_role.second, difference.Second),
+            (imaging_difference_role.selection, difference.Selection), (imaging_difference_role.motion, difference.Motion),
+        ]);
+
     internal static PlannedOperation Stated(OpticalFlow flow)
         => PlannedOperation.Of(nameof(Planners.imaging_flow_plan), flow.Settings.Parameters(), imaging_flow_role.forward,
             [(imaging_flow_role.first, flow.Picture), (imaging_flow_role.second, flow.Target)]);
