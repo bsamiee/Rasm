@@ -30,14 +30,6 @@ auto text_or_none(const std::string& held [[clang::lifetimebound]]) -> const cha
 
 // --- [PARAMETERS]
 
-auto kind_of(const glz::generic& row) -> std::optional<material_parameter_kind> {
-    const auto names = text_in(row, "names");
-    return names.empty()        ? case_of<material_parameter_kind>(text_in(row, "kind"))
-           : names == "surface" ? std::optional{material_parameter_kind_surface}
-           : names == "word"    ? std::optional{material_parameter_kind_word}
-                                : std::optional{material_parameter_kind_entry};
-}
-
 auto flags_of(const glz::generic& row) -> std::uint32_t {
     constexpr std::array flags{
         std::pair{"share", material_parameter_flags_share},
@@ -52,7 +44,7 @@ auto parameter_of(Definition& made, const glz::generic& row) -> std::expected<ma
     constexpr auto endless = std::numeric_limits<double>::infinity();
     const auto kept = [&](std::string_view held) { return made.texts.emplace_back(held).c_str(); };
     const auto text = [&](std::string_view key) { return kept(text_in(row, key)); };
-    const auto kind = kind_of(row);
+    const auto kind = case_of<material_parameter_kind>(text_in(row, "kind"));
     const auto scalar = case_of<parameter_scalar>(member(row, "scalar") ? text_in(row, "scalar") : std::string_view{"float32"});
     const auto lanes = static_cast<std::uint32_t>(number_in(row, "lanes"));
     const auto build = [&] {
@@ -67,7 +59,7 @@ auto parameter_of(Definition& made, const glz::generic& row) -> std::expected<ma
             return material_case{.name = kept(text_in(choice, "name")), .value = static_cast<std::int64_t>(number_in(choice, "value"))};
         }) | std::ranges::to<std::vector>();
         const auto& held = made.cases.emplace_back(cases);
-        const auto part = *kind == material_parameter_kind_entry ? text_in(row, "names") : text_in(row, "part");
+        const auto part = text_in(row, "part");
         return material_parameter{
             .name = text("path"),
             .title = text("title"),
@@ -190,6 +182,7 @@ Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t re
     stated.assign_range(every | std::views::transform([](const Node& node) static {
         return node.stated | std::views::transform([](const std::string& held) static { return held.c_str(); }) | std::ranges::to<std::vector>();
     }));
+    static constexpr const char* unstated = "";
     described.assign_range(std::views::zip(every, entries, stated) | std::views::transform([](const auto& row) static {
         const auto& [node, named, set] = row;
         return material_node{
@@ -204,7 +197,7 @@ Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t re
             .held_count = node.made.held.size(),
             .entries = named.data(),
             .entry_count = named.size(),
-            .stated = set.data(),
+            .stated = set.empty() ? &unstated : set.data(),
             .stated_count = set.size(),
             .before = node.before,
             .second = node.second,

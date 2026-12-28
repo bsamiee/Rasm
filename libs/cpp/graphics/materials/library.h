@@ -63,6 +63,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_parameter_kind
     material_parameter_kind_choice MEANING("One of its cases"),
     material_parameter_kind_entry MEANING("Number of an entry of the list that part names, counted from 1, 0 for none"),
     material_parameter_kind_surface MEANING("Number of the node whose surface is read, counted from 1, 0 for the surface of the stage that follows"),
+    material_parameter_kind_field MEANING("Number of the field it reads, counted from 1, 0 for none"),
     material_parameter_kind_word MEANING("Word by its hash, one called name being the name of its entry"),
     material_parameter_kind_part MEANING("Record of its own"),
     material_parameter_kind_picture MEANING("field_picture_slot"),
