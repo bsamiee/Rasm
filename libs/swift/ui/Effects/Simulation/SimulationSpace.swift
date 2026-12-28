@@ -46,6 +46,22 @@ public import SimulationLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SimulationSpace.Grid {
+    internal func with(cells: SIMD3<Int>) -> Self { Self(size: size, cells: cells, space: space) }
+
+    internal func laid(
+        _ field: Field, cells: SIMD3<Int>, at step: SimulationStep, showing content: FieldPicture?, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
+    ) throws(RenderingError) -> Field {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: cells.x, height: cells.y, mipmapped: false)
+        (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .private)
+        let picture = try graph.texture(descriptor, label: "Effects.Simulation.Laid")
+        let side = SIMD2(size.x, size.y)
+        let passes = try Pass.fields([FieldTarget(field, into: picture)], over: FieldBox(side), time: step.time, shutter: step.seconds, content: content) { made throws(RenderingError) in
+            try graph.standing(for: made, in: textures, of: frame.at(step.time))
+        }.passes
+        try graph.encode(passes)
+        return .picture(.texture(picture), at: field_placement(basis: .site, origin: .init(), turn: .init()), extent: SIMD3(side, 0))
+    }
+
     internal var extent: [Int] { [cells.x, cells.y, cells.z] }
 
     internal var domain: simulation_domain {
@@ -71,9 +87,10 @@ extension SimulationSpace.Grid {
         return Dictionary(uniqueKeysWithValues: targets.map { role, target in (role, .texture(target.texture)) })
     }
 
-    internal func field(_ texture: any MTLTexture, lanes: Range<Int>, unit: parameter_unit, scale: Float = 1, offset: Float = 0) -> Field {
+    internal func field(_ texture: any MTLTexture, lanes: Range<Int>, unit: parameter_unit, scale: Float = 1, offset: Float = 0, weight: Int? = nil, isStaggered: Bool = false) -> Field {
         .picture(
-            .texture(texture), extent: SIMD3(1, 1, size.z), across: space.across.wrap, down: space.down.wrap, through: space.inward.wrap, unit: unit, scale: scale, offset: offset, lanes: lanes)
+            .texture(texture), extent: SIMD3(1, 1, size.z), across: space.across.wrap, down: space.down.wrap, through: space.inward.wrap, unit: unit, scale: scale, offset: offset, lanes: lanes,
+            weight: weight, isStaggered: isStaggered)
     }
 
     internal func field(
