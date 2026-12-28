@@ -1029,61 +1029,60 @@
             "strata": [{ "name": "schist", "share": 1.0, "content": [0.27, 0.09, 0.3], "lamination": 1.0, "grain": { "base": "sutured", "size": 0.0011, "elongation": 0.9, "shade": 0.3 }, "purity": 1.0 }]
         },
         "palissandro": {
-            "source": "studies/evidence/masonry/stone.md, Palissandro Bronzo: parts of the real slab. Colors, bed shares, lenses, knots and the fault are measured there. Grain and flake sizes are not published for this quarry and are estimates",
-            "slabs": { "place": [3.0, 1.0, 6.0] },
+            "source": "Fine-grained dolomite marble of Crevoladossola, whitish without mica or yellowish with clear layers of it, Cavallo et al., The Verbano Cusio Ossola province. About 80 % dolomite and 12 % phlogopite, rossittis.de. Crystals of 0.5 mm as in the dolomite beds of Delos, studies/evidence/masonry/stone.md. Colors from measured mineral spectra, USGS splib06a, pyrite standing for graphite. Folds by the law of Biot 1961 for a layer 50 times as stiff as its host, the fault stepping 1 % of its length. Beds, lenses, knots and directions are designed",
             "veins": [
                 {
                     "name": "fault",
-                    "base": "hairlines",
+                    "base": "tension",
                     "fractures": {
-                        "network": { "walls": { "amplitude": 0.00154, "wavelength": 0.4 }, "attitude": { "strike": 0.9 }, "spacing": 2.4, "length": 4.0, "turn": 0.12, "share": 0.8, "aperture": 0.001, "aperture_spread": 0.3, "seed": 5, "branches": 0, "depth": 2.0 },
-                        "motion": { "offset": 0.02 },
-                        "filling": { "base": "sealed", "body": { "base": "calcite", "color": [0.4163, 0.4068, 0.3888] }, "opacity": 0.7 }
+                        "network": { "walls": { "amplitude": 0.002, "wavelength": 0.75 }, "attitude": { "strike": 1.2 }, "spacing": 2.5, "length": 1.5, "depth": 1.5, "aperture": 0.0004, "sheets": 1, "seed": 97 },
+                        "motion": { "offset": 0.015 },
+                        "filling": { "body": { "base": "clouded_calcite" }, "opacity": 0.7 }
                     }
                 }
             ],
             "layering": {
-                "folds": [
-                    { "name": "tight", "amplitude": 0.05, "wavelength": 0.16, "hinge": 1.2, "persistence": 0.05, "vergence": 0.6, "roughness": 0.35, "calm": 0.93, "octaves": 2 },
-                    { "name": "broad", "amplitude": 0.05, "wavelength": 1.6, "hinge": 3.0, "persistence": 0.9, "octaves": 1 }
-                ],
-                "beds": { "thickness": 0.0165, "variation": 1.3, "correlation": 0.35, "extent": 60.0, "pinching": 0.9, "gradation": 0.35, "fading": 0.5, "doublings": 5, "seed": 3 },
-                "laminae": { "thickness": 0.0012, "variation": 0.9, "correlation": 0.3, "extent": 60.0, "pinching": 0.8, "gradation": 0.5, "doublings": 5, "seed": 2 },
-                "attitude": { "strike": 0.1292, "lean": 0.1208 },
-                "seed": 9
+                "folds": [{ "name": "major", "amplitude": 0.0458, "wavelength": 0.382, "hinge": 1.15, "persistence": 0.382, "roughness": 0.35, "octaves": 2 }],
+                "beds": { "thickness": 0.03, "variation": 0.8, "correlation": 0.3, "extent": 40.0, "pinching": 0.6, "doublings": 4, "seed": 3 },
+                "laminae": { "thickness": 0.003, "variation": 0.8, "correlation": 0.3, "extent": 60.0, "pinching": 0.6, "gradation": 0.3, "doublings": 4, "seed": 5 },
+                "attitude": { "strike": 0.15, "lean": 0.2 },
+                "seed": 47
             },
             "minerals": [
-                { "name": "dolomite", "body": { "color": [0.7678, 0.7145, 0.6429], "free_path": [0.00046, 0.000368, 0.000322], "roughness": 0.1, "ior": 1.6, "hardness": 0.35 } },
-                { "name": "phlogopite", "body": { "color": [0.1091, 0.0742, 0.0531], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.2, "ior": 1.6, "hardness": 0.25 }, "rise": -1e-6, "gathering": 0.9, "laminae": { "contrast": 1.6, "coherence": 0.3 }, "flake": 0.0009 },
-                { "name": "ankerite", "body": { "color": [0.3438, 0.2701, 0.2068], "free_path": [0.0002, 0.00016, 0.00014], "roughness": 0.12, "ior": 1.6, "hardness": 0.37 }, "gathering": -0.6, "laminae": { "contrast": 1.0, "coherence": 0.3 } },
-                { "name": "graphite", "body": { "color": [0.0786, 0.0802, 0.0833], "free_path": [5e-5, 4e-5, 3.5e-5], "roughness": 0.13, "ior": 1.6, "hardness": 0.3 }, "gathering": 0.4, "laminae": { "contrast": 0.7, "coherence": 0.3 } }
+                { "name": "dolomite", "body": { "base": "clouded_calcite", "color": [0.846, 0.794, 0.718], "ior": 1.68, "hardness": 0.35 } },
+                { "name": "phlogopite", "body": { "color": [0.406, 0.303, 0.22], "roughness": 0.2, "ior": 1.6, "hardness": 0.25 }, "gathering": 1.0, "laminae": { "contrast": 1.2, "coherence": 0.3 }, "flake": 0.0005 },
+                { "name": "ankerite", "body": { "base": "clouded_calcite", "color": [0.551, 0.551, 0.498], "ior": 1.7, "hardness": 0.35 }, "gathering": -0.5, "laminae": { "contrast": 0.5, "coherence": 0.3 } },
+                { "name": "graphite", "body": { "base": "dense", "color": [0.049, 0.047, 0.038], "hardness": 0.15 }, "gathering": 0.5, "laminae": { "contrast": 0.8, "coherence": 0.3 } }
             ],
-            "mottle": { "size": 0.02, "stretch": 12.0, "contrast": 0.7, "hurst": 0.74 },
-            "porosity": { "laminae": { "contrast": 0.8, "coherence": 0.3 } },
+            "mottle": { "size": 0.04, "stretch": 4.0, "contrast": 0.4, "hurst": 0.7 },
             "strata": [
-                { "name": "cream", "share": 24, "thickness": 0.08, "content": [0.01, 0.05, 0.01], "lamination": 0.7, "grain": { "base": "sugar" }, "purity": 0.8, "porosity": 0.004 },
-                { "name": "tan", "share": 27, "thickness": 0.02, "content": [0.1, 0.45, 0.03], "lamination": 1.0, "grain": { "base": "sugar", "size": 0.0006 }, "purity": 0.5, "porosity": 0.01 },
-                { "name": "brown", "share": 21, "thickness": 0.03, "content": [0.62, 0.2, 0.05], "lamination": 1.4, "grain": { "base": "sugar", "size": 0.0005, "elongation": 0.4 }, "purity": 0.7, "porosity": 0.02 },
-                { "name": "blue", "share": 28, "thickness": 0.08, "content": [0.04, 0.03, 0.72], "lamination": 0.6, "grain": { "base": "sugar", "size": 0.0004 }, "purity": 0.35, "porosity": 0.008 }
+                { "name": "cream", "share": 0.4, "content": [0.02, 0.03, 0.0], "lamination": 1.0, "grain": { "size": 0.0005, "spread": 0.3, "elongation": 1.0, "shade": 0.1, "polish": 0.08 } },
+                { "name": "tan", "share": 0.3, "content": [0.1, 0.05, 0.0], "lamination": 1.0, "grain": { "size": 0.0005, "spread": 0.3, "elongation": 1.0, "shade": 0.1, "polish": 0.08 } },
+                { "name": "brown", "share": 0.2, "content": [0.35, 0.05, 0.0], "lamination": 1.0, "grain": { "size": 0.0005, "spread": 0.3, "elongation": 1.0, "shade": 0.1, "polish": 0.08 } },
+                { "name": "blue", "share": 0.1, "content": [0.05, 0.1, 0.02], "lamination": 1.0, "grain": { "size": 0.0005, "spread": 0.3, "elongation": 1.0, "shade": 0.1, "polish": 0.08 } }
             ],
             "partings": [
-                { "name": "lenses", "seam": { "thickness": 0.012, "occupancy": 0.03, "reach": 0.35, "swelling": 0.3, "necking": 0.95, "gradation": 0.001, "contact": "bed" }, "mineral": "phlogopite" },
-                { "name": "films", "seam": { "thickness": 0.0005, "occupancy": 0.12, "reach": 0.09, "swelling": 2.5, "gradation": 0.0008 }, "mineral": "dolomite" }
+                { "name": "lenses", "seam": { "thickness": 0.01, "occupancy": 0.04, "reach": 0.03, "swelling": 0.5, "necking": 0.9, "gradation": 0.0005, "contact": "bed" }, "mineral": "phlogopite" },
+                { "name": "films", "seam": { "thickness": 0.0004, "occupancy": 0.1, "reach": 0.1, "swelling": 1.5 }, "mineral": "phlogopite" }
             ],
             "inclusions": [
                 {
                     "name": "knots",
                     "bodies": {
-                        "grading": { "sieves": [{ "opening": 0.0396, "passing": 1.0 }] },
-                        "shape": { "flatness": 0.45, "elongation": 1.0, "roundness": 1.0, "raggedness": 0.0935, "fraying": 0.574 },
-                        "volume": 0.001,
-                        "film": 0.009,
-                        "alignment": 1.0,
-                        "clustering": { "reach": [0.59, 0.59, 0.59], "contrast": 0.35 }
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.03, "passing": 1.0 },
+                                { "opening": 0.008, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": { "flatness": 0.5, "elongation": 0.6, "roundness": 0.9, "raggedness": 0.08, "fraying": 0.574 },
+                        "volume": 0.003,
+                        "film": 0.008,
+                        "alignment": 1.0
                     },
                     "mineral": "dolomite",
-                    "concentration": 0.95,
-                    "draping": 1.0
+                    "concentration": 0.9,
+                    "draping": 0.8
                 }
             ]
         },
