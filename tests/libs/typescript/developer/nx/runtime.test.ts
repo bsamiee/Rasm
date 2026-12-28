@@ -7,7 +7,7 @@ import { FileLock } from '@nx/devkit/internal';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { Array, Effect, Fiber, Formatter, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -18,7 +18,7 @@ const run = (program: string) =>
         [
             '--input-type=module',
             '--eval',
-            `import { Deferred, Effect, Stream } from ${Formatter.formatJson(import.meta.resolve('effect'))};
+            `import { Deferred, Effect, Stream, TxDeferred } from ${Formatter.formatJson(import.meta.resolve('effect'))};
 import { ExecutorCommand } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/executor-command'))};
 import { NxRuntime } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/runtime'))};
 ${program}`,
@@ -57,34 +57,48 @@ await NxRuntime(ExecutorCommand.run({ command }, { root: process.cwd(), __unpars
         expect({ stdout, stderr }).toStrictEqual({ stdout: 'finished\ntask cancelled by SIGTERM\n', stderr: '' });
     });
 
-    it('names what a silent task and each silent task of a batch wait for, where NX_VERBOSE_LOGGING was set as they started', () => {
-        const { stdout, stderr } = run(`const { hrtime: { bigint }, pid } = process;
-const { setInterval } = globalThis;
-process.hrtime.bigint = () => bigint() * 100n;
-globalThis.setInterval = (tick, delay) => setInterval(tick, delay / 100);
-const alive = setInterval(() => {}, 100);
-const start = async (...names) => {
-    const [single, ...batched] = names.map((name) => {
+    it('names each stalled task and its wait only when verbose logging was enabled at startup', () => {
+        const { stdout, stderr } = run(`import { mock } from 'node:test';
+mock.timers.enable({ apis: ['Date', 'setInterval'] });
+mock.method(process.hrtime, 'bigint', () => BigInt(Date.now()) * 1_000_000n);
+const start = async (prefix) => {
+    const tasks = Object.entries({
+        single: Effect.never,
+        sequential: Effect.promise(() => Promise.withResolvers().promise),
+        first: Effect.flatMap(Deferred.make(), Deferred.await),
+        second: Effect.flatMap(TxDeferred.make(), TxDeferred.await),
+    }).map(([name, effect]) => {
         const { promise, resolve } = Promise.withResolvers();
-        return { promise, wait: Effect.fn(name)(() => Effect.tap(Deferred.make(), () => Effect.sync(resolve)).pipe(Effect.flatMap(Deferred.await))) };
+        const wait = Effect.fn(prefix + name)(function* () {
+            resolve(yield* Effect.fiberId);
+            return yield* effect;
+        });
+        return { promise, wait };
     });
-    const ended = [NxRuntime(single.wait()), Array.fromAsync(NxRuntime.batch(Stream.mapEffect(Stream.fromIterable(batched), ({ wait }) => wait(), { concurrency: 'unbounded' })))];
-    await Promise.all([single, ...batched].map(({ promise }) => promise));
-    return ended;
+    const [single, sequential, ...batched] = tasks;
+    const ended = [
+        NxRuntime(single.wait()),
+        Array.fromAsync(NxRuntime.batch(Stream.fromEffect(sequential.wait()))),
+        Array.fromAsync(NxRuntime.batch(Stream.mapEffect(Stream.fromIterable(batched), ({ wait }) => wait(), { concurrency: 'unbounded' }))),
+    ];
+    return { ended, ids: await Promise.all(tasks.map(({ promise }) => promise)) };
 };
 delete process.env.NX_VERBOSE_LOGGING;
-const unwatched = await start('unwatched', 'unwatchedFirst', 'unwatchedSecond');
+const unwatched = await start('unwatched-');
 process.env.NX_VERBOSE_LOGGING = 'true';
-const watched = await start('single', 'first', 'second');
-setTimeout(() => process.kill(pid, 'SIGTERM'), 1000);
-await Promise.allSettled([...unwatched, ...watched]);
-clearInterval(alive);
+const watched = await start('');
+mock.timers.tick(5000);
+mock.timers.tick(5000);
+process.emit('SIGTERM', 'SIGTERM');
+await Promise.allSettled([...unwatched.ended, ...watched.ended]);
+process.stdout.write(watched.ids.join(' '));
 `);
 
-        const waiting = stderr.split('\n').filter((line) => line.includes(': waits for Deferred'));
+        const [single, sequential, first, second] = stdout.split(' ');
 
-        expect(new Set(waiting.map((line) => line.replace(/^#\d+ /v, '')))).toStrictEqual(new Set(['single', 'first', 'second'].map((name) => `${name}: waits for Deferred`)));
-        expect({ stdout, unwatched: stderr.includes('unwatched') }).toStrictEqual({ stdout: '', unwatched: false });
+        assert.includeMembers(stderr.split('\n'), [`#${single} single: waits for Effect.never`, `#${sequential} sequential: waits outside the program`, `#${first} first: waits for Deferred`, `#${second} second: waits for TxRef`]);
+
+        expect(stderr).not.toContain('unwatched');
     });
 });
 

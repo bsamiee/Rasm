@@ -223,7 +223,7 @@ File tools share responsibility for structured data and text.
 |  [08]   | Plists    | `plutil`, entitlements included    | None                           |
 |  [09]   | Xcode     | `xcprojformatter`                  | None                           |
 
-Clangd reads its own configuration. The editor uses `.config/clangd.schema.json` to accept compilation database directories and the keywords `None` and `Ancestors`. Arbitre reads GitHub workflows, actions and Dependabot settings.
+VS Code uses [SchemaStore’s clangd schema](https://json.schemastore.org/clangd.json) for `.clangd`. Clangd accepts a directory, `Ancestors` or `None` for `CompilationDatabase`. Arbitre reads GitHub workflows, actions and Dependabot settings.
 
 ## [05]-[RUNNERS]
 

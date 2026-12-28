@@ -1,5 +1,5 @@
-import { Array, Cache, type Cause, Chunk, Data, Effect, Equal, Function, HashMap, Match, Number, Option, Predicate, type Record, Ref, String, Struct } from 'effect';
-import { type Assign, BinCmdOperator, type CmdSubst, type Node, ProcOperator, type ProcSubst, type Redirect, RedirOperator, type Stmt, type Word } from 'sh-syntax';
+import { Array, Cache, type Cause, Chunk, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, MutableRef, Number, Option, Predicate, type Record, Ref, String, Struct } from 'effect';
+import { type Assign, BinCmdOperator, type Node, ProcOperator, type Redirect, RedirOperator, type Stmt, type Word } from 'sh-syntax';
 import { Arguments } from '#/analysis/arguments';
 import { CommandWord } from '#/analysis/command-word';
 import { Invocation } from '#/analysis/invocation';
@@ -16,8 +16,8 @@ import type { Script } from '#/syntax/script';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const input = { descriptors: ['0'], modes: ['read'] } as const;
-const output = { descriptors: ['1'], modes: ['write'] } as const;
-const appendedOutput = { ...output, modes: ['write', 'append'] } as const;
+const standardOutput = { descriptors: ['1'], modes: ['write'] } as const;
+const appendedOutput = { ...standardOutput, modes: ['write', 'append'] } as const;
 const stdoutAndStderr = ['1', '2'] as const;
 const closed = Equal.byReferenceUnsafe<Descriptor>({ stdin: { _tag: 'Closed' }, outputs: [] });
 const inherited: Descriptor = { stdin: { _tag: 'Inherited' }, outputs: [] };
@@ -29,13 +29,13 @@ const operators: Record<RedirOperator, Pick<Redirection, 'descriptors' | 'modes'
     [RedirOperator.Hdoc]: { ...input, modes: ['here-document'], feeds: Function.identity },
     [RedirOperator.DashHdoc]: { ...input, modes: ['here-document'], feeds: String.replaceAll(/^\t+/gmv, '') },
     [RedirOperator.WordHdoc]: { ...input, modes: ['here-document'], feeds: (text) => `${text}\n` },
-    [RedirOperator.DplOut]: { ...output, modes: ['duplicate'] },
-    [RedirOperator.RdrOut]: output,
-    [RedirOperator.ClbOut]: output,
+    [RedirOperator.DplOut]: { ...standardOutput, modes: ['duplicate'] },
+    [RedirOperator.RdrOut]: standardOutput,
+    [RedirOperator.ClbOut]: standardOutput,
     [RedirOperator.AppOut]: appendedOutput,
     [RedirOperator.AppClob]: appendedOutput,
-    [RedirOperator.RdrAll]: { ...output, descriptors: stdoutAndStderr },
-    [RedirOperator.RdrAllClob]: { ...output, descriptors: stdoutAndStderr },
+    [RedirOperator.RdrAll]: { ...standardOutput, descriptors: stdoutAndStderr },
+    [RedirOperator.RdrAllClob]: { ...standardOutput, descriptors: stdoutAndStderr },
     [RedirOperator.AppAll]: { ...appendedOutput, descriptors: stdoutAndStderr },
     [RedirOperator.AppAllClob]: { ...appendedOutput, descriptors: stdoutAndStderr },
 };
@@ -43,19 +43,25 @@ const operators: Record<RedirOperator, Pick<Redirection, 'descriptors' | 'modes'
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Redirection = Invocation['redirections'][number];
-type Descriptor = { readonly stdin: Invocation['stdin']; readonly outputs: readonly (string | Invocation['pipes'][number])[]; readonly offset?: Ref.Ref<Option.Option<number>> };
-type Services = {
-    readonly parse: (source: string, dialect: Dialect) => Effect.Effect<Script, ShellError>;
-    readonly probe: (shell: string, environment: Record.ReadonlyRecord<string, string>) => Effect.Effect<Option.Option<Dialect>>;
-    readonly read: (path: string) => Effect.Effect<Option.Option<string>, Cause.NoSuchElementError>;
-    readonly directory: (path: string) => Effect.Effect<boolean>;
-    readonly findUsage: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>;
-    readonly maxLoopedCommands: number;
-};
+type Descriptor = { readonly stdin: Invocation['stdin']; readonly outputs: readonly (Invocation['pipes'][number] | { readonly file: string; readonly append: boolean; readonly cursor: symbol | undefined })[]; readonly cursor?: symbol; readonly aliases?: readonly symbol[] };
+type Programs = NonNullable<Parameters<typeof Expansion.of>[1]['programs']>;
 
 class AnalysisContext extends Data.Class<{
-    readonly services: Services;
-    readonly files: Ref.Ref<HashMap.HashMap<string, Option.Option<string>>>;
+    readonly services: {
+        readonly parse: (source: string, dialect: Dialect) => Effect.Effect<Script, ShellError>;
+        readonly probe: (shell: string, environment: Record.ReadonlyRecord<string, string>) => Effect.Effect<Option.Option<Dialect>>;
+        readonly read: (path: string) => Effect.Effect<Option.Option<string>, Cause.NoSuchElementError>;
+        readonly directory: (path: string) => Effect.Effect<boolean>;
+        readonly findUsage: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError>;
+        readonly maxLoopedCommands: number;
+    };
+    readonly scope: Scope;
+    readonly files: HashMap.HashMap<string, Option.Option<string>>;
+    readonly positions: HashMap.HashMap<symbol, Option.Option<number>>;
+    readonly saved: AnalysisContext['positions'];
+    readonly substitute: (context: AnalysisContext, body: Parameters<Programs>[0]) => Effect.Effect<ReturnType<Programs> & { readonly context: AnalysisContext }, ShellError>;
+    readonly lastSubstitution: Parameter;
+    readonly persistent: boolean;
     readonly invocations: Ref.Ref<Chunk.Chunk<Invocation>>;
     readonly loopedCommands: Ref.Ref<number>;
     readonly script: Script;
@@ -63,7 +69,6 @@ class AnalysisContext extends Data.Class<{
     readonly openScripts: ReadonlySet<Script>;
     readonly expandedAliases: ReadonlySet<string>;
     readonly calls: ReadonlySet<Stmt>;
-    readonly programs: ReadonlyMap<Node, readonly string[]>;
     readonly isErrexitIgnored: boolean;
     readonly loops: number;
     readonly isReturnAllowed: boolean;
@@ -71,16 +76,19 @@ class AnalysisContext extends Data.Class<{
     readonly descriptors: HashMap.HashMap<string, Descriptor>;
     readonly pipeStderr: boolean;
 }> {
-    static readonly start = Effect.fnUntraced(function* (script: Script, services: Services) {
-        const [files, invocations, loopedCommands, parsed] = yield* Effect.all([
-            Ref.make(HashMap.empty<string, Option.Option<string>>()),
-            Ref.make(Chunk.empty<Invocation>()),
-            Ref.make(0),
-            Cache.make({ capacity: Infinity, lookup: ({ source, dialect }: { readonly source: string; readonly dialect: Dialect }) => services.parse(source, dialect) }),
-        ]);
+    static initial(scope: Scope) {
+        return { scope, files: HashMap.empty<string, Option.Option<string>>(), positions: HashMap.empty<symbol, Option.Option<number>>(), descriptors: HashMap.empty<string, Descriptor>() };
+    }
+
+    static readonly start = Effect.fnUntraced(function* (script: Script, services: AnalysisContext['services'], substitute: AnalysisContext['substitute'], state: AnalysisContext['state']) {
+        const [invocations, loopedCommands, parsed] = yield* Effect.all([Ref.make(Chunk.empty<Invocation>()), Ref.make(0), Cache.make({ capacity: Infinity, lookup: ({ source, dialect }: { readonly source: string; readonly dialect: Dialect }) => services.parse(source, dialect) })]);
         return new AnalysisContext({
             services: { ...services, parse: (source, dialect) => Cache.get(parsed, { source, dialect }) },
-            files,
+            ...state,
+            saved: HashMap.empty(),
+            substitute,
+            lastSubstitution: Parameter.of('0'),
+            persistent: false,
             invocations,
             loopedCommands,
             script,
@@ -88,24 +96,43 @@ class AnalysisContext extends Data.Class<{
             openScripts: new Set([script]),
             expandedAliases: new Set(),
             calls: new Set(),
-            programs: new Map(),
             isErrexitIgnored: false,
             loops: 0,
             isReturnAllowed: false,
             placement: { contexts: [], stage: Option.none(), background: false, loop: Option.none() },
-            descriptors: HashMap.empty(),
             pipeStderr: false,
         });
     });
 
     // --- [EXECUTION]
 
-    with(change: Partial<Pick<AnalysisContext, 'invocations' | 'script' | 'remote' | 'openScripts' | 'expandedAliases' | 'calls' | 'programs' | 'isErrexitIgnored' | 'loops' | 'isReturnAllowed' | 'descriptors' | 'pipeStderr' | 'placement'>>): AnalysisContext {
+    get state(): ReturnType<typeof AnalysisContext.initial> {
+        return Struct.pick(this, ['scope', 'files', 'positions', 'descriptors']);
+    }
+
+    with(change: Partial<ConstructorParameters<typeof AnalysisContext>[0]>): AnalysisContext {
         return new AnalysisContext({ ...this, ...change });
     }
 
+    inherit({ files, positions }: AnalysisContext): AnalysisContext {
+        return this.with({ files, positions: positions === this.positions ? positions : HashMap.filter(positions, (_, id) => HashMap.has(this.positions, id)) });
+    }
+
+    join(that: AnalysisContext, thresholds?: ReadonlySet<string>): AnalysisContext {
+        const scope = this.scope.join(that.scope, thresholds);
+        const positions = this.positions === that.positions ? this.positions : HashMap.compact(HashMap.map(this.positions, (prior, id) => Option.map(HashMap.get(that.positions, id), (next) => (Equal.equals(prior, next) ? prior : Option.none<number>()))));
+        const descriptors = merge(this.descriptors, that.descriptors, (left = inherited, right = inherited): Descriptor => {
+            const channels = [left, right];
+            const aliases = Array.dedupe(channels.flatMap(handles)).filter((id) => HashMap.has(positions, id));
+            const outputs = Array.dedupe(channels.flatMap((item) => item.outputs.map((target) => ('file' in target ? { ...target, cursor: undefined } : target))));
+            return { stdin: inherited.stdin, outputs, aliases };
+        });
+        const files = merge(this.files, that.files, Option.none<string>);
+        return scope === this.scope && Equal.equals(this.descriptors, descriptors) && Equal.equals(this.positions, positions) && Equal.equals(this.files, files) ? this : this.with({ scope, descriptors, positions, files });
+    }
+
     set({ stdin, ...placement }: Partial<AnalysisContext['placement'] & Pick<Invocation, 'stdin'>>): AnalysisContext {
-        const descriptors = stdin === undefined || stdin === this.stdinAt() ? this.descriptors : HashMap.set(this.descriptors, '0', { ...closed, stdin });
+        const descriptors = stdin === undefined || Equal.equals(stdin, this.stdinAt()) ? this.descriptors : HashMap.set(this.descriptors, '0', { ...closed, stdin });
         return this.with({ descriptors, placement: { ...this.placement, ...placement } });
     }
 
@@ -113,27 +140,27 @@ class AnalysisContext extends Data.Class<{
         return this.set({ contexts: [...frames, ...this.placement.contexts] });
     }
 
-    substitute(body: CmdSubst | ProcSubst): AnalysisContext {
+    substitution(body: Parameters<Programs>[0]): AnalysisContext {
         const reads = body.type === 'ProcSubst' && body.op === ProcOperator.CmdOut;
         const descriptors = body.type === 'CmdSubst' && body.replyVar ? this.descriptors : HashMap.remove(this.descriptors, reads ? '0' : '1');
-        return this.with({ descriptors, pipeStderr: false, placement: { ...this.placement, stage: Option.none(), contexts: [{ _tag: 'Substitution' }, ...this.placement.contexts] } });
+        return this.with({ descriptors, saved: this.positions, pipeStderr: false, placement: { ...this.placement, stage: Option.none(), contexts: [{ _tag: 'Substitution' }, ...this.placement.contexts] } });
     }
 
     pipeline(stage: Option.Option.Value<Invocation['stage']>, outgoing: BinCmdOperator | undefined): AnalysisContext {
         const { script } = this;
         const { pipeline, index } = stage;
         const stdin: Invocation['stdin'] = { _tag: 'Piped', script, pipeline, index: index - 1 };
-        const connected = index === 0 ? this.descriptors : HashMap.set(this.descriptors, '0', { ...closed, stdin });
-        const descriptors = outgoing === undefined ? connected : HashMap.set(connected, '1', { ...closed, outputs: [{ script, pipeline, index }] });
-        return this.with({ descriptors, pipeStderr: outgoing === BinCmdOperator.PipeAll, placement: { ...this.placement, stage: Option.some(stage) } });
+        const inputs = index === 0 ? this.descriptors : HashMap.set(this.descriptors, '0', { ...closed, stdin });
+        const descriptors = outgoing === undefined ? inputs : HashMap.set(inputs, '1', { ...closed, outputs: [{ script, pipeline, index }] });
+        return this.with({ descriptors, saved: this.positions, pipeStderr: outgoing === BinCmdOperator.PipeAll, placement: { ...this.placement, stage: Option.some(stage) } });
     }
 
     loop(clause: Node, condition: boolean): AnalysisContext {
         return this.with({ loops: this.loops + 1, isErrexitIgnored: this.isErrexitIgnored || condition }).set({ loop: Option.some({ script: this.script, clause: Equal.byReferenceUnsafe(clause), condition }) });
     }
 
-    detach({ isBash }: Dialect): AnalysisContext {
-        return this.with({ loops: isBash ? 0 : this.loops });
+    detach(): AnalysisContext {
+        return this.with({ saved: this.positions, loops: this.scope.dialect.isBash ? 0 : this.loops });
     }
 
     open(source: Option.Option<string>, dialect: Option.Option<Dialect>): Effect.Effect<Option.Option<AnalysisContext>> {
@@ -156,8 +183,8 @@ class AnalysisContext extends Data.Class<{
         return Effect.flatMap(Ref.make(Chunk.empty<Invocation>()), (invocations) => Effect.zip(work(this.with({ invocations })), Effect.map(Ref.get(invocations), Array.dedupe)));
     }
 
-    invoke(command: Pick<Invocation, 'stmt' | 'words' | 'redirections'> & Partial<Pick<Invocation, 'assigns'>>, scope: Scope, program: Invocation['program'], usage: Option.Option<Usage> = Option.none()): Invocation {
-        const { cwd } = scope;
+    invoke(command: Pick<Invocation, 'stmt' | 'words' | 'redirections'> & Partial<Pick<Invocation, 'assigns'>>, program: Invocation['program'], usage: Option.Option<Usage> = Option.none()): Invocation {
+        const { cwd } = this.scope;
         const args = Arguments.parse(usage, command.words, cwd);
         const opaque = Match.valueTags(program, { Function: Function.constFalse, Builtin: () => args.opaque && Option.isSome(Option.flatMap(usage, Struct.get('operands'))), External: () => args.opaque, Shell: Function.constFalse, Unknown: Function.constTrue });
         return new Invocation({
@@ -168,7 +195,7 @@ class AnalysisContext extends Data.Class<{
             script: this.script,
             program,
             stdin: this.stdinAt(),
-            pipes: Array.dedupe(stdoutAndStderr.flatMap((fd) => this.#descriptor(fd).outputs.filter((target) => typeof target !== 'string'))),
+            pipes: Array.dedupe(stdoutAndStderr.flatMap((fd) => this.#descriptor(fd).outputs.filter((target) => 'pipeline' in target))),
             arguments: args,
             opaque,
             inner: [],
@@ -182,189 +209,247 @@ class AnalysisContext extends Data.Class<{
         return Effect.map(Ref.get(this.loopedCommands), (count) => count >= this.services.maxLoopedCommands);
     }
 
-    alternatives(scope: Scope, names: readonly string[]): Effect.Effect<readonly Scope[]> {
-        const scopes = scope.split(names);
-        return Effect.as(Option.isNone(this.placement.loop) ? Effect.void : Ref.update(this.loopedCommands, Number.sum(scopes.length)), scopes);
+    alternatives(names: readonly string[]): Effect.Effect<readonly AnalysisContext[]> {
+        const scopes = this.scope.split(names);
+        return Effect.as(
+            Option.isNone(this.placement.loop) ? Effect.void : Ref.update(this.loopedCommands, Number.sum(scopes.length)),
+            scopes.map((scope) => this.with({ scope, lastSubstitution: Parameter.of('0') })),
+        );
     }
 
     // --- [WORDS]
 
-    expand(words: readonly Word[], scope: Scope): readonly [Scope, readonly Expansion[]] {
-        return Array.mapAccum(words, scope, (from, word) => {
-            const expansion = this.script.expand(word, { scope: from, programs: this.programs });
-            return [expansion.scope, expansion];
+    #resolve(read: (programs: Programs) => Expansion) {
+        const evaluate = Effect.fnUntraced(function* (context: AnalysisContext, known: readonly ReturnType<Programs>[]): Effect.fn.Return<{ readonly context: AnalysisContext; readonly expansion: Expansion }, ShellError> {
+            const request = MutableRef.make<Parameters<Programs> | undefined>(undefined);
+            const answers = known.values();
+            const ask: Programs = (...args) => {
+                MutableRef.compareAndSet(request, undefined, args);
+                return { scope: args[1].fail(Origin.Substitution({ programs: [] }), true), labels: [] };
+            };
+            const expansion = read((...args) => answers.next().value ?? ask(...args));
+            const pending = MutableRef.get(request);
+            const resume = Effect.fnUntraced(function* ([body, scope, conditional = false]: Parameters<Programs>) {
+                const { context: after, ...answer } = yield* context.substitute(context.with({ scope }), body);
+                const lastSubstitution = conditional && !Equal.equals(after.lastSubstitution, context.lastSubstitution) ? Parameter.unknown() : after.lastSubstitution;
+                return yield* evaluate(conditional ? context.join(after).with({ lastSubstitution }) : after, [...known, answer]);
+            });
+            return pending === undefined ? { context: context.with({ scope: expansion.scope }), expansion } : yield* resume(pending);
         });
+        return evaluate(this, []);
     }
 
-    words(words: readonly Word[], scope: Scope): { readonly scope: Scope; readonly words: Invocation['words']; readonly isFailed: boolean } {
-        const [after, expansions] = this.expand(words, scope);
-        return { scope: after, words: Array.zipWith(expansions, words, CommandWord.fromExpansion).flat(), isFailed: expansions.some(({ failed }) => Option.isSome(failed)) };
+    calculate(node: Parameters<Script['calculate']>[0]) {
+        return this.#resolve((programs) => this.script.calculate(node, { scope: this.scope, programs }));
     }
 
-    calculate(node: Parameters<Script['calculate']>[0], scope: Scope): Expansion {
-        return this.script.calculate(node, { scope, programs: this.programs });
+    expand(word: Word) {
+        return this.#resolve((programs) => this.script.expand(word, { scope: this.scope, programs }));
     }
 
-    assign({ name, value, array, index, append, naked }: Assign, scope: Scope) {
-        const elements = array?.elems ?? [];
-        const [after, expansions] = this.expand([...Array.fromNullishOr(value), ...elements.flatMap((element) => Array.fromNullishOr(element.value))], scope);
-        const items = expansions.flatMap((expansion) => (expansion.exact ? expansion.fields.map((field) => Parameter.from(field.text, field.origins)) : [expansion.parameter.toUnknown()]));
-        const collected = array === null ? (expansions[0]?.parameter ?? Parameter.of('')) : Parameter.collect(items);
-        const parameter = elements.some((element) => element.index !== null) ? collected.toUnknown() : collected;
-        const place = index === null ? Option.some(0n) : Option.map(this.calculate(index, scope).text, BigInt);
-        const [word = CommandWord.of('')] = array === null && value !== null ? expansions.flatMap((expansion) => CommandWord.fromExpansion(expansion, value)) : [];
-        return {
-            scope: after,
-            name: name?.value ?? '',
-            naked,
-            isFailed: expansions.some(({ failed }) => Option.isSome(failed)),
-            word: array === null ? word : CommandWord.inexact(Field.unknown(...parameter.origins)),
-            apply: (current: Parameter): Parameter => {
-                const isKeyed = array !== null && current.list && Option.isNone(current.items);
-                const newValue = isKeyed ? parameter.toUnknown() : parameter;
-                const whole = append ? current.append(newValue) : newValue;
-                const nextValue = index !== null || (array === null && current.list && !scope.dialect.isZsh) ? current.put(place, parameter, append, scope.dialect) : whole;
-                return naked ? current : nextValue;
+    words(this: AnalysisContext, words: readonly Word[]) {
+        return Effect.reduce(
+            words,
+            () => ({ context: this, words: Chunk.empty<CommandWord>(), isFailed: false }),
+            (state, word) => (state.isFailed ? Effect.succeed(state) : Effect.map(state.context.expand(word), ({ context, expansion }) => ({ context, words: Chunk.appendAll(state.words, Chunk.fromIterable(CommandWord.fromExpansion(expansion, word))), isFailed: Option.isSome(expansion.failed) }))),
+        ).pipe(Effect.map((state) => ({ ...state, words: Chunk.toReadonlyArray(state.words) })));
+    }
+
+    assign(this: AnalysisContext, assignment: Assign) {
+        const { name, array, index, append, naked } = assignment;
+        const { dialect } = this.scope;
+        const elements: readonly Pick<Assign, 'value' | 'index'>[] = array?.elems ?? [assignment];
+        const initial = { context: this, entries: Chunk.empty<readonly [Option.Option<bigint> | undefined, CommandWord]>(), isFailed: false };
+        const element = Effect.fnUntraced(function* (state: typeof initial, item: (typeof elements)[number]) {
+            const { context, words, isFailed } = yield* state.context.words(Array.fromNullishOr(item.value));
+            const subscript = isFailed || item.index === null ? undefined : yield* context.calculate(item.index);
+            const position = subscript === undefined ? undefined : Option.map(subscript.expansion.text, BigInt);
+            const values = item.value === null ? [CommandWord.of('')] : words;
+            const entries = Chunk.appendAll(state.entries, Chunk.fromIterable(values.map((word, offset) => [offset === 0 ? position : undefined, word] as const)));
+            return { context: subscript?.context ?? context, entries, isFailed: isFailed || Option.isSome(subscript?.expansion.failed ?? Option.none()) };
+        });
+        return Effect.map(
+            Effect.reduce(
+                elements,
+                () => initial,
+                (state, item) => (state.isFailed ? Effect.succeed(state) : element(state, item)),
+            ),
+            ({ context, entries, isFailed }) => {
+                const values = Chunk.toReadonlyArray(entries);
+                const [place = Option.some(0n), word] = values[0] ?? [undefined, CommandWord.of('')];
+                const items = values.map(([slot, value]) => [slot, value.parameter] as const);
+                const compound = (current: Parameter) => (append || (current.list && Option.isNone(current.slots)) ? current : Parameter.unset).assign(items, dialect);
+                const assign = (current: Parameter) => {
+                    const whole = append ? current.append(word.parameter) : word.parameter;
+                    return index !== null || (current.list && !dialect.isZsh) ? current.put(place, word.parameter, append, dialect) : whole;
+                };
+                const apply = array === null ? assign : compound;
+                return { context, name: name?.value ?? '', naked, isFailed, word: array === null ? word : CommandWord.inexact(Field.unknown(...items.flatMap(([, value]) => Array.fromIterable(value.origins)))), apply: naked ? Function.identity<Parameter> : apply };
             },
-        };
+        );
     }
 
     // --- [REDIRECTIONS]
 
-    redirect(redirs: readonly Redirect[], scope: Scope): Effect.Effect<Pick<Invocation, 'redirections'> & { readonly scope: Scope; readonly context: AnalysisContext; readonly isFailed: boolean }> {
-        const initial = { scope, opened: HashMap.empty<string, Descriptor>(), redirections: Chunk.empty<Redirection>(), isFailed: false };
-        const multios = scope.isEnabled('multios');
-        const apply = (state: typeof initial, op: RedirOperator, n: Redirect['n'], field: Field) => {
-            const { opened, redirections } = state;
+    redirect(redirs: readonly Redirect[]) {
+        const initial = { context: this.with({ saved: this.positions }), opened: HashSet.empty<string>(), redirections: Chunk.empty<Redirection>(), isFailed: false };
+        const multios = this.scope.isEnabled('multios');
+        const apply = Effect.fnUntraced(function* (state: typeof initial, { op, n }: Redirect, field: Field) {
+            const { opened, redirections, context } = state;
             const spelling = Option.getOrUndefined(field.text);
             const source = spelling !== undefined && operators[op].modes.includes('duplicate') ? duplication.exec(spelling)?.groups : undefined;
             const close = spelling === '-';
-            const coprocess = spelling === 'p' && !scope.dialect.isBash;
-            const file = op === RedirOperator.DplOut && n === null && spelling !== undefined && source === undefined && !close && !coprocess;
-            const { descriptors, modes, feeds } = operators[file ? RedirOperator.RdrAll : op];
+            const coprocess = spelling === 'p' && !context.scope.dialect.isBash;
+            const both = op === RedirOperator.DplOut && n === null && spelling !== undefined && source === undefined && !close && !coprocess;
+            const { descriptors, modes, feeds } = operators[both ? RedirOperator.RdrAll : op];
             const copy = modes.includes('duplicate');
-            const target = copy || feeds !== undefined ? field : field.resolve(state.scope.cwd);
+            const target = copy || feeds !== undefined ? field : field.resolve(context.scope.cwd);
             const destinations = n === null ? descriptors : [descriptorNumber(n.value)];
             const text = feeds === undefined ? Option.none<string>() : Option.map(field.text, feeds);
             const redirect: Redirection = { descriptors: destinations, modes, target: Option.some(target), text };
             const from = source?.['descriptor'];
-            const donor = from === undefined ? inherited : this.#descriptor(from, opened);
+            const donor = from === undefined ? inherited : context.#descriptor(from);
             const fails = copy && !close && (donor === closed || (from === undefined && spelling !== undefined && !coprocess));
             const read = modes.includes('read');
             const device = Option.contains(target.text, '/dev/null');
-            const files = modes.includes('write') && !device ? Option.toArray(target.text) : [];
+            const file = modes.includes('write') && !device && Option.isNone(context.remote) ? Option.getOrUndefined(target.text) : undefined;
             const contents = read && device ? Option.some('') : text;
             const stdin: Invocation['stdin'] = read && !device ? { _tag: 'File', path: target } : closed.stdin;
             const supplied: Invocation['stdin'] = feeds !== undefined || Option.isSome(contents) ? { _tag: 'Text', text: contents } : stdin;
-            return fails
-                ? Effect.succeed({ ...state, isFailed: true })
-                : Effect.gen({ self: this }, function* () {
-                      const [path] = files;
-                      yield* path !== undefined && Option.isNone(this.remote) ? this.#store(path, Option.some(''), read || modes.includes('append')) : Effect.void;
-                      const duplicated = close ? closed : donor;
-                      const channel = copy ? duplicated : yield* openedDescriptor(supplied, files);
-                      const bindings = yield* Effect.reduce(
-                          destinations,
-                          () => opened,
-                          (current, fd) => {
-                              const prior = this.#descriptor(fd, current);
-                              const combine = multios && channel !== closed && prior !== closed && (HashMap.has(current, fd) || prior.stdin._tag === 'Piped' || prior.outputs.some(Predicate.isObject));
-                              return combine ? Effect.map(this.#combine(prior, channel), (value) => HashMap.set(current, fd, value)) : Effect.succeed(HashMap.set(current, fd, channel));
-                          },
-                      );
-                      const moved = from !== undefined && source?.['move'] !== undefined ? HashMap.set(bindings, descriptorNumber(from), closed) : bindings;
-                      return { ...state, opened: moved, redirections: Chunk.append(redirections, redirect) };
-                  });
-        };
-        const expand = (state: typeof initial, { op, n, word, hdoc }: Redirect) => {
+            const append = modes.includes('append');
+            const prior = file !== undefined && (read || append) ? yield* context.#load(file, Option.some('')) : Option.some('');
+            const cursor = Symbol(destinations.join(','));
+            const duplicated = close ? closed : donor;
+            const channel: Descriptor = copy ? duplicated : { stdin: supplied, outputs: file === undefined ? [] : [{ file, append, cursor }], cursor };
+            const files = file === undefined ? context.files : HashMap.set(context.files, file, prior);
+            const current = context.with({ files, positions: copy ? context.positions : HashMap.set(context.positions, cursor, Option.some(0)) });
+            const bindings = yield* Effect.forEach(
+                destinations,
+                Effect.fnUntraced(function* (fd) {
+                    const previous = current.#descriptor(fd);
+                    const combine = multios && channel !== closed && previous !== closed && (HashSet.has(opened, fd) || previous.stdin._tag === 'Piped' || previous.outputs.some((path) => 'pipeline' in path));
+                    const binding = combine ? yield* current.#combine(previous, channel, fd) : channel;
+                    return [fd, binding] as const;
+                }),
+            );
+            const moved = from !== undefined && source?.['move'] !== undefined ? [descriptorNumber(from)] : [];
+            const positions = bindings.reduce((map, [, entry]) => (entry.cursor === undefined || entry.cursor === channel.cursor ? map : HashMap.set(map, entry.cursor, Option.some(0))), current.positions);
+            const changed = HashMap.setMany(current.descriptors, bindings);
+            return fails ? { ...state, isFailed: true } : { context: current.with({ descriptors: moved.reduce((all, fd) => HashMap.set(all, fd, closed), changed), positions }), opened: HashSet.union(opened, HashSet.make(...destinations, ...moved)), redirections: Chunk.append(redirections, redirect), isFailed: false };
+        });
+        const expand = Effect.fnUntraced(function* (state: typeof initial, redirect: Redirect) {
+            const { op, word, hdoc } = redirect;
             const body = op === RedirOperator.Hdoc || op === RedirOperator.DashHdoc;
             const subject = body ? hdoc : word;
-            const expansion = subject === null ? undefined : this.script.expand(subject, { scope: state.scope, programs: this.programs });
-            const after = { ...state, scope: expansion?.scope ?? state.scope, isFailed: Option.isSome(expansion?.failed ?? Option.none()) };
-            const fields = expansion?.fields ?? [body ? Field.known('') : Field.unknown(Origin.Unsupported())];
-            return Effect.reduce(
+            const result = subject === null ? undefined : yield* state.context.expand(subject);
+            const after = { ...state, context: result?.context ?? state.context, isFailed: Option.isSome(result?.expansion.failed ?? Option.none()) };
+            const fields = result?.expansion.fields ?? [body ? Field.known('') : Field.unknown(Origin.Unsupported())];
+            return yield* Effect.reduce(
                 fields,
                 () => after,
-                (current, field) => (current.isFailed ? Effect.succeed(current) : apply(current, op, n, field)),
+                (current, field) => (current.isFailed ? Effect.succeed(current) : apply(current, redirect, field)),
             );
-        };
+        });
         const run = Effect.reduce(
             redirs,
             () => initial,
             (state, redirect) => (state.isFailed ? Effect.succeed(state) : expand(state, redirect)),
         );
-        return redirs.length === 0 && !this.pipeStderr
-            ? Effect.succeed({ context: this, scope, redirections: [], isFailed: false })
-            : Effect.map(run, (state) => {
-                  const opened = this.pipeStderr && !state.isFailed ? HashMap.set(state.opened, '2', this.#descriptor('1', state.opened)) : state.opened;
-                  const context = this.with({ descriptors: HashMap.union(this.descriptors, opened), pipeStderr: false });
-                  return { context, scope: state.scope, redirections: Chunk.toReadonlyArray(state.redirections), isFailed: state.isFailed };
-              });
+        return Effect.map(run, ({ context, opened, redirections, isFailed }) => {
+            const pipe = this.pipeStderr && !isFailed;
+            const descriptors = pipe ? HashMap.set(context.descriptors, '2', context.#descriptor('1')) : context.descriptors;
+            const restore = (after: AnalysisContext) => {
+                const temporary = after.persistent ? HashSet.empty<string>() : opened;
+                const undo = pipe ? HashSet.add(temporary, '2') : temporary;
+                return this.restore(after, undo);
+            };
+            return { context: context.with({ descriptors, pipeStderr: false }), redirections: Chunk.toReadonlyArray(redirections), isFailed, restore };
+        });
     }
 
-    #descriptor(fd: string, opened?: AnalysisContext['descriptors']): Descriptor {
-        const key = descriptorNumber(fd);
-        const local = opened === undefined ? undefined : Option.getOrUndefined(HashMap.get(opened, key));
-        return local ?? Option.getOrElse(HashMap.get(this.descriptors, key), () => inherited);
+    restore(after: AnalysisContext, temporary: Iterable<string>): AnalysisContext {
+        const descriptors = Iterable.reduce(temporary, after.descriptors, (all, fd) => HashMap.modifyAt(all, fd, () => HashMap.get(this.descriptors, fd)));
+        const retained = () => {
+            const referenced = new Set(Iterable.flatMap(HashMap.values(descriptors), handles));
+            return HashMap.filter(after.positions, (_, id) => referenced.has(id) || HashMap.has(this.saved, id));
+        };
+        const positions = after.positions === this.positions && descriptors === this.descriptors ? this.positions : retained();
+        return after.with({ descriptors, saved: this.saved, persistent: false, positions });
     }
 
-    #combine(prior: Descriptor, next: Descriptor): Effect.Effect<Descriptor> {
+    #descriptor(fd: string): Descriptor {
+        return Option.getOrElse(HashMap.get(this.descriptors, descriptorNumber(fd)), () => inherited);
+    }
+
+    #combine(prior: Descriptor, next: Descriptor, fd: string): Effect.Effect<Descriptor> {
         const outputs = [...prior.outputs, ...next.outputs];
         const combined = Effect.zipWith(this.read(prior), this.read(next), (left, right) => Option.zipWith(left, right, String.concat));
-        return next.stdin._tag === 'Closed' ? Effect.succeed({ ...next, outputs }) : Effect.flatMap(combined, (text) => openedDescriptor({ _tag: 'Text', text }, outputs));
+        return next.stdin._tag === 'Closed' ? Effect.succeed({ ...next, outputs }) : Effect.map(combined, (text) => ({ stdin: { _tag: 'Text', text }, outputs, cursor: Symbol(fd) }));
     }
 
     // --- [INPUT]
 
     stdinAt(fd = '0'): Invocation['stdin'] {
-        return this.#descriptor(fd).stdin;
+        const { stdin, cursor } = this.#descriptor(fd);
+        return stdin._tag === 'Text' ? { ...stdin, text: this.#remaining(stdin.text, cursor) } : stdin;
+    }
+
+    #remaining(text: Option.Option<string>, cursor: symbol | undefined) {
+        return cursor === undefined ? text : Option.zipWith(text, this.#position(cursor), (value, index) => value.slice(index));
+    }
+
+    #position(cursor: symbol) {
+        return Option.flatten(HashMap.get(this.positions, cursor));
     }
 
     read(fd: string | Descriptor = '0'): Effect.Effect<Option.Option<string>> {
-        const { stdin, offset } = Predicate.isString(fd) ? this.#descriptor(fd) : fd;
+        const { stdin, cursor } = Predicate.isString(fd) ? this.#descriptor(fd) : fd;
         const contents = stdin._tag === 'File' ? this.fetch(stdin.path) : Effect.succeed(stdin._tag === 'Text' ? stdin.text : Option.none<string>());
-        return offset === undefined ? contents : Effect.zipWith(contents, Ref.get(offset), (text, start) => Option.zipWith(text, start, (value, index) => value.slice(index)));
+        return Effect.map(contents, (text) => this.#remaining(text, cursor));
     }
 
-    readAll(fd = '0'): Effect.Effect<Option.Option<string>> {
-        return Effect.tap(this.read(fd), (text) => this.consume(fd, Option.getOrUndefined(Option.map(text, String.length))));
-    }
-
-    consume(fd: string, characters: number | undefined): Effect.Effect<void> {
-        const { offset } = this.#descriptor(fd);
-        return offset === undefined ? Effect.void : Ref.update(offset, (position) => Option.zipWith(position, Option.fromUndefinedOr(characters), Number.sum));
+    consume(fd: string, characters: number | undefined): AnalysisContext {
+        const { cursor, aliases = [] } = this.#descriptor(fd);
+        const positions = aliases.reduce((all, id) => HashMap.set(all, id, Option.none<number>()), this.positions);
+        return characters === 0 ? this : this.with({ positions: cursor === undefined ? positions : HashMap.set(positions, cursor, Option.zipWith(this.#position(cursor), Option.fromUndefinedOr(characters), Number.sum)) });
     }
 
     // --- [FILES]
 
     #load(file: string, missing: Option.Option<string> = Option.none()): Effect.Effect<Option.Option<string>> {
-        return Effect.flatMap(Ref.get(this.files), (files) => Option.match(HashMap.get(files, file), { onNone: () => Effect.orElseSucceed(this.services.read(file), () => missing), onSome: Effect.succeed }));
-    }
-
-    #store(file: string, contents: Option.Option<string>, append: boolean): Effect.Effect<void> {
-        const prior = append ? this.#load(file, Option.some('')) : Effect.succeedSome('');
-        return Effect.flatMap(prior, (current) => Ref.update(this.files, HashMap.set(file, Option.zipWith(current, contents, String.concat))));
+        return Option.match(HashMap.get(this.files, file), { onNone: () => Effect.orElseSucceed(this.services.read(file), () => missing), onSome: Effect.succeed });
     }
 
     fetch(path: Field): Effect.Effect<Option.Option<string>> {
         return Option.match(Option.isNone(this.remote) ? path.text : Option.none(), { onNone: () => Effect.succeedNone, onSome: (file) => this.#load(file) });
     }
 
-    record({ arguments: args }: Invocation, printed: Option.Option<string> = Option.none()): Effect.Effect<void> {
+    #write(text: Option.Option<string>, { file, cursor, append }: Extract<Descriptor['outputs'][number], { readonly file: string }>): AnalysisContext {
+        const prior = Option.flatten(HashMap.get(this.files, file));
+        const start = Option.flatMap(Option.fromUndefinedOr(cursor), (id) => (append ? Option.map(prior, String.length) : this.#position(id)));
+        const end = Option.zipWith(start, text, (offset, output) => offset + output.length);
+        const next = Option.map(Option.all([prior, start, text]), ([contents, offset, output]) => contents.slice(0, offset).padEnd(offset, '\0') + output + contents.slice(offset + output.length));
+        return this.with({ files: HashMap.set(this.files, file, next), positions: cursor === undefined ? this.positions : HashMap.set(this.positions, cursor, end) });
+    }
+
+    record({ arguments: args }: Invocation, printed: Option.Option<string>): Effect.Effect<(context: AnalysisContext) => AnalysisContext> {
         const writes = args.writes.flatMap(({ text }) => Option.toArray(text));
         const copy = args.flags.length === 0 && Option.exists(args.input, ({ roles }) => roles.includes('copy'));
-        const stdout = this.#descriptor('1').outputs.filter(Predicate.isString);
-        const stderr = this.#descriptor('2').outputs.filter(Predicate.isString);
+        const outputs = (fd: string) => this.#descriptor(fd).outputs.filter((target) => 'file' in target);
+        const stdout = outputs('1');
+        const stderr = outputs('2');
         const captured = writes.length + stdout.length + stderr.length > 0;
-        const copied = copy && captured ? this.readAll() : Effect.succeedNone;
-        const ignored = copy && !captured ? this.consume('0', undefined) : Effect.void;
-        return Option.isSome(this.remote) || !captured
-            ? ignored
-            : Effect.flatMap(copied, (contents) => {
+        return Option.isSome(this.remote) || (!copy && !captured)
+            ? Effect.succeed(Function.identity)
+            : Effect.map(copy ? this.read() : Effect.succeedNone, (contents) => {
                   const text = Option.orElse(printed, () => contents);
                   const destinations = Option.isNone(text) ? [...stdout, ...stderr] : stdout;
-                  const files = Option.contains(text, '') ? [] : destinations;
-                  return Effect.all([...writes.map((file) => this.#store(file, contents, false)), ...files.map((file) => this.#store(file, text, true))], { discard: true });
+                  return (context: AnalysisContext) => {
+                      const files = writes.reduce((prior, file) => HashMap.set(prior, file, contents), context.files);
+                      const written = (copy ? context.consume('0', Option.getOrUndefined(contents)?.length) : context).with({ files });
+                      const possible = stdoutAndStderr.reduce((after, fd) => (after.#descriptor(fd).aliases === undefined || (fd === '2' && Option.isSome(text)) ? after : after.consume(fd, undefined)), written);
+                      return Option.contains(text, '') ? written : destinations.reduce((current, target) => current.#write(text, target), possible);
+                  };
               });
     }
 }
@@ -372,7 +457,15 @@ class AnalysisContext extends Data.Class<{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const descriptorNumber = String.replace(/^0+(?=\d)/v, '');
-const openedDescriptor = (stdin: Descriptor['stdin'], outputs: Descriptor['outputs']): Effect.Effect<Descriptor> => (stdin._tag === 'Closed' ? Effect.succeed({ stdin, outputs }) : Effect.map(Ref.make(Option.some(0)), (offset) => ({ stdin, outputs, offset })));
+const handles = ({ cursor, aliases = [], outputs }: Descriptor) => [...aliases, ...Array.fromNullishOr(cursor), ...outputs.flatMap((item) => ('file' in item ? Array.fromNullishOr(item.cursor) : []))];
+const merge = <K, V>(left: HashMap.HashMap<K, V>, right: HashMap.HashMap<K, V>, differ: (a: V | undefined, b: V | undefined) => V) =>
+    left === right
+        ? left
+        : HashMap.map(HashMap.union(left, right), (value, key) => {
+              const first = Option.getOrUndefined(HashMap.get(left, key));
+              const second = Option.getOrUndefined(HashMap.get(right, key));
+              return Equal.equals(first, second) ? value : differ(first, second);
+          });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

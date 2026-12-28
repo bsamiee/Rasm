@@ -1,5 +1,4 @@
 internal import CasePathsCore
-internal import Clocks
 internal import CustomDump
 internal import Files
 internal import Fixtures
@@ -136,7 +135,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
 
     @Test func awaitsAReportNoLongerThanAsked() async throws {
         let process = try #require(ProcessInstance(rawValue: "42@123456"))
-        let error = await #expect(throws: ProcessError.self) { try await process.crashReport(within: .seconds(5), in: folder, clock: ImmediateClock()) }
+        let error = await #expect(throws: ProcessError.self) { try await process.crashReport(within: .seconds(5), in: folder, clock: HeldClock()) }
         expectNoDifference(error?[case: \.timedOut], .seconds(5))
     }
 

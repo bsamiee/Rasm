@@ -1,4 +1,3 @@
-import { Buffer } from 'node:buffer';
 import { writeFile } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -181,11 +180,11 @@ const fork = Effect.fnUntraced(function* (request: typeof Request.Type, environm
         stderr: 'inherit',
         additionalFds: { fd3: { type: 'output' } },
     });
-    const [chunks, status] = yield* Effect.all([Stream.runCollect(handle.getOutputFd(3)), handle.exitStatus], { concurrency: 'unbounded' });
-    const hasExited = status._tag === 'Exited' && status.code === 0;
-    const exitMessage = `Vitest runner did not exit successfully (${status._tag === 'Exited' ? status.code : status.signal})`;
-    const outcome = yield* Effect.try({ try: (): unknown => deserialize(Buffer.concat(chunks)), catch: (cause) => new Cause.UnknownError(cause, hasExited ? 'Vitest runner did not return a readable result' : exitMessage) }).pipe(Effect.flatMap(decodeOutcome));
-    return hasExited || !outcome.success ? outcome : { ...outcome, success: false, terminalOutput: exitMessage };
+    const [bytes, status] = yield* Effect.all([Stream.mkUint8Array(handle.getOutputFd(3)), handle.exitStatus], { concurrency: 'unbounded' });
+    const termination = status._tag === 'Exited' ? status.code : status.signal;
+    const exitMessage = termination === 0 ? undefined : `Vitest runner did not exit successfully (${termination})`;
+    const outcome = yield* Effect.try({ try: (): unknown => deserialize(bytes), catch: (cause) => new Cause.UnknownError(cause, exitMessage ?? 'Vitest runner did not return a readable result') }).pipe(Effect.flatMap(decodeOutcome));
+    return outcome.success && exitMessage !== undefined ? { ...outcome, success: false, terminalOutput: exitMessage } : outcome;
 }, Effect.scoped);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

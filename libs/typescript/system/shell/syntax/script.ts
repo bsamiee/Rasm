@@ -1,6 +1,6 @@
 import { Array, Data, type Effect, Formatter, Function, Inspectable, Option, Redactable, Redacted } from 'effect';
 import type { CommandLine } from 'effect/process';
-import type { CallExpr, DblQuoted, Node, ShPrinterOptions, Stmt, Word, WordPart } from 'sh-syntax';
+import type { CallExpr, Node, ShPrinterOptions, Stmt, Word, WordPart } from 'sh-syntax';
 import type { Invocation } from '#/analysis/invocation';
 import type { ShellError } from '#/errors';
 import { Expansion } from '#/evaluation/expansion';
@@ -17,10 +17,10 @@ class Script extends Data.Class<{
     readonly redacted: readonly { readonly start: number; readonly end: number; readonly secret: Redacted.Redacted<unknown> }[];
     readonly scope: Scope;
     readonly tree: Tree;
-    readonly split: (node: Word | DblQuoted) => Option.Option<Word>;
+    readonly split: Parameters<typeof Expansion.of>[1]['split'];
     readonly invocations: Effect.Effect<readonly Invocation[], ShellError>;
     readonly after: Effect.Effect<Option.Option<Scope>, ShellError>;
-    readonly edit: (edits: Parameters<Editor['apply']>[0]) => Effect.Effect<Script, ShellError>;
+    readonly edit: (edits: Parameters<typeof Editor.apply>[1]) => Effect.Effect<Script, ShellError>;
     readonly format: (options?: ShPrinterOptions) => Effect.Effect<Script, ShellError>;
 }> {
     // --- [COMMAND]
@@ -48,21 +48,17 @@ class Script extends Data.Class<{
 
     // --- [EXPANSION]
 
+    readonly #reading = { scope: this.scope, split: this.split, secret: this.isRedacted ? (part: WordPart) => this.redacted.some(({ start, end }) => this.tree.start(part) < end && this.tree.end(part) > start) : Function.constFalse };
+
     expand(word: Word, reading: Reading = {}): Expansion {
-        return Expansion.of(word, { ...this.#read(reading), role: this.tree.role(word) });
+        return Expansion.of(word, { ...this.#reading, ...reading, role: this.tree.role(word) });
     }
 
     calculate(node: Parameters<typeof Expansion.calculate>[0], reading: Reading = {}): Expansion {
-        return Expansion.calculate(node, this.#read(reading));
+        return Expansion.calculate(node, { ...this.#reading, ...reading });
     }
 
     readonly texts = Function.memoize((node: Node): readonly string[] => this.tree.reach(node).flatMap((link) => (link.node.type === 'Word' ? Option.toArray(this.expand(link.node).text) : [])));
-
-    #read({ scope = this.scope, programs = new Map<Node, readonly string[]>() }: Reading) {
-        const { redacted, split, tree } = this;
-        const secret = this.isRedacted ? (part: WordPart) => redacted.some(({ start, end }) => tree.start(part) < end && tree.end(part) > start) : Function.constFalse;
-        return { scope, programs, split, secret };
-    }
 
     // --- [DISPLAY]
 

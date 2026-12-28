@@ -1,6 +1,5 @@
 public import AccessibilityControl
 internal import Algorithms
-internal import AppKit
 public import CoreGraphics
 internal import Encoding
 public import Foundation

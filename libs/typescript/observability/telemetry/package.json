@@ -12,6 +12,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./fiber-waits": "./fiber-waits.ts",
         "./logs/file": "./logs/file.ts",
         "./logs/system": "./logs/system.ts",
         "./metrics/observable": "./metrics/observable.ts",

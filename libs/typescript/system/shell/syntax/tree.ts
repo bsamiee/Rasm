@@ -1,5 +1,5 @@
 import { Array, Data, Function, Iterable, Match, Option } from 'effect';
-import { BinTestOperator, type CmdSubst, createSourceIndex, type File, type Node, type ProcSubst, type Redirect, RedirOperator, type Stmt, UnTestOperator, walk, type Word, type WordPart } from 'sh-syntax';
+import { BinTestOperator, createSourceIndex, type File, type Node, type Redirect, RedirOperator, type Stmt, UnTestOperator, walk, type Word, type WordPart } from 'sh-syntax';
 import { Scope } from '#/evaluation/scope';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -56,14 +56,11 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: Ret
     }
 
     reach(node: Node): readonly Link[] {
-        const visit = (link: Link): Iterable<Link> => Iterable.prepend(isSubstitution(link.node) ? [] : Iterable.flatMap(this.#childrenOf(link.node), visit), link);
+        const visit = (link: Link): Iterable<Link> => Iterable.prepend(link.node.type === 'CmdSubst' || link.node.type === 'ProcSubst' ? [] : Iterable.flatMap(this.#childrenOf(link.node), visit), link);
         return Array.fromIterable(Iterable.flatMap(Array.fromNullishOr(this.link(node)), visit));
     }
 
-    readonly reads = Function.memoize((node: Node): { readonly names: readonly string[]; readonly substitutions: readonly (CmdSubst | ProcSubst)[] } => {
-        const nodes = this.reach(node);
-        return { names: nodes.flatMap(readNames), substitutions: nodes.flatMap((link) => (isSubstitution(link.node) ? [link.node] : [])) };
-    });
+    readonly reads = Function.memoize((node: Node) => this.reach(node).flatMap(readNames));
 
     siblings(stmt: Stmt): Option.Option<readonly Stmt[]> {
         return Option.map(
@@ -137,7 +134,6 @@ const indexLinks = (syntax: File) => {
     });
     return links;
 };
-const isSubstitution = (node: Node): node is CmdSubst | ProcSubst => node.type === 'CmdSubst' || node.type === 'ProcSubst';
 
 // --- [REFERENCES]
 
@@ -157,6 +153,7 @@ const roleIn = Match.type<Pick<Link, 'node' | 'parent' | 'prop'> | undefined>().
     Match.withReturnType<'Argument' | 'Assignment' | 'Declared' | 'Evaluated' | 'Operand' | 'Pattern' | 'Redirect' | 'Regex'>(),
     Match.when({ parent: { type: 'Assign' }, prop: 'value' }, ({ parent }) => (parent.naked ? 'Declared' : 'Assignment')),
     Match.when({ parent: { type: 'CallExpr', args: isDeclaring }, node: isAssigning }, () => 'Assignment'),
+    Match.when({ parent: { type: 'ArrayElem', index: Match.defined }, prop: 'value' }, () => 'Assignment'),
     Match.whenOr({ parent: { type: 'ArrayElem' }, prop: 'value' }, { parent: { type: 'WordIter' }, prop: 'items' }, { parent: { type: 'CallExpr' } }, () => 'Argument'),
     Match.whenOr({ parent: { type: 'CaseItem' } }, { parent: { type: 'BinaryTest', op: Match.is(BinTestOperator.TsMatch, BinTestOperator.TsMatchShort, BinTestOperator.TsNoMatch) }, prop: 'y' }, () => 'Pattern'),
     Match.when({ parent: { type: 'BinaryTest', op: BinTestOperator.TsReMatch }, prop: 'y' }, () => 'Regex'),

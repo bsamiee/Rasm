@@ -13,7 +13,7 @@ import { InstalledShell } from '#/installed-shell';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class SeededFolder extends Context.Service<SeededFolder>()('@rasm/test-shell/programs/usage-overrides.test/SeededFolder', {
+class SeededFolder extends Context.Service<SeededFolder>()('@rasm/test-shell/programs/lookup.test/SeededFolder', {
     make: Effect.gen(function* () {
         const [fs, path, installedShell, searched] = yield* Effect.all([FileSystem.FileSystem, Path.Path, InstalledShell, Config.String('PATH')]);
         const template = yield* fs.makeTempDirectoryScoped();
@@ -71,8 +71,8 @@ printf -- '--- g\n+++ g\n@@ -1 +1 @@\n-x d/g\n+y\n' > s/p.diff`;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const bundled = Struct.pick(catalog, ['version', 'groups']);
-const exportedSwitch = `echo '{"Name":"rm","LocalFlags":[{"Shorthand":"Z","Type":"bool"}]}'`;
-const xargsExport = (spelling: string) => `echo '{"Name":"xargs","LocalFlags":[{"Shorthand":"${spelling}","Type":"string"}]}'`;
+const switchSpec = "echo 'name: rm\nflags:\n  -Z: Test switch'";
+const xargsSpec = (spelling: string) => `echo 'name: xargs\nflags:\n  -${spelling}=: Placeholder'`;
 const readBeside = Effect.fnUntraced(function* (source: string, carapace?: { readonly program: string; readonly body: string; readonly version?: string | undefined; readonly groups?: readonly string[] | undefined; readonly mode?: number | undefined; readonly overlay?: string }) {
     const [fs, path, spawner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
     const folder = yield* fs.makeTempDirectoryScoped();
@@ -82,7 +82,7 @@ const readBeside = Effect.fnUntraced(function* (source: string, carapace?: { rea
             const definition = path.join(folder, `${program}.yaml`);
             yield* UndefinedOr.match(overlay, { onUndefined: () => Effect.void, onDefined: (text) => fs.writeFileString(definition, text) });
             const list = Formatter.formatJson({ [program]: groups.map((group, index) => (index === 0 && overlay !== undefined ? { group, overlay: definition } : { group })) });
-            yield* fs.writeFileString(path.join(folder, 'carapace'), `#!/bin/sh\ncase "$*" in --version) echo '${version}' ;; --list) echo '${list}' ;; '${program} export') ${body} ;; esac\n`, { mode });
+            yield* fs.writeFileString(path.join(folder, 'carapace'), `#!/bin/sh\ncase "$*" in --version) echo '${version}' ;; --list) echo '${list}' ;; '${program} spec') ${body} ;; esac\n`, { mode });
         }),
     });
     const isolatedSpawner = ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.isStandardCommand(command) ? ChildProcess.setEnv(command, { PATH: folder, HOME: folder }) : command));
@@ -107,9 +107,9 @@ it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
         { name: 'without carapace', source: 'rm -d paper' },
         { name: 'with the catalog version and groups', source: 'rm -d paper', carapace: { program: 'rm', ...bundled, body: 'exit 3' } },
         { name: 'with carapace missing the program', source: 'rm -d paper', carapace: { program: 'mv', body: 'exit 3' } },
-        { name: 'with an empty export', source: 'rm -d paper', carapace: { program: 'rm', body: 'echo' } },
-        { name: 'with an export from another version', source: 'rm -Z paper', carapace: { program: 'rm', body: exportedSwitch } },
-        { name: 'with an export from different groups', source: 'rm -Z paper', carapace: { program: 'rm', version: catalog.version, body: exportedSwitch } },
+        { name: 'with an empty spec', source: 'rm -d paper', carapace: { program: 'rm', body: 'echo' } },
+        { name: 'with a spec from another version', source: 'rm -Z paper', carapace: { program: 'rm', body: switchSpec } },
+        { name: 'with a spec from different groups', source: 'rm -Z paper', carapace: { program: 'rm', version: catalog.version, body: switchSpec } },
     ])(
         'recognizes the switch in $source $name',
         Effect.fnUntraced(function* ({ source, carapace }) {
@@ -137,9 +137,9 @@ it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
     );
 
     suite.effect.each([
-        { name: 'an export that exits nonzero', body: 'echo refused >&2; exit 3', subject: 'carapace rm export' },
-        { name: 'malformed export JSON', body: "echo '{not json'", subject: 'carapace rm export' },
-        { name: 'a pflag without a spelling', body: `echo '{"Name":"rm","LocalFlags":[{"Type":"bool"}]}'`, subject: 'carapace rm export' },
+        { name: 'a spec that exits nonzero', body: 'echo refused >&2; exit 3', subject: 'carapace rm spec' },
+        { name: 'malformed YAML', body: "echo 'name: [rm'", subject: 'carapace rm spec' },
+        { name: 'a flag without a spelling', body: 'echo \'name: rm\nflags:\n  "-": Test switch\'', subject: 'carapace rm spec' },
         { name: 'a binary the filesystem refuses to execute', body: ':', mode: 0o644, subject: 'carapace --version --list' },
     ])(
         'names the failed operation for $name',
@@ -153,14 +153,9 @@ it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
     );
 
     suite.effect(
-        'binds a clustered pflag switch, network, Boolean list and optional mode by their exported arity',
+        'binds clustered flags, repeatable values and an optional mode from the installed spec',
         Effect.fnUntraced(function* () {
-            const call = Result.getOrThrow(
-                yield* readBeside('rm -YZ 192.0.2.0/24 --toggles true,false --mode=fast --mode paper', {
-                    program: 'rm',
-                    body: `echo '{"Name":"rm","LocalFlags":[{"Shorthand":"Y","Type":"boolfunc","NoOptDefVal":"true"},{"Shorthand":"Z","Type":"ipNet"},{"Longhand":"toggles","Type":"boolSlice"},{"Longhand":"mode","Type":"string","NoOptDefVal":"auto"}]}'`,
-                }),
-            );
+            const call = Result.getOrThrow(yield* readBeside('rm -YZ 192.0.2.0/24 --toggles true,false --mode=fast --mode paper', { program: 'rm', body: "echo 'name: rm\nflags:\n  -Y: Enabled\n  -Z=: Network\n  --toggles=*: Toggle list\n  --mode?: Optional mode'" }));
             const values = (flag: string) => call.flagValues(flag).map(({ text }) => Option.getOrThrow(text));
             assert.isTrue(call.hasFlag('-Y'));
             assert.deepStrictEqual(values('-Z'), ['192.0.2.0/24']);
@@ -176,7 +171,7 @@ it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
     ])(
         'substitutes or appends input for $source when xargs declares -J',
         Effect.fnUntraced(function* ({ source, args }) {
-            const call = Result.getOrThrow(yield* readBeside(source, { program: 'xargs', body: xargsExport('J') }));
+            const call = Result.getOrThrow(yield* readBeside(source, { program: 'xargs', body: xargsSpec('J') }));
             assert.deepStrictEqual(
                 call.flagValues('-J').map(({ text }) => Option.getOrThrow(text)),
                 ['X'],
@@ -191,7 +186,7 @@ it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
     suite.effect(
         'keeps -J unbound when the installed xargs declares -I',
         Effect.fnUntraced(function* () {
-            const call = Result.getOrThrow(yield* readBeside('xargs -J X rec before X after', { program: 'xargs', body: xargsExport('I') }));
+            const call = Result.getOrThrow(yield* readBeside('xargs -J X rec before X after', { program: 'xargs', body: xargsSpec('I') }));
             assert.isTrue(call.arguments.ambiguous);
             assert.deepStrictEqual(call.flagValues('-J'), []);
         }),

@@ -1,27 +1,31 @@
-import { assert, describe, it } from '@effect/vitest';
-import { assertNone, assertSome } from '@effect/vitest/utils';
+import { constants } from 'node:os';
+import { assert, it } from '@effect/vitest';
 import { Signal } from '@rasm/process/signal';
-import { Schema } from 'effect';
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const decode = Schema.decodeOption(Signal);
-const encode = Schema.encodeSync(Signal);
+import { Array, Schema, Struct } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('Signal', () => {
-    it.each([
-        { input: ' \tsIgTeRm\r\n', signal: 'SIGTERM', word: 'TERM' },
-        { input: 'usr2', signal: 'SIGUSR2', word: 'USR2' },
-        { input: 'SIGINFO', signal: 'SIGINFO', word: 'INFO' },
-        { input: 'stkflt', signal: 'SIGSTKFLT', word: 'STKFLT' },
-    ] as const)('normalizes $signal and encodes it as $word', ({ input, signal, word }) => {
-        assertSome(decode(input), signal);
-        assert.strictEqual(encode(signal), word);
-    });
+it('accepts local and remote signal names with or without SIG and sends the short name', () => {
+    const signals = Array.dedupe([...Struct.keys(constants.signals), 'SIGBREAK', 'SIGINFO', 'SIGSTKFLT'] as const);
+    const words = signals.map((signal) => signal.slice(3));
+    const decode = Schema.decodeSync(Signal);
+    const encode = Schema.encodeSync(Signal);
 
-    it.each(['', 'SIG', 'SIGSIGTERM', '9', 'SIG TERM', 'SIGTERM@vendor', '__proto__'])('refuses %j', (input) => {
-        assertNone(decode(input));
-    });
+    assert.deepStrictEqual(
+        signals.map((name) => decode(` \t${name.toLowerCase()}\r\n`)),
+        signals,
+    );
+    assert.deepStrictEqual(
+        words.map((name) => decode(name)),
+        signals,
+    );
+    assert.deepStrictEqual(
+        signals.map((signal) => encode(signal)),
+        words,
+    );
+});
+
+it('rejects incomplete, numeric and qualified names', () => {
+    const decode = Schema.decodeOption(Signal);
+    assert.deepStrictEqual(Array.getSomes(['', 'SIG', 'SIGSIGTERM', '9', 'SIG TERM', 'SIGTERM@vendor', '__proto__'].map((name) => decode(name))), []);
 });

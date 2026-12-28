@@ -48,7 +48,7 @@ Every hook has a budget of its own time per dispatch, which `next.budget` states
 - Work that outlives its hook goes to `Engine.session.waitUntil(effect, { label })`, which holds the session open until it ends and prints a failure
 - Synchronous stretches of seconds block every plugin's hooks, as one worker runs them all
 - `/clear` and `--resume` keep the runtime and its layers, so a service holding session facts resets them with `Engine.session.onEnd` in its `make`
-  - `onEnd((reason) => effect)` runs before every end of the session, `/clear` and `--resume` included
+  - `onEnd(({ sessionId, reason }) => effect)` runs before every end of the session, `/clear` and `--resume` included
   - `onCompact((trigger) => effect)` runs after each compaction of the main conversation, never after one skipped, precomputed, or of an agent
 - Module variables start over on every reload of the mod, and state that must survive goes in `Store`
 
@@ -128,6 +128,8 @@ Services a mod adds to its `layer`, each from `@rasm/claude-mods/session/<file>`
   - Beside `ToolCalls.layer` it adds the programs and file changes of each Bash command to its record
   - `Bash.Programs` describes the flags and subcommands of programs the shell library does not know
   - Plugins using it hold the parser at `hooks/main.wasm`, which the library's Vite plugin copies in
-- `DetachedProcesses.layer` (`detached-processes`) runs programs that outlive a reload: `start`, `find`, `claim`, `wait`, `kill`, `stop`
-  - Programs end with their session, and those of a session that is gone end at the next start
+- `DetachedProcesses.layer` (`detached-processes`) runs programs that survive a reload
+  - `start` reserves a session key. Use `list` or `find` to discover a running program and `claim` to take ownership after a reload
+  - `wait` returns the exit status. `kill` sends a signal. `stop` ends the program and its workers. `release` leaves the program running independently
+  - Session end cancels pending launches and stops owned programs. `stopSession` can select programs by key. `reconcile` finishes pending cleanup and stops orphaned programs
 - `EngineLanguageModel.layer(options)` (`engine-language-model`) is Effect's `LanguageModel` over the session: a named `model`, or a fork of the conversation

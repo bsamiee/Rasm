@@ -1,9 +1,8 @@
-import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { chmod, copyFile, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { arch, execPath, platform, version } from 'node:process';
-import { text } from 'node:stream/consumers';
+import { layer } from '@effect/platform-node/NodeServices';
+import { runProcess } from '@rasm/process/run';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { singleExecutable } from '@rasm/vite/single-executable';
 import { Effect, Glob, Schema, Stream } from 'effect';
@@ -52,14 +51,15 @@ test.for([
     { packed: 'a Node a variable names', option: () => ({ node: { env: 'PACKAGED_NODE' } }), variables: (node: string) => ({ PACKAGED_NODE: node }), identity: 'v99.1.0' },
     { packed: 'the running Node where that variable is unset', option: () => ({ node: { env: 'PACKAGED_NODE' } }), variables: () => ({}), identity: `${version}${platform}${arch}` },
     { packed: 'the running Node', option: () => ({}), variables: () => ({}), identity: `${version}${platform}${arch}` },
-])('keys a cached build by the version of $packed, and starts no other Node', async ({ option, variables, identity }, { project: { top, add } }) => {
+])('keys a cached build by the version of $packed, and starts no other Node', async ({ option, variables, identity }, { project: { top, add }, signal }) => {
     await add({ '../../other node/node': '#!/bin/sh\necho v99.1.0\n' });
     const node = join(top, 'other node', 'node');
     await chmod(node, 0o755);
     const { nx } = decodeApi(singleExecutable({ ...PROGRAM, ...option(node) }).api);
-    const printed = nx.inputs.flatMap(({ runtime = [] }) => runtime).map((command) => execFileSync('/bin/sh', ['-c', command], { env: { PATH: '', ...variables(node) }, encoding: 'utf-8' }));
+    const commands = nx.inputs.flatMap(({ runtime = [] }) => runtime);
+    const printed = await Effect.runPromise(Effect.forEach(commands, (command) => runProcess(['/bin/sh', '-c', command], { env: { PATH: '', ...variables(node) }, extendEnv: false, detached: false })).pipe(Effect.provide(layer)), { signal });
 
-    expect(printed).toStrictEqual([`${identity}\n`]);
+    expect(printed.map(({ stdout }) => stdout)).toStrictEqual([`${identity}\n`]);
 });
 
 test('refuses hidden source maps', async ({ project: { bundle } }) => {
@@ -78,13 +78,12 @@ test('builds an executable from the Node a variable names, finished by the given
     const log = await readFile(join(root, 'node.exe.log'), 'utf-8');
     await copyFile(executable, elsewhere);
     await rm(root, { recursive: true });
-    const started = spawn(elsewhere, { cwd: top, env: { TMPDIR: top }, signal, stdio: ['ignore', 'pipe', 'inherit'] });
-    const [printed] = await Promise.all([text(started.stdout), once(started, 'close')]);
+    const { stdout } = await Effect.runPromise(runProcess([elsewhere], { cwd: top, env: { TMPDIR: top }, extendEnv: false, detached: false, stderr: 'inherit' }).pipe(Effect.provide(layer)), { signal });
     const compiled = await readdir(join(top, 'node-compile-cache'), { recursive: true, withFileTypes: true });
 
     expect(log).toBe('started\n');
     expect(outputFiles).toStrictEqual(['greeting.exe']);
     expect(mode & 0o777).toBe(0o700);
-    expect(printed).toBe('a packaged message 0080ff\n');
+    expect(stdout).toBe('a packaged message 0080ff\n');
     expect(compiled.filter((entry) => entry.isFile())).toHaveLength(2);
 });
