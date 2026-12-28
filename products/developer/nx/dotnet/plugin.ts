@@ -134,7 +134,8 @@ const plugin = Plugin({
                     const releases = Array.flatMapNullishOr(unreleased.reachable([node]), Struct.get('releases'));
                     const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
                     const produced = (paths: readonly string[]) => Array.match(Array.dedupe(paths), { onEmpty: Array.empty<{ dependentTasksOutputFiles: string; transitive: boolean }>, onNonEmpty: (globs) => [{ dependentTasksOutputFiles: globs.length === 1 ? globs[0] : `{${globs.join(',')}}`, transitive: true }] });
-                    const nativeInputs = produced(closure.flatMap(Struct.get('nativeAssets')).map(literal));
+                    const nativeAssets = closure.flatMap(Struct.get('nativeAssets'));
+                    const nativeInputs = nativeAssets.length > 0 ? produced(['**/bindings/*.digest', ...nativeAssets.flatMap((file) => [literal(file), literal(`${file}.digest`)])]) : [];
                     const content = node.nativeContent.map((folder) => ({ target: buildName, projects: [posix.basename(folder)], configuration: posix.basename(posix.dirname(folder)) }));
                     const archives = platform === 'darwin' && node.nativeRuntimes.includes('darwin') ? Array.dedupe(node.implicit.map(Struct.get('name'))) : [];
                     const packers = Array.intersection(['darwin', 'linux'] as const, node.nativeRuntimes).slice(0, 1);
@@ -154,9 +155,10 @@ const plugin = Plugin({
                     const compileFiles = [...node.inputs, ...compiles.flatMap(Struct.get('supplied'))];
                     const assembles = node.implicit.some(Struct.get('copied')) || linked.some((reference) => reference.linked && reference.copied);
                     const isConfigured = ({ configuration }: (typeof node.implicit)[number]) => configuration !== '';
-                    const natives = assembles && node.platforms.some((system) => system === platform) ? Array.dedupeWith(closure.flatMap(Struct.get('implicit')).filter(isConfigured), (left, right) => left.name === right.name) : [];
+                    const nativeBuilds = (projects: typeof closure) => Array.dedupeWith(projects.flatMap(Struct.get('implicit')).filter(isConfigured), (left, right) => left.name === right.name).map(({ name, configuration }) => ({ target: buildName, projects: [name], configuration }));
+                    const natives = assembles && (node.platforms.length === 0 || node.platforms.some((system) => system === platform)) ? nativeBuilds(closure) : [];
                     const unconfigured = [...linked.map(({ target }) => target.name), ...node.implicit.filter(Predicate.not(isConfigured)).map(Struct.get('name'))];
-                    const prerequisites = [...(content.length > 0 || node.implicit.some(isConfigured) ? unconfigured.map((name) => ({ target: buildName, projects: [name] })) : [`^${buildName}`]), ...natives.map(({ name, configuration }) => ({ target: buildName, projects: [name], configuration }))];
+                    const prerequisites = [...(content.length > 0 || node.implicit.some(isConfigured) ? unconfigured.map((name) => ({ target: buildName, projects: [name] })) : [`^${buildName}`]), ...natives];
                     const build = node.publishable ? (['-t:Publish', '-p:_IsPublishing=true'] as const) : (['-t:Build'] as const);
                     const hosted = node.testHost !== null;
                     const guest = platform === 'darwin' && node.testHost === 'rhino' && node.platforms.includes('win32') && selected(node, 'Headless') !== undefined;
@@ -345,7 +347,7 @@ const plugin = Plugin({
                                                           [...assembleInputs('default', '{projectRoot}/README.md'), ...produced(node.nativeContent.map((folder) => posix.join(literal(folder), '**/*'))), ...(archives.length > 0 ? [{ dependentTasksOutputFiles: '**/*.mtl4archive' }] : [])],
                                                           ({ configuration, packed }) => ({ command: ['msbuild', '-t:Pack', '-p:_IsPacking=true', '-p:NoBuild=true', `-p:Configuration=${configuration}`], outputs: [posix.join(escapeGlob(packed || node.root), '*.nupkg')] }),
                                                       ),
-                                                      dependsOn: [buildName, ...content, ...(archives.length > 0 ? [{ projects: archives, target: context.targetName('archive') }] : [])],
+                                                      dependsOn: [buildName, ...(node.nativeAssets.length > 0 ? nativeBuilds([node]) : []), ...content, ...(archives.length > 0 ? [{ projects: archives, target: context.targetName('archive') }] : [])],
                                                       metadata: { description: `Packs ${node.name} into a NuGet package` },
                                                   },
                                               },

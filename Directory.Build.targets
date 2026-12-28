@@ -145,6 +145,9 @@
     </ItemGroup>
 
     <ItemGroup Label="Native Assets">
+        <_BoundLibrary Include="@(BindingHeader->HasMetadata('LibraryPath')->WithoutMetadataValue('LibraryScope', 'System')->'%(LibraryPath)'->Distinct())" />
+        <NativeLibrary Update="@(_BoundLibrary)" BindingDigest="$(_BindingOutputDir)%(_BoundLibrary.MethodClassName).digest" />
+        <NxOutput Include="@(NativeLibrary->HasMetadata('BindingDigest')->'%(BindingDigest)')" />
         <NativeLibrary Update="@(NativeLibrary)" NxImplicitDependency="$([MSBuild]::ValueOrDefault('%(NxImplicitDependency)', '%(Identity)'))" RuntimeIdentifiers="$([MSBuild]::ValueOrDefault('%(RuntimeIdentifiers)', '$(NativeRuntimeIdentifiers)'))" PipelineArchive="%(Identity).mtl4archive" />
         <_NativeFile Include="@(NativeLibrary->'%(NxImplicitDependency)/lib%(Identity).dylib')" RuntimeIdentifier="$(MacOSRuntimeIdentifier)" />
         <_NativeFile Include="@(NativeLibrary->'%(NxImplicitDependency)/lib%(Identity).so')" RuntimeIdentifier="linux-arm64" />
@@ -197,6 +200,8 @@
         <ItemGroup Condition="'$(_RunsHere)' == 'true'">
             <_LoadedNativeAsset Include="@(NativeAsset);@(_ReferencedNativeAsset)" />
             <_RuntimeNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->Distinct())" />
+            <_BoundNativeAsset Include="@(_RuntimeNativeAsset->HasMetadata('BindingDigest'))" />
+            <_BoundNativeAsset Include="@(_ReferencedNativeAsset->HasMetadata('BindingDigest')->Exists())" Exclude="@(_RuntimeNativeAsset)" Condition="'$(PlugInId)' != '' and '$(_IsPublishing)' == 'true'" />
         </ItemGroup>
         <Error Condition="'@(_RuntimeNativeAsset)' != '' and !Exists('%(_RuntimeNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_RuntimeNativeAsset.FullPath), which nx build %(_RuntimeNativeAsset.NxImplicitDependency) -c $(NativePreset) writes" />
         <ItemGroup>
@@ -210,11 +215,17 @@
 
     <Target Name="PackNativeAssets" Condition="'@(NativeAsset)' != ''">
         <ItemGroup>
+            <_BoundNativeAsset Include="@(NativeAsset->HasMetadata('BindingDigest'))" />
             <NativeAsset Include="@(NativeAsset->WithMetadataValue('Extension', '.dylib')->HasMetadata('PipelineArchive')->'%(RootDir)%(Directory)%(PipelineArchive)'->Exists())" />
             <TfmSpecificPackageFile Include="@(NativeAsset)" PackagePath="runtimes/%(NativeAsset.RuntimeIdentifier)/native/" />
             <_MissingNativeAsset Include="@(NativeAsset)" Condition="!Exists('%(NativeAsset.FullPath)')" />
         </ItemGroup>
         <Error Condition="'@(_MissingNativeAsset)' != ''" Text="$(MSBuildProjectName) packs a library for each system it runs on and lacks @(_MissingNativeAsset->'%(FullPath), which nx build %(NxImplicitDependency) writes on %(RuntimeIdentifier)', ' and ')" />
+    </Target>
+
+    <Target Name="CompareNativeInterfaces" BeforeTargets="_CopyFilesMarkedCopyLocal" AfterTargets="PackNativeAssets" Condition="'@(_BoundNativeAsset)' != ''">
+        <Error Condition="'$([System.IO.File]::ReadAllText(`%(_BoundNativeAsset.FullPath).digest`).Trim())' != '$([System.IO.File]::ReadAllText(`%(_BoundNativeAsset.BindingDigest)`).Trim())'"
+            Text="%(_BoundNativeAsset.FullPath) was built from different headers than %(_BoundNativeAsset.BindingDigest) records. Rebuild %(_BoundNativeAsset.NxImplicitDependency) for %(_BoundNativeAsset.RuntimeIdentifier) before copying or packing it." />
     </Target>
 
     <Target Name="FetchFiles" BeforeTargets="CoreCompile" Condition="'@(FetchedFile)' != '' and '$(DesignTimeBuild)' != 'true'">

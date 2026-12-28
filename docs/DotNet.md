@@ -320,7 +320,8 @@ Inference rules:
 - Nx looks up a dependent whose references on disk give a cached key first, so an edit inside a method body builds its own project alone
 - Builds that copy references or native libraries, and packs, hash the sources of the projects below them
 - Bindings hash the headers they read, so an edit in a native source leaves library builds cached
-- Off macOS a library compiles without its native build, and each project copying it waits for the `Configuration` its `NxImplicitDependency` states
+- Off macOS a library compiles without its native build. Projects copying or packing a native library wait for the `Configuration` its `NxImplicitDependency` states
+- ClangSharp writes each binding set’s header digest without reading a native binary. Nx keeps the digest with the generated sources. Before copying a bound library or packing it for NuGet, MSBuild compares its adjacent `.digest` with the binding set’s digest. The binding still checks the interface of the library it loads
 - Projects of other systems alone compile here and copy no native library
 - Libraries the SDK calls RID-agnostic leave the platform out of `build` and `check` keys, so Linux and macOS share them
 - Projects with a native dependency, a platform limit or an OS test in their own file keep it

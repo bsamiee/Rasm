@@ -109,13 +109,11 @@
             <_PublishedHeader Include="@(BindingHeader->WithMetadataValue('MethodClassName', '$(_BindingClass)'))" Condition="'@(_PublishedHeader)' == ''" />
         </ItemGroup>
         <PropertyGroup>
-            <_BoundLibrary>@(_BindingLibrary->'lib%(LibraryPath)')</_BoundLibrary>
             <_InterfaceDigestCommand Condition="'@(_BindingLibrary)' != ''">cmake -Dinterface_headers:STRING=&quot;@(_PublishedHeader->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot; -Dinterface_output:STRING=%(Identity).interface') &quot;-Dinterface_content:STRING=@digest@\n@header_lines@&quot; -P &quot;$(_InterfaceDigestScript)&quot;</_InterfaceDigestCommand>
             <_InterfaceDigestCommand Condition="$([MSBuild]::IsOSUnixLike())">$(_InterfaceDigestCommand.Replace('$', '\$'))</_InterfaceDigestCommand>
         </PropertyGroup>
         <ItemGroup>
             <_InterfaceJob Include="@(_BindingLibrary)" Command="$(_InterfaceDigestCommand)" />
-            <_BuiltDigestFile Include="@(NativeAsset->WithMetadataValue('Filename', '$(_BoundLibrary)')->WithMetadataValue('Preset', '')->'%(FullPath).digest'->Exists())" MethodClassName="%(_BindingLibrary.MethodClassName)" />
         </ItemGroup>
     </Target>
 
@@ -251,7 +249,7 @@
     </Target>
 
     <Target Name="WriteInterfaceDigest" DependsOnTargets="ListInterfaceHeaders" Condition="'@(_InterfaceJob)' != ''"
-            Inputs="@(_PublishedHeader);@(_InterfaceHeader);@(_BuiltDigestFile);@(_InterfaceJob->'$(_BindingOutputDir)%(Identity).inputs');$(_BindingOutputDir)%(MethodClassName).interface;$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs;$(MSBuildThisFileFullPath);$(_InterfaceDigestScript)"
+            Inputs="@(_PublishedHeader);@(_InterfaceHeader);@(_InterfaceJob->'$(_BindingOutputDir)%(Identity).inputs');$(_BindingOutputDir)%(MethodClassName).interface;$(_BindingOutputDir)%(MethodClassName).InterfaceDigest.g.cs;$(MSBuildThisFileFullPath);$(_InterfaceDigestScript)"
             Outputs="$(_BindingOutputDir)%(MethodClassName).digest">
         <Error Condition="'@(_InterfaceJob->WithMetadataValue(`IncludeDirectory`, ``))' != ''" Text="$(MSBuildProjectName) binds library set @(_InterfaceJob) without IncludeDirectory, which must equal the HEADERS file set BASE_DIRS of its native library for its interface digest to match that library" />
         <Exec Command="%(_InterfaceJob.Command)" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" />
@@ -260,10 +258,6 @@
             <_DigestScope>@(_InterfaceJob->'%(LibraryScope)')</_DigestScope>
             <_DigestShared Condition="'$(_DigestScope)' == 'Process'">, shared: true</_DigestShared>
         </PropertyGroup>
-        <ReadLinesFromFile File="@(_BuiltDigestFile)" Condition="'@(_BuiltDigestFile)' != ''">
-            <Output TaskParameter="Lines" PropertyName="_BuiltDigest" />
-        </ReadLinesFromFile>
-        <Error Condition="'$(_BuiltDigest)' != '' and !$(_BuiltDigest.Equals('$(_InterfaceDigest)', StringComparison.OrdinalIgnoreCase))" Text="@(_BuiltDigestFile->'%(RootDir)%(Directory)%(Filename)') was built from older headers than $(MSBuildProjectName) binds, and nx build @(_BuiltDigestFile->'%(NxImplicitDependency)') writes the newer one" />
         <ItemGroup>
             <_DigestLine Include="using Rasm.ClangSharp%3B" Condition="'$(_DigestScope)' != 'System'" />
             <_DigestLine Include="@(_InterfaceJob->'namespace %(Namespace)%3B')" />
