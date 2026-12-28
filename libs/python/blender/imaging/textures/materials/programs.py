@@ -349,6 +349,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     - `width`: Meters across which a picture shows it
     - `places`: Places of its images in the design, in the order it was compiled with them
     - `pictures`: Images it shows, shared with every other program that shows one of them
+    - `native`: The compiled program, which a record that shows it takes
     """
 
     library: MaterialLibrary
@@ -356,20 +357,15 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     width: float
     places: tuple[str, ...]
     pictures: tuple[Texture, ...]
-    handle: Handle
-
-    @property
-    def native(self) -> Handle:
-        """What a record that shows this program takes."""
-        return self.handle
+    native: Handle
 
     @property
     def radii(self) -> tuple[float, ...]:
         """Meters within which the design reads convexity, the least first, so an object is measured at those alone."""
         read = self.library.native.functions["material_program_radii_read"]
-        count = msgspec.convert(read(self.handle, None, 0), int)
+        count = msgspec.convert(read(self.native, None, 0), int)
         radii = (ctypes.c_float * count)()
-        read(self.handle, radii, count)
+        read(self.native, radii, count)
         return tuple(radii)
 
     def raster(self, domain: Tile | Atlas, /, **options: Unpack[RasterOptions]) -> Outcome[Raster]:
@@ -390,7 +386,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def laid(planes: Mapping[str, Texture], shown: Mapping[str, Texture], supplied: tuple[Texture, ...], lanes: tuple[tuple[Channel, ...], ...], /) -> Outcome[Raster]:
             match domain:
                 case Tile():
-                    usual = native.read("material_program_domain_read", self.handle, domain.span or 0.0, columns, rows)
+                    usual = native.read("material_program_domain_read", self.native, domain.span or 0.0, columns, rows)
                     overlap, feather = (held if stated is None else stated for held, stated in ((usual.overlap, domain.overlap), (usual.feather, domain.feather)))
                     texel, edges = usual.placement.texel, {"across": domain.across, "down": domain.down, "overlap": overlap, "feather": feather, "stretch": domain.stretch}
                 case Atlas():
@@ -406,13 +402,13 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
             def baked(instance: ctypes.Structure, area: ctypes.Structure, environment: ctypes.Structure, pace: ctypes.Structure, /) -> Outcome[Raster]:
                 def created() -> Outcome[_Bake]:
-                    made = native.create("material_bake_create", self.name, self.handle, *map(ctypes.byref, (instance, area, environment)), options.get("memory", 0.0), pace)
+                    made = native.create("material_bake_create", self.name, self.native, *map(ctypes.byref, (instance, area, environment)), options.get("memory", 0.0), pace)
                     return made.map(lambda handle: _Bake(handle, lying, planes, around, shown))
 
                 match _taken(idle):
                     case Ok(held) if held.lying == lying:
                         moved = None if held.around == around else ctypes.byref(environment)
-                        changed = native.call("material_bake_edit", self.name, held.handle, self.handle, ctypes.byref(instance), moved)
+                        changed = native.call("material_bake_edit", self.name, held.handle, self.native, ctypes.byref(instance), moved)
                         first = changed.map(lambda _: msgspec.structs.replace(held, around=around, pictures=shown))
                     case Ok(held):
                         idle.put(held)
@@ -580,7 +576,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             widths, heights = ((found.shorter or None, found.longer or None) for found in near)
             return Closing(patterns=tuple(map(pattern, patterns)), widths=widths, heights=heights)
 
-        return native.call("material_program_spacings_read", self.name, self.handle, ctypes.byref(laid), ctypes.byref(count)).map(told)
+        return native.call("material_program_spacings_read", self.name, self.native, ctypes.byref(laid), ctypes.byref(count)).map(told)
 
     def sample(self, points: Plane, channel: str, /, *, footprint: float) -> Outcome[Plane]:
         """Evaluates one property at `(count, 3)` points in meters, each covering `footprint` meters.
@@ -594,7 +590,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def sampled(held: Channel, /) -> Outcome[Plane]:
             stated = {"points": places, "count": len(places), "footprint": footprint, "property": held.property, "values": values}
-            return self.library.native.call("material_program_sample", self.name, self.handle, **stated).map(lambda _: values[:, : held.lanes])
+            return self.library.native.call("material_program_sample", self.name, self.native, **stated).map(lambda _: values[:, : held.lanes])
 
         return self.library.listing.channel(channel).bind(sampled)
 
