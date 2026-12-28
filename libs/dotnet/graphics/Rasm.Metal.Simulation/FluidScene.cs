@@ -136,6 +136,9 @@ public sealed record FluidSource(SimulationShape Shape) {
     [Description("Velocity the flow inside the source reaches, in meters a second")]
     public Followed<Vector3> Velocity { get; init; }
 
+    [Description("How the stream slows at the rim and breaks into eddies as it leaves the source")]
+    public Mouth Mouth { get; init; } = Mouth.Default;
+
     [Description("How quickly it reaches that velocity. Zero leaves the motion alone")]
     public Followed<Frequency> Push { get; init; }
 
@@ -155,12 +158,13 @@ public sealed record FluidSource(SimulationShape Shape) {
         StatedNumber push = Push.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.push), 1u, static rate => new((float)rate.PerSecond));
         StatedNumber force = Force.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.force), 3u, static held => new(held, 0f));
         StatedNumber expansion = Expansion.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.expansion), 1u, static rate => new((float)rate.PerSecond));
+        (simulation_mouth mouth, Seq<FieldPart.Following> eddies) = Mouth.Stated();
         simulation_fluid_source moved = new() {
             matter = new simulation_matter { color = Vector3.One }, velocity = velocity.Value.AsVector3(), push = push.Value.X, force = force.Value.AsVector3(), expansion = expansion.Value.X,
-            active = new Vector2((float)Start.TotalSeconds, End.Map(static end => (float)end.TotalSeconds).IfNone(float.PositiveInfinity)),
+            active = new Vector2((float)Start.TotalSeconds, End.Map(static end => (float)end.TotalSeconds).IfNone(float.PositiveInfinity)), mouth = mouth,
         };
         (simulation_fluid_source record, Seq<FieldPart.Following> supplied) = Supply.Map(supply => supply.Stated(moved, medium)).IfNone((moved, []));
-        return (record, supplied + velocity.Follows + push.Follows + force.Follows + expansion.Follows);
+        return (record, supplied + velocity.Follows + push.Follows + force.Follows + expansion.Follows + StatedNumber.Within<simulation_fluid_source>(nameof(simulation_fluid_source.mouth), eddies));
     }
 }
 
