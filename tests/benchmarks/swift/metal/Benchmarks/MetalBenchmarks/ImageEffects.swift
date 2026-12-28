@@ -132,8 +132,8 @@ extension Workload {
                     let session = ComputeEffectSession(device: stage.device)
                     let frame = EffectFrame(covering: stage.output, context: EffectContext(headroom: 2))
                     return { step, graph throws(RenderingError) in
-                        let pictures = (source: stage.photographs[step % 2], gain: stage.photographs[(step + 1) % 2])
-                        try graph.encode(map, EffectTextures(source: pictures.source, picture: pictures.gain, destination: stage.output, session: session), in: frame)
+                        let shown = map.with { map in map.image = .texture(stage.photographs[(step + 1) % 2]) }
+                        try graph.encode(shown, EffectTextures(source: stage.photographs[step % 2], destination: stage.output, session: session), in: frame)
                     }
                 }.shows(light: 1.2...1.7, detail: 1.2...2),
                 Self("GainMap", "measure-\(name)") { stage in
