@@ -150,14 +150,7 @@ auto holds(const warp_content content) -> bool {
 
     each(Steps<uint(warp_most_planes)>((uint(sizeof(uint) * CHAR_BIT) - metal::clz(warp_contents) + 3U) / 4U), [&](const uint plane) __attribute__((always_inline)) {
         const device Warp_frame* const own = frames + plane * sampling.frames;
-        const Source source{
-            own,
-            sampling,
-            extent,
-            float2(held),
-            float2(texture_extent(own[0].picture)),
-            sampling.filter(content_of(plane) == warp_content_color)
-        };
+        const Source source{own, sampling, extent, float2(held), float2(texture_extent(own[0].picture)), sampling.filter(content_of(plane) == warp_content_color)};
         const auto exact = [&] {
             return source.nearest(with<&Warp_point::coverage>(path.during(0.5F), path.gathered([](const float2, const float, const metal::float2x2) { return float4(0.0F); }).covered));
         };
