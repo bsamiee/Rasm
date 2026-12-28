@@ -42,7 +42,7 @@ public struct ImageColorProgram: Sendable {
 
     public init(_ steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied, outputAlpha: Alpha? = nil) async throws(RenderingError) {
         let encoded = Self.convertingAlpha(in: steps.flatMap(\.stages), from: alpha, to: outputAlpha ?? alpha)
-        let library = try renderer.pipelineLibrary()
+        let library = try renderer.pipelineLibrary(bundle: .imaging)
         let functions = encoded.map(\.function)
         try RenderingError.require(!functions.isEmpty, .parameters)
         let linked = try await library.colorPrograms.value(for: functions) { () async throws(RenderingError) in try await Self.link(functions, using: library) }
@@ -51,7 +51,7 @@ public struct ImageColorProgram: Sendable {
 
     public init(prepared steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied, outputAlpha: Alpha? = nil) throws(RenderingError) {
         let encoded = Self.convertingAlpha(in: steps.flatMap(\.stages), from: alpha, to: outputAlpha ?? alpha)
-        let library = try renderer.pipelineLibrary()
+        let library = try renderer.pipelineLibrary(bundle: .imaging)
         let functions = encoded.map(\.function)
         try RenderingError.require(!functions.isEmpty, .parameters)
         switch try library.colorPrograms.ready(for: functions, compile: { () async throws(RenderingError) in try await Self.link(functions, using: library) }) {

@@ -102,7 +102,7 @@ public struct ImageConvolution: Sendable {
         try ImageGPU.match([source], target, sampling: [reference, estimate])
         return [
             Pass(
-                "imaging_residual_restored", bindings: Pass.bindings([target, source, reference, estimate]), library: .rendering,
+                "imaging_residual_restored", bindings: Pass.bindings([target, source, reference, estimate]), library: .imaging,
                 constants: [Int(residual_constant_denoised): .uint32(isDenoised ? 1 : 0)])
         ]
     }

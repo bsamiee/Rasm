@@ -261,7 +261,7 @@ public struct ImageWarp: Sendable {
                 + stride(from: 0, to: target.height, by: rows).map { top in
                     let extent = MTLSize(width: target.width, height: min(rows, target.height - top), depth: 1)
                     let origin = Pass.Argument.value(SIMD3<UInt32>(0, UInt32(top), 0))
-                    return Pass(name, bindings: bindings.merging([.buffer(Int(grid_origin_slot)): origin]) { bound, _ in bound }, library: .rendering, grid: .threads(extent))
+                    return Pass(name, bindings: bindings.merging([.buffer(Int(grid_origin_slot)): origin]) { bound, _ in bound }, library: .imaging, grid: .threads(extent))
                 }
         }
         return Array(drawn.joined())

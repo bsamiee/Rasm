@@ -30,9 +30,9 @@ extension FinishingEffect {
             return (
                 fields.tensor,
                 [
-                    Pass("imaging_structure_tensor", bindings: Pass.bindings([fields.tensor, source]), library: .rendering),
-                    Pass("imaging_structure_blur", bindings: Pass.bindings([fields.smoothed, fields.tensor], buffers: [.value(SIMD2<Float>(sigma, 0))]), library: .rendering),
-                    Pass("imaging_structure_blur", bindings: Pass.bindings([fields.tensor, fields.smoothed], buffers: [.value(SIMD2<Float>(0, sigma))]), library: .rendering)
+                    Pass("imaging_structure_tensor", bindings: Pass.bindings([fields.tensor, source]), library: .imaging),
+                    Pass("imaging_structure_blur", bindings: Pass.bindings([fields.smoothed, fields.tensor], buffers: [.value(SIMD2<Float>(sigma, 0))]), library: .imaging),
+                    Pass("imaging_structure_blur", bindings: Pass.bindings([fields.tensor, fields.smoothed], buffers: [.value(SIMD2<Float>(0, sigma))]), library: .imaging)
                 ]
             )
         }
@@ -66,8 +66,8 @@ extension FinishingEffect {
                 input, output, graph throws(RenderingError) in
                 let (tensor, preparation) = try structure.passes(source: input, session: textures.session, in: graph)
                 return preparation + [
-                    Pass("line_response", bindings: Pass.bindings([response, input, tensor], buffers: [record]), library: .rendering),
-                    Pass("coherent_lines", bindings: Pass.bindings([output, input, response], buffers: [record]), library: .rendering)
+                    Pass("line_response", bindings: Pass.bindings([response, input, tensor], buffers: [record]), library: .imaging),
+                    Pass("coherent_lines", bindings: Pass.bindings([output, input, response], buffers: [record]), library: .imaging)
                 ]
             }
         }
@@ -124,7 +124,7 @@ extension FinishingEffect {
                 func slots(_ textures: [any MTLTexture]) -> [(any MTLTexture)?] { textures + repeatElement(nil, count: limit - textures.count) }
                 let bindings = Pass.bindings(
                     [output, input, nil] + slots(solved.map(\.stripes)) + slots(solved.map(\.waves)), buffers: [.value(record), .array(layers.isEmpty ? [Hatch_layer()] : layers)])
-                return preparation + solved.flatMap(\.passes) + [Pass("imaging_hatching", bindings: bindings, library: .rendering)]
+                return preparation + solved.flatMap(\.passes) + [Pass("imaging_hatching", bindings: bindings, library: .imaging)]
             }
         }
     }
@@ -189,7 +189,7 @@ extension FinishingEffect {
                 }
             }
             func stage(_ kernel: String, _ textures: [(any MTLTexture)?], constants: FunctionConstants = [:]) -> Pass {
-                Pass(kernel, bindings: Pass.bindings(textures, buffers: [record]), library: .rendering, constants: constants)
+                Pass(kernel, bindings: Pass.bindings(textures, buffers: [record]), library: .imaging, constants: constants)
             }
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, _ throws(RenderingError) in

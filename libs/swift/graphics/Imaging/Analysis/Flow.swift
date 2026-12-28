@@ -15,8 +15,8 @@ extension Imaging_flow: ImageKernel {
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(
-            reach.isFinite && reach >= 0 && contrast > 0 && contrast <= 1 && outlier > 0 && outlier <= 1 && (1...UInt32(imaging_flow_most_steps)).contains(steps) && tolerance.isFinite
-                && tolerance > 0 && (0...1).contains(relative) && (0...1).contains(cut), .parameters)
+            reach.isFinite && reach >= 0 && contrast > 0 && contrast <= 1 && outlier > 0 && outlier <= 1 && (1...UInt32(imaging_flow_most_steps)).contains(steps) && tolerance.isFinite && tolerance > 0
+                && (0...1).contains(relative) && (0...1).contains(cut), .parameters)
     }
 
     public func passes(from picture: any MTLTexture, to next: any MTLTexture, into target: any MTLTexture, reverse: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {
@@ -32,8 +32,7 @@ extension Imaging_flow: ImageKernel {
         let backward = try descended(second.levels, first.levels)
         let shots = try ImageGPU.surface(target, width: 1, height: 1, format: .r32Float)
         let compared = ImageGPU.kernel(
-            "imaging_flow_cut", into: shots, reading: [forward.texture, backward.texture, picture], buffers: [.value(self)],
-            grid: .cooperative(MTLSize(width: 1, height: 1, depth: 1), simdgroups: 1))
+            "imaging_flow_cut", into: shots, reading: [forward.texture, backward.texture, picture], buffers: [.value(self)], grid: .cooperative(MTLSize(width: 1, height: 1, depth: 1), simdgroups: 1))
         let directions = [[forward.texture, backward.texture], [backward.texture, forward.texture]]
         let agreed = zip(outputs, directions).map { output, fields in ImageGPU.kernel("imaging_flow_agreement", into: output, reading: fields + [shots], buffers: [.value(self)]) }
         return first.passes + second.passes + forward.passes + backward.passes + [compared] + agreed
@@ -48,11 +47,8 @@ extension Imaging_flow: ImageKernel {
         let (forward, backward) = (try ImageGPU.surface(target), try ImageGPU.surface(target))
         let fastest = try [forward, backward].map { motion throws(RenderingError) in (motion, try ImageGPU.surface(target, width: tiles.width, height: tiles.height)) }
         return try passes(from: picture, to: next, into: forward, reverse: backward)
-            + fastest.map { motion, maximum in
-                ImageGPU.kernel("imaging_fastest_motion", into: maximum, reading: [motion], buffers: [.value(between.tile)], grid: .cooperative(tiles, simdgroups: 1))
-            } + [
-                ImageGPU.kernel("imaging_frame_between", into: target, reading: [picture, next, forward, backward] + fastest.map(\.1), buffers: [.value(between), .value(self)])
-            ]
+            + fastest.map { motion, maximum in ImageGPU.kernel("imaging_fastest_motion", into: maximum, reading: [motion], buffers: [.value(between.tile)], grid: .cooperative(tiles, simdgroups: 1)) }
+            + [ImageGPU.kernel("imaging_frame_between", into: target, reading: [picture, next, forward, backward] + fastest.map(\.1), buffers: [.value(between), .value(self)])]
     }
 
     private func pyramid(of picture: any MTLTexture) throws(RenderingError) -> (passes: [Pass], levels: [any MTLTexture]) {
@@ -85,7 +81,7 @@ extension Frame_motion: ImageKernel {
 
     public func passes(from depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([depth], target)
-        return [Pass(Self.function, bindings: Pass.bindings([target, depth], buffers: [.value(self)]), library: .rendering)]
+        return [Pass(Self.function, bindings: Pass.bindings([target, depth], buffers: [.value(self)]), library: .imaging)]
     }
 
     public func passes(from depth: any MTLTexture, identifiers: any MTLTexture, objects: [Object_motion], into target: any MTLTexture, reactive: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -94,7 +90,7 @@ extension Frame_motion: ImageKernel {
         let count = UInt32(clamping: objects.count)
         let held = objects.isEmpty ? [Object_motion()] : objects
         let bindings = Pass.bindings([target, depth, identifiers, reactive], buffers: [.value(Self(current: current, previous: previous, objects: count)), .array(held)])
-        return [Pass(Self.function, bindings: bindings, library: .rendering, constants: [Int(frame_motion_constant_objects): .bool(true)])]
+        return [Pass(Self.function, bindings: bindings, library: .imaging, constants: [Int(frame_motion_constant_objects): .bool(true)])]
     }
 }
 
@@ -119,7 +115,7 @@ extension Camera_blur: ImageKernel {
         try ImageGPU.match([source, velocity, depth], target)
         let fastest = try maximum(of: velocity, depth: depth)
         return [
-            fastest.pass, Pass(Self.function, bindings: Pass.bindings([target, source, velocity, fastest.texture, depth], buffers: [.value(self)]), library: .rendering, constants: readingDepth(depth))
+            fastest.pass, Pass(Self.function, bindings: Pass.bindings([target, source, velocity, fastest.texture, depth], buffers: [.value(self)]), library: .imaging, constants: readingDepth(depth))
         ]
     }
 
@@ -129,7 +125,7 @@ extension Camera_blur: ImageKernel {
         let fastest = try ImageGPU.surface(velocity, width: tiles.width, height: tiles.height)
         let lanes = MTLSize(width: Int(reprojection_tile_lanes), height: 1, depth: 1)
         let pass = Pass(
-            "camera_motion_maximum", bindings: Pass.bindings([fastest, velocity, depth], buffers: [.value(self)]), library: .rendering, constants: readingDepth(depth),
+            "camera_motion_maximum", bindings: Pass.bindings([fastest, velocity, depth], buffers: [.value(self)]), library: .imaging, constants: readingDepth(depth),
             grid: .threadgroups(tiles, threadsPerThreadgroup: lanes))
         return (pass, fastest)
     }
@@ -147,7 +143,7 @@ extension Depth_relight: ImageKernel {
         (record.lights, record.has_normals, record.has_albedo) = (UInt32(lamps.count), normals == nil ? 0 : 1, albedo == nil ? 0 : 1)
         return [
             Pass(
-                Self.function, bindings: Pass.bindings([target, source, depth, normals, albedo], buffers: [.value(record), .array(lamps.isEmpty ? [.init()] : lamps)]), library: .rendering,
+                Self.function, bindings: Pass.bindings([target, source, depth, normals, albedo], buffers: [.value(record), .array(lamps.isEmpty ? [.init()] : lamps)]), library: .imaging,
                 constants: readingDepth(depth))
         ]
     }

@@ -1,5 +1,5 @@
 internal import MemberwiseInit
-public import Rendering
+internal import Rendering
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------

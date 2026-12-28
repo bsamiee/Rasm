@@ -188,9 +188,8 @@ extension Quantized {
 extension Picture_grain {
     public init(_ stock: film_stock_code, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: metal_grid_origin = .init(), seed: UInt32 = 0, frame: UInt32 = 0) {
         self.init(
-            scan: .init(),
-            grain: .init(format: .init(pixel: pixelMicrometers, stage: .camera), origin: origin, seed: .init(seed: Int32(bitPattern: seed), draw: frame, stream: Self.self), amount: .init(amount)),
-            stock: stock, chroma: chroma)
+            scan: .init(), grain: .init(frame: .init(gauge: .init(), stage: .camera, index: frame, reel: seed, pixel: pixelMicrometers, origin: origin), amount: .init(amount)), stock: stock,
+            chroma: chroma)
     }
 }
 

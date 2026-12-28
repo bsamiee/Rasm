@@ -122,7 +122,7 @@ public struct ImageAcesTables: Sendable {
 public protocol ColorRecord: ShaderRecord { static var alpha: ImageColorProgram.Alpha { get } }
 
 extension ColorRecord {
-    public static var library: Pass.Library { .rendering }
+    public static var library: Pass.Library { .imaging }
     public static var alpha: ImageColorProgram.Alpha { .straight }
 }
 

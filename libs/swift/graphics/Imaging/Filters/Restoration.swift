@@ -113,18 +113,15 @@ public enum ImageExtremum: Equatable, Sendable {
 
     public func passes(from source: any MTLTexture, marked holes: any MTLTexture, into target: any MTLTexture, evidence: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source, holes], target, sampling: donors.flatMap { [$0.picture, $0.motion?.vectors].compactMap(\.self) })
-        try evidence.map { share throws(RenderingError) in try ImageGPU.match([source, holes], share) }
+        try ImageGPU.match([source, holes], evidence ?? target)
         try RenderingError.require(
             donors.count <= Int(repair_most_donors) && black.isFinite && black > 0
                 && donors.allSatisfy { $0.offset.x.isFinite && $0.offset.y.isFinite && $0.seconds.isFinite && ($0.motion.map { $0.field.span != 0 } ?? true) }, .parameters)
-        switch donors.isEmpty {
-        case true: return try filled(source, holes, before: nil, into: target, evidence)
-        case false:
-            var around = self
-            around.donors = []
-            let (given, open) = (try ImageGPU.surface(source), try ImageGPU.surface(source, format: .rgba16Float))
-            return try filled(source, holes, before: nil, into: given, open) + around.filled(given, open, before: open, into: target, evidence)
-        }
+        var around = self
+        around.donors = []
+        let borrowed = try donors.first.map { _ throws(RenderingError) in (given: try ImageGPU.surface(source), open: try ImageGPU.surface(source, format: .rgba16Float)) }
+        let given = try borrowed.map { held throws(RenderingError) in try filled(source, holes, before: nil, into: held.given, held.open) } ?? []
+        return try given + around.filled(borrowed?.given ?? source, borrowed?.open ?? holes, before: borrowed?.open, into: target, evidence)
     }
 
     private var record: Imaging_repair {
@@ -145,7 +142,7 @@ public enum ImageExtremum: Equatable, Sendable {
         let reductions = levels.adjacentPairs().map { finer, coarse in ImageGPU.kernel("imaging_spread_reduced", into: coarse, reading: [finer]) }
         let joins = zip(levels.dropLast().reversed(), joined.adjacentPairs().reversed()).map { level, pair in ImageGPU.kernel("imaging_spread_joined", into: pair.0, reading: [level, pair.1]) }
         return [ImageGPU.kernel("imaging_repair_differences", into: levels[0], reading: [source, holes] + pictures, buffers: [settings])] + reductions + joins + [
-            Pass("imaging_repaired", bindings: Pass.bindings([target, evidence, source, holes] + pictures + [joined.first, before], buffers: [settings]), library: .rendering)
+            Pass("imaging_repaired", bindings: Pass.bindings([target, evidence, source, holes] + pictures + [joined.first, before], buffers: [settings]), library: .imaging)
         ]
     }
 }
