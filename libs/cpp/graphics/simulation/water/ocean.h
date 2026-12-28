@@ -1,6 +1,5 @@
 #pragma once
 
-#include "graphics/effects/environment/water.h"
 #include "graphics/effects/water/surface.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -12,11 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { ocean_radix = 16, ocean_longest_side = 1024 };
-
-enum { simulation_ocean_most_swells = 4, simulation_ocean_most_gains = 8 };
-
-typedef enum ocean_constant : uint32_t { ocean_constant_side } ocean_constant;
+enum { simulation_ocean_radix = 16, simulation_ocean_longest_side = 1024, simulation_ocean_most_swells = 4, simulation_ocean_most_gains = 8 };
 
 typedef enum simulation_ocean_constant : uint32_t { simulation_ocean_constant_side, simulation_ocean_constant_moving } simulation_ocean_constant;
 
@@ -32,31 +27,6 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_foam_role : 
 } simulation_foam_role;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct ocean_sea {
-    packed_float3 sizes PARAMETER("m", 0.0F, __FLT_MAX__, "Side of the square each band repeats over, from ripples to swell");
-    packed_float2 wind PARAMETER("m/s", -100.0F, 100.0F, "Wind 10 m above the water");
-    float fetch PARAMETER("m", 1.0F, __FLT_MAX__, "Distance over which the wind has blown") USUAL(1e3F, 1e6F);
-    float depth PARAMETER("m", 0.01F, __FLT_MAX__, "Depth of the water");
-    float minimum_wind_speed PARAMETER("m/s", 0.01F, 100.0F, "Least wind the waves answer to");
-    float peak_enhancement PARAMETER("1", 1.0F, 20.0F, "How much a young sea gathers at its main wavelength") USUAL(1.0F, 7.0F);
-    float directional_spread PARAMETER("1", 0.0F, 1000.0F, "Power of the cosine that narrows waves to the wind. 0 sends them everywhere") USUAL(0.0F, 30.0F);
-    float isotropic_share PARAMETER("1", 0.0F, 1.0F, "Share of the waves that runs in every direction");
-    uint32_t seed MEANING("Draw of the waves");
-} ocean_sea;
-
-typedef struct ocean_motion {
-    packed_float3 sizes PARAMETER("m", 0.0F, __FLT_MAX__, "Sides the spectrum was drawn for");
-    packed_float2 time PARAMETER("s", -__FLT_MAX__, __FLT_MAX__, "Time, and the part of it the first value rounds away");
-    float choppiness PARAMETER("1", 0.0F, 2.0F, "How far water moves toward the crests") USUAL(0.0F, 1.2F);
-} ocean_motion;
-
-typedef struct ocean_crests {
-    packed_float3 sizes PARAMETER("m", 0.0F, __FLT_MAX__, "Sides the spectrum was drawn for");
-    packed_float2 displacement PARAMETER("m", -__FLT_MAX__, __FLT_MAX__, "Way the foam drifted since the last frame");
-    packed_float2 breaking PARAMETER("1", 0.0F, 10.0F, "Squeeze of the surface at which foam starts and is full");
-    float retention PARAMETER("1", 0.0F, 1.0F, "Share of the last foam that is left");
-} ocean_crests;
 
 // --- [SEA]
 
@@ -159,9 +129,6 @@ typedef struct simulation_ocean_pulse {
 
 static_assert(sizeof(simulation_ocean_sea) == 224U && alignof(simulation_ocean_sea) == 4U && __builtin_offsetof(simulation_ocean_sea, swells) == 80U);
 static_assert(sizeof(simulation_ocean_system) == 32U && sizeof(simulation_ocean_spectra) == 272U && sizeof(simulation_ocean_moment) == 36U);
-
-static_assert(sizeof(ocean_sea) == 48U && alignof(ocean_sea) == 4U && __builtin_offsetof(ocean_sea, fetch) == 20U);
-static_assert(sizeof(ocean_motion) == 24U && sizeof(ocean_crests) == 32U);
 
 #ifndef __METAL_VERSION__
 
@@ -286,7 +253,7 @@ extern "C" {
 
 [[gnu::nothrow]] scheduling_status simulation_ocean_create(simulation_world* world,
     const simulation_ocean_sea* sea,
-    uint32_t side PARAMETER(parameter_unit_one, ocean_radix, ocean_longest_side, "Waves along a side of each band, a power of 2") USUAL(128, 512),
+    uint32_t side PARAMETER(parameter_unit_one, simulation_ocean_radix, simulation_ocean_longest_side, "Waves along a side of each band, a power of 2") USUAL(128, 512),
     simulation_ocean* _Nullable* _Nonnull ocean,
     void* _Nullable* _Nullable error);
 

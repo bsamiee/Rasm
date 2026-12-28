@@ -20,6 +20,7 @@ Tags:
     - { Name: shader_particle_occasion, EnumKind: CFClosedEnum }
     - { Name: shader_glyph_look, EnumKind: CFClosedEnum }
 Globals:
+    - { Name: effect_water_look_sea, SwiftName: effect_water_look.sea }
     - { Name: effect_foil_relief_flat, SwiftName: effect_foil_relief.flat }
     - { Name: effect_foil_relief_etched, SwiftName: effect_foil_relief.etched }
     - { Name: effect_foil_relief_liquid, SwiftName: effect_foil_relief.liquid }
@@ -34,5 +35,3 @@ Enumerators:
     - { Name: shader_ground_cover_capacity, SwiftName: shader_ground_cover.groupCapacity }
     - { Name: shader_ground_cover_most_patches, SwiftName: shader_ground_cover.mostPatches }
     - { Name: shader_ground_cover_most_megafragments, SwiftName: shader_ground_cover.mostMegafragments }
-    - { Name: ocean_bands, SwiftName: shader_ocean_surface.bandCount }
-    - { Name: ocean_maps, SwiftName: shader_ocean_surface.mapCount }

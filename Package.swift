@@ -450,7 +450,7 @@ let layouts: [Target] = [
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "SimulationLayout", dependencies: ["EffectsLayout", "SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/simulation",
-        exclude: ["cells.metal", "fluids", "growth", "library.mm", "particles", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"], sources: ["waves.cpp"],
+        exclude: ["cells.metal", "fluids", "growth", "library.mm", "particles", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"], sources: ["water/ocean.cpp", "waves.cpp"],
         publicHeadersPath: ".", cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",
@@ -459,7 +459,7 @@ let layouts: [Target] = [
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "ViewportLayout", dependencies: ["ImagingLayout", "SchedulingLayout", "ShadingLayout", "VectorLayout"], path: "libs/cpp/graphics/viewport",
-        exclude: ["lines.metal", "marks.metal", "measures.metal", "model.metal", "terrain.metal", "tones.metal", "visibility.metal"], sources: ["lines.cpp", "surfaces.cpp", "terrain.cpp"],
+        exclude: ["lines.metal", "marks.metal", "measures.metal", "model.metal", "terrain.metal", "tones.metal", "visibility.metal"], sources: ["lines.cpp", "model.cpp", "surfaces.cpp", "terrain.cpp"],
         publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")])
 ]
