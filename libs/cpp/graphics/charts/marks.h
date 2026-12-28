@@ -16,22 +16,9 @@ extern "C" {
 #endif
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-typedef enum __attribute__((enum_extensibility(closed))) chart_constant : uint32_t {
-    chart_constant_identified MEANING("True writes the row of each mark, counted from 1, into a second r32Uint target, so a pointer finds the row under it"),
-    chart_constant_crowded MEANING("True binds the bins of the lattice, by which marks thin out or give way where many meet")
-} chart_constant;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [MARKS]
-
-typedef enum __attribute__((enum_extensibility(closed))) chart_marks_role : uint32_t {
-    chart_marks_role_bins MEANING("Bins of the lattice, by which marks thin out or give way. All marks keep their strength without them"),
-    chart_marks_role_rows MEANING("Row of each mark in view, in the order of the rows, so a later one still lies on top"),
-    chart_marks_role_counts MEANING("Arguments of an indirect draw of them, each a strip of 4 corners")
-} chart_marks_role;
 
 typedef struct SUBJECT(form) chart_shape {
     float corners PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Points of the outline, 0 for a disk") USUAL(3.0F, 8.0F);
@@ -42,28 +29,17 @@ typedef struct SUBJECT(form) chart_shape {
     float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the shape itself. A quarter turn over 2 stands four corners as a square");
 } chart_shape;
 
-typedef struct chart_mark_columns {
-    chart_column across;
-    chart_column up;
-    chart_column shape MEANING("Place of the shape of each row in the list bound");
-    chart_channel radius MEANING("Radius on the page of the disk that covers as much as the mark, so all shapes of one value weigh the same");
-    chart_channel turn MEANING("Radians from upright toward the right, as a compass reads a heading");
-    chart_channel color MEANING("Straight linear color");
-    chart_channel opacity;
-} chart_mark_columns;
-
 typedef struct SUBJECT(form) chart_marks {
     chart_frame frame;
     chart_page page;
-    chart_mark_columns rows;
-    chart_mark_columns earlier MEANING("Columns the marks come from while the data changes");
+    chart_rows rows;
+    chart_rows earlier MEANING("Rows the marks come from while the data changes");
     chart_lattice lattice MEANING("Cells of the bins bound where marks are crowded");
     chart_crowding crowding;
     packed_float4 outline MEANING("Straight linear color");
     float outline_width PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Width of the outline, centered on the edge") USUAL(0.0F, 4.0F);
     float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way from the earlier columns to the rows. 1 reads the rows alone");
     uint32_t shapes PARAMETER(parameter_unit_one, 1U, 0xFFFFFFFFU, "Shapes bound");
-    uint32_t count MEANING("Rows of the longer of the two states");
 } chart_marks;
 
 // --- [BARS]
@@ -74,15 +50,6 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_follow : uint32_t
     chart_follow_across MEANING("The place across under each pixel, so the color runs along the bar"),
     chart_follow_up
 } chart_follow;
-
-typedef struct chart_bar_columns {
-    chart_column across_low;
-    chart_column across_high;
-    chart_column up_low;
-    chart_column up_high;
-    chart_channel color MEANING("Straight linear color");
-    chart_channel opacity;
-} chart_bar_columns;
 
 typedef struct chart_cushion {
     packed_float2 slope MEANING("Slope across and up at the low ends of the frame");
@@ -98,13 +65,8 @@ typedef struct SUBJECT(light) chart_glow {
 typedef struct SUBJECT(form) chart_bars {
     chart_frame frame;
     chart_page page;
-    chart_bar_columns rows;
-    chart_bar_columns earlier MEANING("Columns the bars come from while the data changes");
-#ifdef __METAL_VERSION__
-    const device chart_cushion* cushions;
-#else
-    uint64_t cushions MEANING("GPU address of the cushion of each row, 0 for flat bars");
-#endif
+    chart_rows rows;
+    chart_rows earlier MEANING("Rows the bars come from while the data changes");
     chart_edge edge;
     packed_float3 light MEANING("Unit direction toward the light: across, up and out of the page");
     float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a side facing away keeps") USUAL(0.1F, 0.6F);
@@ -116,10 +78,9 @@ typedef struct SUBJECT(form) chart_bars {
 } chart_bars;
 
 static_assert(sizeof(chart_shape) == 24U && alignof(chart_shape) == 4U);
-static_assert(sizeof(chart_mark_columns) == 624U && alignof(chart_mark_columns) == 8U && __builtin_offsetof(chart_mark_columns, radius) == 144U);
-static_assert(sizeof(chart_marks) == 1568U && __builtin_offsetof(chart_marks, rows) == 176U && __builtin_offsetof(chart_marks, lattice) == 1424U);
-static_assert(sizeof(chart_bar_columns) == 432U && alignof(chart_bar_columns) == 8U && sizeof(chart_cushion) == 16U);
-static_assert(sizeof(chart_glow) == 12U && sizeof(chart_bars) == 1136U && __builtin_offsetof(chart_bars, cushions) == 1040U && __builtin_offsetof(chart_bars, follow) == 1120U);
+static_assert(sizeof(chart_marks) == 1648U && __builtin_offsetof(chart_marks, rows) == 176U && __builtin_offsetof(chart_marks, lattice) == 1504U);
+static_assert(sizeof(chart_cushion) == 16U && sizeof(chart_glow) == 12U);
+static_assert(sizeof(chart_bars) == 1592U && __builtin_offsetof(chart_bars, rows) == 176U && __builtin_offsetof(chart_bars, edge) == 1504U && __builtin_offsetof(chart_bars, follow) == 1576U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -140,16 +101,13 @@ MEANING("Cushion of a tile that rises inside its parent, by the shares of the fr
 
 // --- [PLANS]
 
-typedef struct chart_marks_drawing {
-    chart_marks marks;
-    const chart_shape* _Nullable shapes;
-} chart_marks_drawing;
-
-static_assert(sizeof(chart_marks_drawing) == 1576U && alignof(chart_marks_drawing) == 8U);
-
 [[gnu::nothrow]]
-MEANING("Passes that list the marks in view, so a chart of ten million draws only those a person sees. The columns stay where they are, so the caller keeps their memory on the GPU") size_t
-chart_marks_plan(const chart_marks_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+MEANING("Passes that list the marks in view and draw those, in the order of their rows, so a chart of ten million draws only what a person sees. The columns stay where they are, so the caller keeps "
+        "their memory on the GPU") RECORD(chart_ink_role) size_t
+    chart_marks_plan(const chart_marks* _Nonnull marks, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Draws a bar for each row, in their order") RECORD(chart_ink_role) size_t
+    chart_bars_plan(const chart_bars* _Nonnull bars, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

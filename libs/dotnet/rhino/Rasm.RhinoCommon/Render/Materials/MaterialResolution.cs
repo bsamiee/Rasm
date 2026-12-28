@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Drawings;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.Render.Renderers;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
@@ -246,14 +247,9 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
                select sheet;
 
         Fin<Option<(Guid Material, double Height, Transform Frame)>> Level(GroundPlane ground) {
-            Point3d datum = new(0d, 0d, ground.Altitude);
-            bool above = (projection.IsParallelProjection ? projection.CameraZ.Z : projection.CameraLocation.Z - datum.Z) > 0d;
-            Transform laid = Transform.Translation(ground.TextureOffset.X, ground.TextureOffset.Y, 0d)
-                * Transform.Rotation(double.DegreesToRadians(ground.TextureRotation), datum)
-                * Transform.Scale(new Plane(datum, Vector3d.ZAxis), ground.TextureSize.X, ground.TextureSize.Y, 1d);
-            return ground is { Enabled: true, ShadowOnly: false } && (above || ground.ShowUnderside) && laid.TryGetInverse(out Transform frame)
-                ? Some((ground.MaterialInstanceId, datum.Z, frame))
-                : Option<(Guid Material, double Height, Transform Frame)>.None;
+            SceneGround level = new(ground.Enabled, ground.Altitude, ground.ShadowOnly, ground.ShowUnderside, None, ground.TextureSize, ground.TextureOffset, ground.TextureRotation);
+            return Conversions.Present(level.Shows(projection.CameraLocation, projection.CameraZ, projection.IsParallelProjection),
+                (Material: ground.MaterialInstanceId, Height: level.Altitude, Frame: level.Laid));
         }
     }
 }

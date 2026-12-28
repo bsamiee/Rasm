@@ -29,7 +29,7 @@ struct Soaked_face {
     float3 tint MEANING("Color once liquid fills the pores, over that of one body wetted alike, as a wash, a crust or scum turns clear over what it hides dry") = 1.0F;
     float view MEANING("Further share of the metal or the clear body beneath, or of the light that crosses a thin wall, that comes into view then") = 0.0F;
     float roughness MEANING("Roughness of that metal or clear body") = 0.0F;
-    float3 mirror MEANING("Color of that metal, 0 where it is a clear body") = 0.0F;
+    float3 mirror MEANING("Color of that metal by the light its films absorb on both ways, 0 where it is a clear body") = 0.0F;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -191,15 +191,17 @@ static inline auto imbibed_scattering(const float index, const float filled, con
         repigmented(surface, [&](const Pigment dry) { return Pigment{dry.absorption, dry.scattering * remaining}; }), surface.diffuse_roughness * (1.0F - filled));
 }
 
-MEANING("A face whose pores hold that share of a liquid, with what its films hid dry coming into view") [[gnu::always_inline]] static inline auto wetted(
-    const thread metal_surface_properties& surface, const float porosity, const float moisture, const float liquid, const Soaked_face own = {}) -> metal_surface_properties {
+MEANING("A face whose pores hold that share of a liquid, with what its films hid dry coming into view. Between grains the liquid lines every pore first. Closed cells, by their share of the pores, "
+        "fill one by one") [[gnu::always_inline]] static inline auto
+wetted(const thread metal_surface_properties& surface, const float porosity, const float moisture, const float liquid, const Soaked_face own = {}, const float celled = 0.0F)
+    -> metal_surface_properties {
     constexpr float lining = 0.23F;
     constexpr float lined = 0.68F;
     constexpr float closing = 11.0F;
     const float open = metal::mix(drinking_share(porosity), float(porosity > 0.0F), surface.thin_wall);
     const float held = metal::saturate(moisture);
     const float closed = metal::powr(held, closing);
-    const float filled = metal::mix(closed, expm1(-held / lining) / expm1(-1.0F / lining), lined);
+    const float filled = metal::mix(metal::mix(closed, expm1(-held / lining) / expm1(-1.0F / lining), lined), held, celled);
     const float film = open * closed * (1.0F - surface.coat.a);
     const Mixture coats = Mixture::of(0.5F, {surface.coat.a, film});
     const auto body = imbibed(surface, open * filled, liquid);
@@ -216,9 +218,11 @@ MEANING("A face whose pores hold that share of a liquid, with what its films hid
     const auto bared = [&] {
         const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::coat, &metal_surface_properties::coat_ior, &metal_surface_properties::coat_roughness>(
             soaked, own.roughness, float4(float3(1.0F), open * closed), liquid, 0.0F);
-        const auto beneath = metal::any(own.mirror > 0.0F) ? with<&metal_surface_properties::conductor, &metal_surface_properties::conductor_weight>(face, float4(own.mirror, 1.0F), 1.0F)
-                                                           : with<&metal_surface_properties::transmission>(face, float4(face.transmission.rgb, 1.0F));
-        return phase_mixed(soaked, beneath, metal::saturate(own.view * filled));
+        const bool metallic = metal::any(own.mirror > 0.0F);
+        const float hidden = 1.0F - (metallic ? soaked.conductor.a : soaked.transmission.a);
+        const auto beneath = metallic ? with<&metal_surface_properties::conductor, &metal_surface_properties::conductor_weight>(face, float4(own.mirror, 1.0F), 1.0F)
+                                      : with<&metal_surface_properties::transmission>(face, float4(face.transmission.rgb, 1.0F));
+        return phase_mixed(soaked, beneath, metal::saturate(safe_div(own.view * filled, hidden)));
     };
     const auto lit = [&] {
         const Sheet light = sheet_light(soaked);

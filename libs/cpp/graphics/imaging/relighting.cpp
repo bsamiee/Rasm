@@ -1,14 +1,19 @@
 #include "relighting.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <numbers>
 #include <ranges>
+#include <vector>
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/light/rigs.h"
 #include "graphics/shading/light/sources.h"
 
 namespace graphics::imaging {
@@ -27,6 +32,8 @@ using scheduling::supplies;
 using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RELIGHTING]
 
 auto estimated(Plan& plan, const Relit_scene& scene, Resource picture, Resource depth) -> Resource {
     constexpr std::array spacings{0U, 1U, 2U, 4U};
@@ -71,10 +78,55 @@ auto planned(const Relit_scene& scene, const scheduling_request& request) -> std
         });
 }
 
+// --- [PICTURES]
+
+auto glow_of(const light_rig_lamp& lamp) -> Rig_glow {
+    constexpr auto matte = 1.2337006F;
+    constexpr auto turns = std::numbers::inv_pi_v<float>;
+    const auto level = std::cos(lamp.elevation);
+    const auto across = level * std::sin(lamp.azimuth);
+    const auto up = std::sin(lamp.elevation);
+    const auto side = std::hypot(across, up);
+    const auto reach = 2.0F * turns * std::acos(std::clamp(level * std::cos(lamp.azimuth), -1.0F, 1.0F));
+    const bool aside = side > 1.0e-6F;
+    const auto size = turns * lamp.size;
+    const auto light = std::exp2(lamp.stops);
+    const auto [red, green, blue] = shading_gel_color(lamp.temperature, lamp.gel);
+    return {
+        .center = {aside ? reach / side * across : 0.0F, aside ? reach / side * up : reach},
+        .sharpness = matte / (1.0F + 0.5F * matte * size * size) + matte * lamp.focus,
+        .light = {.x = light * red, .y = light * green, .z = light * blue}
+    };
+}
+
+auto pictured(const imaging_rig_picture& picture, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return sized(request).transform([&] {
+        const auto glows = std::views::indices(picture.rig->lamps.count + 1U)
+                           | std::views::transform([&](std::uint32_t index) { return light_rig_lamp_at(picture.rig, picture.daylight, index); })
+                           | std::views::filter([](const light_rig_lamp& lamp) static { return std::isfinite(lamp.stops); })
+                           | std::views::transform(glow_of)
+                           | std::ranges::to<std::vector>();
+        auto rig = *picture.rig;
+        rig.lamps = {.count = static_cast<std::uint32_t>(glows.size())};
+        rig.cards = {};
+        rig.gradient.x = rig.mirrored != 0U ? -rig.gradient.x : rig.gradient.x;
+        rig.sky = light_rig_sky(picture.rig, picture.daylight);
+        rig.sky.gel.color = shading_gel_color(rig.sky.temperature, rig.sky.gel);
+        rig.rim.gel.color = shading_gel_color(0.0F, rig.rim.gel);
+        Plan plan{request, relighting_role_picture};
+        plan.output({.function = "imaging_rig_picture"}, as_role(relighting_role_picture, plan.picture(scheduling_format_any)), {.records = {Record{rig}, listed(glows, Rig_glow{})}});
+        return plan;
+    });
+}
+
 }
 
 extern "C" auto imaging_relight_plan(const Relit_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
+}
+
+extern "C" auto imaging_rig_picture_plan(const imaging_rig_picture* picture, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return pictured(*picture, *request); }, storage, size, refusal);
 }
 
 }

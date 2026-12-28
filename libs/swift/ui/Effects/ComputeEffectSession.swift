@@ -108,6 +108,7 @@ public final class ComputeEffectSession: Sendable {
         fileprivate(set) var history = 0
         fileprivate(set) var resources: [Slot: Entry] = [:]
         var evolved: [(scope: Identity, run: SolverRun)] = []
+        var seats: [SolverSeat: (lane: Int, moment: Double)] = [:]
         var reader: SolverReader?
         var sought: Double?
 
@@ -116,6 +117,7 @@ public final class ComputeEffectSession: Sendable {
         fileprivate mutating func evict(_ scope: Identity) {
             resources = resources.filter { slot, _ in !slot.scope.lies(in: scope) }
             evolved = evolved.filter { entry in !entry.scope.lies(in: scope) }
+            seats = seats.filter { seat, _ in !seat.slot.scope.lies(in: scope) }
         }
     }
 
@@ -166,7 +168,12 @@ public final class ComputeEffectSession: Sendable {
         return ComputeEffectSession(device: device, storage: storage, path: path, stage: stage)
     }
 
-    internal func paced(_ pace: @escaping @Sendable (Double) -> Double) -> ComputeEffectSession { staged { [stage] next in next.paced = { time in pace(stage.shown(at: time)) } } }
+    internal func paced(_ pace: @escaping @Sendable (Double) -> Double) -> ComputeEffectSession {
+        staged { [stage, path] next in
+            next.place = path
+            next.paced = { time in pace(stage.shown(at: time)) }
+        }
+    }
 
     public var isResident: Bool {
         get { storage.held.withLock(\.isResident) }
@@ -207,7 +214,7 @@ public final class ComputeEffectSession: Sendable {
             return value
         case nil:
             storage.change { state in
-                (state.resources, state.evolved) = isStale ? ([:], []) : (state.resources, state.evolved)
+                (state.resources, state.evolved, state.seats) = isStale ? ([:], [], [:]) : (state.resources, state.evolved, state.seats)
                 state.revision = revision
             }
             let allocator = Allocator(on: device)

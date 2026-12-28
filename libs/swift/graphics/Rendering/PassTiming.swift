@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Containers
 internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -68,7 +69,7 @@ public final class CounterHeapPool: Sendable {
         var lent: Set<ObjectIdentifier> = []
     }
 
-    private static let pools = Mutex<[ObjectIdentifier: CounterHeapPool]>([:])
+    private static let pools = Mutex(BoundedCache<ObjectIdentifier, CounterHeapPool>())
 
     let device: any MTLDevice
     private let configuration: Configuration
@@ -79,13 +80,7 @@ public final class CounterHeapPool: Sendable {
         self.configuration = configuration
     }
 
-    public static func shared(for device: any MTLDevice) -> CounterHeapPool {
-        pools.withLock { pools in
-            let pool = pools[ObjectIdentifier(device)] ?? CounterHeapPool(device: device)
-            pools[ObjectIdentifier(device)] = pool
-            return pool
-        }
-    }
+    public static func shared(for device: any MTLDevice) -> CounterHeapPool { pools.value(forKey: ObjectIdentifier(device)) { CounterHeapPool(device: device) } }
 
     public var liveCount: Int { state.withLock { held in held.available.count + held.lent.count } }
 

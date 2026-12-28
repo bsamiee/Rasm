@@ -1,4 +1,3 @@
-internal import Algorithms
 internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
@@ -97,21 +96,19 @@ extension ImageContours {
             imaging_contour_role(rawValue: imaging_contour_role.guide.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource?.some(.texture(texture))) }
         }
         let reading = Dictionary(uniqueKeysWithValues: read).merging([.depth: depth.map { .texture($0) }, .under: under.map { .texture($0) }]) { _, own in own }
-        let starts = chains.reductions(0) { start, chain in RecordArena.aligned(start + chain.record.chain.count) }.dropLast()
-        let bytes = chains.reduce(into: Data()) { bytes, chain in bytes += Data(count: RecordArena.aligned(bytes.count) - bytes.count) + chain.record.chain }
-        let places = zip(starts, chains).map { start, chain in chain.record.chain.isEmpty ? nil : start }
+        let fields = chains.map { chain in chain.record.chain }
         let (lines, counts, guides, sheet) = (strokes.map(\.line), strokes.map { stroke in UInt32(stroke.marks.count) }, marks.map(\.record), sheet)
         return Pass.Plan(reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging) { request, storage, size, refusal in
-            unsafe bytes.withUnsafeBytes { bytes in
-                let rows = unsafe lines.indices.map { index in
-                    unsafe imaging_contour_stroke(line: lines[index], marks: counts[index], fields: places[index].map { start in unsafe bytes.baseAddress.unsafelyUnwrapped + start })
-                }
-                return rows.withUnsafeBufferPointer { rows in
-                    guides.withUnsafeBufferPointer { guides in
-                        let contours = unsafe imaging_contours(
-                            strokes: rows.baseAddress.unsafelyUnwrapped, stroke_count: rows.count, marks: guides.baseAddress.unsafelyUnwrapped, mark_count: guides.count, sheet: sheet)
-                        return withUnsafePointer(to: contours) { contours in unsafe imaging_contours_plan(contours, request, storage, size, refusal) }
-                    }
+            let arena = RecordArena()
+            defer { withExtendedLifetime(arena) {} }
+            let rows = unsafe lines.indices.map { index in
+                unsafe imaging_contour_stroke(line: lines[index], marks: counts[index], fields: fields[index].isEmpty ? nil : UnsafeRawPointer(arena.copy(fields[index])))
+            }
+            return rows.withUnsafeBufferPointer { rows in
+                guides.withUnsafeBufferPointer { guides in
+                    let contours = unsafe imaging_contours(
+                        strokes: rows.baseAddress.unsafelyUnwrapped, stroke_count: rows.count, marks: guides.baseAddress.unsafelyUnwrapped, mark_count: guides.count, sheet: sheet)
+                    return withUnsafePointer(to: contours) { contours in unsafe imaging_contours_plan(contours, request, storage, size, refusal) }
                 }
             }
         }

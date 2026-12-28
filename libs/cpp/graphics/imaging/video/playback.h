@@ -55,7 +55,7 @@ typedef struct imaging_video {
     metal_grid_origin whole SUPPLIED("Pixels of the whole one, 0 where the finished picture is all of it");
 } imaging_video;
 
-static_assert(sizeof(imaging_video) == 3792U && alignof(imaging_video) == 8U);
+static_assert(sizeof(imaging_video) == 3952U && alignof(imaging_video) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

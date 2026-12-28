@@ -113,6 +113,16 @@ auto run_share(const float rate, const float length) -> float { return -expm1(-r
 
 auto drawn(const float grade) -> float { return grade > 0.0F ? metal::powr(grade, process->ground.gathering) : 0.0F; }
 
+MEANING("How fast rain closes in on a face that stands this way, 1 for an upright one") auto closing_on(const float3 stance) -> float {
+    return metal::max(process->storm.slant.y * stance.z + metal::length(stance.xy), 0.0F);
+}
+
+MEANING("Depth that lands on it over that on open ground, from the storms that come at it and those that come from behind") auto landed(const float3 stance) -> float {
+    const float slant = process->storm.slant.y;
+    const float away = metal::max(slant * stance.z - metal::length(stance.xy), 0.0F);
+    return slant > 0.0F ? metal::mix(closing_on(stance), away, process->storm.behind) / slant : float(closing_on(stance) > 0.0F);
+}
+
 auto continued() -> Relief_domain {
     const auto kept = [](const metal_wrap_mode_code wrap) { return wrap == metal_wrap_mode_code_black ? metal_wrap_mode_code_clamp : wrap; };
     return {domain->texel_size, kept(domain->across), kept(domain->down)};
@@ -246,7 +256,6 @@ struct Level {
     metal::array<metal::texture2d<float, metal::access::sample>, imaging_erosion_role_positions> given [[texture(5)]]) {
     constexpr float speedup = 16.0F;
     constexpr float capillary = 0.0027F;
-    constexpr float adhering = 5.0e-5F;
     const imaging_erosion_storm storm = process->storm;
     const uint2 pixel = grid_position();
     const uint2 extent = texture_extent(stances);
@@ -282,7 +291,8 @@ struct Level {
 
     const float steepness = metal::length(stance.xy);
     const float2 falling = safe_normalize(stance.xy);
-    const float met = stands ? metal::max(storm.slant.y * stance.z + steepness, 0.0F) : 1.0F;
+    const float met = stands ? closing_on(stance) : 1.0F;
+    const float landing = stands ? landed(stance) : 1.0F;
     const auto crossing = [&] { return safe_div(falling * (storm.slant.y * steepness - stance.z) + float2(falling.y, -falling.x) * storm.slant.x, float2(met)); };
     const auto blowing = [&] {
         const metal::float3x3 axes = surface_axes(located);
@@ -295,13 +305,13 @@ struct Level {
     const float shaded = smootherstep(1.0F - storm.scatter, 1.0F + storm.scatter, horizon(-slant, metal::max(whole.x, whole.y), height, 0.0F) * metal::length(slant));
     const float stilled = metal::saturate(safe_div(horizon(-push, metal::max(whole.x, whole.y), height, 0.0F), storm.wake));
     const float raised = (height - sampled(float2(0.0F), span_level(process->ground.travel / step_length()))) / process->ground.travel;
-    const float2 open(float(met > 0.0F) * (1.0F - shaded), met * control(imaging_erosion_role_sky, float4(1.0F)).a);
+    const float2 open(landing * (1.0F - shaded), met * control(imaging_erosion_role_sky, float4(1.0F)).a);
     const float2 arriving = control(imaging_erosion_role_supply, float4(1.0F)).xy * open * metal::max(1.0F + metal::dot(slant, slope), 0.0F) + float2(found.a, 0.0F);
     write_bound(winds, float4(push * ((1.0F - stilled) * metal::max(1.0F + speedup * raised, 0.0F)), 0.0F, 0.0F), pixel);
     const float under = -(stance.z + metal::dot(slope, stance.xy)) * metal::rsqrt(1.0F + metal::length_squared(slope));
     const auto caught = [&] { return horizon(falling, 10.0F * metal::max(process->ground.scale, step_length()), height - capillary, -INFINITY) > safe_div(-stance.z, steepness, INFINITY); };
-    const auto clinging = [&] { return metal::max(adhering, 1.85F * capillary * metal::sqrt(1.0F - under * under) / metal::powr(under, 1.5F)); };
-    arrivals.write(float4(arriving * float(borders.chart(pixel) != 0U), under > 0.0F && !caught() ? clinging() / storm.film : INFINITY, 0.0F), pixel);
+    const auto clinging = [&] { return metal::max(process->ground.clinging, 1.85F * capillary * metal::sqrt(1.0F - under * under) / metal::powr(under, 1.5F)); };
+    arrivals.write(float4(arriving * float(borders.chart(pixel) != 0U), under > 0.0F && !caught() ? safe_div(clinging(), storm.film, INFINITY) : INFINITY, 0.0F), pixel);
 }
 
 [[kernel]] void imaging_erosion_begin(metal::array<metal::texture2d<float, metal::access::write>, plane_runoff> made [[texture(0)]],
@@ -373,6 +383,8 @@ struct Level {
     const float limit = 0.5F * stable_share();
     const float struck = dose.x * travel;
     const float yielding = bed.yielding(control(imaging_erosion_role_hardness, float4(0.0F)).r);
+    const bool stands = metal::all(float3(storm.up) == 0.0F) && !metal::is_null_texture(given[imaging_erosion_role_facing]);
+    const float fallen = storm.rain * (stands ? landed(stance.z < 0.0F ? float3(0.0F, 1.0F, 0.0F) : stance.xyz) : 1.0F);
     const float2 arriving = arrival.xy * float2(storm.rain, storm.fall);
     const float dusted = struck * arriving.y;
     const float3 brought = state.yzw + float3(exchange.gain.depths) + float3(dusted, arriving.x * travel, 0.0F);
@@ -385,7 +397,7 @@ struct Level {
     const float steady = 0.5F * limit * bed.repose * travel;
     const float blown = metal::clamp(dose.x * (metal::length(push) - airborne) * run_share(bed.settling, travel), -steady, metal::min(steady, brought.x));
     const float3 carried = brought - float3(blown, 0.0F, 0.0F);
-    const float channeled = exchange.runoff.z > 0.0F ? metal::powr(exchange.runoff.z / storm.rain, bed.gathering / (1.0F + bed.gathering)) : 0.0F;
+    const float channeled = exchange.runoff.z > 0.0F ? metal::powr(safe_div(exchange.runoff.z, fallen), bed.gathering / (1.0F + bed.gathering)) : 0.0F;
     const float missing = dose.x * (bed.capacity * exchange.runoff.z * channeled - carried.z);
     const float digging = limit * exchange.stands.y;
     const float laid = metal::max(limit * exchange.stands.z, storm.film * carried.y);
@@ -399,7 +411,7 @@ struct Level {
 
     // --- [LOAD]
 
-    const float wet = metal::saturate(safe_div(carried.y, storm.rain * travel));
+    const float wet = metal::saturate(safe_div(carried.y, fallen * travel));
     const float absorbed = run_share(bed.soaking * control(imaging_erosion_role_pores, float4(1.0F)).r, travel);
     const float lying = metal::max(carried.y * (1.0F - absorbed) - bed.drying * travel, 0.0F);
     const float left = metal::min(lying, arrival.z);
@@ -414,10 +426,12 @@ struct Level {
         return float4(sum.a > FLT_MIN ? sum.rgb / sum.a : loose.rgb, loose.a + (1.0F - loose.a) * wet * absorbed);
     };
     const auto crusted = [&] {
-        const float2 dissolved = float2(bed.dissolving) * control(imaging_erosion_role_sources, float4(0.0F)).xy * (travel * wet);
+        const float storms = dose.y * travel;
+        const float2 taken = metal::min(float2(bed.dissolving) * wet, safe_div(salts.zw, float2(storms))) * float2(bed.redissolving);
+        const float2 dissolved = (float2(bed.dissolving) * control(imaging_erosion_role_sources, float4(0.0F)).xy * wet + taken) * travel;
         const float2 hung = (metal::max(salts.xy + float2(exchange.gain.dissolved), 0.0F) + dissolved) * staying;
         const float2 carrying = left > 0.0F ? hung * (1.0F - absorbed) * metal::exp(-float2(bed.fixing) * travel) : float2(0.0F);
-        return float4(carrying, salts.zw + dose.y * (hung - carrying));
+        return float4(carrying, metal::max(salts.zw - storms * taken, 0.0F) + dose.y * (hung - carrying));
     };
     const bool ending = !metal::is_null_texture(made[plane_runoff]);
     const float4 salted = metal::is_null_texture(held[plane_crust]) ? float4(0.0F) : crusted();

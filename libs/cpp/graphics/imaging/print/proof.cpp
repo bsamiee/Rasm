@@ -163,6 +163,7 @@ auto shop_of(Print_proof proof, const scheduling_request& request) -> Shop {
     };
     const auto worn = [&](Print_plate plate) {
         plate.press.wear *= static_cast<float>(proof.impression) / wearing_sheets;
+        plate.screen.ruling = screen_ruling(plate.screen);
         return plate;
     };
     auto plates = laid(proof.plates) | std::views::transform(worn) | std::ranges::to<std::vector>();
@@ -287,9 +288,11 @@ auto handled(const Shop& shop) -> std::expected<void, scheduling_refusal> {
         .and_then(drawn);
 }
 
+auto tiled(const Print_plate& plate) -> bool { return plate.screen.ruling > 0.0F && !(plate.screen.drops.size > 0.0F); }
+
 auto printable(std::span<const Print_plate> plates, float side) -> std::expected<void, scheduling_refusal> {
     return each_row(plates, [side](const Print_plate& plate, std::uint32_t row) {
-        return within("plates.screen.lattice.columns", plate.screen.lattice.columns, plate.screen.ruling > 0.0F ? 1.0 : 0.0, double{screen_tile_side}, row)
+        return within("plates.screen.lattice.columns", plate.screen.lattice.columns, tiled(plate) ? 1.0 : 0.0, double{screen_tile_side}, row)
             .and_then([&] {
                 const auto rows = screen_stripes(plate.screen, 1.0F, 0U);
                 const float solved = side / rows.spacing * imaging_stripes_texels(imaging_stripes_crowded(rows));
@@ -374,18 +377,22 @@ auto screen_tile(Plan& plan, const Shop& shop, std::uint32_t index, Resource thr
     };
     const auto order = screen.grain.dot > 0.0F ? apart() : plan.run({.function = "imaging_screen_order"}, tile, {.resources = {mark}, .records = {record}});
     const auto rows = sorted_rows(plan, order, order, {.channel = 1}, tile);
-    plan.update({.function = "imaging_screen_thresholds", .grid = {side, side, 1U}, .origin = {0U, side * index, 0U}, .cut = scheduling_axis_flags_all},
-        thresholds,
-        {.resources = {order, rows}},
-        scheduling_access_updated);
+    const auto filled = [&](const char* function, std::uint32_t columns, std::uint32_t first, std::vector<Resource> read) {
+        plan.update({.function = function, .grid = {columns, side, 1U}, .origin = {first, side * index, 0U}, .cut = scheduling_axis_flags_all},
+            thresholds,
+            {.resources = std::move(read)},
+            scheduling_access_updated);
+    };
+    filled("imaging_screen_thresholds", side, 0U, {order, rows});
+    filled("imaging_screen_starts", screen_tile_width - side, side, {rows});
 }
 
 auto threshold_tiles(Plan& plan, const Shop& shop) -> Resource {
-    const auto content = plane(scheduling_format_r32_float, screen_tile_side, screen_tile_side * shop.proof.process.count);
+    const auto content = plane(scheduling_format_r32_float, screen_tile_width, screen_tile_side * shop.proof.process.count);
     return plan.prepared(imaging_print_role_thresholds, content, [&](Plan& made) {
         const auto thresholds = made.result(imaging_print_role_thresholds, content);
         const auto mark = made.supplied(imaging_print_role_mark, plane(scheduling_format_any, 1U, 1U));
-        const auto screened = [&](std::uint32_t index) { return index == 0U || shop.plates[index].screen.ruling > 0.0F; };
+        const auto screened = [&](std::uint32_t index) { return index == 0U || tiled(shop.plates[index]); };
         std::ranges::for_each(std::views::indices(shop.proof.process.count) | std::views::filter(screened), [&](std::uint32_t index) { screen_tile(made, shop, index, thresholds, mark); });
         return thresholds;
     });
@@ -455,9 +462,27 @@ auto rows_along_form(Plan& plan, const Shop& shop, Resource picture, Resource to
         };
         return plate != shop.plates.end() ? laid() : Solved_stripes{};
     }) | std::ranges::to<std::vector>();
+    const auto swung = std::views::indices(static_cast<std::uint32_t>(screen_tile_fields)) | std::views::transform([&](std::uint32_t field) {
+        const auto plate = std::ranges::find_if(shop.plates, [&](const Print_plate& other) { return follows(other) && other.screen.field == field && other.screen.wave.amplitude > 0.0F; });
+        const auto counted = [&] {
+            const auto& screen = plate->screen;
+            auto rows = stated(static_cast<std::size_t>(std::ranges::distance(shop.plates.begin(), plate)));
+            rows.angle += screen.run != 0 || screen.rise != 0 ? std::atan2(static_cast<float>(screen.rise), static_cast<float>(screen.run)) : 0.0F;
+            rows.pitch = screen.wave.length * static_cast<float>(proof.columns) / (shop.proof.process.size.x * rows.spacing);
+            rows.stagger = 0.0F;
+            rows.crowding = {0.0F, 0.0F};
+            const Stripe_pairs pairs{.first = 2U * field, .stripes = imaging_print_role_swells, .waves = imaging_print_role_swells};
+            const bool follows_last = lasts && !plan.holds(std::to_underlying(imaging_print_role_rows) + pairs.first);
+            return stripes(plan, rows, Stripe_grid::over(proof.columns, proof.rows, rows), lead, Resource::none, follows_last ? std::optional{pairs} : std::nullopt);
+        };
+        return plate != shop.plates.end() ? counted() : Solved_stripes{};
+    }) | std::ranges::to<std::vector>();
     std::vector<Resource> rows{};
     std::ranges::transform(solved, std::back_inserter(rows), &Solved_stripes::stripes);
     std::ranges::transform(solved, std::back_inserter(rows), &Solved_stripes::waves);
+    std::ranges::transform(swung, std::back_inserter(rows), &Solved_stripes::stripes);
+    std::ranges::transform(swung, std::back_inserter(rows), &Solved_stripes::waves);
+    rows.push_back(plan.supplied(imaging_print_role_mark, plane(scheduling_format_any, 1U, 1U)));
     return rows;
 }
 

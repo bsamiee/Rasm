@@ -139,9 +139,8 @@ public import VectorLayout
 
     @concurrent public convenience init(_ design: MaterialDesign) async throws(RenderingError) {
         try RenderingError.checkCancellation()
-        let pictures = design.library.pictures
         let resolved = try await Set(design.images.lazy.compactMap(\.picture)).concurrentMap { picture async throws(RenderingError) in
-            do throws(RenderingError) { return (picture, try await pictures.picture(PictureCache.Source(picture: picture))) } catch {
+            do throws(RenderingError) { return (picture, try await design.library.binding(of: picture)) } catch {
                 throw error.shown(at: design.images.first { image in image.picture == picture }?.place)
             }
         }

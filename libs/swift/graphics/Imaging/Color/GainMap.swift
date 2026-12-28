@@ -27,7 +27,7 @@ extension imaging_gain_map: ImageKernel {
     fileprivate var isShared: Bool { [luminance.x, luminance.y, luminance.z].contains { share in share != 0 } }
 
     fileprivate func metadata(headroom: ClosedRange<Float>) -> CGImageMetadata? {
-        func tag(_ name: String, _ value: Float) -> String { "<HDRToneMap:\(name)>\(String(format: "%.6f", value))</HDRToneMap:\(name)>" }
+        func tag(_ name: String, _ value: Float) -> String { "<HDRToneMap:\(name)>\(unsafe String(format: "%.6f", value))</HDRToneMap:\(name)>" }
         let rows = [("GainMapMin", least), ("GainMapMax", greatest), ("Gamma", gamma), ("BaseOffset", standard_offset), ("AlternateOffset", alternate_offset)]
         let channels = [\packed_float3.x, \.y, \.z].prefix(isShared ? 1 : 3).map { lane in
             "<rdf:li rdf:parseType=\"Resource\">\(rows.map { name, lanes in tag(name, lanes[keyPath: lane]) }.joined())</rdf:li>"

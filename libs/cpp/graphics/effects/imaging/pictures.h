@@ -384,7 +384,7 @@ template <typename Layer, typename Element>
     const auto field = numbered ? shading::Motion_reader::over(site.image.texture, glitch.motion, extent, site.image.size()) : shading::Motion_reader::over(site.image.texture, glitch.motion, extent);
     const auto drag = [&](const float2 place) {
         const float2 corner = place + 0.5F * extent;
-        return numbered ? field.followed([&](const float2 point) { return field.weighed(site.image, point); }, corner, 1.0F) : field(corner, 1.0F);
+        return numbered ? field.followed([&](const float2 texel) { return field.weighed(site.image, texel); }, corner, 1.0F) : field(corner, 1.0F);
     };
     const auto tap = [&](const float2 place) {
         const float3 wrapped = wrapped_point(glitch.wrap, glitch.wrap, place, extent, 0.5F * extent);

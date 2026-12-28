@@ -2,6 +2,7 @@
 
 #include "cells.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/textures.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -113,7 +114,7 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
     const constant chart_scaled& settings [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const charts::Reading reading = charts::Reading::of(picture.read(pixel), settings);
-    const uint bin = charts::ordered_bits(reading.value) / (~0U / chart_rank_bins + 1U);
+    const uint bin = ordered_float(reading.value) / (~0U / chart_rank_bins + 1U);
     metal::isfinite(reading.value) && reading.coverage > 0.0F ? void(metal::atomic_fetch_add_explicit(&counts[bin], 1U, metal::memory_order_relaxed)) : void();
 }
 
@@ -126,7 +127,7 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
     const uint least = metal::max(uint(metal::ceil(wanted)), 1U);
     const uint bin = partition_point(0U, chart_rank_bins - 1U, [&](const uint index) { return sums[index + 1U] < least; });
     const float share = metal::saturate((wanted - float(sums[bin])) / float(metal::max(sums[bin + 1U] - sums[bin], 1U)));
-    const float2 ends(charts::ordered_number(bin * width), charts::ordered_number(bin * width + (width - 1U)));
+    const float2 ends(float_of(bin * width), float_of(bin * width + (width - 1U)));
     values.write(float4(metal::mix(ends.x, ends.y, share)), uint2(rank, 0U));
 }
 
@@ -136,45 +137,47 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
     constexpr auto relaxed = metal::memory_order_relaxed;
     constexpr size_t words = sizeof(chart_bin) / sizeof(uint);
     const uint row = grid_index().x;
+    const uint categories = settings.category.knots;
     const float number = charts::column_value(settings.value, row);
-    const uint cell = metal::isnan(number) ? ~0U : chart_lattice_index(settings.lattice, charts::column_value(settings.across, row), charts::column_value(settings.up, row));
+    const uint cell = metal::isnan(number) ? ~0U : chart_lattice_index(settings.lattice, charts::column_value(settings.rows.across, row), charts::column_value(settings.rows.up, row));
     device metal::atomic_uint* const bin = bins + size_t(cell) * words;
     const auto measured = [&] {
-        const uint bits = charts::ordered_bits(number);
+        const uint bits = ordered_float(number);
         metal::atomic_fetch_add_explicit(reinterpret_cast<device metal::atomic_float*>(&bin[1]), number, relaxed);
         metal::atomic_fetch_max_explicit(&bin[2], ~bits, relaxed);
         metal::atomic_fetch_max_explicit(&bin[3], bits, relaxed);
     };
     const auto counted = [&] {
-        const float category = charts::column_value(settings.category, row);
-        const size_t first = size_t(settings.lattice.columns) * settings.lattice.rows * words + size_t(cell) * settings.categories;
-        const bool named = category >= 0.0F && category < float(settings.categories);
+        const float category = charts::column_value(settings.category.column, row);
+        const size_t first = size_t(settings.lattice.columns) * settings.lattice.rows * words + size_t(cell) * categories;
+        const bool named = category >= 0.0F && category < float(categories);
         named ? void(metal::atomic_fetch_add_explicit(&bins[first + uint(category)], 1U, relaxed)) : void();
     };
     cell != ~0U ? void(metal::atomic_fetch_add_explicit(&bin[0], 1U, relaxed)) : void();
     cell != ~0U && settings.statistic != chart_statistic_count ? measured() : void();
-    cell != ~0U && settings.categories > 0U ? counted() : void();
+    cell != ~0U && categories > 0U ? counted() : void();
 }
 
 [[kernel]] void chart_bins_measured(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const device chart_bin* const bins [[buffer(0)]],
     const constant chart_binning& settings [[buffer(1)]],
-    const constant chart_crowding& crowding [[buffer(2)]],
     const uint2 cell [[thread_position_in_grid]]) {
-    const chart_binning held = settings;
-    const bool rising = held.statistic == chart_statistic_least;
+    const chart_lattice lattice = settings.lattice;
+    const chart_crowding crowding = settings.crowding;
+    const chart_statistic statistic = settings.statistic;
+    const bool rising = statistic == chart_statistic_least;
     const auto told = [&](const uint2 at) {
-        const chart_bin bin = bins[size_t(at.y) * held.lattice.columns + at.x];
-        return float4(float(bin.count > 0U), float(bin.count), bin.sum, bin.count > 0U ? charts::ordered_number(rising ? ~bin.least : bin.most) : NAN);
+        const chart_bin bin = bins[size_t(at.y) * lattice.columns + at.x];
+        return float4(float(bin.count > 0U), float(bin.count), bin.sum, bin.count > 0U ? float_of(rising ? ~bin.least : bin.most) : NAN);
     };
-    const float4 tally = charts::merged(held.lattice, cell, told, [&](const float4 own, const float4 beside, const float share) {
+    const float4 tally = charts::merged(lattice, cell, told, [&](const float4 own, const float4 beside, const float share) {
         const float extreme = rising ? metal::precise::fmin(own.w, beside.w) : metal::precise::fmax(own.w, beside.w);
         const float3 joined(metal::max(own.x, beside.x), 0.5F * (own.yz + beside.yz));
         return float4(metal::mix(own.xyz, joined, share), present(own.w) ? metal::mix(own.w, extreme, share) : extreme);
     });
-    const float2 whole = tally.yz * (held.lattice.area > 0.0F ? 1.0F / held.lattice.area : 1.0F);
+    const float2 whole = tally.yz * (lattice.area > 0.0F ? 1.0F / lattice.area : 1.0F);
     const auto measured = [&]() -> float {
-        switch (held.statistic) {
+        switch (statistic) {
         case chart_statistic_count:
             return whole.x;
         case chart_statistic_sum:
@@ -192,16 +195,15 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
 
 [[kernel]] void chart_bins_mixed(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const device chart_bin* const bins [[buffer(0)]],
-    const constant chart_binning& settings [[buffer(1)]],
-    const constant field_response& colors [[buffer(2)]],
-    const device field_knot* const knots [[buffer(3)]],
+    const device field_knot* const knots [[buffer(1)]],
+    const constant chart_binning& settings [[buffer(2)]],
     const uint2 cell [[thread_position_in_grid]]) {
+    const uint categories = settings.category.knots;
     const size_t cells = size_t(settings.lattice.columns) * settings.lattice.rows;
-    const field_response answer{{knots, colors.knots.count, 0U}, colors.blend, colors.measure};
     const auto told = [&](const uint2 at) {
-        const device uint* const counts = reinterpret_cast<const device uint*>(bins + cells) + (size_t(at.y) * settings.lattice.columns + at.x) * settings.categories;
-        return fold(Steps<chart_most_categories>(settings.categories), float4(0.0F), [&](const uint category, const float4 held) {
-            return counts[category] > 0U ? held + float(counts[category]) * float4(answer(float(category)).rgb, 1.0F) : held;
+        const device uint* const counts = reinterpret_cast<const device uint*>(bins + cells) + (size_t(at.y) * settings.lattice.columns + at.x) * categories;
+        return fold(Steps<chart_most_categories>(categories), float4(0.0F), [&](const uint category, const float4 held) {
+            return counts[category] > 0U ? held + float(counts[category]) * float4(float4(knots[settings.category.first + category].value).rgb, 1.0F) : held;
         });
     };
     const float4 sum = charts::merged(settings.lattice, cell, told, [](const float4 own, const float4 beside, const float share) { return metal::mix(own, beside, 0.5F * share); });

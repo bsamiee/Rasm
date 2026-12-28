@@ -4,7 +4,7 @@
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/structure/tool_marks.h"
+#include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 

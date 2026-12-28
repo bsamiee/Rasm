@@ -2,6 +2,7 @@
 
 #include "flow.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "graphics/vector/paints.h"
@@ -127,9 +128,9 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const metal::texture2d<float> densities [[texture(1)]],
     const metal::texture2d<float> widths [[texture(2)]],
     const metal::texture2d<float> strengths [[texture(3)]],
-    const constant chart_flow& settings [[buffer(5)]],
-    const constant chart_trails& trails [[buffer(6)]],
-    const device field_knot* const knots [[buffer(7)]],
+    const device field_knot* const knots [[buffer(5)]],
+    const constant chart_flow& settings [[buffer(6)]],
+    const constant chart_trails& trails [[buffer(7)]],
     const uint2 place [[thread_position_in_grid]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr uint leading = 32U;
@@ -153,9 +154,9 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const auto moved = [&](const float2 texel, const float seconds) {
         const auto way = [&](const float2 at) {
             const float3 vector = flown(at);
-            return vector.xy * (vector.z * trails.pace * seconds) * step;
+            return vector.xy * (vector.z * trails.pace) * step;
         };
-        return texel + way(texel + 0.5F * way(texel));
+        return texel + seconds * midway(texel, seconds, way);
     };
     const float shown = metal::min(age, trails.tail);
     const float2 seed = (cell + started.xy) * pitch;
@@ -175,8 +176,7 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
         distances[trail * stations + station] = along;
         return Drift{texel, page, along, length};
     });
-    const Value_colors colors = Value_colors::of(trails.scale, metal_table_texture{}, trails.colors, knots);
-    const float4 color = colors.at(head.length);
+    const float4 color = charts::channel_colors(trails.color, knots).at(head.length);
     const float gain = varied(trails.strength, strengths) * metal::powr(1.0F - metal::fract(turns), trails.fading);
     const bool present = flown(seed).z > 0.0F && started.z < varied(trails.density, densities);
     paints[trail].tint = float4(display_encoded(color.rgb * metal::max(gain, 1.0F), trails.encoding), present ? color.a * metal::min(gain, 1.0F) : 0.0F);

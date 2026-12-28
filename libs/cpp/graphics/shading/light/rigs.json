@@ -1,0 +1,448 @@
+{
+    "light_gel": {
+        "neutral": { "color": [1, 1, 1] },
+        "warm": { "color": [1, 0.78, 0.5] },
+        "deep_warm": { "color": [1, 0.58, 0.28] },
+        "cool": { "color": [0.6, 0.72, 1] },
+        "sky": { "color": [0.5, 0.68, 1] },
+        "magenta": { "color": [1, 0.3, 0.85] },
+        "cyan": { "color": [0.2, 0.85, 0.95] },
+        "pink": { "color": [1, 0.45, 0.7] },
+        "blue": { "color": [0.3, 0.5, 1] },
+        "green": { "color": [0.45, 0.95, 0.5] },
+        "fire": { "color": [1, 0.5, 0.2] },
+        "teal": { "color": [0.2, 0.72, 0.72] }
+    },
+    "light_rig_lamp": {
+        "softbox": { "role": "key", "shape": "ellipse", "azimuth": 0, "elevation": 0, "distance": 0, "size": 0.3947911, "aspect": 1, "edge": 1, "fade": 1, "focus": 0, "beam": 6.2831853, "blend": 0.15, "stops": 0, "temperature": 0, "gel": "neutral" },
+        "square_softbox": { "base": "softbox", "shape": "rectangle" },
+        "strip_softbox": { "base": "square_softbox", "aspect": 0.25, "edge": 0.5, "fade": 0.5 },
+        "spot": { "base": "softbox", "shape": "sphere", "beam": 0.7853982 },
+        "bulb": { "base": "softbox", "shape": "sphere" },
+        "sun": { "base": "softbox", "shape": "distant", "size": 0.0092502 },
+        "tube": { "base": "softbox", "shape": "tube", "aspect": 12 },
+        "large_softbox": { "base": "softbox", "size": 1.2217305, "focus": -0.1041 },
+        "medium_softbox": { "base": "softbox", "size": 0.6703288 },
+        "hard_light": { "base": "softbox", "size": 0.0092502, "focus": 0.1348 }
+    },
+    "light_rig_card": { "flag": { "azimuth": 0, "elevation": 0, "size": 0.6981317, "aspect": 1, "distance": 2, "color": [0, 0, 0] }, "bounce": { "base": "flag", "color": [0.9, 0.9, 0.9] } },
+    "light_sky": {
+        "none": { "kind": "overcast", "level": 0, "horizon": 1, "ground": 1, "azimuth": 0, "elevation": 0.7853982, "haze": 0.084, "altitude": 0, "sun": 1, "temperature": 0, "gel": "neutral" },
+        "even": { "base": "none", "level": 1 },
+        "overcast": {
+            "base": "even",
+            "source": "Mean of 276 overcast skies in Berlin, SKYSPECTRA, Zenodo 8147546, measured spectral radiance of 145 sky patches. The gradation of the CIE general sky fitted to them stays within 1.2 percent. The standard overcast sky of the CIE takes a third",
+            "horizon": 0.49,
+            "ground": 0.2
+        },
+        "clear": { "base": "even", "kind": "clear", "ground": 0.2 }
+    },
+    "light_daylight": {
+        "measured": {
+            "source": "Sun over sky of 3,944 AERONET retrievals of level 2 at nine places, by height and haze, within 0.11 stops in every cell from 14 to 40 degrees. Direct sunlight after Gillette, Pierpoint and Treado, 127.5 klx outside the air, with its color through 1.5 air masses in ASTM G173 and the loss of molecules, ozone and fine haze at each primary. Under 14 and over 40 degrees the same law goes on, down to 759 lx at the horizon after the Explanatory Supplement to the Astronomical Almanac",
+            "clear": 0.126,
+            "thinning": 1e-5,
+            "elevations": [0, 0.0174533, 0.0523599, 0.1047198, 0.1745329, 0.2792527, 0.4537856, 0.7853982, 1.570796],
+            "depths": [0.1, 0.13, 0.18, 0.28, 0.55, 1.63],
+            "sun": [
+                8048, 2301, 76.66, 2929, 723, 18.11, 543.3, 105, 1.636, 18.7, 2.213, 0.01334, 0.002093, 0.001, 0.001, 0.001, 0.001, 0.001, 20130, 8350, 820.6, 10140, 3806, 308.3, 3233, 1028, 60.32, 328.6, 74.93, 2.309, 0.6855, 0.0637, 0.001, 0.001, 0.001, 0.001, 47590, 27990, 7591, 32520, 18090, 4408, 17240, 8744,
+                1781, 4842, 2042, 290.9, 157.2, 40.27, 2.183, 0.001, 0.001, 0.001, 72970, 51040, 22930, 58020, 39250, 16530, 39590, 25330, 9577, 18430, 10550, 3216, 2339, 992.2, 169, 0.6073, 0.07753, 0.001288, 92620, 71360, 42470, 80130, 60450, 34540, 62950, 45850, 24470, 38840, 26380, 12290, 10550, 5926, 1912, 57.4,
+                15.11, 1.121, 107100, 87580, 61890, 97610, 78710, 54190, 83570, 65880, 43410, 61250, 46160, 27870, 26480, 17660, 8417, 924.5, 378.6, 70.09, 118100, 100500, 79690, 111400, 93960, 73300, 101100, 84030, 63770, 83150, 67200, 48270, 49090, 36750, 22760, 5967, 3287, 1124, 126100, 110100, 94310, 121700,
+                105700, 89650, 114700, 98810, 82400, 101900, 86300, 69610, 74080, 59880, 44140, 20670, 13880, 7139, 129900, 114800, 101800, 126700, 111600, 98280, 121500, 106400, 92630, 111900, 96740, 82270, 89380, 74820, 59730, 36450, 26780, 16600
+            ],
+            "sky": [
+                516.6, 599.6, 894.4, 574.1, 645.6, 932.7, 703.9, 691.4, 818.3, 796.3, 742, 775.2, 856.7, 781.4, 764, 877.3, 797.5, 767.6, 975.6, 1238, 1762, 1114, 1364, 1884, 1442, 1489, 1708, 1708, 1632, 1672, 1895, 1749, 1695, 1970, 1796, 1724, 1677, 2520, 3725, 2017, 2899, 4173, 2897, 3319, 3976, 3811, 3833, 4021,
+                4571, 4287, 4194, 4895, 4489, 4324, 2052, 3563, 5816, 2601, 4278, 6806, 4127, 5191, 6865, 6044, 6465, 7301, 8106, 7745, 7783, 9133, 8385, 8125, 2280, 4337, 7720, 3014, 5395, 9361, 5168, 6905, 9958, 8291, 9324, 11380, 12420, 12190, 12740, 15100, 13800, 13370, 2457, 4908, 9177, 3354, 6285, 11460, 6082,
+                8431, 12840, 10590, 12350, 15990, 17760, 17990, 19720, 23880, 21820, 21090, 2616, 5350, 10240, 3660, 7017, 13120, 6915, 9803, 15410, 13000, 15560, 21010, 24690, 25810, 29740, 37500, 34760, 34010, 2736, 5675, 11040, 3902, 7585, 14420, 7614, 10960, 17620, 15360, 18730, 26090, 33750, 36240, 43730, 60720,
+                58090, 59370, 2791, 5834, 11450, 4018, 7869, 15090, 7979, 11570, 18820, 16730, 20580, 29140, 40460, 44050, 54500, 83470, 81680, 86550
+            ]
+        }
+    },
+    "light_rim": { "edge": { "amount": 0.6, "radius": 0.5, "falloff": 1.4, "gel": "neutral" } },
+    "light_blinds": { "venetian": { "slats": 6, "shade": 0.45 } },
+    "light_dapples": { "scattered": { "count": 12, "seed": 0, "sharpness": 8, "sharpness_spread": 14, "intensity": 0.3, "intensity_spread": 0.5 } },
+    "light_rig": {
+        "photographic": {
+            "title": "Key and fill",
+            "family": "studio",
+            "source": "Estimated. A key 0.35 m wide from the left, 2.6 stops over a fill 1.6 m wide from the right",
+            "illuminance": 2145.7,
+            "distance": 4,
+            "room": { "sky": [0.39, 0.47, 0.59], "ground": 0.25, "horizon": [0.56, 0.42, 0.3], "horizon_height": -0.18, "softbox": [0.85, 0.85, 0.85], "softbox_side": -0.37, "horizon_width": 0.12, "softbox_width": 0.11 },
+            "lamps": [
+                { "name": "key", "base": "square_softbox", "azimuth": -2.1587989, "elevation": 0.3942444, "distance": 3.90512, "size": 0.1787739, "stops": 0.7051 },
+                { "name": "fill", "base": "square_softbox", "role": "fill", "azimuth": 2.3961732, "elevation": 0.7032446, "distance": 4.63897, "size": 0.6642564, "edge": 0.4, "stops": -2.1344 }
+            ]
+        },
+        "sunlit": {
+            "title": "Sun and blue sky",
+            "family": "sky",
+            "source": "Sun at 45 degrees behind the left shoulder of the subject, exposed so that level ground shows a white face as 1, sky and ground of 0.2 included",
+            "illuminance": 82724,
+            "distance": 2.5,
+            "sky": { "base": "clear", "level": 1.1165, "azimuth": -2.3561945 }
+        },
+        "overcast": { "title": "Overcast sky", "family": "sky", "source": "Light of the scans behind the overcast sky, whose zenith of 3,760 cd/m2 shows as 1. Ground of 0.2", "illuminance": 11812.4, "distance": 2.5, "sky": { "base": "overcast", "level": 0.85577 } },
+        "bottle": {
+            "title": "Strips behind glass",
+            "family": "studio",
+            "source": "Two strips of 0.3 x 1.2 m and dark cards, as guides to product photography set them for a bottle 0.3 m tall. Strengths worked out for a highlight of 1 in glass of index 1.5",
+            "illuminance": 2145.7,
+            "distance": 4,
+            "sky": { "base": "even", "level": 0.25 },
+            "lamps": [
+                { "name": "left", "base": "square_softbox", "azimuth": -1.9198612, "elevation": 0, "size": 0.4899595, "aspect": 0.25, "stops": 1.5033 },
+                { "name": "right", "base": "square_softbox", "role": "fill", "azimuth": 1.9198612, "elevation": 0, "size": 0.4899595, "aspect": 0.25, "stops": 1.5033 }
+            ],
+            "cards": [
+                { "base": "flag", "azimuth": -1.3962612, "elevation": 0, "size": 0.5585065, "aspect": 0.23461, "distance": 3.6 },
+                { "base": "flag", "azimuth": 1.3962612, "elevation": 0, "size": 0.5585065, "aspect": 0.23461, "distance": 3.6 }
+            ]
+        },
+        "table_top": {
+            "title": "Overhead box",
+            "family": "studio",
+            "source": "A softbox of 1 x 1.4 m tilted over a set 0.7 m wide, as guides to product photography place it. Strengths worked out for a white face of 1",
+            "illuminance": 2145.7,
+            "distance": 2.6,
+            "room": { "sky": [0.15, 0.15, 0.15], "ground": 0.25 },
+            "lamps": [{ "name": "box", "base": "square_softbox", "azimuth": 3.1415927, "elevation": 1.1760052, "size": 1.0048476, "aspect": 0.71429, "fade": 0.25, "stops": -0.0476 }]
+        },
+        "unlit": { "family": "studio", "illuminance": 2145.7, "distance": 2.5 },
+        "three_point": {
+            "title": "Three-Point",
+            "family": "studio",
+            "illuminance": 10255,
+            "distance": 2.5,
+            "lamps": [
+                { "name": "key", "base": "softbox", "role": "key", "azimuth": 0.7853982, "elevation": 0.1318073, "size": 0.2613631, "stops": 0, "temperature": 5500 },
+                { "name": "fill", "base": "softbox", "role": "fill", "azimuth": -0.9272934, "elevation": -0.0499513, "size": 0.7167195, "stops": -1.2609, "temperature": 6500 },
+                { "name": "rim", "base": "softbox", "role": "rim", "azimuth": 2.8387082, "elevation": 0.4452684, "size": 0.2145184, "stops": 1.2808, "temperature": 5000 }
+            ]
+        },
+        "hard_low_key": {
+            "family": "studio",
+            "base": "three_point",
+            "illuminance": 18814,
+            "lamps": {
+                "key": { "azimuth": 1.1071496, "elevation": 0.1770113, "size": 0.1756325, "temperature": 4500 },
+                "fill": { "azimuth": -0.9827949, "elevation": -0.1104968, "size": 0.5379628, "stops": -3.6152, "temperature": 7000 },
+                "rim": { "azimuth": -2.8809975, "elevation": 0.4758291, "size": 0.1713564, "stops": -0.4108, "temperature": 4200 }
+            }
+        },
+        "side_key": { "family": "studio", "illuminance": 16741.1, "distance": 2.5, "lamps": [{ "base": "softbox", "role": "key", "azimuth": 1.3258219, "elevation": 0.384147, "size": 0.1123119, "stops": 0, "temperature": 4200 }] },
+        "soft_high_key": {
+            "family": "studio",
+            "base": "three_point",
+            "illuminance": 9749.1,
+            "lamps": {
+                "key": { "azimuth": 0.5404237, "elevation": 0.2111848, "size": 0.7939328 },
+                "fill": { "azimuth": -0.5404237, "elevation": 0.2111848, "size": 0.7939328, "stops": -0.263, "temperature": 5500 },
+                "rim": { "role": "top", "azimuth": 3.1415926, "elevation": 1.5707963, "size": 0.657099, "stops": -0.4286, "temperature": 5500 }
+            }
+        },
+        "rim_only": { "family": "studio", "illuminance": 34761.7, "distance": 2.5, "lamps": [{ "base": "softbox", "role": "rim", "azimuth": 3.1415926, "elevation": 0.6747443, "size": 0.2588323, "stops": 0, "temperature": 5000 }] },
+        "glamour": { "family": "portrait", "base": "three_point", "illuminance": 16390.3, "lamps": { "key": { "azimuth": 0, "elevation": 0.7188313, "size": 0.3263242 }, "fill": { "azimuth": 0, "elevation": -0.3804992, "size": 1.2165468, "stops": -0.6989, "temperature": 6000 }, "rim": null } },
+        "rembrandt": {
+            "family": "portrait",
+            "synonyms": ["rembrandt right"],
+            "source": "Estimated. A key 50 degrees aside and 45 up, 3.1 stops over its fill, with a rim behind. Its picture shows all three",
+            "illuminance": 2145.7,
+            "distance": 2.4,
+            "lamps": [
+                { "name": "key", "base": "softbox", "role": "key", "azimuth": 0.8726646, "elevation": 0.7853982, "size": 0.3490659, "stops": 0, "temperature": 4800 },
+                { "name": "fill", "base": "softbox", "role": "fill", "azimuth": -0.3490659, "elevation": 0, "size": 1.0471976, "stops": -3.0589, "temperature": 4800 },
+                { "name": "rim", "base": "softbox", "role": "rim", "azimuth": -2.268928, "elevation": 0.6981317, "size": 0.3490659, "stops": -0.3219, "temperature": 4800 }
+            ]
+        },
+        "loop": {
+            "family": "portrait",
+            "source": "Estimated. A key 38 degrees aside and 20 up, 1.7 stops over its fill, with a rim behind. Its picture shows all three",
+            "base": "rembrandt",
+            "lamps": { "key": { "azimuth": 0.6632251, "elevation": 0.3490659, "size": 0.6108652, "temperature": 5200 }, "fill": { "stops": -1.737, "temperature": 5200 }, "rim": { "azimuth": -2.4783675, "stops": -0.5146, "temperature": 5200 } }
+        },
+        "split": {
+            "family": "portrait",
+            "source": "Estimated. A key straight from the side, 3.6 stops over its fill. Its picture shows both",
+            "base": "rembrandt",
+            "lamps": { "key": { "azimuth": 1.5707963, "elevation": 0, "size": 0.5235988, "temperature": 5600 }, "fill": { "stops": -3.6439, "temperature": 5600 }, "rim": null },
+            "vignette": 0.35
+        },
+        "butterfly": {
+            "family": "portrait",
+            "source": "Estimated. A key 45 degrees up in front, 1.2 stops over a fill from below, with a rim behind. Its picture shows all three",
+            "base": "rembrandt",
+            "lamps": { "key": { "azimuth": 0, "size": 0.5235988, "temperature": 5600 }, "fill": { "azimuth": 0, "elevation": -0.3490659, "stops": -1.152, "temperature": 5600 }, "rim": { "azimuth": 3.1415926, "stops": -0.737, "temperature": 5600 } }
+        },
+        "clamshell": {
+            "family": "portrait",
+            "source": "Estimated. A key 45 degrees up in front, half a stop over a fill 40 degrees below. Its picture shows both",
+            "base": "rembrandt",
+            "lamps": { "key": { "azimuth": 0, "size": 0.8726646, "temperature": 5600 }, "fill": { "azimuth": 0, "elevation": -0.6981317, "stops": -0.5146, "temperature": 5600 }, "rim": null }
+        },
+        "backlight": { "family": "studio", "base": "rembrandt", "lamps": { "key": { "azimuth": 3.1415926, "elevation": 0.6108652, "size": 0.4363323, "temperature": 5600 }, "fill": { "azimuth": 0, "stops": -2, "temperature": 5600 }, "rim": null } },
+        "underlight": {
+            "family": "portrait",
+            "synonyms": ["under light"],
+            "source": "Estimated. A ball 45 degrees below in a cone of 45 degrees, 2.7 stops over its fill. Its picture shows both",
+            "base": "rembrandt",
+            "lamps": { "key": { "shape": "sphere", "azimuth": 0, "elevation": -0.7853982, "size": 0.1745329, "beam": 0.7853982 }, "fill": { "stops": -2.737 }, "rim": null }
+        },
+        "gloss": {
+            "family": "studio",
+            "illuminance": 2145.7,
+            "distance": 2.5,
+            "lamps": [
+                { "base": "strip_softbox", "role": "key", "azimuth": -1.3089969, "elevation": 0, "size": 0.296706, "stops": 0, "temperature": 5600 },
+                { "base": "strip_softbox", "role": "fill", "azimuth": 1.3089969, "elevation": 0, "size": 0.296706, "stops": -1, "temperature": 5600 }
+            ],
+            "cards": [
+                { "base": "flag", "azimuth": -0.6981317, "elevation": 0, "size": 0.3490659, "aspect": 0.25 },
+                { "base": "flag", "azimuth": 0.6981317, "elevation": 0, "size": 0.3490659, "aspect": 0.25 }
+            ]
+        },
+        "dark_field_glass": {
+            "title": "Dark-Field Glass",
+            "family": "studio",
+            "illuminance": 2145.7,
+            "distance": 2.5,
+            "lamps": [{ "base": "square_softbox", "role": "key", "azimuth": 3.1415926, "elevation": 0, "size": 1.7453293, "stops": 0, "temperature": 5600 }],
+            "cards": [{ "base": "flag", "azimuth": 3.1415926, "elevation": 0, "size": 0.8726646 }]
+        },
+        "outdoor": { "family": "sky", "source": "Sun 50 degrees up in the measured days", "distance": 2.5, "sky": { "base": "clear", "azimuth": 0.6981317, "elevation": 0.8726646 } },
+        "sunset": { "base": "outdoor", "family": "sky", "source": "Sun 5 degrees up in the measured days", "sky": { "azimuth": 1.0471976, "elevation": 0.0872665 }, "vignette": 0.3 },
+        "auto": {
+            "title": "Automatic",
+            "family": "studio",
+            "source": "Follows a photograph. Its places are those of three_point and the level of its sky is an estimate, for a scene without one",
+            "base": "unlit",
+            "sky": { "base": "even", "level": 0.1 },
+            "lamps": [
+                { "name": "key", "base": "softbox", "azimuth": 0.7853982, "elevation": 0.1318073, "size": 0.296706 },
+                { "name": "fill", "base": "softbox", "role": "fill", "azimuth": -0.9272934, "elevation": -0.0499513, "size": 0.7679449, "stops": -1.2609 },
+                { "name": "rim", "base": "softbox", "role": "rim", "azimuth": 2.8387082, "elevation": 0.4452684, "size": 0.296706 }
+            ],
+            "keeps_color": 0.15
+        },
+        "portrait": { "family": "portrait", "base": "auto", "distance": 2.4, "lamps": { "key": { "size": 0.3316126 } }, "tint": [1, 0.97, 0.92] },
+        "beauty": { "family": "portrait", "base": "auto", "distance": 2.2, "sky": { "level": 0.2 }, "lamps": { "key": { "size": 0.6806784 }, "fill": { "stops": -0.3219 }, "rim": { "stops": -1 } }, "tint": [1, 0.96, 0.95], "keeps_color": 0.25, "keeps_fill": 1 },
+        "cinematic": {
+            "family": "cinematic",
+            "base": "auto",
+            "distance": 2.6,
+            "sky": { "level": 0.05 },
+            "lamps": { "key": { "shape": "sphere", "size": 0.2094395, "beam": 0.7853982 }, "fill": { "stops": -2.737 }, "rim": { "stops": 0.585, "size": 0.2094395 } },
+            "tint": [1.05, 0.95, 0.85],
+            "keeps_fill": 1,
+            "keeps_color": 0
+        },
+        "dramatic": { "family": "cinematic", "base": "auto", "sky": { "level": 0.03 }, "lamps": { "key": { "shape": "sphere", "size": 0.1396263, "beam": 0.7853982 }, "fill": { "stops": -4.3219 }, "rim": { "stops": -0.3219, "size": 0.1396263 } }, "tint": [1, 0.98, 0.92], "keeps_color": 0.1, "keeps_fill": 1 },
+        "studio": { "family": "studio", "base": "auto", "distance": 2.8, "sky": { "level": 0.25 }, "lamps": { "key": { "size": 0.6283185 }, "fill": { "stops": -0.5146 }, "rim": null }, "keeps_color": 0.4, "keeps_fill": 1 },
+        "product": { "family": "studio", "base": "auto", "distance": 2.7, "sky": { "level": 0.25 }, "lamps": { "key": { "size": 0.5759587 }, "fill": { "stops": -0.737 }, "rim": null }, "keeps_color": 0.4, "keeps_fill": 1 },
+        "soft_even": { "family": "studio", "base": "auto", "distance": 3, "sky": { "level": 0.5 }, "lamps": { "key": { "size": 0.837758 }, "fill": { "stops": -0.074 }, "rim": null }, "keeps_color": 0.5, "keeps_fill": 1 },
+        "strong_rim": { "family": "portrait", "base": "auto", "sky": { "level": 0.08 }, "lamps": { "fill": { "stops": -1.737 }, "rim": { "stops": 1 } }, "tint": [1, 0.98, 0.95], "keeps_fill": 1 },
+        "neon": { "family": "cinematic", "base": "auto", "sky": { "level": 0.04 }, "lamps": { "fill": { "stops": -1.3219 }, "rim": { "stops": 0.4854 } }, "keeps_fill": 1, "keeps_color": 0 },
+        "high_key": {
+            "family": "studio",
+            "base": "auto",
+            "distance": 2.8,
+            "sky": { "level": 0.7464 },
+            "lamps": { "key": { "azimuth": 0, "elevation": 0.7854, "size": 0.7330383, "focus": -0.031, "stops": -2.2699 }, "fill": { "azimuth": 0, "elevation": 0, "stops": -2.4219 }, "rim": null },
+            "keeps_color": 0.45,
+            "keeps_fill": 1
+        },
+        "low_key": {
+            "family": "studio",
+            "base": "auto",
+            "sky": { "level": 0.01 },
+            "lamps": {
+                "key": { "shape": "sphere", "azimuth": 0.7286, "elevation": 0.2877, "size": 0.1745329, "focus": 0.9231, "beam": 0.7853982, "stops": -0.0713, "gel": { "color": [1, 0.97, 0.92] } },
+                "fill": { "azimuth": 0, "elevation": 0, "stops": -4.3932, "gel": { "color": [1, 0.97, 0.92] } },
+                "rim": { "azimuth": 3.1415926, "elevation": 0, "size": 0.1745329, "stops": -0.8083, "gel": { "color": [1, 0.97, 0.92] } }
+            },
+            "vignette": 0.5,
+            "tint": [1, 0.97, 0.92],
+            "keeps_color": 0.1,
+            "keeps_fill": 1
+        },
+        "film_noir": {
+            "family": "cinematic",
+            "synonyms": ["noir"],
+            "base": "auto",
+            "sky": { "level": 0.01 },
+            "lamps": { "key": { "shape": "sphere", "azimuth": -1.354, "elevation": 0.4038, "size": 0.122173, "focus": 1.2077, "beam": 0.7853982, "stops": 0.2012 }, "fill": { "azimuth": 0, "elevation": 0, "stops": -4.8577 }, "rim": { "azimuth": 3.1415926, "elevation": 0, "size": 0.122173, "stops": 0.4642 } },
+            "vignette": 0.55,
+            "blinds": { "base": "venetian", "slats": 6 },
+            "tint": [0.98, 0.99, 1],
+            "keeps_color": 0.05,
+            "keeps_fill": 1
+        },
+        "twilight": {
+            "family": "sky",
+            "base": "auto",
+            "distance": 2.9,
+            "sky": { "level": 0.0244, "gel": { "color": [0.7, 0.6, 1] } },
+            "lamps": { "key": { "azimuth": 0, "elevation": 1.2566, "size": 0.4712389, "focus": -0.0547, "stops": -2.7936, "gel": "magenta" }, "fill": { "azimuth": 0, "elevation": 0, "stops": -3.5306, "gel": { "color": [0.7, 0.6, 1] } }, "rim": null },
+            "gradient": [0, 0.3831],
+            "tint": [0.7, 0.8, 1.05],
+            "keeps_color": 0.1,
+            "keeps_fill": 1
+        },
+        "candlelight": {
+            "family": "cinematic",
+            "base": "auto",
+            "distance": 2.4,
+            "sky": { "level": 0.0468 },
+            "lamps": { "key": { "shape": "sphere", "azimuth": 0, "elevation": -0.1571, "size": 0.418879, "focus": 0.8331, "stops": -1.3383, "gel": "fire" }, "fill": { "azimuth": 0, "elevation": 0, "stops": -2.3383, "gel": "fire" }, "rim": null },
+            "vignette": 0.5,
+            "tint": [1.12, 0.72, 0.42],
+            "keeps_fill": 1,
+            "keeps_color": 0
+        },
+        "moonlight": {
+            "family": "cinematic",
+            "base": "auto",
+            "distance": 3,
+            "sky": { "level": 0.0294 },
+            "lamps": { "key": { "shape": "distant", "azimuth": -0.7781, "elevation": 0.7202, "size": 0.0092502, "focus": 0.5106, "stops": -1.2882, "gel": "sky" }, "fill": { "azimuth": 0, "elevation": 0, "stops": -3.0252, "gel": "sky" }, "rim": null },
+            "vignette": 0.3,
+            "tint": [0.6, 0.72, 1.05],
+            "keeps_color": 0.05,
+            "keeps_fill": 1
+        },
+        "softbox": { "family": "studio", "base": "unlit", "sky": { "base": "even", "level": 0.5 }, "lamps": [{ "base": "large_softbox", "elevation": 0.6283, "stops": -1, "focus": -0.4283 }] },
+        "side_softbox": { "family": "studio", "synonyms": ["softbox left", "softbox right"], "base": "unlit", "sky": { "base": "even", "level": 0.18 }, "lamps": [{ "base": "large_softbox", "azimuth": 1.0287, "elevation": 0.4634, "stops": -0.3219, "focus": -0.1852 }] },
+        "beauty_dish": { "family": "studio", "base": "unlit", "sky": { "base": "even", "level": 0.2 }, "lamps": [{ "base": "hard_light", "elevation": 0.7069, "stops": -0.152, "focus": 0.2969 }], "rim": { "base": "edge", "amount": 0.25 } },
+        "ring_light": { "family": "studio", "base": "unlit", "sky": { "base": "even", "level": 0.18 }, "lamps": [{ "base": "large_softbox", "stops": -0.5146, "focus": -0.2662 }], "rim": { "base": "edge", "amount": 0.7 } },
+        "broad_light": { "family": "studio", "base": "unlit", "sky": { "base": "even", "level": 0.16 }, "lamps": [{ "base": "large_softbox", "azimuth": -0.7414, "elevation": 0.3589, "stops": -0.2871, "gel": { "color": [1, 0.96, 0.9] } }] },
+        "short_light": { "family": "studio", "base": "unlit", "sky": { "base": "even", "level": 0.12 }, "lamps": [{ "base": "hard_light", "azimuth": 0.9227, "elevation": 0.4102, "stops": -0.2871, "gel": { "color": [1, 0.96, 0.9] }, "focus": 0.0537 }], "vignette": 0.2 },
+        "golden_hour": { "family": "sky", "base": "unlit", "sky": { "base": "even", "level": 0.1613, "gel": "warm" }, "gradient": [0.7259, 0.0807], "lamps": [{ "base": "medium_softbox", "azimuth": 1.1667, "elevation": 0.3754, "stops": -0.8247, "gel": "warm" }] },
+        "sunrise": { "family": "sky", "base": "unlit", "sky": { "base": "even", "level": 0.1193, "gel": { "color": [1, 0.7, 0.45] } }, "gradient": [0.3729, 0.1491], "lamps": [{ "base": "hard_light", "azimuth": -0.9691, "elevation": -0.2682, "stops": -0.8234, "gel": { "color": [1, 0.65, 0.4] } }] },
+        "blue_hour": { "family": "sky", "base": "unlit", "sky": { "base": "even", "level": 0.0858, "gel": "cool" }, "gradient": [0, 0.4288] },
+        "midday": { "family": "sky", "base": "unlit", "sky": { "base": "even", "level": 0.4 }, "gradient": [0, 0.5], "lamps": [{ "base": "hard_light", "azimuth": 0.376, "elevation": 1.2427, "stops": -0.737 }] },
+        "harsh_noon": { "family": "sky", "base": "unlit", "sky": { "base": "even", "level": 0.25 }, "lamps": [{ "base": "hard_light", "elevation": 1.3352, "stops": 0.1375, "focus": 1.4317 }], "vignette": 0.45 },
+        "foggy_morning": { "family": "sky", "base": "unlit", "sky": { "base": "even", "level": 0.4715, "gel": { "color": [0.9, 0.95, 1] } }, "gradient": [0, 0.2829], "vignette": 0.2 },
+        "night_sky": { "family": "sky", "base": "unlit", "sky": { "base": "even", "level": 0.0286, "gel": "cool" }, "gradient": [0, 0.1787], "lamps": [{ "base": "hard_light", "azimuth": 1.2127, "elevation": 1.0804, "stops": -1.1747, "gel": { "color": [0.8, 0.9, 1] }, "focus": 3.8634 }] },
+        "top_sky": { "family": "sky", "base": "unlit", "sky": { "base": "even", "level": 0.0729, "gel": { "color": [0.85, 0.92, 1] } }, "gradient": [0, 0.8653] },
+        "hair_light": { "family": "portrait", "base": "unlit", "sky": { "base": "even", "level": 0.1 }, "lamps": [{ "base": "large_softbox", "elevation": 0.7854, "stops": -1 }], "rim": { "base": "edge", "amount": 0.9 } },
+        "teal_orange": {
+            "title": "Teal & Orange",
+            "family": "cinematic",
+            "base": "unlit",
+            "sky": { "base": "even", "level": 0.08 },
+            "lamps": [
+                { "base": "medium_softbox", "azimuth": 0.9847, "elevation": 0.3341, "stops": -0.7787, "gel": "deep_warm" },
+                { "base": "large_softbox", "role": "accent", "azimuth": -0.949, "elevation": -0.1347, "stops": -1.4514, "gel": "teal" }
+            ]
+        },
+        "neon_magenta_cyan": {
+            "family": "cinematic",
+            "base": "unlit",
+            "sky": { "base": "even", "level": 0.04 },
+            "lamps": [
+                { "base": "medium_softbox", "azimuth": -0.9227, "elevation": 0.4102, "stops": -1.1854, "gel": "magenta" },
+                { "base": "medium_softbox", "role": "accent", "azimuth": 0.8701, "elevation": -0.1381, "stops": -0.6279, "gel": "cyan" }
+            ]
+        },
+        "neon_blue_pink": {
+            "family": "cinematic",
+            "base": "unlit",
+            "sky": { "base": "even", "level": 0.04 },
+            "lamps": [
+                { "base": "medium_softbox", "azimuth": -0.7854, "stops": -1.1707, "gel": "blue" },
+                { "base": "medium_softbox", "role": "accent", "azimuth": 0.9227, "elevation": 0.4102, "stops": -0.9255, "gel": "pink" }
+            ]
+        },
+        "firelight": { "family": "cinematic", "base": "unlit", "sky": { "base": "even", "level": 0.0351, "gel": "fire" }, "gradient": [0, -0.0585], "lamps": [{ "base": "large_softbox", "elevation": -0.7854, "stops": -0.9263, "gel": "fire" }], "vignette": 0.35 },
+        "moonlit_window": { "family": "cinematic", "base": "unlit", "sky": { "base": "even", "level": 0.04 }, "lamps": [{ "base": "large_softbox", "azimuth": 0.8089, "elevation": 0.2817, "stops": -0.9109, "gel": "sky" }], "vignette": 0.35, "blinds": { "base": "venetian", "slats": 5 } },
+        "horror_uplight": { "family": "cinematic", "base": "unlit", "sky": { "base": "even", "level": 0.04 }, "lamps": [{ "base": "hard_light", "elevation": -1.0996, "stops": -0.3019, "gel": "green", "focus": 0.2969 }], "vignette": 0.45 },
+        "window_light": { "family": "environment", "base": "unlit", "sky": { "base": "even", "level": 0.12 }, "lamps": [{ "base": "large_softbox", "azimuth": 0.9458, "elevation": 0.4764, "stops": -0.2637, "gel": { "color": [1, 0.98, 0.92] }, "focus": -0.2662 }] },
+        "window_blinds": { "family": "environment", "base": "unlit", "sky": { "base": "even", "level": 0.1 }, "lamps": [{ "base": "large_softbox", "azimuth": 0.8404, "elevation": 0.4203, "stops": -0.4621, "gel": "warm", "focus": -0.2662 }], "blinds": { "base": "venetian", "slats": 7 } },
+        "forest_dapple": { "family": "environment", "base": "unlit", "sky": { "base": "even", "level": 0.0811, "gel": "green" }, "gradient": [0, 0.2434], "dapples": { "base": "scattered", "count": 14, "seed": 7, "intensity": 0.2434, "intensity_spread": 0.4056 } },
+        "underwater": { "family": "environment", "base": "unlit", "sky": { "base": "even", "level": 0.0731, "gel": "teal" }, "gradient": [0, 0.2438], "dapples": { "base": "scattered", "seed": 3, "intensity": 0.1828, "intensity_spread": 0.3047 } },
+        "snow_bounce": { "family": "environment", "base": "unlit", "sky": { "base": "even", "level": 0.585, "gel": { "color": [0.95, 0.98, 1] } }, "gradient": [0, 0.195], "lamps": [{ "base": "large_softbox", "elevation": -0.7854, "stops": -1.737, "focus": -0.2662 }] },
+        "desert": { "family": "environment", "base": "unlit", "sky": { "base": "even", "level": 0.3023, "gel": { "color": [1, 0.85, 0.6] } }, "gradient": [0.1728, 0.3455], "lamps": [{ "base": "hard_light", "azimuth": 0.7865, "elevation": 1.0264, "stops": -1.0471, "gel": "warm" }] },
+        "street_lamp": { "family": "environment", "base": "unlit", "sky": { "base": "even", "level": 0.03 }, "lamps": [{ "base": "hard_light", "elevation": 0.6283, "stops": -0.2848, "gel": { "color": [1, 0.8, 0.5] }, "focus": 0.6211 }], "vignette": 0.6 },
+        "stage_spot": { "family": "environment", "base": "unlit", "sky": { "base": "even", "level": 0.02 }, "lamps": [{ "base": "hard_light", "elevation": 0.9425, "stops": 0.263, "focus": 1.1075 }], "vignette": 0.6 },
+        "concert_rgb": {
+            "title": "Concert RGB",
+            "family": "environment",
+            "base": "unlit",
+            "sky": { "base": "even", "level": 0.04 },
+            "lamps": [
+                { "base": "hard_light", "azimuth": -1.058, "elevation": 0.5263, "stops": -1.3406, "gel": "blue" },
+                { "base": "hard_light", "role": "accent", "elevation": 0.7854, "stops": -1.3553, "gel": "magenta" },
+                { "base": "hard_light", "role": "accent", "azimuth": 1.058, "elevation": 0.5263, "stops": -0.7979, "gel": "cyan" }
+            ]
+        },
+        "sci_fi_panel": { "title": "Sci-Fi Panel", "family": "environment", "base": "unlit", "sky": { "base": "even", "level": 0.06 }, "lamps": [{ "base": "large_softbox", "azimuth": 0.7854, "stops": -0.9905, "gel": "cyan" }], "vignette": 0.3, "blinds": { "base": "venetian", "slats": 4 } }
+    },
+    "light_rig_distribution": {
+        "balanced": {
+            "areas": [{ "across": [-0.8, 0.8], "up": [-0.7, 0.85], "gels": ["warm", "deep_warm", "neutral", "cool", "sky", "magenta", "cyan", "pink", "blue", "green", "fire", "teal"] }],
+            "sets": [
+                { "share": 1, "areas": [1] },
+                { "share": 1, "areas": [1, 1] },
+                { "share": 1, "areas": [1, 1, 1] }
+            ],
+            "tints": ["warm", "deep_warm", "neutral", "cool", "sky", "magenta", "cyan", "pink", "blue", "green", "fire", "teal"],
+            "sharpness": [0.7, 2.4],
+            "intensity": [0.5, 1.1],
+            "level": [0.03, 0.5],
+            "gradient": [0, 0.6],
+            "rim_chance": 0.4,
+            "rim": [0, 1.2],
+            "vignette_chance": 0.5,
+            "vignette": [0, 0.5],
+            "blinds_chance": 0.4,
+            "blinds": [
+                { "base": "venetian", "slats": 5 },
+                { "base": "venetian", "slats": 7 }
+            ],
+            "dapples_chance": 0.25,
+            "dapples": ["scattered"]
+        },
+        "vivid": {
+            "areas": [
+                { "across": [-0.7, -0.54], "up": [0.1, 0.26], "gels": [{ "color": [1.4, 0.12, 0.85] }] },
+                { "across": [0.54, 0.7], "up": [0.1, 0.26], "gels": [{ "color": [0.15, 0.75, 1.35] }] },
+                { "across": [-0.08, 0.08], "up": [0.5, 0.66], "gels": [{ "color": [1.35, 0.55, 0.05] }] },
+                { "across": [-0.46, -0.3], "up": [-0.5, -0.34], "gels": [{ "color": [0.25, 1.05, 0.35] }] },
+                { "across": [0.3, 0.46], "up": [-0.5, -0.34], "gels": [{ "color": [0.75, 0.25, 1.35] }] }
+            ],
+            "sets": [
+                { "share": 3, "areas": [1, 2, 4] },
+                { "share": 3, "areas": [1, 2, 5] },
+                { "share": 3, "areas": [1, 3, 5] },
+                { "share": 3, "areas": [2, 3, 5] },
+                { "share": 4, "areas": [1, 2, 3, 4] },
+                { "share": 4, "areas": [1, 2, 4, 5] },
+                { "share": 4, "areas": [1, 3, 4, 5] },
+                { "share": 12, "areas": [1, 2, 3, 4, 5] }
+            ],
+            "tints": [{ "color": [0.42, 0.46, 0.52] }],
+            "sharpness": [1.3, 2.1],
+            "intensity": [0.85, 1.45],
+            "level": [0.03, 0.1],
+            "gradient": [0, 0.15],
+            "rim_chance": 0.25,
+            "rim": [0, 0.5],
+            "vignette_chance": 1,
+            "vignette": [0.15, 0.45]
+        },
+        "soft": {
+            "areas": [{ "across": [-0.45, 0.45], "up": [-0.35, 0.55], "gels": [{ "color": [1, 0.96, 0.92] }, { "color": [0.94, 0.96, 1] }, { "color": [0.98, 0.95, 0.9] }] }],
+            "sets": [
+                { "share": 1, "areas": [1] },
+                { "share": 1, "areas": [1, 1] }
+            ],
+            "tints": [{ "color": [0.97, 0.95, 0.92] }, { "color": [0.93, 0.95, 0.98] }],
+            "sharpness": [0.55, 1],
+            "intensity": [0.35, 0.65],
+            "level": [0.32, 0.55],
+            "gradient": [0, 0.25],
+            "vignette_chance": 0.3,
+            "vignette": [0, 0.2]
+        }
+    }
+}

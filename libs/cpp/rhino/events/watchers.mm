@@ -283,6 +283,8 @@ struct Notice {
 
 class Queue {
 public:
+    static Queue shared;
+
     auto enter(bool main) noexcept -> void {
         gate_.run([this, main] noexcept { depth_ += std::size_t{main}; });
     }
@@ -333,7 +335,7 @@ private:
     bool scheduled_{};
 };
 
-[[clang::no_destroy]] constinit Queue queue{};
+[[clang::no_destroy]] constinit Queue Queue::shared{};
 
 }
 
@@ -386,13 +388,13 @@ protected:
     public:
         explicit Callback(const Watcher& owner) noexcept
             : main_{values::on_main_thread()}, owner_{owner.weak_from_this().lock()} {
-            queue.enter(main_);
+            Queue::shared.enter(main_);
         }
 
         Callback(Callback&&) = delete("a callback counts the frame it is declared in");
         auto operator=(Callback&&) -> Callback& = delete("a callback counts the frame it is declared in");
 
-        ~Callback() noexcept { queue.leave(main_); }
+        ~Callback() noexcept { Queue::shared.leave(main_); }
 
         auto owner(this const Callback& self [[clang::lifetimebound]]) noexcept -> std::optional<const Watcher&> { return borrowed(self.owner_.get()); }
 
@@ -421,7 +423,7 @@ protected:
             const auto send = [&](const Event& event) {
                 const auto notice = std::make_shared<const Notice>(listeners, event, kind, RhinoApp().IsHeadless(), values::on_main_thread());
                 const bool deferred = std::ranges::any_of(notice->recipients(false, event.document.headless.value_or(false)), &Subscription::active);
-                auto* const posting = deferred ? &queue : nullptr;
+                auto* const posting = deferred ? &Queue::shared : nullptr;
                 values::contain([&] { std::ranges::for_each(borrowed(posting), [&notice](Queue& held) { held.post(notice); }); });
                 notice->send(true, event.document.headless.value_or(true));
             };
@@ -590,7 +592,7 @@ public:
 
     auto OnCloseDocument(CRhinoDoc& doc) -> void override {
         protect([&] {
-            queue.settle(doc.RuntimeSerialNumber(), doc.IsHeadless());
+            Queue::shared.settle(doc.RuntimeSerialNumber(), doc.IsHeadless());
             const auto observers = close_gate_.run([this] { return close_observers_; });
             std::ranges::for_each(observers, [&doc](const std::weak_ptr<const Close_observer>& held) {
                 const auto observer = held.lock();

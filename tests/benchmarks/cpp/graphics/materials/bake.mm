@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -80,7 +81,7 @@ auto bake(benchmark::State& state, const std::string& name, const Region& region
         });
         const auto formed = measured.transform([](const Baked& baked) static {
             return std::ranges::all_of(baked.values, [](float value) static { return std::isfinite(value); })
-                   && std::ranges::any_of(baked.values, [&](float value) { return value != baked.values.front(); });
+                   && std::ranges::any_of(baked.values, [&](float value) { return std::is_neq(value <=> baked.values.front()); });
         });
         verify(state, formed.value_or(false), measured.error_or("The bake left its texels blank"));
     }

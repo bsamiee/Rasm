@@ -20,6 +20,7 @@ import msgspec
 import structlog
 
 from rasm.cli.folders import Folders
+from rasm.cli.tasks import finished, gathered
 from rasm.mahak.comparisons.comparison import Comparison, named
 from rasm.mahak.comparisons.preparation import Prepared, prepared
 from rasm.mahak.grades import Calibration, Decision, Grade, recorded, scales, standing
@@ -31,7 +32,6 @@ from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.catalog import lasting, LIST, owned
 from rasm.mahak.subjects.sources import spelled, Subject
-from rasm.mahak.tasks import finished, gathered
 from rasm.mahak.views.frames import Side
 from rasm.records.faults import combined, completed, Fault, Faults, Outcome, Reason
 from rasm.records.files import RecordFile

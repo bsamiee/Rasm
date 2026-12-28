@@ -52,8 +52,9 @@ internal closed record Work {
         bool Stable = true, bool CacheOutput = true, bool Retain = false) : Work;
 
     [Description("An operation of the native library, stated once the size it is drawn over is known, and with it the textures of the pictures it reads")]
-    internal static Work Operation<T>(T state, WorkSize over, Func<T, PixelExtent, Func<Picture, Fin<IMTLTexture>>, Fin<PlannedOperation>> stated, bool stable = true)
-        => new Render(hash => hash.Appended((new XxHash128(), []), (state, over)), (scope, node) => scope.Operated(node, over, size => stated(state, size, scope.Stands)), stable);
+    [Description("An operation over a picture or a size. One whose result is whole numbers writes a texture of its own, as no image holds them")]
+    internal static Work Operation<T>(T state, WorkSize over, Func<T, PixelExtent, Func<Picture, Fin<IMTLTexture>>, Fin<PlannedOperation>> stated, bool stable = true, bool numbers = false)
+        => new Render(hash => hash.Appended((new XxHash128(), []), (state, over)), (scope, node) => scope.Operated(node, over, size => stated(state, size, scope.Stands), numbers), stable);
 
     internal static Work Draw<T>(
         T state, PixelExtent extent, Func<CommandScope, T, MPSImage, IO<Unit>> encode, int channels = 4, bool stable = true)
@@ -414,9 +415,7 @@ internal sealed class PictureGraph {
                 var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, [step], positional.Window))),
             },
             Picture.Filtered filtered => PictureOperations.Plan(filtered).Bind(work => Lower(filtered, work)),
-            Picture.Warped warped => WarpMaps.Moved(warped.Input, warped.Warp, warped.Role).Bind(moved => Walked(moved)),
-            Picture.Generated { Field: ProceduralField.STMap map } generated =>
-                WarpMaps.Places(map.Warp, new Picture.Frame(), Some(map), Some(generated.Extent)).Bind(places => Walked(places)),
+            Picture.Warped warped => WarpMaps.Parted(warped).Match(Some: parted => Walked(parted), None: () => WarpMaps.Moved(warped).Bind(work => Lower(warped, work))),
             Picture.Generated { Field: ProceduralField.DensityLayer { Step: > 1 and var step } layer } generated =>
                 from size in PixelExtent.Validated((generated.Extent.Width + step - 1) / step, (generated.Extent.Height + step - 1) / step)
                 from covered in PixelExtent.Validated(size.Width * step, size.Height * step)
@@ -481,7 +480,8 @@ internal sealed class PictureGraph {
             ProceduralField.DensityLayer layer => Patterns.Encode(layer, generated.Extent),
             ProceduralField.ColorFieldLayer field => Patterns.Encode(field, generated.Extent),
             ProceduralField.DamagedSignal signal => Videos.Damaged(signal, generated.Extent),
-            ProceduralField.STMap or StreamFrame => Fault.Of(ImagingReason.Unsupported, generated.Field.GetType()),
+            ProceduralField.STMap map => WarpMaps.Places(map, generated.Extent),
+            StreamFrame => Fault.Of(ImagingReason.Unsupported, generated.Field.GetType()),
             var field => PictureOperations.Plan(field, generated.Extent),
         })
         .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);

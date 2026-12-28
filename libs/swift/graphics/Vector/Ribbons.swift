@@ -62,22 +62,18 @@ extension VectorStrokeStyle: Ranged {
 
 extension VectorRibbons {
     package func pass(
-        _ runs: [(ribbons: Pass.Argument, grid: Pass.MeshGrid)], into target: any MTLTexture, load: MTLLoadAction = .load, naming names: (any MTLTexture)? = nil, label: String, graph: inout PassGraph
+        _ runs: [(ribbons: Pass.Argument, grid: Pass.MeshGrid)], into target: any MTLTexture, load: MTLLoadAction = .load, label: String, graph: inout PassGraph
     ) throws(RenderingError) -> Pass {
         let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
         let mark = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: target.width, height: target.height, mipmapped: false)
         (mark.usage, mark.storageMode) = (.renderTarget, .memoryless)
-        let gathers = gathers && names == nil
         descriptor.colorAttachments[1]?.texture = try gathers ? graph.texture(mark, label: label) : nil
         descriptor.colorAttachments[1]?.loadAction = gathers ? .clear : .dontCare
         descriptor.colorAttachments[1]?.storeAction = .dontCare
-        descriptor.colorAttachments[2]?.texture = names
-        descriptor.colorAttachments[2]?.loadAction = names == nil ? .dontCare : .load
-        descriptor.colorAttachments[2]?.storeAction = names == nil ? .dontCare : .store
-        return .render(descriptor: descriptor, label: label) { runs.map { ribbons, grid in command(ribbons, grid, gathers: gathers, isIdentified: names != nil) } }
+        return .render(descriptor: descriptor, label: label) { runs.map { ribbons, grid in command(ribbons, grid) } }
     }
 
-    private func command(_ ribbons: Pass.Argument, _ grid: Pass.MeshGrid, gathers: Bool, isIdentified: Bool) -> Pass.RenderCommand {
+    private func command(_ ribbons: Pass.Argument, _ grid: Pass.MeshGrid) -> Pass.RenderCommand {
         func slot(_ slot: vector_ribbon_slot) -> Pass.Binding { .buffer(Int(slot.rawValue)) }
         func constant(_ constant: vector_ribbon_constant, _ isHeld: Bool) -> (Int, FunctionConstantValue) { (Int(constant.rawValue), .bool(isHeld)) }
         let isSketched = strokes.contains { stroke in stroke.sketch != nil }
@@ -100,7 +96,7 @@ extension VectorRibbons {
         ]
         let shared: [Pass.Binding: Pass.Argument] = [slot(vector_ribbon_slot_ribbons): ribbons, slot(vector_ribbon_slot_strokes): .array(records), slot(vector_ribbon_slot_view): .value(view)]
         let constants = Dictionary(uniqueKeysWithValues: [
-            constant(vector_ribbon_constant_gathers, gathers), constant(vector_ribbon_constant_identified, isIdentified), constant(vector_ribbon_constant_inked, isInked),
+            constant(vector_ribbon_constant_gathers, gathers), constant(vector_ribbon_constant_inked, isInked),
             constant(vector_ribbon_constant_sketched, isSketched)
         ])
         return .mesh(

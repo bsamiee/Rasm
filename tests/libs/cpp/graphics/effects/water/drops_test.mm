@@ -27,7 +27,7 @@ constexpr effect_drops_scene crowded_pane{
     .time = 1,
     .storm = {.spells = {{.wind = {.roughness = 0.03F, .gust_length = 20, .gust_life = 10}}}, .count = 1},
     .drops =
-        {.facing = {0, 1, 0},
+        {.facing = {.x = 0, .y = 1, .z = 0},
             .size = {0.012F, 0.012F},
             .contact = {0.5F, 1.15F},
             .retention = 1e-6F,

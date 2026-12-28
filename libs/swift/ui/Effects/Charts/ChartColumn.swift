@@ -1,8 +1,7 @@
 public import ChartsLayout
-internal import MemberwiseInit
+internal import Darwin
 @unsafe @preconcurrency public import Metal
 public import Rendering
-public import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -27,30 +26,13 @@ extension UInt16: ChartNumber { public static let scalar = chart_scalar.uint16 }
 extension UInt32: ChartNumber { public static let scalar = chart_scalar.uint32 }
 extension UInt64: ChartNumber { public static let scalar = chart_scalar.uint64 }
 
-extension chart_scalar {
-    fileprivate var type: (any ChartNumber.Type)? {
-        switch self {
-        case .constant, .row: nil
-        case .float16: Float16.self
-        case .float32: Float.self
-        case .float64: Double.self
-        case .int8: Int8.self
-        case .int16: Int16.self
-        case .int32: Int32.self
-        case .int64: Int64.self
-        case .uint8: UInt8.self
-        case .uint16: UInt16.self
-        case .uint32: UInt32.self
-        case .uint64: UInt64.self
-        }
-    }
-}
-
 public struct ChartColumn: Sendable {
     private struct Memory: Sendable {
         let numbers: any MTLBuffer
         let offset: Int
+        let size: Int
         let present: (buffer: any MTLBuffer, offset: Int)?
+        let read: @Sendable (any MTLBuffer, Int) -> Double
     }
 
     public static let rows = Self(.row)
@@ -68,24 +50,31 @@ public struct ChartColumn: Sendable {
 
     public static func number(_ value: Double) -> Self { Self(.constant, shift: value) }
 
-    public init(
-        _ buffer: any MTLBuffer, of scalar: chart_scalar, count: Int, offset: Int = 0, stride: Int, first: Int = 0, capacity: Int = 0, present: (buffer: any MTLBuffer, offset: Int)? = nil,
-        firstRow: Int = 0
+    public init<Number: ChartNumber>(
+        _ buffer: any MTLBuffer, of _: Number.Type, count: Int, offset: Int = 0, stride: Int = MemoryLayout<Number>.stride, first: Int = 0, capacity: Int = 0,
+        present: (buffer: any MTLBuffer, offset: Int)? = nil, firstRow: Int = 0
     ) throws(RenderingError) {
         let rows = max(count, capacity)
-        let isHeld = offset >= 0 && stride > 0 && rows <= Int(UInt32.max) && offset <= buffer.length && rows <= (buffer.length - offset) / stride
+        let size = MemoryLayout<Number>.size
+        let isPlaced: Bool = offset >= 0 && offset <= buffer.length && stride > 0 && rows <= Int(UInt32.max)
+        let isHeld: Bool = isPlaced && (rows <= 0 || size <= buffer.length - offset && rows - 1 <= (buffer.length - offset - size) / stride)
         let isMarked = present.map { bits in bits.offset >= 0 && rows <= (bits.buffer.length - bits.offset) * 8 } ?? true
         try RenderingError.require(count >= 0 && isHeld && isMarked && (capacity == 0 || (0..<capacity).contains(first) && count <= capacity), .parameters)
-        (self.count, self.firstRow, memory) = (count, firstRow, Memory(numbers: buffer, offset: offset, present: present))
+        (self.count, self.firstRow) = (count, firstRow)
+        memory = Memory(numbers: buffer, offset: offset, size: size, present: present) { numbers, place in unsafe numbers.contents().loadUnaligned(fromByteOffset: place, as: Number.self).number }
         let bits: UInt64 = present.map { bits in bits.buffer.gpuAddress + UInt64(bits.offset) } ?? 0
         record = chart_column(
             values: buffer.gpuAddress + UInt64(offset), present: bits, origin: .init(), number: 0, stride: UInt32(stride),
-            first: UInt32(first), capacity: UInt32(capacity), scalar: count == 0 ? .constant : scalar, count: UInt32(count))
+            first: UInt32(first), capacity: UInt32(capacity), scalar: count == 0 ? .constant : Number.scalar, count: UInt32(count))
     }
 
     public init<Number: ChartNumber>(_ values: [Number], on device: any MTLDevice) throws(RenderingError) {
-        let buffer = try device.buffer(copying: values.span, label: "Chart.Column")
-        try self.init(buffer, of: Number.scalar, count: values.count, stride: MemoryLayout<Number>.stride)
+        try self.init(device.buffer(copying: values.span, label: "Chart.Column"), of: Number.self, count: values.count)
+    }
+
+    init<Record: BitwiseCopyable>(_ records: any MTLBuffer, member: PartialKeyPath<Record>, lane: Int = 0, count: Int) throws(RenderingError) {
+        let place = MemoryLayout<Record>.place(of: member) + lane * MemoryLayout<Float>.stride
+        try self.init(records, of: Float.self, count: count, offset: place, stride: MemoryLayout<Record>.stride)
     }
 
     public func shifted(by offset: Double) -> Self {
@@ -98,9 +87,7 @@ public struct ChartColumn: Sendable {
 
     func counted(from first: Int) -> Self { record.scalar == .row ? shifted(by: Double(first)) : self }
 
-    func counted(along others: Self...) -> Self { counted(from: others.lazy.map(\.firstRow).max() ?? 0) }
-
-    func measured(from origin: Double) -> chart_column {
+    func measured(from origin: Double = 0) -> chart_column {
         var measured = record
         let origin = origin - shift
         let high = Float(origin)
@@ -111,7 +98,23 @@ public struct ChartColumn: Sendable {
 
 extension ChartColumn: Equatable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.count == rhs.count && lhs.shift == rhs.shift && lhs.firstRow == rhs.firstRow && identical(lhs.record, rhs.record) && lhs.buffers.elementsEqual(rhs.buffers, by: ===)
+        lhs.shift == rhs.shift && lhs.firstRow == rhs.firstRow && (identical(lhs.record, rhs.record) || lhs.holdsNumbers(of: rhs))
+    }
+
+    private func holdsNumbers(of other: Self) -> Bool {
+        var placed = other.record
+        (placed.values, placed.present) = (record.values, record.present)
+        let rows = Int(max(record.count, record.capacity))
+        switch (memory, other.memory) {
+        case (let own?, let given?) where identical(record, placed):
+            let isAlike = own.numbers.holds(given.numbers, at: own.offset, given.offset, bytes: rows == 0 ? 0 : (rows - 1) * Int(record.stride) + own.size)
+            return switch (own.present, given.present) {
+            case (let marks?, let others?): isAlike && marks.buffer.holds(others.buffer, at: marks.offset, others.offset, bytes: (rows + 7) / 8)
+            case (nil, nil): isAlike
+            case (nil, _), (_, nil): false
+            }
+        case (_, _): return false
+        }
     }
 }
 
@@ -142,92 +145,56 @@ public final class ChartSignal<Number: ChartNumber>: Sendable {
 
     private func column(of total: Int) throws(RenderingError) -> ChartColumn {
         let count = min(total, kept)
-        return try ChartColumn(
-            storage, of: Number.scalar, count: count, stride: MemoryLayout<Number>.stride, first: (total - count) % capacity, capacity: capacity, firstRow: total - count)
+        return try ChartColumn(storage, of: Number.self, count: count, first: (total - count) % capacity, capacity: capacity, firstRow: total - count)
     }
 }
 
 // --- [READING] -------------------------------------------------------------------------
 
 extension ChartColumn {
-    public func number(at row: Int, on renderer: Renderer) async throws(RenderingError) -> Double? {
-        func read(_ number: (some ChartNumber).Type, from memory: Memory) async throws(RenderingError) -> Double? {
-            let place = record.capacity == 0 ? row : (Int(record.first) + row) % Int(record.capacity)
-            let isPresent =
+    public func number(at row: Int, on renderer: Renderer) async throws(RenderingError) -> Double? { try await reader(on: renderer)(row) }
+
+    func reader(on renderer: Renderer) async throws(RenderingError) -> @Sendable (Int) -> Double? {
+        let (record, shift, rows) = (record, shift, 0..<(count ?? 0))
+        switch memory {
+        case nil where record.scalar == .row: return { row in Double(row) + shift }
+        case nil: return { _ in shift.isNaN ? nil : shift }
+        case let memory?:
+            let numbers = try await renderer.readable(memory.numbers)
+            let marks: (any MTLBuffer)? =
                 switch memory.present {
-                case let bits?: try await renderer.value(UInt8.self, in: bits.buffer, at: bits.offset + place / 8) >> (place % 8) & 1 == 1
-                case nil: true
+                case let bits?: try await renderer.readable(bits.buffer)
+                case nil: nil
                 }
-            let value = try await renderer.value(number, in: memory.numbers, at: memory.offset + place * Int(record.stride)).number
-            return isPresent && !value.isNaN ? value + shift : nil
-        }
-        return switch (record.scalar.type, memory) {
-        case (let number?, let memory?): try await 0..<(count ?? 0) ~= row ? read(number, from: memory) : nil
-        case (nil, _), (_, nil): record.scalar == .row ? Double(row) + shift : shift.isNaN ? nil : shift
+            let (first, capacity, stride) = (Int(record.first), Int(record.capacity), Int(record.stride))
+            return { row in
+                let place = capacity == 0 ? row : (first + row) % capacity
+                let isPresent = marks.map { bits in unsafe bits.contents().load(fromByteOffset: (memory.present?.offset ?? 0) + place / 8, as: UInt8.self) >> (place % 8) & 1 == 1 } ?? true
+                let number = rows ~= row && isPresent ? memory.read(numbers, memory.offset + place * stride) + shift : .nan
+                return number.isNaN ? nil : number
+            }
         }
     }
+}
 
-    func row(nearest value: Double, of count: Int, on renderer: Renderer) async throws(RenderingError) -> Int? {
-        func half(_ rows: Range<Int>) async throws(RenderingError) -> Range<Int> {
-            let middle = rows.lowerBound + rows.count / 2
-            return (try await number(at: middle, on: renderer) ?? .infinity) < value ? middle + 1..<rows.upperBound : rows.lowerBound..<middle
-        }
-        func beyond(_ rows: Range<Int>) async throws(RenderingError) -> Int { try await rows.isEmpty ? rows.lowerBound : beyond(half(rows)) }
-        let after = try await beyond(0..<count)
-        let (before, held) = (after - 1, 0..<count)
-        let (low, high) = (try await number(at: before, on: renderer) ?? -.infinity, try await number(at: after, on: renderer) ?? .infinity)
-        return switch (held.contains(before), held.contains(after)) {
-        case (false, false): nil
-        case (true, false): before
-        case (false, true): after
-        case (true, true): value - low < high - value ? before : after
-        }
+extension MTLBuffer {
+    fileprivate func holds(_ other: any MTLBuffer, at offset: Int, _ start: Int, bytes count: Int) -> Bool {
+        let isReadable = storageMode == .shared && other.storageMode == .shared
+        return isReadable && unsafe memcmp(contents() + offset, other.contents() + start, count) == 0
     }
 }
 
 extension Renderer {
-    fileprivate func value<Value: BitwiseCopyable>(_: Value.Type, in buffer: any MTLBuffer, at offset: Int) async throws(RenderingError) -> Value {
+    fileprivate func readable(_ buffer: any MTLBuffer) async throws(RenderingError) -> any MTLBuffer {
         switch buffer.storageMode {
         case .private:
-            let word = MemoryLayout<UInt32>.stride
-            let start = offset / word * word
-            let end = min((offset + MemoryLayout<Value>.stride + word - 1) / word * word, buffer.length)
-            let copy = try device.buffer(of: UInt8.self, count: end - start, options: .storageModeShared, label: "Chart.Number")
-            let ticket = try await offscreen.submit(label: "Chart.Number") { graph throws(RenderingError) in
-                try graph.encode([Pass.copy(from: buffer, to: copy, size: end - start, sourceOffset: start)], label: "Chart.Number")
+            let copy = try device.buffer(of: UInt8.self, count: buffer.length, options: .storageModeShared, label: "Chart.Numbers")
+            let ticket = try await offscreen.submit(label: "Chart.Numbers") { graph throws(RenderingError) in
+                try graph.encode([Pass.copy(from: buffer, to: copy, size: buffer.length)], label: "Chart.Numbers")
             }
             _ = try await ticket.completion()
-            return unsafe copy.contents().loadUnaligned(fromByteOffset: offset - start, as: Value.self)
-        default: return unsafe buffer.contents().loadUnaligned(fromByteOffset: offset, as: Value.self)
+            return copy
+        default: return buffer
         }
-    }
-}
-
-// --- [CHANNELS] ------------------------------------------------------------------------
-
-@MemberwiseInit(.public) public struct ChartChannel: Equatable, Sendable {
-    @Init(label: "_") public var column: ChartColumn
-    public var scale: value_scale = value_scale(from: 0, to: 1)
-    public var stops: [ColorScale.Stop] = []
-    public var blend: field_blend = .linear
-    public var opacity: Float = 1
-
-    public static func number(_ value: Double) -> Self { Self(.number(value)) }
-
-    public static func color(_ color: EffectColor) -> Self { Self(.number(0), stops: [ColorScale.Stop(share: 0, color: color)]) }
-
-    public static func colors(_ column: ChartColumn, on scale: ColorScale) -> Self {
-        Self(column, scale: scale.scale, stops: scale.stops, blend: scale.blend, opacity: scale.opacity)
-    }
-
-    public static func colors(_ column: ChartColumn, of categories: [EffectColor]) -> Self {
-        let last = Float(max(categories.count - 1, 1))
-        return Self(column, scale: value_scale(from: 0, to: last), stops: categories.enumerated().map { index, color in ColorScale.Stop(share: Float(index) / last, color: color) })
-    }
-
-    public static func area(_ column: ChartColumn, over values: ClosedRange<Float>, radius: Float) -> Self {
-        var scale = value_scale(from: values.lowerBound, to: values.upperBound)
-        (scale.transfer, scale.strength) = (.power, 0.5)
-        return Self(column, scale: scale, stops: [ColorScale.Stop(share: 0, color: .light(.zero)), ColorScale.Stop(share: 1, color: .light(SIMD4(repeating: radius)))])
     }
 }

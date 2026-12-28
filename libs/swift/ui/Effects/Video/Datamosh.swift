@@ -8,7 +8,7 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DefaultedCodable @MemberwiseInit(.public) public struct Datamosh: ComputeEffect, FieldFollower {
+@DefaultedCodable @MemberwiseInit(.public) public struct Datamosh: ComputeEffect, LayerEffect, FieldFollower {
     public var stream: imaging_codec_stream = .datamosh
     public var drag: PictureMotion? = nil
     public var motion: PictureMotion? = nil

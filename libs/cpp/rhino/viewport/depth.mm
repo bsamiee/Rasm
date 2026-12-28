@@ -158,10 +158,10 @@ struct Pixels {
 struct Band {
     std::uint32_t lower{};
     std::uint32_t upper{};
-    bool indexed{};
     rhino_cancellation cancellation{};
     ON_DepthImageDefaultShaderContext shader{};
     unsigned checkpoint{};
+    bool indexed{};
     bool cancelled{};
 
     auto crosses(rhino_depth_scene::Rows rows) const noexcept -> bool { return rows.high >= static_cast<double>(lower) - 1.0 && rows.low <= static_cast<double>(upper) + 2.0; }
@@ -668,7 +668,7 @@ auto render_band(const rhino_depth_scene& scene, const rhino_depth_request& requ
     const auto rows = static_cast<unsigned>(area.height);
     const bool farthest = request.comparison == rhino_depth_comparison_farther || request.comparison == rhino_depth_comparison_farther_or_equal;
     ON_DepthImage image;
-    Band band{.lower = scene.height - top - rows, .upper = scene.height - 1U - top, .indexed = !output.triangles.empty(), .cancellation = request.cancellation};
+    Band band{.lower = scene.height - top - rows, .upper = scene.height - 1U - top, .cancellation = request.cancellation, .indexed = !output.triangles.empty()};
     band.shader.m_depth_test = depth_test(request.comparison);
     band.shader.m_test_triangle_status = triangle_mask(request.facing);
     band.shader.m_bWriteId = band.indexed || !output.ids.empty();
@@ -702,9 +702,8 @@ auto render_bands(const rhino_depth_scene& scene, const rhino_depth_request& req
             std::ranges::for_each(borrowed(outcome), [&](std::expected<void, values::Rhino_error>& held) { held = values::unpooled_catch(values::outcome_of, [&] { return render(band); }); });
         });
     };
-    const auto& work = drain;
     dispatch_apply(workers, DISPATCH_APPLY_AUTO, ^(std::size_t) {
-        work();
+        drain();
     });
     return each(outcomes, std::identity{});
 }

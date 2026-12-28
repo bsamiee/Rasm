@@ -179,7 +179,7 @@ internal import Synchronization
 
     @concurrent public func write(to url: URL, gatheringPictures gathers: Bool = false) async throws(RenderingError) {
         let pictures = Dictionary(images.compactMap { image in image.picture.map { picture in (image.path, picture) } }) { first, _ in first }
-        let paths = try await pictures.saved(beside: url, copies: gathers, by: library.pictures.context)
+        let paths = try await pictures.saved(beside: url, copies: gathers, by: library.imaging.ciContext)
         let moved = images.compactMap { image in paths[image.path].map { path in Edit.write(image.place, path) } }
         let design = try moved.isEmpty ? self : applying(moved)
         try RenderingError.bridging(as: RenderingError.unwritten) { try design.text.write(to: url, atomically: true, encoding: .utf8) }
@@ -259,7 +259,10 @@ extension MaterialDesign {
         public var controls: [Control] {
             design.reading { graph in
                 let node = unsafe (isField ? graph.fields : graph.nodes).map { nodes in unsafe nodes[index] }
-                return unsafe node.map { node in unsafe ControlReader(node, at: place, of: design).controls(of: stage, in: node.record, beside: node.standard) } ?? []
+                return unsafe node.map { node in
+                    let standard = unsafe node.standard.map { usual in unsafe UnsafeRawBufferPointer(start: usual, count: stage.size) }
+                    return unsafe NodeReading(node, at: place, of: design).controls(of: stage, in: UnsafeRawBufferPointer(start: node.record, count: stage.size), beside: standard)
+                } ?? []
             }
         }
 
@@ -298,14 +301,12 @@ extension MaterialDesign {
     }
 }
 
-@safe private struct ControlReader {
-    struct Position {
+@safe private struct NodeReading {
+    struct Place {
         var path = ""
-        var offset = 0
+        var start = 0
         var rows: UInt32 = 0
         var row: UInt32 = 0
-
-        func member(_ name: String, at offset: Int) -> Self { Self(path: path.isEmpty ? name : "\(path).\(name)", offset: self.offset + offset, rows: rows, row: row) }
     }
 
     private let place: String
@@ -324,58 +325,61 @@ extension MaterialDesign {
         unsafe followed = moving + held
     }
 
-    func controls(of part: MaterialLibrary.Stage, in record: UnsafeRawPointer?, beside standard: UnsafeRawPointer?, at position: Position = Position()) -> [MaterialDesign.Control] {
-        unsafe record.map { record in
-            part.parameters.values.filter { parameter in !parameter.flags.contains(.supplied) }.flatMap { parameter -> [MaterialDesign.Control] in
-                let member = position.member(parameter.name, at: parameter.offset)
-                let stride = design.library.stride(of: parameter)
-                let entries = (0..<parameter.count).map { index in Position(path: "\(member.path)[\(index)]", offset: member.offset + index * stride, rows: member.rows, row: member.row) }
-                return (parameter.count == 0 ? [member] : entries).map { place in unsafe control(parameter, in: record, beside: standard, at: place) }
-            }
-        } ?? []
+    func controls(of part: MaterialLibrary.Stage, in record: UnsafeRawBufferPointer, beside standard: UnsafeRawBufferPointer?, at place: Place = Place()) -> [MaterialDesign.Control] {
+        OrderedDictionary(grouping: design.library.layout(of: part).fields, by: \.name).compactMap { name, lanes in
+            let parameter = lanes[0].parameter.flatMap { listed in part.parameters[listed.name] }
+            let own = Place(path: place.path.isEmpty ? name : "\(place.path).\(name)", start: place.start + lanes[0].offset, rows: place.rows, row: place.row)
+            return parameter.flatMap { parameter in unsafe parameter.flags.contains(.supplied) ? nil : control(parameter, over: lanes, in: record, beside: standard, at: own) }
+        }
     }
 
-    private func control(_ parameter: MaterialLibrary.Parameter, in record: UnsafeRawPointer, beside standard: UnsafeRawPointer?, at position: Position) -> MaterialDesign.Control {
-        let bytes = position.offset..<(position.offset + max(1, parameter.lanes * parameter.width))
-        let following = unsafe followed.filter { entry in unsafe entry.control.rows == position.rows && entry.control.row == position.row && bytes.contains(Int(entry.control.offset)) }
+    private func control(
+        _ parameter: MaterialLibrary.Parameter, over lanes: [RecordLayout.Field], in record: UnsafeRawBufferPointer, beside standard: UnsafeRawBufferPointer?, at place: Place
+    ) -> MaterialDesign.Control {
+        let following = unsafe followed.flatMap { entry -> [MaterialDesign.Following] in
+            let (offset, isOwn) = unsafe (Int(entry.control.offset), entry.control.rows == place.rows && entry.control.row == place.row)
+            let first = lanes.firstIndex { lane in lane.isNumber && place.start + lane.offset - lanes[0].offset == offset }
+            return first.map { first in isOwn ? [unsafe MaterialDesign.Following(entry.control, from: first, isHeld: entry.isHeld)] : [] } ?? []
+        }
         return unsafe MaterialDesign.Control(
-            place: "\(place).\(position.path)", parameter: parameter, value: value(of: parameter, in: record, beside: standard, at: position),
-            standard: standard.map { usual in unsafe value(of: parameter, in: usual, beside: nil, at: position) }, isStated: stated.contains(position.path),
-            following: following.map { entry in unsafe MaterialDesign.Following(entry.control, from: (Int(entry.control.offset) - position.offset) / parameter.width, isHeld: entry.isHeld) })
+            place: "\(self.place).\(place.path)", parameter: parameter, value: value(of: parameter, over: lanes, in: record, beside: standard, at: place),
+            standard: standard.map { usual in unsafe value(of: parameter, over: lanes, in: usual, beside: nil, at: place) }, isStated: stated.contains(place.path), following: following)
     }
 
-    private func value(of parameter: MaterialLibrary.Parameter, in record: UnsafeRawPointer, beside standard: UnsafeRawPointer?, at position: Position) -> MaterialDesign.Value {
-        let place = unsafe record + position.offset
+    private func value(
+        of parameter: MaterialLibrary.Parameter, over lanes: [RecordLayout.Field], in record: UnsafeRawBufferPointer, beside standard: UnsafeRawBufferPointer?, at place: Place
+    ) -> MaterialDesign.Value {
         let part = parameter.part.flatMap { name in design.library.stages[name] }
+        let numbers = lanes.filter(\.isNumber).map { lane in unsafe lane.value(in: record) }
         switch parameter.kind {
-        case .number, .color: return unsafe .numbers(parameter.numbers(at: place, count: parameter.lanes))
+        case .number, .color: return .numbers(numbers)
         case .choice:
-            let numbers = unsafe parameter.numbers(at: place, count: parameter.lanes)
             let bits = numbers.first.map { number in Int64(number) } ?? 0
             let chosen = parameter.cases.filter { choice in choice.value == bits || parameter.flags.contains(.combined) && choice.value != 0 && choice.value & bits == choice.value }
             return chosen.isEmpty ? .numbers(numbers) : .choice(chosen.map(\.name))
-        case .entry, .surface, .field: return unsafe .reference(Int(parameter.numbers(at: place, count: 1).first ?? 0))
-        case .picture: return .picture(design.images.first { image in image.place == "\(self.place).\(position.path)" })
+        case .entry, .surface, .field: return .reference(Int(numbers.first ?? 0))
+        case .picture: return .picture(design.images.first { image in image.place == "\(self.place).\(place.path)" })
         case .word:
-            let path = position.path
-            let named: String = parameter.name == "name" ? String(path.dropLast(path == "name" ? 4 : 5)) : path
+            let named: String = parameter.name == "name" ? String(place.path.dropLast(place.path == "name" ? 4 : 5)) : place.path
             return .word(names[named] ?? "")
-        case .response: return unsafe .response(FieldResponse(place.loadUnaligned(as: field_response.self)))
+        case .response: return unsafe .response(FieldResponse(record.loadUnaligned(fromByteOffset: lanes[0].offset, as: field_response.self)))
         case .guide:
-            let guide = unsafe place.loadUnaligned(as: material_guide.self)
+            let guide = unsafe record.loadUnaligned(fromByteOffset: lanes[0].offset, as: material_guide.self)
             return unsafe .guide(FieldResponse(guide.response), field: guide.field == 0 ? nil : Int(guide.field) - 1, lane: guide.lane, extent: SIMD2(guide.extent))
-        case .part: return .part(part.map { part in unsafe controls(of: part, in: record, beside: standard, at: position) } ?? [])
+        case .part:
+            func held(_ record: UnsafeRawBufferPointer) -> UnsafeRawBufferPointer { unsafe UnsafeRawBufferPointer(rebasing: record[lanes[0].place]) }
+            return .part(part.map { part in unsafe controls(of: part, in: held(record), beside: standard.map(held), at: place) } ?? [])
         case .rows:
-            func listed(_ record: UnsafeRawPointer?) -> [UnsafeRawPointer] {
-                let rows = unsafe record.map { record in unsafe (record + position.offset).loadUnaligned(as: field_knot_rows.self) }
-                let first = unsafe rows?.first.map { first in unsafe UnsafeRawPointer(first) }
-                return unsafe first.map { first in unsafe (0..<Int(rows?.count ?? 0)).map { index in unsafe first + index * (part?.size ?? 0) } } ?? []
+            func listed(_ record: UnsafeRawBufferPointer?) -> [UnsafeRawBufferPointer] {
+                let rows = unsafe record.map { record in unsafe record.loadUnaligned(fromByteOffset: lanes[0].offset, as: field_knot_rows.self) }
+                let (first, size) = unsafe (rows?.first.map { first in unsafe UnsafeRawPointer(first) }, part?.size ?? 0)
+                return unsafe first.map { first in unsafe (0..<Int(rows?.count ?? 0)).map { index in unsafe UnsafeRawBufferPointer(start: first + index * size, count: size) } } ?? []
             }
             let (rows, usual) = unsafe (listed(record), listed(standard))
             return .rows(
                 part.map { part in
                     unsafe rows.enumerated().map { index, row in
-                        let entry = Position(path: "\(position.path)[\(index)]", rows: UInt32(position.offset) + 1, row: UInt32(index))
+                        let entry = Place(path: "\(place.path)[\(index)]", rows: UInt32(place.start) + 1, row: UInt32(index))
                         return unsafe controls(of: part, in: row, beside: index < usual.count ? usual[index] : nil, at: entry)
                     }
                 } ?? [])
@@ -401,22 +405,25 @@ extension MaterialDesign.Entry {
 }
 
 extension MaterialLibrary {
-    func stride(of parameter: Parameter) -> Int { max(1, parameter.kind == .part ? parameter.part.flatMap { part in stages[part]?.size } ?? 0 : parameter.lanes * parameter.width) }
+    fileprivate func layout(of stage: Stage) -> RecordLayout {
+        RecordLayout(
+            stride: stage.size,
+            listing: stage.parameters.values.map { parameter in
+                let part = parameter.kind == .part ? parameter.part.flatMap { part in stages[part]?.size } : nil
+                let lanes = max(1, parameter.lanes)
+                return (
+                    parameter: parameter.listed, scalar: parameter.isNumeric ? parameter.scalar : nil, offset: parameter.offset, lanes: lanes, count: parameter.count,
+                    stride: part ?? lanes * Int(parameter_scalar_size(parameter.scalar))
+                )
+            })
+    }
 }
 
 extension MaterialLibrary.Parameter {
-    @unsafe func numbers(at place: UnsafeRawPointer?, count: Int) -> [Double] { unsafe place.map { place in (0..<count).map { lane in unsafe scalar.number(at: place + lane * width) } } ?? [] }
-}
-
-extension parameter_scalar {
-    @unsafe fileprivate func number(at place: UnsafeRawPointer) -> Double {
-        switch self {
-        case parameter_scalar_float32: unsafe Double(place.loadUnaligned(as: Float.self))
-        case parameter_scalar_float16: unsafe Double(place.loadUnaligned(as: Float16.self))
-        case parameter_scalar_uint32: unsafe Double(place.loadUnaligned(as: UInt32.self))
-        case parameter_scalar_int32: unsafe Double(place.loadUnaligned(as: Int32.self))
-        case parameter_scalar_uint16: unsafe Double(place.loadUnaligned(as: UInt16.self))
-        default: unsafe Double(place.load(as: UInt8.self))
+    fileprivate var isNumeric: Bool {
+        switch listed.kind {
+        case .number, .color, .choice, .entry, .surface, .field, .word: true
+        case .picture, .guide, .response, .part, .rows: false
         }
     }
 }

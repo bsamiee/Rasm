@@ -1,12 +1,12 @@
 #pragma once
 
-#include "constituents.h"
 #include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/solids.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "solids.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -114,6 +114,7 @@ typedef struct ROLE(join, 0.1F) SUBJECT(relief) material_pressing {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/layouts/units.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/filtered.h"
@@ -126,7 +127,6 @@ typedef struct ROLE(join, 0.1F) SUBJECT(relief) material_pressing {
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
-#include "roughness.h"
 
 struct Nearest_shape {
     Dual<2> outside MEANING("Meters to its edge, below 0 inside it") = INFINITY;
@@ -198,8 +198,7 @@ struct Nearest_shape {
         });
     };
     const Nearest_shape whole = repeated(held) ? lined() : figure;
-    const Dual<2> strayed = raggedness > 0.0F ? rough(at, 2.0F * raggedness, brownian, branch(rows.seed, 3U)) * raggedness : Dual<2>();
-    return with<&Nearest_shape::outside, &Nearest_shape::place>(whole, whole.outside + strayed, laid.place);
+    return with<&Nearest_shape::outside, &Nearest_shape::place>(whole, whole.outside + ragged_edge(at, raggedness, branch(rows.seed, 3U)), laid.place);
 }
 
 [[gnu::always_inline]] inline auto material_shapes::operator()(const Surface_state held) const -> Dual<2> { return stated(held) ? nearest(held).covered() : Dual<2>(1.0F); }

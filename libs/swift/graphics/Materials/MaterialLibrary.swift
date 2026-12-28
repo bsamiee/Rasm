@@ -1,10 +1,12 @@
 public import Foundation
+internal import Imaging
 public import MaterialsLayout
 @unsafe @preconcurrency public import Metal
 public import OrderedCollections
 public import Rendering
 public import SchedulingLayout
 public import ShadingLayout
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,7 +21,6 @@ public import ShadingLayout
         public let flags: material_parameter_flags
 
         public var id: String { listed.name }
-        var width: Int { Int(parameter_scalar_size(scalar)) }
 
         public subscript<Value>(dynamicMember member: KeyPath<RecordParameter, Value>) -> Value { listed[keyPath: member] }
     }
@@ -79,7 +80,9 @@ public import ShadingLayout
     private let binary: NativeLibrary
     let runtime: material_interface
     let handle: material_library
-    let pictures: PictureCache
+    let imaging: ImagingQueue
+    let pictures = RasterCache<MaterialPicture, any MTLTexture>(.init(bytes: PixelBudget.memory.bytes / 4, unreadFrames: nil, idle: nil))
+    let used = Mutex<[MaterialPicture: UsedPicture]>([:])
     public let queue: any MTL4CommandQueue
     public let stages: OrderedDictionary<String, Stage>
     public let chains: OrderedDictionary<String, Chain>
@@ -135,7 +138,7 @@ public import ShadingLayout
         }
         let path = { (file: URL) in unsafe arena.text(file.path(percentEncoded: false)) }
         let opening = unsafe scheduling_opening(archives: archives.map(path), shipped: shipped.map(path), script: script.map(path), kept: 0, memory: memory)
-        pictures = try PictureCache(on: queue.device)
+        imaging = try Renderer.shared(for: queue.device).imageContext(color: PixelContract(prefersDisplayP3: false, isDeep: true))
         let handle = try unsafe runtime.made { library, error in
             unsafe runtime.library_open(
                 interfaceDigestForMaterialsLayout, Unmanaged.passUnretained(queue as AnyObject).toOpaque(), arena.copy(sources), sources.count, arena.copy([opening]), library, error)
@@ -311,21 +314,14 @@ extension RecordArena {
 
 extension material_interface {
     @unsafe func settled(_ call: (UnsafeMutablePointer<UnsafePointer<material_error>?>) -> material_status) throws(RenderingError) {
-        var error: UnsafePointer<material_error>?
-        defer { unsafe error_destroy(error) }
-        switch unsafe call(&error) {
-        case .done: ()
-        case let status: throw unsafe RenderingError(status, error?.pointee)
+        try unsafe RenderingError.settling({ (error: UnsafeMutablePointer<UnsafePointer<material_error>?>) in unsafe scheduling_status(call(error)) }) { status, error in
+            defer { unsafe error_destroy(error) }
+            return unsafe RenderingError(status, error.pointee)
         }
     }
 
     @unsafe func made<Handle>(_ call: (UnsafeMutablePointer<Handle?>, UnsafeMutablePointer<UnsafePointer<material_error>?>) -> material_status) throws(RenderingError) -> Handle {
-        var value: Handle?
-        try unsafe settled { error in unsafe call(&value, error) }
-        return switch value {
-        case let handle?: handle
-        case nil: throw .unavailable(.materials)
-        }
+        try unsafe RenderingError.made(.materials) { made throws(RenderingError) in try unsafe settled { error in unsafe call(made, error) } }
     }
 }
 

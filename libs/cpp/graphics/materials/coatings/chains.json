@@ -309,7 +309,7 @@
                             [-0.015, [0.63, 0.23, 0.93, 1.0]],
                             [0.0, [0.4, 0.18, 0.9, 1.0]],
                             [0.015, [0.78, 0.13, 0.87, 1.0]],
-                            [0.05, [0.93, 0.0, 0.8, 1.0]],
+                            [0.05, [0.93, 0.02, 0.8, 1.0]],
                             [0.12, [1.0, 0.23, 0.7, 1.0]],
                             [0.35, [1.0, 1.0, 0.95, 1.0]],
                             [0.4, [1.0, 1.0, 1.0, 1.0]]
@@ -327,7 +327,7 @@
                         "knots": [
                             [-0.075, [0.9, 0.85, 1.0, 1.0]],
                             [-0.011, [0.7, 0.4, 1.0, 1.0]],
-                            [0.0, [0.0, 0.08, 1.0, 1.0]],
+                            [0.0, [0.02, 0.08, 1.0, 1.0]],
                             [0.015, [0.7, 0.2, 1.0, 1.0]],
                             [0.075, [0.95, 0.7, 0.9, 1.0]],
                             [0.105, [1.0, 1.0, 1.0, 1.0]]
@@ -542,9 +542,9 @@
             "synonyms": ["peeling bathroom ceiling", "paint peeling over a shower", "damp ceiling"],
             "source": "The peeling plaster of studies/evidence/masonry/coats.md 2 and 4 under a ceiling that steam meets at one place. Its three skins let go there first, and black mold follows the damp for a year and a half. Years over the steam and its reach are designed",
             "width": 2.4,
-            "fields": { "shower": { "stage": "field_value", "value": [1.2, 0.8, 0.0, 0.0], "unit": "meter" }, "years": { "stage": "field_value", "value": 30.0, "least": 0.0, "most": 80.0, "unit": "year" } },
+            "fields": { "corner": { "stage": "field_value", "value": [0.0, 0.0, 0.0, 0.0], "unit": "meter" }, "shower": { "stage": "field_value", "value": [1.2, 0.8, 0.0, 0.0], "unit": "meter" }, "years": { "stage": "field_value", "value": 30.0, "least": 0.0, "most": 80.0, "unit": "year" } },
             "stages": [
-                { "chain": "damp_over_a_shower", "fields": { "shower": "shower" } },
+                { "chain": "damp_over_a_shower", "fields": { "shower": "shower", "corner": "corner" } },
                 { "stage": "material_paint", "base": "peeling_plaster", "loss": { "base": "steam_flaking", "age": "years" } },
                 { "chain": "mold_over_a_shower", "fields": { "years": "years" } }
             ]
@@ -772,7 +772,7 @@
                     "contrast": 1.0,
                     "with": [
                         { "stage": "material_plaster", "base": "gypsum_skim" },
-                        { "chain": "steam_peeled_ceiling", "fields": { "shower": "shower", "years": "years" } }
+                        { "chain": "steam_peeled_ceiling", "fields": { "shower": "shower", "corner": "corner", "years": "years" } }
                     ]
                 }
             ]

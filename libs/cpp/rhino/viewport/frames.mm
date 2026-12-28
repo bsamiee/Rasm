@@ -19,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -437,25 +438,30 @@ auto Clipping::of(const CRhinoDisplayPipeline& pipeline) -> Clipping {
 }
 
 auto Clipping::with(const ON_UUID& id, const ON_PlaneEquation& removed) const -> Clipping {
-    Clipping next{.planes = planes, .enabled = true};
-    std::ranges::for_each(next.planes, [this](ON_ClippingPlaneInfo& plane) { plane.m_bEnabled = plane.m_bEnabled && enabled; });
-    auto& added = next.planes.AppendNew();
+    ON_ClippingPlaneInfo added;
     added.m_plane_equation = removed;
     added.m_plane_id = id;
     added.m_bEnabled = true;
+    Clipping next{.enabled = true};
+    next.planes.Append(added);
+    std::ranges::for_each(planes, [&](ON_ClippingPlaneInfo plane) {
+        plane.m_bEnabled = plane.m_bEnabled && enabled;
+        next.planes.Append(plane);
+    });
     return next;
 }
 
-auto Clipping::without(const ON_UUID& id) const -> Clipping {
-    return only(*this, [&id](const ON_ClippingPlaneInfo& plane) { return plane.m_plane_id != id; });
-}
-
-auto Clipping::cutting(const CRhinoObject& object) const -> Clipping {
-    return only(*this, [&object](const ON_ClippingPlaneInfo& plane) {
-        return borrowed(CRhinoClippingPlaneObject::Cast(CRhinoObject::FromId(object.DocumentRuntimeSerialNumber(), plane.m_plane_id)))
-            .transform([&object](const CRhinoClippingPlaneObject& held) { return held.ObjectParticipatesWithClippingPlane(&object); })
-            .value_or(true);
-    });
+auto Clipping::reaching(const CRhinoDisplayPipeline& pipeline, const ON_BoundingBox& box) const -> Clipping {
+    const auto reaches = [&box](const ON_ClippingPlaneInfo& plane) { return plane.m_plane_equation.MaximumValueAt(box) > 0.0; };
+    const auto rows = std::ranges::fold_left(planes, 0, [](int held, const ON_ClippingPlaneInfo& plane) static { return held + (!plane.m_bEnabled ? 0 : plane.DepthEnabled() ? 2 : 1); });
+    const auto limit = borrowed(pipeline.Engine()).transform([](const CRhinoDisplayEngine& engine) static { return engine.MaxClipPlanesSupported(); }).value_or(0);
+    const auto ordered = [&] {
+        auto next = only(*this, reaches);
+        const auto rest = only(*this, [&reaches](const ON_ClippingPlaneInfo& plane) { return !reaches(plane); });
+        next.planes.Append(rest.planes.Count(), rest.planes.Array());
+        return next;
+    };
+    return rows < limit ? *this : ordered();
 }
 
 auto Clipping::apply(CRhinoDisplayPipeline& pipeline) const -> void {
@@ -467,8 +473,43 @@ auto Clipping::apply(CRhinoDisplayPipeline& pipeline) const -> void {
     std::ranges::for_each(borrowed(pipeline.m_pChannelAttrs), [this](CChannelAttributes& attributes) { attributes.m_ClippingPlanes = planes; });
 }
 
+auto Object_clipping::of(const Clipping& clipping, const CRhinoObject& object) -> Object_clipping {
+    const auto stated = [document = object.DocumentRuntimeSerialNumber()](
+                            const ON_ClippingPlaneInfo& plane) { return borrowed(CRhinoClippingPlaneObject::Cast(CRhinoObject::FromId(document, plane.m_plane_id))); };
+    const auto cuts = [&](const ON_ClippingPlaneInfo& plane) {
+        return stated(plane).transform([&object](const CRhinoClippingPlaneObject& held) { return held.ObjectParticipatesWithClippingPlane(&object); }).value_or(true);
+    };
+    const auto spares = [](const CRhinoClippingPlaneObject& held) static {
+        const auto plane = held.ClippingPlane();
+        return plane.ParticipationListsEnabled() && plane.ClipParticipationListsAreExclusionLists();
+    };
+    auto cutting = only(clipping, cuts);
+    auto sparing = cutting.planes | std::views::transform(stated) | std::views::join | std::views::filter(spares) | std::views::transform([](const CRhinoClippingPlaneObject& held) static {
+        return std::cref(held);
+    }) | std::ranges::to<std::vector>();
+    return {.clipping = std::move(cutting), .sparing = std::move(sparing)};
+}
+
+auto Object_clipping::within(const CRhinoObject& member) const -> Object_clipping {
+    const auto cuts = [&member](const CRhinoClippingPlaneObject& held) { return held.ObjectParticipatesWithClippingPlane(&member); };
+    auto kept = sparing | std::views::filter(cuts) | std::ranges::to<std::vector>();
+    const auto listed = [](const auto& objects, const ON_UUID& id) static { return std::ranges::any_of(objects, [&id](const CRhinoObject& held) { return held.ModelObjectId() == id; }); };
+    auto cutting = only(clipping, [&](const ON_ClippingPlaneInfo& plane) { return listed(kept, plane.m_plane_id) || !listed(sparing, plane.m_plane_id); });
+    return {.clipping = std::move(cutting), .sparing = std::move(kept)};
+}
+
+auto Object_clipping::divisions(const CRhinoObject& object) const -> std::vector<Clipping> {
+    const bool divides = !sparing.empty() && CRhinoInstanceObject::Cast(&object) != nullptr;
+    auto found = divides ? std::vector<Clipping>{} : std::vector{clipping};
+    const auto fresh = [&found](const Clipping& next) { return std::ranges::none_of(found, [&next](const Clipping& prior) { return prior.same_planes(next); }); };
+    const auto visit = [&](const CRhinoObject& member) { found.append_range(within(member).divisions(member) | std::views::filter(fresh) | std::ranges::to<std::vector>()); };
+    const auto block = borrowed(divides ? &object : nullptr);
+    std::ranges::for_each(block, [&visit](const CRhinoObject& held) { for_each_member(held, visit); });
+    return found;
+}
+
 auto Side::of(const rhino_view_side& side) -> std::expected<Side, values::Rhino_error> {
-    Side decoded{.viewport = std::bit_cast<ON_UUID>(side.viewport), .through = {side.through.x, side.through.y}, .toward = {side.toward.x, side.toward.y}};
+    Side decoded{.viewport = std::bit_cast<ON_UUID>(side.viewport), .through = ON_2dPoint{side.through.x, side.through.y}, .toward = ON_2dVector{side.toward.x, side.toward.y}};
     return require(decoded.through.IsValid() && decoded.toward.IsValid() && decoded.toward.Unitize(), values::Rhino_error::invalid).transform([&] { return decoded; });
 }
 
@@ -487,7 +528,7 @@ auto Side::kept(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON
             return line;
         };
         const ON_Line on = ray(ON_2dVector::ZeroVector);
-        const auto plane = ON_PlaneEquation::CreateFromPointAndNormal(on.from, ON_CrossProduct(on.Direction(), ray({-toward.y, toward.x}).from - on.from));
+        const auto plane = ON_PlaneEquation::CreateFromPointAndNormal(on.from, ON_CrossProduct(on.Direction(), ray(ON_2dVector{-toward.y, toward.x}).from - on.from));
         const double inside = plane.ValueAt(ray(toward).from);
         return plane.IsValid() && ON_IsValid(inside) && inside != 0.0 ? std::optional{inside > 0.0 ? plane : plane.NegatedPlaneEquation()} : std::nullopt;
     };
@@ -504,15 +545,30 @@ auto replace_lights(CRhinoDisplayEngine& engine, const std::ranges::sized_range 
     return require(std::cmp_equal(engine.LightCount(), std::ranges::size(lights)), values::Rhino_error::unsupported);
 }
 
-auto keep_side(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, const Side& side) -> std::expected<void, values::Rhino_error> {
-    std::ranges::for_each(side.kept(pipeline), [&](const ON_PlaneEquation& kept) {
-        const auto prior = Clipping::of(pipeline);
-        frame.remember([&pipeline, prior] {
-            prior.apply(pipeline);
-            return all<values::Rhino_error>();
-        });
-        prior.with(drawn_viewport_of(pipeline), kept.NegatedPlaneEquation()).apply(pipeline);
+auto replace_clipping(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, std::invocable<const Clipping&> auto next) -> void {
+    const auto prior = Clipping::of(pipeline);
+    frame.remember([&pipeline, prior] {
+        prior.apply(pipeline);
+        return all<values::Rhino_error>();
     });
+    std::invoke(next, prior).apply(pipeline);
+}
+
+auto path_of(const CRhinoDisplayPipeline& pipeline, std::span<const rhino_uuid> path) -> std::expected<std::vector<std::reference_wrapper<const CRhinoObject>>, values::Rhino_error> {
+    const auto document = borrowed(pipeline.GeometrySource()).transform([](const CRhinoDoc& held) static { return held.RuntimeSerialNumber(); }).value_or(CRhinoDoc::NullRuntimeSerialNumber);
+    return traverse(path, [document](const rhino_uuid& id) { return present(CRhinoObject::FromId(document, std::bit_cast<ON_UUID>(id)), values::Rhino_error::missing); });
+}
+
+auto clip_as(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, std::span<const std::reference_wrapper<const CRhinoObject>> path) -> void {
+    replace_clipping(frame, pipeline, [path](const Clipping& prior) {
+        const auto inner = [](const Object_clipping& held, const CRhinoObject& member) static { return held.within(member); };
+        return std::ranges::fold_left(path | std::views::drop(1), Object_clipping::of(prior, path.front()), inner).clipping;
+    });
+}
+
+auto keep_side(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, const Side& side) -> std::expected<void, values::Rhino_error> {
+    std::ranges::for_each(side.kept(pipeline),
+        [&](const ON_PlaneEquation& kept) { replace_clipping(frame, pipeline, [&](const Clipping& prior) { return prior.with(drawn_viewport_of(pipeline), kept.NegatedPlaneEquation()); }); });
     return all<values::Rhino_error>();
 }
 
@@ -538,7 +594,7 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
     const bool saves_depth = set(rhino_frame_push_flags_clears_depth);
     const bool clears_in_place = set(rhino_frame_push_flags_clears_depth_in_place);
     return build_from(
-        [&](CRhinoDisplayEngine& engine, const auto& replacement, const std::optional<Side>& side) {
+        [&](CRhinoDisplayEngine& engine, const auto& replacement, const std::optional<Side>& side, const auto& path) {
             auto frame = std::make_unique<rhino_prior_frame>(pipeline);
             frame->saves_back = saves_back;
             frame->saves_depth = saves_depth;
@@ -595,6 +651,7 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
                         return set_clipping(pipeline, engine, enabled);
                     });
                 })
+                .and_then([&] { return apply_when(!path.empty(), [&] { clip_as(*frame, pipeline, path); }); })
                 .and_then([&] { return apply_when(side, [&](const Side& stated) { return keep_side(*frame, pipeline, stated); }); })
                 .and_then([&] {
                     return apply_when(
@@ -612,7 +669,8 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
             .and_then([&] { return require(!saves_depth || pipeline.CanSaveDepthBuffer(), values::Rhino_error::unsupported); })
             .and_then([&] { return present(pipeline.Engine(), values::Rhino_error::declined); }),
         decode_optional(borrowed(change.lights), [&change](const auto&) { return values::elements_of(change.lights, change.light_count).and_then(values::light_list_of); }),
-        decode_optional(borrowed(change.side), &Side::of));
+        decode_optional(borrowed(change.side), &Side::of),
+        values::elements_of(change.stands_for_outermost_first, change.stands_for_count).and_then([&pipeline](std::span<const rhino_uuid> path) { return path_of(pipeline, path); }));
 }
 
 }

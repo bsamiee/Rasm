@@ -187,6 +187,7 @@ struct Catalog {
     std::vector<material_chain> histories{};
     std::map<std::string, glz::generic, std::less<>> chains{};
     std::map<std::string, std::array<double, 3U>, std::less<>> colors{};
+    std::map<std::string, std::array<double, 3U>, std::less<>> spreads{};
     std::set<std::string, std::less<>> lists{};
     std::deque<glz::generic> documents{};
     std::deque<std::string> texts{};
@@ -221,6 +222,10 @@ template <typename Enum>
 constexpr auto name_of(Enum held) -> std::string_view {
     const auto whole = magic_enum::enum_name(held);
     return whole.substr(std::min(whole.size(), magic_enum::enum_type_name<Enum>().size() + 1U));
+}
+
+inline auto text_of(const char* _Nullable held [[clang::lifetimebound]]) -> std::string_view {
+    return data::outcomes::borrowed(held).transform([](const char& first [[clang::lifetimebound]]) static { return std::string_view{&first}; }).value_or(std::string_view{""});
 }
 
 template <typename Enum>

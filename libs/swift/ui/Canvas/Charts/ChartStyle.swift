@@ -71,6 +71,7 @@ public import SwiftUI
     public var inspectionMarkSize: CGFloat = 9
     public var inspectionRingWidth: CGFloat = 2
     public var symbolSize: CGFloat = 7
+    public var barFillRatio: CGFloat = 0.8
     public var legendIndicatorSize: CGFloat?
     public var heatmap: Heatmap = Heatmap()
     public var export: Export? = Export()
@@ -181,10 +182,9 @@ private struct SeriesAppearance<Position: Plottable & Sendable>: ViewModifier wh
             case .visible: true
             case .hidden: false
             }
-        let colors = Dictionary(uniqueKeysWithValues: data.series.compactMap { series in series.style.color.map { color in (series.id, color) } })
         return content.modifier(
             ChartAppearance(
-                series: names.keys.elements, overrides: colors, labels: showsLegend ? names : [:], symbols: data.symbols(differentiatesWithoutColor: differentiatesWithoutColor),
+                series: names.keys.elements, overrides: data.statedColors, labels: showsLegend ? names : [:], symbols: data.symbols(differentiatesWithoutColor: differentiatesWithoutColor),
                 xLabel: isVertical ? valueLabel : positionLabel, yLabel: isVertical ? positionLabel : valueLabel))
     }
 }
@@ -192,7 +192,7 @@ private struct SeriesAppearance<Position: Plottable & Sendable>: ViewModifier wh
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Theme {
-    fileprivate func chartColors<Series: Hashable>(for series: [Series], overrides: [Series: Color]) -> [AdaptiveColor] {
+    func chartColors<Series: Hashable>(for series: [Series], overrides: [Series: Color]) -> [AdaptiveColor] {
         let palette = colors.chartSeries.isEmpty ? [colors.accent] : colors.chartSeries
         return series.isEmpty ? palette : zip(series, palette.cycled()).map { id, color in overrides[id].map(AdaptiveColor.init) ?? color }
     }

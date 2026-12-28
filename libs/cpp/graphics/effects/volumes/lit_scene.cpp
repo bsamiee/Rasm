@@ -17,6 +17,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/effects/particles/sprites.h"
+#include "graphics/effects/seen_scene.hpp"
 #include "graphics/effects/volumes/fire.h"
 #include "graphics/reconstruction/history.h"
 #include "graphics/scheduling/ordering.h"
@@ -157,7 +158,7 @@ struct Lit_scene {
     std::span<const effect_volume_shade> shades;
     Volume_frame frame;
 
-    explicit Lit_scene(const effect_volume_scene& scene)
+    explicit Lit_scene(const effect_volume_scene& scene, bool wide)
         : volumes{stated_volumes(scene)},
           filled{0U},
           sprites{scene.sprite_capacity},
@@ -166,6 +167,7 @@ struct Lit_scene {
           shades{borrowed(scene.shades, std::min<std::size_t>(scene.shade_count, effect_volume_most_shades))},
           frame{
               .view = scene.view,
+              .seen = wide && scene.whole.camera.lens.width != 0U ? scene.whole : scene.view.camera,
               .volumes = 0U,
               .lamps = static_cast<std::uint32_t>(lamps.size()),
               .masks = static_cast<std::uint32_t>(masks.size()),
@@ -230,6 +232,9 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
             within("volumes.billows.turbulence", volume.billows.turbulence, 0.0, greatest_finite, row),
             within("volumes.billows.roughness", volume.billows.roughness, billows(volume) ? 0.5 : 0.0, 2.0, row),
             within("volumes.billows.interface", volume.billows.interface, billows(volume) ? least_normal : 0.0, greatest_finite, row),
+            within("volumes.vapor.undiluted", volume.vapor.undiluted, volume.vapor.temperature > 0.0F ? least_normal : 0.0, greatest_finite, row),
+            within("volumes.vapor.water", volume.vapor.water, 0.0, 1.0, row),
+            within("volumes.vapor.humidity", volume.vapor.humidity, 0.0, 1.0, row),
             within("volumes.layers", volume.layers, volume.sheet > 0.0F ? 1.0 : 0.0, effect_volume_most_layers, row),
             given("volumes.form", effect_volume_role_sprites, 1U, volume.form == effect_volume_form_sprites ? 1U : 0U, row),
             stands("volumes.density", volume.density),
@@ -424,10 +429,11 @@ auto averaged(Plan& plan, const effect_volume_scene& scene, const effect_froxels
 // --- [PLAN]
 
 auto planned(const effect_volume_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const Lit_scene lit{scene};
+    const Lit_scene lit{scene, includes(request.held, effect_volume_role_whole_depth)};
     return accepted(scene, request, lit).transform([&] {
         Plan plan{request, effect_volume_role_picture};
         const auto surfaces = plan.supplied(effect_volume_role_depth);
+        const auto beyond = plan.holds(effect_volume_role_whole_depth) ? given_whole(plan, effect_volume_role_whole_depth) : surfaces;
         const auto pictures = supplied(plan, effect_volume_role_lamp, effect_volume_most_pictures, scheduling_resource_kind_plane);
         const auto drawn_depths = supplied(plan, effect_volume_role_shade, effect_volume_most_shades, scheduling_resource_kind_plane);
         const auto held = prepare_light(plan, lit);
@@ -439,10 +445,10 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
         const auto& contact = scene.view.contact;
         const bool cuts = scene.view.contact_reach > 0.0F && contact.thickness > contact.bias && contact.steps > 0U && !lit.lamps.empty();
 
-        const auto marched = [&](std::span<const scheduling_resource> outputs, Resource scene_depth, std::array<std::uint32_t, 2> rays, float weight) {
+        const auto marched = [&](std::span<const scheduling_resource> outputs, const std::array<Resource, 2>& depths, std::array<std::uint32_t, 2> rays, float weight) {
             return plan.run({.function = "effect_volume_light", .grid = {rays[0], rays[1], 1U}, .cut = scheduling_axis_flags_all, .weight = weight},
                 outputs,
-                {.resources = joined({std::array{scene_depth}, around}), .records = shone.records, .handles = shone.handles, .reach = {cuts ? everywhere : Reach{}}});
+                {.resources = joined({depths, around}), .records = shone.records, .handles = shone.handles, .reach = {Reach{}, cuts ? everywhere : Reach{}}});
         };
 
         // --- [PIXELS]
@@ -455,7 +461,7 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
                 scheduling_resource{},
                 scheduling_resource{}
             },
-            surfaces,
+            {surfaces, beyond},
             {request.width, request.height},
             cost);
         const bool bends = scene.view.refractivity > 0.0F && std::ranges::any_of(lit.volumes, [](const effect_volume& volume) static { return volume.temperature.picture.slot != 0U; });
@@ -463,12 +469,20 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
                                             as_role(effect_volume_role_deflection, plan.picture(scheduling_format_rg16_float)),
                                             {.resources = joined({std::array{surfaces}, held.grids, std::array{held.matter}}), .records = {Record{lit.frame}}, .reach = {Reach{}}})
                                       : Resource::none;
+        const auto strayed = [&] {
+            const auto& lens = scene.view.camera.camera.lens;
+            const auto limit = effect_volume_bend_limit(scene.view.refractivity);
+            return strayed_reach(lens, [&](packed_float2 pixel, packed_float2 way) { return effect_volume_bent(lens, scene.view.backdrop, pixel, {limit * way.x, limit * way.y}); });
+        };
         const bool stands = !lit.volumes.empty();
-        plan.output({.function = "effect_volume_picture"},
-            as_role(effect_volume_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = {plan.supplied(effect_volume_role_scene), stands ? drawn[0] : Resource::none, stands ? drawn[1] : Resource::none, deflection},
-                .records = {Record{lit.frame}},
-                .reach = {bends ? everywhere : Reach{}}});
+        const auto behind = plan.supplied(effect_volume_role_scene);
+        const auto seen = [&](std::uint32_t role, Resource light, Resource transmission) {
+            plan.output({.function = "effect_volume_picture"},
+                as_role(role, plan.picture(scheduling_format_any)),
+                {.resources = {behind, light, transmission, deflection}, .records = {Record{lit.frame}}, .reach = {bends ? strayed() : Reach{}}});
+        };
+        seen(effect_volume_role_picture, stands ? drawn[0] : Resource::none, stands ? drawn[1] : Resource::none);
+        seen(effect_volume_role_bent, Resource::none, Resource::none);
 
         // --- [FROXELS]
 
@@ -485,7 +499,7 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
         std::vector<scheduling_resource> outputs(2UZ);
         std::ranges::transform(
             results, std::back_inserter(outputs), [&](const Slices& result) { return averages || result.content.extent[0] == 0U ? result.content : as_role(result.roles[0], result.content); });
-        const auto froxels = marched(outputs, Resource::none, {slices[0], slices[1]}, cost + (arriving ? static_cast<float>(scene.view.slices) * searched : 0.0F));
+        const auto froxels = marched(outputs, {Resource::none, Resource::none}, {slices[0], slices[1]}, cost + (arriving ? static_cast<float>(scene.view.slices) * searched : 0.0F));
         std::ranges::for_each(std::views::zip(results, froxels | std::views::drop(2)) | std::views::filter([&](const auto& row) { return averages && plan.wants(std::get<0>(row).roles[0]); }),
             [&](const auto& row) { averaged(plan, scene, lit.frame.view.froxels, std::get<1>(row), std::get<0>(row)); });
         return plan;

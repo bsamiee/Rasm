@@ -94,7 +94,7 @@ extension FieldPicture {
     }
 }
 
-extension URL { fileprivate var changed: Date? { (try? FileManager.default.attributesOfItem(atPath: path(percentEncoded: false)))?[.modificationDate] as? Date } }
+extension URL { package var changed: Date? { (try? FileManager.default.attributesOfItem(atPath: path(percentEncoded: false)))?[.modificationDate] as? Date } }
 
 extension CGImage {
     fileprivate func part(_ region: CGRect) throws(RenderingError) -> CGImage {

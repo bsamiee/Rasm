@@ -106,7 +106,8 @@ auto caged_morph(std::mt19937& engine) -> std::expected<Caged_morph, std::string
         .and_then([&] {
             const rhino_morph_definition definition{.kind = rhino_morph_kind_control, .reserved = 0U, .source = {.control = &control}};
             Caged_morph made{.cage = cage, .world_to_parameter = control.m_nurbs_cage0, .morph = nullptr};
-            return rhino::values::outcome_of(rhino_morph_create(&definition, 1U, std::out_ptr(made.morph))).transform([&made] { return std::move(made); });
+            const auto status = rhino_morph_create(&definition, 1U, std::out_ptr(made.morph));
+            return rhino::values::outcome_of(status).transform([&made] { return std::move(made); });
         })
         .transform_error([](rhino::values::Rhino_error) static { return std::string{"Rhino refused the cage fixture"}; });
 }

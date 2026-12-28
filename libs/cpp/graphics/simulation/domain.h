@@ -113,10 +113,14 @@ static inline auto pictured(const metal::texture3d<float> picture, const Grid gr
 
 // --- [SHAPES]
 
-static inline auto occupied(const simulation_shape shape, const float3 point, const float width, const float4 followed = float4(1.0F)) -> float {
+MEANING("Meters from a point to the outline of the box a shape is cut from, below 0 inside it") static inline auto box_distance(const simulation_shape shape, const float3 point) -> float {
     const float3 local = shading::inverse_rotated(float4(shape.turn), point - float3(shape.center));
     const float3 beyond = metal::abs(local) - (float3(shape.extent) - shape.radius);
-    const float box = metal::length(metal::max(beyond, 0.0F)) + metal::min(metal::max3(beyond.x, beyond.y, beyond.z), 0.0F) - shape.radius;
+    return metal::length(metal::max(beyond, 0.0F)) + metal::min(metal::max3(beyond.x, beyond.y, beyond.z), 0.0F) - shape.radius;
+}
+
+static inline auto occupied(const simulation_shape shape, const float3 point, const float width, const float4 followed = float4(1.0F)) -> float {
+    const float box = box_distance(shape, point);
     const float given = shape.field != 0U ? Field_sample(followed).lane(shape.lane).value : 1.0F;
     const auto covered = [&](const float distance) { return metal::saturate(0.5F - distance / width); };
     return shape.field != 0U && shape.measure == simulation_shape_measure_distance ? covered(metal::max(box, given)) : covered(box) * metal::saturate(given);

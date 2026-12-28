@@ -62,10 +62,12 @@ internal import simd
                 let half = SIMD2(measured(width), measured(height)) / 2
                 let turned = half / distance
                 let reach = (SIMD2<Float>(repeating: 1) + turned * turned).squareRoot()
-                return (metal_light_shape_rectangle, half, 2 * (turned.x / reach.x * atan(turned.y / reach.x) + turned.y / reach.y * atan(turned.x / reach.y)))
+                let (across, down): (Float, Float) = (atan(turned.y / reach.x), atan(turned.x / reach.y))
+                return (metal_light_shape_rectangle, half, 2 * (turned.x / reach.x * across + turned.y / reach.y * down))
             case .tube(let length, let radius):
                 let half = SIMD2(measured(length) / 2, measured(radius))
-                return (metal_light_shape_tube, half, 2 * half.y * (half.x / (square + half.x * half.x) + atan(half.x / distance) / distance))
+                let turned: Float = atan(half.x / distance)
+                return (metal_light_shape_tube, half, 2 * half.y * (half.x / (square + half.x * half.x) + turned / distance))
             }
         }
     }
@@ -127,10 +129,12 @@ internal import simd
         let (lamp, light) = (record(in: EffectFrame(size: size, context: context)), color.sRGB(in: context))
         let measured = { (vector: packed_float3) in SIMD3(vector.x, vector.y, vector.z) }
         let isDistant = lamp.shape == metal_light_shape_distant
-        let offset = measured(lamp.center) - (isDistant ? .zero : SIMD3(Float(size.width) / 2, -Float(size.height) / 2, 0))
+        let middle: SIMD3<Float> = isDistant ? .zero : SIMD3(Float(size.width) / 2, -Float(size.height) / 2, 0)
+        let offset: SIMD3<Float> = measured(lamp.center) - middle
         let distance = max(simd_length(offset), .leastNormalMagnitude)
         let radius = isDistant ? lamp.angular_radius : atan(max(simd_length(measured(lamp.across)), simd_length(measured(lamp.up))) / distance)
-        return (SIMD4(offset * SIMD3(1, -1, 1) / distance, radius), SIMD4(SIMD3(light.x, light.y, light.z), 0) * (max(intensity, 0) * light.w))
+        let (toward, gain): (SIMD3<Float>, Float) = (offset * SIMD3(1, -1, 1) / distance, max(intensity, 0) * light.w)
+        return (SIMD4(toward, radius), gain * SIMD4(light.x, light.y, light.z, 0))
     }
 
     fileprivate static func upright(_ direction: SIMD3<Float>) -> SIMD3<Float> {

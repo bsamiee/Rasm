@@ -1,7 +1,7 @@
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import Foundation
-@unsafe @preconcurrency package import Metal
+@unsafe @preconcurrency internal import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ public struct BitmapLayout: Hashable, Sendable {
 
     public init(_ depth: Depth, isGray: Bool = false, isOpaque: Bool = false) { (self.depth, self.isGray, self.isOpaque) = (depth, isGray, isOpaque) }
 
-    init(holding image: CIImage) {
+    package init(holding image: CIImage) {
         let picture = image.cgImage
         self.init(
             Depth(bits: picture?.bitsPerComponent ?? UInt8.bitWidth, isFloating: picture?.bitmapInfo.component == .float || image.contentHeadroom > 1),

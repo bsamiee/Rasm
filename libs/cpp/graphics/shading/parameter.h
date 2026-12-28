@@ -40,6 +40,7 @@
 #define PER_PIECE ANNOTATED("per_piece", 1)
 #define PER_SURFACE ANNOTATED("per_surface", 1)
 #define OWN_NAME ANNOTATED("own_name", 1)
+#define COLOR_SPREAD ANNOTATED("color_spread", 1)
 #define SHARE(meaning) DESCRIBED(meaning, "share", meaning)
 #define SEED(meaning) DESCRIBED(meaning, "seed", meaning)
 #define ENTRY(list, meaning) DESCRIBED(meaning, "entry", list, meaning)

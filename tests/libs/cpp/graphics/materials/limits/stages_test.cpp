@@ -93,9 +93,10 @@ auto stage_named(std::string_view name) -> const material_stage& {
 auto controls_of(const material_stage& record, std::span<const std::byte> held, const std::string& prefix = {}) -> std::vector<Control> {
     const auto controls_in = [&](const material_parameter& parameter) -> std::vector<Control> {
         const auto place = held.subspan(parameter.offset);
+        const char* const made_of = parameter.part;
         const auto name = [&](std::size_t index, bool counted) { return prefix + (counted ? std::format("{}[{}]", parameter.name, index) : std::string{parameter.name}); };
         const auto inside = [&](std::span<const std::byte> entries, std::size_t count, bool counted) {
-            const auto& part = stage_named(parameter.part);
+            const auto& part = stage_named(made_of);
             return std::views::indices(count)
                    | std::views::filter([=](std::size_t index) { return index == 0U || index + 1U == count; })
                    | std::views::transform([&](std::size_t index) { return controls_of(part, entries.subspan(index * part.size), name(index, counted) + "."); })
@@ -117,7 +118,7 @@ auto controls_of(const material_stage& record, std::span<const std::byte> held, 
             std::array<std::byte, sizeof(Rows)> bytes{};
             std::ranges::copy(place.first(bytes.size()), bytes.begin());
             const auto rows = std::bit_cast<Rows>(bytes);
-            return inside(span_of(rows.first, rows.count * stage_named(parameter.part).size), rows.count, true);
+            return inside(span_of(rows.first, rows.count * stage_named(made_of).size), rows.count, true);
         }
         case material_parameter_kind_entry:
         case material_parameter_kind_surface:
@@ -163,7 +164,8 @@ auto past(const material_parameter& parameter) -> std::vector<double> {
 // --- [DESIGNS]
 
 auto subject_of(std::string_view look, std::unique_ptr<material_design, std::constant_wrapper<material_design_destroy>> design, const material_node& node) -> Subject {
-    return {.look = look, .design = std::move(design), .place = node.place, .controls = controls_of(stage_named(node.stage), span_of(static_cast<const std::byte*>(node.record), node.size))};
+    const char* const place = node.place;
+    return {.look = look, .design = std::move(design), .place = place, .controls = controls_of(stage_named(node.stage), span_of(static_cast<const std::byte*>(node.record), node.size))};
 }
 
 auto look_of(const material_stage& stage, const material_preset& preset) -> Subject {

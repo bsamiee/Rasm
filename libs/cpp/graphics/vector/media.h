@@ -117,6 +117,7 @@ typedef struct vector_medium {
     float pool_reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance over which a pool fades into the stroke") USUAL(5.0e-4F, 0.01F);
     float rim PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pigment that drying water carries out to the edge of the stroke");
     float rim_reach PARAMETER(parameter_unit_meter, 1.0e-6F, 1.0F, "Width of the dark edge it leaves") USUAL(5.0e-5F, 1.0e-3F);
+    float sides PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pressure lost at the sides of a mark, as a round brush presses hardest in its middle, so a dry stroke opens from there");
     uint32_t seed SEED("Draw of the point's face");
 #ifdef __METAL_VERSION__
     [[gnu::always_inline]] auto face(const Page_place place, const uint stroke) const -> Paper_relief {
@@ -131,7 +132,8 @@ typedef struct vector_medium {
     [[gnu::always_inline]] auto deposit(const Pen_place pen, const Paper_relief relief) const -> Deposit {
         constexpr float rarest = 0x1p-24F;
         constexpr float meters = 1.0e-6F;
-        const float force = metal::powr(metal::saturate(pen.pressure), response) * (1.0F - tilt_loss * metal::saturate(metal::length(pen.lean)));
+        const float outward = 1.0F - metal::saturate(safe_div(pen.inside(), pen.half_width));
+        const float force = metal::powr(metal::saturate(pen.pressure), response) * (1.0F - tilt_loss * metal::saturate(metal::length(pen.lean))) * (1.0F - sides * outward * outward);
         const float load = spending > 0.0F ? metal::exp(-metal::max(pen.along, 0.0F) / spending) : 1.0F;
         const float dwelling = speed > 0.0F ? 2.0F * speed / (speed + metal::max(pen.speed, 0.0F)) : 1.0F;
         const auto pooled = [&] { return metal::dot(float2(pooling), metal::exp(-metal::max(float2(pen.along, pen.remaining), 0.0F) / pool_reach)); };
@@ -178,6 +180,6 @@ typedef struct vector_deposit_request {
 } vector_deposit_request;
 
 static_assert(sizeof(vector_page) == 44U + sizeof(paper_tooth) && alignof(vector_page) == 4U && __builtin_offsetof(vector_page, unit) == 36U && __builtin_offsetof(vector_page, tooth) == 44U);
-static_assert(sizeof(vector_medium) == 80U && alignof(vector_medium) == 4U);
-static_assert(__builtin_offsetof(vector_medium, grain_size) == 24U && __builtin_offsetof(vector_medium, pooling) == 56U && __builtin_offsetof(vector_medium, seed) == 76U);
+static_assert(sizeof(vector_medium) == 84U && alignof(vector_medium) == 4U);
+static_assert(__builtin_offsetof(vector_medium, grain_size) == 24U && __builtin_offsetof(vector_medium, pooling) == 56U && __builtin_offsetof(vector_medium, seed) == 80U);
 static_assert(sizeof(vector_deposit_request) == 52U && alignof(vector_deposit_request) == 4U);

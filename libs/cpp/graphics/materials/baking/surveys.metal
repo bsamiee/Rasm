@@ -1,3 +1,4 @@
+#include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/materials/forming.h"
@@ -6,9 +7,53 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "region.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float piece_shares = 256.0F;
+constexpr constant float piece_steps = 4096.0F;
+
+namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Piece_sum {
+    long area MEANING("Shares of a square texel") = 0L;
+    long4 lanes MEANING("Those times each lane, in steps") = long4(0L);
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where its turns are all held by others") auto claimed(device Material_piece* const pieces, const uint key, const uint entries)
+    -> uint {
+    struct Claim {
+        uint probe;
+        uint holder;
+
+        auto next() const -> uint { return probe + uint(holder != 0U); }
+    };
+
+    const Claim last = fold(
+        Steps<1U << 16U>(),
+        Claim{0U, 0U},
+        [&](const uint, const Claim held) {
+            const uint probe = held.next();
+            const auto word = reinterpret_cast<device metal::atomic_uint*>(&pieces[piece_entry(key, probe, entries)].key);
+            uint found = 0U;
+            const bool taken = metal::atomic_compare_exchange_weak_explicit(word, &found, key, metal::memory_order_relaxed, metal::memory_order_relaxed);
+            return Claim{probe, taken ? key : found};
+        },
+        [&](const Claim held) { return held.holder != key && held.next() < material_piece_probes; });
+    return last.holder == key ? piece_entry(key, last.probe, entries) : 0U;
+}
+
+}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -19,6 +64,59 @@
     const uint2 pixel = grid_position();
     const Supplies known{supplies, Raster_place{shading::sample_position(pixel)}, region};
     output.write(float4(known.opened(held_lanes(relief.read(pixel)))[3].value), pixel);
+}
+
+[[kernel]] void material_pieces_counted(metal::texture2d<uint, metal::access::read> elements [[texture(0)]],
+    metal::texture2d<float, metal::access::read> relief [[texture(1)]],
+    metal::texture2d<float, metal::access::read> positions [[texture(2)]],
+    metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
+    metal::texture2d<uint, metal::access::read> slots [[texture(4)]],
+    constant Piece_measure& asked [[buffer(0)]],
+    constant Material_region& region [[buffer(2)]],
+    device Material_piece* pieces [[buffer(3)]],
+    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
+    const uint row = grid_position().x;
+    const bool opens = asked.property == uint(material_property_sky);
+    const auto weighed = [&](const uint2 pixel) -> Piece_sum {
+        const float2 texel(region.domain.texel_size);
+        const Surface_location site = metal::is_null_texture(positions) ? planar(float3(0.0F), texel) : surface_steps(positions, charts, pixel);
+        const float shares = metal::length(metal::cross(site.dx, site.dy)) / (texel.x * texel.y) * piece_shares;
+        const auto stored = [&] {
+            const float4 found = relief.read(pixel);
+            return opens ? float4(raster_up(found.xyz), found.w) : found;
+        };
+        const auto lanes = held_lanes(metal::is_null_texture(relief) ? flat_relief(asked.property) : stored());
+        const float4 value = values_of(Supplies{supplies, Raster_place{shading::sample_position(pixel)}, region}.measured(asked.property, asked.radius, lanes));
+        const bool counts = coverage_at(positions, slots, region, pixel) > 0.0F && present(value);
+        const long area = long(metal::clamp(metal::rint(shares), 1.0F, 0x1p20F));
+        return counts ? Piece_sum{area, area * long4(metal::rint(metal::clamp(value, -0x1p13F, 0x1p13F) * piece_steps))} : Piece_sum{};
+    };
+    each_run(
+        elements.get_width(),
+        [&](const uint column, const uint) { return elements.read(uint2(column, row)).x; },
+        [&](const uint key, const uint start, const uint length) {
+            const Piece_sum sum = fold(Steps<uint(relief_side)>(length), Piece_sum{}, [&](const uint step, const Piece_sum held) {
+                const Piece_sum own = weighed(uint2(start + step, row));
+                return Piece_sum{held.area + own.area, held.lanes + own.lanes};
+            });
+            const auto add = [&](device Material_piece& piece) {
+                add_wide(piece.area, sum.area);
+                each(Steps<material_piece_lanes>(), [&](const uint lane) { return add_wide(piece.sums[lane], sum.lanes[lane]); });
+            };
+            const uint entry = sum.area > 0L && key != 0U ? claimed(pieces, key, asked.side * asked.side) : 0U;
+            add(pieces[0]);
+            entry != 0U ? add(pieces[entry]) : void();
+        });
+}
+
+[[kernel]] void material_pieces_averaged(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Piece_measure& asked [[buffer(0)]], const device Material_piece* pieces [[buffer(3)]]) {
+    const uint2 at = grid_position();
+    const device Material_piece& piece = pieces[at.y * asked.side + at.x];
+    const float area = float(metal::max(wide_sum(piece.area), 1L)) * piece_steps;
+    const float4 mean = float4(float(wide_sum(piece.sums[0])), float(wide_sum(piece.sums[1])), float(wide_sum(piece.sums[2])), float(wide_sum(piece.sums[3]))) / area;
+    output.write(float4(float(piece.key & 0xFFFFU), float(piece.key >> 16U), 0.0F, 0.0F), at);
+    output.write(asked.property == uint(material_property_sky) ? float4(safe_normalize(mean.xyz), mean.w) : mean, at + uint2(asked.side, 0U));
 }
 
 [[kernel]] void material_surrounded(metal::texture2d<float, metal::access::sample> sky [[texture(0)]],

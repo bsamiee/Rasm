@@ -9,6 +9,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -42,6 +43,8 @@
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/light/rigs.h"
+#include "graphics/shading/presets.h"
 #include "library.hpp"
 #include "sampler.hpp"
 #include "scene.hpp"
@@ -164,9 +167,35 @@ struct Surrounding_maps {
     std::optional<Panorama_sun> sun{};
 };
 
+struct Placed_rig {
+    explicit Placed_rig(const light_rig& rig)
+        : lights(rig.lamps.count + light_rig_added_lamps),
+          emitters(lights.size()),
+          cards(rig.cards.count),
+          placed{shading_rig_place(&rig, &light_daylight_measured, standing, lights.data(), emitters.data(), cards.data())} {}
+
+    auto sources() const [[clang::lifetimebound]] -> material_light_sources {
+        return {
+            .lights = {.first = lights.data(), .count = placed.lamps},
+            .masks = {.first = cards.data(), .count = placed.cards},
+            .emitters = {.first = emitters.data(), .count = placed.lamps},
+            .backdrop = placed.surroundings,
+            .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}
+        };
+    }
+
+private:
+    static constexpr metal_packed_float4x4 standing{.rows = {{0.5F, 0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.5F, 0.0F}, {0.0F, -0.5F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}};
+
+    std::vector<metal_light> lights;
+    std::vector<lamp_emitter> emitters;
+    std::vector<light_mask> cards;
+    light_rig_placed placed;
+};
+
 struct Lighting {
     std::uint64_t key;
-    material_light_rig rig;
+    material_light_sources rig;
     std::vector<metal_light> lights;
     std::vector<light_mask> masks;
     std::vector<lamp_emitter> emitters;
@@ -308,7 +337,7 @@ struct Shapes {
 
 struct Pending_form {
     Form form;
-    MTL4PrimitiveAccelerationStructureDescriptor* _Nullable descriptor{};
+    MTL4PrimitiveAccelerationStructureDescriptor* descriptor{};
     std::vector<Pass> passes{};
     std::vector<id<MTLAllocation>> supplied{};
     std::shared_ptr<const Form> source{};
@@ -343,7 +372,7 @@ struct material_lighting {
         return lit;
     }
 
-    auto edit(const material_light_rig& rig) -> std::expected<void, Failure>;
+    auto edit(const material_light_sources& rig) -> std::expected<void, Failure>;
 
     std::shared_ptr<const graphics::materials::Library> library;
 
@@ -895,7 +924,7 @@ auto structured(NSArray<MTL4AccelerationStructureGeometryDescriptor*>* geometry,
 auto describe_form(const Library& library, const Placed_shape& placed, Pending_form pending) -> std::expected<Pending_form, Failure> {
     const bool raised = placed.is_raised();
     const auto count = std::ranges::fold_left(pending.form.sections | std::views::transform(&Section::triangles), 0UZ, std::plus{});
-    const auto arranged = [&](id<MTLBuffer> _Nullable boxes) {
+    const auto arranged = [&](id<MTLBuffer> boxes) {
         NSMutableArray<MTL4AccelerationStructureGeometryDescriptor*>* const geometry = [NSMutableArray arrayWithCapacity:pending.form.sections.size()];
         auto first = 0UZ;
         const auto boxed = [&](const Section& section) {
@@ -966,8 +995,9 @@ auto rims_of(std::span<const Body_corner> corners) -> std::vector<material_rim> 
         };
         const auto way = std::ranges::fold_left(std::views::indices(miter_sweeps), simd_float3(0.0F), swept);
         const bool meets = faces.size() > 1U && simd_length(way) < longest_miter && std::ranges::all_of(faces, [&](std::uint32_t face) { return std::abs(lacking(way, face)) < miter_error; });
-        std::ranges::for_each(joined,
-            [&](std::uint32_t at) { rims[at / triangle_corners].lean[at % triangle_corners] = meets && corners[at].raised ? leaning(corners, at, way - corners[at].outward) : packed_float2{}; });
+        std::ranges::for_each(joined, [&](std::uint32_t at) {
+            std::span{rims[at / triangle_corners].lean}[at % triangle_corners] = meets && corners[at].raised ? leaning(corners, at, way - corners[at].outward) : packed_float2{};
+        });
     });
 
     // --- [EDGES]
@@ -1516,16 +1546,16 @@ auto leveled(const Library& library, Schedule& schedule, id<MTLTexture> image) -
 
 auto rows_of(const auto& list) { return data::outcomes::borrowed(list.first, list.count); }
 
-auto usual_rig(const Library& library) -> material_light_rig {
-    return library.catalog->record("material_light_rig")
-        .transform([](const graphics::materials::Definition& listed) static {
-            const void* const held = listed.presets.front().node->record;
-            return *static_cast<const material_light_rig*>(held);
-        })
-        .value_or(material_light_rig{.backdrop = metal_studio_photographic, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}});
+auto usual_rig(const Library& library) -> Placed_rig {
+    return Placed_rig{library.catalog->record("light_rig")
+            .transform([](const graphics::materials::Definition& listed) static {
+                const void* const held = listed.presets.front().node->record;
+                return *static_cast<const light_rig*>(held);
+            })
+            .value_or(light_rig{.room = metal_studio_photographic})};
 }
 
-auto rig_key(const material_light_rig& rig) -> std::uint64_t {
+auto rig_key(const material_light_sources& rig) -> std::uint64_t {
     return digest_of(rig.panorama, rig.backdrop, rig.turn, rig.gain, rig.sun, rig.size, rig.side, rig.filtered_side, rig.lights.count, rig.masks.count)
         .add(std::as_bytes(rows_of(rig.lights)))
         .add(std::as_bytes(rows_of(rig.masks)))
@@ -1533,7 +1563,7 @@ auto rig_key(const material_light_rig& rig) -> std::uint64_t {
         .value();
 }
 
-auto accepted(const Library& library, const material_light_rig& rig) -> std::expected<void, Failure> {
+auto accepted(const Library& library, const material_light_sources& rig) -> std::expected<void, Failure> {
     const auto lights = rows_of(rig.lights);
     const auto masks = rows_of(rig.masks);
     const auto emitters = rows_of(rig.emitters);
@@ -1593,9 +1623,8 @@ auto sun_in(std::span<const material_sky_cell> cells, std::span<const material_s
         const auto open = [&](const material_sky_cell& at) { return std::abs(std::asin(std::clamp(at.toward.z, -1.0F, 1.0F)) - height) > sun_apart; };
         const auto sky = std::ranges::fold_left(
             cells | std::views::filter(open), simd_float2(0.0F), [](simd_float2 sum, const material_sky_cell& at) static { return simd_float2{sum + simd_float2{at.level, at.share}}; });
-        const auto air = 1.0F / (toward.z + 0.50572F * std::pow(height * 180.0F / std::numbers::pi_v<float> + 6.07995F, -1.6364F));
-        const auto beam = 127.5F * simd_float3{1.093F * std::exp(-0.174F * air), 0.994F * std::exp(-0.219F * air), 0.958F * std::exp(-0.336F * air)};
-        return simd_float3{beam * (sky.x / std::max(sky.y, std::numeric_limits<float>::min()) / (0.8F + 15.5F * std::sqrt(toward.z)))};
+        const auto day = light_daylight_read(&light_daylight_measured, height, light_sky_clear.haze, light_sky_clear.altitude);
+        return simd_float3{loaded(day.sun) * (sky.x / std::max(sky.y, std::numeric_limits<float>::min()) / shading_luminance(day.sky))};
     };
     const auto found = [&] {
         return Panorama_sun{
@@ -1609,7 +1638,7 @@ auto sun_in(std::span<const material_sky_cell> cells, std::span<const material_s
     return toward.z > 0.0F && radius <= widest_sun && peak > sun_contrast * around.brightness && alone() ? std::optional{found()} : std::nullopt;
 }
 
-auto sun_lamp(const Panorama_sun& sun, const material_light_rig& rig) -> metal_light {
+auto sun_lamp(const Panorama_sun& sun, const material_light_sources& rig) -> metal_light {
     const auto turn = simd_float4{rig.turn.x, rig.turn.y, rig.turn.z, rig.turn.w};
     const auto toward = simd_length_squared(turn) > 0.0F ? simd_act(simd_inverse(simd_normalize(simd_quaternion(turn))), sun.toward) : sun.toward;
     const auto radius = rig.sun > 0.0F ? sun.radius : sun_radius;
@@ -1655,7 +1684,7 @@ auto read_panorama(const Library& library, id<MTLTexture> image) -> std::expecte
     });
 }
 
-auto surround(const Library& library, const material_light_rig& rig, Surrounding_maps maps) -> std::expected<Surrounding_maps, Failure> {
+auto surround(const Library& library, const material_light_sources& rig, Surrounding_maps maps) -> std::expected<Surrounding_maps, Failure> {
     const metal_environment measured{.radiance = {handle(maps.radiance)}, .filtered = {handle(maps.filtered)}, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}};
     const auto softened = [&](Schedule& schedule, std::size_t level) {
         const std::array place{static_cast<std::uint32_t>(level), static_cast<std::uint32_t>(filtered_levels)};
@@ -1686,7 +1715,7 @@ auto surround(const Library& library, const material_light_rig& rig, Surrounding
     return read.value_or(std::expected<Panorama, Failure>{}).and_then(mapped).transform([&] { return maps; });
 }
 
-auto make_lighting(const Library& library, const material_light_rig& wanted, const std::shared_ptr<const Lighting>& former) -> std::expected<std::shared_ptr<const Lighting>, Failure> {
+auto make_lighting(const Library& library, const material_light_sources& wanted, const std::shared_ptr<const Lighting>& former) -> std::expected<std::shared_ptr<const Lighting>, Failure> {
     auto rig = wanted;
     rig.side = wanted.side != 0U ? wanted.side : usual_side;
     rig.filtered_side = wanted.filtered_side != 0U ? wanted.filtered_side : usual_filtered_side;
@@ -1775,7 +1804,10 @@ auto framed(const material_bounds& bounds, const material_view& view, float aspe
     const auto away = radius * (parallel ? 2.0F : std::max(view.distance, least_distance));
     const auto eye = middle + away * toward;
     auto camera = shading_camera_look_at(stored(eye), stored(middle), given(view.up), {.kind = parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear});
-    const auto axis = [&](std::size_t at) { return simd_float3{camera.view_to_world.rows[at].x, camera.view_to_world.rows[at].y, camera.view_to_world.rows[at].z}; };
+    const auto axis = [&](std::size_t at) {
+        const auto& row = std::span{camera.view_to_world.rows}[at];
+        return simd_float3{row.x, row.y, row.z};
+    };
     const auto reach = [&](std::uint32_t at) {
         const auto offset = corner_of(bounds, at) - eye;
         return std::max(std::abs(simd_dot(offset, axis(0U))) / aspect, std::abs(simd_dot(offset, axis(1U)))) / (parallel ? 1.0F : -simd_dot(offset, toward));
@@ -1947,7 +1979,7 @@ auto sampler_for(material_scene& scene, std::span<const std::shared_ptr<const Su
     auto& held = scene.samplers;
     const auto known = std::ranges::find(held, surface, &Held_sampler::surface);
     const auto fits = [&](const Held_sampler& row) {
-        return !std::ranges::contains(standing, row.surface) && row.surface->key.domain == surface->key.domain && row.surface->extent.x == surface->extent.x;
+        return !std::ranges::contains(standing, row.surface) && row.surface->key.domain == surface->key.domain && std::is_eq(row.surface->extent.x <=> surface->extent.x);
     };
     const auto own = std::ranges::find_if(held, [&](const Held_sampler& row) { return fits(row) && row.surface->source->owner == surface->source->owner; });
     const auto idle = own != held.end() ? own : std::ranges::find_if(held, fits);
@@ -2400,7 +2432,7 @@ auto render(material_scene& scene,
 
 // --- [LIFETIME]
 
-auto material_lighting::edit(const material_light_rig& rig) -> std::expected<void, Failure> {
+auto material_lighting::edit(const material_light_sources& rig) -> std::expected<void, Failure> {
     const std::unique_lock changing{editing};
     return make_lighting(*library, rig, standing()).transform([&](std::shared_ptr<const Lighting> made) {
         const std::unique_lock held{turn};
@@ -2411,20 +2443,21 @@ auto material_lighting::edit(const material_light_rig& rig) -> std::expected<voi
 // --- [LIGHTING_INTERFACE]
 
 auto material_lighting_create(
-    material_library* library, const material_light_rig* _Nullable rig, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    material_library* library, const material_light_sources* _Nullable sources, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error) noexcept
+    -> material_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         return graphics::materials::on_device(*library).and_then([&](const Library& opened) {
             auto made = std::make_unique<material_lighting>(opened.shared_from_this());
-            return made->edit(rig != nullptr ? *rig : usual_rig(opened)).transform([&] { *lighting = made.release(); });
+            return made->edit(sources != nullptr ? *sources : usual_rig(opened).sources()).transform([&] { *lighting = made.release(); });
         });
     }));
 }
 
-auto material_lighting_edit(material_lighting* lighting, const material_light_rig* _Nullable rig, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(data::outcomes::borrowed(error), contain([&] { return lighting->edit(rig != nullptr ? *rig : usual_rig(*lighting->library)); }));
+auto material_lighting_edit(material_lighting* lighting, const material_light_sources* _Nullable sources, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    return answered(data::outcomes::borrowed(error), contain([&] { return lighting->edit(sources != nullptr ? *sources : usual_rig(*lighting->library).sources()); }));
 }
 
-auto material_lighting_rig_read(const material_lighting* lighting) noexcept -> material_light_rig { return lighting->standing()->rig; }
+auto material_lighting_sources_read(const material_lighting* lighting) noexcept -> material_light_sources { return lighting->standing()->rig; }
 
 auto material_lighting_environment_read(const material_lighting* lighting, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered, metal_light* _Nullable sun) noexcept
     -> metal_environment {
@@ -2486,7 +2519,7 @@ auto material_scene_render(material_scene* scene,
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto& library = *scene->library;
         const auto stated = data::outcomes::borrowed(shots, count);
-        const auto usual = [&] { return scene->usual.edit(usual_rig(library)).transform([&] { return scene->usual.standing(); }); };
+        const auto usual = [&] { return scene->usual.edit(usual_rig(library).sources()).transform([&] { return scene->usual.standing(); }); };
         const auto lit = [&] -> std::expected<std::shared_ptr<const Lighting>, Failure> {
             return lighting == nullptr                               ? usual()
                    : lighting->library.get() != scene->library.get() ? failure(Cause::invalid, "the lighting belongs to another material library")

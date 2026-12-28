@@ -2,37 +2,27 @@ internal import Foundation
 internal import MaterialsLayout
 internal import OrderedCollections
 internal import Rendering
+internal import SchedulingLayout
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 extension RenderingError {
-    @unsafe init(_ status: material_status, _ error: material_error?) {
-        let message = unsafe error.map { held in unsafe String(cString: held.message) } ?? ""
-        let place = unsafe error.map { held in unsafe String(cString: held.place) } ?? ""
-        let refusal: material_refusal = unsafe error?.refusal ?? .none
+    @unsafe init(_ status: scheduling_status, _ error: material_error) {
+        let (message, place) = unsafe (String(cString: error.message), String(cString: error.place))
         let reason: Refusal.Reason? =
-            switch (refusal, status) {
-            case (.malformed, _): .malformed
-            case (.absent, _): .absent
-            case (.unknown, _): .unknown
-            case (.unfit, _): .unfit
-            case (.outside, _): unsafe error.map { held in unsafe Refusal.Reason.outside(held.least...max(held.least, held.most)) }
-            case (.repeated, _): .repeated
-            case (.circular, _): .circular
-            case (.approved, _): .approved
-            case (.none, .invalid): .invalid
-            case (.none, .unsupported): .unsupported
-            case (.none, .missing): .missing
-            case (.none, _): nil
+            switch unsafe error.refusal {
+            case .malformed: .malformed
+            case .absent: .absent
+            case .unknown: .unknown
+            case .unfit: .unfit
+            case .outside: unsafe .outside(error.least...max(error.least, error.most))
+            case .repeated: .repeated
+            case .circular: .circular
+            case .approved: .approved
+            case .none: Refusal.Reason(status)
             }
         let failure = NSError(domain: "Materials", code: Int(status.rawValue), userInfo: message.isEmpty ? [:] : [NSLocalizedDescriptionKey: message])
-        self =
-            switch (status, reason) {
-            case (.cancelled, _): .cancelled
-            case (.stalled, _): .renderStalled(failure)
-            case (_, let reason?): .refused(Refusal(reason, at: place.isEmpty ? nil : place, stating: message))
-            case (_, nil): .renderFailed(failure)
-            }
+        self = reason.map { reason in .refused(Refusal(reason, at: place.isEmpty ? nil : place, stating: message)) } ?? .operationFailed(status, failure)
     }
 
     func shown(at place: String?) -> Self {
@@ -40,6 +30,23 @@ extension RenderingError {
         case (.refused(let refusal), let place?) where refusal.place == nil: .refused(Refusal(refusal.reason, at: place, stating: "\(place): \(refusal.description)"))
         default: self
         }
+    }
+}
+
+extension scheduling_status {
+    init(_ status: material_status) {
+        self =
+            switch status {
+            case .done: .done
+            case .failed: .failed
+            case .invalid: .invalid
+            case .unsupported: .unsupported
+            case .missing: .missing
+            case .out_of_memory: .out_of_memory
+            case .stalled: .timed_out
+            case .cancelled: .cancelled
+            case .interrupted: .interrupted
+            }
     }
 }
 

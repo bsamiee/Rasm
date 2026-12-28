@@ -92,20 +92,20 @@ extension Workload {
 
         chart("131072-points") { stage in
             let places = try scattered(131_072, on: stage.device)
-            return BinLayer(across: places.across, up: places.up, colors: ColorScale(0...16, colors: heat))
+            return MarkLayer(ChartRows(across: places.across, up: places.up), shapes: [], cells: ChartCells(colors: ColorScale(0...16, colors: heat)))
         }
         chart("16384-marks") { stage in
             let places = try scattered(16_384, on: stage.device)
             let kinds = try ChartColumn((0..<16_384).map { index in UInt8(index % 4) }, on: stage.device)
-            let rows = MarkLayer.Rows(across: places.across, up: places.up, radius: .number(4), color: .colors(kinds, of: heat.map(EffectColor.light)))
-            return MarkLayer(rows, crowding: MarkLayer.Crowding(.init(handover: .zero, thinning: 0.5), cells: ChartCells(size: 16)))
+            let rows = ChartRows(across: places.across, up: places.up, radius: .number(4), color: .colors(kinds, of: heat.map(EffectColor.light)))
+            return MarkLayer(rows, cells: ChartCells(size: 16), crowding: chart_crowding(handover: .zero, thinning: 0.5))
         }.with { marks in marks.costs = [.timed, .instructions] }
         let spans: KeyValuePairs<String, Double> = ["cells": 1, "marks": 0.002]
         spans.map { name, span in
             chart("10-million-as-\(name)", in: ChartFrame(across: ChartAxis(from: 0.3, to: 0.3 + span), up: ChartAxis(from: 0.3, to: 0.3 + span))) { stage in
                 let places = try scattered(10_000_000, on: stage.device)
-                let rows = MarkLayer.Rows(across: places.across, up: places.up, radius: .number(2), color: .color(.light(SIMD4(0.2, 0.78, 1, 1))))
-                return MarkLayer(rows, crowding: MarkLayer.Crowding(.init(handover: SIMD2(8, 64), thinning: 0), colors: ColorScale(0...4_000, colors: heat)))
+                let rows = ChartRows(across: places.across, up: places.up, radius: .number(2), color: .color(.light(SIMD4(0.2, 0.78, 1, 1))))
+                return MarkLayer(rows, cells: ChartCells(colors: ColorScale(0...4_000, colors: heat)), crowding: chart_crowding(handover: SIMD2(8, 64), thinning: 0))
             }
         }
         chart("treemap-of-1024") { stage in try treemap(1_024, on: stage.device) }

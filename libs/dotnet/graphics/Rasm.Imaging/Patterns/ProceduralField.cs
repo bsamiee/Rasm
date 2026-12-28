@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -21,10 +22,13 @@ namespace Rasm.Imaging.Patterns;
 public sealed record VaryingNumber(float Value, float Least = 0f, Option<Picture> Coverage = default) {
     public bool IsVarying => Coverage.IsSome && Value is not 0f && Least is not 1f;
 
+    [Description("Part of a larger picture that coverage lies over, as shares of it. All of it when unset")]
+    public Option<UnitRect> Area { get; init; }
+
     internal bool Whole => Value is 1f && !IsVarying;
 
     [Description("It at each place, between the share it keeps where the picture is 0 and the whole of it where the picture is 1. None where it is the same everywhere")]
-    public Option<Field> Followed => Coverage.Filter(_ => IsVarying).Map(picture => Field.Of(Some(picture)).X.Through((0f, Value * Least), (1f, Value)));
+    public Option<Field> Followed => Coverage.Filter(_ => IsVarying).Map(picture => Field.Of(Some(picture), area: Area).X.Through((0f, Value * Least), (1f, Value)));
 
     [Description("Share of that magnitude at each place, from 0 to 1. None where it is the same everywhere")]
     internal Option<Picture> Shares

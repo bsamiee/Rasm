@@ -23,8 +23,9 @@
     "material_mail": {
         "butted": { "source": "Links of 1.6 mm wire wound on an 8 mm rod and pressed shut, four through one", "links": [{ "name": "ring", "base": "butted_ring" }], "answer": [0.5, 0.5], "cell": [0.0114, 0.0074], "tolerance": 0.0001, "slack": 0.04, "irregularity": 0.006, "coil": 6.0, "seed": 3 },
         "riveted": {
+            "title": "Riveted links",
             "source": "Gauntlet, England, 1500s, Cleveland Museum of Art 1921.1255, CC0: links 6 mm across of 0.9 mm wire, laps 3 by 1.9 mm, most at the left end. Read off the scan to about 10%, pitches of 6.2 and 5 mm closed up by 4% so links clear each other",
-            "synonyms": ["chainmail", "hauberk"],
+            "synonyms": [],
             "base": "butted",
             "links": [{ "name": "ring", "base": "riveted_ring" }],
             "cell": [0.00605, 0.00478],
@@ -66,9 +67,10 @@
             "seed": 2,
             "answer": [0.0, 0.0]
         },
-        "collar": { "source": "Rows close up to 0.72 of their pitch at the hem of a mail collar, the Met 24177, CC0. How fast they open above it is an estimate", "base": "riveted", "length": 0.13, "opening": [0.72, 1.0], "hanging": 0.04 },
+        "collar": { "title": "Closing rows", "source": "Rows close up to 0.72 of their pitch at the hem of a mail collar, the Met 24177, CC0. How fast they open above it is an estimate", "base": "riveted", "length": 0.13, "opening": [0.72, 1.0], "hanging": 0.04 },
         "neck_collar": {
-            "synonyms": ["standard of mail", "mail over a shoulder"],
+            "title": "Rows round a neck",
+            "synonyms": [],
             "source": "A piece in front of a neck of 80 mm radius, its hem 50 mm out. Rows run round the neck and close toward the hem, and as many links stand in the last row as in the first, so they spread, and rows close once the rings pull tight. Sizes are estimates",
             "base": "collar",
             "opening": [1.0, 1.0],
@@ -156,6 +158,7 @@
             "answer": [0.0, 0.0]
         },
         "chain": {
+            "title": "Short link chain",
             "source": "Short link chain of 6 mm steel, pitch 18.5 mm and 20.4 mm across, DIN 766. Links lie at 45 degrees as on a floor",
             "base": "butted",
             "links": [{ "name": "ring", "base": "chain_link" }],

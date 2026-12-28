@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import Containers
 @unsafe @preconcurrency internal import Metal
-internal import ShadingLayout
+package import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,14 +18,14 @@ public struct RecordLayout: Equatable, Sendable {
         fileprivate var isNumber: Bool { self == .real || self == .integer }
     }
 
-    struct Field: Equatable, Sendable {
-        let name: String
-        let offset: Int
-        let length: Int
+    package struct Field: Equatable, Sendable {
+        package let name: String
+        package let offset: Int
+        package let length: Int
         let scalar: Scalar
         let isSigned: Bool
         let limits: ClosedRange<Double>
-        let parameter: RecordParameter?
+        package let parameter: RecordParameter?
         let row: [RecordLayout]
 
         init(name: String, offset: Int, length: Int, scalar: Scalar, isSigned: Bool = false, parameter: RecordParameter? = nil, row: [RecordLayout] = []) {
@@ -40,8 +40,8 @@ public struct RecordLayout: Equatable, Sendable {
                 }
         }
 
-        var place: Range<Int> { offset..<(offset + length) }
-        var isNumber: Bool { scalar == .real || scalar == .integer && length <= 4 }
+        package var place: Range<Int> { offset..<(offset + length) }
+        package var isNumber: Bool { scalar == .real || scalar == .integer && length <= 4 }
 
         var number: parameter_scalar {
             switch (scalar, length) {
@@ -68,7 +68,7 @@ public struct RecordLayout: Equatable, Sendable {
             }
         }
 
-        @unsafe func value(in record: UnsafeRawBufferPointer) -> Double {
+        @unsafe package func value(in record: UnsafeRawBufferPointer) -> Double {
             let bits = unsafe record[place].reversed().reduce(UInt64.zero) { bits, byte in bits << 8 | UInt64(byte) }
             let unused = 64 - 8 * length
             return switch (scalar, length) {
@@ -106,6 +106,11 @@ public struct RecordLayout: Equatable, Sendable {
         case members([(name: String, offset: Int, content: Self)])
         case array(Self, count: Int, stride: Int)
 
+        fileprivate static func numbers(_ scalar: parameter_scalar, count: Int, stating parameter: RecordParameter) -> Self {
+            let isReal = [parameter_scalar_float32, parameter_scalar_float16].contains(scalar)
+            return .scalars(isReal ? .real : .integer, width: Int(parameter_scalar_size(scalar)), count: count, isSigned: scalar == parameter_scalar_int32, stating: parameter)
+        }
+
         fileprivate func fields(named name: String = "", at offset: Int = 0) -> [(field: Field, part: Range<Int>?)] {
             switch self {
             case .scalars(let scalar, let width, let count, let isSigned, let parameter):
@@ -124,7 +129,7 @@ public struct RecordLayout: Equatable, Sendable {
 
     let stride: Int
     let isRecord: Bool
-    let fields: [Field]
+    package let fields: [Field]
     private let parts: [Range<Int>]
 
     init(_ content: Content, stride: Int) {
@@ -137,6 +142,15 @@ public struct RecordLayout: Equatable, Sendable {
             }
         case .scalars, .rows: self.init(stride: stride, isRecord: false, content.fields())
         }
+    }
+
+    package init(stride: Int, listing members: [(parameter: RecordParameter, scalar: parameter_scalar?, offset: Int, lanes: Int, count: Int, stride: Int)]) {
+        let placed = members.map { member -> (name: String, offset: Int, content: Content) in
+            let numbers = member.scalar.map { scalar in Content.numbers(scalar, count: member.lanes, stating: member.parameter) }
+            let entry: Content = numbers ?? .scalars(.opaque, width: member.stride, stating: member.parameter)
+            return (name: member.parameter.name, offset: member.offset, content: member.count == 0 ? entry : .array(entry, count: member.count, stride: member.stride))
+        }
+        self.init(stride: stride, isRecord: true, Content.members(placed).fields())
     }
 
     private init(stride: Int, isRecord: Bool, _ entries: [(field: Field, part: Range<Int>?)]) {

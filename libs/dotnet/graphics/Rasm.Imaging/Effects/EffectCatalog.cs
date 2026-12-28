@@ -117,6 +117,9 @@ public sealed class EffectCatalog {
             ["pinch", "bloat", "magnify", "swell", "spherize"], static (RadialWarp state) => state.Swell) with { Preset = nameof(RadialWarp.Bulge), State = RadialWarp.Bulge },
         Registered("wave-warp", EffectStage.SceneLight, EffectFamily.Warping,
             ["ripple", "waves", "water", "wobble", "zigzag", "pond"], static (WaveWarp state) => state.MaxAmplitude),
+        Registered<RippleWarp>("ripples", EffectStage.SceneLight, EffectFamily.Warping, ["raindrop", "touch", "still water", "rings", "shock wave"]),
+        Registered<PoleWarp>("poles", EffectStage.SceneLight, EffectFamily.Warping, ["attract", "repel", "magnet", "whirlpool", "vortex", "black hole", "gravity"]),
+        Registered<LatticeWarp>("lattice", EffectStage.SceneLight, EffectFamily.Warping, ["mesh warp", "grid warp", "cage", "bend", "free transform", "puppet"]),
         Registered("turbulence", EffectStage.SceneLight, EffectFamily.Warping,
             ["heat haze", "shimmer", "distort", "wavy"], static (Turbulence state) => state.Noise.DriftY),
         Registered<Liquify>("liquify", EffectStage.SceneLight, EffectFamily.Warping, ["push", "smudge", "forward warp", "brush"]),
@@ -132,6 +135,10 @@ public sealed class EffectCatalog {
         Registered("polar-coordinates", EffectStage.SceneLight, EffectFamily.Warping, ["little planet", "polar", "wrap", "tunnel"], static (RadialWarp state) => state.Unrolling) with {
             Preset = nameof(RadialWarp.PolarCoordinates),
             State = RadialWarp.PolarCoordinates,
+        },
+        Registered("droste", EffectStage.SceneLight, EffectFamily.Warping, ["picture in picture", "recursive", "infinite zoom", "escher", "spiral"], static (RadialWarp state) => state.Repeat) with {
+            Preset = nameof(RadialWarp.Droste),
+            State = RadialWarp.Droste,
         },
         Registered("affine-transform", EffectStage.SceneLight, EffectFamily.Warping,
             ["scale", "rotate", "pan", "skew", "crop", "handheld", "jitter", "tremor"], static (AffineTransform state) => state.Zoom),

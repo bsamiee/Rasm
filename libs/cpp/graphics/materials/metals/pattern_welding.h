@@ -2,7 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/layering.h"
-#include "graphics/materials/structure/tool_marks.h"
+#include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/primitives.h"
 

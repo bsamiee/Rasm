@@ -22,6 +22,14 @@ struct Steps {
         : Steps(wanted >= 1.0F ? wanted < float(Most) ? uint(wanted) : Most : 0U) {}
 };
 
+template <typename T>
+struct Bisection {
+    T before;
+    T after;
+
+    auto middle() const -> T { return 0.5F * (before + after); }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LOOPS]
@@ -90,6 +98,15 @@ static inline auto partition_point(const uint first, const uint last, const Pred
 }
 
 // --- [CROSSINGS]
+
+MEANING("The span in which a value stops lying before what is sought, halved a stated number of times, each lane by itself") template <uint Halvings, typename T, typename Before>
+[[gnu::always_inline]] static inline auto bisected(const Bisection<T> span, const Before before) -> Bisection<T> {
+    return fold(Steps<Halvings>(), span, [&](const uint, const Bisection<T> held) __attribute__((always_inline)) {
+        const T middle = held.middle();
+        const auto early = before(middle);
+        return Bisection<T>{metal::select(held.before, middle, early), metal::select(middle, held.after, early)};
+    });
+}
 
 template <typename Read>
 struct Crossing {

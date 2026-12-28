@@ -152,14 +152,21 @@ extension ColorStep {
         return Self(Tone_parameters(zones: .init(), style: style, zone_count: count), tables: [ColorTable(width: width, texels: Array(texels.prefix(4 * width * Int(count))))])
     }
 
+    public static func vignette(_ look: imaging_vignette, color: PerceptualColor = .black, _ members: FieldMember<imaging_vignette>...) -> Self {
+        let light = color.linearRGBA(.sRGB)
+        return Self(look.with { look in look.opacity *= light.w }, tables: [ColorTable([[SIMD4(SIMD3(light.x, light.y, light.z), 1)]])], members)
+    }
+
     public static func vignette(
         _ strength: Float = 0.45, reach: Float = 2.2, color: PerceptualColor = .black, center: SIMD2<Float> = SIMD2(repeating: 0.5), roundness: Float = 1, highlights: Float = 0, barrel: Float = 0,
         _ members: FieldMember<imaging_vignette>...
     ) -> Self {
         var lens = Lens()
-        (lens.projection.center, lens.projection.size, lens.pupil.barrel) = (SIMD2(0.5 - center.x, center.y - 0.5), SIMD2(1, max(roundness, .ulpOfOne)), barrel)
+        lens.pupil.barrel = barrel
         let light = color.linearRGBA(.sRGB)
-        let record = imaging_vignette(color: .init(), shape: .init(), lens: lens, falloff: 0, opacity: strength * light.w, strength: reach, highlights: highlights)
+        let record = imaging_vignette(
+            color: .init(), shape: .init(), lens: lens, falloff: 0, opacity: strength * light.w, strength: reach, highlights: highlights, window: .init(x: 1, y: max(roundness, .ulpOfOne)),
+            center: .init(x: 0.5 - center.x, y: center.y - 0.5))
         return Self(record, tables: [ColorTable([[SIMD4(SIMD3(light.x, light.y, light.z), 1)]])], members)
     }
 }

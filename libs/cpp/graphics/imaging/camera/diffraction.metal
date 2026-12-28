@@ -24,40 +24,21 @@ struct Aperture_edge {
 };
 
 struct Diffraction_aperture {
-    Iris_boundary boundary;
+    imaging_iris_boundary boundary;
     float horizontal_scale;
-    uint blades;
     uint count;
 
     [[gnu::always_inline]] static auto of(const imaging_diffraction star, const float2 extent) -> Diffraction_aperture {
-        const Iris_boundary boundary = iris_radius(star.iris);
+        const imaging_iris_boundary boundary = imaging_iris_bounds(star.iris);
         const float horizontal_scale = 1.0F / star.iris.squeeze;
-        const uint blades = metal::min(uint(metal::max(star.iris.blades, 3)), uint(iris_most_blades));
-        const auto curved_segments_per_blade = [&] {
-            const float2 corner = 0.5F * float2(horizontal_scale, 1.0F) * extent;
-            const float phase = airy_zero * star.iris.circumradius * metal::length(corner) / imaging_diffraction_narrowest(star);
-            return uint(metal::clamp(metal::ceil(M_PI_F * metal::sqrt(phase) / float(blades)), 1.0F, float(uint(iris_most_blades) / blades)));
-        };
-        const uint count = boundary.sector == 0.0F ? 0U : blades * (star.iris.roundness != 0.0F ? curved_segments_per_blade() : 1U);
-        return {boundary, horizontal_scale, blades, count};
+        const float farthest = metal::length(0.5F * float2(horizontal_scale, 1.0F) * extent);
+        const float turned = airy_zero * star.iris.circumradius * farthest / imaging_diffraction_narrowest(star);
+        return {boundary, horizontal_scale, boundary.sector == 0.0F ? 0U : imaging_iris_parts(boundary, turned)};
     }
 
     auto edge(const uint index) const -> Aperture_edge {
-        const auto corner = [&](const uint at) {
-            const auto uneven = [&] {
-                const uint parts = count / blades;
-                const int blade = int(at / parts);
-                const float angle = metal::mix(boundary.corner(blade), boundary.corner(blade + 1), float(at % parts) / float(parts));
-                return boundary.reach(angle, blade) * bearing(angle);
-            };
-            const auto even = [&] {
-                const float angle = boundary.phase + math_tau * float(at) / float(count);
-                return boundary(angle) * bearing(angle);
-            };
-            return (boundary.nearby > 0 ? uneven() : even()) * float2(horizontal_scale, 1.0F);
-        };
-        const float2 from = corner(index);
-        const float2 to = corner(index + 1U);
+        const float2 from = float2(imaging_iris_corner(boundary, index, count));
+        const float2 to = float2(imaging_iris_corner(boundary, index + 1U, count));
         return {to - from, 0.5F * (to + from)};
     }
 };

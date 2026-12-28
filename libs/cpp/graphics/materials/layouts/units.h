@@ -1,8 +1,8 @@
 #pragma once
 
 #include "bonds.h"
+#include "graphics/materials/breakage/chipping.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/chipping.h"
 #include "graphics/shading/primitives.h"
 #include "unit_list.h"
 
@@ -149,6 +149,8 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     auto spacings() const -> metal::array<Pattern_steps, 1> { return {{divided() ? steps() : Pattern_steps{}}}; }
 
     auto module(const Pattern_period period) const -> struct Unit_module;
+
+    MEANING("Section of the kind of that name") auto molding(const uint kind) const -> field_section { return row_at(bond.kinds, row_named<&material_unit_kind::name>(bond.kinds, kind) + 1U).section; }
 
     auto zone(const uint index, const material_unit_object wall, const float2 from, const float2 near, const struct Unit_module grid) const -> Placed_zone;
 
@@ -506,7 +508,18 @@ public:
         const Dual<2> arris = arris_fall(found.turn, plane_axis(local, float2(1.0F, 0.0F)), along);
         const Dual<2> leaned = plane_axis(local, units.lap * float2(1.0F, -1.0F) + pose.lean) + pose.proud - arris;
         const bool fronted = lanes.x == 0 && lanes.y == 1;
-        const Dual<2> face = fronted ? leaned * visible + hidden(leaned, 1.0F, visible) + found.rise : Dual<2>();
+        const field_section molded = found.address[2] != material_leaf_voussoir ? units.molding(found.own.kind) : field_section{};
+        const float tall = 2.0F * spanned(axes, half_extent).y;
+        const Dual<2> fallen = molded.stated() && lanes.y != 2 ? molded(plane_axis(local, float2(0.0F, 1.0F)), tall) : Dual<2>();
+        const Dual<2> face = fronted ? leaned * visible + hidden(leaned, 1.0F, visible) + found.rise + fallen : Dual<2>();
+        const auto carved = [&] {
+            const int deep = lanes.x == 2 ? 0 : 1;
+            const float front = found.frame.middle[deep] - spanned(rotation(found.frame.axis), found.frame.half_extent)[deep];
+            const Dual<2> level = lanes.y == 2 ? Dual<2>(molded(Dual<2>(0.5F * tall), tall).value) : fallen;
+            const Dual<2> past = -(level + found.rise) - abs(square.along(float3(0.0F, 0.0F, 1.0F)));
+            return front <= finest_relief ? past * metal::rsqrt(metal::max(metal::length_squared(metric_relief(at, past).slope), 1.0F)) : Dual<2>(-INFINITY);
+        };
+        const Dual<2> gone = molded.stated() && !fronted ? carved() : Dual<2>(-INFINITY);
         const float3 whole(2.0F * half_extent, found.depth);
         const uint facing = side_in_view(metal::abs(square.normal()));
         const float2 shown = facing == 0U ? whole.xy : facing == 1U ? whole.zy : whole.xz;
@@ -541,9 +554,10 @@ public:
                                                                                                        : facing,
                 .joint = row_at(units.bond.joints, found.side).name,
                 .broken = opened ? Dual<2>(1.0F) : Dual<2>(),
-                .break_depth = opened ? cut_open() : Dual<2>()
+                .break_depth = opened ? cut_open() : Dual<2>(),
+                .opening = -gone
             },
-            found.corner.distance() + dot(variation, found.direction),
+            max(found.corner.distance() + dot(variation, found.direction), gone),
             face + (fronted ? units.crown.raised(square, half_extent, bow) : Dual<2>()),
             seat.shifted((pose.slab - 0.5F) * float3(units.cut)),
             1.0F - taken.x * taken.y
@@ -1018,7 +1032,9 @@ template <typename Distort>
         const Unit_identity own = held.unit.own;
         const Unit_identity taken = own.lot != 0U || own.standing != 0.5F || own.element == 0U ? own : batched(held);
         const Unit_distortion distortion = distorted(taken, float3(held.unit.center), held.period.length);
-        const Dual<2> face = present(drawn_extent) ? crown.raised(held.unit.within, drawn_extent, 0.5F * distortion.curvature * drawn_extent * drawn_extent) : Dual<2>();
+        const field_section molded = molding(taken.kind);
+        const Dual<2> fallen = molded.stated() ? molded(plane_axis(held.unit.within, float2(0.0F, 1.0F)), 2.0F * drawn_extent.y) : Dual<2>();
+        const Dual<2> face = present(drawn_extent) ? crown.raised(held.unit.within, drawn_extent, 0.5F * distortion.curvature * drawn_extent * drawn_extent) + fallen : Dual<2>();
         const Unit unit{with<&Surface_unit::own>(held.unit, taken), held.edge, face, held.stock, 1.0F};
         return finished(unit, unit, false, held.edge, held.unit.opening, {.across = held.edge, .visibility = 1.0F}, 0U, distortion.soundness);
     };
@@ -1116,7 +1132,7 @@ template <typename Distort>
             return mix(mean, unit.edge, seen) + hidden(unit.edge, 1.0F, seen);
         };
         const Dual<2> outline = seen < 1.0F ? merged() : unit.edge;
-        const Dual<2> opening = min(min(arches.opening, -outside), found.opening);
+        const Dual<2> opening = min(min(min(arches.opening, -outside), found.opening), unit.laid.opening);
         return finished(unit, neighbor, joined, outline, opening, with<&Surface_corner::visibility>(pair.first.corner, seen), pair.first.side, pair.first.distortion.soundness);
     };
     return divided() ? pieced() : undivided();

@@ -8,6 +8,8 @@ from typing import Final, Self
 
 from expression import Error, Ok
 import msgspec
+import numpy
+from numpy.typing import NDArray
 
 from rasm.bindings.library import Handle
 from rasm.bindings.listing import Field
@@ -31,6 +33,20 @@ class Stream(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """
 
     native: Handle
+
+
+class Kept(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """One picture or buffer a stream holds behind its last frame, copied out. A stream created from all of them goes on to the bit, on any machine.
+
+    - `pair`, `role`: Its numbers in the native library
+    - `identity`: Digest of what the next frame needs of it. That frame starts one anew whose digest differs, as after a change of size
+    - `values`: Rows, columns and lanes of a picture, or the bytes of a buffer in one dimension
+    """
+
+    pair: int
+    role: int
+    identity: int
+    values: NDArray[numpy.generic]
 
 
 class Operation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -191,4 +207,4 @@ def _replaced(value: Mapping[str, object], slots: Mapping[Volume, Volume], /) ->
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Catalog", "Input", "Operation", "Result", "Stream"]
+__all__ = ["Catalog", "Input", "Kept", "Operation", "Result", "Stream"]

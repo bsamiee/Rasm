@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -63,7 +64,8 @@ auto flags_of(const glz::generic& row) -> std::uint32_t {
         std::pair{"supplied", material_parameter_flags_supplied},
         std::pair{"flags", material_parameter_flags_combined},
         std::pair{"per_surface", material_parameter_flags_surface},
-        std::pair{"own_name", material_parameter_flags_own}
+        std::pair{"own_name", material_parameter_flags_own},
+        std::pair{"color_spread", material_parameter_flags_spread}
     };
     return std::ranges::fold_left(flags, 0U, [&](std::uint32_t held, const auto& flag) { return held | (member(row, flag.first) ? std::to_underlying(flag.second) : 0U); });
 }
@@ -263,7 +265,7 @@ Graph::Graph(std::vector<Node> stages, std::vector<Node> drivers, std::size_t re
     images.assign_range(every | std::views::transform([](const Node& node) static {
         return node.made.pictures | std::views::transform([&node](const Picture_slot& held) {
             const auto slot = got<field_picture_slot>(node.made.at(held.at));
-            return material_image{.place = held.place.c_str(), .path = slot.path, .color = slot.content == field_picture_content_color ? 1U : 0U, .reserved = 0U};
+            return material_image{.place = held.place.c_str(), .path = text_of(slot.path).data(), .color = slot.content == field_picture_content_color ? 1U : 0U, .reserved = 0U};
         });
     }) | std::views::join);
     const auto drawn = std::span<const material_node>{described}.subspan(nodes.size());
@@ -338,7 +340,7 @@ auto Catalog::read(const material_shaders& source) -> std::expected<Listed, Fail
         const auto fault = glz::file_to_buffer(text, std::filesystem::path{std::u8string{std::from_range, path}}.replace_extension(".json").string());
         return fault == glz::error_code::none ? read(std::string_view{text}) : failure(Cause::missing, std::format("no listing beside {}", path));
     };
-    return !stated.empty() ? read(std::string_view{stated}) : source.path != nullptr ? beside(source.path) : failure(Cause::missing, "a shader library needs a listing");
+    return !stated.empty() ? read(std::string_view{stated}) : source.path != nullptr ? beside(text_of(source.path)) : failure(Cause::missing, "a shader library needs a listing");
 }
 
 auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
@@ -360,9 +362,23 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
             const auto shape = [](const glz::generic& held) static { return std::pair{number_in(held, "size"), member(held, "parameters").transform(written)}; };
             auto& held = *std::ranges::find(records, known->name, &Definition::name);
             laid(held);
+            const auto join = [&] {
+                auto whole = *held.stated;
+                auto looks = rows_in(whole, "presets") | std::ranges::to<glz::generic::array_t>();
+                const auto add = [&](const glz::generic& look) -> std::expected<void, Failure> {
+                    const auto name = text_in(look, "name");
+                    const auto own = written(look);
+                    const auto same = find(looks, name, [](const glz::generic& one) static { return text_in(one, "name"); }).transform(written);
+                    looks.insert(looks.end(), same ? 0U : 1U, look);
+                    return same.value_or(own) == own ? std::expected<void, Failure>{} : failure(Cause::invalid, std::format("two listings give the look {} of {} different values", name, held.name));
+                };
+                return each(rows_in(row, "presets"), add).transform([&] {
+                    whole.get_object()["presets"] = std::move(looks);
+                    held.stated = &documents.emplace_back(std::move(whole));
+                });
+            };
             const bool alike = held.stated != nullptr && shape(*held.stated) == shape(row);
-            held.stated = alike && rows_in(*held.stated, "presets").empty() ? &row : held.stated;
-            return alike ? std::expected<void, Failure>{} : failure(Cause::invalid, std::format("two listings describe {} differently", held.name));
+            return !alike ? failure(Cause::invalid, std::format("two listings describe {} differently", held.name)) : rows_in(row, "presets").empty() ? std::expected<void, Failure>{} : join();
         };
         return known ? repeat() : keep();
     };
@@ -376,25 +392,52 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
         return rows.empty() || rows == *channel_rows ? std::expected<void, Failure>{} : failure(Cause::unsupported, "two listings describe different surface properties");
     };
     const auto shipped = as<glz::generic::object_t>(member(document, "chains"));
-    std::ranges::for_each(shipped, [&](const auto& held) { std::ranges::for_each(held, [&](const auto& row) { chains.insert_or_assign(row.first, row.second); }); });
-    const auto measured = member(document, "colors");
-    std::ranges::for_each(as<glz::generic::object_t>(measured), [&](const auto& held) {
-        std::ranges::for_each(held | std::views::keys, [&](const std::string& name) {
-            std::ranges::transform(rows_in(*measured, name) | std::views::take(3U), colors[name].begin(), [](const glz::generic& lane) static {
+    const auto ship = [&] {
+        const auto keep = [&](const auto& row) -> std::expected<void, Failure> {
+            const auto [held, fresh] = chains.try_emplace(row.first, row.second);
+            return fresh || written(held->second) == written(row.second) ? std::expected<void, Failure>{}
+                                                                         : failure(Cause::invalid, std::format("two listings ship the chain {} with different stages", row.first));
+        };
+        return shipped ? each(*shipped, keep) : std::expected<void, Failure>{};
+    };
+    const auto each_color = [&](std::string_view group, auto keep) {
+        const auto table = member(document, group);
+        const auto rows = as<glz::generic::object_t>(table);
+        const auto read_color = [&](const auto& row) {
+            std::array<double, 3U> lanes{};
+            std::ranges::transform(rows_in(*table, row.first) | std::views::take(lanes.size()), lanes.begin(), [](const glz::generic& lane) static {
                 const auto number = as<double>(std::optional<const glz::generic&>{lane});
                 return number ? double{static_cast<float>(*number)} : 0.0;
             });
-        });
-    });
+            return keep(row.first, lanes);
+        };
+        return rows ? each(*rows, read_color) : std::expected<void, Failure>{};
+    };
+    const auto keep_color = [&](const std::string& name, const std::array<double, 3U>& mean) -> std::expected<void, Failure> {
+        const auto [held, fresh] = colors.try_emplace(name, mean);
+        return fresh || held->second == mean ? std::expected<void, Failure>{} : failure(Cause::invalid, std::format("two listings measure the color {} differently", name));
+    };
+    const auto keep_spread = [&](const std::string& name, const std::array<double, 3U>& deviation) -> std::expected<void, Failure> {
+        const auto mean = find(colors, name).transform([](const std::array<double, 3U>& held) static { return held; }).value_or(std::array<double, 3U>{});
+        std::array<double, 3U> spread{};
+        std::ranges::transform(deviation, mean, spread.begin(), [](double strayed, double middle) static { return middle > 0.0 ? std::sqrt(std::log1p(strayed / middle * (strayed / middle))) : 0.0; });
+        spreads.insert_or_assign(name, spread);
+        return {};
+    };
     return fault ? failure(Cause::invalid, std::format("the listing is no JSON: {}", glz::format_error(fault, listing)))
-                 : describe_channels().and_then([&] { return each(rows_in(document, "records"), remember); }).transform([&] { return std::move(found); });
+                 : describe_channels()
+                       .and_then(ship)
+                       .and_then([&] { return each_color("colors", keep_color); })
+                       .and_then([&] { return each_color("deviations", keep_spread); })
+                       .and_then([&] { return each(rows_in(document, "records"), remember); })
+                       .transform([&] { return std::move(found); });
 }
 
 auto Catalog::describe() -> std::expected<void, Failure> {
     const auto link = [&](Definition& held) {
         return each(held.parameters, [&](const material_parameter& parameter) -> std::expected<void, Failure> {
             const bool holds = parameter.kind == material_parameter_kind_part || parameter.kind == material_parameter_kind_rows;
-            const auto part = holds && parameter.part != nullptr ? record(parameter.part) : std::nullopt;
+            const auto part = holds ? record(text_of(parameter.part)) : std::nullopt;
             const auto entry = parameter.kind == material_parameter_kind_rows ? sizeof(field_knot_rows) : part ? part->size : std::size_t{parameter.lanes} * parameter_scalar_size(parameter.scalar);
             held.parts.push_back(part ? &*part : nullptr);
             return holds && !part
@@ -413,7 +456,7 @@ auto Catalog::describe() -> std::expected<void, Failure> {
         });
     };
     const auto list_of = [](const material_parameter& entry) static {
-        const std::string_view path{entry.part};
+        const auto path = text_of(entry.part);
         return std::string{path.substr(path.rfind('.') + 1U)};
     };
     lists.insert_range(records | std::views::transform(&Definition::parameters) | std::views::join | std::views::filter([](const material_parameter& held) static {

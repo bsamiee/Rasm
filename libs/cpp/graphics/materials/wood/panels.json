@@ -55,6 +55,7 @@
     },
     "material_panel": {
         "birch": {
+            "synonyms": ["birch plywood"],
             "source": "Birch plywood of 13 plies and 18 mm, faces sanded to 1.2 mm",
             "substances": [{ "name": "birch", "base": "birch_veneer" }],
             "layup": {
@@ -72,6 +73,7 @@
             }
         },
         "pine": {
+            "synonyms": ["pine plywood"],
             "source": "Sheathing of five plies and 12 mm, its core sheets parted by gaps",
             "substances": [{ "name": "pine", "base": "pine_veneer" }],
             "layup": {
@@ -164,6 +166,7 @@
             }
         },
         "oriented": {
+            "synonyms": ["OSB", "oriented strand board"],
             "source": "Strand board of 18 mm in three layers of 0.7 mm flakes, its core half the depth and turned across. Stained and dark wood: 3 % and 4 % of the face of Poly Haven oriented_strand_board, whose colors the heartwood takes",
             "substances": [
                 {
@@ -187,6 +190,7 @@
             }
         },
         "chipboard": {
+            "synonyms": ["particle board"],
             "source": "Particle board of 16 mm in three layers, fine at the faces and coarse inside",
             "substances": [{ "name": "particles", "wood": { "wood": { "base": "spruce", "sapwood": [0.72, 0.47, 0.23] }, "stem": "pole", "grain": "straight", "trees": 12 }, "flakes": "particles" }],
             "layup": {
@@ -211,6 +215,7 @@
             "band": { "plies": [{ "name": "strip", "thickness": 0.0005, "substance": "walnut" }], "adhesive": "hot_melt", "bond": 0.0001, "seed": 23 }
         },
         "medium_density": {
+            "synonyms": ["MDF", "medium density fiberboard"],
             "source": "Medium density fiberboard of 18 mm",
             "substances": [{ "name": "fibers", "fibers": "medium_density" }],
             "layup": { "plies": [{ "name": "board", "body": "core", "thickness": 0.018, "substance": "fibers" }], "waves": { "amplitude": 0.00025, "wavelength": 0.03, "finest": 0.008, "hurst": 1.0, "ductility": 1.0 }, "seed": 24 }

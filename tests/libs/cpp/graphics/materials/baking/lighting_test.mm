@@ -51,7 +51,7 @@ struct Bench {
     test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
     test::material::Library library = checked(test::material::Library::open());
 
-    auto lighting(material_light_rig rig) const {
+    auto lighting(material_light_sources rig) const {
         rig.gain = {.x = 1, .y = 1, .z = 1};
         rig.size = 1;
         rig.side = 128;
@@ -207,7 +207,7 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
     static const simd_float3 toward = simd_normalize(simd_float3{-0.5F, 0.5F, std::numbers::sqrt2_v<float> / 2});
     const Bench bench;
     const auto sky = [](float most) {
-        return std::views::indices(2 * height * height) | std::views::transform([most](std::size_t texel) static {
+        return std::views::indices(2 * height * height) | std::views::transform([most](std::size_t texel) {
             const float turn = 2 * std::numbers::pi_v<float> * (0.5F - ((static_cast<float>(texel % (2 * height)) + 0.5F) / static_cast<float>(2 * height)));
             const float rise = std::numbers::pi_v<float> * (0.5F - ((static_cast<float>(texel / (2 * height)) + 0.5F) / static_cast<float>(height)));
             const simd_float3 seen{std::cos(rise) * std::cos(turn), std::cos(rise) * std::sin(turn), std::sin(rise)};
@@ -231,9 +231,8 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
     const auto whole = lit(std::numeric_limits<float>::infinity(), 1);
     CHECK_THAT(whole[0], WithinRel(flux, 0.05F));
     CHECK_THAT(whole[1], WithinRel(1 + (flux * toward.z * std::numbers::inv_pi_v<float>), 0.03F));
-    const float iesna_beam = 127.5F * std::exp(-0.21F / toward.z);
-    const float iesna_sky = 0.8F + (15.5F * std::sqrt(toward.z));
-    CHECK_THAT(lit(60, 0)[0], WithinRel(std::numbers::pi_v<float> * iesna_beam / iesna_sky, 0.05F));
+    static constexpr float aeronet_sun_over_sky = 7.68F;
+    CHECK_THAT(lit(60, 0)[0], WithinRel(std::numbers::pi_v<float> * aeronet_sun_over_sky, 0.05F));
 }
 
 TEST_CASE("Every view shows a formed material, traced or shaded, and a picture its shots cannot share is refused", "[gpu][materials][lighting]") {

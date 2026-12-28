@@ -57,8 +57,9 @@
     },
     "material_units": {
         "armor_scales": {
+            "family": "metals",
             "source": "Scales in rows that each cover the gaps of the row below, their lower ends round. Sizes are estimates after Roman scale armor",
-            "synonyms": ["scale mail", "lorica squamata"],
+            "synonyms": [],
             "bond": "scale",
             "size": [0.0152, 0.028],
             "joint": [0.0004, 0.0],
@@ -71,8 +72,8 @@
             "seed": 11,
             "breadth": 0.0006
         },
-        "sheets": { "source": "Sheets laid edge to edge. How far each leans and turns is an estimate", "bond": "stack", "size": [1.0, 2.0], "tolerance": { "tilt": [0.0004, 0.0002], "turn": 0.0003, "wander": 0.0003, "reach": 0.3, "raggedness": 0.5 }, "cut": [8.0, 8.0, 0.0], "seed": 31 },
-        "corrugated_sheets": { "source": "32 in. of cover, 12 ft. long, lapped by their gauge", "base": "sheets", "size": [0.8128, 3.6576], "lap": [0.00074, 0.000164] }
+        "sheets": { "family": "metals", "source": "Sheets laid edge to edge. How far each leans and turns is an estimate", "bond": "stack", "size": [1.0, 2.0], "tolerance": { "tilt": [0.0004, 0.0002], "turn": 0.0003, "wander": 0.0003, "reach": 0.3, "raggedness": 0.5 }, "cut": [8.0, 8.0, 0.0], "seed": 31 },
+        "corrugated_sheets": { "family": "metals", "source": "32 in. of cover, 12 ft. long, lapped by their gauge", "base": "sheets", "size": [0.8128, 3.6576], "lap": [0.00074, 0.000164] }
     },
     "material_profile": {
         "corrugated": {
@@ -228,9 +229,9 @@
         "flat_plate": { "source": "Buckles are estimates", "section": { "corners": [{ "place": 0.04 }, { "place": 0.9395 }] }, "pitch": 0.9, "gauge": 0.004, "canning": 0.0015, "buckle": 2.0, "support": 0.5, "seed": 12 }
     },
     "material_stamping": {
-        "five_bar": { "synonyms": ["checker plate"], "shapes": { "rows": { "spacing": [0.0565685, 0.0282843], "stagger": 0.5 }, "extent": [0.034, 0.0045], "taper": 0.35, "turn": 0.785398, "alternate": [0.0, 1.570796], "gap": 0.0075, "bars": 5 }, "section": "lug", "gauge": 0.001, "worn": 0.00015, "traffic": 0.6 },
+        "five_bar": { "family": "metals", "synonyms": [], "shapes": { "rows": { "spacing": [0.0565685, 0.0282843], "stagger": 0.5 }, "extent": [0.034, 0.0045], "taper": 0.35, "turn": 0.785398, "alternate": [0.0, 1.570796], "gap": 0.0075, "bars": 5 }, "section": "lug", "gauge": 0.001, "worn": 0.00015, "traffic": 0.6 },
         "diamond": { "shapes": { "rows": { "spacing": [0.0254, 0.0254] }, "extent": [0.0286, 0.0075], "taper": 0.85, "turn": 0.785398, "alternate": [1.570796, 1.570796] }, "section": "lug", "gauge": 0.0014, "worn": 0.00015, "traffic": 0.6 },
-        "round_holes": { "shapes": { "rows": { "spacing": [0.009525, 0.0082489], "stray": 5.2e-5, "stagger": 0.5 }, "extent": [0.00635, 0.00635] }, "section": "rollover", "gauge": 0.0015, "open": 1.0 },
+        "round_holes": { "family": "metals", "shapes": { "rows": { "spacing": [0.009525, 0.0082489], "stray": 5.2e-5, "stagger": 0.5 }, "extent": [0.00635, 0.00635] }, "section": "rollover", "gauge": 0.0015, "open": 1.0 },
         "slots": { "shapes": { "rows": { "spacing": [0.022225, 0.009525], "stray": 5.2e-5, "stagger": 0.5 }, "extent": [0.01905, 0.00635] }, "section": "rollover", "gauge": 0.0015, "open": 1.0 },
         "hexagons": { "shapes": { "rows": { "spacing": [0.01031875, 0.0089363], "stray": 5.2e-5, "stagger": 0.5 }, "extent": [0.00714375, 0.00714375], "corner": 0.0002, "turn": 1.570796, "sides": 6 }, "section": "burr", "gauge": 0.0015, "open": 1.0 },
         "tread_grate": { "shapes": { "rows": { "spacing": [0.0417, 0.0417] }, "extent": [0.034, 0.0085], "corner": 0.0012, "alternate": [1.570796, 1.570796], "sides": 4 }, "section": "bar", "gauge": 0.0028, "worn": 0.0002, "traffic": 0.6 },
@@ -242,6 +243,8 @@
         "head_slots": { "source": "Slots of those heads, each stopped at its own angle", "shapes": { "rows": "plate_rows", "extent": [0.0167, 0.0016], "spin": 1.0, "ground": "unit" }, "section": "slot", "gauge": 0.0016 },
         "rivets": { "source": "Large button heads, 1.75 shanks wide and 0.75 high (ASME B18.1.2), here on a shank of 25.4 mm. Rows are estimates", "shapes": { "rows": "band_rows", "extent": [0.044, 0.044], "ground": "wall" }, "section": "button", "gauge": 0.019, "attached": 1 },
         "fish_roe_rows": {
+            "family": "metals",
+            "synonyms": ["nanako in rows", "fine fish roe", "copper with nanako in rows"],
             "source": "Domes 0.32 mm apart in rows of 0.34 mm, each row starting where it pleases, Cleveland 1920.468, CC0. The height is an estimate",
             "shapes": { "rows": { "spacing": [0.00032, 0.00034], "stray": 1.5e-5, "stagger": 0.34375, "seed": 41 }, "extent": [0.0003, 0.0003] },
             "section": "button",
@@ -325,6 +328,8 @@
             "coil": 4.0
         },
         "welded": {
+            "synonyms": ["welded mesh"],
+            "title": "Welded wire",
             "source": "50 mm squares in 3 mm wire, the cross wires sunk into the line wires, ASTM A1064",
             "strands": { "base": "wire_cloth", "ways": { "warp": { "width": 0.003, "thickness": 0.003, "pitch": 0.05, "tolerance": 0.0003 }, "weft": { "width": 0.003, "thickness": 0.003, "pitch": 0.05, "tolerance": 0.0003 } }, "crossings": [], "sunk": 0.25, "seed": 6 },
             "coil": 4.0
@@ -411,7 +416,7 @@
             "reach": 0.06
         },
         "gas_tungsten_arc": {
-            "synonyms": ["TIG weld"],
+            "synonyms": ["TIG weld", "TIG welded", "weld tinted", "TIG welded stainless", "weld tinted stainless"],
             "crown": "flat_crown",
             "ripple": "low_scallop",
             "tint": { "base": "steel_weld", "growth": { "heat": { "reach": 0.0045 }, "hold": 3.0 } },
@@ -427,7 +432,7 @@
         },
         "titanium_tube": {
             "source": "A closed run round a thin tube, the gas gone while the metal was still hot. The toe stood at the melting point. Sizes and reach are estimates",
-            "synonyms": ["orbital weld", "TIG titanium exhaust weld"],
+            "synonyms": ["orbital weld", "TIG titanium exhaust weld", "rainbow titanium pipe", "weld tinted titanium", "blued titanium weld"],
             "base": "gas_tungsten_arc",
             "tint": { "base": "titanium", "growth": { "heat": { "temperature": 1941.0, "reach": 0.005, "beyond": 0.0 } } },
             "width": 0.004,
@@ -455,7 +460,7 @@
         "machine": { "source": "Submerged arc: a smooth broad bead with no drops. Sizes are estimates", "crown": "flat_crown", "ripple": "low_scallop", "tint": "steel_weld", "width": 0.018, "center": [0.0, 0.05], "pitch": 0.002, "hand": 0.03, "bow": 1.3, "wander": 5e-5, "swelling": 0.006, "reach": 0.3, "seed": 5 },
         "soft_solder": {
             "source": "Lead and tin run into a seam with an iron and wiped, smooth and low. Sizes are estimates",
-            "synonyms": ["soldered seam"],
+            "synonyms": ["soldered seam", "soldered", "soldered copper"],
             "crown": "flat_crown",
             "filler": { "metal": "conductor_lead" },
             "width": 0.006,
@@ -472,7 +477,14 @@
         "champleve": { "source": "Cells a flat scorper clears between walls. Its width and the depth are estimates", "tools": [{ "name": "scorper", "cut": { "feed": 0.0006, "flat": 0.0005, "flank": 4.0, "nose": 2e-5, "runout": 2e-5 }, "share": 1.0, "removal": 0.0006 }], "roughness": 0.45, "seed": 403 }
     },
     "material_filling": {
-        "niello": { "source": "Sulfides of silver, copper and lead, blue-gray with a sheen of their own on Cleveland 2007.226, CC0. Color and index are estimates", "filler": { "color": [0.05, 0.055, 0.066], "roughness": 0.28, "ior": 2.6, "hardness": 0.25 }, "place": { "share": 1.0 }, "grooves": 1.0 },
+        "niello": {
+            "family": "metals",
+            "synonyms": ["niello silver"],
+            "source": "Sulfides of silver, copper and lead, blue-gray with a sheen of their own on Cleveland 2007.226, CC0. Color and index are estimates",
+            "filler": { "color": [0.05, 0.055, 0.066], "roughness": 0.28, "ior": 2.6, "hardness": 0.25 },
+            "place": { "share": 1.0 },
+            "grooves": 1.0
+        },
         "blue_enamel": { "source": "Opaque glass fused into cells, sunk a little below their walls as it cooled. Colors are estimates", "synonyms": ["champlevé enamel"], "filler": { "color": [0.02, 0.055, 0.28], "roughness": 0.09, "ior": 1.55, "hardness": 0.55 }, "place": { "share": 1.0 }, "grooves": 0.97 },
         "turquoise_enamel": { "base": "blue_enamel", "filler": { "color": [0.05, 0.32, 0.34] } },
         "soiled_bed": { "source": "Dirt and corrosion that settled in an empty cell, a skin over its floor, estimated", "filler": { "color": [0.045, 0.032, 0.022], "roughness": 0.95, "ior": 1.5 }, "place": { "share": 1.0 }, "grooves": 0.05 }

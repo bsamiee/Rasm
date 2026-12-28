@@ -522,12 +522,8 @@ struct Edge_search {
         const float2 range = range_within(corner, corner + float(vector_tile_side));
         const auto turned = [&](const Walk held, const float middle) {
             const float step = least_step / rate(held.at);
-            const float2 between(metal::max(held.middle, held.at - step), metal::min(middle, held.at + step));
-            const float2 span = fold(Steps<halvings>(), between, [&](const uint, const float2 left) {
-                const float half_way = 0.5F * (left.x + left.y);
-                return side(half_way) == held.side ? float2(half_way, left.y) : float2(left.x, half_way);
-            });
-            return 0.5F * (span.x + span.y);
+            const Bisection<float> between{metal::max(held.middle, held.at - step), metal::min(middle, held.at + step)};
+            return bisected<halvings>(between, [&](const float place) { return side(place) == held.side; }).middle();
         };
         const auto kept = [&](const float2 part, const int covered) { (covered != 0 && part.x < part.y) ? emit(arc.between(covered > 0 ? part : part.yx)) : void(); };
         const auto advanced = [&](const uint, const Walk held) {

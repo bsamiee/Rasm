@@ -80,7 +80,8 @@ typedef enum __attribute__((flag_enum)) material_parameter_flags : uint32_t {
     material_parameter_flags_supplied MEANING("Filled by the operation, no control") = 1U << 3U,
     material_parameter_flags_combined MEANING("Cases that add up, any number of them at once") = 1U << 4U,
     material_parameter_flags_surface MEANING("Read once for the whole surface, as it lays a pattern across every piece. On a part, so is each number of it that is read once for a piece") = 1U << 5U,
-    material_parameter_flags_own MEANING("Name an entry has where it states one itself and never from its preset, as what is stored beside a design finds the entry by it") = 1U << 6U
+    material_parameter_flags_own MEANING("Name an entry has where it states one itself and never from its preset, as what is stored beside a design finds the entry by it") = 1U << 6U,
+    material_parameter_flags_spread MEANING("Standard deviation between pieces of the logarithm of color or tone, for which a design can name a measured color") = 1U << 7U
 } material_parameter_flags;
 
 typedef struct material_case {
@@ -196,8 +197,8 @@ typedef struct material_shaders {
         material_status, \
         (uint64_t interface_digest, \
             void* _Nullable queue MEANING("MTL4CommandQueue of the caller, whose order and share of the GPU every library on it keeps to. Null to read and edit designs without compiling them"), \
-            const material_shaders* _Nullable shaders \
-            MEANING("Shader libraries with their listings. One that forms on the processor reads the listings alone, and refuses a stage it was built without where a design is compiled"), \
+            const material_shaders* _Nullable shaders MEANING("Shader libraries with their listings. One that forms on the processor reads each listing and opens the native library beside it, " \
+                                                              "plaster.so or libplaster.so for plaster.metallib, and refuses a stage none of them holds where a design is compiled"), \
             size_t count, \
             const scheduling_opening* _Nullable opening MEANING("Null for no folder of pipelines and the memory the device recommends. It usually keeps nothing between calls"), \
             material_library* _Nullable* _Nonnull library, \

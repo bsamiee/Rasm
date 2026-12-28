@@ -77,7 +77,23 @@
         },
         "vhs": { "title": "VHS", "base": "steady", "source": "Heads change where a steady deck changes them. The rest estimated", "head_step": 4e-6, "jitter": 2e-8, "wow": 4e-8 },
         "vhs_long_play": { "title": "VHS, long play", "base": "steady", "source": "Heads change where a steady deck changes them. The rest estimated", "head_step": 7e-6, "jitter": 5e-8, "wow": 1.2e-7 },
-        "vhs_worn": { "title": "VHS, worn", "base": "steady", "source": "Estimated", "head_step": 9e-6, "head_lines": 9.0, "switch_sway": 6.0, "jitter": 8e-8, "wow": 3e-7, "tracking": 0.45, "tracking_position": 0.88, "tracking_height": 0.1 }
+        "vhs_worn": { "title": "VHS, worn", "base": "steady", "source": "Estimated", "head_step": 9e-6, "head_lines": 9.0, "switch_sway": 6.0, "jitter": 8e-8, "wow": 3e-7, "tracking": 0.45, "tracking_position": 0.88, "tracking_height": 0.1 },
+        "quadruplex": {
+            "base": "steady",
+            "source": "Four heads across the tape at 240 turns a second write 16 passes a field of 59.94, and at 250 turns 20 of 50, the first speed read in an extract. Color where a pass begins as on one PAL tape, etienne_Quadruplex-tape1-colorbars_PAL_composite-reference on archive.org, Public Domain Mark 1.0, filmed off a monitor: one or two lines of another hue, then several pale ones on some passes. Amounts by eye, timing put right by the machine",
+            "synonyms": ["quad", "two inch tape"],
+            "head_step": 1e-6,
+            "head_lines": 0.0,
+            "passes": 16,
+            "heads": 4,
+            "head_hue": 1.0,
+            "head_hue_lines": 1.0,
+            "head_paling": 0.8,
+            "head_paling_lines": 4.0,
+            "jitter": 1e-8,
+            "correction": 1.0
+        },
+        "quadruplex_pal": { "title": "Quadruplex, PAL", "base": "quadruplex", "passes": 20 }
     },
     "Video_tape": {
         "vhs": {
@@ -141,7 +157,25 @@
             "dropouts": 0.5,
             "dropout_length": 6e-6,
             "compensation": 1.0
-        }
+        },
+        "quadruplex": {
+            "source": "Carrier from 7.9 MHz at black to 10 MHz at white and bands of a studio as commonly stated of the high band. Light strays 3% from line to line as on the tape of the transport of that name. The rest estimated",
+            "input": "studio",
+            "band": { "luma": 4200000.0, "chroma": [1300000.0, 1300000.0], "lobes": 3.0 },
+            "transport": "quadruplex",
+            "deviation": 2100000.0,
+            "emphasis": 1.5,
+            "emphasis_time": 6e-7,
+            "clip": 2.5,
+            "carrier_noise": 0.012,
+            "chroma_noise": 0.004,
+            "hue_noise": 0.03,
+            "level_noise": 0.03,
+            "dropouts": 2.0,
+            "dropout_length": 1e-5,
+            "compensation": 0.5
+        },
+        "quadruplex_pal": { "title": "Quadruplex, PAL", "base": "quadruplex", "band": { "luma": 5000000.0 }, "transport": "quadruplex_pal" }
     },
     "Video_receiver": {
         "portable": { "title": "Portable television", "source": "Estimated", "decoder": { "base": "trap", "peaking": 0.5 }, "leveling": 0.8, "color_gain": 4.0, "killer": 0.12, "saturation": 0.14, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
@@ -183,6 +217,8 @@
         "vhs_worn": { "title": "VHS, worn", "base": "vhs", "links": { "[0]": { "tape": "vhs_worn" } } },
         "super_vhs": { "title": "Super VHS", "base": "vhs", "links": { "[0]": { "tape": "super_vhs" }, "[1]": { "channel": { "wiring": "separate" } } }, "receiver": "comb" },
         "betacam_sp": { "title": "Betacam SP", "base": "vhs", "links": { "[0]": { "tape": "betacam_sp" }, "[1]": { "channel": { "wiring": "component" } } }, "receiver": "monitor" },
+        "quadruplex": { "title": "Two inch tape of the 1960s", "synonyms": ["quad"], "base": "vhs", "camera": "studio", "links": { "[0]": { "tape": "quadruplex" }, "[1]": { "channel": "cable" } }, "receiver": "comb" },
+        "quadruplex_pal": { "title": "Two inch tape, PAL", "base": "quadruplex", "standard": "pal", "links": { "[0]": { "tape": "quadruplex_pal" }, "[1]": { "channel": "cable_50_hertz" } }, "receiver": "pal" },
         "taped_broadcast": { "base": "vhs", "camera": "studio", "links": { "[0]": { "channel": "antenna" } } },
         "third_generation": {
             "title": "Third generation of VHS",

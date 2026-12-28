@@ -1,10 +1,10 @@
 #pragma once
 
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/materials/structure/strands.h"
-#include "graphics/materials/structure/tool_marks.h"
+#include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

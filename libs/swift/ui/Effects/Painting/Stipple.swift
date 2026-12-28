@@ -10,7 +10,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DefaultedCodable @MemberwiseInit(.public) public struct Stipple: ComputeEffect, Simulated {
+@DefaultedCodable @MemberwiseInit(.public) public struct Stipple: ComputeEffect, LayerEffect, Simulated {
     private struct Read {
         let form: (any MTLTexture)?
         let stamp: (any MTLTexture)?

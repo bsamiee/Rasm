@@ -40,6 +40,7 @@ public struct WarpMap: Sendable {
     internal let rows: Int
     internal let picture: FieldPicture?
     internal let needsTexture: Bool
+    internal let measures: PictureWindows.Reach?
     internal let refusals: [RenderingError.Refusal]
     private var followed: [AuthoredRecord.Member] = []
     internal private(set) var refusal: RenderingError?
@@ -50,7 +51,8 @@ public struct WarpMap: Sendable {
 extension WarpMap {
     private init<Record: BitwiseCopyable & Sendable>(
         _ kind: warp_map_code, _ record: Record, members: [FieldMember<Record>] = [], rows: Int = 0, picture: FieldPicture? = nil,
-        at plane: (WritableKeyPath<Record, metal_table_texture> & Sendable)? = nil, needsTexture: Bool = false, refusals: [RenderingError.Refusal] = [],
+        at plane: (WritableKeyPath<Record, metal_table_texture> & Sendable)? = nil, needsTexture: Bool = false, measures: PictureWindows.Reach? = nil,
+        refusals: [RenderingError.Refusal] = [],
         leading payload: @escaping @Sendable (_ head: AuthoredRecord, _ isHeld: Bool) -> AuthoredRecord = { head, _ in head }
     ) {
         self.init(
@@ -64,7 +66,7 @@ extension WarpMap {
                     unsafe bytes.storeBytes(of: map, as: Warp_map.self)
                 }
                 return payload(followed.reduce(AuthoredRecord(stated, members)) { record, member in record.adding(member) }, held != nil)
-            }, rows: rows, picture: picture?.holding(.data), needsTexture: needsTexture, refusals: refusals)
+            }, rows: rows, picture: picture?.holding(.data), needsTexture: needsTexture, measures: measures, refusals: refusals)
     }
 
     public init<Record: WarpRecord & BitwiseCopyable>(_ record: Record, members: [FieldMember<Record>] = [], refusals: [RenderingError.Refusal] = []) {
@@ -77,7 +79,15 @@ extension WarpMap {
     }
 
     public init(_ motion: Warp_motion, in picture: FieldPicture, members: [FieldMember<Warp_motion>] = []) {
-        self.init(.motion, motion, members: members, picture: picture, at: \.plane, needsTexture: true)
+        self.init(.motion, motion, members: members, picture: picture, at: \.plane, needsTexture: true, measures: picture.source == .content ? PictureWindows.Reach.whole : nil)
+    }
+
+    internal init(moving moves: (any MTLTexture)?, farthest: SIMD2<Float>, measures: PictureWindows.Reach, refusals: [RenderingError.Refusal], in frame: EffectFrame) {
+        let share = Float(frame.context.pixelLength) / frame.bounds.size.extent.min()
+        let record = Warp_picture(.offsets, gain: .moving(by: SIMD2(repeating: share)), farthest: farthest * share, sampling: .nearest)
+        self.init(
+            .picture, record, picture: moves.map { moves in .texture(moves) }, at: \.plane, needsTexture: true, measures: measures, refusals: refusals
+        ) { head, _ in head.followed(by: RecordRows([effect_plane(width: 0, height: 0, source: .drawn, level: 0)])) }
     }
 
     public init(
@@ -93,10 +103,15 @@ extension WarpMap {
         case .grid(let texels, let columns):
             let size = SIMD2(Float(columns), Float(texels.count / max(1, columns)))
             self.init(.picture, record, members: members) { head, _ in head.followed(by: placed(size, .rows)).followed(by: RecordRows(texels)) }
-        case .picture(let picture): self.init(.picture, record, members: members, picture: picture, at: \.plane) { head, isHeld in head.followed(by: placed(.zero, isHeld ? .table : .image)) }
+        case .picture(let picture):
+            let (isContent, isWhole) = (picture.source == .content, picture.part == nil)
+            let measured = isWhole ? PictureWindows.Reach.none : .whole
+            self.init(.picture, record, members: members, picture: picture, at: \.plane, measures: isContent ? measured : nil) { head, isHeld in
+                head.followed(by: placed(.zero, isHeld ? isContent && isWhole ? .drawn : .table : .image))
+            }
         case .light(let texel):
             let size = cells(texel)
-            self.init(.picture, record, members: members) { head, _ in head.followed(by: placed(size, .light)) }
+            self.init(.picture, record, members: members, measures: PictureWindows.Reach.none) { head, _ in head.followed(by: placed(size, .light)) }
         case .field(let field, let texel):
             let size = cells(texel)
             self.init(.picture, record, members: members) { head, _ in head.followed(by: placed(size, .level, Varying(1, follows: field))) }

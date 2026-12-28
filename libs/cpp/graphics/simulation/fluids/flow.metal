@@ -1,9 +1,11 @@
 #include "flow.hpp"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/simulation/domain.h"
 #include "matter.h"
 
@@ -42,6 +44,30 @@ template <typename Read>
         return strength * grid.narrowest() * metal::cross(safe_normalize(rise), spun(place).xyz);
     };
     return strength > 0.0F ? gathered() : float3(0.0F);
+}
+
+MEANING("Velocity a source gives at a point: held back along its rim, and carrying its eddies out as it goes") [[gnu::always_inline]] inline auto streaming(
+    const simulation_fluid_source source, const Grid grid, const float3 point, const float time) -> float3 {
+    const simulation_mouth mouth = source.mouth;
+    const simulation_shape shape = resolved_shape(source.shape, grid);
+    const float3 velocity(source.velocity);
+    const float speed = metal::length(velocity);
+    const float3 way = metal::abs(shading::inverse_rotated(float4(shape.turn), velocity));
+    const bool3 along = axis_unit(way.x >= metal::max(way.y, way.z) ? 0U : way.y >= way.z ? 1U : 2U) > 0;
+    const float3 extent(shape.extent);
+    const auto risen = [&] {
+        const simulation_shape across = with<&simulation_shape::extent>(shape, packed_float3(metal::select(extent, float3(FLT_MAX), along)));
+        const float left = 1.0F - metal::saturate(-box_distance(across, point) / mouth.rim);
+        return 1.0F - left * left;
+    };
+    const auto unsettled = [&] {
+        const float3 beside = metal::select(extent, float3(0.0F), along);
+        const float width = mouth.eddy > 0.0F ? mouth.eddy : 2.0F * metal::max3(beside.x, beside.y, beside.z);
+        const float3 place = (point - time * velocity) / metal::max(width, 2.0F * grid.narrowest());
+        return speed * mouth.unsteadiness * float3(grid.cells > 1) * along_axes([&](const uint axis) { return gradient_noise<float>(place, branch(mouth.seed, axis)); });
+    };
+    const float3 swung = mouth.unsteadiness > 0.0F ? velocity + unsettled() : velocity;
+    return speed > 0.0F && mouth.rim > 0.0F ? risen() * swung : swung;
 }
 
 }
@@ -102,7 +128,7 @@ template <typename Read>
     const float4 driven = fold_feeds(step, rows, grid, point, flow_followed != 0U, own, [&](const Fed fed, const float4 summed) {
         const simulation_fluid_source source = fed.feed.source;
         const float active = fed.feed.active;
-        const float3 pushing = -expm1(-source.push * active) * (float3(source.velocity) - current) + active * moved * float3(source.force);
+        const float3 pushing = -expm1(-source.push * active) * (streaming(source, grid, point, step.time) - current) + active * moved * float3(source.force);
         return summed + fed.share / step.interval * float4(pushing, active * source.expansion);
     });
     const auto counted = [&] {

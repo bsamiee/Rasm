@@ -1,14 +1,15 @@
 #pragma once
 
+#include "frame.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/control.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/value_scale.h"
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
+#include "graphics/vector/paints.h"
+#include "graphics/vector/ribbons.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,7 +35,8 @@ typedef enum __attribute__((enum_extensibility(closed))) chart_flow_role : uint3
     chart_flow_role_paints MEANING("A vector_paint for each trail, by the length of the vector at its head"),
     chart_flow_role_density MEANING("Picture over the texels of the field, whose red where a trail starts is a factor on the density"),
     chart_flow_role_thickness MEANING("Picture as that of the density, a factor on the thickness"),
-    chart_flow_role_strength MEANING("Picture as that of the density, a factor on the strength")
+    chart_flow_role_strength MEANING("Picture as that of the density, a factor on the strength"),
+    chart_flow_role_knots MEANING("The field_knot rows of the colors of the trails")
 } chart_flow_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) chart_direction : uint32_t {
@@ -72,8 +74,7 @@ typedef struct SUBJECT(motion) chart_trails {
     float thickness PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the width of the stroke") USUAL(0.5F, 2.0F);
     float strength PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Factor on the opacity of a trail up to 1, and on its light past that") USUAL(0.0F, 4.0F);
     float fading PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Exponent of the share of its life a trail has left, which its opacity falls by. 0 for none") USUAL(0.0F, 2.0F);
-    field_response colors MEANING("Straight linear color at each share of the scale. Its knots are bound beside this record");
-    value_scale scale MEANING("Scale of the lengths of vectors");
+    chart_channel color MEANING("Straight linear color by the length of the vector at the head");
     shading_color_encoding encoding MEANING("Encoding of the target");
 } chart_trails;
 
@@ -84,7 +85,7 @@ typedef struct SUBJECT(form) chart_arrow {
 } chart_arrow;
 
 static_assert(sizeof(chart_flow) == 72U && alignof(chart_flow) == 4U);
-static_assert(sizeof(chart_trails) == 104U && alignof(chart_trails) == 8U && __builtin_offsetof(chart_trails, scale) == 64U);
+static_assert(sizeof(chart_trails) == 152U && alignof(chart_trails) == 8U && __builtin_offsetof(chart_trails, color) == 40U);
 static_assert(sizeof(chart_arrow) == 16U && alignof(chart_arrow) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -110,11 +111,39 @@ typedef struct chart_flow_drawing {
     uint32_t width MEANING("Texels of the field");
     uint32_t height;
     chart_trails trails MEANING("Read where trails are asked for");
-    const field_knot* _Nullable knots MEANING("Knots the colors of the trails read rows of");
-    size_t knot_count;
 } chart_flow_drawing;
 
-static_assert(sizeof(chart_flow_drawing) == 200U && alignof(chart_flow_drawing) == 8U);
+static_assert(sizeof(chart_flow_drawing) == 232U && alignof(chart_flow_drawing) == 8U);
+
+MEANING("Bytes of a buffer the plan fills for a page, 0 for a picture") static inline size_t chart_flow_size(
+    const chart_flow_drawing drawing, const float width, const float height, const chart_flow_role role) {
+    const packed_float2 arrows = chart_flow_arrows_over(drawing.flow, width, height);
+    const size_t places = STATIC_CAST(size_t, arrows.x) * STATIC_CAST(size_t, arrows.y);
+    const size_t stations = drawing.trails.stations > 2U ? drawing.trails.stations : 2U;
+    switch (role) {
+    case chart_flow_role_arrows:
+        return places * sizeof(chart_arrow);
+    case chart_flow_role_joints:
+        return places * stations * sizeof(vector_joint);
+    case chart_flow_role_distances:
+        return places * stations * sizeof(float);
+    case chart_flow_role_paths:
+        return places * sizeof(vector_ribbon_path);
+    case chart_flow_role_trails:
+        return places * sizeof(vector_ribbon);
+    case chart_flow_role_paints:
+        return places * sizeof(vector_paint);
+    case chart_flow_role_vectors:
+    case chart_flow_role_noise:
+    case chart_flow_role_streaks:
+    case chart_flow_role_density:
+    case chart_flow_role_thickness:
+    case chart_flow_role_strength:
+    case chart_flow_role_knots:
+        return 0U;
+    }
+    return 0U;
+}
 
 [[gnu::nothrow]] MEANING("Passes that draw the streaks of a field over the picture asked for, the arrows on it, and trails that run along it") size_t chart_flow_plan(
     const chart_flow_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

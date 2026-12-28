@@ -1,8 +1,8 @@
 #pragma once
 
 #include "fronts.h"
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -74,7 +74,10 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_dust {
     float fall PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 100000.0F, "Dust that settles in a day on a level face: 3 in a clean room, 350 by a works") USUAL(1.0F, 400.0F);
     float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time since the face was last cleaned") USUAL(0.01F, 10.0F);
     float rains PARAMETER(parameter_unit_one, 0.0F, 366.0F, "Days of rain in a year") USUAL(0.0F, 180.0F);
-    float washed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer such a day takes, each millimeter leaving half: 0.98 for 5.5 mm, 0 under shelter. A field shows where rain blew in");
+    float washed PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of the layer such a day takes from the face as it stands, each millimeter leaving half: 0.98 for 5.5 mm, 0 under shelter. A field shows where rain blew in");
     float blown PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Times a year the wind takes as much as lies there, 0 indoors and near 70 on an open roof") USUAL(0.0F, 70.0F);
     packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction that was up while it settled, out of the face for a piece that lay flat, 0 for the way the object stands");
     float settling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Dust clings everywhere alike at 0 and lies on what faces up into open sky at 1");
@@ -247,7 +250,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const float settled = metal::mix(1.0F, facing * around.visibility.value * held.local_visibility, settling);
     const float kept = with<&material_preference::clustering>(preference, 0.0F)(held, 0U).value * uneven(held.site, preference.cluster, preference.clustering, branch(seed, 1U)).value;
     const float elapsed = metal::min(years, held.age);
-    const float spared = exprel(-(rains * (1.0F - metal::pow(1.0F - washed, around.rain)) + blown) * elapsed);
+    const float spared = exprel(-(rains * (1.0F - metal::pow(1.0F - washed, rain_left(held))) + blown) * elapsed);
     const float load = fall * kilograms_a_year * elapsed * spared * settled * kept;
     const Deposit laid{safe_div(load, mineral * (1.0F - matter.porosity)), elapsed};
     const Deposit layer = laid.worn(around.worn);

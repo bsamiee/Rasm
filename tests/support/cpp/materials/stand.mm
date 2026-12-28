@@ -111,7 +111,10 @@ auto number(NSDictionary* held, NSString* key, float absent = 0.0F) -> float {
 
 auto triple(NSArray<NSNumber*>* held) -> simd_float3 { return {held[0].floatValue, held[1].floatValue, held[2].floatValue}; }
 
-auto text(NSString* held) -> std::string { return held.UTF8String; }
+auto text(NSString* held) -> std::string {
+    const char* const found = held.UTF8String;
+    return found != nullptr ? std::string{found} : std::string{};
+}
 
 auto names(NSArray<NSString*>* _Nullable held) -> std::vector<std::string> {
     return std::views::indices(held.count) | std::views::transform([=](NSUInteger at) { return text(held[at]); }) | std::ranges::to<std::vector>();
@@ -301,7 +304,7 @@ auto lit(const Stand& stand, NSDictionary* light) -> std::expected<std::shared_p
     const auto toward = stored(direction(number(lamp, @"elevation"), number(lamp, @"azimuth")));
     const auto distant = metal_light_facing(metal_light_shape_distant, toward, 0.5F * degree * number(lamp, @"width"), {facing, facing, facing});
     return panorama(stand.device, stand.folder / "block" / text(light[@"panorama"])).and_then([&](id<MTLTexture> surroundings) {
-        const material_light_rig rig{
+        const material_light_sources rig{
             .lights = {.first = &distant, .count = lamp != nil ? 1U : 0U}, .panorama = (__bridge void*)surroundings, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .size = 1.0F, .side = surrounding_side
         };
         return made<material_lighting, material_lighting_destroy>([&](auto into, auto error) { return material_lighting_create(&stand.library.handle(), &rig, into, error); });
@@ -417,11 +420,11 @@ auto read_rows(const Stand& stand, const Shown_design& design, NSDictionary* poi
             });
         };
         const auto texel = design.side / static_cast<float>(texels);
-        const auto read = [&](auto rows) {
-            const auto mask = std::ranges::fold_left(rows, std::uint64_t{}, [](std::uint64_t held, std::uint32_t row) static { return held | std::uint64_t{1} << row; });
+        const auto read = [&](std::uint32_t first) {
+            const auto mask = ((std::uint64_t{1} << std::min(rows_at_once, material_texel_rows - first)) - 1U) << first;
             return test::material::bake(*design.program, {.texel = texel, .width = texels, .height = texels, .overlap = 0.125F * design.side, .tiles = true, .row_mask = mask}).transform(valued);
         };
-        return each(std::views::indices(static_cast<std::uint32_t>(material_texel_rows)) | std::views::chunk(rows_at_once), read).and_then([&] {
+        return each(std::views::indices(static_cast<std::uint32_t>(material_texel_rows)) | std::views::stride(rows_at_once), read).and_then([&] {
             NSMutableArray* const absent = [NSMutableArray new];
             std::ranges::for_each(names(design.row[@"reads"]) | std::views::filter(std::not_fn(is_stored)), [&](const std::string& name) { [absent addObject:ns_string(name)]; });
             NSMutableArray* const stated = [NSMutableArray new];

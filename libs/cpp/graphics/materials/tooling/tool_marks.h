@@ -1,12 +1,12 @@
 #pragma once
 
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "strands.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -238,7 +238,8 @@ static_assert(sizeof(material_abrasion) == 32U && alignof(material_abrasion) == 
 
 #ifdef __METAL_VERSION__
 
-#include "constituents.h"
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
@@ -251,7 +252,6 @@ static_assert(sizeof(material_abrasion) == 32U && alignof(material_abrasion) == 
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
-#include "roughness.h"
 
 struct Tool_path {
     Strand_guide guide;
@@ -343,6 +343,8 @@ struct Tool_contact {
     float breadth MEANING("Width of the grain in meters") = INFINITY;
     bool distinct MEANING("False where the pixel holds many such grains") = true;
     float crest MEANING("Sum of both curvatures of the face over the breadth of a loaded tool, per meter, which bears harder on an arris") = 0.0F;
+    Dual<2> rind MEANING("Meters of that matter before the tool meets another") = 0x1p20F;
+    Dual<2> core MEANING("Mohs over 10 of the one it meets there") = hardness;
 
     Tool_contact(const Worked_relief met = {})
         : relief(met) {}
@@ -357,8 +359,14 @@ struct Tool_contact {
         const float bare = 1.0F - held.surface.coat.a;
         const bool shown = bare > 0.5F;
         const float wide = shown ? held.constituent_breadth : INFINITY;
-        return with<&Tool_contact::hardness, &Tool_contact::edge, &Tool_contact::breadth, &Tool_contact::distinct>(
-            even, mix(even.body, held.hardness, bare), shown ? held.constituent_edge : Dual<2>(-FLT_MAX), wide, wide > held.site.footprint());
+        const bool clad = shown && held.rind.value > 0.0F;
+        return with<&Tool_contact::hardness, &Tool_contact::edge, &Tool_contact::breadth, &Tool_contact::distinct, &Tool_contact::rind, &Tool_contact::core>(even,
+            mix(even.body, held.hardness, bare),
+            shown ? held.constituent_edge : Dual<2>(-FLT_MAX),
+            wide,
+            wide > held.site.footprint(),
+            clad ? held.rind.field() : Dual<2>(0x1p20F),
+            clad ? held.core_hardness.field() : held.hardness);
     }
 
     auto bordered(const float reach) const -> Dual<2> {
@@ -834,8 +842,13 @@ inline auto material_scratch_pattern::landed(const Tool_path path) const -> Dual
     const Dual<2> own = choosing ? yielded(met.hardness) : Dual<2>(1.0F);
     const Dual<2> whole = choosing ? yielded(met.body) : Dual<2>(1.0F);
     const Dual<2> bearing_down = load * grit.pressed(path) * metal::exp(metal::clamp(0.25F * bridging * met.crest, -sharpest, sharpest));
-    const Dual<2> lowered = (leveling ? load : bearing_down * whole / yielded(reference)) * depth();
-    const Dual<2> sunk = lowered * mix(own / whole, 1.0F, met.bordered(bridging));
+    const auto passed = [&](const Dual<2> taken, const Dual<2> rate) {
+        const bool through = choosing && !leveling && taken.value > met.rind.value;
+        return through ? met.rind + (taken - met.rind) * (yielded(met.core) / rate) : taken;
+    };
+    const Dual<2> given = (leveling ? load : bearing_down * whole / yielded(reference)) * depth();
+    const Dual<2> lowered = passed(given, whole);
+    const Dual<2> sunk = passed(given * mix(own / whole, 1.0F, met.bordered(bridging)), own);
     const Dual<2> proud = leveling ? Dual<2>() : max((met.relief.height - met.relief.crest).without_unresolved_variance(), 0.0F);
     const Worked_relief resting = with<&Worked_relief::height>(met.relief, met.relief.height - proud);
     const Dual<2> lowest = sunk - path.level;
@@ -1102,23 +1115,29 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 // --- [SCRATCHES]
 
 inline auto material_scratches::cut(const Surface_state held) const -> Strand_sample {
+    constexpr float sinking = 0.85F;
+    constexpr float widths = 40.0F;
+    constexpr float straying = 0.5F;
+
     struct Bearing_down {
         float run MEANING("Meters over which a hand bears harder and lets go");
 
-        MEANING("Stray of the pressure from its mean at that place of a stroke") auto operator()(const Dual<2>, const Dual<2> along, const Dual<2>, const uint key) const -> Strand_texture {
+        MEANING("Stray of the pressure from its mean at that place of a stroke, and how much of its variance shows there") auto operator()(
+            const Dual<2>, const Dual<2> along, const Dual<2>, const uint key) const -> Strand_texture {
             const float seen = frequency_clamp(metal::length(along.slope) / run);
-            return {.tone = 0.5F * seen * Strand_sway::drawn(key, along.value / run).value.x};
+            return {.tone = straying * seen * Strand_sway::drawn(key, along.value / run).value.x, .drift = seen * seen};
         }
     };
 
-    constexpr float sinking = 0.85F;
-    constexpr float widths = 40.0F;
     const material_tool_marks tool{.grit = {.grooves = strokes, .grades = 1U}, .lay = lay, .share = 1.0F};
     const Tool_path path = tool.path(held, held.site, strokes.seed);
-    const Strand_sample marks = strokes.sampled(path.guide, Bearing_down{widths * strokes.width});
-    const float pressed = metal::max(1.0F + safe_div(marks.texture.tone, marks.coverage()), 0.0F);
+    const Strand_sample marks = strokes.sampled<4U * material_strand_visits>(path.guide, Bearing_down{widths * strokes.width});
+    const float shares = safe_div(1.0F, marks.coverage());
+    const float pressed = metal::max(1.0F + shares * marks.texture.tone, 0.0F);
+    const float uneven = straying * straying * (1.0F - shares * marks.texture.drift);
+    const Dual<2> hidden(0.0F, 0.0F, metal::float2x2(0.0F), uneven * marks.height.variance, uneven * marks.height.slope_covariance);
     return with<&Strand_sample::height, &Strand_sample::clear, &Strand_sample::edge>(marks,
-        path.gathered(marks.height, held.site) * path.weight * yielding(held.hardness.without_unresolved_variance(), reference, sinking) * pressed,
+        path.gathered(marks.height * pressed + hidden, held.site) * path.weight * yielding(held.hardness.without_unresolved_variance(), reference, sinking),
         metal::saturate(1.0F - marks.coverage() * pressed),
         marks.edge * pressed);
 }

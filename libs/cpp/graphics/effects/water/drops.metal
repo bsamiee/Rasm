@@ -1,5 +1,6 @@
 #include "drops.h"
 #include "graphics/effects/seen_scene.h"
+#include "graphics/effects/storm.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"

@@ -4,6 +4,7 @@
 #include <stddef.h>
 #endif
 
+#include "graphics/effects/exposure.h"
 #include "graphics/effects/volumes/froxels.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/camera.h"
@@ -64,6 +65,8 @@ typedef struct SUBJECT(form) effect_sprites {
     packed_float3 sun SUPPLIED("Unit direction from a sphere to its light: right, up and toward the eye");
     shading_camera_view view SUPPLIED("Camera the sprites were placed by, and how the depth already drawn is stored");
     effect_froxels froxels SUPPLIED("How the slices of the volumes the sprites stand in are cut");
+    effect_bokeh bokeh MEANING("What the lens makes of a sprite its blur is wider than");
+    effect_flash flash;
 } effect_sprites;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_sprites_role : uint32_t {
@@ -95,8 +98,27 @@ typedef struct effect_sprite_grid {
 } effect_sprite_grid;
 
 static_assert(sizeof(effect_sprite) == 80U && alignof(effect_sprite) == 4U && __builtin_offsetof(effect_sprite, light) == 64U);
-static_assert(sizeof(effect_sprites) == 216U && alignof(effect_sprites) == 4U && __builtin_offsetof(effect_sprites, view) == 48U);
+static_assert(sizeof(effect_sprites) == 280U && alignof(effect_sprites) == 4U && __builtin_offsetof(effect_sprites, view) == 48U);
 static_assert(sizeof(effect_sprite_grid) == 68U && alignof(effect_sprite_grid) == 4U);
+
+MEANING("Pixels a sprite covers in full where it is sharp") static inline float effect_sprite_area(const effect_sprite sprite) {
+    const float side = sprite.axes.x * sprite.axes.w - sprite.axes.y * sprite.axes.z;
+    const float whole = side < 0.0F ? -side : side;
+    switch (sprite.shape) {
+    case effect_sprite_shape_disc:
+    case effect_sprite_shape_sphere:
+        return 3.14159265F * whole * (1.0F - sprite.softness * (1.0F - 0.3F * sprite.softness));
+    case effect_sprite_shape_outline:
+        return 3.14159265F * whole;
+    case effect_sprite_shape_gaussian:
+        return 6.28318531F / 9.0F * whole;
+    case effect_sprite_shape_sheet:
+        return 4.0F * whole * (1.0F - 0.5F * sprite.softness) * (1.0F - 0.5F * sprite.softness);
+    case effect_sprite_shape_picture:
+        break;
+    }
+    return 4.0F * whole;
+}
 
 // --- [PRESETS]
 

@@ -142,7 +142,7 @@ internal sealed class RenderLoop {
 
     private K<IO, Next<PassState, Unit>> Turn(PassState state)
         => (from held in _progress.ValueIO
-            from changes in held.Locked ? IO.pure(SceneChanges.None) : _scene.Take
+            from changes in held.Listens ? _scene.Take : IO.pure(SceneChanges.None)
             from progress in changes.IsEmpty ? IO.pure(held) : Disturbed(held)
             from camera in IO.lift(progress.Size is { Width: > 0, Height: > 0 } size
                 ? changes.View.Filter(_ => _opening.Target is RenderTarget.Viewport { ForCapture: false }).IfNone(state.Camera).Sized(size)

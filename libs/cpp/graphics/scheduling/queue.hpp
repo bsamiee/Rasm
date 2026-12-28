@@ -213,21 +213,25 @@ struct Bound {
 
 class Stream {
 public:
-    auto resource(std::uint32_t role) const -> id<MTLResource> _Nullable {
-        const auto found = std::ranges::find(pairs_, role, [](const Pair& pair) static { return pair.content.role; });
-        return found != pairs_.end() ? found->held : nil;
-    }
-
-    auto clear() -> void { pairs_.clear(); }
-
-private:
-    friend class Queue;
-
     struct Pair {
         scheduling_resource content;
         id<MTLResource> held;
         id<MTLResource> _Nullable spare{};
     };
+
+    auto pairs() const [[clang::lifetimebound]] -> std::span<const Pair> { return pairs_; }
+
+    auto resource(std::uint32_t role) const -> id<MTLResource> _Nullable {
+        const auto found = std::ranges::find(pairs_, role, [](const Pair& pair) static { return pair.content.role; });
+        return found != pairs_.end() ? found->held : nil;
+    }
+
+    auto resume(std::vector<Pair> pairs) -> void { pairs_ = std::move(pairs); }
+
+    auto clear() -> void { pairs_.clear(); }
+
+private:
+    friend class Queue;
 
     std::vector<Pair> pairs_{};
 };
@@ -279,7 +283,10 @@ struct Opening {
 
     auto limit(id<MTLDevice> device) const -> std::uint64_t {
         constexpr auto kept_share = 8U;
-        const auto shared = [&] { return (memory.room != nullptr ? memory.room(memory.context, 0U) : std::uint64_t{device.recommendedMaxWorkingSetSize}) / kept_share; };
+        const auto shared = [&] {
+            const std::uint64_t recommended = device.recommendedMaxWorkingSetSize;
+            return std::min(memory.room != nullptr ? memory.room(memory.context, 0U) : recommended, recommended) / kept_share;
+        };
         return kept ? *kept : shared();
     }
 

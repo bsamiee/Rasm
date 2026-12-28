@@ -19,7 +19,8 @@ internal import VectorLayout
         let place = try ChartColumn([Float](repeating: 0.5, count: 4), on: device)
         let (output, session) = (try device.output(.rgba32, 64, 64), ComputeEffectSession(device: device))
         _ = try await FrameRing(device: device, depth: .double).submit { graph throws(RenderingError) in
-            try frame.encode([BinLayer(across: place, up: place, colors: colors)], into: output, size: CGSize(width: 64, height: 64), in: .idle, session: session, graph: &graph)
+            let cells = MarkLayer(ChartRows(across: place, up: place), shapes: [], cells: ChartCells(colors: colors))
+            try frame.encode([cells], into: output, size: CGSize(width: 64, height: 64), in: .idle, session: session, graph: &graph)
         }.completion()
         return try output.raster(.rgba32)
     }

@@ -5,6 +5,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
@@ -62,6 +63,14 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
     float reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance a smear spreads from the joint") USUAL(0.004F, 0.03F);
     float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of the outline of a hole and of a smear, 1 for smooth bays and 0.4 for a border that breaks into islands") USUAL(0.4F, 1.0F);
     float tooling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How firmly a jointer compacts the wet paste and drags exposed sand");
+    float stray PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of its depth along a joint and from one joint to the next") USUAL(0.0F, 0.003F);
+    float run PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance along a joint from one shallow place to the next, and from one gap to the next where it shrank") USUAL(0.1F, 1.5F) PER_PIECE;
+    float hairline PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the gap it left where it shrank from a unit, 0 where it held") USUAL(0.0F, 0.0004F);
+    float parted PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the length of its joints with such a gap");
+    float settled PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far such gaps keep to the units over a joint, as it sank in it before it set, 0 for every side alike");
+    float batch_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of its color from batch to batch") USUAL(0.0F, 0.15F);
+    packed_float2 batch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and height of wall one batch of it went into, whole units at a time, 0 for one batch all over")
+        USUAL(0.4F, 6.0F) PER_PIECE;
     material_guide adhesion PARAMETER(parameter_unit_one,
         0.0F,
         10.0F,
@@ -72,6 +81,12 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
     uint32_t seed SEED("Draw of the hand that pointed it");
 #ifdef __METAL_VERSION__
     auto bonded(const Surface_state held, const Surface_state wall) const -> Surface_state;
+
+    MEANING("Bed its mortar was laid in, deeper in one place of a joint than in another") auto laid(const Surface_state held) const -> Surface_state;
+
+    MEANING("Depth of the gap between its mortar and a unit it shrank from") auto shrunk(const Surface_state held) const -> Dual<2>;
+
+    MEANING("Color of the batch that filled this joint over the mean of all") auto batched(const Surface_state held) const -> float;
 #endif
     STAGE
 } material_pointing;
@@ -161,13 +176,57 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
     return adhesion.stated() && held.unit.own.element != 0U ? told() : wall;
 }
 
-[[gnu::always_inline]] inline auto material_pointing::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_pointing::laid(const Surface_state held) const -> Surface_state {
+    constexpr float beside = 0.1F;
+    const auto strayed = [&] {
+        const Dual_vector<2, 2> facing = border_normal(held.site, held.edge);
+        const float along = run / patch_distance;
+        const float across = beside * along;
+        const Dual<2> level = rough<3U>(held.site, float3(along, across, across), brownian, branch(seed, 4U));
+        const Dual<2> upright = rough<3U>(held.site, float3(across, along, across), brownian, branch(seed, 5U));
+        return (level * abs(facing[1]) + upright * abs(facing[0])) * stray;
+    };
     const Surface_state bed = joint.bedded(held);
+    return stray * run > 0.0F ? bed.raised(-strayed()) : bed;
+}
+
+[[gnu::always_inline]] inline auto material_pointing::shrunk(const Surface_state held) const -> Dual<2> {
+    constexpr float deep = 8.0F;
+    const auto opened = [&] {
+        const float rim = safe_div(metal::min(joint.recess, 0.0F), joint.feather);
+        const Dual<2> gap = outline_coverage(held.edge - (rim + 0.5F * hairline), hairline);
+        const Dual<2> beneath = saturate(border_normal(held.site, held.edge)[1]);
+        const Dual<2> along = patches(rough<3U>(held.site, float3(run / patch_distance), brownian, branch(seed, 6U)), parted);
+        return gap * along * mix(Dual<2>(1.0F), beneath, settled) * (deep * hairline);
+    };
+    return hairline * parted * run > 0.0F ? opened() : Dual<2>();
+}
+
+[[gnu::always_inline]] inline auto material_pointing::batched(const Surface_state held) const -> float {
+    const auto drawn = [&] {
+        const float2 own = float3(held.unit.center).xy;
+        const float2 other = float3(held.unit.neighbor_center).xy;
+        const float2 way = other - own;
+        const float level = float3(held.unit.half_extent).y;
+        const bool later = held.unit.neighbor.element != 0U && (way.y > level || (metal::abs(way.y) <= level && way.x > 0.0F));
+        const float draw = correlated_draw(0.5F, later ? other : own, float2(batch), 1.0F, held.period.length, branch(seed, 7U), 1.0F);
+        return lognormal(batch_spread, normal_quantile(draw));
+    };
+    return batch_spread > 0.0F && metal::all(float2(batch) > 0.0F) ? drawn() : 1.0F;
+}
+
+[[gnu::always_inline]] inline auto material_pointing::operator()(const Surface_state held) const -> Surface_state {
+    const Surface_state bed = laid(held);
     const float grain = mortar.aggregate.packing.volume > 0.0F ? mortar.aggregate.packing.grading.coarsest() : 0.0F;
     const bool filled = unit_coverage(-held.edge).value > 0.0F || bed.coat.value + mortar.crest() + grain > held.coat.value;
     const float behind = safe_div(metal::max(-held.edge.value, 0.0F), reach, INFINITY);
     const float bare = normal_quantile(1.0F - metal::clamp(smear, FLT_EPSILON, 1.0F - FLT_EPSILON));
     const bool beside = smear > 0.0F && reach > 0.0F && behind < farthest_deviation - bare;
+    const auto mixed = [&](const Surface_state ground, const Matrix_face face) __attribute__((always_inline)) -> Surface_state {
+        const Surface_state plain = mortar.formed(ground, face);
+        const float tone = batched(held);
+        return tone != 1.0F ? plain.with<&Surface_state::surface>(recolored(plain.surface, plain.surface.base.rgb * tone)) : plain;
+    };
     const auto worked = [&] {
         const auto fallen = [&] {
             const Dual<2> detached = parting > 0.0F ? smootherstep(saturate(held.edge * (1.0F / parting))) : Dual<2>(1.0F);
@@ -175,18 +234,18 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
             return failed * detached * cavity;
         };
         const Dual<2> hole = missing * crumble > 0.0F ? fallen() : Dual<2>();
-        const Surface_state recessed = bed.with<&Surface_state::constituent>(held.constituent + 1U).raised(-hole);
+        const Surface_state recessed = bed.with<&Surface_state::constituent>(held.constituent + 1U).raised(-(hole + shrunk(held)));
         const Dual<2> pressure = (1.0F - saturate(hole * safe_div(1.0F, cavity))) * tooling;
         const auto tooled = [&] {
             const float width = metal::max(grain, finest_relief);
-            const Dual<2> run = max(width, held.gap);
-            const Dual<2> x = plane_axis(held.site, float2(1.0F, 0.0F)) / run;
-            const Dual<2> y = plane_axis(held.site, float2(0.0F, 1.0F)) / run;
+            const Dual<2> breadth = max(width, held.gap);
+            const Dual<2> x = plane_axis(held.site, float2(1.0F, 0.0F)) / breadth;
+            const Dual<2> y = plane_axis(held.site, float2(0.0F, 1.0F)) / breadth;
             const Place<3, 2, true> path{.at = {{{x, y, held.edge / width}}}, .pixel = metal::float2x2(1.0F)};
             return gradient_noise(branch(seed, 3U))(path) * pressure * (mortar.exposure.recess * mortar.aggregate.packing.volume);
         };
         const Dual<2> drag = pressure.value * mortar.exposure.recess * mortar.aggregate.packing.volume * grain > 0.0F ? tooled() : Dual<2>();
-        const Surface_state filling = mortar.formed(recessed, {.pressed = pressure, .openness = 1.0F - pressure, .standing = 1.0F - pressure}).raised(drag);
+        const Surface_state filling = mixed(recessed, {.pressed = pressure, .openness = 1.0F - pressure, .standing = 1.0F - pressure}).raised(drag);
         const auto smeared = [&] {
             const Dual<2> thickness = positive_part(rough(held.site, 2.0F * reach, hurst, seed) - bare + min(held.edge, 0.0F) * (1.0F / reach));
             const Dual<2> share = -expm1(thickness * -farthest_deviation);
@@ -199,7 +258,7 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
     };
     const auto ribboned = [&] {
         const Dual<2> cover = shape_coverage((abs(joint.line.across(held)) - 1.0F) * (0.5F * joint.line.width)) * (1.0F - held.surroundings.pierced(joint.line.rise));
-        const Surface_state strip = mortar.formed(bed.with<&Surface_state::constituent>(held.constituent + 1U), {.pressed = tooling, .openness = 1.0F, .standing = 0.0F});
+        const Surface_state strip = mixed(bed.with<&Surface_state::constituent>(held.constituent + 1U), {.pressed = tooling, .openness = 1.0F, .standing = 0.0F});
         return cover.value > 0.0F ? covered(held, strip, cover).with<&Surface_state::edge, &Surface_state::gap_depth>(held.edge, held.gap_depth) : held;
     };
     const bool points = metal::isfinite(held.bed.value) && (named == 0U || named == held.unit.joint) && !runs_through(held);

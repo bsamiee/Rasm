@@ -175,7 +175,10 @@ public sealed record RenderProgress(Size Size, Instant Started, int Pass, Option
 
     public Option<double> Share => Done || Limit.Map(limit => limit switch { > 0 => double.Clamp((Pass + Portion) / limit, 0d, 1d), _ => 1d });
 
-    internal bool Rests => Locked || PausedAt.IsSome || Completed || Size is not { Width: > 0, Height: > 0 };
+    [Description("Whether a pass can take what changes. A view without a size, or one that is locked, leaves it with the scene")]
+    internal bool Listens => !Locked && Size is { Width: > 0, Height: > 0 };
+
+    internal bool Rests => !Listens || PausedAt.IsSome || Completed;
 
     internal RenderProgress With(RenderControl control, Instant now)
         => this with {

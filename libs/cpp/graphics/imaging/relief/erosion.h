@@ -19,11 +19,17 @@ typedef struct SUBJECT(relief) imaging_erosion_storm {
         parameter_unit_meter, -100.0F, 100.0F, "Loose matter one storm blows over a line, as its depth over the meter before it, right and down, on an object as seen from above") USUAL(-0.5F, 0.5F);
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the slant over its mean, as drops differ. A shelter ends in an edge this soft") USUAL(0.1F, 0.6F);
     float wake PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Slope of the line from the top of an obstacle to where the wind behind it starts to return, 0 for none behind any") USUAL(0.06F, 0.15F);
-    float rain PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of water one storm brings to the mean plane, or to open ground where a picture tells what reaches each face") USUAL(0.001F, 0.05F);
+    float rain PARAMETER(
+        parameter_unit_meter, 0.0F, 1.0F, "Depth of water one storm brings to a face drawn flat, or to open ground where each texel stands its own way and takes its share by the slant")
+        USUAL(0.001F, 0.05F);
     float film PARAMETER(parameter_unit_per_meter, 0.001F, 1.0F, "Depth water runs at over what a storm sends past a meter of width. A deep film drowns the relief under it") USUAL(0.002F, 0.05F);
     float fall PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of loose matter one storm lets fall on the mean plane") USUAL(0.0F, 0.001F);
     packed_float3 dust COLOR("Color of that matter when dry, linear Rec.709");
     float storms PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Storms alike that follow one another, 0 for none") USUAL(1.0F, 1000.0F);
+    float behind PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of them that come from behind an upright face and miss it, 0 where each is stated as it meets one and 0.595 where they come from every side alike, as those of a year around a house");
 } imaging_erosion_storm;
 
 typedef struct SUBJECT(relief) imaging_erosion_ground {
@@ -43,6 +49,10 @@ typedef struct SUBJECT(relief) imaging_erosion_ground {
     float settling PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e6F, "Share by which water and wind take up or drop what their load wants or is over by, per meter they run") USUAL(1.0F, 100.0F);
     packed_float2 dissolving PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of each of two substances one storm dissolves from ground that is all source") USUAL(0.0F, 0.0001F);
     packed_float2 fixing PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e6F, "Share of each that stains the ground per meter it runs. The rest dries where the water ends, as a rim") USUAL(0.0F, 10.0F);
+    packed_float2 redissolving PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Share of what each left dry that the next storm takes up again as readily as from its source, all of a salt and none of rust");
+    float clinging PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Depth of water a face that looks down holds until it dries, 0.03 mm on glass and 0.06 to 0.1 on plastics. What is over it lets go")
+        USUAL(0.00003F, 0.0001F);
 #ifdef __METAL_VERSION__
     MEANING("Share of loose earth's loss that a bed gives up, over the hardness 0.1 of such earth") auto yielding(const float hardness) const -> float {
         return metal::powr(1.0F + 100.0F * hardness * hardness, -0.5F * selectivity);
@@ -70,7 +80,7 @@ typedef struct Relief_crossing {
 typedef enum __attribute__((enum_extensibility(closed))) imaging_erosion_role : uint32_t {
     imaging_erosion_role_levels MEANING("Heights of the surface in meters at every mip level, loose matter included, as imaging_relief_plan gives them"),
     imaging_erosion_role_sky MEANING("Share of open sky in alpha, which lets dust fall. All of it where absent"),
-    imaging_erosion_role_supply MEANING("Factor on the rain in red and on what falls in green"),
+    imaging_erosion_role_supply MEANING("Factor on the rain in red, over what the same face takes with nothing around it, and on what falls in green"),
     imaging_erosion_role_hardness MEANING("Hardness of the bed, Mohs over 10 in red, that of loose earth where absent"),
     imaging_erosion_role_pores MEANING("Share of the bed that is open to water in red, all of it where absent"),
     imaging_erosion_role_damp MEANING("Fill of those pores before the first storm in red"),
@@ -90,7 +100,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_erosion_role : 
 } imaging_erosion_role;
 
 static_assert(sizeof(Relief_crossing) == 36U && alignof(Relief_crossing) == 4U);
-static_assert(sizeof(imaging_erosion_storm) == 64U && sizeof(imaging_erosion_ground) == 72U && sizeof(imaging_erosion) == 156U && alignof(imaging_erosion) == 4U);
+static_assert(sizeof(imaging_erosion_storm) == 68U && sizeof(imaging_erosion_ground) == 84U && sizeof(imaging_erosion) == 172U && alignof(imaging_erosion) == 4U);
 static_assert(__builtin_offsetof(imaging_erosion_storm, scatter) == 28U && __builtin_offsetof(imaging_erosion_storm, dust) == 48U && __builtin_offsetof(imaging_erosion_ground, dissolving) == 56U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

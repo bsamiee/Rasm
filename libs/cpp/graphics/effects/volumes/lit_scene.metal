@@ -1,15 +1,18 @@
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/climate.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/transport.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
 #include "lit_scene.h"
 #include "matter.hpp"
@@ -17,6 +20,44 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace {
+
+struct Steam_mixing {
+    static constexpr constant float freezing = 273.15F;
+    static constexpr constant float pressure = 101325.0F;
+    static constexpr constant float lightness = 0.622F;
+
+    float3 gas MEANING("Degrees over freezing, share of water and heat in J/kg");
+    float3 air;
+
+    static auto vapor(const float over, const float water) -> float {
+        const float saturated = shading_climate_vapor_pressure(over + freezing);
+        const float room = pressure - saturated;
+        return room > 0.0F ? metal::min(water, (1.0F - water) * lightness * saturated / room) : water;
+    }
+
+    static auto heat(const float over, const float water) -> float {
+        const float clear = vapor(over, water);
+        return (1.0F - water) * 1006.0F * over + clear * (1860.0F * over + 2.501e6F) + (water - clear) * 4186.0F * over;
+    }
+
+    static auto of(const effect_steam steam, const float air) -> Steam_mixing {
+        const float held = steam.humidity * shading_climate_vapor_pressure(air);
+        const float damp = lightness * held / (pressure - (1.0F - lightness) * held);
+        const float2 over = float2(steam.temperature, air) - freezing;
+        return {float3(over.x, steam.water, heat(over.x, steam.water)), float3(over.y, damp, heat(over.y, damp))};
+    }
+
+    auto drops(const float share) const -> float {
+        constexpr uint halvings = 20U;
+        const float3 mixed = metal::mix(air, gas, share);
+        const Bisection<float> span{metal::min(air.x, gas.x), metal::max(air.x, gas.x)};
+        const float over = bisected<halvings>(span, [&](const float at) { return heat(at, mixed.y) < mixed.z; }).after;
+        const float clear = vapor(over, mixed.y);
+        const float white = mixed.y - clear;
+        const float lighter = metal::max(1.0F + (1.0F / lightness - 1.0F) * clear - white, 1e-3F);
+        return white * pressure / (287.05F * (over + freezing) * lighter);
+    }
+};
 
 struct Volume_lighting {
     Volumes volumes;
@@ -28,8 +69,7 @@ struct Volume_lighting {
     const thread metal::array<metal::texture2d<float, metal::access::read>, effect_volume_most_shades>& drawn_depths;
     const thread metal::array<metal::texture3d<float>, effect_volume_most_filled>& flames;
     const thread metal::array<metal::texture3d<float>, effect_volume_most_filled>& depths;
-    metal::texture2d<float, metal::access::read> surfaces;
-    uint2 position;
+    metal::texture2d<float, metal::access::read> beyond;
     Ray sight;
     float2 random;
 
@@ -65,11 +105,13 @@ struct Volume_lighting {
         const metal_contact_parameters contact = frame.view.contact;
         const float reach = metal::min(distance, frame.view.contact_reach);
         const auto passed = [&] {
-            const shading_camera_view camera = frame.view.camera;
-            const auto read = [&](const uint2 at) { return shading::Blocker{camera.depth(surfaces.read(at).r), 1.0F}; };
-            return 1.0F - shading::contact_occlusion<most_steps>(camera, texture_extent(surfaces), position, contact, random.y, point, toward * reach, read);
+            const shading_camera_view camera = frame.seen;
+            const uint2 pixels(camera.camera.lens.width, camera.camera.lens.height);
+            const uint2 position(camera_pixel(camera, float4(point, 1.0F)).point);
+            const auto read = [&](const uint2 at) { return shading::Blocker{camera.depth(beyond.read(texel_under((float2(at) + 0.5F) / float2(pixels), texture_extent(beyond))).r), 1.0F}; };
+            return 1.0F - shading::contact_occlusion<most_steps>(camera, pixels, position, contact, random.y, point, toward * reach, read);
         };
-        return shown > 0.0F && reach > 0.0F && contact.thickness > contact.bias && contact.steps > 0U && !metal::is_null_texture(surfaces) ? shown * passed() : shown;
+        return shown > 0.0F && reach > 0.0F && contact.thickness > contact.bias && contact.steps > 0U && !metal::is_null_texture(beyond) ? shown * passed() : shown;
     }
 
     auto lamp(const uint index) const -> shading::Light { return {with<&metal_light::masks, &metal_light::mask_count>(metal_light(lamps[index]), masks, frame.masks)}; }
@@ -198,6 +240,7 @@ template <typename Through>
     const uint index = grid_index().x;
     const effect_volume held = volumes[index];
     const shading::Medium<> medium = shading::medium_of(held.medium);
+    const Steam_mixing mixing = Steam_mixing::of(held.vapor, held.air);
     output[index] = Volume_matter{
         .box = Volume_box::of(held.place, float3(held.size), held.form == effect_volume_form_flame ? flame_foot : float3(0.0F)),
         .density = Volume_box::of(held.density),
@@ -209,8 +252,13 @@ template <typename Through>
         .emission = packed_float3(medium.emission),
         .phase = shading::phase_of(held.medium),
         .places = places[index],
+        .condensed = {},
         .stated = held
     };
+    each(Steps<volume_steam_steps + 1U>(held.vapor.temperature > 0.0F ? volume_steam_steps + 1U : 0U), [&](const uint step) {
+        const float root = float(step) / float(volume_steam_steps);
+        output[index].condensed[step] = mixing.drops(root * root);
+    });
 }
 
 [[kernel]] void effect_volume_noise(metal::texture3d<float, metal::access::write> output [[texture(0)]], constant effect_volume& volume [[buffer(0)]], constant packed_float3& up [[buffer(1)]]) {
@@ -328,20 +376,6 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
     constant uint& volume [[buffer(5)]],
     constant packed_uint3& extent [[buffer(6)]],
     const uint index [[thread_position_in_grid]]) {
-    const auto area = [](const effect_sprite sprite) -> float {
-        switch (sprite.shape) {
-        case effect_sprite_shape_disc:
-            return M_PI_F * (1.0F - sprite.softness * (1.0F - sprite.softness / 3.0F));
-        case effect_sprite_shape_sphere:
-        case effect_sprite_shape_outline:
-            return M_PI_F;
-        case effect_sprite_shape_sheet:
-        case effect_sprite_shape_picture:
-            return 4.0F;
-        case effect_sprite_shape_gaussian:
-            return math_tau / 9.0F;
-        }
-    };
     const auto shared = [&] {
         const effect_sprite sprite = sprites[index];
         const shading_camera_view camera = frame.view.camera;
@@ -350,8 +384,7 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
         const float3 point = world_point(camera, pixel, sprite.depth);
         const float2 footprint = pixel_footprint(camera.camera, sight, pixel);
         const float width = metal::fma(footprint.y, metal::distance(sight.origin, point), footprint.x);
-        const float4 axes(sprite.axes);
-        const float3 sent = float3(sprite.light) * (area(sprite) * metal::abs(wedge(axes.xy, axes.zw)) * width * width);
+        const float3 sent = float3(sprite.light) * (effect_sprite_area(sprite) * width * width);
         const uint3 cells(extent);
         const float3 share = matter[volume].box.share(point);
         const float3 at = share * float3(cells) - 0.5F;
@@ -475,11 +508,12 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
     metal::texture3d<float, metal::access::write> sliced_transmission [[texture(3)]],
     metal::texture3d<float, metal::access::write> fluence [[texture(4)]],
     metal::texture2d<float, metal::access::read> surfaces [[texture(5)]],
-    metal_table_texture glow [[texture(6)]],
-    metal::array<metal::texture2d<float, metal::access::read>, effect_volume_most_shades> drawn_depths [[texture(7)]],
-    metal::array<metal::texture3d<float>, volume_stored_grids> grids [[texture(7 + effect_volume_most_shades)]],
-    metal::array<metal::texture3d<float>, effect_volume_most_filled> flames [[texture(7 + effect_volume_most_shades + volume_stored_grids)]],
-    metal::array<metal::texture3d<float>, effect_volume_most_filled> depths [[texture(7 + effect_volume_most_shades + volume_stored_grids + effect_volume_most_filled)]],
+    metal::texture2d<float, metal::access::read> beyond [[texture(6)]],
+    metal_table_texture glow [[texture(7)]],
+    metal::array<metal::texture2d<float, metal::access::read>, effect_volume_most_shades> drawn_depths [[texture(8)]],
+    metal::array<metal::texture3d<float>, volume_stored_grids> grids [[texture(8 + effect_volume_most_shades)]],
+    metal::array<metal::texture3d<float>, effect_volume_most_filled> flames [[texture(8 + effect_volume_most_shades + volume_stored_grids)]],
+    metal::array<metal::texture3d<float>, effect_volume_most_filled> depths [[texture(8 + effect_volume_most_shades + volume_stored_grids + effect_volume_most_filled)]],
     const device Volume_matter* matter [[buffer(0)]],
     const device Volume_emitter* emitters [[buffer(1)]],
     constant Volume_frame& frame [[buffer(2)]],
@@ -498,7 +532,7 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
     const Volumes volumes{matter, frame.volumes, glow, metal::max(step.x, step.y) * pixel_footprint(camera.camera, sight, pixel), float3(frame.view.up), Grid_reads{grids}};
     const float farthest = metal::min(shading::surface_distance(camera, sight, surfaces, position), frame.view.froxels.reach);
     const Volume_spans spans = volumes.spans(sight, farthest);
-    const Volume_lighting source{volumes, frame, lamps, shades, masks, emitters, drawn_depths, flames, depths, surfaces, position, sight, sequence(0U, 1U).square};
+    const Volume_lighting source{volumes, frame, lamps, shades, masks, emitters, drawn_depths, flames, depths, beyond, sight, sequence(0U, 1U).square};
     const metal_march_parameters stated = frame.view.march;
     const metal_march_parameters march = sliced ? metal_march_parameters{metal::max(stated.samples / extent.z, 1U), stated.octaves, 1.0F, -1.0F} : shading::reaching(stated, float3(volumes.slowest()));
     const auto edge = [&](const uint slice) { return frame.view.froxels.edge(float(slice) / float(extent.z)); };
@@ -557,7 +591,8 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
         return heat.picture.slot != 0U ? summed() : held;
     });
     const metal::float4x4 placed = transform(camera.camera.view_to_world);
-    output.write(float4(metal::dot(bent, placed[0].xyz), metal::dot(bent, placed[1].xyz), 0.0F, 0.0F), position);
+    const float2 turn(metal::dot(bent, placed[0].xyz), metal::dot(bent, placed[1].xyz));
+    output.write(float4(turn * metal::rsqrt(1.0F + metal::length_squared(turn / effect_volume_bend_limit(frame.view.refractivity))), 0.0F, 0.0F), position);
 }
 
 [[kernel]] void effect_volume_picture(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -569,14 +604,8 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
     constexpr metal::sampler texels(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
     const float2 pixel = shading::sample_position(position);
-    const shading_camera_pose camera = frame.view.camera.camera;
     const auto bent = [&] {
-        const metal::float4x4 placed = transform(camera.view_to_world);
-        const float2 turn = deflection.read(position).xy;
-        const float3 strayed = turn.x * placed[0].xyz + turn.y * placed[1].xyz;
-        const Ray sight = world_ray(camera, pixel);
-        const float2 found = camera.lens.kind == shading_camera_projection_orthographic ? camera_pixel(camera, float4(sight.origin + sight.direction + frame.view.backdrop * strayed, 1.0F)).point
-                                                                                        : camera_pixel(camera, float4(sight.direction + strayed, 0.0F)).point;
+        const float2 found(effect_volume_bent(frame.view.camera.camera.lens, frame.view.backdrop, packed_float2(pixel), packed_float2(deflection.read(position).xy)));
         return present(found) ? found : pixel;
     };
     const float4 seen = metal::is_null_texture(behind) ? float4(0.0F) : behind.sample(texels, metal::is_null_texture(deflection) ? pixel : bent(), metal::level(0.0F));

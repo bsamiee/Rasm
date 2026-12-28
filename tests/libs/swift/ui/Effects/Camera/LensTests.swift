@@ -17,7 +17,7 @@ struct LensTests {
         let record = star.draw(in: EffectFrame(size: CGSize(width: 240, height: 160))).record
         let rays = unsafe record.withUnsafeBytes { bytes in
             let head = unsafe bytes.loadUnaligned(as: imaging_diffraction_view.self)
-            return unsafe (0..<Int(head.rays)).map { ray in unsafe bytes.loadUnaligned(fromByteOffset: 16 * (1 + Int(head.taps) + ray), as: SIMD4<Float>.self) }
+            return unsafe (0..<Int(head.rays)).map { ray in unsafe bytes.loadUnaligned(fromByteOffset: 16 * (1 + Int(head.profiles * head.taps) + ray), as: SIMD4<Float>.self) }
         }
         expectNoDifference(rays.count, spikes)
         #expect(abs(rays.map(\.z).reduce(0, +) - 0.4) < 1e-5)

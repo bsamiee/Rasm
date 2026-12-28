@@ -3,6 +3,7 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/light/rigs.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
@@ -23,6 +24,7 @@ namespace {
 constexpr constant float relative_depth_gap = 0.1F;
 constexpr constant uint shadow_steps = 8U;
 constexpr constant float darkest_share = 0.04F;
+constexpr constant uint most_glows = 1U << 13U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,6 +39,16 @@ struct Depth_picture {
 
 inline auto present_share(const metal::texture2d<float, metal::access::read> light, const uint2 at) -> float3 {
     return metal::is_null_texture(light) ? float3(1.0F) : metal::clamp(light.read(at).rgb, darkest_share, 1.0F);
+}
+
+inline auto glow(const float2 point, const float2 center, const float sharpness) -> float { return metal::fast::exp(-sharpness * metal::distance_squared(point, center)); }
+
+inline auto dappled(const float2 point, const light_dapples dapples) -> float {
+    const uint key = mixed_word(dapples.seed);
+    return fold(Steps<uint(light_most_dapples)>(dapples.count), 0.0F, [&](const uint index, const float held) {
+        const float4 drawn = 0x1p-24F * float4(mixed_word(key + 4U * index + uint4(0U, 1U, 2U, 3U)) >> 8U);
+        return held + (dapples.intensity + dapples.intensity_spread * drawn.w) * glow(point, 2.0F * drawn.xy - 1.0F, dapples.sharpness + dapples.sharpness_spread * drawn.z);
+    });
 }
 
 }
@@ -186,4 +198,24 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
     };
     const float center = original.a > 0.0F ? read_depth(at) : INFINITY;
     output.write(metal::isfinite(center) ? relit(center) : original, id);
+}
+
+// --- [PICTURES]
+
+[[kernel]] void imaging_rig_picture(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const constant light_rig& rig [[buffer(0)]], const constant Rig_glow* const glows [[buffer(1)]]) {
+    const uint2 position = grid_position();
+    const float2 point = shading::clip_to_ndc(shading::sample_position(position), float2(texture_extent(output)));
+    const float squared = metal::length_squared(point);
+    const float slope = 0.5F * metal::max(metal::dot(point + 1.0F, float2(rig.gradient)), 0.0F);
+    const float even = rig.sky.level * metal::mix(rig.sky.ground, 1.0F, 0.5F * point.y + 0.5F) + slope + dappled(point, rig.dapples);
+    const float3 light = fold(Steps<most_glows>(rig.lamps.count), even * float3(rig.sky.gel.color), [&](const uint index, const float3 held) {
+        const Rig_glow lamp = glows[index];
+        return held + glow(point, float2(lamp.center), lamp.sharpness) * float3(lamp.light);
+    });
+    const float phase = metal::fract(0.5F * point.y * rig.blinds.slats);
+    const float shade = rig.blinds.slats > 0.0F && (phase >= 0.5F || phase <= 0.0F) ? rig.blinds.shade : 1.0F;
+    const float outside = metal::fast::sqrt(squared) - rig.rim.radius;
+    const float rim = outside > 0.0F ? rig.rim.amount * metal::fast::powr(outside, rig.rim.falloff) : 0.0F;
+    output.write(float4((light * shade + rim * float3(rig.rim.gel.color)) * (1.0F - metal::min(squared, 1.0F) * rig.vignette), 1.0F), position);
 }

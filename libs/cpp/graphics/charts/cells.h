@@ -99,7 +99,8 @@ typedef struct SUBJECT(form) chart_cells {
 typedef enum __attribute__((enum_extensibility(closed))) chart_bins_role : uint32_t {
     chart_bins_role_bins MEANING("A chart_bin for each cell, row after row, then the counts by category. Marks read it to thin out where many meet"),
     chart_bins_role_tints MEANING("Straight linear color of each cell, the colors of its categories mixed by their counts"),
-    chart_bins_role_picture MEANING("Number of each cell in x, the share it stands in for its marks in y, its rows in z")
+    chart_bins_role_picture MEANING("Number of each cell in x, the share it stands in for its marks in y, its rows in z"),
+    chart_bins_role_knots MEANING("The field_knot rows of the colors of the categories, read where the tints are asked for")
 } chart_bins_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) chart_statistic : uint32_t {
@@ -117,21 +118,20 @@ typedef struct chart_bin {
     uint32_t most;
 } chart_bin;
 
-typedef struct SUBJECT(form) chart_binning {
-    chart_lattice lattice;
-    chart_column across;
-    chart_column up;
-    chart_column value MEANING("Number each row adds to its cell. A constant 1 only counts");
-    chart_column category MEANING("Category of each row, counted from 0");
-    uint32_t categories PARAMETER(parameter_unit_one, 0U, chart_most_categories, "Categories counted apart, 0 for none. Their counts lie behind the bins, cell after cell");
-    chart_statistic statistic MEANING("What the picture of the cells holds");
-} chart_binning;
-
 typedef struct SUBJECT(form) chart_crowding {
     packed_float2 handover PARAMETER(
         parameter_unit_one, 0.0F, INFINITY, "Rows in a cell of the size asked for at which marks begin to give way to it, and at which they are gone. Marks stay where both are 0");
     float thinning PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Opacity a mark divides by for each neighbor in its cell") USUAL(0.0F, 1.0F);
 } chart_crowding;
+
+typedef struct SUBJECT(form) chart_binning {
+    chart_rows rows;
+    chart_column value MEANING("Number each row adds to its cell. A constant 1 only counts");
+    chart_channel category MEANING("Category of each row, counted from 0, and a knot for the color of each. Their counts lie behind the bins, cell after cell. No knots count none apart");
+    chart_lattice lattice;
+    chart_crowding crowding;
+    chart_statistic statistic MEANING("What the picture of the cells holds");
+} chart_binning;
 
 static_assert(sizeof(chart_cells) == 64U && alignof(chart_cells) == 8U);
 static_assert(sizeof(chart_lattice) == 100U && alignof(chart_lattice) == 4U);
@@ -139,7 +139,7 @@ static_assert(sizeof(chart_isolines) == 36U && alignof(chart_isolines) == 4U);
 static_assert(alignof(chart_scaled) == 8U && __builtin_offsetof(chart_scaled, scale) == 200U && __builtin_offsetof(chart_scaled, ranks) == 312U);
 static_assert(__builtin_offsetof(chart_scaled, tones) == 376U && __builtin_offsetof(chart_scaled, hatch) == 412U);
 static_assert(sizeof(chart_bin) == 16U && alignof(chart_bin) == 4U);
-static_assert(sizeof(chart_binning) == 304U && alignof(chart_binning) == 8U && __builtin_offsetof(chart_binning, categories) == 296U);
+static_assert(sizeof(chart_binning) == 936U && alignof(chart_binning) == 8U && __builtin_offsetof(chart_binning, lattice) == 816U);
 static_assert(sizeof(chart_crowding) == 12U && alignof(chart_crowding) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -188,7 +188,7 @@ MEANING("Share by which a cell of so many rows stands in for its marks") static 
 
 MEANING("Bytes the bins of all cells take, with their categories") static inline size_t chart_bins_size(const chart_binning binning) {
     const size_t cells = binning.lattice.columns * STATIC_CAST(size_t, binning.lattice.rows);
-    return cells * (sizeof(chart_bin) + binning.categories * sizeof(uint32_t));
+    return cells * (sizeof(chart_bin) + binning.category.knots * sizeof(uint32_t));
 }
 
 typedef struct chart_run {
@@ -279,19 +279,8 @@ static_assert(sizeof(chart_scaled_drawing) == sizeof(chart_scaled) + 24U && alig
 [[gnu::nothrow]] MEANING("Passes that color a picture of values on its scale") size_t chart_scaled_plan(
     const chart_scaled_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-typedef struct chart_bins_drawing {
-    chart_binning binning;
-    chart_crowding crowding;
-    uint32_t rows;
-    field_response colors MEANING("Straight linear color at the number of each category");
-    const field_knot* _Nullable knots MEANING("Knots its colors read rows of");
-    size_t knot_count;
-} chart_bins_drawing;
-
-static_assert(sizeof(chart_bins_drawing) == 360U && alignof(chart_bins_drawing) == 8U);
-
 [[gnu::nothrow]] MEANING("Passes that sort rows into cells and state what each holds. The columns stay where they are, so the caller keeps their memory on the GPU") size_t chart_bins_plan(
-    const chart_bins_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const chart_binning* _Nonnull binning, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

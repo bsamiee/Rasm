@@ -56,6 +56,7 @@ typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_identity {
 
 typedef struct ROLE(field, 1.0F) SUBJECT(relief) material_shelter {
     metal_table_texture map SUPPLIED("Open sky measured over the relief of the surface");
+    metal_table_texture pieces SUPPLIED("Its mean over each piece, for the numbers a whole piece takes");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Farthest relief that can stand before the sky") USUAL(0.001F, 1.0F);
     uint32_t surface SURFACE("Surface whose relief shelters");
 #ifdef __METAL_VERSION__
@@ -66,6 +67,7 @@ typedef struct ROLE(field, 1.0F) SUBJECT(relief) material_shelter {
 
 typedef struct ROLE(field, 1.0F) SUBJECT(relief) material_curvature {
     metal_table_texture map SUPPLIED("Convexity measured over the relief of the surface");
+    metal_table_texture pieces SUPPLIED("Its mean over each piece, for the numbers a whole piece takes");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Size of the features told apart") USUAL(0.0005F, 0.1F);
     uint32_t surface SURFACE("Surface whose relief is measured");
 #ifdef __METAL_VERSION__
@@ -108,7 +110,7 @@ typedef struct ROLE(field, 1.0F) SUBJECT(form) LANES("distance", "share") materi
 #endif
 } material_piece_side;
 
-static_assert(sizeof(material_reading) == 8U && sizeof(material_identity) == 24U && sizeof(material_shelter) == 16U && sizeof(material_curvature) == 16U && sizeof(material_facing) == 12U
+static_assert(sizeof(material_reading) == 8U && sizeof(material_identity) == 24U && sizeof(material_shelter) == 24U && sizeof(material_curvature) == 24U && sizeof(material_facing) == 12U
               && sizeof(material_edge) == 4U && sizeof(material_piece_side) == 8U);
 
 #ifdef __METAL_VERSION__
@@ -188,13 +190,13 @@ inline auto material_identity::operator()(const Field_site, const Read read) con
 
 template <typename Read>
 inline auto material_shelter::operator()(const Field_site, const Read read) const -> Field_sample {
-    const Field_sample sky = read.measured(map, uint(material_property_sky), radius);
+    const Field_sample sky = read.measured(map, pieces, uint(material_property_sky), radius);
     return Field_sample(sky.value.wxyz, metal::float2x4(sky.slope[0].wxyz, sky.slope[1].wxyz));
 }
 
 template <typename Read>
 inline auto material_curvature::operator()(const Field_site, const Read read) const -> Field_sample {
-    return read.measured(map, uint(material_property_convexity), radius);
+    return read.measured(map, pieces, uint(material_property_convexity), radius);
 }
 
 template <typename Read>

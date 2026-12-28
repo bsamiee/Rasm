@@ -30,19 +30,6 @@ public import ShadingLayout
     public var down: metal_wrap_mode_code = .clamp
 }
 
-public enum ImageDetail: Sendable {
-    public static func restored(
-        of source: any MTLTexture, from reference: any MTLTexture, to estimate: any MTLTexture, into target: any MTLTexture, isDenoised: Bool = false
-    ) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([source], target, sampling: [reference, estimate])
-        return [
-            Pass(
-                "imaging_residual_restored", bindings: Pass.bindings([target, source, reference, estimate]), library: .imaging,
-                constants: [Int(residual_constant_denoised): .uint32(isDenoised ? 1 : 0)])
-        ]
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ImageCorrelation {
@@ -62,10 +49,21 @@ extension ImageCorrelation {
     }
 }
 
-extension Adaptive_sharpen_parameters: SingleImageKernel {
-    public static let function = "imaging_sharpen"
+extension imaging_detail {
+    public init(isDenoised: Bool = false) { self.init(denoised: isDenoised ? 1 : 0, origin: .init(), whole: .init()) }
 
+    public func plan(of picture: any MTLTexture, from reference: any MTLTexture, to estimate: any MTLTexture, into restored: any MTLTexture) -> Pass.Plan {
+        let reading: [imaging_detail_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .reference: .texture(reference), .estimate: .texture(estimate)]
+        return Pass.Plan(unsafe imaging_detail_plan, self, reading: reading, writing: [.restored: .texture(restored)], library: .imaging)
+    }
+}
+
+extension Adaptive_sharpen_parameters {
     public init(luminance: SIMD3<Float>, amount: Float = 0.5, radius: Float = 1, contrast: ClosedRange<Float> = 0.2...0.85) {
         self.init(light: .init(luminance), amount: amount, radius: radius, onset: contrast.lowerBound, ceiling: contrast.upperBound)
+    }
+
+    public func plan(of picture: any MTLTexture, into sharp: any MTLTexture) -> Pass.Plan {
+        Pass.Plan(unsafe imaging_sharpening_plan, self, reading: [imaging_sharpening_role.picture: .texture(picture)], writing: [.sharp: .texture(sharp)], library: .imaging)
     }
 }

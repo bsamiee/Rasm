@@ -121,9 +121,9 @@ private:
         return sessions;
     }
 
+    ankerl::unordered_dense::map<std::uintptr_t, std::shared_ptr<Session>> live_{};
     std::uintptr_t last_{};
     std::uint32_t next_pool_{1U};
-    ankerl::unordered_dense::map<std::uintptr_t, std::shared_ptr<Session>> live_{};
     values::Unfair_lock gate_{};
 };
 

@@ -60,6 +60,7 @@ internal static class PictureOperations {
                 static (held, source) => Fault.Unless(new Rectangle(0, 0, source.Width, source.Height).Contains(held.Region), ImagingReason.Range, (held.Region, source))
                     .Bind(_ => PixelExtent.Validated(held.Region.Width, held.Region.Height))),
             ImageFilter.Worn worn => Films.Worn(pass.Input, worn),
+            ImageFilter.Traced traced => WarpMaps.Traced(pass.Input, traced.Warp),
             ImageFilter.ReliefMap { Measure.Halved: not 0 } relief => Reliefs.Leveled(pass.Input, relief),
             var filter => Work.Operation((Content: pass.Input.Content, Pass: pass), pass.Input, static (held, size, textures) => Stated(held.Pass.Filter, held.Pass.Input, size, textures),
                 stable: filter is not (ImageFilter.Hatched { Lead.Motion.IsSome: true } or ImageFilter.Stippled { Lead.Motion.IsSome: true } or ImageFilter.Painted { Lead.Motion.IsSome: true })),
@@ -75,8 +76,10 @@ internal static class PictureOperations {
         => step switch {
             ImageFilter.Worn worn => Films.Reach(worn),
             ImageFilter filter => Stated(filter, new Picture.Frame(), whole, Unread).Bind(operation => operation.Reach(whole, filter.GetType())),
+            ProceduralField.STMap map => WarpMaps.Reach(map, whole),
             ProceduralField field => Stated(field, whole, Unread).Bind(operation => operation.Reach(whole, field.GetType())),
             QuantizationScheme scheme => QuantizationKernels.Reach(scheme),
+            SortOrder order => Sorted(order, new Picture.Frame()).Reach(whole, order.GetType()),
         };
 
     [Description("Stands for a texture where an operation is asked about ahead of its pictures")]
@@ -104,7 +107,7 @@ internal static class PictureOperations {
             ImageFilter.BrightPass bright => Lenses.Stated(bright, input),
             ImageFilter.Defocused lens => Lenses.Stated(lens, input, size),
             ImageFilter.Glare glare => Lenses.Stated(glare, input),
-            ImageFilter.Brushwork brushwork => WarpMaps.Brushed(brushwork.Strokes),
+            ImageFilter.Brushwork brushwork => WarpMaps.Brushed(brushwork, size),
             ImageFilter.Glazed glazed => Panes.Stated(glazed, input, size),
             ImageFilter.LocalTone tone => LocalContrast.Stated(tone, input),
             ImageFilter.Extremum extremum => PlannedOperation.Of(nameof(Planners.imaging_extremum_plan), new imaging_extremum {
@@ -141,7 +144,7 @@ internal static class PictureOperations {
             ImageFilter.Padded padded => Reliefs.Stated(padded, input),
             ImageFilter.Outlines outlines => Contours.Stated(outlines, input, size, textures),
             ImageFilter.AdaptiveSharpen or ImageFilter.EdgeMatte or ImageFilter.FringeRemoval or ImageFilter.FlickerRemoval or ImageFilter.Residual or ImageFilter.Crop
-                or ImageFilter.Worn => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
+                or ImageFilter.Worn or ImageFilter.Traced => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
         };
 
     // --- [BLUR]
@@ -221,11 +224,14 @@ internal static class PictureOperations {
     // --- [ORDER]
 
     internal static Work Plan(Picture.Sorted pass)
-        => Work.Operation(pass, pass.Input, static (held, _, _) => held.Order switch {
+        => Work.Operation(pass, pass.Input, static (held, _, _) => Sorted(held.Order, held.Input), stable: !Remembers(pass.Order));
+
+    private static PlannedOperation Sorted(SortOrder order, Picture input)
+        => order switch {
             SortOrder.Keyed keyed => PlannedOperation.Of(nameof(Planners.imaging_row_sort_plan), new imaging_row_sort { channel = keyed.Descending ? -1 - keyed.Channel : 1 + keyed.Channel },
-                imaging_row_sort_role.sorted, [(imaging_row_sort_role.table, held.Input)]),
-            SortOrder.Spans spans => Spanned(spans, held.Input),
-        }, stable: !Remembers(pass.Order));
+                imaging_row_sort_role.sorted, [(imaging_row_sort_role.table, input)]),
+            SortOrder.Spans spans => Spanned(spans, input),
+        };
 
     private static bool Remembers(SortOrder order) => order is SortOrder.Spans and ({ Margin: > 0f } or { Hold.IsSome: true });
 
@@ -237,8 +243,8 @@ internal static class PictureOperations {
                 raggedness = spans.Raggedness, angle = (float)spans.Heading.Radians, share = spans.Share, seed = spans.Seed.Parameters(),
             },
             motion = pins.Of(spans.Motion.Map(static motion => motion.Field)),
-            hold = spans.Hold.Map(static hold => (float)hold.Time.TotalSeconds).IfNone(0f), interval = spans.Hold.Map(static hold => (float)hold.Interval.TotalSeconds).IfNone(0f),
-        }, imaging_sort_role.picture, [
+            hold = spans.Hold.Map(static hold => (float)hold.Time.TotalSeconds).IfNone(0f), interval = spans.Hold.Map(static hold => (float)hold.Interval.TotalSeconds).IfNone(0f), origin = spans.Origin.Parameters(),
+        }, spans.Moves ? imaging_sort_role.moves : imaging_sort_role.picture, [
             (imaging_sort_role.scene, input), (imaging_sort_role.mask, spans.Within), (imaging_sort_role.share, spans.Weight),
             (imaging_sort_role.motion, spans.Motion.Map(static motion => motion.Vectors)),
         ]).Following(Remembers(spans));

@@ -7,7 +7,7 @@ public import ShadingLayout
 
 extension imaging_glare {
     public init(
-        _ spread: imaging_glare_spread = .init(), through air: imaging_glare_air = .clear, radian: Float = 1, above threshold: Float = 0, knee: Float = 0, tint: SIMD3<Float> = .one, dirt: Float = 0,
+        _ spread: imaging_glare_spread, through air: imaging_glare_air = .clear, radian: Float = 1, above threshold: Float = 0, knee: Float = 0, tint: SIMD3<Float> = .one, dirt: Float = 0,
         opacity: Float = 0, occlusion: Float = 0, restraint: UInt32 = 0, highlights: Float = 0, from source: shading_color_encoding = .init(), to destination: shading_color_encoding = .init()
     ) {
         self.init(

@@ -41,11 +41,8 @@ internal import Synchronization
 
     public init(queue: any MTLCommandQueue, library: URL? = nil, limit: Duration = .seconds(20)) throws(RenderingError) {
         let interface = try denoising_interface.loaded(from: library)
-        var made: denoising_filter?
-        try unsafe RenderingError.settling { error in unsafe interface.filter_create(queue, &made, error) }
-        switch unsafe made {
-        case let made?: unsafe filter = made
-        case nil: throw .unavailable(.denoiser)
+        unsafe filter = try RenderingError.made(.denoiser) { made throws(RenderingError) in
+            try unsafe RenderingError.settling { error in unsafe interface.filter_create(queue, made, error) }
         }
         self.queue = queue
         self.interface = interface

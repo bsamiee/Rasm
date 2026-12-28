@@ -1,7 +1,7 @@
 #pragma once
 
+#include "graphics/materials/fibers/nap.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/nap.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/parameter.h"
@@ -57,11 +57,17 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
     float heather_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tufts made of a second yarn");
     material_yarn_order rows MEANING("Dyes of that second yarn, row after row");
     material_yarn_dye_rows dyes MEANING("Dyes the rows name");
+    float batch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Median breadth of the bands of rows tied from one batch of wool, each color in batches of its own, 0 for wool alike throughout")
+        USUAL(0.005F, 0.1F);
+    float batch_shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of tone between one batch and the next") USUAL(0.01F, 0.1F);
     material_guide worn PARAMETER(
         parameter_unit_meter, 0.0F, 0.3F, "Depth feet have rubbed off from the tips down: the pile, then its knots, until the cloth it stands on lies bare. None leaves it whole");
     float matted PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far feet have pressed the pile to its trodden length and tangled its strands");
     float wet PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Water held between the fibers, which draws the tips of a tuft into points");
+    float following PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Share of the relief of its ground the pile rises and falls with: 0 for tufts bound between its threads, 1 for fibers raised from the face of them");
     uint32_t seed SEED("Draw of the pile");
+    uint32_t reserved;
 #ifdef __METAL_VERSION__
     auto ridged() const -> bool { return wale.pitch.x > 0.0F && wale.depth != 0.0F; }
 
@@ -72,6 +78,31 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
     }
 
     MEANING("Tufts across and along the rows after which the pile comes round again") auto repeat() const -> float2 { return float2(ribs().x, float(yarn_repeat(2U, uint(order_count(rows))))); }
+
+    MEANING("Tone of the wool that far along the bands of rows, over its mean, as the mean of a strip") auto batched(
+        const float place, const float width, const Pattern_period tile, const uint dye) const -> float {
+        constexpr float median = 3.0F;
+        constexpr uint changes = 6U;
+        constexpr uint cells = 4U;
+        constexpr uint places = 4U;
+        const auto drawn = [&] {
+            const Lattice_repeat bands = Lattice_repeat::fitted(tile, float2(1.0F, median * batch));
+            const auto deviation = [&](const float at) {
+                const float cell = metal::floor(at / bands.pitch.y);
+                return fold(Steps<cells * changes>(), float2(-INFINITY, 0.0F), [&](const uint index, const float2 latest) {
+                    const float number = cell - float(index / changes);
+                    const float4 draw = unit_draws(bands.key(float2(0.0F, number), branch(seed, dye), 33U + index % changes));
+                    const float begun = (number + draw.x) * bands.pitch.y;
+                    return draw.y * float(changes) < median * M_LN2_F && begun <= at && begun > latest.x ? float2(begun, normal_quantile(draw.z)) : latest;
+                }).y;
+            };
+            const Steps<places> strip(width > pitch().y ? places : 1U);
+            const float mean =
+                fold(strip, 0.0F, [&](const uint index, const float sum) { return sum + deviation(place + width * ((float(index) + 0.5F) / float(strip.count) - 0.5F)) / float(strip.count); });
+            return lognormal(batch_shade, mean * frequency_clamp(width / (float(places * places) * batch)));
+        };
+        return batch * batch_shade > 0.0F ? drawn() : 1.0F;
+    }
 
     auto fed() const -> float { return metal::max(2.0F * nap.length / tufts.pitch.y + tufts.reach, 1.0F); }
 
@@ -164,12 +195,15 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
         const float2 draw = unit_draws(tuft.key.x, seed, 9U).xy;
         const float3 plain = spun_at(tuft.center, tuft.place.x, 0.0F);
         const bool second = draw.x < second_share(drawn ? worked_at(tuft.center, width).inside : 0.0F);
-        return (second ? order_color(rows, plain, dyes, tuft.place.y + float2(0.0F, 1.0F)) : plain) * lognormal(yarn.shade, normal_quantile(draw.y));
+        const float batches = batched((tuft.place.y + 0.5F) * grid.pitch.y, 0.0F, tile, uint(second));
+        return (second ? order_color(rows, plain, dyes, tuft.place.y + float2(0.0F, 1.0F)) : plain) * (batches * lognormal(yarn.shade, normal_quantile(draw.y)));
     };
     const auto blended = [&](const Cut cut, const float2 at, const float width) {
         const float2 row = at / grid.pitch;
         const float3 plain = spun_at(at, metal::floor(row.x), width);
-        return average_yarn_color(yarn, metal::mix(plain, order_color(rows, plain, dyes, row.y + 0.5F * metal::max(width / grid.pitch.y, 1.0F) * float2(-1.0F, 1.0F)), second_share(cut.inside)));
+        const float3 other = order_color(rows, plain, dyes, row.y + 0.5F * metal::max(width / grid.pitch.y, 1.0F) * float2(-1.0F, 1.0F));
+        const float2 batches(batched(at.y, width, tile, 0U), batched(at.y, width, tile, 1U));
+        return average_yarn_color(yarn, metal::mix(plain * batches.x, other * batches.y, second_share(cut.inside)));
     };
     const auto shaded = [&](const Cloth_sample sample, const float depth) {
         const float lost = nap.lost(crowding * depth);
@@ -330,7 +364,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
     const float beyond = metal::smoothstep(0.75F, 1.0F, searched(center, width).breadth);
     const Cloth_sample pile = sample_filtered_cloth<2U>(held.stock, narrow, near, far, beyond);
     const Dual<2> area = saturate(Dual<2>(pile.cover, held.stock.differential(float3(pile.edge, 0.0F))));
-    const Dual<2> foot = mix(held.height, metal::isfinite(held.bed.value) ? held.bed : held.height, area);
+    const Dual<2> foot = metal::isfinite(held.bed.value) ? mix(held.height, mix(held.bed, held.height, following), area) : held.height;
     const float bald = rubbed ? metal::saturate(rubbed_off(held.stock).value / (longest * tallest)) : 0.0F;
     const float standing = 1.0F - bald;
     const Surface_state napped = with<&material_hairs::fuzz>(hairs, hairs.fuzz * standing)(pile.bedded(held.with<&Surface_state::height, &Surface_state::coat>(foot, foot)));

@@ -53,6 +53,7 @@ typedef struct shading_climate_light {
 
 typedef struct shading_climate_year {
     shading_climate_light light;
+    shading_climate_light swing MEANING("Midsummer over the mean of each part of that light, at the rate of a year");
     float drying MEANING("Meters of water moving air alone takes from a wet face");
     float drying_light MEANING("Meters more for each J/m2 of light on the face");
     float drying_sky MEANING("Meters less where the face radiates to the whole sky");
@@ -60,6 +61,7 @@ typedef struct shading_climate_year {
     float frosts MEANING("Days that freeze and thaw");
     float frosts_wet MEANING("Those of them that find a face wet by the air or by rain, the season of both counted");
     float wet MEANING("Share of the year with humidity over 0.8 and no frost, when the air alone keeps a face wet");
+    float wet_season MEANING("Midsummer over the mean of that share, as a share of it, below 0 where winter is the damp half");
 } shading_climate_year;
 
 typedef struct shading_climate_rain {
@@ -68,7 +70,7 @@ typedef struct shading_climate_rain {
 } shading_climate_rain;
 
 static_assert(sizeof(shading_climate) == 100U && alignof(shading_climate) == 4U && __builtin_offsetof(shading_climate, sunshine) == 60U);
-static_assert(sizeof(shading_climate_light) == 32U && sizeof(shading_climate_year) == 60U && sizeof(shading_climate_rain) == 16U);
+static_assert(sizeof(shading_climate_light) == 32U && sizeof(shading_climate_year) == 96U && sizeof(shading_climate_rain) == 16U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -111,13 +113,28 @@ MEANING("Light of a year on a face, whose normal is stated to the north, up and 
     return (struck > 0.0F ? struck : 0.0F) + 0.5F * (light.sky * (1.0F + up) + light.ground * (1.0F - up));
 }
 
+MEANING("Light at the rate of one time of the year: 1 midsummer, -1 midwinter, 0 their mean") static inline shading_climate_light shading_climate_light_in(
+    const shading_climate_year year, const float season) {
+    const shading_climate_light light = year.light;
+    const shading_climate_light swing = year.swing;
+    const shading_climate_light then = {
+        .beam = light.beam + season * swing.beam,
+        .toward = {light.toward.x + season * swing.toward.x, light.toward.y + season * swing.toward.y},
+        .across = {light.across.x + season * swing.across.x, light.across.y + season * swing.across.y, light.across.z + season * swing.across.z},
+        .sky = light.sky + season * swing.sky,
+        .ground = light.ground + season * swing.ground
+    };
+    return then;
+}
+
 MEANING("Meters of water the air takes in a year from a wet face, whose normal is stated to the north, up and to the east") static inline float shading_climate_drying_on(
     const shading_climate_year year, const packed_float3 normal) {
     const float warmed = year.drying_light * shading_climate_light_on(year.light, normal) - 0.5F * year.drying_sky * (1.0F + normal.y);
     return year.drying + (warmed > 0.0F ? warmed : 0.0F);
 }
 
-MEANING("Driving rain on a face, whose normal is stated to the north, up and to the east, from winds spread around their bearing as a cosine") static inline shading_climate_rain
+MEANING("Driving rain on a face, whose normal is stated to the north, up and to the east, from winds spread around their bearing as a cosine. Where they keep to it by more than half, as no cosine "
+        "can, the rest of them blow straight from it") static inline shading_climate_rain
 shading_climate_rain_on(const shading_climate climate, const packed_float3 normal, const float height) {
     const float least = 0.000001F;
     const shading_weather_wind wind = {.velocity = {climate.rain_wind, 0.0F, 0.0F}, .roughness = climate.roughness};
@@ -131,12 +148,18 @@ shading_climate_rain_on(const shading_climate climate, const packed_float3 norma
     const float sine = __builtin_sinf(turned);
     const float sine_cosine = sine * __builtin_cosf(turned);
     const float cube = 0.6666667F * sine * sine * sine;
-    const float ahead = 2.0F * climate.rain_constancy * (north * __builtin_cosf(climate.rain_bearing) + east * __builtin_sinf(climate.rain_bearing));
-    const float aside = 2.0F * climate.rain_constancy * (north * __builtin_sinf(climate.rain_bearing) - east * __builtin_cosf(climate.rain_bearing));
-    const float met = 2.0F * normal.y * (turned + ahead * sine) + reach * (2.0F * sine + ahead * (turned + sine_cosine));
+    const float straight = climate.rain_constancy > 0.5F ? 2.0F * climate.rain_constancy - 1.0F : 0.0F;
+    const float swing = climate.rain_constancy > 0.5F ? 1.0F : 2.0F * climate.rain_constancy;
+    const float facing = north * __builtin_cosf(climate.rain_bearing) + east * __builtin_sinf(climate.rain_bearing);
+    const float across = north * __builtin_sinf(climate.rain_bearing) - east * __builtin_cosf(climate.rain_bearing);
+    const float ahead = swing * facing;
+    const float struck = normal.y + reach * facing;
+    const float steady = struck > 0.0F ? 6.2831853F * straight * struck : 0.0F;
+    const float met = steady + (1.0F - straight) * (2.0F * normal.y * (turned + ahead * sine) + reach * (2.0F * sine + ahead * (turned + sine_cosine)));
     const float arriving = met > least ? met : least;
-    const float toward = -slant * (normal.y * (2.0F * sine + ahead * (turned + sine_cosine)) + reach * (turned + sine_cosine + ahead * (2.0F * sine - cube))) / arriving;
-    const float beside = -slant * aside * (normal.y * (turned - sine_cosine) + reach * cube) / arriving;
+    const float closing = normal.y * (2.0F * sine + ahead * (turned + sine_cosine)) + reach * (turned + sine_cosine + ahead * (2.0F * sine - cube));
+    const float toward = -slant * (steady * facing + (1.0F - straight) * closing) / arriving;
+    const float beside = -slant * across * (steady + (1.0F - straight) * swing * (normal.y * (turned - sine_cosine) + reach * cube)) / arriving;
     const float grazing = 0.01F;
     const float approach = normal.y - toward * level;
     const float shortest = approach > grazing ? approach : grazing;

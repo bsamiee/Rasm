@@ -2,8 +2,8 @@
 
 #include "alloys.h"
 #include "graphics/materials/aggregates/marks.h"
+#include "graphics/materials/fibers/interlacing.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/interlacing.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/primitives.h"
 

@@ -225,6 +225,7 @@ public sealed class SceneQueue : ChangeQueue {
             Conversions.Unset(ancestry.Find(ancestor => ancestor.ReferenceId == owner).Map(static ancestor => ancestor.ReferenceAttributes.LayerIndex)
                 || attributes.Map(static held => held.LayerIndex))) {
             ParentId = Conversions.Present(instance.ParentId),
+            Whole = (ancestry.Map(static outer => outer.ReferenceId).Strict(), attributes.Map(static held => held.ObjectId).IfNone(instance.MeshId)),
             Attributes = attributes,
             Ancestry = ancestry,
         });

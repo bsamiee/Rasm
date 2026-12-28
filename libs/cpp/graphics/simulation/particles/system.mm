@@ -16,6 +16,7 @@
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/bodies.hpp"
+#include "graphics/simulation/domain.h"
 #include "graphics/simulation/fields.hpp"
 #include "graphics/simulation/fluids/flow.h"
 #include "graphics/simulation/fluids/flow.hpp"

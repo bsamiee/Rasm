@@ -71,6 +71,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_print_role : ui
     imaging_print_role_emission
     MEANING("Light its fluorescent inks give off under the lamp, which imaging_print_role_reflectance holds too, then the mean wavelength of what excites them, um. A renderer with lamps of "
             "its own takes it off that color and adds it by their light at that wavelength"),
+    imaging_print_role_swells MEANING("Waves counted along the rows of a screen that swings, which the plan keeps from frame to frame"),
     imaging_print_role_rows MEANING("Rows of the first solved field. Each of the eight takes two roles, its rows and then their waves. A caller that draws one sheet in windows takes them once "
                                     "and holds them. Where slack and interval are above 0 the plan keeps them from frame to frame")
 } imaging_print_role;

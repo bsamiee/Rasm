@@ -1,5 +1,6 @@
 internal import AsyncAlgorithms
 internal import Concurrency
+internal import Containers
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
@@ -50,7 +51,7 @@ final class ImageResources: MemoryPressureResponder {
         let isDeep: Bool
     }
 
-    private static let contexts = Mutex<[Context: ImageResources]>([:])
+    private static let contexts = Mutex(BoundedCache<Context, ImageResources>())
 
     let queue: any MTLCommandQueue
     let context: CIContext
@@ -70,13 +71,9 @@ final class ImageResources: MemoryPressureResponder {
 
     static func shared(for device: any MTLDevice, color: PixelContract) throws(RenderingError) -> ImageResources {
         try contexts.withLock { contexts throws(RenderingError) in
-            let key = Context(device: ObjectIdentifier(device), space: color.drawableColorSpace.linear, isDeep: color.isDeep)
-            switch contexts[key] {
-            case let resources?: return resources
-            case nil:
+            try contexts.value(forKey: Context(device: ObjectIdentifier(device), space: color.drawableColorSpace.linear, isDeep: color.isDeep)) { () throws(RenderingError) in
                 let resources = try ImageResources(device: device, color: color, label: "Imaging.Context")
                 resources.observeSystemPressure()
-                contexts[key] = resources
                 return resources
             }
         }

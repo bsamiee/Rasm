@@ -15,12 +15,12 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.cli.folders import Folders
+from rasm.cli.tasks import gathered
 from rasm.mahak.rendering import workers
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.settings import formed, Machines, Selection, Sources
 from rasm.mahak.rendering.shaders import Shaders
 from rasm.mahak.subjects.sources import Evidence, Subject
-from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Conditions, Frame, requested, Side, STANDARD
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import STILL, View

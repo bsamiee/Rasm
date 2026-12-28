@@ -330,8 +330,9 @@ struct Drawn_section {
     }
 
     MEANING("Tangent of half the turn between two flanks") static auto turned(const float2 before, const float2 after) -> float {
+        constexpr float returning = 0x1p24F;
         const float across = metal::any(before != 0.0F) ? wedge(before, after) : 0.0F;
-        return safe_div(across, 1.0F + metal::dot(before, after), metal::copysign(FLT_MAX, across));
+        return safe_div(across, 1.0F + metal::dot(before, after), metal::copysign(returning, across));
     }
 
     MEANING("Share of two bends the flank between them has room for") static auto room(const Flank between, const float near, const float far) -> float {

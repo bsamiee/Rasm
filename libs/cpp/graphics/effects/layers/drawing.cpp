@@ -585,7 +585,7 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
         const auto whole = plan.picture(scheduling_format_any);
         const auto target = plan.result(effect_layer_sheet_role_target, whole);
         const auto pictures = std::views::indices(std::uint32_t{effect_layer_most_pictures})
-                              | std::views::transform([&](std::uint32_t place) { return plan.supplied(effect_layer_sheet_role_pictures + place, any_size(whole)); })
+                              | std::views::transform([&](std::uint32_t place) { return plan.supplied(effect_layer_sheet_role_pictures + place, standing_whole(any_size(whole))); })
                               | std::ranges::to<std::vector>();
         const auto picture = [&](std::uint32_t slot, std::uint32_t number) {
             return scheduling_argument{.kind = scheduling_argument_kind_texture, .slot = slot, .resource = number > 0U ? std::to_underlying(pictures[number - 1U]) : 0U};

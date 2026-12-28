@@ -44,21 +44,32 @@ struct Exposure_maps {
     std::uint32_t lane;
 };
 
+struct Measured_place {
+    std::size_t survey;
+    std::size_t entry;
+
+    auto operator==(const Measured_place&) const -> bool = default;
+};
+
 struct Relief_field {
     bool shelters{};
     float radius{};
+    bool pieces MEANING("Holds means over the pieces of its surface in place of a number for each texel"){};
+    std::optional<Measured_place> relief MEANING("Where the numbers of those means lie, nowhere for a property the host finished"){};
     id<MTLTexture> _Nullable map{};
 
-    auto answers(const Relief_field& other) const -> bool { return shelters == other.shelters && std::is_eq(radius <=> other.radius); }
+    auto answers(const Relief_field& other) const -> bool { return shelters == other.shelters && std::is_eq(radius <=> other.radius) && pieces == other.pieces && relief == other.relief; }
 };
 
 struct Field_reading {
     std::uint32_t field;
-    std::size_t survey;
-    std::size_t entry;
+    std::optional<Measured_place> relief{};
+    std::optional<Measured_place> pieces{};
+
+    auto surveys() const -> std::vector<std::size_t> { return std::array{relief, pieces} | std::views::join | std::views::transform(&Measured_place::survey) | std::ranges::to<std::vector>(); }
 };
 
-enum class Formed_map : std::uint8_t { relief, matter, bed, grains, falls, stance, sources, taken, divided };
+enum class Formed_map : std::uint8_t { relief, matter, bed, grains, falls, stance, sources, taken, divided, pieces };
 
 struct Formed_plane {
     MTLPixelFormat format;
@@ -179,7 +190,7 @@ struct Surveys {
 
     auto behind(std::size_t evaluation) const -> std::optional<const Relief_survey&>;
 
-    auto maps_of(std::size_t evaluation) const -> std::map<std::uint32_t, id<MTLTexture>>;
+    auto maps_of(std::size_t evaluation) const -> std::map<std::uint32_t, Field_maps>;
 
     auto requests_of(const Relief_survey& survey) const -> Relief_requests;
 
@@ -199,6 +210,8 @@ struct Surveys {
 
 private:
     struct Support;
+
+    auto map_at(std::optional<Measured_place> place) const -> id<MTLTexture> _Nullable;
 
     auto support_of(const Relief_survey& survey) const -> Support;
 };

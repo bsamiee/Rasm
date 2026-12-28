@@ -80,7 +80,7 @@ auto pieces_of(const scheduling_resource& image) -> std::array<scheduling_resour
 auto latticed(Plan& plan, Commission order) -> Laid {
     constexpr auto margins = 2U * imaging_mosaic_margin;
     auto& texels = order.work.texels;
-    texels = {.x = fitted(order.whole.extent[0], order.height * order.work.proportion), .y = fitted(order.whole.extent[1], order.height)};
+    texels = counted_cells(texels, order.work.whole, order.height * order.work.proportion, order.height);
     const auto laid = plan.run({.function = "imaging_mosaic_lattice"}, pieces_of(order.image), {.records = {Record{order.work}}});
     return {.pieces = laid[0], .edges = laid[1], .table = colors_of(texels.x + margins, texels.y + margins)};
 }

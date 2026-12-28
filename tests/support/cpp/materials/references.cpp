@@ -10,8 +10,13 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <expected>
+#include <filesystem>
 #include <format>
+#include <map>
+#include <optional>
 #include <ranges>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>

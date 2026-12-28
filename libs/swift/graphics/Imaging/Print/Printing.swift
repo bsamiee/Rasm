@@ -57,12 +57,12 @@ public import ShadingLayout
             func table(_ width: Int, _ height: Int, _ format: MTLPixelFormat = .rgba32Float) throws(RenderingError) -> any MTLTexture {
                 try ImageGPU.texture(on: device, width: width, height: height, format: format, storage: .private, usage: [.shaderRead, .shaderWrite])
             }
-            let (count, side, tile) = (print.plates.count, Int(Separation_table.separation_table_side.rawValue), Int(Screen_tile.screen_tile_side.rawValue))
+            let (count, side) = (print.plates.count, Int(Separation_table.separation_table_side.rawValue))
             (process, plates) = (print.process, print.plates.map(\.record))
             process.count = UInt32(clamping: count)
             films = try table(side * side, side * ((count + 3) / 4))
             inks = try table(Int(Ink_table.ink_table_width.rawValue), count)
-            thresholds = try table(tile, tile * count, .r32Float)
+            thresholds = try table(Int(Screen_tile.screen_tile_width.rawValue), Int(Screen_tile.screen_tile_side.rawValue) * count, .r32Float)
         }
 
         fileprivate var planes: [imaging_print_role: any MTLTexture] { [.films: films, .inks: inks, .thresholds: thresholds] }

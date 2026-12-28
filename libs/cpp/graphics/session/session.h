@@ -47,6 +47,14 @@ typedef struct graphics_operation {
     graphics_stream* _Nullable stream MEANING("Frames this operation follows, null where it stands alone");
 } graphics_operation;
 
+typedef struct graphics_kept {
+    METAL_OBJECT(MTLResource) object MEANING("Texture or buffer that holds it, which shaders can read and write");
+    uint64_t bytes MEANING("Length of a buffer as its plan states it, 0 for a texture");
+    uint64_t identity MEANING("Digest of what the next frame needs of it, equal in every process");
+    uint32_t pair MEANING("Number of its pair in the plan");
+    uint32_t role MEANING("What it holds, by the enumeration of the operation, 0 where no caller reads it");
+} graphics_kept;
+
 typedef struct graphics_submission {
     scheduling_pace pace MEANING("A field of 0 takes that of the shared pace");
     const uint32_t* _Nullable cancelled MEANING("Read between commands. Any thread sets it to other than 0 to leave out the rest");
@@ -74,7 +82,7 @@ typedef struct graphics_preset {
     size_t size;
 } graphics_preset;
 
-static_assert(sizeof(graphics_resource) == 32U && sizeof(graphics_submission) == 32U && sizeof(graphics_fault) == 40U && sizeof(graphics_preset) == 48U);
+static_assert(sizeof(graphics_resource) == 32U && sizeof(graphics_submission) == 32U && sizeof(graphics_fault) == 40U && sizeof(graphics_preset) == 48U && sizeof(graphics_kept) == 32U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -88,9 +96,8 @@ static_assert(sizeof(graphics_resource) == 32U && sizeof(graphics_submission) ==
 
 // --- [SESSION]
 
-[[gnu::nothrow]]
-MEANING("Opens the library on a queue the caller owns. Libraries opened on one queue share its order and its clock. It usually keeps an eighth of the working set the device recommends")
-scheduling_status
+[[gnu::nothrow]] MEANING("Opens the library on a queue the caller owns. Libraries opened on one queue share its order and its clock. It usually keeps an eighth of the memory the caller allows as it "
+                         "opens, and no more than that share of the working set the device recommends") scheduling_status
 graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const scheduling_opening* _Nullable opening, graphics_session* _Nullable* _Nonnull session, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]]
@@ -128,6 +135,16 @@ graphics_stream* _Nullable graphics_stream_create();
 
 [[gnu::nothrow]] MEANING("Texture or buffer the last frame left for a role, which the stream owns and the frame after next writes again. Null where it keeps "
                          "none") void* _Nullable graphics_stream_resource_read(const graphics_stream* stream, uint32_t role);
+
+[[gnu::nothrow]]
+MEANING("Reads what the last frame left for the next one, a row for each pair, into at most capacity places. Answers how many there are. The stream owns each object, and the frame after next "
+        "writes it again") size_t
+graphics_stream_kept_read(const graphics_stream* stream, graphics_kept* _Nullable kept, size_t capacity);
+
+[[gnu::nothrow]]
+MEANING("Has the next frame go on from what a stream left behind any frame, in this process or another, in place of what this one holds. The stream retains each object and writes it again at "
+        "the frame after next. A pair whose identity is not the one the plan of the next frame states starts again") void
+graphics_stream_kept_write(graphics_stream* stream, const graphics_kept* kept, size_t count);
 
 [[gnu::nothrow]] void graphics_stream_destroy(graphics_stream* _Nullable stream);
 

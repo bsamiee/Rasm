@@ -3,6 +3,7 @@ internal import Concurrency
 public import Foundation
 @unsafe @preconcurrency internal import Metal
 public import Rendering
+internal import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,7 +37,7 @@ extension [String: FieldPicture] {
         let paths = try await files.concurrentMap { file async throws(RenderingError) -> (String, String) in
             (file.path, try await file.picture.saved(in: folder, named: file.name, copies: copies, by: context))
         }
-        return Dictionary(uniqueKeysWithValues: paths)
+        return [String: String](uniqueKeysWithValues: paths)
     }
 }
 

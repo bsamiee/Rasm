@@ -134,7 +134,7 @@ def member($book; $fields; $held): ($held and ($fields | bare)) as $operands | .
     | (($scalar.scalar // "") | startswith("float")) as $real
     | {title: ($notes.title[0] // (.name | titled)), meaning: ($notes | meaning), subject: ($notes | subject), count, type, counts: $notes.counts[0],
         when: (if .either then first($fields[] | .name as $choice | $book.enumerations[.type].cases[]? | select(.name == $name) | {path: $choice, case: $name}) // error("shares its memory, and no choice of the record names it") else null end)}
-    + ($notes | {supplied, share, seed, per_piece, per_surface, own_name} | map_values(values | true)) + (if .pointer == 1 or $enum != null then {} else $notes | limits($book.codes; $scalar.scalar) end) + (
+    + ($notes | {supplied, share, seed, per_piece, per_surface, own_name, color_spread} | map_values(values | true)) + (if .pointer == 1 or $enum != null then {} else $notes | limits($book.codes; $scalar.scalar) end) + (
         if .pointer == 1 then {kind: "rows", part: $type, count: (if .listed then null else 1 end), pointer: true}
         elif $record.notes.slot != null then $record.notes.slot[0] as $slot | {
             kind: $slot, input: ($notes.follows | if . == null then null else {unit: .[0].value, code: $book.codes[.[0].value], least: (.[1].value | shortest("float32")), most: (.[2].value | shortest("float32"))} | present end),

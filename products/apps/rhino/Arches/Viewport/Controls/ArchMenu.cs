@@ -23,7 +23,6 @@ using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
@@ -108,14 +107,12 @@ internal static class ArchMenu {
         => state.Type == type ? state.Arch : s_forms.GetOrAdd((state.Arch, type), proposal =>
             state.Shaped(proposal.Arch.Shape.Taking(proposal.Type)).Map(static next => next.Arch));
 
-    private static double WidthOf(SolvedTheme theme, Readout label, WidgetStyle style) => label.Measure(theme, style).Bounds.Width;
-
-    private static Offer Edit(WidgetState<ArchState> state, SolvedTheme theme, WidgetStyle style, double pad, Key key, Readout label,
-        Readout help, Func<ArchState, Fin<ArchState>> change, bool stay, Option<string> reason = default) {
+    private static Offer Edit(WidgetState<ArchState> state, WidgetStyle style, Key key, Readout label, Readout help,
+        Func<ArchState, Fin<ArchState>> change, bool stay, Option<string> reason = default) {
         Fin<ArchState> Apply(ArchState held) => change(held).Map(next => next with { Menu = stay ? held.Menu : None });
         Fin<Seq<ArchState>> proposal = reason.Match(static error => Error.New(error), () => state.Targets.Traverse(Apply).As());
         Option<Seq<ArchState>> available = proposal.ToOption();
-        return new(Choice(key, 2d * pad + WidthOf(theme, label, style), label, proposal.Match(_ => help, static error => ArchReason.Said(error)),
+        return new(Choice(key, label, proposal.Match(_ => help, static error => ArchReason.Said(error)),
             available.Map(_ => state.Press((stay ? help : label).Written(RhinoQuantities.Of(state.Document)), Apply)), style), available);
     }
 
@@ -139,43 +136,33 @@ internal static class ArchMenu {
         ArchState current = state.Value;
         Arch arch = current.Arch;
         Seq<ArchState> targets = state.Targets;
-        double gap = theme.Points(Gap.Row);
-        double pad = theme.Points(Gap.Cell);
-        double size = theme.Typed(TypeRole.Label).Size;
-        double note = theme.Typed(TypeRole.Note).Size;
-        double room = double.Max(0d, viewport.Port.Width / viewport.Dpi - 4d * pad);
-        double control = double.Max(theme.Control, size + 2d * gap);
+        (double size, double note) = (theme.Typed(TypeRole.Label).Size, theme.Typed(TypeRole.Note).Size);
         StateEdit close = state.Press("Close", held => current.Menu.Exists(open => held.Menu.Exists(menu => ReferenceEquals(open, menu)))
             ? held with { Menu = None } : held);
-        Vector2d illustration = new(2d * control, control);
-        WidgetStyle captionStyle = new() { FontSize = Some<Scalar>(note), Ink = Some<WidgetPaint>(s_quiet), Weight = Font.FontWeight.Normal };
-        double footer = note + 2d * gap;
-        double Width(Readout said) => WidthOf(theme, said, captionStyle);
-        Readout Caption(ArchState shown) {
+        static Seq<Readout> Captions(ArchState shown) {
             Readout rise = Readout.Of($"{Readout.Length(double.Abs(shown.Rise))} rise");
             Readout measures = Readout.Of($"{Readout.Length(shown.Span)} span · {rise}");
-            return Seq(Readout.Of($"{shown.Type.Title} · {measures}"), measures, rise).Find(said => Width(said) + 2d * footer <= room).IfNone(shown.Type.Title);
+            return [Readout.Of($"{shown.Type.Title} · {measures}"), measures, rise, shown.Type.Title];
         }
 
         Fin<Seq<ArchState>> Proposed(ArchType type) => targets.Traverse(target => Form(target, type).Map(target.With)).As();
-        Seq<(Offer Offer, StripArtwork Artwork)> choices = current.Family.Types.Map(type => {
+        static Offer Proposal(StripTile tile, Option<Seq<ArchState>> available) => new(tile with { Captions = available.Map(static next => Captions(next[0])).IfNone([]) }, available);
+        Seq<Offer> choices = current.Family.Types.Map(type => {
             bool selected = type == current.Type;
             Fin<Seq<ArchState>> proposed = Proposed(type);
             Option<Seq<ArchState>> available = proposed.ToOption();
             ArchShape shape = available.Map(static next => next[0].Arch.Shape).IfNone(() => arch.Shape.Taking(type));
-            WidgetStyle style = Lettered(selected ? GuideDrawing.Active : s_quiet, size, selected);
-            return (Offer: new Offer(Choice(new Key.Named(type.Key).Under(ArchParameters.Type.Key), WidthOf(theme, type.Title, style), type.Title,
-                proposed.Match<Readout>(_ => type.Help, static error => ArchReason.Said(error)),
-                available.Map(_ => state.Press(LocalText.Of(type.Title).Local, held => Form(held, type).Map(held.With))), style, selected) with {
-                Caption = available.Map(next => Caption(next[0])),
-            }, available), Artwork: Sketch(shape.Profile.Line.Sampled()));
+            return Proposal(Choice(new Key.Named(type.Key).Under(ArchParameters.Type.Key), type.Title, proposed.Match<Readout>(_ => type.Help, static error => ArchReason.Said(error)),
+                available.Map(_ => state.Press(LocalText.Of(type.Title).Local, held => Form(held, type).Map(held.With))), Lettered(selected ? GuideDrawing.Active : s_quiet, size, selected), selected) with {
+                Artwork = Some(Sketch(shape.Profile.Line.Sampled())),
+            }, available);
         }).Strict();
 
         StripArtwork Sketch(Seq<Complex> outline) {
             double span = 2d * double.Max(-ArchProfile.Foot.Real, outline.Map(static point => double.Abs(point.Real)).Max(0d));
             double low = double.Min(0d, outline.Map(static point => point.Imaginary).Min(0d));
             double high = double.Max(0d, outline.Map(static point => point.Imaginary).Max(0d));
-            return new(PhysicalAxis.Horizontal, illustration, Vector2d.Zero, 0d, (at, frame) => {
+            return new(new Vector2d(2d * theme.Control, theme.Control), (at, frame) => {
                 double scale = double.Min(frame.X / span, frame.Y / double.Max(high - low, RhinoMath.ZeroTolerance));
                 ScalarPoint On(Complex point) => new(at.X + point.Real * scale, at.Y + (point.Imaginary - (low + high) / 2d) * scale, 0d);
                 return [new Primitive.Path(On(ArchProfile.Foot), On(-ArchProfile.Foot)), new Primitive.Path(outline.Map(On).Strict())];
@@ -184,48 +171,37 @@ internal static class ArchMenu {
 
         Seq<Offer> groups = toSeq(ArchFamily.Items).Map(family => {
             bool selected = current.Family == family;
-            WidgetStyle style = Lettered(selected ? GuideDrawing.Active : s_quiet, note, selected);
-            Option<Seq<ArchState>> available = family == current.Type.Family ? Some(targets) : Proposed(family.Types[0]).ToOption();
-            return new Offer(Choice(new Key.Named(family.Key).Under(ArchParameters.Family.Key), 2d * pad + WidthOf(theme, family.Title, style), family.Title, string.Join(" · ", family.Types.Map(static type => LocalText.Of(type.Title).Local)),
-                state.Press(ArchParameters.Family, _ => family), style, selected) with {
-                Caption = available.Map(next => Caption(next[0])),
-            }, available);
+            return Proposal(Choice(new Key.Named(family.Key).Under(ArchParameters.Family.Key), family.Title, string.Join(" · ", family.Types.Map(static type => LocalText.Of(type.Title).Local)),
+                state.Press(ArchParameters.Family, _ => family), Lettered(selected ? GuideDrawing.Active : s_quiet, note, selected), selected),
+                family == current.Type.Family ? Some(targets) : Proposed(family.Types[0]).ToOption());
         }).Strict();
-        Seq<Offer> options = Options(state, theme, note, pad);
-        Seq<Offer> actions = Actions(state, theme, close, note, pad);
-        Seq<Offer> entries = choices.Map(static choice => choice.Offer) + groups + options + actions;
+        Seq<Offer> options = Options(state, note);
+        Seq<Offer> actions = Actions(state, close, note);
+        Seq<Offer> entries = choices + groups + options + actions;
         Option<Offer> Entry(Key target) => entries.Find(entry => entry.Tile.Key.Exists(target.Within));
         Option<Offer> active = state.Hovered.Bind(Entry) || state.Focus.Bind(held => Entry(held.Target));
         StripTile Previewed(Offer entry) => entry.Proposal.Map(next => entry.Tile with {
             Preview = progress => Monoid.combine(targets.Zip(next).Map(pair =>
                 ArchPreview.Proposed(pair.First.Arch, pair.Second.Arch, progress, active.Exists(held => held.Tile.Key == entry.Tile.Key)))),
         }).IfNone(entry.Tile);
-        StripRow Row(Seq<Offer> items, Option<WidgetStyle> divider = default)
-            => new(control, gap, items.Map(Previewed)) { Divider = divider };
-        Seq<StripRow> rows = [
-            StripRow.Illustrated(room, new Vector2d(pad, gap), gap, control, choices.Map(choice => (Previewed(choice.Offer), choice.Artwork))),
-            Row(groups), Row(options, s_divider), Row(actions, s_divider),
-        ];
-        Readout caption = Caption(current);
-        double content = double.Max(Width(caption) + 2d * pad, rows.Max(static row => row.Width));
+        StripRow Row(Seq<Offer> items, Option<WidgetStyle> divider = default) => new(items.Map(Previewed)) { Divider = divider };
         WidgetStyle surface = new() {
             Fill = GuideDrawing.Wash(s_surface, 0.94d, 0.93d),
             Width = Some<Scalar>(1d), Stroke = WidgetStyleSheet.Tint(GuideDrawing.Ink, 0.14d), Corners = Corners.Round(8f).ThrowIfFail(),
             Shadow = new WidgetShadow(new Vector2d(0d, -10d), 28d, 0.13d), HaloWidth = 0d,
         };
-        double headroom = choices.Choose(choice => choice.Offer.Proposal.Bind(next => viewport.Project(Crown(next[0].Arch))))
+        double headroom = choices.Choose(choice => choice.Proposal.Bind(next => viewport.Project(Crown(next[0].Arch))))
             .Map(peak => (client.Y - peak.Y) / viewport.Dpi + theme.Points(Gap.Float)).Max(clearance.Y);
-        Widget strip = ViewportStrip.Draw(viewport, theme, (top, client, targets.Map(static target => Crown(target.Arch))), (caption, captionStyle),
-            new Vector2d(content + 2d * pad, footer), new Vector2d(pad, gap), new Vector2d(clearance.X, headroom),
-            surface, close, state.Of(s_scroll), trigger, rows).ThrowIfFail();
+        Widget strip = ViewportStrip.Draw(viewport, theme, (top, client, targets.Map(static target => Crown(target.Arch))),
+            (Captions(current), new WidgetStyle { FontSize = Some<Scalar>(note), Ink = Some<WidgetPaint>(s_quiet), Weight = Font.FontWeight.Normal }),
+            new Vector2d(clearance.X, headroom), surface, close, state.Of(s_scroll), trigger, Row(choices), Row(groups), Row(options, s_divider), Row(actions, s_divider));
         return (strip, active.Filter(entry => strip.Parts.Exists(part => part.FocusKey == entry.Tile.Key)).Bind(static entry => entry.Proposal).IfNone(targets));
     }
 
-    private static Seq<Offer> Options(WidgetState<ArchState> state, SolvedTheme theme, double size, double pad) {
+    private static Seq<Offer> Options(WidgetState<ArchState> state, double size) {
         ArchState current = state.Value;
         WidgetStyle style = Lettered(s_quiet, size, selected: false);
-        Offer OptionAt(Key key, Readout label, Readout help, Func<ArchState, Fin<ArchState>> change)
-            => Edit(state, theme, style, pad, key, label, help, change, stay: true);
+        Offer OptionAt(Key key, Readout label, Readout help, Func<ArchState, Fin<ArchState>> change) => Edit(state, style, key, label, help, change, stay: true);
 
         Seq<Offer> crowns = current.Type.Crowns.Filter(crown => crown != current.Crown).Map(crown => {
             string name = Item.Named(unit, crown).Name;
@@ -238,16 +214,9 @@ internal static class ArchMenu {
             int Requested(ArchState held, int value, int direction) => property.Domain(held) is Domain<int>.Measured { Scale.Step: > 0d and var step }
                 ? int.CreateSaturating(value + direction * step) : int.CreateSaturating(value + (double)direction);
             return property.Read(current).ToSeq().Bind(count => {
-                Offer Step(int direction, string glyph) {
-                    int next = Requested(current, count, direction);
-                    return OptionAt(new Key.Named(glyph).Under(property.Key), glyph, Caption(next), held =>
-                        property.Read(held).ToFin(Fault.Of(RhinoReason.Missing, property.Key))
-                            .Bind(value => property.Written(held, Requested(held, value, direction))));
-                }
-
-                Readout measuring = Caption(count);
-                StripTile countLabel = new(WidthOf(theme, measuring, style), measuring) { Style = style with { States = [] } };
-                return Seq(Step(-1, "−"), new Offer(countLabel), Step(1, "+"));
+                Offer Step(int direction, string glyph) => OptionAt(new Key.Named(glyph).Under(property.Key), glyph, Caption(Requested(current, count, direction)), held =>
+                    property.Read(held).ToFin(Fault.Of(RhinoReason.Missing, property.Key)).Bind(value => property.Written(held, Requested(held, value, direction))));
+                return Seq(Step(-1, "−"), new Offer(new StripTile(Caption(count)) { Style = style with { States = [] } }), Step(1, "+"));
             });
         }
 
@@ -272,8 +241,8 @@ internal static class ArchMenu {
         };
     }
 
-    private static StripTile Choice(Key key, double width, Readout name, Readout help, Option<StateEdit> edit, WidgetStyle style, bool selected = false)
-        => new(width, name) {
+    private static StripTile Choice(Key key, Readout name, Readout help, Option<StateEdit> edit, WidgetStyle style, bool selected = false)
+        => new(name) {
             Input = edit.Match<PartInput>(Some: static run => new PartInput.Press(run), None: static () => new PartInput.Passive()),
             Help = help, Key = key, UnderlineInset = Conversions.Present(selected, 0d),
             Highlight = WidgetStyleSheet.Tint(GuideDrawing.Active, edit.IsSome ? 0.12d : 0.06d),
@@ -282,7 +251,7 @@ internal static class ArchMenu {
 
     // --- [ACTIONS]
 
-    private static Seq<Offer> Actions(WidgetState<ArchState> state, SolvedTheme theme, StateEdit close, double size, double pad) {
+    private static Seq<Offer> Actions(WidgetState<ArchState> state, StateEdit close, double size) {
         ArchState current = state.Value;
         bool stone = current.Arch.Ring.IsSome;
         bool keyed = current.Stone.Keystone;
@@ -298,12 +267,12 @@ internal static class ArchMenu {
         bool cut = placed && !WallOpening.Cuts.CutBy(state.Document, current.Owner, current.Arch).IsEmpty;
 
         StripTile Action(Key key, string name, string help, Option<string> reason, StateEdit edit, Func<Scalar, Widget> preview)
-            => Choice(key, 2d * pad + WidthOf(theme, name, style), name, reason.IfNone(help), Conversions.Present(reason.IsNone, edit), style) with {
+            => Choice(key, name, reason.IfNone(help), Conversions.Present(reason.IsNone, edit), style) with {
                 Preview = reason.IsNone ? preview : static _ => Widget.Empty,
             };
 
         Offer Change(Property<ArchState> property, string name, string help, Option<string> reason, Func<ArchState, Fin<ArchState>> change)
-            => Edit(state, theme, style, pad, property.Key, name, help, change, stay: false, reason);
+            => Edit(state, style, property.Key, name, help, change, stay: false, reason);
 
         bool keep = placed && (cut || state.Targets.Tail.Exists(held => !WallOpening.Cuts.CutBy(state.Document, held.Owner, held.Arch).IsEmpty));
         Option<string> split = Requires("Every selected arch needs stones");

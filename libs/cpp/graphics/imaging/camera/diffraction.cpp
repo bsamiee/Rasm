@@ -1,14 +1,21 @@
 #include "diffraction.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
+#include <iterator>
+#include <limits>
 #include <numbers>
 #include <ranges>
+#include <span>
+#include <vector>
 
 #include "aperture.h"
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/kernel.h"
@@ -34,6 +41,17 @@ using scheduling::within;
 struct Sampling {
     std::uint32_t pupil;
     std::uint32_t finer;
+};
+
+struct Edge {
+    packed_float2 segment;
+    packed_float2 middle;
+};
+
+struct Ray {
+    float angle;
+    float share;
+    std::uint32_t edge;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -78,6 +96,102 @@ auto transformed(Plan& plan, const imaging_diffraction& diffraction, Resource wa
         {.resources = {waves}, .records = {Record{diffraction}, Record{along}}});
 }
 
+// --- [ROWS]
+
+auto opening_of(const imaging_diffraction& diffraction) -> imaging_iris_boundary {
+    auto iris = diffraction.iris;
+    iris.circumradius = imaging_iris_circumradius(iris.blades, iris.roundness);
+    iris.squeeze = 1.0F;
+    return imaging_iris_bounds(iris);
+}
+
+auto edges_of(const imaging_iris_boundary& boundary, std::uint32_t count) -> std::vector<Edge> {
+    return std::views::indices(count) | std::views::transform([&](std::uint32_t index) {
+        const auto from = imaging_iris_corner(boundary, index, count);
+        const auto to = imaging_iris_corner(boundary, index + 1U, count);
+        return Edge{.segment = {to.x - from.x, to.y - from.y}, .middle = {0.5F * (from.x + to.x), 0.5F * (from.y + to.y)}};
+    }) | std::ranges::to<std::vector>();
+}
+
+auto rays_of(const imaging_iris_boundary& boundary) -> std::vector<Ray> {
+    constexpr auto half_turn = std::numbers::pi_v<float>;
+    const bool round = boundary.sector == 0.0F;
+    const auto count = round ? std::uint32_t{imaging_diffraction_ray_limit} : static_cast<std::uint32_t>(imaging_iris_blades(boundary.iris));
+    const auto ways = round || (boundary.nearby == 0 && count % 2U == 0U) ? count : 2U * count;
+    const auto most = std::min(ways, std::uint32_t{imaging_diffraction_ray_limit});
+    const auto edges = edges_of(boundary, count);
+    auto rays = std::views::indices(most) | std::views::transform([&](std::uint32_t index) {
+        const auto way = index * ways / most;
+        const auto edge = way % count;
+        const auto facing = round ? 2.0F * half_turn * (static_cast<float>(edge) + 0.5F) / static_cast<float>(count) : imaging_iris_facing(boundary, static_cast<std::int32_t>(edge));
+        const auto& side = edges[edge].segment;
+        return Ray{.angle = facing + (way < count ? 0.0F : half_turn), .share = std::hypot(side.x, side.y), .edge = boundary.nearby > 0 ? edge : 0U};
+    }) | std::ranges::to<std::vector>();
+    const auto whole = std::ranges::fold_left(rays, 0.0F, [](float held, const Ray& ray) static { return held + ray.share; });
+    std::ranges::for_each(rays, [whole](Ray& ray) { ray.share /= whole; });
+    return rays;
+}
+
+auto profiled(const std::vector<Ray>& rays) -> std::vector<std::uint32_t> {
+    auto edges = rays | std::views::transform(&Ray::edge) | std::ranges::to<std::vector>();
+    std::ranges::sort(edges);
+    const auto repeated = std::ranges::unique(edges);
+    edges.erase(repeated.begin(), repeated.end());
+    return edges;
+}
+
+auto power_along(const std::vector<Edge>& edges, const packed_float2& way, float obstruction, float frequency) -> float {
+    const auto sum = [&](float turned) {
+        return std::ranges::fold_left(edges, packed_float2{}, [&](packed_float2 held, const Edge& edge) {
+            const auto phase = turned * (way.x * edge.middle.x + way.y * edge.middle.y);
+            const auto half = 0.5F * turned * (way.x * edge.segment.x + way.y * edge.segment.y);
+            const auto light = (way.x * edge.segment.y - way.y * edge.segment.x) * (half == 0.0F ? 1.0F : std::sin(half) / half);
+            return packed_float2{held.x + light * std::cos(phase), held.y - light * std::sin(phase)};
+        });
+    };
+    const auto open = sum(frequency);
+    const auto hidden = obstruction > 0.0F ? sum(obstruction * frequency) : packed_float2{};
+    const auto real = (open.x - obstruction * hidden.x) / frequency;
+    const auto imaginary = (open.y - obstruction * hidden.y) / frequency;
+    return real * real + imaginary * imaginary;
+}
+
+auto profile_along(const imaging_diffraction& diffraction, const std::vector<Edge>& edges, float angle, float step, std::uint32_t taps) -> std::vector<packed_float4> {
+    constexpr packed_float3 daylight{0.65628F, 0.54607F, 0.48613F};
+    const auto& bands = diffraction.bands.x > 0.0F ? diffraction.bands : daylight;
+    const packed_float2 way{std::cos(angle), std::sin(angle)};
+    const auto landed = [&](float length) {
+        const auto ring = diffraction.radius * diffraction.scale * (1.0F + diffraction.dispersion * (length / airy_wavelength - 1.0F));
+        auto light = std::views::indices(taps)
+                     | std::views::transform([&](std::uint32_t index) { return power_along(edges, way, diffraction.iris.obstruction, airy_zero / ring * step * (static_cast<float>(index) + 0.5F)); })
+                     | std::ranges::to<std::vector>();
+        const auto whole = std::max(std::ranges::fold_left(light, 0.0F, std::plus{}), std::numeric_limits<float>::min());
+        std::ranges::for_each(light, [whole](float& energy) { energy /= whole; });
+        return light;
+    };
+    const std::array colors{landed(bands.x), landed(bands.y), landed(bands.z)};
+    return std::views::indices(taps)
+           | std::views::transform([&](std::uint32_t index) { return packed_float4{colors[0][index], colors[1][index], colors[2][index], step * (static_cast<float>(index) + 0.5F)}; })
+           | std::ranges::to<std::vector>();
+}
+
+auto rows_of(const imaging_diffraction& diffraction, float reach, std::uint32_t taps, float share) -> std::vector<packed_float4> {
+    const auto boundary = opening_of(diffraction);
+    const auto rays = rays_of(boundary);
+    const auto profiles = profiled(rays);
+    const auto edges = edges_of(boundary, imaging_iris_parts(boundary, airy_zero * boundary.iris.circumradius * reach / imaging_diffraction_narrowest(diffraction)));
+    const auto step = reach / static_cast<float>(std::max(taps, 1U));
+    auto rows = profiles
+                | std::views::transform([&](std::uint32_t edge) { return profile_along(diffraction, edges, imaging_iris_facing(boundary, static_cast<std::int32_t>(edge)), step, taps); })
+                | std::views::join
+                | std::ranges::to<std::vector>();
+    std::ranges::transform(rays, std::back_inserter(rows), [&](const Ray& ray) {
+        const auto profile = std::ranges::distance(profiles.begin(), std::ranges::lower_bound(profiles, ray.edge));
+        return packed_float4{std::cos(ray.angle) * diffraction.iris.squeeze, std::sin(ray.angle), share * ray.share, static_cast<float>(profile)};
+    });
+    return rows;
+}
+
 // --- [PLANS]
 
 auto planned(imaging_diffraction diffraction, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -119,6 +233,19 @@ auto planned(imaging_diffraction diffraction, const scheduling_request& request)
         });
 }
 
+}
+
+extern "C" auto imaging_diffraction_viewed(const imaging_diffraction* diffraction) noexcept -> imaging_diffraction_view {
+    const auto rays = rays_of(opening_of(*diffraction));
+    return {.rays = static_cast<std::uint32_t>(rays.size()), .profiles = static_cast<std::uint32_t>(profiled(rays).size()), .taps = 0U, .threshold = 0.0F};
+}
+
+extern "C" auto imaging_diffraction_rows_write(const imaging_diffraction* diffraction, const imaging_diffraction_view* view, float reach, float share, packed_float4* rows, std::size_t count) noexcept
+    -> std::size_t {
+    const auto written = rows_of(*diffraction, reach, view->taps, share);
+    const auto room = data::outcomes::borrowed(rows, count);
+    std::ranges::copy(std::span{written}.first(std::min(room.size(), written.size())), room.begin());
+    return written.size();
 }
 
 extern "C" auto imaging_diffraction_plan(const imaging_diffraction* diffraction, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept

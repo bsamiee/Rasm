@@ -245,23 +245,16 @@ private:
         return jm.x <= 0.0F || jm.y <= 0.0F || jm.x > limit_j ? float2(metal::max(jm.x, 0.0F), 0.0F) : compressed();
     }
 
-    template <typename Margin>
-    static auto root_of(const Margin margin, const float2 span) -> float {
-        const float2 found = fold(Steps<uint(FLT_MANT_DIG)>(), span, [&](const uint, const float2 held) {
-            const float middle = 0.5F * (held.x + held.y);
-            return margin(middle) > 0.0F ? float2(middle, held.y) : float2(held.x, middle);
-        });
-        return 0.5F * (found.x + found.y);
-    }
+    static constexpr constant uint halvings = FLT_MANT_DIG;
 
     auto reach_limit(const float hue) const -> float {
         const float achromatic = metal::fast::powr(limit_j / imaging_aces_reference, 1.0F / gamma);
         const float2 direction = hue_axis(hue);
-        const auto least = [&](const float m) {
+        const auto within = [&](const float m) {
             const float3 rgb = to_rgb(reach_from_cone, float3(achromatic, m * direction));
-            return metal::min3(rgb.r, rgb.g, rgb.b);
+            return metal::min3(rgb.r, rgb.g, rgb.b) > 0.0F;
         };
-        return root_of(least, float2(0.0F, 1300.0F));
+        return bisected<halvings>(Bisection<float>{0.0F, 1300.0F}, within).middle();
     }
 
     auto hull_gamma_inverse(const float2 cusp, const float2 direction) const -> float {
@@ -270,7 +263,7 @@ private:
             return projection_of(float2(j, cusp.y), j, cusp);
         };
         const metal::array<float3, 5> projections{{projected(0.01F), projected(0.1F), projected(0.5F), projected(0.8F), projected(0.99F)}};
-        const auto shortfall = [&](const float candidate) {
+        const auto short_of = [&](const float candidate) {
             const float inverse = 1.0F / candidate;
             const auto peak = [&](const uint index, const float held) {
                 const float3 projection = projections[index];
@@ -279,9 +272,9 @@ private:
                 return metal::min(held, metal::max3(rgb.r, rgb.g, rgb.b));
             };
             const float lowest = fold(Steps<5U>(), float(INFINITY), peak, [&](const float held) { return held >= ceiling; });
-            return 1.0F - lowest / ceiling;
+            return lowest < ceiling;
         };
-        return 1.0F / root_of(shortfall, float2(1e-5F, 5.2F));
+        return 1.0F / bisected<halvings>(Bisection<float>{1e-5F, 5.2F}, short_of).middle();
     }
 
     auto cusp_at(const float hue) const -> float3 {
@@ -294,11 +287,11 @@ private:
         });
         const float3 low = corner(above - 1U);
         const float3 high = corner(above);
-        const auto remaining = [&](const float share) {
+        const auto ahead = [&](const float share) {
             const float turn = hue - placed(metal::mix(low, high, share)).z;
-            return turn - imaging_aces_hues * metal::rint(turn / imaging_aces_hues);
+            return turn - imaging_aces_hues * metal::rint(turn / imaging_aces_hues) > 0.0F;
         };
-        const float share = root_of(remaining, float2(0.0F, 1.0F));
+        const float share = bisected<halvings>(Bisection<float>{0.0F, 1.0F}, ahead).middle();
         const float2 cusp = placed(metal::mix(low, high, share)).xy * float2(1.0F, 1.0F + 0.27F * smooth_cusps);
         return float3(cusp, hull_gamma_inverse(cusp, hue_axis(hue)));
     }

@@ -41,19 +41,19 @@
             ]
         },
         "seven_segments": {
-            "source": "Proportions estimated",
-            "aspect": 1.4,
-            "slant": 0.17,
+            "source": "Kingbright SC56-11, a digit of 14.22 by 8 mm in a package of 12.7 by 19.05 mm, segments and point of 1.5 mm, slant of 8 degrees. Lengths along the segments and the place of the point read off its drawing",
+            "aspect": 1.5,
+            "slant": 0.1396,
             "indexed": 1,
             "apertures": [
-                { "center": [0.5, 0.22], "half_extent": [0.19, 0.042], "corner": 0.019 },
-                { "center": [0.735, 0.46], "half_extent": [0.042, 0.19], "corner": 0.019 },
-                { "center": [0.735, 0.94], "half_extent": [0.042, 0.19], "corner": 0.019 },
-                { "center": [0.5, 1.18], "half_extent": [0.19, 0.042], "corner": 0.019 },
-                { "center": [0.265, 0.94], "half_extent": [0.042, 0.19], "corner": 0.019 },
-                { "center": [0.265, 0.46], "half_extent": [0.042, 0.19], "corner": 0.019 },
-                { "center": [0.5, 0.7], "half_extent": [0.19, 0.042], "corner": 0.019 },
-                { "center": [0.9, 1.19], "half_extent": [0.05, 0.05], "corner": 0.05 }
+                { "center": [0.5, 0.249], "half_extent": [0.193, 0.059], "corner": 0.019 },
+                { "center": [0.756, 0.4995], "half_extent": [0.059, 0.23], "corner": 0.019 },
+                { "center": [0.756, 1.0005], "half_extent": [0.059, 0.23], "corner": 0.019 },
+                { "center": [0.5, 1.251], "half_extent": [0.193, 0.059], "corner": 0.019 },
+                { "center": [0.244, 1.0005], "half_extent": [0.059, 0.23], "corner": 0.019 },
+                { "center": [0.244, 0.4995], "half_extent": [0.059, 0.23], "corner": 0.019 },
+                { "center": [0.5, 0.75], "half_extent": [0.193, 0.059], "corner": 0.019 },
+                { "center": [0.9, 1.24], "half_extent": [0.059, 0.059], "corner": 0.059 }
             ]
         },
         "fourteen_segments": {
@@ -226,8 +226,8 @@
         },
         "digits_red": {
             "title": "Red digits",
-            "source": "Digits of half an inch. The rest estimated",
-            "screen": { "face": { "size": [0.0762, 0.01778], "bezel": 0.004, "frame": [0.02, 0.02, 0.02], "gloss": 0.04, "glass": "cover" }, "rate": 60.0, "pitch": 0.0127, "layout": "seven_segments" },
+            "source": "Six digits of the Kingbright SC56-11, 14.22 mm high. The rest estimated",
+            "screen": { "face": { "size": [0.0762, 0.01905], "bezel": 0.004, "frame": [0.02, 0.02, 0.02], "gloss": 0.04, "glass": "cover" }, "rate": 60.0, "pitch": 0.0127, "layout": "seven_segments" },
             "phosphor": { "primaries": { "white": [0.697, 0.303] } },
             "cells": { "emission": 1.0, "falloff": 0.8, "reflector": [0.01, 0.008, 0.008], "dye": [5.0, 4.0, 4.0] }
         },
@@ -245,8 +245,8 @@
             "cells": { "levels": 4.0, "gamma": 1.0, "wash": 0.35, "reflective": 1, "reflector": [0.42, 0.45, 0.1], "dye": [0.05, 0.11, 0.07], "gap": 0.0007, "penumbra": 0.12, "response": { "rise": [0.05, 0.05, 0.05], "fall": [0.09, 0.09, 0.09] } }
         },
         "calculator": {
-            "source": "Digits of half an inch. The rest estimated",
-            "screen": { "face": { "size": [0.0889, 0.01778], "bezel": 0.004, "frame": [0.02, 0.02, 0.02], "gloss": 0.04, "glass": { "index": 1.52 } }, "leak": 0.03, "pitch": 0.0127, "layout": "seven_segments" },
+            "source": "Seven digits in the proportions of seven_segments. The rest estimated",
+            "screen": { "face": { "size": [0.0889, 0.01905], "bezel": 0.004, "frame": [0.02, 0.02, 0.02], "gloss": 0.04, "glass": { "index": 1.52 } }, "leak": 0.03, "pitch": 0.0127, "layout": "seven_segments" },
             "cells": { "wash": 0.2, "reflective": 1, "reflector": [0.42, 0.46, 0.37], "dye": [0.03, 0.035, 0.03], "gap": 0.0008, "penumbra": 0.1 }
         },
         "carta": {

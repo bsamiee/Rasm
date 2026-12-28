@@ -13,6 +13,8 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/motion.h"
+#include "restoration.h"
+#include "restoration.hpp"
 
 namespace graphics::imaging {
 
@@ -29,6 +31,7 @@ using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
+using scheduling::standing_whole;
 using scheduling::supplies;
 using scheduling::texels;
 using scheduling::within;
@@ -60,7 +63,7 @@ auto carried(const Picture_repair& settings, const scheduling_request& request) 
     const auto& search = settings.search;
     const auto stated = static_cast<double>(repair_most_donors - settings.searches);
     return sized(request).and_then([&] { return every(supplies(request, imaging_repair_role_picture, "picture"), supplies(request, imaging_repair_role_holes, "holes")); }).and_then([&] {
-        return every(within_limits(settings, settings.repair.black, settings.widest, settings.rounds, search.radius),
+        return every(within_limits(settings, settings.repair.black, settings.widest, settings.rounds, search.radius, settings.grain),
             within("repair.donors", settings.repair.donors, 0.0, stated),
             within("search.along", std::hypot(search.along.x, search.along.y), settings.searches != 0U ? 0.999 : 0.0, 1.001));
     });
@@ -148,6 +151,19 @@ auto found_places(Plan& plan, const Picture_repair& settings, const Spread& spre
     return {.places = places, .reach = told ? around(texels(settings.widest + std::ldexp(static_cast<float>(search.radius), static_cast<int>(coarsest)))) : everywhere};
 }
 
+// --- [GRAIN]
+
+auto grain_sizes(Plan& plan, const Repair_grain& grain, Resource picture) -> Resource {
+    const auto measured = [&] {
+        const auto stated = grain.sizes != 0U ? grain.sizes : std::uint32_t{noise_most_sizes};
+        const auto sizes = std::min(stated, most_levels(plan.picture(scheduling_format_any)));
+        return noise_seen(plan, {.reduction = {.measured = 1U}, .measurement = grain.measurement, .levels = sizes}, picture, imaging_repair_role_noise).profile;
+    };
+    const auto row = plan.holds(imaging_repair_role_noise) ? plan.supplied(imaging_repair_role_noise, standing_whole(plane(scheduling_format_any, 0U, 0U))) : measured();
+    return plan.run(
+        {.function = "imaging_grain_sizes", .grid = {1U, 1U, 1U}, .group = {1U, 1U, 1U}}, standing_whole(plane(scheduling_format_rgba32_float, 1U + noise_most_sizes, 1U)), {.resources = {row}});
+}
+
 // --- [PICTURE]
 
 auto planned(const Picture_repair& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -159,11 +175,14 @@ auto planned(const Picture_repair& settings, const scheduling_request& request) 
         auto smooth = settings.repair;
         smooth.donors = 0U;
         const Donors alone{.repair = smooth, .images = {}, .reach = {}};
+        const auto grain = settings.grain.amount > 0.0F || plan.wants(imaging_repair_role_noise) ? grain_sizes(plan, settings.grain, picture) : Resource::none;
+        const Repair_grain_pass laid{.amount = settings.grain.amount, .seed = settings.search.seed, .origin = settings.origin};
         const auto repaired = [&](const Donors& donors, Resource source, Resource marks, Resource before, bool last) {
             const auto spread = spread_out(plan, donors, source, marks, differences, settings.widest);
             auto reads = compared(donors, source, marks);
             reads.resources.resize(2U + 2U * std::size_t{repair_most_donors});
-            reads.resources.append_range(std::vector{spread.joined.front(), before});
+            reads.resources.append_range(std::vector{spread.joined.front(), before, last && settings.grain.amount > 0.0F ? grain : Resource::none});
+            reads.records.emplace_back(laid);
             const auto evidence = as_role(imaging_repair_role_evidence, plan.picture(scheduling_format_rgba16_float));
             const std::vector finished{as_role(imaging_repair_role_repaired, plan.picture(scheduling_format_any)), plan.wants(imaging_repair_role_evidence) ? evidence : scheduling_resource{}};
             const std::vector outputs = last ? finished : std::vector{plan.picture(scheduling_format_rgba32_float), plan.picture(scheduling_format_rgba16_float)};

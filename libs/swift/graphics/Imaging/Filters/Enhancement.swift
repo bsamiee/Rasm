@@ -1,11 +1,14 @@
 public import ImagingLayout
-internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
 // --- [EDGES] ---------------------------------------------------------------------------
 
-extension Edge_matte: SingleImageKernel { public static let function = "imaging_edge_matte" }
+extension Edge_matte {
+    public func plan(of picture: any MTLTexture, into matte: any MTLTexture) -> Pass.Plan {
+        Pass.Plan(unsafe imaging_edge_matte_plan, self, reading: [imaging_edge_matte_role.picture: .texture(picture)], writing: [.matte: .texture(matte)], library: .imaging)
+    }
+}
 
 // --- [PLANES] --------------------------------------------------------------------------
 

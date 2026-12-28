@@ -7,7 +7,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/strands.h"
+#include "graphics/materials/fibers/strands.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -105,6 +105,19 @@ typedef struct SUBJECT(age) material_strand_break {
 #endif
 } material_strand_break;
 
+// --- [SKIN]
+
+typedef struct SUBJECT(age) material_strand_skin {
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Mean distance between the cracks across a skin of metal or lacquer on a strand, 0 for a whole one") USUAL(0.0001F, 0.0005F);
+    float gap PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width a crack stands open, which shows the core") USUAL(0.0F, 0.0001F);
+    float tilt PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the slope along the strand of the scales between them") USUAL(0.02F, 0.2F);
+#ifdef __METAL_VERSION__
+    auto bared() const -> float { return spacing > 0.0F ? metal::saturate(gap / spacing) : 0.0F; }
+
+    MEANING("The scale of a strand at a distance along it that runs this way") auto at(Dual<2> along, uint key, float round, float pixel) const -> struct Skin_scale;
+#endif
+} material_strand_skin;
+
 // --- [YARN]
 
 typedef struct SUBJECT(form) material_yarn {
@@ -124,6 +137,7 @@ typedef struct SUBJECT(form) material_yarn {
         "Depth worn from the exposed crest of a yarn. It thins, parts by its breaking or once its whole thickness is gone, and at twice that the pieces left between its crests have fallen out")
         USUAL(0.0F, 0.0001F);
     material_strand_break breaking MEANING("How the yarn gives way where it is worn through or cut");
+    material_strand_skin skin MEANING("Cracks across the metal or lacquer it wears, over the core");
     material_fiber fiber;
     float diameter PARAMETER(parameter_unit_meter, 0.00001F, 0.05F, "Mean diameter of the round, unpressed yarn") USUAL(0.0001F, 0.003F);
     uint32_t plies PARAMETER(parameter_unit_one, 0, material_yarn_plies, "Strands twisted into the yarn, a single one below 2");
@@ -243,6 +257,16 @@ struct Yarn_path {
     }
 };
 
+struct Skin_scale {
+    Dual<2> rise = 0.0F;
+    float bared MEANING("Share of the pixel that sees through a crack") = 0.0F;
+};
+
+struct Yarn_flank {
+    float sunk MEANING("Meters its face lies below the one that ends at its widest place") = 0.0F;
+    float2 aside MEANING("Meters it lies beside the place that shows it") = 0.0F;
+};
+
 struct Yarn_section {
     Dual<2> height;
     float cover;
@@ -259,6 +283,7 @@ struct Yarn_section {
     float3 slub_color;
     float streak;
     float shade;
+    float bared;
     float along;
     Dual<2> radius;
     float fiber MEANING("Thickness over which it passes above or below another");
@@ -266,6 +291,7 @@ struct Yarn_section {
     float end_face;
     uint ply;
     uint key;
+    Yarn_flank flank{};
     float exposed MEANING("Share of its width in sight where it is a mean over a strip, 0 for a section at one place") = 0.0F;
 
     auto area() const -> Dual<2> { return {cover, edge}; }
@@ -449,6 +475,27 @@ struct Yarn_slub {
     return yarn.plies > 1U ? girth / (1.0F + girth) : 1.0F;
 }
 
+inline auto material_strand_skin::at(const Dual<2> along, const uint key, const float round, const float pixel) const -> Skin_scale {
+    constexpr float strayed = 0.5F;
+    const auto cracked = [&]() -> Skin_scale {
+        const Lattice_repeat scales = Lattice_repeat::fitted(float2(round, 0.0F), float2(spacing));
+        const auto drawn = [&](const float number) { return unit_draws(scales.key(float2(number, 0.0F), key, 23U)).xy; };
+        const auto crack = [&](const float number) { return number + strayed * (drawn(number).x - 0.5F); };
+        const float place = along.value / scales.pitch.x;
+        const float cell = metal::floor(place);
+        const float2 near(crack(cell), crack(cell + 1.0F));
+        const float own = cell - float(place < near.x) + float(place > near.y);
+        const float2 ends(crack(own), crack(own + 1.0F));
+        const float seen = frequency_clamp(pixel / spacing);
+        const float blur = metal::max(pixel, 0.01F * spacing);
+        const float away = metal::min(place - ends.x, ends.y - place) * spacing;
+        const float open = metal::saturate((0.5F * gap - away) / blur + 0.5F) * metal::min(gap / blur, 1.0F);
+        const Dual<2> scale = (along - 0.5F * (ends.x + ends.y) * scales.pitch.x) * (tilt * normal_quantile(drawn(own).y));
+        return {scale * seen + hidden(along, tilt * tilt, seen), metal::mix(bared(), open, seen)};
+    };
+    return spacing > 0.0F ? cracked() : Skin_scale{};
+}
+
 static inline auto whole_turns(const float twist, const float round) -> float { return round > 0.0F ? metal::rint(twist * round) / round : twist; }
 
 MEANING("Section of a yarn at the place its path is measured from, or its mean over a strip this wide across it") [[gnu::always_inline]] static inline auto yarn_section(
@@ -466,7 +513,7 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
     const Dual<2> pixel = path.projected_width.value > 0.0F ? path.projected_width : strand_width(reached.value > 0.0F ? reached : across, footprint);
     const Dual<2> fringe = max(mix(1.0F, yarn.looseness, kept) * radius, max(pixel, 0.5F * yarn.fiber.diameter));
 
-    const auto spun = [&]() -> Yarn_section {
+    const auto spun = [&]() __attribute__((always_inline)) -> Yarn_section {
         const float end_face = path.end_face();
         const Dual<2> squash = path.flatness * (1.0F - end_face) / sqrt(thickness);
         const Dual<2> rim = fiber_edge_radius(fringe / radius);
@@ -535,8 +582,22 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
         const Dual<2> standing = path.lift + squash * elevation * ply.outline;
         const Dual<2> worn = max(min(yarn.abrasion * path.crest * (1.0F - squared(v)), 0.5F * path.radius), standing - path.limit);
         const Lattice_repeat streaks = Lattice_repeat::fitted(float2(round, 0.0F), float2(yarn.streak_length));
+        const auto turned_under = [&]() -> Yarn_flank {
+            constexpr float rim_share = 0.12F;
+            constexpr float lowest = 0.6F;
+            const float bent = metal::max(yarn.fullness, 2.0F);
+            const float shown = metal::length(float2(u.value, v.value));
+            const float brink = metal::sqrt(1.0F - metal::powr(1.0F - rim_share, bent));
+            const float past = metal::saturate((shown - 1.0F + rim_share) / rim_share);
+            const float level = metal::mix(brink, -lowest, past);
+            const float resolved = frequency_clamp(pixel.value / (2.0F * rim_share * radius.value)) * (1.0F - end_face) * ply.coherence.value;
+            const float away = metal::powr(1.0F - level * level, 1.0F / bent) - shown;
+            const float2 outward = (u.value * path.heading + v.value * float2(-path.heading.y, path.heading.x)) / metal::max(shown, FLT_EPSILON);
+            return past > 0.0F ? Yarn_flank{resolved * (squash * radius * (dome - level)).value, (resolved * radius.value * away) * outward} : Yarn_flank{};
+        };
+        const Skin_scale scale = yarn.skin.at(distance, path.key, round, metal::length(distance.slope * footprint));
         return {
-            .height = standing,
+            .height = standing + scale.rise,
             .cover = coverage.value,
             .edge = coverage.slope,
             .fibers = fibers,
@@ -551,13 +612,15 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
             .slub_color = safe_div(slub.color, float3(slub.share)),
             .streak = yarn.streaks > 0.0F ? Strand_sway::drawn(branch(path.key, 5U + ply.index), distance.value / streaks.pitch.x, int(streaks.count.x)).value.x : 0.0F,
             .shade = changes.value.z,
+            .bared = scale.bared,
             .along = path.along.value,
             .radius = path.radius,
             .fiber = yarn.fiber.diameter,
             .projected_run = run,
             .end_face = end_face,
             .ply = ply.index,
-            .key = path.key
+            .key = path.key,
+            .flank = turned_under()
         };
     };
     const auto averaged = [&]() __attribute__((always_inline)) -> Yarn_section {
@@ -790,10 +853,11 @@ template <typename Gathered>
     const float2 aside(-heading.y, heading.x);
     const float lay = 0.25F * M_PI_F * M_PI_F * yarn.diameter * (yarn.ply_twist + yarn.twist * ply_radius(yarn));
     const float rounded = yarn_rounding(yarn, 1.0F - compression, exposed);
-    const float3 color = average_yarn_color(yarn, dyed);
+    const float3 color = metal::mix(average_yarn_color(yarn, dyed), float3(yarn.core), yarn.skin.bared());
+    const float scaled = yarn.skin.spacing > 0.0F ? yarn.skin.tilt * yarn.skin.tilt : 0.0F;
     const Cloth_sample level =
         Cloth_sample::lying(yarn.fiber, color, metal::normalize(float3(heading + lay * aside, 0.0F)), float3(0.0F, 0.0F, 1.0F), height, 0.5F * yarn.fiber.roundness * yarn.fiber.roundness, 0U);
-    return with<&Cloth_sample::power>(level, level.power + rounded * float3(aside * aside, aside.x * aside.y));
+    return with<&Cloth_sample::power>(level, level.power + rounded * float3(aside * aside, aside.x * aside.y) + scaled * float3(heading * heading, heading.x * heading.y));
 }
 
 // --- [SHADING]
@@ -822,7 +886,7 @@ template <typename Gathered>
         const float variances = metal::saturate(bundles.variance) + finest.value * finest.value / 3.0F;
         const float mottle = fiber.mottle * fibers.coherence.value;
         const float tone = yarn.shade * (section.shade - 0.5F * yarn.shade) + mottle * (bundles.tone + finest.value * fine.tone - 0.5F * mottle * variances);
-        const float3 color = mixed * metal::exp(tone);
+        const float3 color = metal::mix(mixed * metal::exp(tone), float3(yarn.core), section.bared);
 
         const Dual<2> height = smooth + fibers.coherence * (bundles.rise + finest * fine.rise);
         const float3 normal = slope_normal(height.slope);
@@ -840,9 +904,11 @@ template <typename Gathered>
         const Cloth_sample seen = average_yarn_appearance(rubbed, toned, section.heading, smooth, 1.0F - section.fiber / section.radius.value, section.exposed);
         return with<&Cloth_sample::element>(seen, section.key);
     };
-    return section.exposed > 0.0F  ? averaged()
-           : fiber.diameter > 0.0F ? fibered()
-                                   : Cloth_sample::lying(fiber, 0.0F, float3(section.heading, 0.0F), slope_normal(smooth.slope), smooth, 0.0F, section.key);
+    const Cloth_sample seen = section.exposed > 0.0F  ? averaged()
+                              : fiber.diameter > 0.0F ? fibered()
+                                                      : Cloth_sample::lying(fiber, 0.0F, float3(section.heading, 0.0F), slope_normal(smooth.slope), smooth, 0.0F, section.key);
+    const float level = seen.height - section.flank.sunk;
+    return with<&Cloth_sample::height, &Cloth_sample::relief, &Cloth_sample::hung>(seen, level, seen.relief + level * level - seen.height * seen.height, section.flank.aside);
 }
 
 // --- [DYES]

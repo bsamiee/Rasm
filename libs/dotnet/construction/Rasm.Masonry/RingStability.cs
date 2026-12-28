@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
+using Rasm.Geometry;
 using Rasm.Geometry.Statics;
 using SuperLinq;
 
@@ -90,6 +91,15 @@ public sealed class RingStability {
     public Seq<StoneThird> Thirds => _thirds.Value;
 
     public Seq<(BedPressure Pressure, Seq<Complex> Points)> Traces => _traces.Value;
+
+    [Description("Where the thrust meets a line drawn across the ring: its eccentricity there, -1 at the soffit and 1 at the back, and how it presses. None where it passes by")]
+    public Option<(double Eccentricity, BedPressure Pressure)> Meeting(Joint line)
+        => toSeq(Traces.Bind(run => run.Points.Zip(run.Points.Tail).Choose(pair => {
+            (Complex along, Complex apart) = (pair.Second - pair.First, pair.First - line.Intrados);
+            double turn = line.Span.Cross(along);
+            return apart.Cross(line.Span) / turn is >= -ArchProfile.Tolerance and <= 1d + ArchProfile.Tolerance
+                ? Some((Eccentricity: 2d * apart.Cross(along) / turn - 1d, run.Pressure)) : None;
+        })).OrderBy(static met => double.Abs(met.Eccentricity))).Head;
 
     private Seq<(BedPressure Pressure, Seq<Complex> Points)> Traced()
         => toSeq(Beds.Zip(Beds.Tail, static (first, last) =>

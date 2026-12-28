@@ -230,12 +230,14 @@ internal sealed class CommandScope {
     }
 
     [Description("Draws an operation into a picture of its own, as large as the size it is drawn over unless its plan decides")]
-    internal IO<Made> Operated(Node node, WorkSize over, Func<PixelExtent, Fin<PlannedOperation>> stated)
+    internal IO<Made> Operated(Node node, WorkSize over, Func<PixelExtent, Fin<PlannedOperation>> stated, bool numbers)
         => (from size in over switch { PixelExtent extent => IO.pure(extent), Picture picture => Extent(picture) }
             from operation in IO.lift(() => stated(size))
             from extent in IO.lift(() => operation.Made(size))
-            from image in Produced(node, extent, destination => Record(operation, size, destination).Map(static _ => unit))
-            select new Made(image)).Bracket();
+            from made in numbers
+                ? Numbered(node, extent, texture => Record(operation, size, new PlannedSource((IMTLResource)texture)).Map(static _ => unit)).Map(static texture => new Made(texture))
+                : Produced(node, extent, destination => Record(operation, size, destination).Map(static _ => unit)).Map(static image => new Made(image))
+            select made).Bracket();
 
     private IO<PlannedResource> Standing(uint role, PlannedSource source, bool filled = true) {
         return source switch {
@@ -389,8 +391,8 @@ internal sealed class CommandScope {
         }, plan.Writes, plan.Reads.Map(static read => (read.Role, new PlannedSource(read.Resource))).Strict()) {
             Library = plan.Library, Kept = plan.Kept, Reached = plan.Reached.Map(static read => new PlannedSource(read)).Strict(),
         };
-        return outputs is [KernelOutput.Picture { Channels: 4 } only]
-            ? Produced(node, only.Extent.IfNone(plan.Size), destination => Record(operation, plan.Size, destination).Map(static _ => unit)).Map(static image => new Made(image))
+        return outputs is [KernelOutput.Picture { Channels: 4, Extent: { IsSome: true } sized }]
+            ? Produced(node, sized.IfNone(plan.Size), destination => Record(operation, plan.Size, destination).Map(static _ => unit)).Map(static image => new Made(image))
             : from matched in IO.lift(Fault.Unless(outputs.Count == plan.Writes.Count, ImagingReason.Mismatch, (outputs.Count, plan.Writes.Count)))
               from given in outputs.MapM(Given)
               from made in Record(operation, plan.Size, given.Map(static held => held.Map(Stood).IfNone(new PlannedSource(Option<IMTLTexture>.None))).Strict())

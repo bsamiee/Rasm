@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import CoreGraphics
 package import Encoding
 package import Foundation
@@ -281,7 +282,11 @@ extension Field: Codable, SharedPart {
 
 extension JSONValue {
     internal var mentions: Set<String> {
-        Set(leaves().flatMap { place, value in [value.string].compactMap(\.self) + (place.hasPrefix("variants.") ? place.split { letter in ".[]".contains(letter) }.map { name in String(name) } : []) })
+        leaves().reduce(into: []) { (held: inout Set<String>, leaf: (place: String, value: JSONValue)) in
+            let steps: [Substring] = leaf.place.hasPrefix("variants.") ? leaf.place.split { (letter: Character) in ".[]".contains(letter) } : []
+            held.formUnion(steps.map { (step: Substring) in String(step) })
+            leaf.value.string.map { (text: String) in _ = held.insert(text) }
+        }
     }
 }
 

@@ -90,6 +90,10 @@ static inline auto uneven(const Surface_location at, const float patch, const fl
     return deviation * patch > 0.0F ? uneven(rough(at, patch_wavelength * patch, brownian, seed), deviation) : Dual<2>(1.0F);
 }
 
+MEANING("How far a cut or torn edge lies from its line, by the standard deviation of it") static inline auto ragged_edge(const Surface_location at, const float deviation, const uint seed) -> Dual<2> {
+    return deviation > 0.0F ? rough(at, 2.0F * deviation, brownian, seed) * deviation : Dual<2>();
+}
+
 inline auto material_roughness::operator()(const Surface_location at, const uint seed) const -> Dual<2> { return along(volume(at, seed), at); }
 
 inline auto material_roughness::volume(const Surface_location at, const uint seed) const -> Dual<3> {

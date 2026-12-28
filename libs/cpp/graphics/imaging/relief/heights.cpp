@@ -33,6 +33,7 @@ using graphics::imaging::region_of;
 using graphics::imaging::texels_above;
 using graphics::scheduling::as_role;
 using graphics::scheduling::every;
+using graphics::scheduling::includes;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
 using graphics::scheduling::Record;
@@ -53,9 +54,10 @@ namespace {
 auto accepted(const imaging_relief& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto [left, top, right, bottom] = region_of(asked.region, request.width, request.height);
     const bool carries = request.wanted >> std::uint32_t{imaging_relief_role_carried} != 0U;
+    const bool integrates = includes(request.held, imaging_relief_role_normals) && !includes(request.held, imaging_relief_role_heights) && !includes(request.held, imaging_relief_role_levels);
     return every(sized(request, relief_side),
         within_limits(asked, asked.domain, asked.cycles, asked.channel, asked.sky_view.slices, asked.sky_view.steps),
-        within("cycles", asked.cycles, 0U, std::max(request.width, request.height) > grid_longest_side ? 0U : std::uint32_t{imaging_poisson_cycles}),
+        within("cycles", asked.cycles, 0U, integrates && std::max(request.width, request.height) > grid_longest_side ? 0U : std::uint32_t{imaging_poisson_cycles}),
         within("region.left", left, 0.0, right - 1.0),
         within("region.top", top, 0.0, bottom - 1.0),
         within("region.right", right, 1.0, request.width),

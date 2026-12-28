@@ -144,6 +144,19 @@
             "units": { "size": [0.076, 0.076] }
         },
         "talavera_tile": { "base": "maiolica_tile", "clays": { "maiolica": { "body": { "matrix": { "body": { "color": [0.41, 0.335, 0.25] } } } } }, "units": { "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "corner": 0.006 } } },
+        "landscape_tile": {
+            "base": "maiolica_tile",
+            "source": "Tiles of Rijksmuseum BK-1955-348-B, public domain: 127 mm in joints of 8.5. Half of them show a ship and half a mill, a choice",
+            "units": {
+                "size": [0.127, 0.127],
+                "joint": [0.0085, 0.0085],
+                "tolerance": { "shift": [0.0012, 0.0012], "size": [0.001, 0.001], "turn": 0.006 },
+                "lots": [
+                    { "name": "ship", "share": 0.5 },
+                    { "name": "mill", "share": 0.5 }
+                ]
+            }
+        },
         "haft_rangi_tile": { "base": "maiolica_tile", "units": "large_tile" },
         "mended_haft_rangi_tile": {
             "base": "haft_rangi_tile",
@@ -397,6 +410,376 @@
             "hurst": 0.6,
             "seed": 87
         },
+        "landscape_washes": {
+            "source": "A coast under clouds, drawn for this library after the manner of the Dutch landscape tiles of Rijksmuseum BK-1955-348-A and B, public domain: broad pale washes for clouds, hills and water, then trees and a shore, then fine dark strokes. No tile was copied",
+            "shape": {
+                "field": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "base": "petal", "shape": { "first": [0.012, -0.047, 0.012, -0.047], "second": [0.0075, 0.0075, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.022, -0.051, 0.022, -0.051], "second": [0.009, 0.009, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.033, -0.046, 0.033, -0.046], "second": [0.0085, 0.0085, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.043, -0.042, 0.043, -0.042], "second": [0.006, 0.006, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.006, -0.04, 0.05, -0.039], "second": [0.0032, 0.0024, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.045, -0.036, -0.045, -0.036], "second": [0.005, 0.005, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.037, -0.039, -0.037, -0.039], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.029, -0.035, -0.029, -0.035], "second": [0.005, 0.005, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.024, 0.012, 0.082, 0.003], "second": [0.0022, 0.0075, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.026, 0.0335, 0.008, 0.0335], "second": [0.0008, 0.0004, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.01, 0.0385, 0.022, 0.0385], "second": [0.001, 0.0005, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.002, 0.044, 0.03, 0.044], "second": [0.0008, 0.0004, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.034, 0.029, 0.066, 0.029], "second": [0.0009, 0.0004, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.066, 0.029, -0.04, 0.029], "second": [0.001, 0.0004, 0.0, 0.0] } }
+                    ]
+                },
+                "extent": [0.15, 0.15]
+            },
+            "wander": 0.0003,
+            "reach": 0.012,
+            "hurst": 0.9,
+            "shift": 0.0006,
+            "seed": 151
+        },
+        "landscape_shore": {
+            "base": "landscape_washes",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "petal", "shape": { "first": [-0.082, 0.0125, -0.012, 0.0135], "second": [0.0034, 0.0007, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.03, 0.0135, 0.082, 0.012], "second": [0.0007, 0.0034, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.068, 0.004, -0.068, 0.004], "second": [0.006, 0.006, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.0585, 0.002, -0.0585, 0.002], "second": [0.0072, 0.0072, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.049, 0.005, -0.049, 0.005], "second": [0.0055, 0.0055, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.0625, 0.0055, 0.0625, 0.0055], "second": [0.0045, 0.0045, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.0705, 0.003, 0.0705, 0.003], "second": [0.006, 0.006, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.082, 0.064, -0.028, 0.07], "second": [0.0135, 0.0045, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.028, 0.0725, 0.082, 0.0745], "second": [0.004, 0.0032, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.06, 0.05, -0.06, 0.05], "second": [0.006, 0.006, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.0505, 0.053, -0.0505, 0.053], "second": [0.0052, 0.0052, 0.0, 0.0] } }
+                    ]
+                }
+            },
+            "seed": 152
+        },
+        "landscape_strokes": {
+            "base": "landscape_washes",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [0.035, -0.004] } }, "first": [0.0024, 0.0085, 0.0, 0.0] } },
+                        { "shape": { "operation": "triangle", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, -1.0], "[2]": [0.035, -0.011] } }, "first": [0.003, 0.0066, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0275, -0.0085] } }, "first": [0.0052, 0.0036, 0.0, 0.0] } },
+                        { "shape": { "operation": "triangle", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, -1.0], "[2]": [0.0275, 0.003] } }, "first": [0.0064, 0.0021, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [-0.047, -0.0095] } }, "first": [0.0042, 0.003, 0.0, 0.0] } },
+                        { "shape": { "operation": "triangle", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, -1.0], "[2]": [-0.047, 0.0045] } }, "first": [0.0054, 0.0021, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.055, -0.056, -0.052, -0.0548], "second": [0.0002, 0.0005, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.052, -0.0548, -0.0485, -0.0566], "second": [0.0005, 0.0002, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.064, -0.048, -0.0615, -0.047], "second": [0.0002, 0.0005, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.0615, -0.047, -0.0585, -0.0486], "second": [0.0005, 0.0002, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.008, -0.03, -0.0055, -0.029], "second": [0.0002, 0.0005, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.0055, -0.029, -0.0022, -0.0306], "second": [0.0005, 0.0002, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.072, 0.0215, -0.048, 0.0215], "second": [0.0005, 0.0002, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.044, 0.025, -0.027, 0.025], "second": [0.0004, 0.0002, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.036, 0.0225, 0.062, 0.0225], "second": [0.0005, 0.0002, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.048, 0.036, 0.07, 0.036], "second": [0.0004, 0.0002, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.024, 0.047, -0.004, 0.047], "second": [0.0004, 0.0002, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.03, 0.054, 0.06, 0.054], "second": [0.0005, 0.0002, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.03, 0.066, -0.033, 0.05], "second": [0.0006, 0.0002, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.029, 0.066, -0.028, 0.048], "second": [0.0006, 0.0002, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.028, 0.0665, -0.023, 0.052], "second": [0.0006, 0.0002, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.072, 0.059, -0.042, 0.061], "second": [0.0007, 0.0003, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.068, 0.0655, -0.038, 0.067], "second": [0.0007, 0.0003, 0.0, 0.0] } }
+                    ]
+                }
+            },
+            "seed": 153
+        },
+        "ship_sails": {
+            "base": "landscape_washes",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "shape": { "operation": "triangle", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, -1.0], "[2]": [-0.0125, 0.005] } }, "first": [0.008, 0.016, -1.0, 0.0] } },
+                        { "shape": { "operation": "triangle", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, -1.0], "[2]": [0.0032, 0.008] } }, "first": [0.0055, 0.012, 1.0, 0.0] } }
+                    ]
+                }
+            },
+            "pieces": { "lot": "ship" },
+            "seed": 154
+        },
+        "ship_strokes": {
+            "base": "landscape_washes",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "petal", "shape": { "first": [0.0036, -0.0145, 0.0036, 0.0225], "second": [0.0005, 0.0007, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.0036, -0.014, 0.01, -0.0128], "second": [0.001, 0.0002, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.0095, 0.0243, 0.02, 0.0236], "second": [0.0024, 0.0018, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.0095, 0.0236, -0.0135, 0.0205], "second": [0.0008, 0.0003, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.019, 0.0228, 0.0215, 0.0195], "second": [0.001, 0.0008, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.015, 0.0195, 0.015, 0.0195], "second": [0.0011, 0.0011, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.0105, 0.0198, 0.0105, 0.0198], "second": [0.0011, 0.0011, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.006, 0.03, 0.017, 0.03], "second": [0.0006, 0.0003, 0.0, 0.0] } }
+                    ]
+                }
+            },
+            "pieces": { "lot": "ship" },
+            "seed": 155
+        },
+        "mill_wash": {
+            "base": "landscape_washes",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "petal", "shape": { "first": [0.006, 0.017, 0.006, -0.006], "second": [0.0072, 0.0044, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.009, 0.0215, 0.024, 0.0215], "second": [0.004, 0.003, 0.0, 0.0] } }
+                    ]
+                }
+            },
+            "pieces": { "lot": "mill" },
+            "seed": 156
+        },
+        "mill_strokes": {
+            "base": "landscape_washes",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "petal", "shape": { "first": [0.006, -0.0085, 0.02382, 0.00058], "second": [0.0004, 0.0004, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[0]": [0.89101, -0.45399], "[1]": [0.45399, 0.89101], "[2]": [-0.01449, 0.0087] } }, "first": [0.0065, 0.0014, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.006, -0.0085, -0.00308, 0.00932], "second": [0.0004, 0.0004, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.45399, -0.89101], "[1]": [0.89101, -0.45399], "[2]": [-0.0027, -0.00011] } }, "first": [0.0065, 0.0014, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.006, -0.0085, -0.01182, -0.01758], "second": [0.0004, 0.0004, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[0]": [-0.89101, 0.45399], "[1]": [-0.45399, -0.89101], "[2]": [-0.01151, -0.0119] } }, "first": [0.0065, 0.0014, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.006, -0.0085, 0.01508, -0.02632], "second": [0.0004, 0.0004, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[0]": [0.45399, 0.89101], "[1]": [-0.89101, 0.45399], "[2]": [-0.0233, -0.00309] } }, "first": [0.0065, 0.0014, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.006, -0.0085, 0.006, -0.0085], "second": [0.0013, 0.0013, 0.0, 0.0] } },
+                        { "shape": { "operation": "triangle", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, -1.0], "[2]": [-0.006, -0.0115] } }, "first": [0.0052, 0.003, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.002, 0.007, 0.014, 0.007], "second": [0.0007, 0.0007, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [-0.006, -0.0145] } }, "first": [0.0015, 0.003, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.019, 0.017, 0.019, 0.0135], "second": [0.0008, 0.0008, 0.0, 0.0] } }
+                    ]
+                }
+            },
+            "pieces": { "lot": "mill" },
+            "seed": 157
+        },
+        "garden_meadow": {
+            "source": "A garden drawn for this library after the manner of the panels of Isfahan in the Metropolitan Museum, 03.9a to c, public domain: a blue sky over white hills, a green meadow with a pool, a tree in turquoise with cobalt and yellow leaves between two cypresses, a border above and below. No panel was copied, and nobody sits in it",
+            "shape": {
+                "field": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, -0.325] } }, "first": [0.75, 0.08, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.53, 0.275, -0.2, 0.27], "second": [0.05, 0.035, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.24, 0.275, 0.56, 0.27], "second": [0.03, 0.05, 0.0, 0.0] } }
+                    ]
+                },
+                "extent": [1.38, 0.92]
+            },
+            "frame": "panel",
+            "wander": 0.0004,
+            "reach": 0.02,
+            "hurst": 0.9,
+            "seed": 162
+        },
+        "garden_sky": {
+            "base": "garden_meadow",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, 0.23] } }, "first": [0.75, 0.17, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.46, 0.1, -0.46, 0.1], "second": [0.27, 0.27, 0.0, 0.0] } },
+                        { "shape": { "operation": "difference" } },
+                        { "base": "petal", "shape": { "first": [0.0, 0.16, 0.0, 0.16], "second": [0.36, 0.36, 0.0, 0.0] } },
+                        { "shape": { "operation": "difference" } },
+                        { "base": "petal", "shape": { "first": [0.46, 0.1, 0.46, 0.1], "second": [0.27, 0.27, 0.0, 0.0] } },
+                        { "shape": { "operation": "difference" } },
+                        { "base": "petal", "shape": { "first": [-0.69, 0.02, -0.69, 0.02], "second": [0.16, 0.16, 0.0, 0.0] } },
+                        { "shape": { "operation": "difference" } },
+                        { "base": "petal", "shape": { "first": [0.69, 0.02, 0.69, 0.02], "second": [0.16, 0.16, 0.0, 0.0] } },
+                        { "shape": { "operation": "difference" } }
+                    ],
+                    "depth": 2
+                }
+            },
+            "seed": 161
+        },
+        "garden_cobalt": {
+            "base": "garden_meadow",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, 0.435] } }, "first": [0.75, 0.035, 0.0, 0.0] } },
+                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, -0.435] } }, "first": [0.75, 0.035, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.00788, 0.00545, -0.0025, -0.01619], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.06683, -0.06655, 0.08141, -0.08561], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.0367, 0.08019, -0.06022, 0.0754], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.05888, -0.00969, -0.05577, -0.03349], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.10065, -0.01509, -0.12417, -0.01987], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.05428, -0.12494, 0.06713, -0.14522], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.01846, -0.14583, -0.00085, -0.16008], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.0259, -0.23257, 0.02983, -0.25625], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.06599, -0.0957, 0.06788, -0.11963], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.1456, -0.12931, 0.1696, -0.12911], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.14779, -0.16707, 0.14968, -0.19099], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.15101, -0.08539, -0.15765, -0.10845], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.18867, -0.07929, -0.21214, -0.07429], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.08472, -0.10431, -0.06774, -0.12128], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.10906, -0.13322, -0.12478, -0.15135], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.01699, -0.17222, 0.01596, -0.1962], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.0228, -0.17582, -0.04679, -0.17648], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.16044, -0.08307, 0.17351, -0.06294], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.19141, -0.10069, 0.21242, -0.11231], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "base": "star", "shape": { "frame": { "rows": { "[2]": [0.3, -0.335] } }, "first": [0.022, 0.022, 6.0, 0.3], "second": [0.6, 0.0, 0.0, 0.0] } },
+                        { "base": "star", "shape": { "frame": { "rows": { "[2]": [-0.62, -0.35] } }, "first": [0.022, 0.022, 6.0, 0.3], "second": [0.6, 0.0, 0.0, 0.0] } }
+                    ]
+                }
+            },
+            "seed": 163
+        },
+        "garden_cypresses": {
+            "base": "garden_meadow",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "petal", "shape": { "first": [-0.44, 0.12, -0.44, -0.215], "second": [0.055, 0.005, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.44, 0.12, -0.44, 0.255], "second": [0.055, 0.028, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.44, 0.13, 0.44, -0.165], "second": [0.05, 0.005, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.44, 0.13, 0.44, 0.26], "second": [0.05, 0.026, 0.0, 0.0] } }
+                    ]
+                }
+            },
+            "seed": 164
+        },
+        "garden_turquoise": {
+            "base": "garden_meadow",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "petal", "shape": { "first": [0.02, 0.31, 0.0, 0.1], "second": [0.023, 0.015, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.0, 0.1, 0.05, -0.06], "second": [0.015, 0.01, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.0, 0.1, -0.1, -0.04], "second": [0.011, 0.006, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.05, -0.06, 0.02, -0.22], "second": [0.01, 0.004, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.05, -0.06, 0.17, -0.17], "second": [0.008, 0.004, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.1, -0.04, -0.2, -0.1], "second": [0.006, 0.003, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.1, -0.04, -0.095, -0.18], "second": [0.006, 0.003, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.036, -0.135, -0.03, -0.2], "second": [0.006, 0.003, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.105, -0.11, 0.205, -0.085], "second": [0.006, 0.003, 0.0, 0.0] } },
+                        { "base": "ring", "shape": { "frame": { "rows": { "[2]": [-0.245, -0.345] } }, "first": [0.12, 0.028, 2.0, 0.0] } }
+                    ]
+                }
+            },
+            "seed": 165
+        },
+        "garden_yellow": {
+            "base": "garden_meadow",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "shape": { "operation": "repeated", "frame": { "rows": { "[0]": [0.115, 0.0], "[1]": [0.0, 0.86], "[2]": [0.0575, 0.43] } }, "second": [1.0, 0.0, 1.0, 0.0] } },
+                        { "base": "ring", "shape": { "frame": { "rows": { "[2]": [-0.0575, -0.43] } }, "first": [0.036, 0.013, 1.4, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.0549, -0.00913, 0.07575, -0.02101], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [0.02614, -0.04739, 0.01576, -0.06903], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [-0.02419, 0.03601, -0.02108, 0.01221], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [-0.06868, 0.03255, -0.0922, 0.02777], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [-0.09832, -0.05505, -0.10473, -0.07818], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [0.0265, -0.09213, 0.00718, -0.10638], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [0.04232, -0.17791, 0.05516, -0.19818], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [0.01043, -0.19953, -0.00889, -0.21378], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [0.1065, -0.09166, 0.1305, -0.09146], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [0.10689, -0.13139, 0.10878, -0.15531], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [0.18379, -0.17164, 0.20597, -0.1808], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [-0.13944, -0.048, -0.16291, -0.04301], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [-0.20601, -0.1119, -0.2211, -0.13056], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [-0.11226, -0.07726, -0.12798, -0.09539], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [-0.08391, -0.16035, -0.06694, -0.17732], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [-0.10171, -0.19152, -0.10913, -0.21434], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [-0.03304, -0.21298, -0.04333, -0.23466], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [0.14178, -0.11465, 0.16278, -0.12626], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "petal", "shape": { "first": [0.21421, -0.07536, 0.23409, -0.06191], "second": [0.0095, 0.0025, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "star", "shape": { "frame": { "rows": { "[2]": [0.6, -0.34] } }, "first": [0.024, 0.024, 6.0, 0.3], "second": [0.6, 0.0, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "star", "shape": { "frame": { "rows": { "[2]": [0.16, -0.35] } }, "first": [0.02, 0.02, 6.0, 0.3], "second": [0.6, 0.0, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "star", "shape": { "frame": { "rows": { "[2]": [-0.52, -0.33] } }, "first": [0.02, 0.02, 6.0, 0.3], "second": [0.6, 0.0, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "star", "shape": { "frame": { "rows": { "[2]": [0.26, -0.13] } }, "first": [0.022, 0.022, 6.0, 0.3], "second": [0.6, 0.0, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } },
+                        { "base": "star", "shape": { "frame": { "rows": { "[2]": [-0.27, -0.11] } }, "first": [0.022, 0.022, 6.0, 0.3], "second": [0.6, 0.0, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } }
+                    ],
+                    "depth": 2
+                }
+            },
+            "seed": 166
+        },
+        "garden_white": {
+            "base": "garden_meadow",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "petal", "shape": { "first": [-0.33, -0.32, -0.245, -0.312], "second": [0.021, 0.012, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.3, -0.336, -0.3, -0.336], "second": [0.018, 0.018, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.3, -0.29, 0.385, -0.298], "second": [0.012, 0.02, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.35, -0.312, 0.35, -0.312], "second": [0.018, 0.018, 0.0, 0.0] } },
+                        { "base": "star", "shape": { "frame": { "rows": { "[2]": [-0.016, 0.243] } }, "first": [0.021, 0.021, 5.0, 0.3], "second": [0.6, 0.0, 0.0, 0.0] } },
+                        { "base": "star", "shape": { "frame": { "rows": { "[2]": [-0.19, 0.19] } }, "first": [0.021, 0.021, 5.0, 0.3], "second": [0.6, 0.0, 0.0, 0.0] } },
+                        { "base": "star", "shape": { "frame": { "rows": { "[2]": [0.222, 0.112] } }, "first": [0.021, 0.021, 5.0, 0.3], "second": [0.6, 0.0, 0.0, 0.0] } },
+                        { "base": "star", "shape": { "frame": { "rows": { "[2]": [0.094, 0.204] } }, "first": [0.021, 0.021, 5.0, 0.3], "second": [0.6, 0.0, 0.0, 0.0] } },
+                        { "base": "star", "shape": { "frame": { "rows": { "[2]": [0.048, 0.218] } }, "first": [0.021, 0.021, 5.0, 0.3], "second": [0.6, 0.0, 0.0, 0.0] } },
+                        { "base": "star", "shape": { "frame": { "rows": { "[2]": [-0.23, 0.079] } }, "first": [0.021, 0.021, 5.0, 0.3], "second": [0.6, 0.0, 0.0, 0.0] } },
+                        { "base": "ring", "shape": { "frame": { "rows": { "[2]": [-0.245, -0.345] } }, "first": [0.06, 0.006, 2.0, 0.0] } }
+                    ]
+                }
+            },
+            "seed": 167
+        },
+        "garden_brown": {
+            "base": "garden_meadow",
+            "shape": {
+                "field": {
+                    "figures": [
+                        { "base": "petal", "shape": { "first": [-0.44, 0.29, -0.44, 0.335], "second": [0.009, 0.012, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.44, 0.29, 0.44, 0.335], "second": [0.008, 0.011, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.6, 0.34, -0.6, 0.34], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.16, 0.35, -0.16, 0.35], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.52, 0.33, 0.52, 0.33], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.26, 0.13, -0.26, 0.13], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.27, 0.11, 0.27, 0.11], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.3, 0.335, -0.3, 0.335], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.62, 0.35, 0.62, 0.35], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.016, -0.243, 0.016, -0.243], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.19, -0.19, 0.19, -0.19], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.222, -0.112, -0.222, -0.112], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.094, -0.204, -0.094, -0.204], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.048, -0.218, -0.048, -0.218], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.23, -0.079, 0.23, -0.079], "second": [0.0065, 0.0065, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [-0.26, 0.152, -0.268, 0.25], "second": [0.0024, 0.003, 0.0, 0.0] } },
+                        { "base": "petal", "shape": { "first": [0.27, 0.132, 0.278, 0.262], "second": [0.0024, 0.003, 0.0, 0.0] } }
+                    ]
+                }
+            },
+            "seed": 168
+        },
         "dipped_foot": { "shape": { "field": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, -0.0475] } }, "first": [1.0, 0.0275, 0.0, 0.0] } }] }, "extent": [0.15, 0.15] }, "wander": 0.0025, "reach": 0.05, "hurst": 1.0, "shift": 0.003, "seed": 91 },
         "dipped_shoulder": { "base": "dipped_foot", "shape": { "field": { "figures": [{ "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, 0.0425] } }, "first": [1.0, 0.0325, 0.0, 0.0] } }] } }, "seed": 92 },
         "carved_petals": {
@@ -649,6 +1032,34 @@
                 { "base": "tin_cell", "name": "later_border", "motif": { "base": "medallion_border", "pieces": { "lot": "later" }, "wander": 0.0012, "shift": 0.0015, "seed": 185 }, "outline": { "width": 0.0018 }, "wiped": 0.4 }
             ]
         },
+        "delft_landscape": {
+            "base": "azulejo",
+            "source": "Cobalt in three weights on a white tin glaze: washes, a middle tone and the pencil, whose line is about 0.6 mm wide. Weights and widths are estimates by eye from Rijksmuseum BK-1955-348-A and B, public domain",
+            "decorations": [
+                { "base": "in_glaze", "name": "washes", "motif": "landscape_washes", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.006 }] } },
+                { "base": "in_glaze", "name": "sails", "motif": "ship_sails", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.003 }] }, "outline": { "width": 0.0006 } },
+                { "base": "in_glaze", "name": "mill", "motif": "mill_wash", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.01 }] }, "outline": { "width": 0.0006 } },
+                { "base": "in_glaze", "name": "shore", "motif": "landscape_shore", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.022 }] }, "outline": { "width": 0.0006 } },
+                { "base": "in_glaze", "name": "strokes", "motif": "landscape_strokes", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.07 }] } },
+                { "base": "in_glaze", "name": "ship", "motif": "ship_strokes", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.07 }] } },
+                { "base": "in_glaze", "name": "vanes", "motif": "mill_strokes", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.07 }] } }
+            ]
+        },
+        "haft_rangi_garden": {
+            "base": "cuerda_seca",
+            "source": "A garden drawn over six by four tiles of 23 cm, joints included, and again beside and above it, the white of the hills the ground of all of it. Shares of the metals are estimates",
+            "panel": { "middle": [0.69, 0.46], "repeat": [1.38, 0.92] },
+            "decorations": [
+                { "base": "cobalt_cell", "name": "sky", "motif": "garden_sky", "color": { "dyes": { "cobalt": { "share": 0.0006 }, "iron": { "share": 0.004 } }, "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.006 }] } },
+                { "base": "cell", "name": "meadow", "motif": "garden_meadow", "color": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.018 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.003 }] } },
+                { "base": "cobalt_cell", "name": "cobalt", "motif": "garden_cobalt" },
+                { "base": "cell", "name": "cypresses", "motif": "garden_cypresses", "color": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.045 }] } },
+                { "base": "cell", "name": "turquoise", "motif": "garden_turquoise", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.0225 }], "colorants": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.002 }] } },
+                { "base": "yellow_cell", "name": "yellow", "motif": "garden_yellow" },
+                { "base": "tin_cell", "name": "white", "motif": "garden_white" },
+                { "base": "cell", "name": "brown", "motif": "garden_brown", "color": { "dyes": [{ "base": "iron_in_lead", "name": "iron" }] } }
+            ]
+        },
         "luster": { "base": "clear", "glazes": [{ "glaze": "tin_white" }], "decorations": [{ "base": "luster", "name": "ground", "motif": "azulejo_ground" }] },
         "enameled_crackle": {
             "base": "clear",
@@ -661,7 +1072,7 @@
         },
         "painted_under_glaze": {
             "base": "clear",
-            "source": "Cobalt and copper on white slip, black around the raised red, https://www.mdpi.com/2075-163X/13/7/977. Past its line copper halves every 1.0 to 1.2 mm from 0.5 to 0.9 of its cell, and cobalt every 0.5 to 0.7 mm from a fifth, measured on two Iznik tiles given to the public domain, Cleveland Museum of Art 1915.651.a and .b, https://clevelandart.org/art/1915.651.a. The black line of the first is 0.42, 0.69 and 1.03 mm wide at the 10th, 50th and 90th percentile. Crazes 14 mm apart, for a glaze that shrinks 1e-6 per kelvin more than its body over 500 K, by equation 1 of https://patents.google.com/patent/US7722246B1/en. That mismatch and the stain of the crazes are estimates",
+            "source": "Cobalt and copper on white slip, black around the raised red, https://www.mdpi.com/2075-163X/13/7/977. Past its line copper halves every 1.1 to 1.3 mm from 0.5 to 0.9 of its cell, and cobalt every 0.55 to 0.75 mm from a fifth, measured on two Iznik tiles given to the public domain, Cleveland Museum of Art 1915.651.a and .b, https://clevelandart.org/art/1915.651.a. The black line of the first is 0.46, 0.75 and 1.12 mm wide at the 10th, 50th and 90th percentile. Crazes 14 mm apart, for a glaze that shrinks 1e-6 per kelvin more than its body over 500 K, by equation 1 of https://patents.google.com/patent/US7722246B1/en. That mismatch and the stain of the crazes are estimates",
             "glazes": [
                 {
                     "glaze": {
@@ -673,10 +1084,10 @@
                 }
             ],
             "decorations": [
-                { "base": "under_glaze", "name": "blue", "motif": "reserved_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.024 }] }, "outline": { "width": 0.00073, "swelling": 0.35 } },
-                { "base": "under_glaze", "name": "blue_halo", "motif": "reserved_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.006 }] }, "spreading": 0.0006 },
-                { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "spreading": 0.0011, "outline": { "width": 0.00073, "swelling": 0.35 } },
-                { "base": "under_glaze", "name": "red_line", "motif": "red_flower", "thickness": 0.0, "outline": { "width": 0.00073, "swelling": 0.35 } }
+                { "base": "under_glaze", "name": "blue", "motif": "reserved_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.024 }] }, "outline": { "width": 0.0008, "swelling": 0.35 } },
+                { "base": "under_glaze", "name": "blue_halo", "motif": "reserved_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.006 }] }, "spreading": 0.00065 },
+                { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "spreading": 0.0012, "outline": { "width": 0.0008, "swelling": 0.35 } },
+                { "base": "under_glaze", "name": "red_line", "motif": "red_flower", "thickness": 0.0, "outline": { "width": 0.0008, "swelling": 0.35 } }
             ]
         },
         "copper_green": { "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.006 }] }, "film": { "ior": 1.65 } }, "pour": { "amplitude": 5e-5 }, "temperature": 1223.0, "maturity": 1223.0, "stray": 0.2 } }] }
@@ -825,6 +1236,26 @@
             "stages": [
                 { "stage": "material_fired_clay", "base": "haft_rangi_tile" },
                 { "stage": "material_ceramic_glazing", "base": "haft_rangi" },
+                { "stage": "material_pointing", "base": "gypsum" }
+            ]
+        },
+        "delft_landscape_tile": {
+            "width": 0.54,
+            "synonyms": ["delft tile", "Dutch tile", "blue and white landscape tile", "tin-glazed tile"],
+            "source": "Set in lime the color of sand, as the fields of Rijksmuseum BK-1955-348-A and B, public domain",
+            "stages": [
+                { "stage": "material_fired_clay", "base": "landscape_tile" },
+                { "stage": "material_ceramic_glazing", "base": "delft_landscape" },
+                { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.25, 0.216, 0.141] } } } }
+            ]
+        },
+        "haft_rangi_garden_panel": {
+            "width": 1.38,
+            "synonyms": ["Persian garden tile", "Safavid tile panel", "haft rang garden"],
+            "source": "Tiles of 23 cm painted as one field, colors parted by lines of manganese in grease",
+            "stages": [
+                { "stage": "material_fired_clay", "base": "haft_rangi_tile" },
+                { "stage": "material_ceramic_glazing", "base": "haft_rangi_garden" },
                 { "stage": "material_pointing", "base": "gypsum" }
             ]
         },

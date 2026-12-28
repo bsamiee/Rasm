@@ -827,12 +827,20 @@ struct No_pictures {
     }
 };
 
-MEANING("Share of a pixel that lies inside a shape, by its distance at sixteen places spread over that pixel, in widths of the pixel") template <typename Read>
-static inline auto tapped_share(const Read read) -> float {
+struct Tapped_pixel {
+    float share MEANING("Share of the pixel that lies inside the shape");
+    float variance MEANING("Of the distance over the pixel, in squared widths of it");
+};
+
+MEANING("What a pixel holds of a shape, by its distance at sixteen places spread over that pixel, in widths of the pixel") template <typename Read>
+static inline auto tapped_pixel(const Read read) -> Tapped_pixel {
     constexpr uint side = 4U;
-    return fold(Steps<side * side>(), 0.0F, [&](const uint index, const float held) {
-        return held + metal::saturate(0.5F - float(side) * read((float2(index % side, index / side) + 0.5F) / float(side) - 0.5F));
-    }) / float(side * side);
+    constexpr uint places = side * side;
+    const float3 sums = fold(Steps<places>(), float3(0.0F), [&](const uint index, const float3 held) {
+        const float distance = read((float2(index % side, index / side) + 0.5F) / float(side) - 0.5F);
+        return held + float3(metal::saturate(0.5F - float(side) * distance), distance, distance * distance);
+    }) / float(places);
+    return {sums.x, metal::max(sums.z - sums.y * sums.y, 0.0F) + 1.0F / float(12U * places)};
 }
 
 MEANING("Distance to the figure a step reads from a picture, laid about the middle over twice its half size. Past one texel a pixel takes it from its ink, as the mean loses thin limbs, and past the "
@@ -865,11 +873,12 @@ MEANING("Distance to the figure a step reads from a picture, laid about the midd
             constexpr float least = 0x1p-9F;
             const Texture_level<Texture> finer{picture, uint(metal::clamp(metal::ceil(metal::log2(widest)) - 3.0F, 0.0F, float(picture.get_num_mip_levels() - 1U)))};
             const float2 whole = float2(texture_extent(finer));
-            const float ink = tapped_share([&](const float2 tap) { return unit * (bilinear(finer, laid(point + sides * tap) * whole).x - outline) / reach; });
-            const float variance = measured.variance + 0.0625F * reach * reach;
-            const float level = -metal::sqrt(metal::length_squared(measured.slope) / 12.0F + variance) * normal_quantile(metal::clamp(ink, least, 1.0F - least));
+            const auto [ink, spread] = tapped_pixel([&](const float2 tap) { return unit * (bilinear(finer, laid(point + sides * tap) * whole).x - outline) / reach; });
+            const float sloped = metal::length_squared(measured.slope) / 12.0F;
+            const float whole_spread = metal::max(spread * reach * reach, sloped);
+            const float level = -metal::sqrt(whole_spread) * normal_quantile(metal::clamp(ink, least, 1.0F - least));
             const float distance = ink <= least ? metal::max(level, measured.value) : ink >= 1.0F - least ? metal::min(level, measured.value) : level;
-            return with<&Dual<2>::value, &Dual<2>::variance>(measured, distance, variance);
+            return with<&Dual<2>::value, &Dual<2>::variance>(measured, distance, whole_spread - sloped);
         };
         return max(widest > 1.0F && metal::abs(measured.value) < 2.0F * reach ? inked() : measured, corner_distance(abs(across) - stated.x, abs(up) - stated.y));
     };

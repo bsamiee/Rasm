@@ -1,3 +1,4 @@
+#include "graphics/materials/baking/region.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/texel.h"
@@ -27,9 +28,7 @@ struct Bare_surface {
 
     [[gnu::always_inline]] auto surface(const uint) const -> Surface_state { return unformed(at.location()).with<&Surface_state::period>(Pattern_period(at.period().xy, stretch)); }
 
-    auto measured(const metal_table_texture, const uint property, const float) const -> Field_sample {
-        return Field_sample(property == uint(material_property_sky) ? float4(0.0F, 0.0F, 1.0F, 1.0F) : float4(0.0F));
-    }
+    auto measured(const metal_table_texture, const metal_table_texture, const uint property, const float) const -> Field_sample { return Field_sample(flat_relief(property)); }
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
