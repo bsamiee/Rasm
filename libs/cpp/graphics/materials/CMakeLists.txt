@@ -45,7 +45,7 @@ get_target_property(kernels ${PROJECT_NAME}-processor SOURCE_SET_kernels)
 # --- [PROCESSOR]
 
 set(lowered ${kernels} ${ordering} ${relief} ${preparation})
-list(FILTER lowered EXCLUDE REGEX "/(environment|geometry|lighting)\\.metal$")
+list(FILTER lowered EXCLUDE REGEX "/materials/scene\\.metal$")
 target_sources(${PROJECT_NAME}-processor PRIVATE processor/opening.cpp processor/refusals.cpp)
 target_metal_host_sources(${PROJECT_NAME}-processor ${shared_host})
 target_metal_sources(${PROJECT_NAME}-processor SOURCES ${lowered} INCLUDES "${CMAKE_SOURCE_DIR}/libs/cpp")
