@@ -78,7 +78,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     [Description("Gives objects the shared design back, in one undo step, and answers how many had maps of their own")]
     public static IO<int> Release(RhinoDoc doc, MaterialTarget target)
         => (from reached in target.Reached(doc)
-            from held in reached.Filter(static row => row.Placed.Within.IsEmpty).Strict().ChooseM(row => Material(doc, row).Map(worn => Optional(worn as FormedMaterial).Map(material => (Row: row, Material: material))))
+            from held in reached.Filter(static row => row.Placed.Within.IsEmpty).Strict().ChooseM(row => row.Material(doc).Map(worn => Optional(worn as FormedMaterial).Map(material => (Row: row, Material: material))))
             from shared in unless(held.IsEmpty, Commits.Commit(doc, "Share the Material Again",
                 from freed in held.IterM(row =>
                     from design in row.Material.Restored(doc)
@@ -86,10 +86,8 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                     from cleared in row.Material.MappingChannel.Traverse(channel => TexturePlacement.Cleared(doc, design.Name, [owner], channel)).As()
                     from assigned in Target(owner.Id, row.Row.Faces).Assign(doc, new StoredMaterial(design))
                     select unit)
-                from standing in ObjectTarget.All.Every(SurfaceTarget.Shapes | ObjectType.InstanceReference).In(doc)
-                from worn in standing.MapM(static item => ObjectMaterial.Assignments(item, ComponentIndex.Unset))
-                let kept = toHashSet(worn.Bind(static parts => toSeq(parts.Values)))
-                from removed in Contents.Remove(doc, toSeq(held.Map(static row => row.Material).DistinctBy(static material => material.Id)).Filter(material => !kept.Contains(material.Id))
+                from used in Contents.Used(doc)
+                from removed in Contents.Remove(doc, toSeq(held.Map(static row => row.Material).DistinctBy(static material => material.Id)).Filter(material => !used.Contains(material.Id))
                     .Map<RenderContent>(static material => material).Strict())
                 select removed)).As()
             select held.Count).Bracket().OnMainThread;
@@ -97,22 +95,20 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
     private static MaterialTarget Target(Guid owner, Seq<ComponentIndex> faces)
         => new MaterialTarget.Surfaces(faces.IsEmpty ? Seq(SurfaceTarget.Whole(owner)) : faces.Map(face => new SurfaceTarget(owner, face)).Strict());
 
-    private static IO<RenderMaterial> Material(RhinoDoc doc, ReachedSurface surface)
-        => new SurfaceTarget(surface.Placed.Object.Id, surface.Faces.Head.IfNone(ComponentIndex.Unset)).Material(doc);
-
     private static IO<Seq<ReachedSurface>> Formed(RhinoDoc doc, Seq<ReachedSurface> surfaces)
-        => surfaces.Filter(static row => row.Placed.Within.IsEmpty).Strict().FilterM(row => Material(doc, row).Map(static worn => worn is FormedMaterial));
+        => surfaces.Filter(static row => row.Placed.Within.IsEmpty).Strict().FilterM(row => row.Material(doc).Map(static worn => worn is FormedMaterial));
 
     // --- [FORMING]
 
     private static IO<Option<Worn>> Found(RhinoDoc doc, MeasuredObject measured)
         => (from owner in Calls.Of(() => doc.Objects.FindId(measured.Owner))
-            from material in Material(doc, new ReachedSurface(owner, measured.Faces))
+            let wall = new ReachedSurface(owner, measured.Faces)
+            from material in wall.Material(doc)
             let fresh = new FormedSurface(Guid.Empty, measured.Owner, measured.Faces)
             from worn in IO.lift(() => material switch {
                 FormedMaterial held => from surface in held.Binding.Read()
                                        from finish in held.Finish
-                                       let own = surface.Covers(new ReachedSurface(owner, measured.Faces))
+                                       let own = surface.Covers(wall)
                                        select Some(new Worn(measured, own ? surface : fresh with { Design = surface.Design }, finish, held.Name, Conversions.Present(own, held))),
                 DesignMaterial design => design.Binding.Read().Map(finish => Some(new Worn(measured, fresh with { Design = design.Id }, finish,
                     Conversions.Present(owner.Attributes.Name).Map(name => $"{design.Name}, {name}").IfNone(design.Name), None))),
@@ -175,9 +171,8 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
 
     private static IO<Seq<ReachedSurface>> Wearers(RhinoDoc doc)
         => (from materials in Contents.Rows<FormedMaterial>(doc)
-            from reached in materials.Choose(static material => material.Binding.Read().Map(static surface => surface.Design).ToOption()).Distinct().Strict()
-                .MapM(design => new MaterialTarget.Uses(design).Reached(doc))
-            from formed in Formed(doc, reached.Flatten())
+            from reached in new MaterialTarget.Uses(materials.Choose(static material => material.Follows).Distinct().Strict()).Reached(doc)
+            from formed in Formed(doc, reached)
             select toSeq(formed.OrderBy(row => doc.Views.ActiveView?.ActiveViewport.IsVisible(row.Placed.Object.Geometry.GetBoundingBox(accurate: false)) is true ? 0 : 1)).Strict()).Bracket().OnMainThread;
 
     private IO<Unit> Settled(RhinoDoc doc, MeasuredObject wall, float gamma, Atom<HashSet<(Guid Owner, UInt128 Sheet)>> offered)

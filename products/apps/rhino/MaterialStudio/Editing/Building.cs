@@ -163,7 +163,7 @@ internal sealed class Building {
     private static IO<Seq<ReachedSurface>> Shared(StudioState state, Seq<PlacedObject> changed)
         => changed.IsEmpty || FormedMaterial.Forming.IsFail ? IO.pure(Seq<ReachedSurface>())
             : Wearing(state).Bind(rows => rows.Filter(row => row.Placed.Within.IsEmpty && changed.Exists(placed => placed.Path == row.Placed.Path)).Strict()
-                .FilterM(row => new SurfaceTarget(row.Placed.Object.Id, row.Faces.Head.IfNone(ComponentIndex.Unset)).Material(state.Document).Map(static worn => worn is DesignMaterial))).Bracket();
+                .FilterM(row => row.Material(state.Document).Map(static worn => worn is DesignMaterial))).Bracket();
 
     internal static IO<Unit> Write(StudioState state, string label, Seq<PlacedObject> changed, IO<Unit> edit) {
         IO<Unit> alone = Commits.Commit(state.Document, label, edit);

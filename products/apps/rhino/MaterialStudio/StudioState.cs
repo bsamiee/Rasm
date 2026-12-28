@@ -189,7 +189,7 @@ internal sealed record StudioState {
 
         private IO<Candidate> Stored(Option<MaterialEntry> found)
             => found.Traverse(entry => from content in entry.Content(doc)
-                                       from uses in IO.lift(() => content.UseCount() + FormedMaterial.Of(doc, entry.Id).Sum(static formed => formed.UseCount()))
+                                       from uses in Contents.Uses(doc, entry.Id)
                                        from appearance in MaterialAppearance.Read(content)
                                        select (Entry: entry with { Uses = uses, IsCurrent = content is not DesignMaterial { IsFormed: false } }, Appearance: appearance)).As()
                 .Map(static held => new Candidate(held.Map(static row => row.Entry), held.Map(static row => row.Appearance), held.Map(static row => row.Entry.Name)));
