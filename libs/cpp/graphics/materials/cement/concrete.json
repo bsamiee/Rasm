@@ -372,7 +372,7 @@
                     "sources": {
                         "starts": {
                             "field": "joint",
-                            "lane": "above",
+                            "lane": "y",
                             "knots": [
                                 [0.012, 1.0],
                                 [0.013, 0.0]
