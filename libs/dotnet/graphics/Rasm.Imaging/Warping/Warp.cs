@@ -17,7 +17,7 @@ public sealed record Warp {
     public Seq<Seq<WarpMap>> Moments { get; }
 
     [Description("Light the picture takes in at each of the moments")]
-    public ShutterCurve Shutter { get; private init; } = new(NodaTime.Duration.Zero);
+    public Shutter Shutter { get; private init; } = Shutter.Instant;
 
     [Description("Pictures before this one, the newest first, which maps reach by the frames back they answer")] public Seq<Picture> Earlier { get; init; }
     public Sampler Sampler { get; init; } = Sampler.Default;
@@ -38,11 +38,11 @@ public sealed record Warp {
     private Warp(Warp held, Seq<Seq<WarpMap>> moments) : this(held) => Moments = moments.Map(static maps => maps.Strict()).Strict();
 
     [Description("Moves the picture while the shutter is open and its rows are read. The function answers the maps a number of exposures, and of seconds, from the pictured moment")]
-    public static Warp Exposed(ShutterCurve shutter, int moments, Func<double, double, Seq<WarpMap>> maps) {
-        double read = double.Abs(shutter.Readout.X) + double.Abs(shutter.Readout.Y);
-        ShutterCurve held = shutter.Exposure > NodaTime.Duration.Zero || read > 0d ? shutter : shutter with { Exposure = NodaTime.Duration.FromSeconds(1) };
-        double open = held.Exposure.TotalSeconds;
-        return moments <= 1 ? new(maps(shutter.Phase, shutter.Phase * shutter.Exposure.TotalSeconds))
+    public static Warp Exposed(Shutter shutter, int moments, Func<double, double, Seq<WarpMap>> maps) {
+        double read = shutter.Read;
+        Shutter held = shutter.Seconds > NodaTime.Duration.Zero || read > 0d ? shutter : shutter with { Seconds = NodaTime.Duration.FromSeconds(1) };
+        double open = held.Seconds.TotalSeconds;
+        return moments <= 1 ? new(maps(shutter.Phase, shutter.Phase * shutter.Seconds.TotalSeconds))
             : new(Unmoved, toSeq(Range(0, moments)).Map(index => {
                 double at = held.Phase * open + ((double)index / (moments - 1) - 0.5d) * (open + read);
                 return maps(at / (open > 0d ? open : read), held == shutter ? at : 0d);

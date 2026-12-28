@@ -142,7 +142,7 @@ public sealed class EffectCatalog {
         Registered("depth-relight", EffectStage.SceneLight, EffectFamily.Grading,
             ["relight", "fill light", "rim light", "depth", "normal"], static (DepthRelight state) => state.Light.Intensity),
         Registered("camera-motion-blur", EffectStage.SceneLight, EffectFamily.Optics,
-            ["shutter", "motion blur", "walkthrough", "camera movement"], static (CameraMotionBlur state) => state.Shutter.Exposure),
+            ["shutter", "motion blur", "walkthrough", "camera movement"], static (CameraMotionBlur state) => state.Shutter.Seconds),
         Registered("ambient-occlusion", EffectStage.SceneLight, EffectFamily.Patterns,
             ["ambient", "ao", "contact", "clay"], static (AmbientOcclusion state) => state.Strength),
         Registered("sun-shadow", EffectStage.SceneLight, EffectFamily.Patterns, ["sunlight", "shade", "daylight"], static (SunShadow state) => state.Strength),

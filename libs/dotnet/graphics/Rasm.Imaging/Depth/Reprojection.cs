@@ -26,7 +26,7 @@ public closed record Reprojection : ProceduralField {
 
     [Description("Exposure of a picture over the motion of each point and the turn of the camera")]
     public sealed record Blur(
-        Picture Picture, ShutterCurve Shutter,
+        Picture Picture, Shutter Shutter,
         [property: Description("Time from the picture to the one its motion and turn lead to, below 0 for an earlier one")] NodaTime.Duration Interval,
         [property: Description("Farthest a point is followed from its pictured place")] ShortSideLength Radius, int Taps) : Reprojection {
         [Description("Pixels each point moves in that time, with trust from 0 to 1, as Velocity and Flow measure them. The turn stays out of them")]

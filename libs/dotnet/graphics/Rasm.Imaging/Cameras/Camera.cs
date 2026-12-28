@@ -73,10 +73,13 @@ public sealed partial class LensFocus {
     public Vector2 Breathing(double squeeze = 1d) => CameraTypes.lens_breathing(Optics(1f), (float)squeeze);
 
     [Description("Picture value of a surface of 1 cd/m2, where the metered gray is 0.18")]
-    public double Exposed(ShutterCurve shutter, double sensitivity, double transmission = 1d, double squeeze = 1d)
+    public double Exposed(Exposure exposure, double squeeze = 1d)
         => CameraTypes.lens_exposed(new Lens {
             focus = Optics(1f), pupil = new Lens_pupil { iris = new metal_iris_parameters { squeeze = (float)squeeze } },
-            exposure = new imaging_exposure { shutter = shutter.Parameters, sensitivity = (float)sensitivity, transmission = (float)transmission },
+            exposure = new imaging_exposure {
+                shutter = new imaging_shutter { seconds = (float)exposure.Shutter.Seconds.TotalSeconds, opening = exposure.Shutter.Opening, closing = exposure.Shutter.Closing },
+                sensitivity = exposure.Sensitivity, transmission = exposure.Transmission,
+            },
         });
 
     public Lens_focus Optics(Projection view) => Optics((float)FocalLength.Meters * (view is Projection.Rectilinear flat ? flat.Window.Size.Y : 1f));

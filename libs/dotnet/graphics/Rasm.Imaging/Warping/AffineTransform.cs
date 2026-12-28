@@ -26,7 +26,7 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
     public Vector2 Travel { get; init; } = Vector2.Zero;
     public Angle Turn { get; init; } = Angle.Zero;
     public Shake Shake { get; init; } = Shake.Default;
-    public ShutterCurve Shutter { get; init; } = new(NodaTime.Duration.Zero);
+    public Shutter Shutter { get; init; } = Shutter.Instant;
     public Sampler Sampler { get; init; } = Sampler.Default;
 
     public static AffineTransform Default { get; } = new() { Rotation = Angle.FromDegrees(3), Stretch = new Vector2(1.08f) };
@@ -37,13 +37,13 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         PixelExtent extent = context.Extent;
         double start = Shake.Clock.At(context).Held.TotalSeconds;
-        double open = Shutter.Exposure.TotalSeconds + double.Abs(Shutter.Readout.X) + double.Abs(Shutter.Readout.Y);
+        double open = Shutter.Seconds.TotalSeconds + Shutter.Read;
         bool swept = (Travel, Turn, Zoom) != (Vector2.Zero, Angle.Zero, 1f) || (!Shake.Still && open > 0d);
         Matrix4x4 rest = Back(Offset, (float)Rotation.Radians, Stretch, new Vector2((float)SkewX.Radians, (float)SkewY.Radians));
         return Fault.Unless(
                 TensorPrimitives.IsFiniteAll([Offset.X, Offset.Y, (float)Rotation.Radians, Travel.X, Travel.Y, (float)Turn.Radians]) && float.IsNormal(Zoom) && Zoom > 0f
                     && Vector2.GreaterThanAll(Stretch, Vector2.Zero) && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(Vector2.One / Stretch) & Vector2.IsFinite(Stretch))
-                    && double.Abs((double)SkewX.Radians) < double.Pi / 2d && double.Abs((double)SkewY.Radians) < double.Pi / 2d && Shake.IsValid && Shutter.IsValid,
+                    && double.Abs((double)SkewX.Radians) < double.Pi / 2d && double.Abs((double)SkewY.Radians) < double.Pi / 2d && Shake.IsValid,
                 ImagingReason.Range, this)
             .Map(_ => (Warp.Exposed(Shutter, swept ? Moments(extent, open) : 1, (share, seconds) => {
                 Matrix4x4 moved = Back(Travel * (float)share, (float)((double)Turn.Radians * share), new Vector2(float.Pow(Zoom, (float)share)), Vector2.Zero)
