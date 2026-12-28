@@ -191,7 +191,7 @@ typedef struct ROLE(wear, 1.5F) SUBJECT(relief) material_tracks {
     float disorder PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of a crossing from the direction of its ways");
     uint32_t crossings PARAMETER(parameter_unit_one, 0, material_track_crossings, "Times the ground was crossed, the first on the ways stated and each other on ways of its own");
     float wetness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores water filled as they passed, where the ground was wetter then than now");
-    material_bearing strength MEANING("Strength of what they press into, taken from its hardness and its water where no pressure is stated");
+    material_bearing strength MEANING("Strength of what they press into, taken from its hardness, its water and the air of what lies loose where no pressure is stated, so tracks meet snow, clay or bare stone as each lies there");
     material_shrinkage breaking MEANING("How plates that had dried, or a crust of the depth stated, break under them");
     STAGE
 } material_tracks;
@@ -208,7 +208,7 @@ ROWS(material_imprint);
 
 typedef struct ROLE(finish, 0.4F) SUBJECT(relief) material_imprints {
     material_imprint_rows marks MEANING("What was pressed in, in the order it was done, each meeting the ground as the ones before it left it");
-    material_bearing strength MEANING("Strength of what they press into, taken from its hardness and its water where no pressure is stated");
+    material_bearing strength MEANING("Strength of what they press into, taken from its hardness, its water and the air of what lies loose where no pressure is stated, so tracks meet snow, clay or bare stone as each lies there");
     material_shrinkage breaking MEANING("How plates that had dried, or a crust of the depth stated, break under them");
     float wetness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores water filled as they pressed, where the ground was wetter then than now");
     uint32_t seed SEED("Draw of the crumbs");
@@ -543,14 +543,8 @@ inline auto material_bearing::settled(const Surface_state held, const Impression
     const float kept = (1.0F - even.value) * (1.0F - even.value);
     const auto flattened = [&](const Dual<2> face) { return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(face - over * even, face.variance * kept, face.slope_covariance * kept); };
     return left.marked(held)
-        .with<&Surface_state::surroundings, &Surface_state::height, &Surface_state::coat, &Surface_state::hardness, &Surface_state::pores, &Surface_state::wear, &Surface_state::recess>(
-            with<&Surface_surroundings::loose>(held.surroundings, lying),
-            flattened(held.height),
-            flattened(held.coat),
-            saturate(held.hardness + firmer * (packing / hardness_growth)),
-            packed,
-            metal::max(held.wear, left.pressed.value),
-            held.recess + deep)
+        .with<&Surface_state::height, &Surface_state::coat, &Surface_state::hardness, &Surface_state::pores, &Surface_state::wear>(
+            flattened(held.height), flattened(held.coat), saturate(held.hardness + firmer * (packing / hardness_growth)), packed, metal::max(held.wear, left.pressed.value))
         .raised(left.rise);
 }
 
@@ -563,7 +557,14 @@ template <typename Press>
     const material_bearing ground = (strength.pressure > 0.0F ? strength : material_bearing::met(held, damp)).bounded(held, damp.value);
     const Impression left = press(ground, damp);
     const bool marked = left.rise.value != 0.0F || left.pressed.value > 0.0F || metal::isfinite(left.wall.value);
-    return marked ? ground.settled(breaking.broken(held, left.pressed), left, reach) : held;
+    const auto pressed = [&] {
+        const Surface_state after = ground.settled(breaking.broken(held, left.pressed), left, reach);
+        const Dual<2> sunk = (held.coat - after.coat).without_unresolved_variance();
+        const Dual<2> loose = held.surroundings.loose;
+        return after.with<&Surface_state::recess, &Surface_state::surroundings>(
+            held.recess + max(sunk, 0.0F), with<&Surface_surroundings::loose>(after.surroundings, loose.value > 0.0F ? max(loose - sunk, 0.0F) : loose));
+    };
+    return marked ? pressed() : held;
 }
 
 // --- [TRACKS]
