@@ -211,7 +211,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const Surface_state stood = matter.loose > 0.0F ? holding.strewn(lying * matter.loose, matter.face(shown)) : holding;
     const Dual<2> hidden = area * -expm1(depth * -matter.scattering);
     const Dual<2> open = mix(held.pores, matter.porosity, hidden);
-    const auto cleared = [&] { return held.soaked_under(Pigment::from(float3(shown.color), matter.scattering) * depth.value, matter.ior, matter.porosity, open.value); };
+    const auto cleared = [&] { return held.soaked_under(held.bands(), Pigment::from(float3(shown.color), matter.scattering) * depth.value, matter.ior, matter.porosity, open.value); };
     const float3 tint = depth.value * matter.porosity > 0.0F ? cleared() : metal::mix(held.soaked_tint, float3(1.0F), hiding(matter));
     return stood.with<&Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::soaked_tint>(
         held.deposit + (1.0F - held.deposit) * hidden.value, open, held.flakes.thinned(1.0F - hidden.value), held.tinted_beside(cover, tint, area.value));

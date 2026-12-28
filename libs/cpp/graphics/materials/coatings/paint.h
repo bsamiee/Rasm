@@ -124,7 +124,7 @@ typedef struct SUBJECT(form) material_coating {
     auto dried(const Surface_state bare, const struct Film_laying laying) const -> struct Dried_film;
 
     template <typename Body>
-    auto filmed(const Surface_state ground, const Application_sample hand, const struct Film_section section, const Dual<2> lifted, const Body body) const -> Surface_state;
+    auto filmed(const Surface_state ground, const Application_sample hand, const struct Film_section section, const Dual<2> lifted, const Body body, const float fused = 0.0F) const -> Surface_state;
 
     template <typename Body, typename Top>
     auto applied(const Surface_state bare, const struct Film_laying laying, const Body body, const Top top, const Layer_loss torn = {}) const -> struct Coating_sample;
@@ -165,6 +165,7 @@ struct Film_laying {
     Dual<2> load MEANING("Share of the stated thickness laid here") = 1.0F;
     Dual<2> margin MEANING("Meters inside a line the wet film draws back from") = INFINITY;
     Dual<2> worn MEANING("Meters later events take below the top of the film") = 0.0F;
+    float fused MEANING("Share of its ground it melted into, as a glaze into clay, so that nothing of the face between them is left") = 0.0F;
 };
 
 struct Film_section {
@@ -365,11 +366,18 @@ inline auto material_pigmentation::mixture(const float ior, const Dual<2> thickn
     return {body * thickness.value, thickness * body.scattering.longer.x};
 }
 
-[[gnu::always_inline]] static inline auto shade_film(
-    const material_film film, const Film_mixture layer, const Surface_state bare, const float thickness, const float clear, const float chalked, const float3 tone) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto shade_film(const material_film film,
+    const Film_mixture layer,
+    const Surface_state bare,
+    const Band_spectrum ground,
+    const float closed,
+    const float thickness,
+    const float clear,
+    const float chalked,
+    const float3 tone) -> metal_surface_properties {
     const float bound = 1.0F - chalked;
     const float outer = metal::mix(1.0F, film.ior, bound);
-    const Band_spectrum body = layer.upper.over(layer.pigment.over(bare.bands())).mapped([&](const float4 within) { return saunderson_external(within, outer); });
+    const Band_spectrum body = layer.upper.over(layer.pigment.over(ground)).mapped([&](const float4 within) { return saunderson_external(within, outer); });
     const auto face = with<&metal_surface_properties::metamerism>(dielectric_surface(metal::saturate(body.color() * tone), 1.0F - (1.0F - film.roughness) * bound), body.metamerism());
     const auto veil = hazed(with<&metal_surface_properties::diffuse_roughness,
                                 &metal_surface_properties::specular,
@@ -388,7 +396,7 @@ inline auto material_pigmentation::mixture(const float ior, const Dual<2> thickn
     const auto seen_through = [&] {
         const auto absorbed = layer.pigment.absorption + layer.upper.absorption;
         const float3 passed = metal::max(absorbed.mapped([](const float4 depth) { return metal::exp(-2.0F * depth); }).color(), 0.0F);
-        return with<&metal_surface_properties::coat_darkening>(overlaid(bare.surface, cover, passed, clear, film.ior, face.roughness, thickness), bound);
+        return with<&metal_surface_properties::coat_darkening>(overlaid(bare.surface, cover, passed, clear, film.ior, face.roughness, thickness), bound * (1.0F - closed));
     };
     return clear > 0.0F ? seen_through() : cover;
 }
@@ -469,8 +477,8 @@ inline auto material_pigmentation::mixture(const float ior, const Dual<2> thickn
 // --- [COAT]
 
 template <typename Body>
-[[gnu::always_inline]] inline auto material_coating::filmed(const Surface_state ground, const Application_sample hand, const Film_section section, const Dual<2> lifted, const Body body) const
-    -> Surface_state {
+[[gnu::always_inline]] inline auto material_coating::filmed(
+    const Surface_state ground, const Application_sample hand, const Film_section section, const Dual<2> lifted, const Body body, const float fused) const -> Surface_state {
     constexpr float hidden = 1.0F / 256.0F;
     const Dual<2> area = section.area;
     const Dual<2> depth = section.thickness;
@@ -481,6 +489,10 @@ template <typename Body>
     const float chalked = metal::saturate(pigments.chalking * ground.surroundings.visibility.value * ground.local_visibility);
 
     const Film_mixture layer = body(depth);
+    const float closed = (1.0F - fused) * (1.0F - shading::drinking_share(ground.pores.value)) * (1.0F - ground.surface.conductor.a) * (1.0F - ground.surface.transmission.a);
+    const Band_spectrum seen = ground.bands();
+    const auto entered = [&](const float4 shown) { return saunderson_internal(shown, metal::mix(film.ior, 1.0F, chalked)); };
+    const Band_spectrum met = closed > 0.0F ? mix(seen, seen.mapped(entered), closed) : seen;
     const float ways = ground.surface.transmission.a > 0.0F ? 1.0F : 2.0F;
     const Dual<2> clear = saturate((exp(-ways * (layer.scattering + layer.upper.scattering.longer.x)) - hidden) / (1.0F - hidden));
     const float dull = 1.0F - pigments.hunger * metal::saturate(2.0F * ground.pores.value) * metal::exp(-2.0F * depth.value / film.total());
@@ -490,8 +502,8 @@ template <typename Body>
     const Dual<2> bed = with<&Dual<2>::slope_covariance>(ground.coat, ground.coat.slope_covariance * metal::mix(1.0F, response * response, area.value));
     const Dual<2> hollow = film.porosity * (1.0F - hand.closed);
     const Dual<2> left = mix(ground.pores, hollow, area);
-    const auto cleared = [&] { return ground.soaked_under(layer.pigment + layer.upper, film.ior, hollow.value, left.value); };
-    const auto face = shade_film(finish, layer, ground, depth.value, clear.value, chalked, hand.tone);
+    const auto cleared = [&] { return ground.soaked_under(met, layer.pigment + layer.upper, film.ior, hollow.value, left.value); };
+    const auto face = shade_film(finish, layer, ground, met, closed, depth.value, clear.value, chalked, hand.tone);
     const Surface_state coated = ground.with<&Surface_state::surface,
         &Surface_state::height,
         &Surface_state::coat,
@@ -544,7 +556,7 @@ template <typename Body, typename Top>
     const Dual<2> lifted = gone.lift + max(gone.beside(motion.curl_reach) * (1.0F - rolled.share) * motion.curl, crack.lift(motion, crazed)) + wrinkles(crack.stock, dry.whole, branch(seed, 5U));
     const auto coated = [&] {
         const float shaded = metal::saturate(safe_div(bare.site.footprint(), 2.0F * crack.opening.value)) * safe_div(uncut.thickness.value, uncut.thickness.value + crack.opening.value);
-        const Surface_state painted = filmed(ground, dry.hand, section, lifted, body);
+        const Surface_state painted = filmed(ground, dry.hand, section, lifted, body, laying.fused);
         const float age = section.area.value > 0.5F && loss.age > 0.0F ? metal::min(loss.age, painted.age) : painted.age;
         const auto around = with<&Surface_surroundings::level>(painted.surroundings, painted.surroundings.level.field() + section.area * total);
         const Surface_state set =
@@ -570,7 +582,7 @@ template <typename Body, typename Top>
 
     const Dual<2> filled_pores = bare.pores * (loss.clinging * float(bare.pore_depth.value > 0.0F));
     const Film_section residue = Film_section::remaining(loss.clinging * max(dry.hollow, 0.0F)).grooved(filled_pores, {1.0F, bare.pore_depth});
-    const Surface_state bared = loss.clinging * residue.area.value > 0.0F ? filmed(ground, dry.hand, {residue.area * dry.bound, residue.thickness}, 0.0F, body) : ground;
+    const Surface_state bared = loss.clinging * residue.area.value > 0.0F ? filmed(ground, dry.hand, {residue.area * dry.bound, residue.thickness}, 0.0F, body, laying.fused) : ground;
     return {
         dry.cracked && attached.value > 0.0F ? seamed() : painted,
         bared.with<&Surface_state::age>(metal::min(bared.age, gone.since)),

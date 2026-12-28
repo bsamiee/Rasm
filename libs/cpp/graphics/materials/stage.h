@@ -355,14 +355,14 @@ struct Surface_state {
         return conducted > 0.0F ? body + metal_bands() * conducted : body;
     }
 
-    MEANING("Tint of this ground soaked under a porous film, whose pores and its own leave that share of the face open") [[gnu::always_inline]] auto soaked_under(
-        const Pigment film, const float index, const float porosity, const float open) const -> float3 {
+    MEANING("Tint of this surface soaked under a porous film, by the light the ground sends into it dry. Pores of the film and of the surface leave that share of the face open")
+    [[gnu::always_inline]] auto
+    soaked_under(const Band_spectrum ground, const Pigment film, const float index, const float porosity, const float open) const -> float3 {
         const auto left = [&](const float solid, const float hollow) { return shading::imbibed_scattering(solid, shading::drinking_share(hollow), moisture_ior); };
         const auto soaked = [](const Band_spectrum dry, const float scattered) {
             const Pigment body = Pigment::from(dry);
             return Pigment{body.absorption, body.scattering * scattered}.opaque().color();
         };
-        const Band_spectrum ground = bands();
         const Band_spectrum beneath = Band_spectrum::reflecting(metal::saturate(soaked(ground, left(surface.ior, pores.value)) * soaked_tint));
         const float3 seen = Pigment{film.absorption, film.scattering * left(index, porosity)}.over(beneath).color();
         return safe_div(seen, soaked(film.over(ground), left(index, open)), float3(1.0F));
