@@ -81,13 +81,13 @@
             "soil": { "body": "ochre_soil", "relief": 0.0004, "hurst": 0.74, "speckle": 0.14, "mottle": 0.08, "patch": 0.25, "mottle_hurst": 0.51, "porosity": 0.65, "seed": 1, "pitch": 0.004, "skin": { "thickness": 0.0003, "burnish": 0.1, "leveling": 1.0 } },
             "stones": "ochre_gravel",
             "lifts": { "height": 0.07, "variation": 0.35, "slump": 0.006, "reach": 0.35, "tone": 0.04, "bleed": -0.15, "depth": 0.012, "seam": 0.0008, "seed": 3 },
-            "ties": { "chips": { "share": 0.35, "size": 0.014, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "spacing": [1.8, 0.61], "origin": [0.6, 0.4], "radius": 0.0095, "taper": 0.95, "depth": 0.08, "tolerance": 0.006, "plug": "ochre_soil", "seed": 4 },
+            "ties": { "chips": { "share": 0.35, "size": 0.014, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 2 }, "spacing": [1.8, 0.61], "origin": [0.6, 0.4], "radius": 0.0095, "taper": 0.95, "depth": 0.08, "tolerance": 0.006, "plug": { "body": "ochre_soil", "porosity": 0.35 }, "seed": 4 },
             "swell": { "amplitude": 0.00076, "wavelength": 0.5, "hurst": 0.7, "ductility": 1.0 },
             "compaction": 0.54,
             "foot": 0.045
         },
         "sleeved": { "base": "ochre", "ties": "sleeved" },
-        "repaired": { "base": "ochre", "ties": { "plug": { "base": "ochre_soil" }, "plug_rise": -0.004, "plugged": 0.95 }, "settlement": "settlement" },
+        "repaired": { "base": "ochre", "ties": { "plug_rise": -0.004, "plugged": 0.95 }, "settlement": "settlement" },
         "calcified": { "base": "repaired", "settlement": { "filling": "banded_calcite" } },
         "cement_stabilized": {
             "base": "ochre",
