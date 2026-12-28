@@ -254,7 +254,7 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
            from fitted in DesignMaterial.Forming.Match(
                Succ: _ => toSeq(Range(0, Fittings)).FoldM(start.Design, (design, _) => Fitted(state.Document, finish with { Design = design }, kiln.Clays, start.Made)),
                Fail: _ => IO.pure(start.Design)).As()
-           from matched in IO.lift(() => wall.Match(Some: match => match.Applied(fitted, this, start.Made.Map(static made => made.Clay).Strict()), None: () => Fin.Succ(fitted)))
+           from matched in IO.lift(() => wall.Match(Some: match => match.Applied(fitted, this, start.Made.Map(static made => made.Clay).Strict()), None: () => fitted))
            from written in StudioState.Source(state.Document).Write(new Commit<StudioState>(label, held => StudioState.Designed.Written(held, matched)
                .Map(next => alone ? next.With(static bench => bench with { Locked = [] }) : next)) { Selection = Some(HashSet(state.Identity)) })
            select written;

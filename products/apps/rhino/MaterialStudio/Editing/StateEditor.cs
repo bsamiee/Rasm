@@ -108,7 +108,7 @@ internal static class StateEditor {
         .. MaterialEditor.States(Built, TimeProvider.System, ApprovedOn).Under(StudioState.Designed.Read, Changed).Rows
             .Rewritten<Field<StudioState, Option<string>>>(static field => field with { Face = (state, name) => Tile(state, name, field.Face(state, name)) }),
         Row.Change<StudioState>("Unlock", static state => StudioState.Designed.Changed(state, design =>
-            design.State.Match(Some: name => design.Whole().Edit(MaterialEdit.Approve(name, None)).Bind(whole => whole.In(name)), None: () => Fin.Succ(design)))) with {
+            design.State.Match(Some: name => design.Whole().Edit(MaterialEdit.Approve(name, None)).Bind(whole => whole.In(name)), None: () => design))) with {
             Shown = static state => Approval(state).IsSome,
         },
         Row.Choose<StudioState, Choice>("This wall only", Choice.Offered, static (state, choice) => choice.Applied(state)) with {

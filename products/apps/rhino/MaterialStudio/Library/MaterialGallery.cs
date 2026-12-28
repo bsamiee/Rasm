@@ -128,7 +128,7 @@ internal static class MaterialGallery {
 
     internal static Fin<IO<Unit>> Dropped(StudioState state, DataTransfer transfer)
         => transfer switch {
-            SKData picture => Fin.Succ(Pasted(state, picture)),
+            SKData picture => Pasted(state, picture),
             Seq<FileSystemInfo> files => files.Traverse(static file => FilePath.From(file.FullName)).As().Map(paths => paths switch {
                 [var file] when IsPhoto(file) => Looking(state, file),
                 _ => MaterialFiles.Import(state, paths),

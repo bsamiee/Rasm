@@ -72,7 +72,7 @@ internal static class HistoryEditor {
                 static (held, lanes) => held with { Events = lanes.Bind(static lane => lane.Items).Strict() }),
             static aged => aged.Control, AgedEvent.Timed) {
             Playhead = Some(history.Focused(static held => Some((float)held.Years), static (held, at) => held with { Years = at })),
-            Guides = [new AxisGuide(PhysicalAxis.Horizontal) { Format = Some<Func<float, string>>(static at => LocalText.Write("{year, number}", ("year", double.Round(at)))) }],
+            Guides = [new AxisGuide(PhysicalAxis.Horizontal) { Format = Some<Func<float, string>>(static at => LocalText.Write("{year, number}", ("year", double.Round(at, MidpointRounding.ToEven)))) }],
             Width = Sizing.Fill,
             SnapToCues = true,
         };

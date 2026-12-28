@@ -125,7 +125,7 @@ internal static class Placement {
         => StudioState.Source(state.Document).Write(new Commit<StudioState>("Meet an Edge", now =>
             from row in Bonded(now).ToFin(Fault.Of(RhinoReason.Missing, nameof(LaidBond)))
             let placed = Set(now, held => held.Meeting(row.Bond, edge))
-            from closed in Between(placed).Filter(static fit => fit.Fits).Match(Some: fit => s_bed.Member.Written(placed, fit.Joint), None: () => Fin.Succ(placed))
+            from closed in Between(placed).Filter(static fit => fit.Fits).Match(Some: fit => s_bed.Member.Written(placed, fit.Joint), None: () => placed)
             select closed));
 
     private static string Titled(StudioState state, WallEdge edge) => LocalText.Write("{edge} at {place}", ("edge", edge.Name), ("place", state.Units.Format(edge.At)));

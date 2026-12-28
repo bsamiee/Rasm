@@ -164,7 +164,7 @@ internal sealed record RepairEvent(string Strokes, string Name, Option<(string S
 
     internal static Fin<(MaterialDesign Design, string Strokes)> In(MaterialDesign design, RepairKind kind, RepairPlan plan)
         => Standing(design, plan.Look(kind), plan.Date).Match(
-            Some: held => Fin.Succ((design, held.Strokes)),
+            Some: held => (design, held.Strokes),
             None: () => {
                 RepairPlan fresh = plan with { Design = design, Name = Unused(design, plan.Name) };
                 return from laid in design.Edit(fresh.Dated + kind.Lay(fresh))
@@ -178,7 +178,7 @@ internal sealed record RepairEvent(string Strokes, string Name, Option<(string S
             .Bind(moved => Ordered(moved, Name, date));
 
     internal Fin<(MaterialDesign Design, string Strokes)> Again(MaterialDesign design, double date)
-        => Standing(design, Look(design), date).Match(Some: held => Fin.Succ((design, held.Strokes)), None: () => Copied(design, date));
+        => Standing(design, Look(design), date).Match(Some: held => (design, held.Strokes), None: () => Copied(design, date));
 
     private Fin<(MaterialDesign Design, string Strokes)> Copied(MaterialDesign design, double date) {
         string name = Unused(design, Basis);
