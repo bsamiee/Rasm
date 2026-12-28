@@ -223,7 +223,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         rows = tuple(outcome.ok for _, outcome in ready if isinstance(outcome, Ok))
         refused = tuple((word, outcome.error) for word, outcome in (*found, *ready) if isinstance(outcome, Error))
         held = frozenset(row.candidate.word for row in rows)
-        accounts = tuple(own for own in self.accounts() if refused and own.word not in held and any(own.word == word or own.word.startswith((f"{word}#", f"{word}/")) for word, _ in refused))
+        accounts = tuple(own for own in (self.accounts() if refused else ()) if own.word not in held and any(own.word == word or own.word.startswith((f"{word}#", f"{word}/")) for word, _ in refused))
         return rows, tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values()), accounts
 
     def accounts(self) -> tuple[Comparison, ...]:
