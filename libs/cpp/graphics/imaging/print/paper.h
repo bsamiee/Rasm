@@ -289,9 +289,10 @@ static inline auto sheet_body(const Stock& stock) -> Paper_body {
     return {stack.mapped([](const float4 seen) { return kubelka_munk_ratio(metal::clamp(seen, 0.0F, 1.0F)); }) * scattering, scattering};
 }
 
-static inline auto tooth_of(const Paper_stock stock, const metal::texture2d<float> heights, const float2 point, const float texel, const uint field) -> Paper_relief {
+static inline auto tooth_of(const Paper_stock stock, const metal::texture2d<float> heights, const float2 point, const float texel, const metal_seed_parameters draw) -> Paper_relief {
     const metal::float2x2 along = rotation(-stock.grain);
-    const Paper_relief laid = stock.tooth(along * point, along * texel, heights, field);
+    const auto own = with<&paper_tooth::seed>(stock.tooth, stock.tooth.seed + as_type<uint>(draw.seed) + draw.draw + draw.stream);
+    const Paper_relief laid = own(along * point, along * texel, heights);
     return {laid.seen.pulled_back(along), laid.whole.pulled_back(along)};
 }
 

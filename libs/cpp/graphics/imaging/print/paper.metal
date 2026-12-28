@@ -281,7 +281,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
         return float2(measured ? carried(tooth_relief) : 0.0F, kept * carried(ink_relief));
     };
     const float pressed = plate_marked(sheet.plate_mark, point).w * rubbed(sheet.rubbing, point, texel, branch(field, 3U)).w;
-    const Dual<2> tooth = measured ? Dual<2>() : tooth_of(stock, tooth_relief, point, texel, seeded(process.paper)).seen;
+    const Dual<2> tooth = measured ? Dual<2>() : tooth_of(stock, tooth_relief, point, texel, process.paper).seen;
     const float2 fine(pressed, 1.0F);
     const float2 across = (raised_at(float2(1.0F, 0.0F)) - raised_at(float2(-1.0F, 0.0F))) / (2.0F * texel);
     const float2 down = (raised_at(float2(0.0F, 1.0F)) - raised_at(float2(0.0F, -1.0F))) / (2.0F * texel);
@@ -292,7 +292,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     const Film_variation clouds{stock.formation, stock.formation_size, stock.formation_size, 0.0F};
     const auto molded = [&] {
         const auto wires = with<&Paper_stock::tooth>(stock, with<&paper_tooth::height>(stock.tooth, 0.0F));
-        return tooth_of(wires, tooth_relief, point, texel, 0U).seen.value / caliper(stock);
+        return tooth_of(wires, tooth_relief, point, texel, process.paper).seen.value / caliper(stock);
     };
     const float thickened = stock.tooth.mark > 0.0F ? molded() : 0.0F;
     const float mass = metal::max(1.0F + stock.formation * varied(clouds, point, texel, branch(field, 13U)) + thickened, 0.0F) * metal::abs(origin.w);

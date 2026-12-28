@@ -152,7 +152,7 @@ typedef struct SUBJECT(tone) Print_process {
     packed_float2 center PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Place on the sheet the middle of this image shows, for a print drawn in windows") LANES("right", "down");
     packed_float2 place PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Middle of the picture handed in, from the middle of the sheet. It can be one part of the print") LANES("right", "down");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 20.0F, "Width and height that picture covers") LANES("width", "height");
-    metal_seed_parameters paper MEANING("Draw of the sheet's fibers");
+    metal_seed_parameters paper MEANING("Draw of the sheet. Its numbers add to the seed of the tooth, so a drawing on a tooth with that seed finds the same hollows");
     metal_seed_parameters registration MEANING("Draw of where every plate lands. Held through a clip, or drawn again at each impression as hand printing does");
     metal_seed_parameters screen MEANING("Draw of chance in the screens");
     metal_seed_parameters press MEANING("Draw of clouds, streaks, starvation, washes and drops");
