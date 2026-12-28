@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;

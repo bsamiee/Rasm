@@ -108,7 +108,7 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
         Exception stopped = await Assert.ThrowsAnyAsync<Exception>(() => RenderWorker.Render(doc, TimeProvider.System, [("first", s_plan), ("second", s_plan)], worker => worker with {
             Failure = JobFailure.Skip,
             FrameRetries = 2,
-            Report = happened => when(happened is QueueEvent.Rendering, begun.SwapIO(static count => count + 1) >> IO.liftAsync(() => stop.CancelAsync().ToUnit())).As(),
+            Report = happened => when(happened is QueueEvent.Rendering, begun.SwapIO(static count => count + 1).Map(unit) >> IO.liftAsync(() => stop.CancelAsync().ToUnit())).As(),
         }).RunAsync(stop.Token).AsTask());
 
         Assert.True(Error.New(stopped).Is(Errors.Cancelled));
@@ -138,7 +138,7 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
         Seq<QueuedJob> jobs = await RhinoHost.RunAsync((Worker(queue, program) with {
             Interval = NodaTime.Duration.FromSeconds(20),
             Report = happened => happened is QueueEvent.Failed lost
-                ? refused.SwapIO(rows => rows.Add(lost.Reason)) >> taken.Value.IterM(lease => queue.Use(store => store.Run(lease.Finish(WorkOutcome.Complete))).Map(unit)) : unitIO,
+                ? refused.SwapIO(rows => rows.Add(lost.Reason)).Map(unit) >> taken.Value.IterM(lease => queue.Use(store => store.Run(lease.Finish(WorkOutcome.Complete))).Map(unit)) : unitIO,
         }).Run >> queue.Read(program));
 
         Assert.Equal([0], drawn.Value);
@@ -165,7 +165,7 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
 
     private static Func<QueueEvent, IO<Unit>> Refusing(Atom<Seq<int>> begun)
         => happened => happened is QueueEvent.Rendering { Job.State: JobState.Rendering { Frame: var frame } }
-            ? begun.SwapIO(rows => rows + frame.Map(static under => under.Number.To()).ToSeq()) >> IO.fail<Unit>(Fault.Of(RhinoReason.Declined, happened.Job.Title)) : unitIO;
+            ? begun.SwapIO(rows => rows + frame.Map(static under => under.Number.To()).ToSeq()).Map(unit) >> IO.fail<Unit>(Fault.Of(RhinoReason.Declined, happened.Job.Title)) : unitIO;
 
     private static Seq<JobFrame> Numbered(int count) => toSeq(Range(0, count)).Map(static index => new JobFrame(SequenceNumber.From(index).ToOption(), None)).Strict();
 

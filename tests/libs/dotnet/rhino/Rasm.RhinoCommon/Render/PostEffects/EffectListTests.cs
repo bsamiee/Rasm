@@ -27,7 +27,7 @@ public sealed class EffectListTests(Fixtures fixtures) {
     [Fact]
     public async Task RestoringACopiedStackRestoresTheHostSwitchesAndEffectOrder() {
         RhinoDoc doc = await DocumentWithEffectsAsync();
-        (Seq<EffectEntry> held, (EffectEntry First, EffectEntry Second) pair, Seq<EffectEntry> copied) = await RhinoHost.RunAsync((
+        (Seq<EffectEntry> before, (EffectEntry First, EffectEntry Second) neighbors, Seq<EffectEntry> after) = await RhinoHost.RunAsync((
             from held in EffectList.Read(doc)
             let pair = held.Zip(held.Tail).First(static pair => pair.First.Stage == pair.Second.Stage && pair.First.Stage is not PostEffectType.ToneMapping)
             from settings in use(() => doc.RenderSettings)
@@ -42,7 +42,7 @@ public sealed class EffectListTests(Fixtures fixtures) {
             from copied in EffectList.Read(doc)
             select (held, pair, copied)).Bracket().OnMainThread);
 
-        Assert.Equal(held.Map(row => row == pair.First ? pair.Second : row == pair.Second ? pair.First with { On = !pair.First.On, Shown = !pair.First.Shown } : row), copied);
+        Assert.Equal(before.Map(row => row == neighbors.First ? neighbors.Second : row == neighbors.Second ? neighbors.First with { On = !neighbors.First.On, Shown = !neighbors.First.Shown } : row), after);
     }
 
     [Fact]

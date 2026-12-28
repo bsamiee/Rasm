@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization.Metadata;
 using System.Text.Json;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Render.Content;
@@ -53,7 +54,7 @@ public sealed class ContentsTests(Fixtures fixtures) {
 
     [Fact]
     public async Task ARefusedCommitPutsBackTheDataAMaterialHeldAndLeavesNoneWhereItHeldNone() {
-        ContentData<string> finish = new(Guid.NewGuid(), JsonSerializerOptions.Default.GetTypeInfo<string>());
+        ContentData<string> finish = new(Guid.NewGuid(), Assert.IsAssignableFrom<JsonTypeInfo<string>>(JsonSerializerOptions.Default.GetTypeInfo(typeof(string))));
         Error refusal = Error.New(nameof(Commits));
         Seq<Option<string>> held = await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(doc =>
             from registered in finish.Register

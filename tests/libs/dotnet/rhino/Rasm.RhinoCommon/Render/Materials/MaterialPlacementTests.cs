@@ -35,7 +35,7 @@ public sealed class MaterialPlacementTests {
     public async Task CoursesStayLevelOnTheWallBesideThePickedOne() {
         Seq<(double U, double V)> read = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from house in use(static () => new BoundingBox(0, 0, 0, 10, 6, 4).ToBrep())
-            let placement = new MappedPlacement(TextureMappingType.BoxMapping) { Frame = new Plane(new Point3d(3, 0, 1), Vector3d.XAxis, Vector3d.ZAxis), Width = Some(Quantities.From(2, doc.ModelUnits)) }
+            let placement = new MappedPlacement(TextureMappingType.BoxMapping) { Frame = new Plane(new Point3d(3, 0, 1), Vector3d.XAxis, Vector3d.ZAxis), Width = Some(Quantities.From(2d, doc.ModelUnits)) }
             from laid in placement.Laid(doc, None, 1, [(house, Transform.Identity)])
             from rows in Read(laid[0], (new Point3d(3, 0, 1), -Vector3d.YAxis), (new Point3d(5, 0, 1), -Vector3d.YAxis),
                 (new Point3d(10, 1, 1), Vector3d.XAxis), (new Point3d(10, 1, 3), Vector3d.XAxis), (new Point3d(10, 3, 1), Vector3d.XAxis))
@@ -52,7 +52,7 @@ public sealed class MaterialPlacementTests {
         (Seq<(double U, double V)> mirrored, int renewed, Seq<(double U, double V)> gained) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from wall in use(static () => new BoundingBox(0, 0, 0, 10, 1, 4).ToBrep())
             from longer in use(static () => new BoundingBox(0, 0, 0, 11, 1, 4).ToBrep())
-            let placement = new UnfoldedPlacement { Frame = new Plane(new Point3d(3, 0, 0), Vector3d.XAxis, Vector3d.ZAxis), Width = Some(Quantities.From(2, doc.ModelUnits)) }
+            let placement = new UnfoldedPlacement { Frame = new Plane(new Point3d(3, 0, 0), Vector3d.XAxis, Vector3d.ZAxis), Width = Some(Quantities.From(2d, doc.ModelUnits)) }
             from laid in placement.Laid(doc, None, 1, [(wall, Transform.Identity)])
             from block in (placement with { Frame = placement.Frame with { Origin = new Point3d(13, 0, 0) } }).Laid(doc, None, 1, [(wall, Transform.Mirror(new Point3d(10, 0, 0), Vector3d.XAxis))])
             from mirrored in Read(block[0], (new Point3d(7, 0, 2), Vector3d.Zero), (new Point3d(3, 0, 2), Vector3d.Zero))
