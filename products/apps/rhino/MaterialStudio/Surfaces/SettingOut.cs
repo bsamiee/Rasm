@@ -260,7 +260,7 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
     internal IO<Unit> Courses(RhinoDoc doc, MaterialTarget target, Option<MaterialFinish> finish) {
         Option<LaidBond> bond = finish.Bind(Bond);
         return target is MaterialTarget.Surfaces surfaces
-            ? toSeq(Started(Vector2d.Zero).Filter(wall => surfaces.Rows.Contains(wall.Face.Target)).GroupBy(static wall => wall.Face.Target.Object))
+            ? toSeq(Started(Vector2d.Zero).Filter(wall => surfaces.Rows.Exists(target => target == wall.Face.Target)).GroupBy(static wall => wall.Face.Target.Object))
                 .IterM(wall => {
                     Seq<Placed<double>> levels = toSeq(wall).Choose(row => bond.Map(laid => {
                         Plane frame = row.Face.Frame;

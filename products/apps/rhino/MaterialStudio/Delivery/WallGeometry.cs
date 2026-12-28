@@ -24,13 +24,13 @@ internal sealed record WallGeometry(string LayerName, string Mark) {
            from earlier in ObjectTarget.UserString(Mark).In(doc)
            let stale = earlier.Filter(part => Conversions.Present(part.Attributes.GetUserString(Mark)).Exists(targets.Contains)).Strict()
            let prior = toHashSet(stale.OfType<InstanceObject>().Select(static part => part.InstanceDefinition)
-               .Where(definition => definition.Description == Mark).Select(static definition => definition.Id))
+               .Where(definition => string.Equals(definition.Description, Mark, StringComparison.Ordinal)).Select(static definition => definition.Id))
            from cleared in unless(stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale.Map(static part => part.Id).Strict()), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
            let groups = toSeq(made.Choose(part => part.Block.Map(block => (block.Name, block.Places, Part: part))).GroupBy(static row => row.Name, StringComparer.Ordinal)).Strict()
            from series in groups.MapM(block => toSeq(block).MapM(row => Tagged(doc, layer.Index, row.Part).Map(attributes => (row.Places, Attributes: attributes)))
                .Map(sets => new InstanceSeries(new DefinitionMetadata(block.Key) { Description = Mark }, block.First().Part.Shape, layer.Index, sets)))
            from placed in Instances.Place(doc, series)
-           from added in toSeq(made.Filter(static part => part.Block.IsNone).GroupBy(static part => part.Wall)).MapM(wall => (
+           from added in toSeq(made.Filter(static part => part.Block.IsNone).GroupBy(static part => part.Wall, StringComparer.Ordinal)).MapM(wall => (
                from pairs in toSeq(wall).MapM(part => Tagged(doc, layer.Index, part).Map(attributes => new GeometryPair(part.Shape, Some(attributes))))
                from added in ObjectEdits.Add(doc, pairs)
                select added.Count).Bracket())
