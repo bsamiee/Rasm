@@ -24,6 +24,16 @@ private let shaders = """
         arguments[1] = packed_uint3(groups, 1, 1);
     }
 
+    kernel void placed(
+        device atomic_uint* counts [[buffer(0)]], constant uint& width [[buffer(1)]], constant packed_uint3& origin [[buffer(\(grid_origin_slot))]], uint3 at [[thread_position_in_grid]]) {
+        const uint3 place = at + uint3(origin);
+        atomic_fetch_add_explicit(&counts[place.y * width + place.x], 1, memory_order_relaxed);
+    }
+
+    kernel void unplaced(device atomic_uint* counts [[buffer(0)]], constant uint& width [[buffer(1)]], uint3 at [[thread_position_in_grid]]) {
+        atomic_fetch_add_explicit(&counts[at.y * width + at.x], 1, memory_order_relaxed);
+    }
+
     kernel void tallied(device atomic_uint& count [[buffer(0)]]) { atomic_fetch_add_explicit(&count, 1, memory_order_relaxed); }
 
     kernel void filled(texture2d<float, access::write> picture [[texture(0)]], constant float& light [[buffer(1)]], uint2 at [[thread_position_in_grid]]) { picture.write(float4(light), at); }
@@ -84,7 +94,8 @@ private struct Program: Sendable {
     struct Step: Sendable {
         let function: StaticString
         var arguments: [Argument] = []
-        var side: UInt32 = 1
+        var grid: SIMD2<UInt32> = [1, 1]
+        var cut: scheduling_axis_flags = []
         var counted: (place: Int, offset: UInt64)?
         var draw: Draw?
     }
@@ -173,8 +184,8 @@ extension Program.Step {
         let drawn = unsafe draw.map { draw in unsafe sheet.list([draw.stated(on: &sheet)]) }
         return unsafe scheduling_pass(
             function: Sheet.name(function), linked: nil, linked_count: 0, chain: nil, constants: nil, constant_count: 0, arguments: sheet.list(bound), argument_count: bound.count, draw: drawn,
-            grid: draw == nil ? (side, side, 1) : (3, 1, 1), origin: (0, draw?.layer ?? 0, 0), unit: counted == nil ? .threads : .groups, group: counted == nil ? (0, 0, 0) : (1, 1, 1),
-            cut: scheduling_axis_flags(rawValue: 0), counted: counted.map { counted in UInt32(counted.place + 1) } ?? 0, counted_offset: counted?.offset ?? 0, weight: 0, block: 0)
+            grid: draw == nil ? (grid.x, grid.y, 1) : (3, 1, 1), origin: (0, draw?.layer ?? 0, 0), unit: counted == nil ? .threads : .groups, group: counted == nil ? (0, 0, 0) : (1, 1, 1), cut: cut,
+            counted: counted.map { counted in UInt32(counted.place + 1) } ?? 0, counted_offset: counted?.offset ?? 0, weight: 0, block: 0)
     }
 }
 
@@ -281,6 +292,27 @@ extension Pass.Plan {
         #expect(try output.values(UInt32.self, count: 1) == [3])
     }
 
+    @Test(
+        arguments: [
+            ("placed", [1_204, 301], .all, 2), ("placed", [301, 1_204], .all, 2), ("placed", [1_204, 301], .y, 2), ("placed", [512, 512], .all, 1), ("placed", [1_204, 301], [], 1),
+            ("unplaced", [1_204, 301], .all, 1)
+        ] as [(StaticString, SIMD2<UInt32>, scheduling_axis_flags, Int)]) func aLargeGridNobodyMeasuredIsCutWhereItsKernelReadsItsPartAndDrawsEachPlaceOnce(
+            function: StaticString, grid: SIMD2<UInt32>, cut: scheduling_axis_flags, commands: Int
+        ) async throws
+    {
+        let (device, library) = try await kernels()
+        let count = Int(grid.x * grid.y)
+        let output = try device.buffer([UInt32](repeating: 0, count: count))
+        let plan = Pass.Plan(reading: [.seed: .array([grid.x])], writing: [.digits: .buffer(output)], library: library) { _ in
+            Program(
+                resources: [.init(source: .caller, content: .words(1)), .init(source: .caller, content: .words(count), role: .digits)],
+                steps: [.init(function: function, arguments: [.words(1, .updated), .words(0)], grid: grid, cut: cut)])
+        }
+        let metrics = try await Renderer(device: device).run([.plan(plan)], measurePasses: true)
+        #expect(metrics.passTimings.map(\.label) == Array(repeating: function.description, count: commands))
+        #expect(try Set(output.values(UInt32.self, count: count)) == [1])
+    }
+
     @Test func aTextureNamedInARecordIsReadAtTheLevelThePlanNames() async throws {
         let (device, library) = try await kernels()
         let output = try device.buffer([Float.nan])
@@ -291,8 +323,8 @@ extension Pass.Plan {
                     .init(source: .caller, content: .words(1), role: .digits)
                 ],
                 steps: [
-                    .init(function: "filled", arguments: [.plane(1, .written, level: 2), .words(0, offset: 4)], side: 2),
-                    .init(function: "filled", arguments: [.plane(1, .written, level: 1), .words(0)], side: 4),
+                    .init(function: "filled", arguments: [.plane(1, .written, level: 2), .words(0, offset: 4)], grid: [2, 2]),
+                    .init(function: "filled", arguments: [.plane(1, .written, level: 1), .words(0)], grid: [4, 4]),
                     .init(function: "taken", arguments: [.record([UInt64(Float(3).bitPattern), 0], naming: 1, level: 2, at: 8), .words(2, .written)])
                 ])
         }
@@ -324,7 +356,7 @@ extension Pass.Plan {
         let plan = Pass.Plan(reading: [.seed: .array([Float(0.5)])], making: [.shown], library: library) { _ in
             Program(
                 resources: [.init(source: .caller, content: .words(1)), .init(source: .caller, content: .plane(scheduling_format_rgba16_float, side: 6), role: .shown)],
-                steps: [.init(function: "filled", arguments: [.plane(1, .written), .words(0)], side: 6)])
+                steps: [.init(function: "filled", arguments: [.plane(1, .written), .words(0)], grid: [6, 6])])
         }
         _ = try await FrameRing.alone(on: device).submit { graph throws(RenderingError) in
             switch try graph.encode(plan)[Role.shown]?.texture {
