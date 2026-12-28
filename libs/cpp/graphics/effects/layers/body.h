@@ -108,7 +108,8 @@ static inline float effect_layer_body_reach(const effect_layer_body* const body)
     const float figures = effect_layer_face_height(body->front) + effect_layer_face_height(body->back);
     const float depth = backing->thickness + __builtin_fabsf(body->outline.dome) + __builtin_fmaxf(-body->outline.rise, 0.0F) + figures;
     const float way = depth / index + backing->distance;
-    const float shift = body->outline.rise != 0.0F || body->outline.dome != 0.0F || figures > 0.0F ? depth * __builtin_sqrtf(index * index - 1.0F) + effect_layer_farthest_exit * backing->distance : 0.0F;
+    const float shift =
+        body->outline.rise != 0.0F || body->outline.dome != 0.0F || figures > 0.0F ? depth * __builtin_sqrtf(index * index - 1.0F) + effect_layer_farthest_exit * backing->distance : 0.0F;
     const float front = material->roughness * material->roughness;
     const float back = backing->roughness * backing->roughness;
     const float rough = effect_layer_face_spread * (index - 1.0F) * __builtin_sqrtf(front * front * way * way + back * back * backing->distance * backing->distance);

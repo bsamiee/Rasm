@@ -27,8 +27,11 @@ internal static class Panes {
             layer = new effect_layer {
                 body = new effect_layer_body {
                     material = ShadingTypes.metal_surface_properties_dielectric with {
-                        roughness = pane.Roughness, ior = pane.RefractiveIndex, dispersion = pane.Dispersion,
-                        transmission = (glazed.Working.Linear(pane.Tint) with { W = 1f }).AsVector128(), transmission_depth = thickness,
+                        roughness = pane.Roughness,
+                        ior = pane.RefractiveIndex,
+                        dispersion = pane.Dispersion,
+                        transmission = (glazed.Working.Linear(pane.Tint) with { W = 1f }).AsVector128(),
+                        transmission_depth = thickness,
                     },
                     backing = new effect_layer_backing {
                         thickness = thickness, distance = (float)pane.Distance.Pixels(canvas), roughness = pane.BackRoughness, saturation = 1f, brightness = 1f, opacity = 1f,
@@ -53,7 +56,10 @@ internal static class Panes {
         float pitch = (float)pane.Pitch.Pixels(canvas);
         return new() {
             pressing = figure.Map(held => held.Parameters(pins, path: 0u) with {
-                pitch = pitch * held.Pitch, origin = pitch * held.Origin, depth = pitch * held.Depth, fillet = pitch * held.Fillet,
+                pitch = pitch * held.Pitch,
+                origin = pitch * held.Origin,
+                depth = pitch * held.Depth,
+                fillet = pitch * held.Fillet,
             }).IfNone(default(field_pressing)),
             brushing = grain.Map(held => {
                 float width = (float)held.Width.Pixels(canvas);
