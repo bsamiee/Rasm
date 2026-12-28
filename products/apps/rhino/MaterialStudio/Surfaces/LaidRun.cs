@@ -7,6 +7,7 @@ using Rasm.Editing;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
+using Rasm.Materials;
 using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Drawing;
@@ -139,7 +140,8 @@ internal sealed record LaidFace(WallFace Face, ArcPolygon Outline, Transform Sta
         return Conversions.Present(new BoundingBox(box.Min.X, box.Min.Y, 0d, box.Max.X, box.Max.Y, 0d).ClosestPoint(at).DistanceTo(at) <= Slack, new Complex(at.X, at.Y));
     }
 
-    internal IO<LaidFace> Laid(MaterialFinish finish) => MaterialPieces.Of(finish.Design, LaidSurface.Request(finish, Own, this)).Map(pieces => this with { Read = pieces });
+    internal IO<LaidFace> Laid(MaterialFinish finish, MaterialUnitState units = default)
+        => MaterialPieces.Of(finish.Design, LaidSurface.Request(finish, Own, this) with { State = units }).Map(pieces => this with { Read = pieces });
 
     internal Seq<Polyline> Drawn(bool middles)
         => LaidSurface.Lines(Read, middles, Slack).Map(line => new Polyline(line.Map(at => Standing * new Point3d(at.Real, at.Imaginary, 0d)))).Strict();
@@ -211,8 +213,9 @@ internal sealed record LaidMesh(Guid Wall, Seq<LaidMesh.Facet> Facets, Envelope 
     internal double Slack { get; private init; }
     internal double Area => Facets.Sum(static facet => facet.Area);
 
-    internal IO<LaidMesh> Laid(MaterialFinish finish)
-        => MaterialPieces.Of(finish.Design, LaidSurface.Request(finish, Own, new LayoutWall { Outlines = [ArcPolygon.Rectangle(Box.MinX, Box.MinY, Box.MaxX, Box.MaxY)] })).Map(pieces => this with { Read = pieces, Order = Counted(pieces) });
+    internal IO<LaidMesh> Laid(MaterialFinish finish, MaterialUnitState units)
+        => MaterialPieces.Of(finish.Design, LaidSurface.Request(finish, Own, new LayoutWall { Outlines = [ArcPolygon.Rectangle(Box.MinX, Box.MinY, Box.MaxX, Box.MaxY)] }) with { State = units })
+            .Map(pieces => this with { Read = pieces, Order = Counted(pieces) });
 
     internal Seq<Polyline> Drawn(bool middles) {
         NetTopologySuite.Index.Strtree.STRtree<LineString> lines = new();
@@ -412,14 +415,14 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
 
     private static double Shown(MaterialPiece piece) => piece.Outline.Area / (piece.Size.Length * piece.Size.Height);
 
-    internal static IO<LaidRun> Read(MaterialFinish finish, LaidSurface surface)
-        => (from read in surface.Faces.MapM(face => face.Laid(finish))
-            from meshes in surface.Meshes.MapM(mesh => mesh.Laid(finish))
+    internal static IO<LaidRun> Read(MaterialFinish finish, LaidSurface surface, MaterialUnitState units = default)
+        => (from read in surface.Faces.MapM(face => face.Laid(finish, units))
+            from meshes in surface.Meshes.MapM(mesh => mesh.Laid(finish, units))
             let longest = read.Bind(static face => face.Pieces).Map(static piece => piece.Size.Length).Max(0d)
             let joint = Width(read.Bind(static face => face.Read.Joints).Strict(), beside: true)
             let least = UnitLayout.Of(finish.Design).Last.Bind(layout => layout.Least.Member.Read(finish.Design)).IfNone(0d)
             let runs = Chains(read, (face, next) => face.RunsOn(next, longest, joint))
-            from orders in runs.MapM(run => run is [var only] ? IO.pure(only.Read.Order) : MaterialOrder.Of(finish.Design, LaidSurface.Request(finish, run[0].Own, run)))
+            from orders in runs.MapM(run => run is [var only] ? IO.pure(only.Read.Order) : MaterialOrder.Of(finish.Design, LaidSurface.Request(finish, run[0].Own, run) with { State = units }))
             select new LaidRun(runs, meshes, (orders + meshes.Map(static mesh => mesh.Order)).Strict(),
                 (least * (longest + joint) - 5d * joint / 4d, longest / 2d - 3d * joint / 4d), joint) { Left = surface.Left }).OffMainThread;
 

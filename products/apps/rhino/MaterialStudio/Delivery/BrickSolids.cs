@@ -5,6 +5,7 @@ using Rasm.Editing.Fields;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
+using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon;
@@ -69,17 +70,17 @@ internal static class BrickSolids {
                (true, { IsEmpty: false } arched) => arched,
                (true, _) => toSeq(lined.OrderByDescending(static row => row.Face.Outline.Area)).Take(1),
            }
-           from bricks in modeled.MapM(row => Laid(finish, row.Face, placed.Placement, row.Openings)).OffMainThread
+           from bricks in modeled.MapM(row => Laid(finish, row.Face, placed.Placement, row.Openings, state.Bench.Delivery.Units)).OffMainThread
            select (string.Join('/', placed.Path), bricks.Flatten().Filter(brick => !state.Bench.CutsAlone || brick.Piece.IsCut).Strict(), surface.Left);
 
-    private static IO<Seq<(MaterialPiece Piece, Func<Conditions, IO<Brep>> Solid)>> Laid(MaterialFinish finish, LaidFace laid, Transform placement, Seq<Placed<MasonryOpening>> openings) {
+    private static IO<Seq<(MaterialPiece Piece, Func<Conditions, IO<Brep>> Solid)>> Laid(MaterialFinish finish, LaidFace laid, Transform placement, Seq<Placed<MasonryOpening>> openings, MaterialUnitState units) {
         double joint = UnitLayout.Of(finish.Design).Last.Map(static layout => layout.Numbers.Beside).IfNone(0d);
         Seq<ArcPolygon> regions = openings.Map(opening => Lining(laid.Onto * placement * opening.ToModel, opening.Value.Outline).Inflated(joint))
             .Fold(Seq(laid.Outline), (held, ring) => held.Bind(region => region.Difference(ring, laid.Slack)).Strict());
         Plane frame = new(laid.Standing * Point3d.Origin, laid.Standing * Vector3d.XAxis, laid.Standing * Vector3d.YAxis);
         double outward = double.Sign(frame.ZAxis * (placement * laid.Face.Frame.ZAxis)) * laid.PerMeter;
         FrozenDictionary<uint, Seq<ArcVertex>> sections = UnitLayout.Of(finish.Design).Last.Map(static layout => layout.Sections).IfNone(FrozenDictionary<uint, Seq<ArcVertex>>.Empty);
-        return regions.MapM(region => (laid with { Outline = region, Openings = [] }).Laid(finish)).Map(read => read.Bind(part => part.Pieces
+        return regions.MapM(region => (laid with { Outline = region, Openings = [] }).Laid(finish, units)).Map(read => read.Bind(part => part.Pieces
             .Filter(static piece => piece.Outline.Area > Sliver * piece.Size.Length * piece.Size.Height)
             .Map(piece => (piece, piece.Kind.Bind(kind => Optional(sections.GetValueOrDefault(kind.Number))).Filter(static section => !section.IsEmpty)
                 .Match(Some: section => Molded(piece, section, Upward(piece, part.Pieces)), None: () => Plain(piece, piece.Projection))))).Strict());

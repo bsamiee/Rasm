@@ -307,7 +307,7 @@ public sealed record LayoutRequest(params Seq<LayoutFace> Faces) {
     [Description("Largest share by which that bake may change a spacing, as its domain states")]
     public float Stretch { get; init; } = 1f;
 
-    [Description("As drawn, with every side straight. Units as fired and laid are not listed yet")]
+    [Description("As set out, or as fired and laid with shrinkage, shifts, turns and wandering edges. Joint widths follow the gaps and the order stays the same")]
     public MaterialUnitState State { get; init; }
 
     [Description("Width a saw cut takes where several parts come out of one unit")]

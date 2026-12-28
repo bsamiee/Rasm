@@ -5,6 +5,7 @@ using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.Materials;
 using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Modes;
@@ -35,6 +36,11 @@ internal static class BondDrawing {
             Name = "Drawing scale",
             Face = static (state, scale) => new Item<DrawingScale>(DeliverySettings.Named(state.Units, scale)),
         },
+        Row.Of(static (StudioState state) => state.Bench.Delivery.Units) with {
+            Name = "Bricks",
+            Face = static (_, units) => new Item<MaterialUnitState>(units is MaterialUnitState.Laid ? "As fired and laid" : "As set out"),
+            Help = "Draw and model the actual gaps, turns and uneven edges left by firing and laying. The order stays the same.",
+        },
         Row.Of(static (StudioState state) => state.Bench.Delivery.Joints) with {
             Name = "Joint lines",
             Help = "By scale draws both edges of a joint while a pen leaves white between them, and one line down its middle when it does not.",
@@ -51,7 +57,8 @@ internal static class BondDrawing {
     private static IO<Unit> Joints(StudioState state, MaterialFinish finish, MaterialTarget target) {
         (RhinoDoc doc, DrawingScale scale, JointLines joints) = (state.Document, state.Bench.Delivery.Drawn, state.Bench.Delivery.Joints);
         return (from reached in target.Reached(doc).Map(static rows => rows.Filter(static row => row.Placed.Shows()).Strict())
-                from run in Placement.Laid(state, finish, reached, Some(scale.ToModel(Pen.Width) / 2))
+                from surface in Placement.Surface(state, finish, reached, Some(scale.ToModel(Pen.Width) / 2))
+                from run in LaidRun.Read(finish, surface, state.Bench.Delivery.Units)
                 let middles = joints switch {
                     JointLines.ByScale => scale.ToPaper(UnitsNet.Length.FromMeters(Quantities.Exact(run.Widest * finish.Scale))) < Pen.Width * 2,
                     JointLines.BothEdges => false,
@@ -72,7 +79,7 @@ internal static class BondDrawing {
     // --- [HATCH]
 
     private static IO<Unit> Pattern(StudioState state, MaterialFinish finish) {
-        return from laid in MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)) }).OffMainThread
+        return from laid in MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)), State = state.Bench.Delivery.Units }).OffMainThread
                from fill in IO.lift(() => HatchFill.Lined.Repeating((finish.Width, finish.Width),
                    Shown(laid.Pieces.Map(static piece => double.Min(piece.Size.Length, piece.Size.Height)).Min(finish.Formed.Meters.ToDouble())),
                    laid.Middles().Filter(static line => line[0].Bulge is 0d).Map(line => (Placed(line[0].Position), Placed(line[1].Position))).Strict(), trueSize: true, tolerance: Some(s_slack)))

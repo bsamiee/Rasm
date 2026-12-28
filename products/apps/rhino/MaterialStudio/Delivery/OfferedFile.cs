@@ -3,6 +3,7 @@ using Rasm.Drafting.Sheets;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
+using Rasm.Materials;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon;
@@ -28,6 +29,7 @@ internal sealed record DeliverySettings {
     public TextureSet Textures { get; init; } = TextureSet.Separate;
     public BakeSide Side { get; init; } = BakeSide.Front;
     public DrawingScale Drawn { get; init; } = DrawingScale.FromTerms(1, 20).ThrowIfFail();
+    public MaterialUnitState Units { get; init; }
     public JointLines Joints { get; init; }
     public SheetSize Paper { get; init; } = SheetSize.A3;
     public SheetOrientation Orientation { get; init; } = SheetOrientation.Portrait;
