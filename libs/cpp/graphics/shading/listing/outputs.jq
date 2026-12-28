@@ -149,7 +149,7 @@ def swift_lines($book; $record; $at): ($record | marked($book)) as $mark | assig
 
 def controls: . as $book | ($ARGS.named.protocols | split(" ")) as [$stored, $listed] | $book.records | keys[] as $record | $record | select($listed != null and ($book.homes[.] | owned($book.own) and (IN($ARGS.named.hidden | paths[]) | not))) | $book.records[.].fields as $fields
     | select(any($fields[]?; .notes != {})) | [$fields[] | {path: .name} + (try member($book; $fields; false) catch empty) | del(.refused, .counts) | (.cases | values) |= stated_cases]
-    | "\nextension \($record): \(if $record | marked($book) == "" then $stored else $listed end) { public static var listing: String { ##\"\(tojson)\"## } }";
+    | "\nextension \($record): \(if $record | marked($book) == "" then "\($stored), @retroactive Decodable, @retroactive Encodable, @retroactive Equatable" else $listed end) { public static var listing: String { ##\"\(tojson)\"## } }";
 
 def swift: $ARGS.named.imports,
     "\nprivate func chosen<Raw, Choice>(_ raw: Raw) -> Choice { unsafe unsafeBitCast(raw, to: Choice.self) }",
