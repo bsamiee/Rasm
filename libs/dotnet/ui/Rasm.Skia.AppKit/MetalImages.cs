@@ -130,18 +130,14 @@ public static class MetalImages {
         using IMTLCommandQueue? queue = texture.Device.CreateCommandQueue();
         using IMTLCommandBuffer? commands = queue?.CommandBuffer();
         using IMTLBlitCommandEncoder? blit = commands?.BlitCommandEncoder;
-        IMTLBuffer? buffer = texture.Device.CreateBuffer(stride * texture.Height, MTLResourceOptions.StorageModeShared);
-        return (commands, blit, buffer) switch {
-            ( { } submitted, { } encoder, { } copy) => Read(submitted, encoder, copy).MapFail(error => fun(copy.Dispose)().Return(error)),
-            _ => Fault.Of(SkiaReason.Refused, info),
-        };
-
-        Fin<IMTLBuffer> Read(IMTLCommandBuffer submitted, IMTLBlitCommandEncoder encoder, IMTLBuffer copy) {
-            encoder.CopyFromTexture(texture, 0, 0, default, new MTLSize((nint)texture.Width, (nint)texture.Height, 1), copy, 0, stride, 0);
-            encoder.EndEncoding();
-            submitted.Commit();
-            submitted.WaitUntilCompleted();
-            return Fault.Unless(submitted.Status is MTLCommandBufferStatus.Completed, SkiaReason.Refused, submitted.Status).Map(_ => copy);
-        }
+        if (commands is null || blit is null) return Fault.Of(SkiaReason.Refused, info);
+        return Optional(texture.Device.CreateBuffer(stride * texture.Height, MTLResourceOptions.StorageModeShared))
+            .ToFin(Fault.Of(SkiaReason.Refused, info)).Bind(copy => Try.lift(Fin<IMTLBuffer> () => {
+                blit.CopyFromTexture(texture, 0, 0, default, new MTLSize((nint)texture.Width, (nint)texture.Height, 1), copy, 0, stride, 0);
+                blit.EndEncoding();
+                commands.Commit();
+                commands.WaitUntilCompleted();
+                return Fault.Unless(commands.Status is MTLCommandBufferStatus.Completed, SkiaReason.Refused, commands.Status).Map(_ => copy);
+            }).Run().MapFail(error => fun(copy.Dispose)().Return(error)));
     }
 }

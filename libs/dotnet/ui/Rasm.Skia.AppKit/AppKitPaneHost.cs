@@ -52,10 +52,11 @@ public sealed partial class AppKitPaneHost : OverlayHost {
 
     internal AppKitDragging Dragging { get; } = new();
 
-    internal NSCursor Cursor => Shown.Cursor.Map(
-        @default: NSCursor.ArrowCursor, pointer: NSCursor.PointingHandCursor, text: NSCursor.IBeamCursor, crosshair: NSCursor.CrosshairCursor, move: NSCursor.OpenHandCursor,
-        grab: NSCursor.OpenHandCursor, grabbing: NSCursor.ClosedHandCursor, columnResize: NSCursor.ColumnResizeCursor, rowResize: NSCursor.RowResizeCursor,
-        notAllowed: NSCursor.OperationNotAllowedCursor);
+    internal NSCursor Cursor => Shown.Cursor.Switch(
+        @default: static () => NSCursor.ArrowCursor, pointer: static () => NSCursor.PointingHandCursor, text: static () => NSCursor.IBeamCursor,
+        crosshair: static () => NSCursor.CrosshairCursor, move: static () => NSCursor.OpenHandCursor, grab: static () => NSCursor.OpenHandCursor,
+        grabbing: static () => NSCursor.ClosedHandCursor, columnResize: static () => NSCursor.ColumnResizeCursor, rowResize: static () => NSCursor.RowResizeCursor,
+        notAllowed: static () => NSCursor.OperationNotAllowedCursor);
 
     public AppKitPaneHost(TimeProvider clock) : base(Main) {
         _clock = clock;

@@ -99,12 +99,12 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
 public static class AppKitPasteboard {
     private static readonly Class s_url = new(typeof(NSUrl));
 
-    private static string TextType => Named(NSPasteboardType.String.GetConstant());
-    private static string FileType => Named(NSPasteboardType.FileUrl.GetConstant());
-    private static string ColorType => Named(NSPasteboardType.Color.GetConstant());
+    private static string TextType { get; } = Named(NSPasteboardType.String.GetConstant());
+    private static string FileType { get; } = Named(NSPasteboardType.FileUrl.GetConstant());
+    private static string ColorType { get; } = Named(NSPasteboardType.Color.GetConstant());
 
-    private static string PngType => Named(NSPasteboardType.Png.GetConstant());
-    private static string TiffType => Named(NSPasteboardType.Tiff.GetConstant());
+    private static string PngType { get; } = Named(NSPasteboardType.Png.GetConstant());
+    private static string TiffType { get; } = Named(NSPasteboardType.Tiff.GetConstant());
 
     internal static string[] Kinds => [DataTransfer.Format, FileType, ColorType, TextType, PngType, TiffType];
 
@@ -187,7 +187,8 @@ public static class AppKitPasteboard {
         }
 
         static bool Pictured(NSPasteboardItem item, SKData picture) {
-            using NSData data = NSData.FromArray(picture.ToArray());
+            using NSData data = NSData.FromBytes(picture.Data, (nuint)picture.Size);
+            GC.KeepAlive(picture);
             return item.SetDataForType(data, PngType);
         }
 

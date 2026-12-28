@@ -52,7 +52,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
 
     // --- [UPDATES]
 
-    internal Unit Update(AccessibilityNode node, AppKitAccessibilityTree tree) {
+    internal void Update(AccessibilityNode node, AppKitAccessibilityTree tree) {
         AccessibilityProperties properties = node.Properties;
         (NSString role, Option<NSString> subrole) = AppKitAccessibilityTree.RoleOf(node);
         AccessibilityParent = tree.Parent(node);
@@ -106,8 +106,6 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
                 .. node.NamedActions.Map(action => new NSAccessibilityCustomAction(action.Name, () => Sent(action.Command))),
             ]
             : [];
-        return unit;
-
         NSRange IndexRange(PhysicalAxis axis) => properties.Grid.Bind(grid => grid.Index(axis)
             .Map(index => new NSRange(index, grid.Span(axis)))).IfNone(default(NSRange));
     }
@@ -160,10 +158,8 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
         set => ignore(value);
     }
 
-    private static string Titled(Option<string> title) => title.IfNone("");
-
     private static AXChartDescriptor Described(ChartDescription chart, QuantityFormat format) {
-        Seq<(PhysicalAxis Along, AXNumericDataAxisDescriptor Axis)> axes = chart.Axes.Map(held => (held.Along, new AXNumericDataAxisDescriptor(Titled(held.Title),
+        Seq<(PhysicalAxis Along, AXNumericDataAxisDescriptor Axis)> axes = chart.Axes.Map(held => (held.Along, new AXNumericDataAxisDescriptor(held.Title.IfNone(""),
             held.Axis.Domain.Low, held.Axis.Domain.High, [.. chart.Gridlines.Find(held.Along).IfNone([]).Map(static at => NSNumber.FromFloat(at))],
             value => new NSString(held.Axis.Spoken((float)value, format))))).Strict();
         Option<AXNumericDataAxisDescriptor> across = axes.Find(static held => held.Along == PhysicalAxis.Horizontal).Map(static held => held.Axis);
@@ -186,7 +182,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
 
     public override NSValue[]? AccessibilitySelectedTextRanges {
         get => Text.Filter(static text => text.Navigable && text.Content.IsSome)
-            .Map<NSValue[]>(static text => [NSValue.FromRange(CocoaRange(text.SelectedRange))]).IfNone([]);
+            .Map<NSValue[]>(static text => [NSValue.FromRange(AppKitInput.CocoaRange(text.SelectedRange))]).IfNone([]);
         set => ignore(value is [var single] && Selected(single.RangeValue));
     }
 
@@ -195,7 +191,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
     private static nint Line(TextSession session, int offset) => session.Geometry.Map(geometry => (nint)geometry.CaretAt(offset, session.AffinityAt(offset)).Line).IfNone(0);
 
     public override NSRange AccessibilitySelectedTextRange {
-        get => Text.Map(static text => CocoaRange(text.SelectedRange)).IfNone(default(NSRange));
+        get => Text.Map(static text => AppKitInput.CocoaRange(text.SelectedRange)).IfNone(default(NSRange));
         set => ignore(Selected(value));
     }
 
@@ -204,7 +200,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
     public override NSRange AccessibilityVisibleCharacterRange
         => Text.Bind(static text => from first in text.VisibleRanges.Head
                                     from last in text.VisibleRanges.Last
-                                    select CocoaRange((first.Start, last.End))).IfNone(default(NSRange));
+                                    select AppKitInput.CocoaRange((first.Start, last.End))).IfNone(default(NSRange));
 
     public override string? GetAccessibilityString(NSRange range)
         => Text.Bind(static text => text.Content).Map(content => {
@@ -230,7 +226,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
     public override NSRange GetAccessibilityRangeForLine(nint line)
         => line is >= 0 and <= int.MaxValue
             ? Text.Bind(text => text.Geometry.Filter(static geometry => !geometry.VisualLines.IsEmpty)
-                .Match(Some: geometry => geometry.VisualLines.At((int)line).Map(static row => CocoaRange((row.Start, row.End))),
+                .Match(Some: geometry => geometry.VisualLines.At((int)line).Map(static row => AppKitInput.CocoaRange((row.Start, row.End))),
                     None: () => text.Content.Filter(_ => line == 0).Map(static content => new NSRange(0, content.Length))))
                 .IfNone(default(NSRange))
             : default;
@@ -240,18 +236,16 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
             let text = held.Node.Text(held.Tree.Entering)
             from local in held.Tree.Located(point)
             from index in text.Geometry.Bind(geometry => geometry.CharacterAt(local))
-            select CocoaRange(text.Character(index))).IfNone(default(NSRange));
+            select AppKitInput.CocoaRange(text.Character(index))).IfNone(default(NSRange));
 
     public override NSRange GetAccessibilityRange(nint index)
-        => Text.Map(text => CocoaRange(text.Character(int.CreateSaturating(index)))).IfNone(default(NSRange));
+        => Text.Map(text => AppKitInput.CocoaRange(text.Character(int.CreateSaturating(index)))).IfNone(default(NSRange));
 
     private static (int Start, int End) ClampedRange(int length, NSRange range) {
         int start = (int)nint.Clamp(range.Location, 0, length);
         int count = (int)nint.Clamp(range.Length, 0, length - start);
         return (start, start + count);
     }
-
-    private static NSRange CocoaRange((int Start, int End) span) => new(span.Start, span.End - span.Start);
 
     // --- [ACTIONS]
 
@@ -337,7 +331,7 @@ internal sealed class AppKitAccessibilityTree(NSView pane, Func<InputEvent, bool
         _elements.Reconciled(tree, controls, static _ => true, key => new AppKitAccessibility(this, key)).Iter(held => {
             _elements = held.Next;
             held.Retired.Iter(static peer => peer.Dispose());
-            held.Next.Peers.Iter((key, peer) => tree.FindByPath(key).Iter(node => ignore(peer.Update(node, this))));
+            held.Next.Peers.Iter((key, peer) => tree.FindByPath(key).Iter(node => peer.Update(node, this)));
         });
 
         return notices.Iter(notice => ignore(Posted(notice)));

@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using AppKit;
 using CoreGraphics;
@@ -74,9 +73,9 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     // --- [RANGES]
 
-    public NSRange SelectedRange => Session.Map(static held => Ranged(held.Selection.Range)).IfNone(Ranged((0, 0)));
+    public NSRange SelectedRange => Session.Map(static held => AppKitInput.CocoaRange(held.Selection.Range)).IfNone(default(NSRange));
 
-    public NSRange MarkedRange => Session.Bind(static held => held.Selection.Marked).Map(Ranged).IfNone(new NSRange(NSRange.NotFound, 0));
+    public NSRange MarkedRange => Session.Bind(static held => held.Selection.Marked).Map(AppKitInput.CocoaRange).IfNone(new NSRange(NSRange.NotFound, 0));
 
     public bool HasMarkedText => Session.Exists(static held => held.Selection.HasMarkedText);
 
@@ -85,7 +84,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             from held in Session
             where !held.Rules.Secret
             from span in Within(proposedRange, held.Selection.Text)
-            select (Ranged(span), held.Selection.Text[span.Start..span.End]);
+            select (AppKitInput.CocoaRange(span), held.Selection.Text[span.Start..span.End]);
         actualRange = content.Map(static held => held.Range).IfNone(new NSRange(NSRange.NotFound, 0));
         return content.Match<NSAttributedString?>(Some: static held => new NSAttributedString(held.Text), None: static () => null);
     }
@@ -96,7 +95,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             from span in Within(characterRange, session.Selection.Text)
             let end = session.Geometry.Map(geo => geo.LineRange(span.Start, session.AffinityAt(span.Start)).End).Filter(last => last > span.Start).Fold(span.End, int.Min)
             from screened in _held.Bind(held => held.Pane.Screened(session.FirstLine(span.Start, end)))
-            select (Range: Ranged((span.Start, end)), Rect: screened);
+            select (Range: AppKitInput.CocoaRange((span.Start, end)), Rect: screened);
         actualRange = placed.Map(static held => held.Range).IfNone(new NSRange(NSRange.NotFound, 0));
         return placed.Map(static held => held.Rect).IfNone(CGRect.Empty);
     }
@@ -152,8 +151,6 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             ? Some(TextSelection.ClampRange(text, (int)range.Location, (int)(range.Location + nint.Min(range.Length, text.Length - range.Location))))
             : None;
 
-    private static NSRange Ranged((int Start, int End) range) => new(range.Start, range.End - range.Start);
-
     // --- [EDITS]
 
     public void InsertText(NSObject text, NSRange replacementRange)
@@ -206,31 +203,32 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     private bool DispatchedSelector(TextSession session, string name)
         => s_navigation.Find(name).Match(
-            Some: command => Pressed(session.Geometry.Exists(geo => geo.CaretAt(session.Selection.Focus, session.Selection.Affinity).IsRtl)
+            Some: command => Pressed(command.Ltr != command.Rtl && session.Geometry.Exists(geo => geo.CaretAt(session.Selection.Focus, session.Selection.Affinity).IsRtl)
                 ? command.Rtl : command.Ltr, command.Modifiers),
-            None: () => Command(session, name, editable: !session.ReadOnly));
+            None: () => Command(session, name));
 
     private bool Pressed(ConsoleKey key, KeyModifiers modifiers = KeyModifiers.None)
         => Sent(new InputEvent.Pressed(key) { Modifiers = modifiers });
 
-    private bool Command(TextSession session, string name, bool editable) {
+    private bool Command(TextSession session, string name) {
         int caret = session.Selection.Focus;
-        (int first, int last) = TextBoundaries.ParagraphAt(session.Selection.Text, caret);
+        bool editable = !session.ReadOnly;
+        (int Start, int End) Paragraph() => TextBoundaries.ParagraphAt(session.Selection.Text, caret);
         return name switch {
             "scrollPageUp:" => Pressed(ConsoleKey.PageUp),
             "scrollPageDown:" => Pressed(ConsoleKey.PageDown),
-            "moveToBeginningOfParagraph:" => Moved(session, first, ConsoleKey.Home),
-            "moveToBeginningOfParagraphAndModifySelection:" => Moved(session, first, ConsoleKey.Home, extends: true),
-            "moveToEndOfParagraph:" => Moved(session, last, ConsoleKey.End),
-            "moveToEndOfParagraphAndModifySelection:" => Moved(session, last, ConsoleKey.End, extends: true),
+            "moveToBeginningOfParagraph:" => Moved(session, Paragraph().Start, ConsoleKey.Home),
+            "moveToBeginningOfParagraphAndModifySelection:" => Moved(session, Paragraph().Start, ConsoleKey.Home, extends: true),
+            "moveToEndOfParagraph:" => Moved(session, Paragraph().End, ConsoleKey.End),
+            "moveToEndOfParagraphAndModifySelection:" => Moved(session, Paragraph().End, ConsoleKey.End, extends: true),
             "deleteBackward:" or "deleteBackwardByDecomposingPreviousCharacter:" when editable => Pressed(ConsoleKey.Backspace),
             "deleteForward:" when editable => Pressed(ConsoleKey.Delete),
             "deleteWordBackward:" when editable => Pressed(ConsoleKey.Backspace, KeyModifiers.Option),
             "deleteWordForward:" when editable => Pressed(ConsoleKey.Delete, KeyModifiers.Option),
             "deleteToBeginningOfLine:" when editable => Pressed(ConsoleKey.Backspace, KeyModifiers.Primary),
-            "deleteToBeginningOfParagraph:" when editable => Deleted(session, (first, caret)),
-            "deleteToEndOfLine:" when editable => Deleted(session, (caret, session.Geometry.Map(geo => geo.LineRange(caret, session.AffinityAt(caret)).End).IfNone(last))),
-            "deleteToEndOfParagraph:" when editable => Deleted(session, (caret, int.Max(last, int.Min(caret + 1, session.Selection.Length)))),
+            "deleteToBeginningOfParagraph:" when editable => Deleted(session, (Paragraph().Start, caret)),
+            "deleteToEndOfLine:" when editable => Deleted(session, (caret, session.Geometry.Map(geo => geo.LineRange(caret, session.AffinityAt(caret)).End).IfNone(() => Paragraph().End))),
+            "deleteToEndOfParagraph:" when editable => Deleted(session, (caret, int.Max(Paragraph().End, int.Min(caret + 1, session.Selection.Length)))),
             "insertNewline:" when editable => Pressed(ConsoleKey.Enter),
             "insertLineBreak:" or "insertNewlineIgnoringFieldEditor:" when editable => session.Rules.Lines > 1
                 ? Sent(session.Stamp(new InputEvent.Inserted("\n")))
@@ -256,7 +254,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     private static Seq<ImeClause> Clauses(NSObject text, int length, (int Start, int End) selected) {
         if (length is 0 || text is not NSAttributedString attributed) return [];
-        StrongBox<Seq<ImeClause>> collected = new(Seq<ImeClause>());
+        Seq<ImeClause> collected = [];
         attributed.EnumerateAttributes(new NSRange(0, length), NSAttributedStringEnumeration.None, (attrs, range, ref _) => {
             int start = int.Clamp((int)range.Location, 0, length);
             int end = int.Clamp((int)(range.Location + range.Length), start, length);
@@ -273,9 +271,9 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
                     : (underline & (long)NSUnderlineStyle.Single) is (long)NSUnderlineStyle.Single
                         ? ImeClauseRole.Converted
                         : ImeClauseRole.Input;
-            collected.Value = collected.Value.Add(new ImeClause(start, end, role));
+            collected = collected.Add(new ImeClause(start, end, role));
         });
-        return collected.Value.Strict();
+        return collected.Strict();
     }
 
     private static Option<string> Written(NSObject text)
@@ -291,6 +289,8 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class AppKitInput {
+    internal static NSRange CocoaRange((int Start, int End) span) => new(span.Start, span.End - span.Start);
+
     extension(NSEventModifierMask flags) {
         public KeyModifiers KeyModifiers => MacKeys.Modifiers((ulong)flags);
     }

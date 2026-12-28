@@ -18,7 +18,7 @@ internal static class AppKitBackdrop {
             });
         Seq<(BackdropShape Shape, NSView View)> next = supported
             ? shapes.Map((shape, index) => (shape, Configured(prior.At(index).Map(static held => held.View), shape, floating))).Strict() : [];
-        prior.Filter(held => !next.Exists(kept => ReferenceEquals(kept.View, held.View))).Iter(static held => Removed(held.View));
+        prior.Choose((index, held) => index < next.Count && ReferenceEquals(held.View, next[index].View) ? None : Some(held.View)).Iter(Removed);
         return next;
     }
 

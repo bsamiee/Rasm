@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using AppKit;
 using Foundation;
@@ -34,10 +33,10 @@ public static class AppKitAppearance {
     public static IO<HostAppearance> Read(NSView view, FontCatalog fonts)
         => IO.lift(() => AppKitPaneHost.Main.Run(() => {
             NFloat size = NSFont.SystemFontSize;
-            StrongBox<Option<ColorScheme>> scheme = new();
-            view.EffectiveAppearance.PerformAsCurrentDrawingAppearance(() => scheme.Value = (Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent))
+            Option<ColorScheme> scheme = None;
+            view.EffectiveAppearance.PerformAsCurrentDrawingAppearance(() => scheme = (Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent))
                 .Apply(static (ground, ink, accent) => new ColorScheme(ground, ink, accent)).As());
-            return scheme.Value.ToFin(Fault.Of(SkiaReason.Refused, view.EffectiveAppearance)).Map(colors => new HostAppearance(colors, Style(NSFont.SystemFontOfSize(size)), fonts) {
+            return scheme.ToFin(Fault.Of(SkiaReason.Refused, view.EffectiveAppearance)).Map(colors => new HostAppearance(colors, Style(NSFont.SystemFontOfSize(size)), fonts) {
                 CodeStyle = Style(NSFont.UserFixedPitchFontOfSize(size)),
                 TextSize = (float)size,
                 ControlHeight = (float)s_field.Value.FittingSize.Height,
