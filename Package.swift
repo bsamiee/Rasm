@@ -415,14 +415,14 @@ let layouts: [Target] = [
             "camera/exposure.json", "camera/flares.json", "camera/flares.metal", "camera/glare.metal", "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/sensors.json",
             "camera/sensors.metal", "camera/vignetting.metal", "color/blue_noise.metal", "color/chroma_subsampling.metal", "color/dither.metal", "color/gain_maps.metal", "color/layers.metal",
             "color/matching.metal", "color/program.metal", "film/burn.json", "film/burn.metal", "film/damage.json", "film/damage.metal", "film/emulsions.json", "film/emulsions.metal",
-            "film/frame.json", "film/grain.metal", "film/light_leaks.json", "film/light_leaks.metal", "film/stocks.json", "filters/artifacts.metal", "filters/blur.metal", "filters/convolution.metal",
+            "film/frame.json", "film/grain.metal", "film/light_leaks.json", "film/light_leaks.metal", "film/stocks.json", "filters/blur.metal", "filters/convolution.metal",
             "filters/distance_transform.metal", "filters/downsampling.metal", "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal",
             "filters/neural_network.metal", "filters/repair.metal", "filters/restoration.metal", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal",
             "masks/sky_segmentation.metal", "painting/brush.metal", "painting/glyphs.json", "painting/glyphs.metal", "painting/hatching.metal", "painting/kuwahara.metal", "painting/mosaics.json",
             "painting/mosaics.metal", "painting/paint.json", "painting/paint.metal", "painting/stippling.metal", "painting/watercolor.metal", "patterns/density.metal", "patterns/noise.metal",
             "patterns/ornament.metal", "patterns/ramps.metal", "patterns/shapes.metal", "presentation.metal", "print/copying.json", "print/copying.metal", "print/halftones.json",
             "print/halftones.metal", "print/inks.json", "print/inks.metal", "print/paper.json", "print/paper.metal", "print/processes.json", "print/processes.metal", "print/proof.json",
-            "print/tearing.json", "procedural/atmosphere.metal", "relief/erosion.metal", "relief/heights.metal", "relief/outlines.metal", "relief/regions.metal",
+            "print/tearing.json", "relief/erosion.metal", "relief/heights.metal", "relief/outlines.metal", "relief/regions.metal",
             "relief/sky_view.metal", "relief/transport.metal", "relighting.metal", "video/codecs.json", "video/codecs.metal", "video/displays.json", "video/displays.metal", "video/glitch.metal",
             "video/signals.json", "video/signals.metal", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal"
         ],
@@ -450,7 +450,7 @@ let layouts: [Target] = [
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "SimulationLayout", dependencies: ["EffectsLayout", "SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/simulation",
-        exclude: ["cells.metal", "fluids", "growth/reaction.metal", "growth/reaction.mm", "library.mm", "particles", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"], sources: ["growth/reaction.cpp", "water/ocean.cpp", "waves.cpp"],
+        exclude: ["cells.metal", "fluids", "growth/reaction.metal", "growth/reaction.mm", "library.mm", "particles/neighbors.metal", "particles/system.metal", "particles/system.mm", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"], sources: ["followed_rows.cpp", "growth/reaction.cpp", "particles/look.cpp", "particles/neighbors.cpp", "particles/solver.cpp", "water/ocean.cpp", "waves.cpp"],
         publicHeadersPath: ".", cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",

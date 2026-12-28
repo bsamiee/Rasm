@@ -37,7 +37,7 @@ public sealed class MaterialDesignTests : IDisposable {
                 MaterialEdit.Add("growth", MaterialPresets.material_growth_algae, StageList.Weathered),
                 MaterialEdit.Field("wetness", new field_value { value = new(0.4f), most = 1f }),
                 wall.Control("leaks", static (ref material_leaks stage) => ref stage.film).Follow("wetness", (0d, 0f), (1d, 0.0004f)),
-                wall.Control("growth", static (ref material_growth stage) => ref stage.soaking).Follow("wetness", (0d, 0f), (0.3d, 0.1f), (1d, 0.8f))).ThrowIfFail();
+                wall.Control("growth", static (ref material_growth stage) => ref stage.cover.soaking).Follow("wetness", (0d, 0f), (0.3d, 0.1f), (1d, 0.8f))).ThrowIfFail();
             string file = Path.Combine(folder.FullName, "wall.json");
 
             _ = await design.Save(file).RunAsync(token);

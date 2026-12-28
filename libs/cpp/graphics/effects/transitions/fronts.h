@@ -78,6 +78,11 @@ struct Sheet_layer {
 
     auto over(const float4 behind) const -> float4 { return color + passing * behind; }
 
+    template <typename Behind>
+    [[gnu::always_inline]] auto before(const Behind behind) const -> float4 {
+        return open() ? over(behind()) : color;
+    }
+
     auto over(const Sheet_layer behind) const -> Sheet_layer { return {over(behind.color), passing * behind.passing, beyond + behind.beyond, left * behind.left}; }
 };
 
@@ -221,8 +226,8 @@ struct Front_passage {
         const effect_transition_front& front = scene.fronts[last];
         const Held before = passed(scene, at, fronts, last, float4(0.0F));
         const float lag = before.lag + front.lag;
-        const auto opening = [&] { return Front_state::at(front, fronts.times(at.progress) - lag, fronts.footprint, float2(scene.timing.ease)); };
-        return {scene, pictures, fronts, at, last, lag, before.bend, fronted ? opening() : Front_state{0.0F, 0.0F, 0.0F, 0.0F}};
+        const auto opened = [&] { return Front_state::at(front, fronts.times(at.progress) - lag, fronts.footprint, float2(scene.timing.ease)); };
+        return {scene, pictures, fronts, at, last, lag, before.bend, fronted ? opened() : Front_state{0.0F, 0.0F, 0.0F, 0.0F}};
     }
 
     auto moved(const float2 uv, const float time, const float shift) const -> float2 {
@@ -298,7 +303,7 @@ template <typename Pictures>
 [[gnu::always_inline]] static inline auto crossed(
     const effect_transition_scene& scene, const Transition_location at, const float2 first, const float2 second, const metal::float2x2 steps, const float share, const Pictures& pictures) -> float4 {
     const Sheet_layer sheet = share < 1.0F ? sheet_layer(scene, at, first, steps, {.opacity = 1.0F - share, .clear = 0.0F}, pictures) : Sheet_layer{};
-    return sheet.open() ? sheet.over(pictures.second(second + sheet.beyond, steps)) : sheet.color;
+    return sheet.before([&] { return pictures.second(second + sheet.beyond, steps); });
 }
 
 #endif

@@ -263,7 +263,7 @@ template <uint Columns_per_boundary = 3U, typename Pictures, typename Wait>
         };
         return floored && beyond.z > heights.x ? reflected() : stood;
     };
-    return sheet.open() ? sheet.over(background()) : sheet.color;
+    return sheet.before(background);
 }
 
 template <typename Pictures>

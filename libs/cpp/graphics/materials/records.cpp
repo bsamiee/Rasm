@@ -44,6 +44,7 @@ constexpr std::array<std::string_view, 4U> step_words{"stage", "chain", "on", "w
 struct Row {
     std::uint32_t list{};
     std::uint32_t index{};
+    std::size_t start{};
 };
 
 struct Lane {
@@ -149,18 +150,20 @@ auto shape_of(material_parameter_kind kind) -> decltype(Value::held) {
     __builtin_verbose_trap("material_parameter_kind", "the kind is no enumerator");
 }
 
+auto is_blank(const Source& source) -> bool { return source.name.empty() && source.own.empty(); }
+
+auto is_blank(const Control& control) -> bool {
+    return control.name.empty() && control.followers.empty() && std::ranges::all_of(control.lanes, [](double lane) static { return std::is_eq(lane <=> 0.0); });
+}
+
 auto is_blank(const Record& record) -> bool {
     const auto empty = Overloaded{
-        [](const std::vector<Control>& held) static {
-            return std::ranges::all_of(held, [](const Control& control) static {
-                return control.name.empty() && control.followers.empty() && std::ranges::all_of(control.lanes, [](double lane) static { return std::is_eq(lane <=> 0.0); });
-            });
-        },
-        [](const std::vector<Record>& held) static { return std::ranges::all_of(held, is_blank); },
+        [](const std::vector<Control>& held) static { return std::ranges::all_of(held, [](const Control& control) static { return is_blank(control); }); },
+        [](const std::vector<Record>& held) static { return std::ranges::all_of(held, [](const Record& entry) static { return is_blank(entry); }); },
         [](const Picture& held) static { return held.path.empty() && held.texture == nullptr; },
-        [](const Guide& held) static { return held.source.name.empty() && held.source.own.empty() && held.response.knots.empty(); },
+        [](const Guide& held) static { return is_blank(held.source) && held.response.knots.empty(); },
         [](const Response& held) static { return held.knots.empty(); },
-        [](const Source& held) static { return held.name.empty() && held.own.empty(); }
+        [](const Source& held) static { return is_blank(held); }
     };
     return record.name.empty() && record.base.empty() && std::ranges::all_of(record.values, [&](const Value& value) { return std::visit(empty, value.held); });
 }
@@ -698,7 +701,7 @@ struct Record_decoder {
             {.name = "follows", .read = turn}
         });
         return read_object(stated, place, "a control", parts).and_then([&] -> std::expected<void, Refusal> {
-            const bool sourced = !next.source.name.empty() || !next.source.own.empty();
+            const bool sourced = !is_blank(next.source);
             const bool only_number = std::ranges::all_of(stated, [](const auto& row) static { return row.first == "value" || row.first == "follows"; });
             const auto keep = [&] {
                 std::erase_if(held.followers, [&](const Follower& follower) { return overlaps(follower, first, lanes); });
@@ -1053,7 +1056,7 @@ struct Writer {
                             .field = number,
                             .lane = follower.lane,
                             .reach = (parameter.flags & material_parameter_flags_piece) != 0U ? field_reach_piece : follower.reach,
-                            .offset = static_cast<std::uint32_t>(at.offset - (at.list == 0U ? 0UZ : row.index * entry_stride) + follower.first * word),
+                            .offset = static_cast<std::uint32_t>(at.offset - row.start + follower.first * word),
                             .lanes = follower.lanes,
                             .scalar = parameter.scalar,
                             .rows = row.list,
@@ -1084,12 +1087,8 @@ struct Writer {
                 return each(std::views::enumerate(titled), [&](const auto& item) -> std::expected<void, Refusal> {
                     const auto& [entry, one] = item;
                     const auto number = static_cast<std::size_t>(entry);
-                    const bool empty =
-                        parameter.count > 0U && one.name.empty() && one.followers.empty() && std::ranges::all_of(one.lanes, [](double value) static { return std::is_eq(value <=> 0.0); });
-                    return empty
-                               ? accepted()
-                               : control(
-                                     one, parameter, is_list(parameter) ? indexed(spot, number) : spot, {.list = own.list, .offset = own.offset + number * entry_size(parameter, nullptr)}, row, scope);
+                    const Address there{.list = own.list, .offset = own.offset + number * entry_size(parameter, nullptr)};
+                    return parameter.count > 0U && is_blank(one) ? accepted() : control(one, parameter, is_list(parameter) ? indexed(spot, number) : spot, there, row, scope);
                 });
             };
             const auto parts = [&](const std::vector<Record>& held_records) {
@@ -1097,16 +1096,17 @@ struct Writer {
                 const auto target = list ? listed(std::vector<std::byte>(held_records.size() * part->size), own) : own.list;
                 std::ranges::for_each(borrowed(list ? &held_records : nullptr),
                     [&](const std::vector<Record>& entries) { put(made.at({.list = own.list, .offset = own.offset + sizeof(void*)}), static_cast<std::uint32_t>(entries.size())); });
-                const auto stride = std::exchange(entry_stride, list ? part->size : entry_stride);
-                const auto outcome = each(std::views::enumerate(held_records), [&](const auto& item) {
+                return each(std::views::enumerate(held_records), [&](const auto& item) {
                     const auto& [entry, one] = item;
                     const auto number = static_cast<std::size_t>(entry);
+                    const auto start = number * part->size;
                     const auto named = !is_list(parameter) ? spot : is_name(one.name) ? joined(spot, one.name) : indexed(spot, number);
-                    const Row next = !list ? row : at.list == 0U ? Row{.list = static_cast<std::uint32_t>(own.offset) + 1U, .index = static_cast<std::uint32_t>(number)} : Row{};
-                    return record(one, named, {.list = target, .offset = (list ? 0UZ : own.offset) + number * part->size}, next, &scope);
+                    const Row own_row{.list = static_cast<std::uint32_t>(own.offset) + 1U, .index = static_cast<std::uint32_t>(number), .start = start};
+                    return record(one, named, {.list = target, .offset = list ? start : own.offset + start}, !list ? row : at.list == 0U ? own_row : Row{}, &scope);
                 });
-                entry_stride = stride;
-                return outcome;
+            };
+            const auto field = [&](const Source& from, const std::string& stated) {
+                return limited && !is_blank(from) ? numbering.get().field(from, stated) : std::expected<std::uint32_t, Refusal>{0U};
             };
             const auto picture = [&](const Picture& slot) {
                 const auto& text = made.texts.emplace_back(slot.path);
@@ -1115,23 +1115,17 @@ struct Writer {
                 return accepted();
             };
             const auto guide = [&](const Guide& slot) {
-                const bool driven = limited && (!slot.source.name.empty() || !slot.source.own.empty());
-                return (driven ? numbering.get().field(slot.source, joined(spot, "field")) : std::expected<std::uint32_t, Refusal>{0U}).and_then([&](std::uint32_t number) {
+                return field(slot.source, joined(spot, "field")).and_then([&](std::uint32_t number) {
                     const auto side = [&](std::size_t axis) { return static_cast<float>(slot.extent[axis]); };
                     put(made.at(own), material_guide{.field = number, .lane = slot.lane, .extent = {.x = side(0U), .y = side(1U)}});
                     return answer(slot.response, parameter, joined(spot, "knots"), {.list = own.list, .offset = own.offset + __builtin_offsetof(material_guide, response)});
                 });
             };
             const auto response = [&](const Response& slot) { return answer(slot, parameter, joined(spot, "knots"), own); };
-            const auto source = [&](const Source& from) {
-                const bool named = limited && (!from.name.empty() || !from.own.empty());
-                return (named ? numbering.get().field(from, spot) : std::expected<std::uint32_t, Refusal>{0U}).transform([&](std::uint32_t number) { put(made.at(own), number); });
-            };
+            const auto source = [&](const Source& from) { return field(from, spot).transform([&](std::uint32_t number) { put(made.at(own), number); }); };
             return std::visit(Overloaded{controls, parts, picture, guide, response, source}, held.values[index].held);
         });
     }
-
-    std::size_t entry_stride{};
 };
 
 // --- [LISTED_PRESETS]
@@ -1539,11 +1533,10 @@ auto Importer::step(const material_node& node, const std::string& place) const -
     const auto controls = viewed(node.controls, node.control_count);
     const auto rested = viewed(node.held, node.held_count);
     const auto finish = [&](Record held) {
-        return each(std::views::indices(controls.size()), [&](std::size_t index) {
-            return attach(held, controls[index], index, true);
-        }).and_then([&] {
-              return each(std::views::indices(rested.size()), [&](std::size_t index) { return attach(held, rested[index], index, false); });
-          }).transform([&] {
+        const auto attached = [&](std::span<const field_control> given, bool follows) {
+            return each(std::views::indices(given.size()), [&, follows](std::size_t index) { return attach(held, given[index], index, follows); });
+        };
+        return attached(controls, true).and_then([&] { return attached(rested, false); }).transform([&] {
             trim(held);
             name_entries(held, nullptr);
             const auto usual = node.stated == nullptr ? standard_of(catalog, held, nullptr) : std::nullopt;

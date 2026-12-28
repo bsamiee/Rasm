@@ -8,7 +8,6 @@ internal import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ProceduralFunction: String, EffectFunction {
-    case starfield
     case lightning
     case patternGrid = "pattern_grid"
     case shape
@@ -17,12 +16,10 @@ internal enum ProceduralFunction: String, EffectFunction {
 
     var usage: Shader.UsageType {
         switch self {
-        case .starfield, .population, .alphaOutline: .layerEffect
+        case .population, .alphaOutline: .layerEffect
         case .lightning, .patternGrid, .shape: .colorEffect
         }
     }
-
-    var dithersColor: Bool { self == .starfield }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

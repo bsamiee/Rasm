@@ -19,6 +19,8 @@
 #include "graphics/simulation/followed_rows.hpp"
 #include "solver.h"
 
+#pragma clang assume_nonnull begin
+
 namespace graphics::simulation {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -61,3 +63,5 @@ auto force_bytes(const field_node& force) -> std::size_t;
 auto source_bytes(const field_node& source) -> std::size_t;
 
 }
+
+#pragma clang assume_nonnull end

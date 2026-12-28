@@ -106,6 +106,23 @@ auto planned(const imaging_defects& settings, const scheduling_request& request)
         });
 }
 
+// --- [ALIASING]
+
+auto planned(const Antialias& edges, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(within("threshold", edges.threshold, 0.0, greatest_finite), within("search", edges.search, 0U, edge_search_limit)).transform([&] {
+        Plan plan{request, imaging_antialiasing_role_smooth};
+        const auto picture = plan.supplied(imaging_antialiasing_role_picture);
+        const auto kept = plan.supplied(imaging_antialiasing_role_kept, plane(scheduling_format_any, 0U, 0U));
+        const Record record{edges};
+        const auto signal =
+            plan.run({.function = "imaging_antialias_signal", .cut = scheduling_axis_flags_all}, plan.picture(scheduling_format_rg16_float), {.resources = {picture}, .records = {record}});
+        plan.output({.function = "imaging_antialias", .cut = scheduling_axis_flags_all},
+            as_role(imaging_antialiasing_role_smooth, plan.picture(scheduling_format_any)),
+            {.resources = {picture, signal, kept}, .records = {record}});
+        return plan;
+    });
+}
+
 }
 
 }
@@ -118,4 +135,8 @@ extern "C" auto imaging_noise_plan(const imaging_noise* noise, const scheduling_
 
 extern "C" auto imaging_defects_plan(const imaging_defects* defects, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::planned(*defects, *request); }, storage, size, refusal);
+}
+
+extern "C" auto imaging_antialiasing_plan(const Antialias* edges, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*edges, *request); }, storage, size, refusal);
 }

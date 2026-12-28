@@ -9,7 +9,6 @@
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/patterns/ornament.h"
 #include "graphics/imaging/patterns/shapes.h"
-#include "graphics/imaging/procedural/atmosphere.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/ornament.h"
@@ -19,27 +18,9 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant uint starfield_most_visits = 544U;
 constexpr constant uint population_most_visits = 448U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-struct Starfield {
-    shader_starfield record;
-
-    template <typename Layer>
-    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
-        const Site site = at;
-        const Starfield_layer sky = record.sky;
-        const auto color = [&](const float2 position) { return at.clamped(position); };
-        const auto read = [&](const shader_scatter_coverage coverage)
-                              __attribute__((always_inline)) { return scatter_reader({coverage.density, coverage.size, coverage.gain, coverage.attractor, {}}, site, color); };
-        const auto palette = [&](const uint index) __attribute__((always_inline)) { return site.linear(site.colors[index]).rgb; };
-        const float3 light = starfield_radiance<starfield_most_visits>(sky, site.centered() / site.side(), site.pixel / site.side(), record.colors, read(record.stars), read(record.clusters), palette);
-        const float4 source = site.linear(at.center());
-        return site.shown(float4((1.0F - sky.dimming) * source.rgb + source.a * light, source.a));
-    }
-};
 
 struct Bolt {
     effect_lightning_drawing record;
@@ -130,7 +111,6 @@ struct Alpha_outline {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_NAMED_VIEW("starfield", Starfield);
 INSTANTIATE_NAMED_VIEW("lightning", Bolt);
 INSTANTIATE_NAMED_EFFECT("image_lightning", Bolt);
 INSTANTIATE_NAMED_VIEW("pattern_grid", Pattern_grid);

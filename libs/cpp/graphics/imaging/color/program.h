@@ -18,7 +18,6 @@
 #include "luts.h"
 #include "night_vision.h"
 #include "tone.h"
-#include "transfers.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

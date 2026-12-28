@@ -7,8 +7,8 @@
 #include "air.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/stars.h"
 #include "graphics/shading/textures.h"
 #endif
 
@@ -85,6 +85,23 @@ constexpr constant metal::float3x3 galactic_axes(
     float3(-0.0548755604F, -0.8734370902F, -0.4838350155F), float3(0.4941094279F, -0.4448296300F, 0.7469822445F), float3(-0.8676661490F, -0.1980763734F, 0.4559837762F));
 constexpr constant float3 ecliptic_pole(0.0F, -0.3977772F, 0.9174821F);
 constexpr constant metal::array<float, 7> star_temperatures{{3000.0F, 3900.0F, 5300.0F, 6000.0F, 7300.0F, 10000.0F, 25000.0F}};
+
+// --- [TWINKLING]
+
+[[gnu::noinline]] static inline auto star_swing(const float time, const float rate, const uint key, const float parting) -> float3 {
+    const auto phase = lattice_at(time, rate);
+    const float2 step(parting, 0.0F);
+    const float middle = perlin_noise(phase, key);
+    return parting == 0.0F ? float3(middle) : float3(perlin_noise(phase.shifted(-step), key), middle, perlin_noise(phase.shifted(step), key));
+}
+
+template <typename Stars>
+[[gnu::always_inline]] static inline auto star_twinkle(const Stars stars, const float time, const uint key, const float air) -> float3 {
+    constexpr float depth_power = 11.0F / 12.0F;
+    const float swing = stars.twinkle * metal::powr(air, depth_power) * metal::rsqrt(1.0F + 2.0F * stars.twinkle_rate * stars.shutter);
+    const float deviation = swing / noise_reach;
+    return metal::exp2(swing * star_swing(time, stars.twinkle_rate, key, stars.twinkle_color * (air - 1.0F)) - 0.5F * M_LN2_F * deviation * deviation);
+}
 
 // --- [LIGHT]
 

@@ -1050,7 +1050,7 @@ template <typename State, typename Step>
     constexpr uint spins = 7U;
     constexpr uint settles = 9U;
     const auto reciprocal = reciprocal_steps(frame.stock);
-    const auto stated = frame.axes * frame.closed(set.size()).stated * Dual<3>::diagonal(set.size());
+    const auto stated = frame.axes * (set.divides() ? frame.closed(set.size()).stated : metal::float3x3(1.0F)) * Dual<3>::diagonal(set.size());
     const auto placed = [&](const float3 middle) { return stated * middle - frame.axes * frame.aside; };
     const auto spun = [&] {
         const float3 center = placed(piece.middle);

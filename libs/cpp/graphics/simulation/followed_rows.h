@@ -69,7 +69,11 @@ struct Shape_fields {
         const auto turned = [&](const float3 way) { return shading::inverse_rotated(float4(shape.turn), way); };
         const Field_site piece =
             with<&Field_site::point, &Field_site::dx, &Field_site::dy, &Field_site::sides>(at, turned(at.point - float3(shape.center)), turned(at.dx), turned(at.dy), metal::float2x3(0.0F));
-        const float3 share = float3(0.5F, -0.5F, 0.5F) / metal::max(float3(shape.extent), FLT_MIN);
+        const float3 half_size = metal::max(float3(shape.extent), FLT_MIN);
+        const auto shown = [&](const float3 origin, const float3 whole) {
+            const float3 share = float3(0.5F, -0.5F, 0.5F) / whole;
+            return with<&Field_site::point, &Field_site::dx, &Field_site::dy>(piece, origin + piece.point * share, piece.dx * share, piece.dy * share);
+        };
         switch (basis) {
         case field_basis_site:
         case field_basis_stock:
@@ -77,7 +81,9 @@ struct Shape_fields {
         case field_basis_piece:
             return piece;
         case field_basis_frame:
-            return with<&Field_site::point, &Field_site::dx, &Field_site::dy>(piece, 0.5F + piece.point * share, piece.dx * share, piece.dy * share);
+            return shown(float3(0.5F), half_size);
+        case field_basis_side:
+            return shown(float3(0.0F), float3(metal::min(half_size.x, half_size.y)));
         }
     }
 };
