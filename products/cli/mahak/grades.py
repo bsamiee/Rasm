@@ -1,4 +1,4 @@
-"""Grades: judge calibration scales, verdict rules, defect crops, and grade ledger queries."""
+"""Grade a comparison against its calibrated judges and earlier sittings."""
 
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
@@ -45,7 +45,7 @@ _MIN_PREFERENCE_SHARE: Final = 0.75
 # --- [CALIBRATION]
 
 
-class _Share(msgspec.Struct, frozen=True):
+class _Share(msgspec.Struct, frozen=True, dict=True):
     held: float = 0.0
     of: int = 0
 
@@ -54,7 +54,7 @@ class _Share(msgspec.Struct, frozen=True):
         means = tuple(statistics.fmean(marks) for marks in map(tuple, specimens) if marks)
         return cls(held=math.fsum(means), of=len(means))
 
-    @property
+    @cached_property
     def lower_bound(self) -> float:
         return float(numpy.nan_to_num(stats.beta.ppf(1.0 - _CONFIDENCE, self.held, self.of - self.held + 1.0)))
 
@@ -63,8 +63,8 @@ class _Share(msgspec.Struct, frozen=True):
         return f"{self.held:.3g} of {self.of} (at least {self.lower_bound:.0%} of all)"
 
 
-class Calibration(msgspec.Struct, frozen=True, kw_only=True):
-    """Settled rating scale of one judge and model in a medium, derived from known-loss anchor studies."""
+class Calibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+    """A judge has a separate scale for each medium and model."""
 
     medium: Medium
     judge: str
@@ -78,8 +78,19 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
     spread: float
 
     @classmethod
-    def from_sittings(cls, medium: Medium, judge: str, model: str, sittings: Iterable[tuple[Anchor, Mapping[Attribute, float], float]], /) -> Self:
-        """Builds a calibration scale from chronological `(anchor, scores, original_mean)` anchor sittings."""
+    def from_grades(cls, grades: Iterable["Grade"], /) -> tuple[Self, ...]:
+        """Two originals suffice to report a scale. Its confidence bounds determine whether it has settled."""
+        sittings = grouped(
+            ((grade.medium, judge, judgment.model), (grade.anchor, judgment.candidate, judgment.original))
+            for grade in grades
+            if grade.anchor is not None and not grade.reasons.get(_State.UNUSABLE, ()) and grade.rubric == rubric_digest(grade.medium)
+            for judge, judgment in grade.judges.items()
+            if judgment.candidate and judgment.original is not None and not (judgment.aside or judgment.lacking)
+        )
+        return tuple(cls._from_sittings(*key, rows) for key, rows in sittings.items() if len({anchor.original for anchor, _, _ in rows}) > 1)
+
+    @classmethod
+    def _from_sittings(cls, medium: Medium, judge: str, model: str, sittings: Iterable[tuple[Anchor, Mapping[Attribute, float], float]], /) -> Self:
         steps = {(anchor.original, anchor.loss, anchor.difference): (anchor, given, original) for anchor, given, original in sittings}
         rated = tuple((anchor, {item: given[item] for item in anchor.attributes if item in given}) for _, (anchor, given, _) in sorted(steps.items(), key=lambda step: step[0]))
         ladders = grouped((anchor.original, (anchor, min(given.values()))) for anchor, given in rated if given).values()
@@ -100,31 +111,30 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
             spread=statistics.stdev(levels),
         )
 
-    @property
-    def doubts(self) -> tuple[str, ...]:
-        """Reasons this scale has not yet proven reliable at 95% confidence."""
+    @cached_property
+    def _doubts(self) -> tuple[str, ...]:
         claims = ((self.kept, f"gives untouched originals {_PASS_GRADE:g}"), (self.withheld, f"withholds {_PASS_GRADE:g} from a plain loss"), (self.ordered, "puts losses in the order of their size"))
         return active_messages((share.lower_bound <= 0.5, f"{claim} in only {share}") for share, claim in claims)
 
-    @property
-    def tolerance(self) -> float:
-        """Two-sided 95% prediction half-interval for a new hidden original sitting."""
+    @cached_property
+    def _tolerance(self) -> float:
+        """Two-sided prediction half-interval for a new hidden original."""
         return float(stats.t.ppf(0.5 + _CONFIDENCE / 2.0, len(self.originals) - 1)) * self.spread * math.sqrt(1.0 + 1.0 / len(self.originals))
 
     def gaps_for(self, judgment: Judgment, /) -> tuple[str, ...]:
-        """Reasons this calibration does not yet cover `judgment`."""
+        """The hidden original and all rated attributes must lie within the calibration."""
         untested, original = judgment.candidate.keys() - self.attributes, self.center if judgment.original is None else judgment.original
         gaps = (
             (untested, f"was never shown a known loss of {format_attributes(untested)}"),
-            (abs(original - self.center) > self.tolerance, f"gives this recording {original:.1f} and the originals {self.center:.1f} ± {self.tolerance:.1f}"),
+            (abs(original - self.center) > self._tolerance, f"gives this recording {original:.1f} and the originals {self.center:.1f} ± {self._tolerance:.1f}"),
         )
-        return (*self.doubts, *active_messages(gaps))
+        return (*self._doubts, *active_messages(gaps))
 
     @override
     def __str__(self) -> str:
         return (
-            f"{self.medium}  {' on '.join(dict.fromkeys((self.judge, self.model)))}  {'open' if self.doubts else 'settled'}  originals kept {self.kept}  plain losses withheld {self.withheld}  "
-            f"order {self.ordered}  originals {self.center:.2f} ± {self.tolerance:.2f}  tested on {format_attributes(self.attributes)}"
+            f"{self.medium}  {' on '.join(dict.fromkeys((self.judge, self.model)))}  {'open' if self._doubts else 'settled'}  originals kept {self.kept}  plain losses withheld {self.withheld}  "
+            f"order {self.ordered}  originals {self.center:.2f} ± {self._tolerance:.2f}  tested on {format_attributes(self.attributes)}"
         )
 
 
@@ -183,19 +193,36 @@ class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
     keep: tuple[str, ...] = ()
     judges: Mapping[str, Judgment] = {}
 
+    @classmethod
+    def load(cls, *paths: Path) -> Outcome[tuple[Self, ...]]:
+        """Reads all JSONL grades across `paths` in chronological order, ignoring absent files."""
+        records = msgspec.json.Decoder(cls).decode_lines
+        files = accumulated(RecordFile(path=path, decoder=records).found() for path in dict.fromkeys(paths))
+        return files.map(lambda held: tuple(sorted((grade for grades in held for grade in grades.default_value([])), key=lambda grade: grade.at)))
+
+    @staticmethod
+    def latest(grades: Iterable["Grade"], /) -> tuple["Grade", ...]:
+        """One line per subject, medium and route, lowest first. Anchors inform calibration alone."""
+        latest = {(grade.subject, grade.medium, grade.route): grade for grade in grades if grade.anchor is None}
+        return tuple(msgspec.convert(grade, _ListedGrade, from_attributes=True) for grade in sorted(latest.values(), key=lambda grade: grade.overall or -1.0))
+
     @property
-    def headline(self) -> str:
-        """One-line summary of the score, attribute coverage, confidence lower bound, and verdict flags."""
-        absent = format_attributes(frozenset(Attribute) - self.attributes.keys())
+    def _headline(self) -> str:
         match self:
             case Grade(reasons={_State.UNUSABLE: (_, *_)}):
                 return f"{self.subject}: unusable"
             case Grade(overall=float(overall), margin=margin):
-                surest = "" if margin is None else f"above {overall - margin:.1f} at {_CONFIDENCE:.0%}"
-                parts = f"{overall:.1f} over {len(self.attributes)} of {len(Attribute)}", f"{absent} not shown" if absent else "", surest, "passed" if self.passed else ""
+                absent = format_attributes(frozenset(Attribute) - self.attributes.keys())
+                parts = active_messages((
+                    (True, f"{overall:.1f} over {len(self.attributes)} of {len(Attribute)}"),
+                    (absent, f"{absent} not shown"),
+                    (margin is not None, f"above {overall - (margin or 0.0):.1f} at {_CONFIDENCE:.0%}"),
+                    (self.passed, "passed"),
+                ))
             case _:
                 parts = ("no grade" if self.judges else "not judged",)
-        return f"{self.subject}: {', '.join(filter(None, (*parts, *(state for state in (_State.CAPPED, _State.PROVISIONAL) if self.reasons.get(state, ())))))}"
+        flags = (state for state in (_State.CAPPED, _State.PROVISIONAL) if self.reasons.get(state))
+        return f"{self.subject}: {', '.join((*parts, *flags))}"
 
     @override
     def __str__(self) -> str:
@@ -211,7 +238,7 @@ class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
             (not ranked and self.medium is Medium.MATERIAL, "no comparable texture measurements"),
         )
         rows = (
-            (True, self.headline),
+            (True, self._headline),
             (self.attributes, ", ".join(f"{attribute.label.casefold()} {grade:g}" for attribute, grade in self.attributes.items())),
             (self.scope, self.scope),
             *(numbers if unjudged else ()),
@@ -227,14 +254,14 @@ class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
 class _ListedGrade(Grade, frozen=True, kw_only=True, omit_defaults=True):
     @override
     def __str__(self) -> str:
-        return self.headline
+        return self._headline
 
 
 # --- [DECISION]
 
 
 class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Combines judge responses and study history into a single verdict and located defect crops."""
+    """One decision shares its judge selection, scores and margin across all verdict rules."""
 
     comparison: Comparison
     judges: Mapping[str, Judgment]
@@ -252,6 +279,8 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def _excluded_judges(self) -> Mapping[str, str]:
+        if self.comparison.anchor is not None:
+            return {}
         shown, seated = Counter(pair.role for pair in self.comparison.pairs), tuple(self._complete_judges.items())
 
         def check_controls(nth: int, judgment: Judgment, /) -> Iterator[tuple[object, str]]:
@@ -260,8 +289,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             yield judgment.missed, f"missed a plain loss in {judgment.missed} of {shown[Role.DEGRADED]} pairs"
             yield invented, f"saw a made picture in {invented} of {shown[Role.REFERENCE]} pairs of real ones"
 
-        reasons = {judge: "; ".join(active_messages(check_controls(nth, judgment))) for nth, (judge, judgment) in enumerate(seated)}
-        return {judge: reason for judge, reason in reasons.items() if reason and self.comparison.anchor is None}
+        return {judge: "; ".join(reasons) for nth, (judge, judgment) in enumerate(seated) if (reasons := active_messages(check_controls(nth, judgment)))}
 
     @cached_property
     def _calibrations(self) -> Mapping[str, Calibration]:
@@ -269,11 +297,16 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return frozenset(sources) | _specimen_tokens(*names, *(text for origin in origins.values() for text in (origin.specimen, origin.input, origin.settings.get("file", ""))))
 
         own = self.comparison
+        if own.anchor is not None:
+            return {}
+        identity = own.study, own.digest, rubric_digest(own.medium)
         shown = traces((frame.source for frame in own.frames), own.origins, *dict.fromkeys(frame.specimen for frame in own.frames))
-        again = (old.calibrations.values() for old in self.history if (old.study, old.digest, old.rubric) == (own.study, own.digest, rubric_digest(own.medium)))
+        again = (old.calibrations.values() for old in self.history if (old.study, old.digest, old.rubric) == identity)
         earlier = (scale for scale in chain.from_iterable(again) if shown.isdisjoint(_specimen_tokens(*scale.originals)))
-        apart = settled_calibrations(old for old in self.history if old.study != own.study and shown.isdisjoint(traces(old.samples, old.origins)))
-        held = {(scale.medium, scale.judge, scale.model): scale for scale in (*earlier, *apart) if own.anchor is None}
+        apart = Calibration.from_grades(
+            old for old in self.history if old.anchor is not None and old.medium is own.medium and old.study != own.study and shown.isdisjoint(traces(old.samples, old.origins))
+        )
+        held = {(scale.medium, scale.judge, scale.model): scale for scale in chain(earlier, apart)}
         return {judge: held[key] for judge, judgment in self.judges.items() if (key := (own.medium, judge, judgment.model)) in held}
 
     @cached_property
@@ -292,29 +325,36 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def _attribute_scores(self) -> Mapping[Attribute, tuple[float, ...]]:
-        return grouped((item, score) for item in Attribute for score in sorted(judgment.candidate[item] for judgment in self._counted_judges.values() if item in judgment.candidate))
+        scores = grouped(entry for judgment in self._counted_judges.values() for entry in judgment.candidate.items())
+        return {item: tuple(sorted(scores[item])) for item in Attribute if item in scores}
 
     @cached_property
     def _discriminations(self) -> Counter[Discrimination]:
-        return sum((Counter(judgment.told) for judgment in self._counted_judges.values()), Counter[Discrimination]())
+        return Counter({when: sum(judgment.told.get(when, 0) for judgment in self._counted_judges.values()) for when in Discrimination})
 
     @cached_property
     def _specimen_shares(self) -> tuple[_Share, Mapping[Side, _Share]]:
-        total, wanted = self._discriminations.total(), sum((Counter(judgment.wanted) for judgment in self._counted_judges.values()), Counter[Side]())
+        total = self._discriminations.total()
         specimens = self.comparison.independent_samples if total else 0
 
         def share_of(count: int, /) -> _Share:
             return _Share(specimens * count / max(total, 1), specimens)
 
-        return share_of(self._discriminations[Discrimination.NOT_AT_ALL]) if self.comparison.reference_provenance.route.recorded else _Share(), {side: share_of(wanted[side]) for side in Side}
+        hidden = share_of(self._discriminations[Discrimination.NOT_AT_ALL]) if self.comparison.reference_provenance.route.recorded else _Share()
+        return hidden, {side: share_of(sum(judgment.wanted.get(side, 0) for judgment in self._counted_judges.values())) for side in Side}
 
     @cached_property
     def _score_caps(self) -> Mapping[str, float]:
         def words(name: str, /) -> frozenset[str]:
             return frozenset(re.findall(r"\w+", name.casefold()))
 
+        if not self.comparison.reference_provenance.route.recorded:
+            return {}
+        families = tuple(filter(None, map(words, self.comparison.families)))
+
         def is_recognized(name: str, /) -> bool:
-            return any(family <= words(name) for family in filter(None, map(words, self.comparison.families)))
+            called = words(name)
+            return any(family <= called for family in families)
 
         named = tuple(held.called[Side.CANDIDATE] for held in self._counted_judges.values() if held.called.keys() == set(Side) and is_recognized(held.called[Side.REFERENCE]))
         strange = tuple(name for name in named if not is_recognized(name))
@@ -325,7 +365,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             (soon >= _MIN_PREFERENCE_SHARE * total > 0, f"told at once in {soon} of {total} pairs", Discrimination.AT_ONCE.leaves),
             (late >= _MIN_PREFERENCE_SHARE * total > soon, f"told in {late} of {total} pairs", Discrimination.AFTER_A_LOOK.leaves),
         )
-        return {said: leaves for applies, said, leaves in rows if applies and self.comparison.reference_provenance.route.recorded}
+        return {said: leaves for applies, said, leaves in rows if applies}
 
     @cached_property
     def _margin(self) -> float | None:
@@ -370,10 +410,11 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         own, (samples, _) = wanted[Side.CANDIDATE], comparison.sample_limits
         proves = judges and Side.REFERENCE in comparison.origins and (not comparison.pairs or comparison.independent_samples >= samples)
-        told = untold.lower_bound <= 0.5, f"not told from the real thing in {untold}, which does not show that most cannot be told"
-        contest = f"wanted in {own.held:.3g} of {own.of}, {_contest_summary(comparison, wanted)}. To stand beside a made thing takes {_MIN_PREFERENCE_SHARE * samples:.0f} of {samples}"
-        applies, said = told if real else (own.held < _MIN_PREFERENCE_SHARE * max(own.of, samples), contest)
-        yield from active_messages(((proves and applies, said),))
+        match real:
+            case True if proves and untold.lower_bound <= 0.5:
+                yield f"not told from the real thing in {untold}, which does not show that most cannot be told"
+            case False if proves and own.held < _MIN_PREFERENCE_SHARE * max(own.of, samples):
+                yield f"wanted in {own.held:.3g} of {own.of}, {_contest_summary(comparison, wanted)}. To stand beside a made thing takes {_MIN_PREFERENCE_SHARE * samples:.0f} of {samples}"
 
     def _history_constraints(self) -> Iterator[str]:
         own = self.comparison
@@ -398,7 +439,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [GRADE]
 
-    def _build_findings(self, grades: Mapping[Attribute, float], /) -> tuple[_Finding, ...]:
+    def _findings(self, grades: Mapping[Attribute, float], /) -> tuple[_Finding, ...]:
         comparison, opposite = self.comparison, grouped((own.file, other) for own, other in self.comparison.matching.pairs)
         found = sorted(
             ((judge, held) for judge, judgment in self._counted_judges.items() for held in judgment.differences),
@@ -437,8 +478,8 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         worst = grouped((held.attribute, (judge, held)) for judge, held in found).values()
         return tuple(starmap(locate_finding, chain.from_iterable(rows[:CLIP_RUN] for rows in worst)))
 
-    def build_grade(self, at: datetime, /) -> Grade:
-        """Computes the `Grade` at timestamp `at`, writing defect crops for non-anchor comparisons."""
+    def grade(self, at: datetime, /) -> Grade:
+        """Only a study of a candidate writes defect crops."""
         comparison, grades = self.comparison, {item: statistics.median_low(scores) for item, scores in self._attribute_scores.items()}
         score = min((_overall_score(grades.values()), *self._score_caps.values()))
         reasons = {
@@ -466,7 +507,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             hidden=hidden,
             wanted=wanted,
             statistics={**comparison.statistics, **comparison.motion},
-            findings=() if comparison.anchor else self._build_findings(grades),
+            findings=() if comparison.anchor else self._findings(grades),
             keep=tuple(dict.fromkeys(strength for judgment in self._counted_judges.values() for strength in judgment.strengths))[:3],
             judges={judge: copy.replace(judgment, aside=self._excluded_judges.get(judge, ""), marks=(), differences=(), strengths=()) for judge, judgment in self.judges.items()},
         )
@@ -492,27 +533,3 @@ def _specimen_tokens(*texts: str) -> frozenset[str]:
     parts = (*(re.sub(link, " ", text) for text in said), *(address.rpartition("/")[2] for address in addresses))
     words = (word for part in parts for word in re.findall(r"[^\W_]+(?:[.-][^\W_]+)*", part) if re.search(r"\d[^\W\d_]|^\d{4}(?:-\d{2,4})+$", word) is None)
     return frozenset((*said, *addresses, *(word for word in words if sum(map(str.isdecimal, word)) > 4)))
-
-
-def load_grades(*paths: Path) -> Outcome[tuple[Grade, ...]]:
-    """Reads all JSONL grades across `paths` in chronological order, ignoring absent files."""
-    files = accumulated(RecordFile(path=path, decoder=msgspec.json.Decoder(Grade).decode_lines).found() for path in dict.fromkeys(paths))
-    return files.map(lambda held: tuple(sorted((grade for grades in held for grade in grades.default_value([])), key=lambda grade: grade.at)))
-
-
-def latest_standings(grades: Iterable[Grade], /) -> tuple[Grade, ...]:
-    """Returns the latest non-anchor grade per `(subject, medium, route)` formatted as one-line summaries, lowest first."""
-    latest = {(grade.subject, grade.medium, grade.route): msgspec.convert(grade, _ListedGrade, from_attributes=True) for grade in grades if grade.anchor is None}
-    return tuple(sorted(latest.values(), key=lambda grade: grade.overall or -1.0))
-
-
-def settled_calibrations(grades: Iterable[Grade], /) -> tuple[Calibration, ...]:
-    """Builds `Calibration` scales from completed multi-original anchor studies matching the current rubric."""
-    sittings = grouped(
-        ((grade.medium, judge, judgment.model), (grade.anchor, judgment.candidate, judgment.original))
-        for grade in grades
-        if grade.anchor is not None and not grade.reasons.get(_State.UNUSABLE, ()) and grade.rubric == rubric_digest(grade.medium)
-        for judge, judgment in grade.judges.items()
-        if judgment.candidate and judgment.original is not None and not (judgment.aside or judgment.lacking)
-    )
-    return tuple(Calibration.from_sittings(*key, rows) for key, rows in sittings.items() if len({anchor.original for anchor, _, _ in rows}) > 1)

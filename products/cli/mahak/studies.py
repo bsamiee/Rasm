@@ -23,7 +23,7 @@ from structlog.stdlib import get_logger
 from rasm.cli.folders import Folders
 from rasm.cli.tasks import finished, gathered
 from rasm.mahak.comparisons import Comparison
-from rasm.mahak.grades import Calibration, Decision, Grade, latest_standings, load_grades, settled_calibrations
+from rasm.mahak.grades import Calibration, Decision, Grade
 from rasm.mahak.judging.judges import consult_judges, Judge, Judgment, panel, Provider, Usage
 from rasm.mahak.judging.questions import active_messages, questions, Session
 from rasm.mahak.options import ConfiguredPath, Machines, Selection, Sources
@@ -138,11 +138,11 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [PLANS]
 
-    async def plan(self, *, plan: bool) -> tuple[tuple[_StudyItem, ...], tuple[Faults, ...]]:
+    async def plan(self, *, preview: bool) -> tuple[tuple[_StudyItem, ...], tuple[Faults, ...]]:
         settings, words = self.study.settings, self.study.candidates
 
         def remember(revision: str, /) -> Outcome[object]:
-            return Ok(None) if plan else _Study.record_file(self.home).write(copy.replace(self.study, materials=revision))
+            return Ok(None) if preview else _Study.record_file(self.home).write(copy.replace(self.study, materials=revision))
 
         with self.study.sources.open_catalog(self.cache, medium=settings.medium, width=settings.width, rate=settings.rate, materials=self.study.materials, remember=remember) as catalog:
             read = await gathered(*(to_thread.run_sync(catalog.resolve_all, word) for word in words))
@@ -216,7 +216,7 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [GRADES]
 
-    async def execute_step(self, step: _StudyItem, /) -> Outcome[Grade]:
+    async def grade(self, step: _StudyItem, /) -> Outcome[Grade]:
         async def judge_and_record(own: Comparison, /) -> Outcome[Grade]:
             return await to_thread.run_sync(self.record_grade, own, await consult_judges(own, self.judges))
 
@@ -224,7 +224,7 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
         return await ready.abind(judge_and_record)
 
     def record_grade(self, comparison: Comparison, judges: Mapping[str, Judgment], /) -> Outcome[Grade]:
-        own = Decision(comparison=comparison, judges=judges, history=self.history).build_grade(datetime.now(UTC))
+        own = Decision(comparison=comparison, judges=judges, history=self.history).grade(datetime.now(UTC))
         match next((grade for grade in reversed(self.history) if (grade.study, grade.digest) == (own.study, own.digest)), None):
             case Grade(at=at) as earlier if earlier == copy.replace(own, at=at):
                 return Ok(earlier)
@@ -271,11 +271,11 @@ async def compare(
     given = record or own
     if not candidates and study is None:
         none = Fault.of(Reason.ABSENT, own, "Compare with `mahak CANDIDATE --reference REFERENCE`", member="grade")
-        match load_grades(own, given).filter_with(bool, lambda _: none):
+        match Grade.load(own, given).filter_with(bool, lambda _: none):
             case Error() as empty:
                 yield empty
             case Ok(held):
-                for line in (*latest_standings(held), *settled_calibrations(held)):
+                for line in (*Grade.latest(held), *Calibration.from_grades(held)):
                     yield Ok(line)
         return
     home, call = _study_folder(folders.state / "studies", study, candidates, settings.reference)
@@ -287,7 +287,7 @@ async def compare(
 
     clients = AsyncExitStack()
 
-    def seat_run(history: tuple[Grade, ...], opened: _Study, /) -> Outcome[_StudyRun]:
+    def begin(history: tuple[Grade, ...], opened: _Study, /) -> Outcome[_StudyRun]:
         judges = panel(opened.settings.judge, home, clients).map_error(partial(_append_advice, "`--judge` names others in their place"))
         saved = judges.bind(lambda held: Ok(held) if plan else _Study.record_file(home).write(opened).map(lambda _: held))
         files = sorted(home.glob("comparisons/*/comparison.json"), key=lambda file: file.stat().st_mtime, reverse=True)
@@ -304,7 +304,7 @@ async def compare(
         .map(lambda held: typed.merged_over(held.default_value(typed), named_study=study is not None))
         .filter_with(lambda opened: opened.candidates != (), lambda _: none)
     )
-    match combined(load_grades(own, given, beside), found).bind(seat_run):
+    match combined(Grade.load(own, given, beside), found).bind(begin):
         case Error() as stopped:
             yield stopped
             return
@@ -312,7 +312,7 @@ async def compare(
             to_thread.current_default_thread_limiter().total_tokens = 8
 
     halted = partial(_append_advice, f"Once that is mended, `mahak --study {call}` goes on with it")
-    steps, refused = await run.plan(plan=plan)
+    steps, refused = await run.plan(preview=plan)
     for faults in refused:
         yield Error(faults if plan else halted(faults))
     sys.stderr.writelines(f"{line}\n" for line in run.summary_lines(steps) if steps)
@@ -322,7 +322,7 @@ async def compare(
         return
 
     async def run_step(step: _StudyItem, /) -> tuple[str, Outcome[Grade]]:
-        return step.plan.subject, (await _isolate_comparison(step.plan.subject, partial(run.execute_step, step))).map_error(halted)
+        return step.plan.subject, (await _isolate_comparison(step.plan.subject, partial(run.grade, step))).map_error(halted)
 
     ended: list[tuple[str, Outcome[Grade]]] = []
     scope = AsyncExitStack()
