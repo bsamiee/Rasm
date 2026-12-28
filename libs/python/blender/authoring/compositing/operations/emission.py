@@ -130,4 +130,4 @@ def spectrum(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Coloring", "Emission", "Gradient", "Incandescence", "OptionalEmission", "Spectrum", "SpectrumKind", "Tint", "spectrum"]
+__all__ = ["Coloring", "Emission", "OptionalEmission", "SpectrumKind"]

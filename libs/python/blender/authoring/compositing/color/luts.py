@@ -182,4 +182,4 @@ def reloaded(path: str, config: PyOpenColorIO.Config, /) -> Outcome[str]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TILES", "curved", "latticed", "reloaded", "tabled"]
+__all__ = ["tabled"]

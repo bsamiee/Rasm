@@ -175,4 +175,4 @@ def developed(color: Expr, laboratory: Laboratory = Laboratory()) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Characteristic", "Dyes", "Laboratory", "Negative", "Print", "Printer"]
+__all__ = ["Laboratory"]

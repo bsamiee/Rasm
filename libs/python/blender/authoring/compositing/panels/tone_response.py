@@ -240,4 +240,4 @@ def default_encoding(config: PyOpenColorIO.Config, scene: bpy.types.Scene) -> Ou
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DEFAULT_TONE_WINDOW", "ResponseChart", "ToneResponse", "compositing_log_window", "default_encoding"]
+__all__ = ["ToneResponse"]
