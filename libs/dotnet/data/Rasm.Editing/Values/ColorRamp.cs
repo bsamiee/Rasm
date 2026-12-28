@@ -200,8 +200,6 @@ public sealed record RampEncoding<TColor>(Func<Unicolour, TColor> Encode, Func<T
     public Func<Unicolour, ColourSpace, bool> Linear { get; init; } = static (_, _) => false;
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 [Description("A color as linear red, green, blue and alpha in the default configuration, whatever its own is")]
 public sealed class UnicolourJson : JsonConverter<Unicolour> {
     public override Unicolour Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
@@ -212,6 +210,8 @@ public sealed class UnicolourJson : JsonConverter<Unicolour> {
     public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options)
         => JsonSerializer.Serialize<double[]>(writer, [.. value.ConvertToConfiguration(Configuration.Default).RgbLinear.Triplet.ToArray(), value.Alpha.A], options);
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Unicolours {
     extension(Unicolour color) {
