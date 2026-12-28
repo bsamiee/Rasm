@@ -250,26 +250,6 @@ struct Front_ground {
     return {around.contact_height < FLT_MAX ? around.contact_height : foot - metal::dot(held.site.point, gravity), -held.site.differential(gravity)};
 }
 
-MEANING("How near a place that far inside a piece lies to its border: 1 there and 1/e at the reach. A layout answers a way in that grows with the pixel once the piece is smaller than one, so this "
-        "turns into the mean over the piece, and over the joint around it where that is asked for") [[gnu::always_inline]] static inline auto
-bordering(const Surface_state held, const Dual<2> inward, const float reach, const float joint = 0.0F) -> Dual<2> {
-    const float2 extent = float3(held.unit.half_extent).xy;
-    const float narrow = metal::min(extent.x, extent.y);
-    const float closeness = safe_div(1.0F, reach);
-    const float near = reach > 0.0F ? metal::exp(-inward.value * closeness) : 0.0F;
-    const auto over_the_piece = [&] {
-        const float part = reach / narrow;
-        const float slender = narrow / metal::max(extent.x, extent.y);
-        const float gone = -expm1(-1.0F / part);
-        const float2 around = extent + 0.5F * joint;
-        const float mean = part * (gone * (1.0F + slender) - 2.0F * slender * (part * gone - 1.0F + gone));
-        return 1.0F - extent.x * extent.y / (around.x * around.y) * (1.0F - mean);
-    };
-    const float seen = present(extent) && reach > 0.0F ? frequency_clamp(0.5F * held.site.footprint() / narrow) : 1.0F;
-    const Dual<2> resolved = inward.mapped(near, -near * closeness, near * closeness * closeness);
-    return seen < 1.0F ? mix(Dual<2>(over_the_piece()), resolved, seen) : resolved;
-}
-
 // --- [PREFERENCE]
 
 [[gnu::always_inline]] static inline auto slope_field(const Surface_location at, const Dual<2> relief) -> Dual_vector<2, 2> {

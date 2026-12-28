@@ -634,8 +634,16 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
             };
             return metal::min3(run.length, run.width, elapsed.value) > 0.0F ? poured() : Dual<2>();
         };
-        const float lower = metal::saturate(metal::dot(safe_normalize(metric_relief(held.site, held.edge).slope), face.way));
-        const Dual<2> hung = hanging > 0.0F && metal::isfinite(held.edge.value) ? exp(min(held.edge, 0.0F) * (1.0F / hanging)) * lower + 1.0F : Dual<2>(1.0F);
+        const auto lower = [&] {
+            const float here = metal::saturate(metal::dot(safe_normalize(metric_relief(held.site, held.edge).slope), face.way));
+            const auto of_the_sides = [&] {
+                const float2 extent = float3(held.unit.half_extent).xy;
+                return metal::dot(metal::abs(raster_plane(held.unit.within) * face.way), extent.yx) / (2.0F * (extent.x + extent.y));
+            };
+            const float seen = outline_seen(held);
+            return seen < 1.0F ? metal::mix(of_the_sides(), here, seen) : here;
+        };
+        const Dual<2> hung = hanging > 0.0F ? bordering(held, -min(held.edge, 0.0F), hanging, held.gap.value) * lower() + 1.0F : Dual<2>(1.0F);
         const auto lines = [&] {
             const Dual<2> drawn = rough(source.site, metal::mix(float3(run.drip), float3(face.run.length), metal::abs(face.down)), brownian, branch(sources.seed, 3U)).without_unresolved_variance();
             return 1.0F + (exp(drawn * parting - 0.5F * parting * parting) - 1.0F) * (run.gathering * frequency_clamp(source.site.footprint() / run.drip));
