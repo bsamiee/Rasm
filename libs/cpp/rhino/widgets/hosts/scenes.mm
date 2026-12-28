@@ -582,9 +582,7 @@ private:
     auto place(CRhinoDisplayPipeline& pipeline, CChannelAttributes& attrs, const Drawn_object& drawn) -> void {
         const Pose pose = splits(pipeline) ? Pose{} : pose_of(drawn);
         attrs.m_bDrawObject = attrs.m_bDrawObject && pose.visible;
-        const auto placed = [&](const ON_Xform& motion) -> std::optional<const ON_Xform&> {
-            return borrowed(attrs.m_bDrawObject && !pipeline.ViewInDynamicDisplay() && motion.IsValid() && !motion.IsIdentity() ? &motion : nullptr);
-        };
+        const auto placed = [&](const ON_Xform& motion) -> std::optional<const ON_Xform&> { return borrowed(attrs.m_bDrawObject && motion.IsValid() && !motion.IsIdentity() ? &motion : nullptr); };
         std::ranges::for_each(pose.motion.and_then(placed), [&](const ON_Xform& motion) { return pipeline.MultiplyObjectTransform(attrs.m_nObjectIndex, motion, -1); });
     }
 

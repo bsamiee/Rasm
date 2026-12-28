@@ -59,6 +59,7 @@ public closed record Graphic {
     public sealed record Geometry(Finish Finish, params Seq<GeometryBase> Shapes) : Graphic {
         public Seq<ComponentIndex> Faces { get; init; }
         public Option<MeshingParameters> Meshing { get; init; }
+        [Description("The annotation of the model whose text fields fill those of the drawn one")]
         public Option<RhinoObject> Parent { get; init; }
         public Option<DrawnLength> Width { get; init; }
         [Description("Height of the words of an annotation, with its arrows and gaps in proportion. Without one it is as large as its style makes it")]

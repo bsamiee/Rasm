@@ -217,7 +217,7 @@ internal sealed class GraphicDrawing(Func<DisplayImage, IO<Func<DisplayPipeline,
             Hatch hatch => Paint(pipeline => pipeline.DrawHatch(hatch, color, pipeline.PenOf(pen, drawn.Width), Color.Empty)),
             Light light => Paint(pipeline => pipeline.DrawLight(light, color)),
             Rhino.Geometry.Point point => Paint(pipeline => pipeline.DrawPoint(point.Location, color)),
-            AnnotationBase annotation when Native.Available && drawn.Parent.IsNone => Preview(Some<GeometryBase>(annotation), None, default, color, pipeline => (rhino_preview_kind.annotation, new() {
+            AnnotationBase annotation when Native.Available => Preview(Some<GeometryBase>(annotation), None, drawn.Parent.Map(Addressed).IfNone(default(rhino_object)), color, pipeline => (rhino_preview_kind.annotation, new() {
                 annotation = new() {
                     height = drawn.TextHeight.Bind(height => pipeline.UnitsOf(height, annotation.Plane.Origin)).IfNone(0d),
                     thickness = Pixels(pipeline) is > 0f and var width ? width : (float)pipeline.Scale.Pixel,
@@ -343,10 +343,12 @@ internal sealed class GraphicDrawing(Func<DisplayImage, IO<Func<DisplayPipeline,
     }
 
     private static IO<Func<DisplayPipeline, Fin<Unit>>> Traced(RhinoObject subject, Color color, rhino_preview_kind kind, Func<Func<DrawnLength, float>, rhino_preview_data> data)
-        => Preview(None, None, new() { document = Conversions.Unset(Conversions.Serial(subject.Document)), id = subject.Id }, color, pipeline => {
+        => Preview(None, None, Addressed(subject), color, pipeline => {
             Point3d at = subject.Geometry.GetBoundingBox(accurate: false).Center;
             return (kind, data(length => (float)pipeline.PixelsOf(length, at).IfNone(ModeWidth)));
         });
+
+    private static rhino_object Addressed(RhinoObject subject) => new() { document = Conversions.Unset(Conversions.Serial(subject.Document)), id = subject.Id };
 
     private static unsafe IO<Func<DisplayPipeline, Fin<Unit>>> Preview(Option<GeometryBase> geometry, Option<MeshingParameters> meshing,
         rhino_object owner, Color color, Func<DisplayPipeline, (rhino_preview_kind Kind, rhino_preview_data Data)> read)

@@ -434,7 +434,14 @@ auto draw_preview(CRhinoDisplayPipeline& target, const rhino_preview& preview, c
     });
 }
 
-auto preview_annotation(CRhinoDisplayPipeline& target, const ON_Annotation& stated, const rhino_annotation_preview& settings, rhino_color color) -> std::expected<void, values::Rhino_error> {
+auto fill_fields(const ON_TextContent& text, const CRhinoAnnotation& owner) -> void {
+    const bool filled = text.ContainsTextFields() && CRhinoAnnotation::ParseFields(&text, &owner, &owner, true);
+    const auto wrapped = [&] { return filled && text.TextIsWrapped() ? std::optional{text.FormattingRectangleWidth()} : std::nullopt; };
+    std::ranges::for_each(wrapped(), [&text](double width) { std::ignore = text.WrapText(width); });
+}
+
+auto preview_annotation(CRhinoDisplayPipeline& target, const ON_Annotation& stated, std::optional<const CRhinoAnnotation&> owner, const rhino_annotation_preview& settings, rhino_color color)
+    -> std::expected<void, values::Rhino_error> {
     const std::unique_ptr<ON_Geometry> held{stated.Duplicate()};
     const auto size = [&](ON_Annotation& drawn) {
         const auto* const document = target.GeometrySource();
@@ -446,6 +453,8 @@ auto preview_annotation(CRhinoDisplayPipeline& target, const ON_Annotation& stat
         });
     };
     return present(ON_Annotation::Cast(held.get()), values::Rhino_error::out_of_memory).and_then([&](ON_Annotation& drawn) {
+        std::ranges::for_each(
+            owner, [&drawn](const CRhinoAnnotation& holder) { std::ranges::for_each(borrowed(std::as_const(drawn).Text()), [&holder](const ON_TextContent& text) { fill_fields(text, holder); }); });
         return (settings.height == 0.0 ? all<values::Rhino_error>() : size(drawn)).and_then([&] { return draw_annotation(target, drawn, color, settings.thickness); });
     });
 }
@@ -480,9 +489,10 @@ extern "C" rhino_status rhino_preview_draw(CRhinoDisplayPipeline* pipeline, cons
                     });
                 },
                 [&](magic_enum::enum_constant<rhino_preview_kind_annotation>) {
+                    const auto owner = outlined(described.object).transform([](const CRhinoObject& object) static { return borrowed(CRhinoAnnotation::Cast(&object)); }).value_or(std::nullopt);
                     return present(described.geometry, values::Rhino_error::invalid)
                         .and_then([](const ON_Geometry& subject) static { return present(ON_Annotation::Cast(&subject), values::Rhino_error::unsupported); })
-                        .and_then([&](const ON_Annotation& stated) { return preview_annotation(target, stated, described.data.annotation, described.color); });
+                        .and_then([&](const ON_Annotation& stated) { return preview_annotation(target, stated, owner, described.data.annotation, described.color); });
                 }
             });
     }),
