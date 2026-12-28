@@ -124,15 +124,14 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
     const float pixel = at.footprint();
     const auto rolled = [&] {
         const Dual<2> phase = plane_axis(at, metal::transpose(repeating(spacings()[0], held.period.on(at)).stated)[0]) * (math_tau / wavelength);
-        const float cosine = metal::cos(phase.value);
-        return phase.mapped(cosine, -metal::sin(phase.value), -cosine) * (0.5F * wave * frequency_clamp(pixel / wavelength));
+        return cos(phase) * (0.5F * wave * frequency_clamp(pixel / wavelength));
     };
     const auto strained = [&]() __attribute__((always_inline)) {
         constexpr float grouped = 4.0F;
         const auto& surface = held.surface;
         const float2 place = repeating(spacings()[1], held.period.on(at)).stated * at.point.xy;
         const auto between = [&](const float way, const float pitch) {
-            const float sine = metal::sinpi(way / pitch);
+            const float sine = metal::sinpi(safe_div(way, pitch));
             return pitch > 0.0F ? metal::mix(0.5F, sine * sine, frequency_clamp(pixel / pitch)) : 0.0F;
         };
         const float cooled = (1.0F - between(place.x, jets.x)) * (1.0F - between(place.y, jets.y));
@@ -141,7 +140,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         return with<&shading_surface_properties::specular>(graphics::shading::stained_through(surface, seen), float4(surface.specular.rgb * seen, surface.specular.a));
     };
     const Surface_state waved = wave * wavelength > 0.0F ? held.raised(rolled()) : held;
-    return retardation * polarized > 0.0F ? waved.with<&Surface_state::surface>(strained()) : waved;
+    return retardation * polarized * metal::max(jets.x, jets.y) > 0.0F ? waved.with<&Surface_state::surface>(strained()) : waved;
 }
 
 // --- [ON_A_FACE]
@@ -176,7 +175,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
                         const float scale = float(level + 1U);
                         return sum + metal::powr(grade.abundance, scale) * float2(inside(margin * metal::exp2(scale)), 1.0F);
                     });
-                    return areas.x > 0.0F ? -expm1(log1p(-pressed) * (areas.x / areas.y)) : 0.0F;
+                    return areas.x <= 0.0F ? 0.0F : pressed < 1.0F ? -expm1(log1p(-pressed) * (areas.x / areas.y)) : 1.0F;
                 };
                 return seen < 1.0F ? metal::mix(distant(), near, seen) : near;
             };

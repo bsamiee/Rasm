@@ -82,6 +82,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_photovoltaic {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
@@ -96,12 +97,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_photovoltaic {
 
 inline auto material_electrode::line(const Dual<2> across, const Dual<2> along, const float2 extent) const -> Dual<2> {
     const float gap = safe_div(extent.x, float(count));
-    const auto drawn_in = [&] {
-        const Dual<2> place = across + 0.5F * extent.x;
-        const Dual<2> away = place - (metal::floor(place.value / gap) + 0.5F) * gap;
-        return mix(Dual<2>(width / gap), outline_coverage(away, width), frequency_clamp(metal::length(place.slope) / gap));
-    };
-    const Dual<2> lines = width < gap ? drawn_in() : Dual<2>(1.0F);
+    const Dual<2> lines = width < gap ? periodic_coverage(across + 0.5F * (extent.x - gap), gap, width) : Dual<2>(1.0F);
     return gap > 0.0F && width > 0.0F ? lines * shape_coverage(abs(across) - 0.5F * extent.x) * shape_coverage(abs(along) - (0.5F * extent.y + overhang)) : Dual<2>();
 }
 

@@ -224,7 +224,7 @@ inline auto material_shapes::operator()(const Surface_state& held) const -> Dual
                 return min(below, (1.0F - passed / (half_width - metal::dot(peak, way))) * (2.0F * gauge * (1.0F - slump * draw.y) * visible));
             });
         };
-        const auto sunken = [&]() __attribute__((always_inline)) { return facets > 0U ? creased() : formed - formed * abs(formed) * (draw.y * slump / gauge); };
+        const auto sunken = [&]() __attribute__((always_inline)) { return facets > 0U && shapes.repeated(held) ? creased() : formed - formed * abs(formed) * (draw.y * slump / gauge); };
         const Dual<2> pressed = slump > 0.0F && draw.x < failing ? sunken() : formed;
 
         const auto trodden = [&]() __attribute__((always_inline)) {

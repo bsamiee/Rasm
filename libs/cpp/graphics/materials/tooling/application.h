@@ -144,7 +144,7 @@ static inline auto leveling_response(const float leveling, const float wavelengt
             };
             const Dual<2> lumps = leveling <= 0.0F ? lumps_over(1.0F) : level > 1.0F ? lumps_over(level).without_unresolved_variance() : flowed();
             const float swell = metal::exp(peaking * lumps.value);
-            return (peaking == 0.0F ? lumps : lumps.mapped((swell - 1.0F) / peaking, swell, peaking * swell)) * relief;
+            return lumps.mapped(lumps.value * exprel(peaking * lumps.value, swell), swell, peaking * swell) * relief;
         };
         const auto drawn = [&] { return with<&material_strands::seed>(marks, branch(marks.seed, key)).relief<material_strand_visits / 2U>(along); };
         const Dual<2> grooves = marks.active() ? drawn() : Dual<2>();
@@ -224,7 +224,7 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
             const metal::float2x2 base = rotation(lattice.cell[0] / fitted.x);
             const metal::float2x2 sides(base[0] * size.x, base[1] * size.y);
             const Lattice_repeat days = Lattice_repeat::fitted(tile, float2(day));
-            const auto day_at = [&](const float2 point) { return metal::select(float2(0.0F), metal::floor(point / days.pitch), days.pitch > 0.0F); };
+            const auto day_at = [&](const float2 point) { return metal::floor(safe_div(point, days.pitch)); };
             const float2 today = day_at(at.point.xy);
 
             const float pixel = at.footprint();

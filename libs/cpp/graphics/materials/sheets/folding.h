@@ -22,7 +22,7 @@ typedef struct SUBJECT(relief) material_broken_face {
     float tuft PARAMETER(parameter_unit_meter, 1.0e-6F, 0.1F, "Distance between the tufts a break frays into") USUAL(0.0003F, 0.0008F);
     float nap PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height broken fibers stand") USUAL(0.0F, 0.0001F);
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_state held, const Dual<2> share, const float loosened, const uint field) const -> Surface_state;
+    auto operator()(const Surface_state& held, const Dual<2> share, const float loosened, const uint field) const -> Surface_state;
 #endif
 } material_broken_face;
 
@@ -89,9 +89,9 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_folding {
     uint32_t seed SEED("Draw of the sheet");
     STAGE
 #ifdef __METAL_VERSION__
-    auto laid(const Surface_state held) const -> Folded_sheet;
+    auto laid(const Surface_state& held) const -> Folded_sheet;
 
-    auto over(const Surface_state held, const Folded_sheet folded) const -> Surface_state;
+    auto over(const Surface_state& held, const Folded_sheet& folded) const -> Surface_state;
 #endif
 } material_folding;
 
@@ -150,13 +150,13 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
 // --- [BREAKAGE]
 
 MEANING("Breaks the face over a share of the surface, its tufts standing out of what they bared, and loosens the sheet around it") [[gnu::always_inline]] inline auto material_broken_face::operator()(
-    const Surface_state held, const Dual<2> share, const float loosened, const uint field) const -> Surface_state {
+    const Surface_state& held, const Dual<2> share, const float loosened, const uint field) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float ragged = 0.5F;
         constexpr float border = 0.4F;
         constexpr float slightest = 0x1p-8F;
         const auto torn = [&]() __attribute__((always_inline)) {
-            const shading_surface_properties sheet = held.surface;
+            const auto& sheet = held.surface;
             const float left = 1.0F - baring;
             const Dual<2> broken = share.value > 0.0F ? patches(rough(held.stock, tuft, ragged, field), share, border) : Dual<2>();
             const auto bared = with<&shading_surface_properties::base,
@@ -200,16 +200,16 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
         return nearer(before, select(sheet.second, near.away, own), started(abs(along) * (1.0F / (farther * metal::max(turned, FLT_EPSILON))), draw.x));
     };
     const auto torn = [&] {
-        const Split_opening gash = nearer(Split_opening{}, near.away, undulation(at, length, field) + chance(share));
-        const Split_opening end = nearer(gash, near.away, started(max(-edge, 0.0F), unit_draws(near.name, field).x));
-        return metal::isfinite(sheet.second.value) ? crossed(end) : end;
+        const Split_opening gash = share > 0.0F ? nearer(Split_opening{}, near.away, undulation(at, length, field) + chance(share)) : Split_opening{};
+        const Split_opening end = crossings > 0.0F ? nearer(gash, near.away, started(max(-edge, 0.0F), unit_draws(near.name, field).x)) : gash;
+        return crossings > 0.0F && metal::isfinite(sheet.second.value) ? crossed(end) : end;
     };
     return width > 0.0F && metal::isfinite(near.away.value) ? torn() : Split_opening{};
 }
 
 // --- [FOLDING]
 
-[[gnu::always_inline]] inline auto material_folding::laid(const Surface_state held) const -> Folded_sheet {
+[[gnu::always_inline]] inline auto material_folding::laid(const Surface_state& held) const -> Folded_sheet {
     constexpr float flattest = 0x1p-10F;
     constexpr float farthest = 4.0F;
     const Surface_location at = held.stock;
@@ -223,7 +223,7 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
         return creased(before, with<&shading_sheet_crease::angle>(line, line.angle * memory * left), sheet, wander > 0.0F ? undulation(at, wander_length, branch(seed, index)) * wander : Dual<2>());
     });
     const Creased_sheet found = crushed(folded, with<&shading_sheet_crushing::slope>(crushing, crushing.slope * left), sheet, held.period.on(at));
-    const Nearest_crease near = found.nearest;
+    const auto& near = found.nearest;
 
     const float distance = metal::abs(near.away.value);
     const float pixel = at.footprint();
@@ -257,7 +257,7 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
     return {found.height + (lined + fallen) * left - pressed + rim, torn, found.drawn, 1.0F - whole, metal::max(1.0F - whole, loosened), {near.away, near.tilt, sheet.relaxation}};
 }
 
-[[gnu::always_inline]] inline auto material_folding::over(const Surface_state held, const Folded_sheet folded) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_folding::over(const Surface_state& held, const Folded_sheet& folded) const -> Surface_state {
     const Surface_state broken = face(held, folded.worn, folded.loosened, branch(seed, ~1U));
     return broken
         .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::displacement, &Surface_state::bed, &Surface_state::fold>(
@@ -306,7 +306,7 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
         const float shown = bevel * (0.5F + 0.5F * pull);
         const auto stepped = [&]() __attribute__((always_inline)) {
             const Dual<2> across = plane_axis(at, float2(-metal::sin(stepping), metal::cos(stepping)));
-            const float lean = metal::dot(nearest.slope, across.slope) / metal::length_squared(across.slope);
+            const float lean = safe_div(metal::dot(nearest.slope, across.slope), metal::length_squared(across.slope));
             return nearest + sin(across * (math_tau / step)) * (lean * step / math_tau);
         };
         const Dual<2> followed = step > 0.0F ? stepped() : nearest;
@@ -321,7 +321,7 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
         const float past = fringe > 0.0F && fibers.density > 0.0F && kept.value < 1.0F ? standing() : 0.0F;
         const Dual<2> bared = shape_coverage(distance - breadth);
         const Surface_state broken = face(held, bared, bared.value, branch(seed, 4U));
-        const shading_surface_properties sheet = broken.surface;
+        const auto& sheet = broken.surface;
         const bool divides = sheet.thin_wall >= 1.0F && sheet.conductor.a <= 0.0F && sheet.transmission.a <= 0.0F && left.value < 1.0F;
         const auto thinned = [&]() __attribute__((always_inline)) {
             return graphics::shading::repigmented(sheet, [&](const Pigment own) { return own * metal::max(metal::mix(left.value, loose, past), thinnest); });

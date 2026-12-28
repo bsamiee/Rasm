@@ -107,7 +107,6 @@ struct Creased_sheet {
 [[gnu::always_inline]] static inline auto creased(const thread Creased_sheet& sheet, const shading_sheet_crease crease, const shading_sheet_stiffness stiffness, const Dual<2> strayed = 0.0F)
     -> Creased_sheet {
     constexpr float finest = 1.0e-7F;
-    constexpr float alone = 1024.0F;
     const float2 from(crease.from);
     const float2 span = float2(crease.to) - from;
     const float extent = metal::length(span);
@@ -116,8 +115,8 @@ struct Creased_sheet {
     const auto place = crease.crossing == shading_sheet_crossing_apart ? sheet.flat : sheet.folded;
     const Dual<2> offset = dot(place, normal) - metal::dot(from, normal) + strayed;
     const Dual<2> run = dot(place, along) - metal::dot(from, along);
-    const float pitch = crease.pitch > 0.0F ? crease.pitch : alone;
-    const float order = metal::rint(offset.value / pitch);
+    const float pitch = crease.pitch;
+    const float order = metal::rint(safe_div(offset.value, pitch));
     const float side = 1.0F - 4.0F * metal::fract(0.5F * order);
     const Dual<2> beside = offset - order * pitch;
     const float pixel = metal::length(beside.slope);
@@ -134,24 +133,24 @@ struct Creased_sheet {
     const Dual<2> kept = crease.taper > 0.0F ? ending() : Dual<2>(1.0F);
     const Dual<2> reach = max(kept * stiffness.relaxation, finest);
     const Dual<2> falling = exp(-apart / reach);
-    const Dual<2> returned = exp(half_pitch * -2.0F / reach);
-    const Dual<2> crest = falling * -expm1((apart - half_pitch) * 2.0F / reach) / (returned + 1.0F);
+    const Dual<2> returned = pitch > 0.0F ? exp(half_pitch * -2.0F / reach) : Dual<2>();
+    const Dual<2> crest = pitch > 0.0F ? falling * -expm1((apart - half_pitch) * 2.0F / reach) / (returned + 1.0F) : falling;
     const float climb = 2.0F * falling.value / (1.0F + returned.value) - crest.value;
     const float steady = (1.0F - returned.value) / (1.0F + returned.value);
-    const float seen = frequency_clamp(pixel / pitch);
-    const float power = tilt * tilt * 0.5F * (1.0F - steady * steady + steady * reach.value / half_pitch);
+    const float seen = frequency_clamp(safe_div(pixel, pitch));
+    const float power = seen < 1.0F ? tilt * tilt * 0.5F * (1.0F - steady * steady + steady * reach.value / half_pitch) : 0.0F;
     const Dual<2> facing = crease.crossing == shading_sheet_crossing_turning ? sheet.facing : Dual<2>(1.0F);
     const Dual<2> rise = crest * kept * facing * (stiffness.relaxation * tilt * side * seen) + unresolved_slopes(offset, power, seen);
 
     const float distance = metal::abs(beside.value);
-    const float taken = 0.25F * reach.value * (steady * (1.0F - 2.0F * distance / pitch) - crest.value * climb);
+    const float taken = 0.25F * reach.value * (steady * (1.0F - safe_div(2.0F * distance, pitch)) - crest.value * climb);
     const float drawn = metal::copysign(taken * tilt * tilt * facing.value * facing.value * seen, beside.value);
     const float zone = 0.5F * M_SQRT1_2_F * crease.band / metal::sqrt(M_LN2_F);
     const float spread = metal::length(float2(zone, pixel));
     const auto fading = [&](const float width) { return kept.value * metal::exp(-0.5F * metal::pow(distance / width, 2.0F)); };
     const Creased_sheet pressed = sheet.worn(crease.wear * fading(spread) * zone / spread, fading(metal::length(float2(stiffness.crossing, pixel))));
     const auto turned_over = [&]() __attribute__((always_inline)) {
-        const Dual<2> moved = 0.5F * pitch * (1.0F - side) + (apart + (0.5F * pitch - half_pitch)) * side - offset;
+        const Dual<2> moved = pitch > 0.0F ? 0.5F * pitch + (apart - half_pitch) * side - offset : apart - offset;
         const Dual<2> face = beside * side / length(beside, Dual<2>(stiffness.crossing));
         return with<&Creased_sheet::folded, &Creased_sheet::facing>(pressed, sheet.folded + Dual_vector<2, 2>{{{moved * normal.x, moved * normal.y}}}, sheet.facing * face);
     };
@@ -256,7 +255,7 @@ static inline auto faceted(const Repeating_lattice lattice, const Dual_vector<2,
                     held, held.height + (crest * side - from) * share, 1.0F - (1.0F - held.strain) * (1.0F - crushing.wear * fading(blurred) * zone / blurred), metal::max(held.beside, beside));
                 const auto followed = [&]() __attribute__((always_inline)) -> Nearest_crease {
                     const auto normal = gradient(aside);
-                    const auto foot = place - normal * (aside / length_squared(normal));
+                    const auto foot = place - normal * safe_div(aside, length_squared(normal));
                     const Dual<2> run = dot(foot, bearing(math_tau * draw.x)) * M_SQRT2_F;
                     return {aside, run, severity, -side * steepness * share.value, crushing.wear, field};
                 };
@@ -266,7 +265,7 @@ static inline auto faceted(const Repeating_lattice lattice, const Dual_vector<2,
             return with<&Creased_sheet::height>(next, next.height + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, 2.0F * grade * grade * reached * (1.0F - seen * seen)));
         });
         const auto carried = [&](const Dual<2>& level) { return composed<2>(level, sheet.flat); };
-        const Nearest_crease near = found.nearest;
+        const auto& near = found.nearest;
         return with<&Creased_sheet::height, &Creased_sheet::nearest>(sheet.worn(found.strain, found.beside),
             sheet.height + carried(found.height),
             found.beside > sheet.beside ? with<&Nearest_crease::away, &Nearest_crease::run>(near, carried(near.away), carried(near.run)) : sheet.nearest);

@@ -90,8 +90,6 @@ typedef struct SUBJECT(relief) material_tread {
     };
 
     auto cut(const Dual<2> along, const Dual<2> across) const -> Gap;
-
-    auto operator()(const Dual<2> along, const Dual<2> across) const -> Dual<2>;
 #endif
 } material_tread;
 
@@ -397,7 +395,7 @@ inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const
         const float2 middle = bearing(lean);
         const auto profile_at = [&](const float side) __attribute__((always_inline)) {
             const Dual<2> outward = across * side;
-            const Dual<2> sine = min(outward * sweep + middle.y, steepest);
+            const Dual<2> sine = max(min(outward * sweep + middle.y, steepest), -steepest);
             const Dual<2> cosine = sqrt(1.0F - squared(sine));
             const Dual<2> trailing = (along + outward * (sine + middle.y) / (cosine + middle.x)) / pitch + (side < 0.0F ? stagger : 0.0F);
             const float number = metal::rint(trailing.value);
@@ -411,15 +409,10 @@ inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const
     const Dual<2> beside = min(lengthwise.beside, crosswise.beside);
     const float finest = metal::min(spacing > 0.0F ? spacing : FLT_MAX, pitch > 0.0F ? pitch : FLT_MAX);
     const Dual<2> mean = 1.0F - (1.0F - lengthwise.share) * (1.0F - crosswise.share);
-    return {beside, mix(mean, shape_coverage(beside, draft), frequency_clamp(pixel / finest))};
-}
-
-inline auto material_tread::operator()(const Dual<2> along, const Dual<2> across) const -> Dual<2> {
     const auto unseen = [&](const Dual<2>& crossed, const float distance) {
-        const float walls = 2.0F * depth * depth / (draft * distance);
-        return distance > 0.0F ? unresolved_slopes(crossed, walls, frequency_clamp(metal::length(crossed.slope) / distance)) : Dual<2>();
+        return distance > 0.0F ? unresolved_slopes(crossed, 2.0F / (draft * distance), frequency_clamp(metal::length(crossed.slope) / distance)) : Dual<2>();
     };
-    return depth > 0.0F ? cut(along, across).share * depth + unseen(along, pitch) + unseen(across, spacing) : Dual<2>();
+    return {beside, mix(mean, shape_coverage(beside, draft), frequency_clamp(pixel / finest)) + unseen(along, pitch) + unseen(across, spacing)};
 }
 
 [[gnu::always_inline]] inline auto material_tread_face::operator()(const Surface_state held) const -> Surface_state {
@@ -437,10 +430,10 @@ inline auto material_tread::operator()(const Dual<2> along, const Dual<2> across
             return gap.share * shape_coverage(abs(place) - 0.5F * bar_length, tread.draft) * metal::min(bar_height, tread.depth);
         };
         const Dual<2> filled = bar_height * bar_length > 0.0F ? barred() : Dual<2>();
-        const Dual<2> cut = max(made(face.path.along, face.path.across) - filled - held.recess, 0.0F);
+        const Dual<2> cut = max(gap.share * tread.depth - filled - held.recess, 0.0F);
         const float width = metal::max(tread.spacing > 0.0F ? metal::max(tread.width[0], tread.width[1]) : 0.0F, tread.pitch * (1.0F - tread.land));
         const float steepness = safe_div(tread.depth, width);
-        const float shade = gap.share.value * (1.0F + steepness - metal::sqrt(1.0F + steepness * steepness)) * (1.0F - frequency_clamp(held.site.footprint() / width));
+        const float shade = gap.share.value * (1.0F + steepness - metal::sqrt(1.0F + steepness * steepness)) * (1.0F - frequency_clamp(safe_div(held.site.footprint(), width)));
         return held.raised(-cut).with<&Surface_state::edge, &Surface_state::recess, &Surface_state::recess_extent, &Surface_state::local_visibility>(max(held.edge, -gap.beside),
             held.recess + cut,
             tread.depth > held.recess_extent.x ? float2(tread.depth, width) : held.recess_extent,
@@ -489,12 +482,12 @@ template <typename Level>
             };
             const auto lugged = [&]() __attribute__((always_inline)) {
                 const auto run = outline.around(place, found.edge, float2(print.area / length, length), rim.pitch);
-                return with<&material_tread::pitch>(rim, run.pitch)(run.along, rim_width + found.edge);
+                return with<&material_tread::pitch>(rim, run.pitch).cut(run.along, rim_width + found.edge).share * rim.depth;
             };
             const auto borne = [&]() __attribute__((always_inline)) {
                 const Dual<2> domed = outline.crown * squared(saturate(1.0F + found.edge / max(found.radius, finest_relief)));
                 const bool bordered = drawn && rim_width * rim.pitch > 0.0F && found.edge.value > -rim_width;
-                const Dual<2> relief = (bordered ? lugged() : tread(place[1], place[0])) + (face.field != 0U ? engraved() : Dual<2>());
+                const Dual<2> relief = (bordered ? lugged() : tread.depth > 0.0F ? tread.cut(place[1], place[0]).share * tread.depth : Dual<2>()) + (face.field != 0U ? engraved() : Dual<2>());
                 const Dual<2> kept = min(section.depth * (1.0F - found.load * (1.0F - domed)) + relief, section.depth);
                 const bool walled = rolling() || drawn;
                 return section.over(before, edge, kept, resting()).bounded(walled ? edge : Dual<2>(INFINITY), section.depth.value, walled && edge.value < 0.0F ? name | 1U : 0U);

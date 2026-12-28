@@ -111,7 +111,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_book_block {
     const Surface_location at = held.stock;
     const float kept = 1.0F - squeezed;
     const Steps<field_rows_limit> count(walls.count);
-    const auto deep = [&](const material_flute wall) { return metal::abs(wall.flutes.depth) * kept + wall.caliper + liner; };
+    const auto deep = [&](const device material_flute& wall) { return metal::abs(wall.flutes.depth) * kept + wall.caliper + liner; };
     const float thickness = fold(count, liner, [&](const uint index, const float sum) __attribute__((always_inline)) { return sum + deep(walls.first[index]); });
     const Dual<2> down = plane_axis(at, float2(0.0F, 1.0F)) - face;
     const float stack = spacing > 0.0F ? thickness + spacing : 0.0F;
@@ -121,25 +121,25 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_book_block {
         const Dual<2> from = depth - middle;
         return abs(from) * safe_div(metal::length(depth.slope), metal::length(from.slope), 1.0F) - 0.5F * caliper;
     };
-    const Cut_board found = fold(count, Cut_board{.liners = sheet(0.5F * liner, liner), .from = liner}, [&](const uint index, const Cut_board before) -> Cut_board {
-        const material_flute wall = walls.first[index];
+    const Cut_board found = fold(count, Cut_board{.liners = sheet(0.5F * liner, liner), .from = liner}, [&](const uint index, const Cut_board& before) __attribute__((always_inline)) -> Cut_board {
+        const device material_flute& wall = walls.first[index];
         const float slid = unit_draws(int2(int(board), int(index)), branch(seed, 1U)).x * wall.flutes.pitch[0];
         const Dual<2> hung = metal::max(wall.flutes.depth, 0.0F) - wall.flutes(plane_axis(at, float2(1.0F, 0.0F)) + slid, Dual<2>(), wall.flutes.corners.first);
         const float next = before.from + deep(wall);
         return {min(before.liners, sheet(next - 0.5F * liner, liner)), min(before.mediums, sheet(hung * kept + (before.from + 0.5F * wall.caliper), wall.caliper)), next};
     });
     const Dual<2> inside = max(-depth, depth - thickness);
-    const float lined = shape_coverage(found.liners).value;
-    const float waved = shape_coverage(found.mediums).value;
-    const Dual<2> open = (1.0F - shape_coverage(found.liners)) * (1.0F - shape_coverage(found.mediums));
+    const Dual<2> lined = shape_coverage(found.liners);
+    const Dual<2> waved = shape_coverage(found.mediums);
+    const Dual<2> open = (1.0F - lined) * (1.0F - waved);
     const auto browned = with<&shading_surface_properties::base>(held.surface, float4(float3(medium), held.surface.base.a));
-    const auto seen = phase_mixed(phase_mixed(with<&shading_surface_properties::roughness>(browned, 1.0F), browned, waved), held.surface, lined);
+    const auto seen = phase_mixed(phase_mixed(with<&shading_surface_properties::roughness>(browned, 1.0F), browned, waved.value), held.surface, lined.value);
     return held
         .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::local_visibility, &Surface_state::constituent>(
             with<&shading_surface_properties::opacity, &shading_surface_properties::thin_wall>(seen, seen.opacity * shape_coverage(inside).value, 0.0F),
             max(held.edge, inside),
             held.local_visibility * metal::mix(1.0F, shaded, open.value),
-            held.constituent + uint(waved * (1.0F - lined) > lined))
+            held.constituent + uint(waved.value * (1.0F - lined.value) > lined.value))
         .raised(open * -recess);
 }
 
@@ -149,8 +149,8 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_book_block {
         Dual<2> gap;
     };
 
-    const Dual<2> along = plane_axis(held.stock, float2(1.0F, 0.0F));
-    const Dual<2> down = plane_axis(held.stock, float2(0.0F, 1.0F)) - face;
+    const auto place = in_plane(held.stock);
+    const Dual<2> down = place[1] - face;
     const float groups = float(metal::max(1U, metal::min(leaves, gatherings)));
     const float sheets = metal::max(float(leaves), 1.0F) / groups;
     const float depth = sheets * pitch;
@@ -158,17 +158,18 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_book_block {
         const float4 draw = unit_draws(seed, uint(index));
         const float period = metal::mix(wavelength.x, wavelength.y, draw.x);
         const float height = metal::min(metal::mix(wave.x, wave.y, draw.y), depth - pitch);
-        const auto bend = [&] { return cospi(2.0F * (along / period + draw.z)) * (0.5F * height * frequency_clamp(metal::length(along.slope) / period)); };
+        const auto bend = [&] { return cospi(2.0F * (place[0] / period + draw.z)) * (0.5F * height * frequency_clamp(metal::length(place[0].slope) / period)); };
+        const float longest = metal::max(length.x, length.y);
         const auto parted = [&] {
-            const Dual<2> cell = along / metal::max(length.x, length.y) + draw.w;
+            const Dual<2> cell = place[0] / longest + draw.w;
             const float slot = metal::floor(cell.value);
             const float4 own = unit_draws(int2(int(index), int(slot)), branch(seed, 1U));
-            const float span = metal::mix(length.x, length.y, own.x) / metal::max(length.x, length.y);
+            const float span = metal::mix(length.x, length.y, own.x) / longest;
             const Dual<2> offset = cell - slot - metal::mix(0.5F * span, 1.0F - 0.5F * span, own.y);
             const float width = metal::min(opening, depth - pitch - height) * own.z;
             return span > 0.0F ? max(1.0F - squared(offset * (2.0F / span)), 0.0F) * (0.5F * width) : Dual<2>();
         };
-        return {index * depth + (period > 0.0F ? bend() : Dual<2>()), index > 0.0F && index < groups && opening > 0.0F && metal::max(length.x, length.y) > 0.0F ? parted() : Dual<2>()};
+        return {index * depth + (period > 0.0F ? bend() : Dual<2>()), index > 0.0F && index < groups && opening * longest > 0.0F ? parted() : Dual<2>()};
     };
     const float nearest = metal::clamp(metal::rint(down.value / depth), 0.0F, groups);
     const Boundary seam = boundary(nearest);

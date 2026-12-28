@@ -406,11 +406,12 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
         const float lost = 1.0F - material_constituent::of(surface).transmitted(surface.thickness).a;
         const float facing = 0.5F * metal::mix(cone, 1.0F, lost);
         const float2 half_extent = float3(held.unit.half_extent).xy;
-        const float gathered = metal::all(metal::isfinite(half_extent)) && reach > 0.0F ? half_extent.x * half_extent.y / ((half_extent.x + half_extent.y) * reach) : 0.0F;
+        const float gathered = present(half_extent) ? safe_div(half_extent.x * half_extent.y, (half_extent.x + half_extent.y) * reach) : 0.0F;
         const float edging = (1.0F - 2.0F * facing) * gathered * bordering(held, -min(held.edge, 0.0F), reach).value;
         const float strongest = metal::max3(color.x, color.y, color.z);
         const float returned = yield * band.x / emission * -expm1(-absorption * surface.thickness) * (facing + edging) * strongest;
-        return with<&shading_surface_properties::fluorescence, &shading_surface_properties::fluorescence_band>(surface, float4(float3(color) / strongest, metal::saturate(returned)), float2(band));
+        return with<&shading_surface_properties::fluorescence, &shading_surface_properties::fluorescence_band>(
+            surface, float4(safe_div(float3(color), float3(strongest)), metal::saturate(returned)), float2(band));
     };
     return absorption * yield > 0.0F ? held.with<&Surface_state::surface>(glowing()) : held;
 }

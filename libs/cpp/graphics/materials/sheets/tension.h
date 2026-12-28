@@ -112,9 +112,9 @@ struct Taut_sheet {
 inline auto material_taut_line::ridge(const Surface_location& at, const float breadth) const -> Dual<2> {
     const float whole = metal::length(run());
     const float2 heading = safe_normalize(run());
-    const Dual<2> along = past(at, heading) / whole;
+    const Dual<2> along = safe_div(past(at, heading), whole);
     const auto standing = [&] { return mound(past(at, float2(-heading.y, heading.x)), breadth, at.footprint()) * smoothstep(0.0F, 1.0F, along * (1.0F - along) * 4.0F); };
-    return whole > 0.0F && along.value > 0.0F && along.value < 1.0F ? standing() : Dual<2>();
+    return along.value > 0.0F && along.value < 1.0F ? standing() : Dual<2>();
 }
 
 inline auto material_slack::hung(const Surface_location& at, const float thickness, const uint field) const -> Dual<2> {
@@ -184,11 +184,11 @@ inline auto material_slack::hung(const Surface_location& at, const float thickne
     const float stiffness = wrinkle_spacing * metal::sqrt(caliper);
     const auto place = in_plane(at);
     const auto over_ties = [&](const auto start, const auto visit) __attribute__((always_inline)) {
-        return fold(Steps<field_rows_limit>(ties.count), start, [&](const uint index, const auto held) __attribute__((always_inline)) {
+        return fold(Steps<field_rows_limit>(ties.count), start, [&](const uint index, const auto& held) __attribute__((always_inline)) {
             const material_tie tie = ties.first[index];
             const float2 step = copy_steps(period, float2(tie.pitch));
-            const auto around = [&](const Dual_vector<2, 2> offset, const auto before) __attribute__((always_inline)) {
-                const auto near = [&](const int axis) { return step[axis] > 0.0F ? max(1.0F - squared(offset[axis] / step[axis]), 0.0F) : Dual<2>(1.0F); };
+            const auto around = [&](const Dual_vector<2, 2>& offset, const auto& before) __attribute__((always_inline)) {
+                const auto near = [&](const int axis) { return step[axis] > 0.0F ? 1.0F - smoothstep(0.0F, step[axis], abs(offset[axis])) : Dual<2>(1.0F); };
                 return visit(index, tie, offset, near(0) * near(1), before);
             };
             return tie.radius > 0.0F ? over_copies(place - float2(tie.place), step, held, around) : held;
@@ -203,7 +203,7 @@ inline auto material_slack::hung(const Surface_location& at, const float thickne
         const Dual<2> uneven = banding > 0.0F ? max(1.0F + contrast * undulation(own, float3(banding, 8.0F * banding, 1.0F), branch(seed, 2U)), 0.0F) : Dual<2>(1.0F);
         return {folds, strain * uneven};
     };
-    const auto tied = [&](const uint index, const material_tie tie, const Dual_vector<2, 2> offset, const Dual<2> near, const Taut_sheet held) __attribute__((always_inline)) -> Taut_sheet {
+    const auto tied = [&](const uint index, const material_tie tie, const Dual_vector<2, 2>& offset, const Dual<2> near, const Taut_sheet& held) __attribute__((always_inline)) -> Taut_sheet {
         const Dual<2> away = length(offset);
         const Dual<2> eased = away.value > tie.radius ? tie.radius / away : Dual<2>(1.0F);
         const auto gathered = [&] {
@@ -239,12 +239,12 @@ inline auto material_slack::hung(const Surface_location& at, const float thickne
         };
         const Dual<2> folds = away.value > tie.radius && tie.pull * gathering > 0.0F ? gathered() : Dual<2>();
         const float hollow = opening * tie.radius;
-        const auto ringed = [&](const Taut_sheet sheet) __attribute__((always_inline)) -> Taut_sheet {
+        const auto ringed = [&](const Taut_sheet& sheet) __attribute__((always_inline)) -> Taut_sheet {
             const Dual<2> hole = shape_coverage(away - hollow);
             const Dual<2> crown = 1.0F - squared((away * 2.0F - (tie.radius + hollow)) / (tie.radius - hollow));
             return {sheet.rise + max(crown, 0.0F) * (0.25F * (tie.radius - hollow)), sheet.strain, max(sheet.hole, hole), max(sheet.ring, shape_coverage(away - tie.radius) * (1.0F - hole))};
         };
-        const Taut_sheet drawn = with<&Taut_sheet::rise, &Taut_sheet::strain>(held, held.rise + folds, held.strain + tie.pull * eased);
+        const Taut_sheet drawn = with<&Taut_sheet::rise, &Taut_sheet::strain>(held, held.rise + folds, held.strain + tie.pull * eased * near);
         return opening > 0.0F ? ringed(drawn) : drawn;
     };
     const auto hung = [&] {
