@@ -7,8 +7,7 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
-#include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/imaging/filters/downsampling.h"
+#include "graphics/imaging/filters/blur.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"
@@ -168,16 +167,6 @@ struct Texture_layer {
         const float2 shown = metal::saturate(0.5F + metal::min(uv, 1.0F - uv) * float2(texture_extent(texture)));
         return shown.x * shown.y * texture.sample(linear, uv);
     }
-
-    auto softened() const -> bool { return !metal::is_null_texture(levels) && levels.get_num_mip_levels() > 1U; }
-
-    auto soft(const float2 uv, const float variance) const -> float4 {
-        constexpr metal::sampler trilinear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
-        const float level = metal::min(cubic_bspline_level(variance, imaging_downsample_variance), float(levels.get_num_mip_levels() - 1U));
-        const float2 size = float2(texture_extent(levels, uint(metal::ceil(level))));
-        const auto read = [&](const float2 texel, const float weight) { return levels.sample(trilinear, texel / size, metal::level(level)) * weight; };
-        return cubic_bspline_taps(read, uv * size - 0.5F, bool2(true));
-    }
 };
 
 template <typename Layer>
@@ -257,34 +246,12 @@ template <typename Layer>
 }
 
 [[gnu::always_inline]] static inline auto softened(const Layer_site<Texture_layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
-    constexpr float deviations = 6.0F;
-    constexpr float spline = 1.0F / 3.0F;
     const auto measured = [&] {
-        const metal::float2x2 squared = spread * metal::transpose(spread);
-        const float total = squared[0].x + squared[1].y;
-        const Orientation axis = Orientation::of(float2(squared[0].x - squared[1].y, 2.0F * squared[1].x) / total);
-        const float longest = metal::sqrt(0.5F * total * (1.0F + axis.coherence));
-        const float narrow = metal::abs(metal::determinant(spread)) / longest;
-        const float remaining = metal::sqrt(metal::max(longest * longest - narrow * narrow, 0.0F));
-        const float texel = at.site.bounds.z / float(at.layer.levels.get_width());
-        const float variance = (narrow / texel) * (narrow / texel);
-        const float length = deviations * remaining;
-        const float grain = metal::max(narrow, texel);
-        const Steps<effect_most_reads> steps(metal::clamp(metal::ceil(length / grain), 1.0F, float(metal::max(at.site.reads, 1U))));
-        const float shift = (at.site.draw() - 0.5F) * metal::saturate(1.0F - grain * float(steps.count) / metal::max(length, grain));
-        const auto tap = at.clamped_linear();
-        const auto smooth = [&](const float2 point) {
-            const float4 color = at.layer.soft((at.site.within(point) - at.site.bounds.xy) / at.site.bounds.zw, variance);
-            return float4(gamut_converted(color.rgb, at.site.encoding, {}), color.a);
-        };
-        const auto read = [&](const float2 point) { return variance < spline ? metal::mix(tap(point), smooth(point), variance / spline) : smooth(point); };
-        const metal::float2x4 sum = fold(steps, metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 held) {
-            const float step = deviations * ((float(index) + 0.5F + shift) / float(steps.count) - 0.5F);
-            return held + metal::exp(-0.5F * step * step) * metal::float2x4(read(place + (step * remaining) * axis.along), float4(1.0F));
-        });
-        return sum[0] / sum[1];
+        const blurs::Overlapping_levels levels{at.layer.levels, at.site.bounds.zw};
+        const float4 color = blurs::softened(levels, at.site.within(place) - at.site.bounds.xy, blurs::spread_of(spread), at.site.reads, imaging_blur_edge_clamp);
+        return float4(gamut_converted(color.rgb, at.site.encoding, {}), color.a);
     };
-    return at.layer.softened() ? measured() : gathered(at, place, spread);
+    return !metal::is_null_texture(at.layer.levels) && at.layer.levels.get_num_mip_levels() > 1U ? measured() : gathered(at, place, spread);
 }
 
 template <typename Layer>
@@ -441,15 +408,12 @@ static inline auto dissolved_share(const Site site, const Blending_parameters bl
 }
 
 static inline auto effect_mixed(const shading_color_encoding encoding, const Blending_parameters blending, const float4 under, const float4 over, const float share) -> float4 {
-    const bool replacing = replaces(blending.mode);
-    const bool displayed =
-        !replacing && blending.space == blending_space_code_display && blending.white == 1.0F && encoding == shading_color_encoding{shading_color_primaries_rec709, shading_color_transfer_srgb};
-    const bool stored = displayed || blending.space == blending_space_code_signal;
+    const bool stored = blending.space == blending_space_code_signal;
     const auto entered = [&](const float4 color) { return stored ? color : display_decoded(color, encoding); };
     const float4 backdrop = entered(under);
     const float4 source = entered(over);
-    const auto joined = [&] { return float4(blended_emission(stored ? signal_blending(blending.mode, blending.white) : blending, backdrop, packed_layer(source)), source.a); };
-    const float4 color = crossfaded(backdrop, replacing ? source : joined(), share);
+    const float4 joined(blended_emission(blending, backdrop, packed_layer(source)), source.a);
+    const float4 color = crossfaded(backdrop, joined, share);
     return stored ? color : display_encoded(color, encoding);
 }
 
@@ -513,12 +477,17 @@ template <typename Layer>
 }
 
 template <typename Effect, typename Layer, typename = decltype(drawn(metal::declval<const thread Effect&>(), metal::declval<Site>()))>
-static inline auto effect_site(const Layer_site<Layer> at, int) -> Site {
+static inline auto effect_site(const Layer_site<Layer> at, int, int) -> Site {
+    return at.site;
+}
+
+template <typename Effect, typename Layer, typename = decltype(drawn(metal::declval<const thread Effect&>(), metal::declval<Site>(), metal::declval<Effect_mask<Layer>>()))>
+static inline auto effect_site(const Layer_site<Layer> at, int, long) -> Site {
     return at.site;
 }
 
 template <typename Effect, typename Layer>
-static inline auto effect_site(const Layer_site<Layer> at, long) -> Layer_site<Layer> {
+static inline auto effect_site(const Layer_site<Layer> at, long, long) -> Layer_site<Layer> {
     return at;
 }
 
@@ -548,7 +517,7 @@ template <typename Effect>
     const float4 color = metal::is_null_texture(source) ? float4(1.0F) : source.read(pixel);
     const Site site = with<&Site::color, &Site::colors, &Site::payload, &Site::reads>(place, color, colors, step_after<Effect>(record), placed.reads);
     const Texture_layer layer{source, levels, float4(-margin.xy, float2(extent) * frame.pixel)};
-    output.write(applied<Effect>(effect_site<Effect>(Layer_site<Texture_layer>{site, layer}, 0), record, frame.size, part_of(mask, placed.mask), placed), pixel);
+    output.write(applied<Effect>(effect_site<Effect>(Layer_site<Texture_layer>{site, layer}, 0, 0), record, frame.size, part_of(mask, placed.mask), placed), pixel);
 }
 
 #define INSTANTIATE_NAMED_EFFECT(name, ...) INSTANTIATE_KERNEL(name, effect_drawn, __VA_ARGS__)
