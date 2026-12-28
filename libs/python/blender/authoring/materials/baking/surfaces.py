@@ -284,17 +284,28 @@ def _targets(
     beyond = tuple(slot for slot in chosen if slot >= max(len(own), 1))
     if beyond or not chosen:
         return Error(Fault.of(Reason.OUTSIDE, receiver, beyond or "a material a modifier puts on it", member=f"maps in its own {len(own)} material slots"))
-    named = into if isinstance(into, Mapping) else dict.fromkeys(chosen, into)
-    worn = {slot: next((held for held in (named.get(slot), own[slot] if own else None) if held is not None), name) for slot in chosen}
-    return Ok({target: tuple(slot for slot in chosen if worn[slot] == target) for target in worn.values()})
+
+    def shown(slot: int, /) -> bpy.types.Material | str:
+        match into, own[slot] if own else None:
+            case (bpy.types.Material() | str()) as stated, _:
+                return stated
+            case Mapping() as stated, _ if slot in stated:
+                return stated[slot]
+            case _, None:
+                return name
+            case _, worn:
+                return worn
+
+    targets = {slot: shown(slot) for slot in chosen}
+    return Ok({target: tuple(slot for slot in chosen if targets[slot] == target) for target in targets.values()})
 
 
 def _laid(context: bpy.types.Context, maps: MaterialMaps, receiver: bpy.types.Object | None, uv_map: str, repeat: tuple[float, float] | None, /) -> Outcome[tuple[float, float]]:
     """Times maps lie along one unit of the UV map they follow: a chart once, and a tile as stated or at its real size."""
     rows, columns = maps.extent
     span = Ok(None) if receiver is None else uv_span(context, receiver, uv_map)
-    sized = maps.pitch if maps.uv_map is None else None
-    return span.map(lambda meters: repeat or ((1.0, 1.0) if meters is None or not sized else (meters / (columns * sized), meters / (rows * sized))))
+    pitch = 0.0 if maps.pitch is None or maps.uv_map is not None else maps.pitch
+    return span.map(lambda meters: repeat or ((1.0, 1.0) if meters is None or pitch <= 0.0 else (meters / (columns * pitch), meters / (rows * pitch))))
 
 
 def _others(material: bpy.types.Material, receiver: bpy.types.Object, /) -> frozenset[bpy.types.ID]:

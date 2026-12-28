@@ -58,7 +58,7 @@ def drawn(listing: Listing, seed: int) -> MaterialMaps:
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_an_object_is_read_as_it_renders_with_its_tiles_slots_and_paint(row: Callable[[str, tuple[bpy.types.Material | None, ...]], bpy.types.Object]) -> None:
+def test_an_object_is_read_as_it_renders_with_its_tiles_slots_and_paint(scene: bpy.types.Scene, row: Callable[[str, tuple[bpy.types.Material | None, ...]], bpy.types.Object]) -> None:
     """Apply what a render shows and the viewport hides, and give each texel its slot and the weight painted there."""
     receiver = row("Figure", (bpy.data.materials.new("Skin"), bpy.data.materials.new("Cloth")))
     receiver.vertex_groups.new(name="Damage").add([1, 2], 1.0, "REPLACE")
@@ -69,7 +69,7 @@ def test_an_object_is_read_as_it_renders_with_its_tiles_slots_and_paint(row: Cal
     assert dict(held.tiles) == {1001: {0}, 1002: {1}}
     first, second = (settled(held.domain(tile, (8, 8))) for tile in (1001, 1002))
     assert (numpy.unique(first.slots).tolist(), numpy.unique(second.slots).tolist()) == ([1], [2])
-    unit = bpy.context.scene.unit_settings.scale_length
+    unit = scene.unit_settings.scale_length
     numpy.testing.assert_allclose(second.positions[0, 0], (*(numpy.array((1.0625, 0.9375, 0.5)) * unit), 1.0), rtol=1e-5)
     assert ("Damage" in first.attributes, "Unpainted" in first.attributes) == (True, False)
     numpy.testing.assert_allclose(first.attributes["Damage"][3, :, 0], (numpy.arange(8) + 0.5) / 8, atol=1e-5)
@@ -125,6 +125,7 @@ def test_shader_nodes_stay_in_their_material_and_are_baked_again_from_it(row: Ca
     receiver, statue = row("Figure", (skin,)), row("Statue", (skin,))
     assert skin.node_tree is not None
     (paint,) = (node for node in skin.node_tree.nodes if isinstance(node, bpy.types.ShaderNodeBsdfPrincipled))
+    assert paint.inputs is not None
     roughness = paint.inputs["Roughness"]
     assert isinstance(roughness, bpy.types.NodeSocketFloat)
 
@@ -140,12 +141,12 @@ def test_shader_nodes_stay_in_their_material_and_are_baked_again_from_it(row: Ca
     assert baked(0.7) == first
 
 
-def test_a_tile_lies_at_its_real_size(row: Callable[[str, tuple[bpy.types.Material | None, ...]], bpy.types.Object], listing: Listing) -> None:
+def test_a_tile_lies_at_its_real_size(scene: bpy.types.Scene, row: Callable[[str, tuple[bpy.types.Material | None, ...]], bpy.types.Object], listing: Listing) -> None:
     """Repeat half a meter of surface twice along each side of a square meter."""
     receiver = row("Wall", (bpy.data.materials.new("Plaster"),))
     roughness = numpy.random.default_rng(4).uniform(0.2, 0.8, (8, 8, 1)).astype(numpy.float32)
     values = {"specular_roughness": roughness, "coverage": numpy.ones((1, 1, 1), numpy.float32)}
-    side = 0.5 * bpy.context.scene.unit_settings.scale_length
+    side = 0.5 * scene.unit_settings.scale_length
     settled(run_steps(install_maps(bpy.context, MaterialMaps(listing, values, (8, 8), pitch=side / 8), receiver, name="Plaster")))
     bake = settled(ObjectBake.of(bpy.context, receiver, settings=BakeSettings(texels=16)))
     maps = settled(run_steps(bake.maps(channels=("specular_roughness",))))
