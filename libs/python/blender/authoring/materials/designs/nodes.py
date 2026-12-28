@@ -22,7 +22,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.datablocks.rna.values import length_scale
 from rasm.materials.designs.controls import control_value, hold, is_usual, plain, plain_value
-from rasm.materials.designs.sources import DRAWN, Drawn, MarkedEdges, WAYPOINT
+from rasm.materials.designs.sources import DRAWN, Drawn, DrawnObject, MarkedEdges, WAYPOINT
 from rasm.materials.designs.wiring import CONSTANT, distinct_names, followers, name_key, Text
 from rasm.nodes.settings.contents import NodeSettings
 from rasm.records.faults import Fault, Outcome, Reason
@@ -107,7 +107,7 @@ class StagedTree(bpy.types.NodeTree):
                 node.write(node.step, node.pointers)
                 changed = True
         pointers = (pointer for node in stages for pointer in node.pointers.values())
-        reads = tuple(dict.fromkeys((*self.laid, *(pointer[0] if isinstance(pointer, tuple) else pointer for pointer in pointers if not isinstance(pointer, str | MarkedEdges)))))
+        reads = tuple(dict.fromkeys((*self.laid, *(pointer.item if isinstance(pointer, DrawnObject) else pointer for pointer in pointers if not isinstance(pointer, str | MarkedEdges)))))
         if tuple(row.item for row in self.reads) != reads:
             self.reads.clear()
             for block in reads:
@@ -261,7 +261,7 @@ class MaterialDesignSlot(Answering, bpy.types.PropertyGroup):
     ends: Annotated[
         tuple[float, float],
         bpy.props.FloatVectorProperty(
-            name="Free Ends", description="Length left free at both ends of a run of edges, first at the one toward the lower X, Y or Z", size=2, min=0.0, soft_max=1.0, subtype="DISTANCE"
+            name="Free Ends", description="Length left free at both ends of a run of edges, first at the one toward the lower X, Y or Z", size=2, min=0.0, soft_max=1.0, unit="LENGTH"
         ),
     ]
     image: Annotated[bpy.types.Image | None, bpy.props.PointerProperty(name="Image", type=bpy.types.Image, update=lambda slot, _context: _refreshed(slot))]
@@ -278,7 +278,7 @@ class MaterialDesignSlot(Answering, bpy.types.PropertyGroup):
     def shown(self) -> Pointer | None:
         """What the slot points to, a drawn curve in place of marked edges and an attribute in place of its image."""
         if self.drawn is not None:
-            return self.drawn, self.relative
+            return DrawnObject(self.drawn, relative=self.relative)
         first, last = (length * self.unit for length in self.ends)
         return MarkedEdges(self.edges, self.width * self.unit, (first, last)) if self.edges else self.attribute or self.image
 
@@ -290,7 +290,7 @@ class MaterialDesignSlot(Answering, bpy.types.PropertyGroup):
 
     def show(self, pointer: Pointer | None, /) -> None:
         """Points the slot to something else, or to nothing."""
-        self.drawn, self.relative = pointer if isinstance(pointer, tuple) else (None, False)
+        self.drawn, self.relative = (pointer.item, pointer.relative) if isinstance(pointer, DrawnObject) else (None, False)
         marked, unit = pointer if isinstance(pointer, MarkedEdges) else MarkedEdges(""), self.unit
         self.edges, self.width, self.ends = marked.name, marked.width / unit, (marked.ends[0] / unit, marked.ends[1] / unit)
         self.attribute, self.image = pointer if isinstance(pointer, str) else "", pointer if isinstance(pointer, bpy.types.Image) else None

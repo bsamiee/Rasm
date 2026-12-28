@@ -41,7 +41,6 @@ REFERENCE_WHITE: Final = 203.0
 FACINGS: Final = ("geometry_normal", "geometry_coat_normal")
 _SIGNED: Final = frozenset({"subsurface_radius_scale", "flash_normal", *FACINGS})
 _LOBES: Final = ("specular", "coat", "haze")
-_BANDS: Final[tuple[Component, ...]] = ("Red", "Green", "Blue", "Alpha")
 _RIM: Final = (6.0 / 7.0) ** 5
 _WHITE: Final = (1.0, 1.0, 1.0, 1.0)
 _SOURCE: Final = "material:source"
@@ -262,7 +261,8 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             settings = _SCENE_SETTINGS if tinted and names[0] not in _SIGNED else DATA_SETTINGS
             image = image_texture(source(names, settings), coordinates, settings=settings, members={"interpolation": interpolation, "extension": extension})
             colors |= {names[0]: image} if tinted else {}
-            numbers |= {name: image[band] for name, band in (zip(names[1:], ("Alpha",), strict=False) if tinted else zip(names, _BANDS, strict=False))}
+            bands: tuple[Component, ...] = ("Alpha",) if tinted else ("Red", "Green", "Blue", "Alpha")
+            numbers |= {name: image[band] for name, band in zip(names[1:] if tinted else names, bands, strict=False)}
 
         held, own = colors | numbers, frozenset(cls.__struct_fields__) - {"slope_variance", "coat_slope_variance", "flash_normal", *FACINGS}
         facing, outer = (tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in held and level.get(name) != [0.0, 0.0, 1.0] else None for name in FACINGS)
@@ -377,7 +377,7 @@ def _flashed(surface: SurfaceFields, kind: Bsdf, core: Mapping[str, Input], flas
     """
     index, base = core.get("specular_ior", usual_value(kind, "specular_ior")), core["base_color"]
     share = unit_factor(product(flash, arithmetic("SUBTRACT", 1.0, core.get("base_metalness", 0.0))))
-    lobe = dict(ports((("specular_roughness", value_or(surface.haze_roughness, core["specular_roughness"])), ("geometry_normal", value_or(surface.flash_normal, core.get("geometry_normal"))))))
+    lobe = ports((("specular_roughness", value_or(surface.haze_roughness, core["specular_roughness"])), ("geometry_normal", value_or(surface.flash_normal, core.get("geometry_normal")))))
     lobe |= widened_lobe(lobe, "specular", surface.uv_map, surface.haze_orientation, surface.slope_variance)
     wider = {"specular_roughness": arithmetic("MINIMUM", product(lobe["specular_roughness"], arithmetic("POWER", index, 0.5)), 1.0)}
     face = {"coat_ior": index, "coat_roughness": core["specular_roughness"], "coat_darkening": 0.0, **ports((("geometry_coat_normal", core.get("geometry_normal")),))}

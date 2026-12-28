@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from functools import partial
 from itertools import pairwise
 from pathlib import Path
-from typing import Annotated, Final, Self
+from typing import Annotated, Final, final, Self
 
 import bpy
 from expression import Error, identity, Ok, option
@@ -41,6 +41,19 @@ _OUTWARD: Final = "outward"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+@final
+class DrawnObject(msgspec.Struct, frozen=True):
+    """Object whose curves are strokes.
+
+    - `item`: Curve, hair curves or Grease Pencil object
+    - `relative`: Whether the strokes take their coordinates from the object that wears the design, wherever they stand themselves
+    """
+
+    item: bpy.types.Object
+    relative: bool = False
+
+
+@final
 class MarkedEdges(msgspec.Struct, frozen=True):
     """Edges marked on the mesh that wears a design, for strokes to run along wherever the mesh changes.
 
@@ -54,8 +67,8 @@ class MarkedEdges(msgspec.Struct, frozen=True):
     ends: tuple[float, float] = (0.0, 0.0)
 
 
-type Drawn = tuple[bpy.types.Object, bool] | MarkedEdges
-"""Strokes a design reads: an object that draws them with whether they move with the material, or edges of the mesh itself."""
+type Drawn = DrawnObject | MarkedEdges
+"""Strokes a design reads."""
 
 
 def read_plane(image: bpy.types.Image, /) -> Outcome[Plane]:
@@ -91,7 +104,7 @@ class Receiver(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def filed(cls, item: bpy.types.Object, /) -> Self:
         """What a file states of an object: its attributes by their names, and strokes in its own axes in meters, as the next object to wear the design takes them."""
         unit, world = length_scale(bpy.context.scene), item.matrix_world
-        stands = numpy.array(Matrix.LocRotScale(world.translation, world.to_quaternion(), None).inverted(), numpy.float64)
+        stands = numpy.array(Matrix.LocRotScale(world.translation[:], world.to_quaternion(), None).inverted(), numpy.float64)
         return cls(item=item, frame=numpy.diag((unit, unit, unit, 1.0)) @ stands, unit=unit, painted=str)
 
 
@@ -198,7 +211,7 @@ def read_strokes(source: Drawn, receiver: Receiver, namespace: str, /) -> Outcom
         case MarkedEdges() as edges:
             held = Ok(None) if receiver.item is None else bpy_call(receiver.item, marked, receiver.item, edges).bind(identity)
             return held.map(lambda curves: None if curves is None else _along(edges, receiver, curves))
-        case (item, relative):
+        case DrawnObject(item, relative):
             drawn = _curves(_strokes.group, {"source": item}, namespace).bind(partial(present, item, "drawn curves"))
             return drawn.map(lambda curves: _drawn(item, receiver, curves, relative=relative))
 
@@ -307,4 +320,4 @@ def draw_strokes(rows: object, name: str, unit: float, scope: ExitStack, /) -> O
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["MarkedEdges"]
+__all__ = ["DrawnObject", "MarkedEdges"]

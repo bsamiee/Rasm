@@ -35,7 +35,7 @@ from rasm.materials.designs.nodes import (
     TREE,
     writing,
 )
-from rasm.materials.designs.sources import draw_strokes, Drawn, MarkedEdges, open_picture, picture_of, read_strokes, Receiver, WAYPOINT
+from rasm.materials.designs.sources import draw_strokes, Drawn, DrawnObject, MarkedEdges, open_picture, picture_of, read_strokes, Receiver, WAYPOINT
 from rasm.materials.designs.wiring import distinct_names, Laying, Text, Wiring
 from rasm.nodes.groups.graphs import End, Graph, Link, Node
 from rasm.nodes.trees.chains import Chain
@@ -183,7 +183,7 @@ class DesignTree(StagedTree):
             match slot.shown:
                 case None:
                     return Ok(None)
-                case tuple() | MarkedEdges() as strokes:
+                case DrawnObject() | MarkedEdges() as strokes:
                     return drawn(strokes)
                 case picture:
                     return picture_of(picture, tree.folder, receiver)
@@ -225,8 +225,8 @@ class DesignTree(StagedTree):
     def edit(self, library: MaterialLibrary, places: Mapping[str, object] = MappingProxyType({}), /, *, change: Callable[[Design], Outcome[Design]] = Ok) -> Outcome[bool]:
         """Changes the design through its own operations, then by places and values, and brings the nodes to the result in one step.
 
-        A picture is stated by a Blender image or an attribute of a mesh too, and strokes by an object that draws them, with whether
-        they move with the material, or by `MarkedEdges`. The node then points to those. A shared design the change reaches changes
+        A picture is stated by a Blender image or an attribute of a mesh too, and strokes by a
+        `DrawnObject` or `MarkedEdges`. The node then points to those. A shared design the change reaches changes
         for every material that lays it.
 
         Returns:
@@ -420,7 +420,7 @@ class _Pointers:
                 return word
             case bpy.types.Attribute():
                 return value.name
-            case (bpy.types.Object(), bool()) | MarkedEdges() as strokes:
+            case DrawnObject() | MarkedEdges() as strokes:
                 self.strokes.append(strokes)
                 return [{"position": [0.0, 0.0, 0.0], "from": len(self.strokes)}]
             case Mapping():
@@ -447,7 +447,7 @@ class _Pointers:
                 case [{"from": int(index)}] if 0 < index <= len(self.strokes):
                     return Ok(self.strokes[index - 1])
                 case list(rows) if rows:
-                    return draw_strokes(rows, name, length_scale(bpy.context.scene), scope).map(lambda item: (item, True))
+                    return draw_strokes(rows, name, length_scale(bpy.context.scene), scope).map(lambda item: DrawnObject(item, relative=True))
                 case _:
                     return Ok("")
 
