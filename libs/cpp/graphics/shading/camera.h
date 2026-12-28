@@ -2,13 +2,8 @@
 
 #include "parameter.h"
 #include "primitives.h"
-#ifdef __METAL_VERSION__
-#include "graphics/shading/numerics/iteration.h"
-#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-enum { shading_camera_most_trials = 64 };
 
 #ifdef __METAL_VERSION__
 #define UNSEEN NAN
@@ -123,15 +118,6 @@ typedef struct shading_camera_bend {
     float mixed MEANING("How far it moves across for each step down, and down for each step across");
 } shading_camera_bend;
 
-typedef struct shading_camera_trial {
-    packed_float2 point;
-    packed_float2 step;
-    float error;
-    float share;
-} shading_camera_trial;
-
-static inline float shading_camera_length(const float x, const float y) { return PRECISE(sqrt)(x * x + y * y); }
-
 static inline bool shading_camera_bends(const shading_camera_distortion lens) { return lens.k1 != 0.0F || lens.k2 != 0.0F || lens.k3 != 0.0F || lens.k4 != 0.0F || lens.p1 != 0.0F || lens.p2 != 0.0F; }
 
 static inline bool shading_camera_holds(const shading_camera_distortion lens, const packed_float2 point) { return lens.fold == 0.0F || point.x * point.x + point.y * point.y <= lens.fold; }
@@ -155,52 +141,32 @@ MEANING("Where a point of a perfect image plane lands, with y down. No number pa
     return shading_camera_holds(lens, point) ? shading_camera_bent(lens, point).point : none;
 }
 
-static inline shading_camera_trial shading_camera_tried(const shading_camera_distortion lens, const packed_float2 sought, const shading_camera_trial held) {
-#ifdef __METAL_VERSION__
-#pragma METAL fp math_mode(safe)
-#endif
-    const packed_float2 point = {held.point.x - held.share * held.step.x, held.point.y - held.share * held.step.y};
-    const shading_camera_bend bend = shading_camera_bent(lens, point);
-    const packed_float2 missed = {bend.point.x - sought.x, bend.point.y - sought.y};
-    const float area = bend.rates.x * bend.rates.y - bend.mixed * bend.mixed;
-    const float error = shading_camera_length(missed.x, missed.y);
-    const shading_camera_trial nearer = {point, {(bend.rates.y * missed.x - bend.mixed * missed.y) / area, (bend.rates.x * missed.y - bend.mixed * missed.x) / area}, error, 1.0F};
-    const shading_camera_trial halved = {held.point, held.step, held.error, 0.5F * held.share};
-    return shading_camera_holds(lens, point) && bend.rates.x > 0.0F && area > 0.0F && error < held.error ? nearer : halved;
-}
-
-static inline float shading_camera_tolerance(const packed_float2 sought) {
-    const float reach = shading_camera_length(sought.x, sought.y);
-    return reach > 1.0F ? 2.3841858e-7F * reach : 2.3841858e-7F;
-}
-
-static inline bool shading_camera_seeks(const packed_float2 sought, const shading_camera_trial held) {
-    return held.error > shading_camera_tolerance(sought) && held.share > 1.1920929e-7F && (held.step.x != 0.0F || held.step.y != 0.0F);
-}
-
-#ifndef __METAL_VERSION__
-static inline shading_camera_trial shading_camera_settled(const shading_camera_distortion lens, const packed_float2 sought, const shading_camera_trial held, const int32_t left) {
-    return left > 0 && shading_camera_seeks(sought, held) ? shading_camera_settled(lens, sought, shading_camera_tried(lens, sought, held), left - 1) : held;
-}
-#endif
-
 MEANING("Point of a perfect image plane that lands here, with y down. No number where none does") static inline packed_float2 shading_camera_undistorted(
     const shading_camera_distortion lens, const packed_float2 sought) {
 #ifdef __METAL_VERSION__
 #pragma METAL fp math_mode(safe)
 #endif
-    const shading_camera_trial start = {{0.0F, 0.0F}, {-sought.x, -sought.y}, shading_camera_length(sought.x, sought.y), 1.0F};
-#ifdef __METAL_VERSION__
-    const shading_camera_trial found = fold(
-        Steps<shading_camera_most_trials>(),
-        start,
-        [&](const uint, const shading_camera_trial held) { return shading_camera_tried(lens, sought, held); },
-        [&](const shading_camera_trial held) { return shading_camera_bends(lens) && shading_camera_seeks(sought, held); });
-#else
-    const shading_camera_trial found = shading_camera_settled(lens, sought, start, shading_camera_bends(lens) ? shading_camera_most_trials : 0);
-#endif
+    const float reach = PRECISE(sqrt)(sought.x * sought.x + sought.y * sought.y);
+    const float tolerance = 2.3841858e-7F * (reach > 1.0F ? reach : 1.0F);
+    packed_float2 point = {0.0F, 0.0F};
+    packed_float2 step = {-sought.x, -sought.y};
+    float error = reach;
+    float share = 1.0F;
+    for (int32_t trial = 0; trial < 64 && error > tolerance && share > 1.1920929e-7F && (step.x != 0.0F || step.y != 0.0F); trial++) {
+        const packed_float2 next = {point.x - share * step.x, point.y - share * step.y};
+        const shading_camera_bend bend = shading_camera_bent(lens, next);
+        const packed_float2 missed = {bend.point.x - sought.x, bend.point.y - sought.y};
+        const float left = PRECISE(sqrt)(missed.x * missed.x + missed.y * missed.y);
+        const float area = bend.rates.x * bend.rates.y - bend.mixed * bend.mixed;
+        const bool nearer = shading_camera_holds(lens, next) && bend.rates.x > 0.0F && area > 0.0F && left < error;
+        point = nearer ? next : point;
+        step.x = nearer ? (bend.rates.y * missed.x - bend.mixed * missed.y) / area : step.x;
+        step.y = nearer ? (bend.rates.x * missed.y - bend.mixed * missed.x) / area : step.y;
+        error = nearer ? left : error;
+        share = nearer ? 1.0F : 0.5F * share;
+    }
     const packed_float2 none = {UNSEEN, UNSEEN};
-    return !shading_camera_bends(lens) ? sought : found.error <= 16.0F * shading_camera_tolerance(sought) ? found.point : none;
+    return !shading_camera_bends(lens) ? sought : error <= 16.0F * tolerance ? point : none;
 }
 
 #ifndef __METAL_VERSION__
@@ -236,69 +202,87 @@ static inline packed_float2 shading_camera_plane(const shading_camera_lens lens,
     return point;
 }
 
-static inline packed_float2 shading_camera_pixel(const shading_camera_lens lens, const packed_float2 plane) {
-    const packed_float2 pixel = {((plane.x - lens.center.x) / lens.size.x + 0.5F) * (float)lens.width, (0.5F - (plane.y - lens.center.y) / lens.size.y) * (float)lens.height};
-    return pixel;
-}
-
 static inline bool shading_camera_sees(const shading_camera_lens lens, const float ahead) { return lens.sweep <= 0.0F || lens.sweep >= 6.2831855F || ahead >= PRECISE(cos)(0.5F * lens.sweep); }
 
-static inline float shading_camera_panini_bend(const shading_camera_lens lens, const float cosine) { return cosine + lens.panini.y * (1.0F - cosine); }
-
-static inline bool shading_camera_panini_sees(const shading_camera_lens lens, const float cosine) {
-    return lens.panini.x + cosine > 0.0F && lens.panini.x * cosine + 1.0F > 0.0F && (lens.panini.y == 0.0F || (cosine > 0.0F && shading_camera_panini_bend(lens, cosine) > 0.0F));
-}
-
-static inline packed_float3 shading_camera_fisheye_heading(const shading_camera_lens lens, const packed_float2 point) {
-    const float radius = shading_camera_length(point.x, point.y);
-    const float turned = lens.factor * radius;
-    const float angle = lens.factor > 0.0F ? PRECISE(atan)(turned) / lens.factor : lens.factor < 0.0F ? PRECISE(asin)(turned) / lens.factor : radius;
-    const float share = radius > 0.0F ? PRECISE(sin)(angle) / radius : 0.0F;
-    const packed_float3 heading = {point.x * share, point.y * share, -PRECISE(cos)(angle)};
-    const packed_float3 none = {UNSEEN, UNSEEN, UNSEEN};
-    return turned >= -1.0F && angle <= 3.1415927F ? heading : none;
-}
-
-static inline packed_float3 shading_camera_panini_heading(const shading_camera_lens lens, const packed_float2 point) {
-    const float nearer = 1.0F / (1.0F + lens.panini.x);
-    const float tilt = point.x * nearer;
-    const float length = shading_camera_length(1.0F, tilt);
-    const float part = point.x * (1.0F - nearer) / length;
-    const float root = PRECISE(sqrt)((1.0F - part) * (1.0F + part));
-    const float cosine = (root - tilt * part) / length;
-    const float rise = point.y * (1.0F - nearer + nearer * cosine) * (lens.panini.y == 0.0F ? 1.0F : cosine / shading_camera_panini_bend(lens, cosine));
-    const packed_float3 heading = {(tilt * root + part) / length, rise, -cosine};
-    const packed_float3 none = {UNSEEN, UNSEEN, UNSEEN};
-    return part >= -1.0F && part <= 1.0F && shading_camera_panini_sees(lens, cosine) ? heading : none;
-}
-
-static inline packed_float3 shading_camera_round_heading(const float turn, const float rise, const float level) {
-    const packed_float3 heading = {PRECISE(sin)(turn) * level, rise, -PRECISE(cos)(turn) * level};
-    return heading;
-}
-
-static inline packed_float3 shading_camera_flat_heading(const packed_float2 point, const float spread) {
-    const packed_float3 heading = {spread * point.x, spread * point.y, -1.0F};
-    return heading;
+static inline float shading_camera_panini_rise(const shading_camera_lens lens, const float cosine) {
+    const float straightened = lens.panini.y == 0.0F ? 1.0F : cosine > 0.0F ? (cosine + lens.panini.y * (1.0F - cosine)) / cosine : 0.0F;
+    return lens.panini.x + cosine > 0.0F && lens.panini.x * cosine + 1.0F > 0.0F ? straightened : 0.0F;
 }
 
 static inline packed_float3 shading_camera_heading(const shading_camera_lens lens, const packed_float2 point) {
     const packed_float3 none = {UNSEEN, UNSEEN, UNSEEN};
     switch (lens.kind) {
-    case shading_camera_projection_rectilinear:
-        return shading_camera_flat_heading(point, 1.0F);
-    case shading_camera_projection_orthographic:
-        return shading_camera_flat_heading(point, 0.0F);
-    case shading_camera_projection_fisheye:
-        return shading_camera_fisheye_heading(lens, point);
-    case shading_camera_projection_equirectangular:
-        return point.y >= -1.5707964F && point.y <= 1.5707964F ? shading_camera_round_heading(point.x, PRECISE(sin)(point.y), PRECISE(cos)(point.y)) : none;
-    case shading_camera_projection_cylindrical:
-        return shading_camera_round_heading(point.x, point.y, 1.0F);
-    case shading_camera_projection_panini:
-        return shading_camera_panini_heading(lens, point);
+    case shading_camera_projection_fisheye: {
+        const float radius = PRECISE(sqrt)(point.x * point.x + point.y * point.y);
+        const float turned = lens.factor * radius;
+        const float angle = lens.factor > 0.0F ? PRECISE(atan)(turned) / lens.factor : lens.factor < 0.0F ? PRECISE(asin)(turned) / lens.factor : radius;
+        const float share = radius > 0.0F ? PRECISE(sin)(angle) / radius : 0.0F;
+        const packed_float3 fisheye = {point.x * share, point.y * share, -PRECISE(cos)(angle)};
+        return turned >= -1.0F && angle <= 3.1415927F ? fisheye : none;
     }
-    return shading_camera_flat_heading(point, 1.0F);
+    case shading_camera_projection_equirectangular: {
+        const float level = PRECISE(cos)(point.y);
+        const packed_float3 globe = {PRECISE(sin)(point.x) * level, PRECISE(sin)(point.y), -PRECISE(cos)(point.x) * level};
+        return point.y >= -1.5707964F && point.y <= 1.5707964F ? globe : none;
+    }
+    case shading_camera_projection_cylindrical: {
+        const packed_float3 cylinder = {PRECISE(sin)(point.x), point.y, -PRECISE(cos)(point.x)};
+        return cylinder;
+    }
+    case shading_camera_projection_panini: {
+        const float nearer = 1.0F / (1.0F + lens.panini.x);
+        const float tilt = point.x * nearer;
+        const float slant = PRECISE(sqrt)(1.0F + tilt * tilt);
+        const float part = point.x * (1.0F - nearer) / slant;
+        const float root = PRECISE(sqrt)((1.0F - part) * (1.0F + part));
+        const float cosine = (root - tilt * part) / slant;
+        const float rise = shading_camera_panini_rise(lens, cosine);
+        const packed_float3 panini = {(tilt * root + part) / slant, point.y * (1.0F - nearer + nearer * cosine) / rise, -cosine};
+        return part >= -1.0F && part <= 1.0F && rise > 0.0F ? panini : none;
+    }
+    case shading_camera_projection_rectilinear:
+    case shading_camera_projection_orthographic:
+        break;
+    }
+    const float spread = lens.kind == shading_camera_projection_orthographic ? 0.0F : 1.0F;
+    const packed_float3 flat = {spread * point.x, spread * point.y, -1.0F};
+    return flat;
+}
+
+static inline packed_float2 shading_camera_point(const shading_camera_lens lens, const packed_float3 view) {
+    const packed_float2 none = {UNSEEN, UNSEEN};
+    const float level = PRECISE(sqrt)(view.x * view.x + view.z * view.z);
+    switch (lens.kind) {
+    case shading_camera_projection_fisheye: {
+        const float side = PRECISE(sqrt)(view.x * view.x + view.y * view.y);
+        const float angle = PRECISE(atan2)(side, -view.z);
+        const float turned = lens.factor * angle;
+        const float radius = lens.factor > 0.0F ? PRECISE(tan)(turned) / lens.factor : lens.factor < 0.0F ? PRECISE(sin)(turned) / lens.factor : angle;
+        const packed_float2 fisheye = {side > 0.0F ? radius * (view.x / side) : radius, side > 0.0F ? radius * (view.y / side) : 0.0F};
+        return turned >= -1.5707964F && turned < 1.5707963F ? fisheye : none;
+    }
+    case shading_camera_projection_equirectangular:
+    case shading_camera_projection_cylindrical: {
+        const float turn = PRECISE(atan2)(view.x, -view.z);
+        const float aside = turn - lens.center.x;
+        const float whole = aside > 3.1415927F ? 6.2831855F : aside < -3.1415927F ? -6.2831855F : 0.0F;
+        const packed_float2 round = {turn - whole, lens.kind == shading_camera_projection_equirectangular ? PRECISE(atan2)(view.y, level) : view.y / level};
+        return round;
+    }
+    case shading_camera_projection_panini: {
+        const float cosine = -view.z / level;
+        const float rise = shading_camera_panini_rise(lens, cosine);
+        const float scale = (1.0F + lens.panini.x) / (lens.panini.x + cosine) / level;
+        const packed_float2 panini = {scale * view.x, scale * view.y * rise};
+        return rise > 0.0F ? panini : none;
+    }
+    case shading_camera_projection_rectilinear:
+    case shading_camera_projection_orthographic:
+        break;
+    }
+    const float depth = lens.kind == shading_camera_projection_orthographic ? 1.0F : -view.z;
+    const packed_float2 flat = {view.x / depth, view.y / depth};
+    return view.z < 0.0F ? flat : none;
 }
 
 MEANING("Unit direction in view space, right, up and backward, in which the lens sees a pixel. No number for a pixel it does not see") static inline packed_float3 shading_camera_direction(
@@ -317,65 +301,6 @@ MEANING("Unit direction in view space, right, up and backward, in which the lens
     return point.x - point.x == 0.0F && point.y - point.y == 0.0F && length > 0.0F && shading_camera_sees(lens, -direction.z) ? direction : none;
 }
 
-static inline float shading_camera_fisheye_radius(const float factor, const float angle) {
-    const float turned = factor * angle;
-    const float radius = factor > 0.0F ? PRECISE(tan)(turned) / factor : factor < 0.0F ? PRECISE(sin)(turned) / factor : angle;
-    return turned < 1.5707963F && turned >= -1.5707964F ? radius : UNSEEN;
-}
-
-static inline packed_float2 shading_camera_fisheye_point(const shading_camera_lens lens, const packed_float3 heading) {
-    const float side = shading_camera_length(heading.x, heading.y);
-    const float radius = shading_camera_fisheye_radius(lens.factor, PRECISE(atan2)(side, -heading.z));
-    const packed_float2 point = {side > 0.0F ? radius * (heading.x / side) : radius, side > 0.0F ? radius * (heading.y / side) : 0.0F};
-    return point;
-}
-
-static inline packed_float2 shading_camera_round_point(const shading_camera_lens lens, const packed_float3 heading) {
-    const float level = shading_camera_length(heading.x, heading.z);
-    const float turn = PRECISE(atan2)(heading.x, -heading.z);
-    const float aside = turn - lens.center.x;
-    const packed_float2 point = {
-        turn
-            - (aside > 3.1415927F     ? 6.2831855F
-                : aside < -3.1415927F ? -6.2831855F
-                                      : 0.0F),
-        lens.kind == shading_camera_projection_equirectangular ? PRECISE(atan2)(heading.y, level) : heading.y / level
-    };
-    return point;
-}
-
-static inline packed_float2 shading_camera_panini_point(const shading_camera_lens lens, const packed_float3 heading) {
-    const float level = shading_camera_length(heading.x, heading.z);
-    const float cosine = -heading.z / level;
-    const float scale = (1.0F + lens.panini.x) / (lens.panini.x + cosine) / level;
-    const packed_float2 point = {scale * heading.x, scale * heading.y * (lens.panini.y == 0.0F ? 1.0F : shading_camera_panini_bend(lens, cosine) / cosine)};
-    const packed_float2 none = {UNSEEN, UNSEEN};
-    return shading_camera_panini_sees(lens, cosine) ? point : none;
-}
-
-static inline packed_float2 shading_camera_flat_point(const packed_float3 view, const float depth) {
-    const packed_float2 point = {view.x / depth, view.y / depth};
-    const packed_float2 none = {UNSEEN, UNSEEN};
-    return view.z < 0.0F ? point : none;
-}
-
-static inline packed_float2 shading_camera_point(const shading_camera_lens lens, const packed_float3 view) {
-    switch (lens.kind) {
-    case shading_camera_projection_rectilinear:
-        return shading_camera_flat_point(view, -view.z);
-    case shading_camera_projection_orthographic:
-        return shading_camera_flat_point(view, 1.0F);
-    case shading_camera_projection_fisheye:
-        return shading_camera_fisheye_point(lens, view);
-    case shading_camera_projection_equirectangular:
-    case shading_camera_projection_cylindrical:
-        return shading_camera_round_point(lens, view);
-    case shading_camera_projection_panini:
-        return shading_camera_panini_point(lens, view);
-    }
-    return shading_camera_flat_point(view, -view.z);
-}
-
 MEANING("Pixel in which the lens shows a point of view space, or a direction of any length. No number for one it does not see") static inline packed_float2 shading_camera_image_point(
     const shading_camera_lens lens, const packed_float3 view) {
 #ifdef __METAL_VERSION__
@@ -383,9 +308,8 @@ MEANING("Pixel in which the lens shows a point of view space, or a direction of 
 #endif
     const packed_float2 plane = shading_camera_point(lens, view);
     const packed_float2 bare = {plane.x, -plane.y};
-    const packed_float2 bent = shading_camera_bends(lens.distortion) ? shading_camera_distorted(lens.distortion, bare) : bare;
-    const packed_float2 landed = {bent.x, -bent.y};
-    const packed_float2 pixel = shading_camera_pixel(lens, landed);
+    const packed_float2 bent = shading_camera_distorted(lens.distortion, bare);
+    const packed_float2 pixel = {((bent.x - lens.center.x) / lens.size.x + 0.5F) * (float)lens.width, (0.5F + (bent.y + lens.center.y) / lens.size.y) * (float)lens.height};
     const float length = PRECISE(sqrt)(view.x * view.x + view.y * view.y + view.z * view.z);
     const bool parallel = lens.kind == shading_camera_projection_orthographic;
     const packed_float2 none = {UNSEEN, UNSEEN};
@@ -416,7 +340,7 @@ MEANING("Whether a lens can exist: it has pixels and a window, and its projectio
     const bool window = lens.width > 0U && lens.height > 0U && lens.size.x > 0.0F && lens.size.y > 0.0F && lens.size.x - lens.size.x == 0.0F && lens.size.y - lens.size.y == 0.0F;
     const bool centered = lens.center.x - lens.center.x == 0.0F && lens.center.y - lens.center.y == 0.0F && lens.sweep >= 0.0F;
     const bool round = (lens.factor > 0.0F && lens.factor * half < 1.5707963F) || (lens.factor <= 0.0F && lens.factor * half >= -1.5707964F);
-    const bool wide = lens.panini.x >= 0.0F && shading_camera_panini_sees(lens, __builtin_cosf(half));
+    const bool wide = lens.panini.x >= 0.0F && shading_camera_panini_rise(lens, __builtin_cosf(half)) > 0.0F;
     return window && centered && (lens.kind != shading_camera_projection_fisheye || round) && (lens.kind != shading_camera_projection_panini || wide);
 }
 
@@ -424,58 +348,47 @@ MEANING("The same lens with a window in which this many pixels span an angle, ce
     const shading_camera_lens lens, const float angle, const float pixels) {
     const float half = 0.5F * angle;
     const packed_float3 edge = {__builtin_sinf(half), 0.0F, -__builtin_cosf(half)};
-    const bool round = lens.kind == shading_camera_projection_equirectangular || lens.kind == shading_camera_projection_cylindrical;
-    const float reach = lens.kind == shading_camera_projection_fisheye ? shading_camera_fisheye_radius(lens.factor, half) : round ? half : shading_camera_point(lens, edge).x;
-    const float share = 2.0F * reach / pixels;
     shading_camera_lens centered = lens;
     centered.center.x = 0.0F;
     centered.center.y = 0.0F;
+    const float share = 2.0F * __builtin_fabsf(shading_camera_point(centered, edge).x) / pixels;
     centered.size.x = share * (float)lens.width;
     centered.size.y = share * (float)lens.height;
     return centered;
 }
 
-typedef struct shading_camera_border {
-    packed_float2 low MEANING("Farthest the left and the top edge reach inward");
-    packed_float2 high MEANING("Farthest the right and the bottom edge reach inward");
-    packed_float2 lowest;
-    packed_float2 highest;
-} shading_camera_border;
-
-static inline float shading_camera_least(const float a, const float b) { return a < b || b != b ? a : b; }
-
-static inline shading_camera_border shading_camera_border_within(const shading_camera_lens lens, const uint32_t first, const uint32_t count) {
-    const float along = (float)(first % 65U) / 64.0F;
-    const uint32_t side = first / 65U;
-    const packed_float2 pixel = {(side == 0U ? 0.0F : side == 1U ? 1.0F : along) * (float)lens.width, (side < 2U ? along : side == 2U ? 0.0F : 1.0F) * (float)lens.height};
-    const packed_float2 plane = shading_camera_plane(lens, pixel);
-    const packed_float2 bent = {plane.x, -plane.y};
-    const packed_float2 at = shading_camera_undistorted(lens.distortion, bent);
-    const float endless = __FLT_MAX__;
-    const shading_camera_border one = {{side == 0U ? at.x : -endless, side == 2U ? at.y : -endless}, {side == 1U ? at.x : endless, side == 3U ? at.y : endless}, at, at};
-    const shading_camera_border before = count > 1U ? shading_camera_border_within(lens, first, count / 2U) : one;
-    const shading_camera_border after = count > 1U ? shading_camera_border_within(lens, first + count / 2U, count - count / 2U) : one;
-    const shading_camera_border border = {
-        {-shading_camera_least(-before.low.x, -after.low.x), -shading_camera_least(-before.low.y, -after.low.y)},
-        {shading_camera_least(before.high.x, after.high.x), shading_camera_least(before.high.y, after.high.y)},
-        {shading_camera_least(before.lowest.x, after.lowest.x), shading_camera_least(before.lowest.y, after.lowest.y)},
-        {-shading_camera_least(-before.highest.x, -after.highest.x), -shading_camera_least(-before.highest.y, -after.highest.y)}
-    };
-    return border;
-}
-
 MEANING("The perfect lens that shows what a bent one saw: at 0 the largest upright window without an empty pixel, at 1 the smallest that holds the whole picture") static inline shading_camera_lens
 shading_camera_straightened(const shading_camera_lens lens, const float whole) {
-    const shading_camera_border border = shading_camera_border_within(lens, 0U, 260U);
-    const packed_float2 low = {border.low.x + whole * (border.lowest.x - border.low.x), border.low.y + whole * (border.lowest.y - border.low.y)};
-    const packed_float2 high = {border.high.x + whole * (border.highest.x - border.high.x), border.high.y + whole * (border.highest.y - border.high.y)};
+    const uint32_t samples = 65U;
+    packed_float2 low = {-__FLT_MAX__, -__FLT_MAX__};
+    packed_float2 high = {__FLT_MAX__, __FLT_MAX__};
+    packed_float2 lowest = high;
+    packed_float2 highest = low;
+    for (uint32_t sample = 0U; sample < 4U * samples; sample++) {
+        const uint32_t side = sample / samples;
+        const float along = (float)(sample % samples) / (float)(samples - 1U);
+        const packed_float2 pixel = {(side == 0U ? 0.0F : side == 1U ? 1.0F : along) * (float)lens.width, (side < 2U ? along : side == 2U ? 0.0F : 1.0F) * (float)lens.height};
+        const packed_float2 plane = shading_camera_plane(lens, pixel);
+        const packed_float2 bent = {plane.x, -plane.y};
+        const packed_float2 at = shading_camera_undistorted(lens.distortion, bent);
+        low.x = side == 0U && at.x > low.x ? at.x : low.x;
+        high.x = side == 1U && at.x < high.x ? at.x : high.x;
+        low.y = side == 2U && at.y > low.y ? at.y : low.y;
+        high.y = side == 3U && at.y < high.y ? at.y : high.y;
+        lowest.x = at.x < lowest.x ? at.x : lowest.x;
+        lowest.y = at.y < lowest.y ? at.y : lowest.y;
+        highest.x = at.x > highest.x ? at.x : highest.x;
+        highest.y = at.y > highest.y ? at.y : highest.y;
+    }
+    const packed_float2 first = {low.x + whole * (lowest.x - low.x), low.y + whole * (lowest.y - low.y)};
+    const packed_float2 last = {high.x + whole * (highest.x - high.x), high.y + whole * (highest.y - high.y)};
     const shading_camera_distortion none = {};
     shading_camera_lens straight = lens;
     straight.distortion = none;
-    straight.center.x = 0.5F * (low.x + high.x);
-    straight.center.y = -0.5F * (low.y + high.y);
-    straight.size.x = high.x - low.x;
-    straight.size.y = high.y - low.y;
+    straight.center.x = 0.5F * (first.x + last.x);
+    straight.center.y = -0.5F * (first.y + last.y);
+    straight.size.x = last.x - first.x;
+    straight.size.y = last.y - first.y;
     return straight;
 }
 
@@ -538,6 +451,7 @@ MEANING("Matrices of a view for a system that takes no other camera") static inl
 #endif
 
 #pragma clang diagnostic pop
+#undef UNSEEN
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
