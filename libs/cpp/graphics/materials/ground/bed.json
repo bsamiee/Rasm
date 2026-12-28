@@ -153,7 +153,7 @@
                         { "name": "limestone", "kind": "limestone", "share": 0.15, "fining": 0.1 }
                     ]
                 },
-                "exposure": { "cut": 0.004, "recess": 0.0018, "fillet": 0.0004, "proud": 0.0, "residue": 0.12 },
+                "exposure": { "cut": 0.004, "recess": 0.0018, "fillet": 0.0004, "proud": 0.0 },
                 "face": { "amplitude": 0.00013, "wavelength": 0.005, "hurst": 0.75, "ductility": 0.4 },
                 "roughness": 0.75
             },
@@ -172,7 +172,7 @@
                         { "name": "ironstone", "kind": "ironstone", "share": 0.2 }
                     ]
                 },
-                "exposure": { "cut": 0.003, "recess": 0.001, "residue": 0.4 },
+                "exposure": { "cut": 0.003, "recess": 0.001 },
                 "face": { "amplitude": 9.2e-5, "hurst": 0.7, "ductility": 0.6 },
                 "roughness": 0.72
             },
@@ -307,7 +307,7 @@
             "base": "sand",
             "fines": { "body": { "color": [0.127, 0.115, 0.1] }, "pitch": 0.0016, "relief": 0.00018, "hurst": 0.86, "speckle": 0.14, "mottle": 0.1, "patch": 0.35, "porosity": 0.45, "seed": 48 },
             "swell": { "amplitude": 0.002, "wavelength": 0.2, "hurst": 0.75 },
-            "stones": { "aggregate": { "packing": { "volume": 0.12, "seed": 49 }, "parts": [{ "name": "basalt", "kind": "basalt", "share": 1.0 }] }, "exposure": { "cut": 0.0008, "recess": 0.0003, "residue": 0.3 }, "roughness": 0.9 },
+            "stones": { "aggregate": { "packing": { "volume": 0.12, "seed": 49 }, "parts": [{ "name": "basalt", "kind": "basalt", "share": 1.0 }] }, "exposure": { "recess": 0.0008, "residue": 0.3 }, "roughness": 0.9 },
             "loose": 0.0,
             "synonyms": ["moon dust", "lunar soil"],
             "source": "studies/evidence/masonry/ground.md [02], Dust of the moon: grains of 48 to 105 µm in the middle, 40 to 50 percent open, sending back 0.10 to 0.13 of green light. Its warm tint, its relief and how many chips of basalt lie in it are estimates"
@@ -368,7 +368,7 @@
             "swell": { "amplitude": 0.0025, "wavelength": 0.4 },
             "stones": {
                 "aggregate": { "base": "sand", "packing": { "grading": { "sieves": [{ "opening": 0.009, "passing": 1.0 }, { "opening": 0.0006 }] }, "volume": 0.05, "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.13 }, "seed": 5 } },
-                "exposure": { "cut": 0.002, "recess": 0.0006, "residue": 0.25 },
+                "exposure": { "recess": 0.002, "residue": 0.25 },
                 "roughness": 0.8
             },
             "source": "studies/evidence/masonry/ground.md [02]: color of salty lake clay loam 79P1530. A few stones up to 9 mm that floods washed in are assumed"
@@ -394,7 +394,7 @@
         "old_asphalt": {
             "base": "new_asphalt",
             "swell": { "amplitude": 0.0016 },
-            "stones": { "exposure": { "cut": 0.003, "recess": 0.0013, "gap": 0.0001, "hold": 0.16, "hold_spread": 0.1, "loosening": 0.1, "residue": 0.12 }, "roughness": 0.5, "adhesion": 0.8, "stripping": 0.03 },
+            "stones": { "exposure": { "cut": 0.003, "recess": 0.0013, "gap": 0.0001, "hold": 0.16, "hold_spread": 0.1, "loosening": 0.1 }, "roughness": 0.5, "adhesion": 0.8, "stripping": 0.03 },
             "source": "studies/evidence/masonry/ground.md [04]: a dense mix 1.2 mm deep over six years of traffic. How many stones it lost is a choice"
         },
         "surface_dressing": {
