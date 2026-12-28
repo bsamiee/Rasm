@@ -128,7 +128,8 @@ internal sealed record LookLibrary {
            from after in IO.lift(change(before))
            from places in PlugInSettings.Locations.Read
            from placed in IO.lift(Fault.Unless(after.Bind(static look => look.Location).ForAll(location => places.Exists(place => place == location)), FinishingReason.NoStudioFolder, id))
-           let said = Wording.Undo(before, after, LocalText.Culture)
+           from subject in IO.lift((after || before).ToFin(Fault.Of(FinishingReason.MissingLook, id)))
+           let said = Wording.Undo(subject, before, after.IsNone, LocalText.Culture)
            from written in after.Match(
                Some: look => IO.lift(look.Preset).Bind(drafted => Kept(doc, said,
                    Saved.Save(Some(doc), held.IfNone(drafted) with { Name = drafted.Name, Value = drafted.Value, Location = drafted.Location }, Some(said)),

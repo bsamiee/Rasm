@@ -84,8 +84,9 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
                 (_, false) => new Progress.Waiting(),
             }));
 
+    [Description("How long a view takes, by the last time it rendered with these settings. Its grade makes no difference")]
     public Option<NodaTime.Duration> Time(QueuedRender entry)
-        => JobOf(entry.Id).Filter(job => job.Renders(entry)).Bind(static job => job.Time);
+        => JobOf(entry.Id).Filter(job => job.Renders(entry with { Look = job.Entry.Look, Grade = job.Entry.Grade })).Bind(static job => job.Time);
 
     public Option<string> Wait(Guid entry, DateTimeZone zone, CultureInfo culture) {
         string Clock(Instant at) => Wording.FormatClock(at, zone, culture);

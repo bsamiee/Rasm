@@ -57,13 +57,13 @@ internal static class Wording {
                 .IfNone(() => Write(format.Culture, "Undo.Effect.Changed", ("name", effect.Kind.Name))),
         };
 
-    public static string Undo(Option<Look> before, Option<Look> after, CultureInfo culture)
-        => (after || before).Map(look => Write(culture, before.Filter(_ => after.IsSome).Map(prior => (prior, look) switch {
+    public static string Undo(Look look, Option<Look> before, bool deleted, CultureInfo culture)
+        => Write(culture, deleted ? "Undo.Look.Deleted" : before.Map(prior => (prior, look) switch {
             _ when !string.Equals(prior.Name, look.Name, StringComparison.Ordinal) => "Undo.Look.Renamed",
             _ when prior.Location != look.Location => "Undo.Look.Moved",
             (Look.Stack held, Look.Stack next) when held.Controls != next.Controls => "Undo.Look.Arranged",
             _ => "Undo.Look.Updated",
-        }).IfNone(after.IsSome ? "Undo.Look.Kept" : "Undo.Look.Deleted"), ("name", look.Name), ("place", Place(look.Location, culture)))).IfNone("");
+        }).IfNone("Undo.Look.Kept"), ("name", look.Name), ("place", Place(look.Location, culture)));
 
     public static string Undo(ViewList before, ViewList after, Option<EffectChain> stack, string fallback) {
         CultureInfo culture = LocalText.Culture;
