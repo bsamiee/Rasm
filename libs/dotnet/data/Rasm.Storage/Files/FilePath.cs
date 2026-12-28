@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.ComponentModel;
 using System.Globalization;
 using System.Reflection;
 using LanguageExt.Traits.Domain;
@@ -143,6 +144,11 @@ public sealed partial class FolderPath : DomainType<FolderPath, string> {
                 .As())
             | @catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<FilePath>())));
     }
+
+    [Description("Free space of the volume the folder is on, or will be on once it is created")]
+    public IO<long> FreeBytes => NativeFiles.OffUi(NativeFiles.Answered(this, IO.lift(() => new DriveInfo(Existing(new DirectoryInfo(_value)).FullName).AvailableFreeSpace)));
+
+    private static DirectoryInfo Existing(DirectoryInfo folder) => folder is { Exists: false, Parent: { } parent } ? Existing(parent) : folder;
 
     public static Fin<FolderPath> From(string value) => TryCreate(value, out FolderPath? folder, out Fault<StorageReason>? fault) ? folder : fault;
 

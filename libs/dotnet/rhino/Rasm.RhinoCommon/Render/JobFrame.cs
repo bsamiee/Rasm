@@ -70,23 +70,17 @@ public sealed record StagedFile(Seq<NamePart> Parts, FileExtension Extension, Fu
             return new FolderAddress(place.Folder, Owner: FolderOwner.Caller).Use(IO.lift(clock.GetCurrentInstant), store =>
                 StagedSet.PublishFiles(store, place.Folder, Guid.CreateVersion7(), Publication.To(),
                     planned.Zip(files).Map(static pair => (pair.First.Path, pair.Second.Write)),
-                    manifest => save(new StagedFrame(number, output.Mode, manifest), version), Condition(output.Mode)))
+                    manifest => save(new StagedFrame(number, output.Mode, manifest), version), output.Mode.Condition))
                 .Map(committed => new StagedFrame(number, output.Mode, committed));
         }
     }
-
-    internal static Option<Precondition> Condition(FileWriteMode mode)
-        => mode switch {
-            FileWriteMode.CreateNew => Some<Precondition>(new Precondition.Absent()),
-            FileWriteMode.Overwrite => None,
-        };
 }
 
 public sealed record StagedFrame(Option<SequenceNumber> Number, FileWriteMode Mode, StageManifest Manifest) {
     public IO<Option<Seq<FileReceipt>>> Recover(FolderPath folder, TimeProvider clock) {
         FolderAddress address = new(folder, Owner: FolderOwner.Caller);
         return FilePublication.Serialized(address, StagedFile.Publication, address.Use(IO.lift(clock.GetCurrentInstant), store =>
-            store.Run(Manifest.Recover(StagedFile.Condition(Mode))).Bind(recovered =>
+            store.Run(Manifest.Recover(Mode.Condition)).Bind(recovered =>
                 recovered.Filter(static row => row.State is StageState.Published).Match(
                     Some: static row => IO.pure(Some(row.Receipts)),
                     None: () => {
