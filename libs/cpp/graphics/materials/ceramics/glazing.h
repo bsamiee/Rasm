@@ -95,7 +95,7 @@ struct Dressed_clay {
 
 inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { return shoulder > 0.0F ? crowned(2.0F, true)(edge * (1.0F / shoulder) + 1.0F) : shape_coverage(edge); }
 
-inline auto material_decoration::drawn_line() const -> material_decoration {
+[[gnu::always_inline]] inline auto material_decoration::drawn_line() const -> material_decoration {
     return {
         .color = outline.color,
         .step = step == material_decoration_step_filled ? material_decoration_step_resist : step,
