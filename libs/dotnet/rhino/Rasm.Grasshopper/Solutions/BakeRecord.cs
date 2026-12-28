@@ -209,7 +209,7 @@ internal sealed record BakeResources(BakeTarget Target, StashOverwriteMode Edite
     private static IO<bool> Remaining(RhinoDoc doc, BakeRecord.Resource row)
         => Definitions.Find(doc, row.Id).Bind(found => found.Match(
             Some: definition => BakedContent.Of(doc.Manifest, definition) == row.Stored
-                ? Definitions.Delete(doc, row.Id).Map(static _ => false) | @catch(static error => error.Only(RhinoReason.Taken), static _ => IO.pure(value: true))
+                ? Definitions.Remove(doc, row.Id, Prune.Delete).Map(static _ => false) | @catch(static error => error.Only(RhinoReason.Taken), static _ => IO.pure(value: true))
                 : IO.pure(value: true),
             None: static () => IO.pure(value: false))).Bracket();
 

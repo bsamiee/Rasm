@@ -93,20 +93,7 @@ public sealed record ReferencedLayerState(
     bool Locked,
     bool ModelVisible,
     bool PersistentVisibility,
-    bool VisibleInNewDetails) {
-    public bool Matches(ReferencedLayerState other)
-        => Conversions.Same(Color, other.Color)
-            && PlotColor.Match(Some: left => other.PlotColor.Exists(right => Conversions.Same(left, right)), None: () => other.PlotColor.IsNone)
-            && PlotWeightMillimeters == other.PlotWeightMillimeters
-            && RenderMaterialId == other.RenderMaterialId
-            && LinetypeName == other.LinetypeName
-            && SectionStyleName == other.SectionStyleName
-            && Visible == other.Visible
-            && Locked == other.Locked
-            && ModelVisible == other.ModelVisible
-            && PersistentVisibility == other.PersistentVisibility
-            && VisibleInNewDetails == other.VisibleInNewDetails;
-}
+    bool VisibleInNewDetails);
 
 public sealed record LinkedLayer(Guid Id, ReferencedLayerState Authored, ReferencedLayerState Current);
 
@@ -152,52 +139,50 @@ public static class Links {
     // --- [AUTHORING]
 
     public static IO<Guid> CreateFromFile(
-        RhinoDoc doc,
-        FilePath path,
-        DefinitionMetadata metadata,
-        InstanceDefinitionUpdateType updateType = InstanceDefinitionUpdateType.Linked,
-        InstanceDefinitionLayerStyle layerStyle = InstanceDefinitionLayerStyle.Reference,
-        InstanceDefinitionNameConflictResolution conflict = InstanceDefinitionNameConflictResolution.KeepCurrent,
-        bool skipNested = false,
-        PathStyle? pathStyle = null)
+        RhinoDoc doc, PlannedDefinition.FromFile source, InstanceDefinitionNameConflictResolution conflict = InstanceDefinitionNameConflictResolution.KeepCurrent)
         => Commits.Write(doc,
-            from valid in IO.lift(() =>
-                 (Fault.Unless(ModelComponent.IsValidComponentName(metadata.Name), RhinoReason.Unqualified, metadata.Name),
-                  Conversions.Known(updateType),
-                  Conversions.Known(layerStyle),
+            (from valid in IO.lift(() =>
+                 (Fault.Unless(ModelComponent.IsValidComponentName(source.Metadata.Name), RhinoReason.Unqualified, source.Metadata.Name),
+                  Conversions.Known(source.Update),
+                  Conversions.Known(source.Layers),
                   Conversions.Known(conflict))
                      .Apply((_, _, _, _) => unit).As())
-            from existing in path.Existing
-            from index in IO.lift(() => Conversions.Present(doc.InstanceDefinitions.CreateFromFile(
-                    existing, metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription),
-                    updateType, layerStyle, conflict, skipNested))
-                .ToFin(Fault.Of(RhinoReason.Declined, path)))
-            from made in IO.lift(() => Conversions.Required(doc.InstanceDefinitions[index], subject: path))
-            let wantedStyle = pathStyle ?? PathStyle.Absolute
-            from relinked in when(made.IsLinkedType && PathStyle.Of(made) != wantedStyle, Relink(doc, made, path, updateType, layerStyle, wantedStyle)).As()
-            select made.Id);
+             from held in Definitions.Find(doc, source.Metadata.Name)
+             from made in Load(doc, source, held, conflict)
+             select made.Id).Bracket());
+
+    internal static IO<InstanceDefinition> Load(
+        RhinoDoc doc, PlannedDefinition.FromFile source, Option<InstanceDefinition> replaced, InstanceDefinitionNameConflictResolution conflict)
+        => from existing in source.Path.Existing
+           let metadata = source.Metadata
+           from made in Definitions.Defined(doc, replaced, IO.lift(() => Conversions.Present(doc.InstanceDefinitions.CreateFromFile(
+                   existing, metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription),
+                   source.Update, source.Layers, conflict, source.SkipNested))
+               .ToFin(Fault.Of(RhinoReason.Declined, source.Path))), source.Path)
+           from pointed in when(made.IsLinkedType && PathStyle.Of(made) != source.Paths, Relink(doc, made, source.Path, source.Update, source.Layers, source.Paths)).As()
+           select made;
 
     public static IO<Unit> Update(RhinoDoc doc, Guid definition, FilePath path, bool updateNested = true)
-        => Commits.Write(doc,
-            (from existing in path.Existing
-             from local in Definitions.Local(doc, definition)
-             from updated in Calls.Accepted(() => doc.InstanceDefinitions.UpdateLinkedInstanceDefinition(local.Index, existing, updateNested, quiet: true))
-             select updated).Bracket()).Map(static _ => unit).OnMainThread;
+        => Definitions.Edit(doc, definition, local => path.Existing.Bind(existing => Resourced(doc, local,
+            Calls.Accepted(() => doc.InstanceDefinitions.UpdateLinkedInstanceDefinition(local.Index, existing, updateNested, quiet: true)))));
 
     public static IO<Unit> RelinkArchive(
         RhinoDoc doc, Guid definition, FilePath path, InstanceDefinitionUpdateType type, InstanceDefinitionLayerStyle style, PathStyle paths, bool refresh = true)
-        => Commits.Write(doc,
-            (from local in Definitions.Local(doc, definition)
-             from relinked in Relink(doc, local, path, type, style, paths)
-             from refreshed in when(refresh, Calls.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(local))).As()
-             select refreshed).Bracket()).Map(static _ => unit).OnMainThread;
+        => Definitions.Edit(doc, definition, local => Relink(doc, local, path, type, style, paths)
+            >> when(refresh, Calls.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(local))).As());
+
+    public static IO<Unit> Own(RhinoDoc doc, Guid definition) => Definitions.Edit(doc, definition, local => Own(doc, local));
+
+    internal static IO<Unit> Own(RhinoDoc doc, InstanceDefinition row)
+        => Resourced(doc, row, Calls.Accepted(() => doc.InstanceDefinitions.DestroySourceArchive(row, quiet: true)));
 
     public static unsafe IO<Guid> CopyLinkedReference(RhinoDoc doc, Guid definition, Option<string> name = default, bool update = true)
         => Native.Available
-            ? Commits.Write(doc,
+            ? Commits.Write(doc, EditTransaction.Created(
                 IO.lift(() => Native.Value<Guid>(definition, copied => name.Match(
                     Some: held => Native.Sent(held, text => DocumentNative.rhino_block_copy_linked_reference(doc.RuntimeSerialNumber, definition, &text, update, copied)),
-                    None: () => DocumentNative.rhino_block_copy_linked_reference(doc.RuntimeSerialNumber, definition, name: null, update, copied)))))
+                    None: () => DocumentNative.rhino_block_copy_linked_reference(doc.RuntimeSerialNumber, definition, name: null, update, copied)))),
+                made => Definitions.Remove(doc, made, Prune.Delete, deleteReferences: true)))
             : IO.fail<Guid>(Native.Unavailable);
 
     public static unsafe IO<Unit> Keep(RhinoDoc doc, Guid definition, Option<string> name = default)
@@ -205,7 +190,7 @@ public static class Links {
             ? Commits.Write(doc,
                 IO.lift(() => Native.Value<byte>(definition, _ => name.Match(
                     Some: held => Native.Sent(held, text => DocumentNative.rhino_block_keep(doc.RuntimeSerialNumber, definition, &text)),
-                    None: () => DocumentNative.rhino_block_keep(doc.RuntimeSerialNumber, definition, name: null))))).Map(static _ => unit).OnMainThread
+                    None: () => DocumentNative.rhino_block_keep(doc.RuntimeSerialNumber, definition, name: null))))).Map(static _ => unit)
             : IO.fail<Unit>(Native.Unavailable);
 
     // --- [UPDATES]
@@ -244,12 +229,26 @@ public static class Links {
     }
 
     internal static IO<Unit> Relink(RhinoDoc doc, InstanceDefinition definition, FilePath path, InstanceDefinitionUpdateType type, InstanceDefinitionLayerStyle style, PathStyle paths)
+        => Resourced(doc, definition, Pointed(doc, definition.Index, path, type, style, paths));
+
+    private static IO<Unit> Pointed(RhinoDoc doc, int index, FilePath path, InstanceDefinitionUpdateType type, InstanceDefinitionLayerStyle style, PathStyle paths)
         => (from beside in IO.lift(() => paths.Beside(doc, path))
             from reference in use(Calls.Of(() => beside.Match(
                 Some: relative => FileReference.CreateFromFullAndRelativePaths(path.To(), relative),
                 None: () => FileReference.CreateFromFullPath(path.To()))))
-            from modified in Calls.Accepted(() => doc.InstanceDefinitions.ModifySourceArchive(definition.Index, reference, type, style, quiet: true))
+            from modified in Calls.Accepted(() => doc.InstanceDefinitions.ModifySourceArchive(index, reference, type, style, quiet: true))
             select modified).Bracket();
+
+    internal static IO<T> Resourced<T>(RhinoDoc doc, InstanceDefinition row, IO<T> write) {
+        (int index, bool linked, string archive, InstanceDefinitionUpdateType type, InstanceDefinitionLayerStyle style, PathStyle paths) =
+            (row.Index, row.IsLinkedType, row.SourceArchive, row.UpdateType, row.LayerStyle, PathStyle.Of(row));
+        return EditTransaction.Recorded(write, _ => Definitions.At(doc, index).Bind(live => (linked, live.IsLinkedType) switch {
+            (true, _) => IO.lift(() => FilePath.From(archive)).Bind(path => Pointed(doc, index, path, type, style, paths))
+                >> Calls.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(live)),
+            (false, true) => Calls.Accepted(() => doc.InstanceDefinitions.DestroySourceArchive(live, quiet: true)),
+            (false, false) => unitIO,
+        }));
+    }
 
     // --- [LAYERS]
 
@@ -281,7 +280,7 @@ public static class Links {
             from selected in IO.lift(layers.Match(
                 Some: ids => ids.Distinct().Traverse(id => byId.Find(id).ToFin(Fault.Of(RhinoReason.Missing, id))).As(),
                 None: () => current))
-            let changed = selected.Filter(static layer => !layer.Authored.Matches(layer.Current)).Strict()
+            let changed = selected.Filter(static layer => layer.Authored with { LinetypeIndex = layer.Current.LinetypeIndex } != layer.Current).Strict()
             let active = doc.Layers.CurrentLayer.Id
             from shown in IO.lift(Calls.Each(changed, (layer, index) => Fault.Unless(layer.Authored.Visible || active != layer.Id, RhinoReason.Declined, layer.Id, index)))
             from written in Commits.Write(doc, changed.MapM(layer => ResetSteps(doc, layer.Authored)
