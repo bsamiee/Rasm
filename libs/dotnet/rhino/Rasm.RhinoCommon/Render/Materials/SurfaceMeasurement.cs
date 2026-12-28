@@ -5,7 +5,6 @@ using System.Runtime.Versioning;
 using Rasm.Geometry.Meshes;
 using Rasm.Materials;
 using Rasm.Materials.Meshes;
-using Rasm.Materials.Surroundings;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;

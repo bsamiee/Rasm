@@ -4,7 +4,6 @@ using System.Runtime.InteropServices;
 using Rasm.Geometry.Meshes;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
-using Rasm.Materials.Surroundings;
 using Rasm.Storage.Digests;
 
 namespace Rasm.Materials.Meshes;
