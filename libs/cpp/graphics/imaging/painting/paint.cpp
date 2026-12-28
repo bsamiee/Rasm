@@ -305,10 +305,8 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
             }
             return held;
         });
-        const std::array pictures{
-            as_role(imaging_paint_role_shown, plan.picture(scheduling_format_any)),
-            plan.wants(imaging_paint_role_surface) ? as_role(imaging_paint_role_surface, plan.picture(scheduling_format_rgba32_float)) : scheduling_resource{}
-        };
+        const auto wanted = [&](imaging_paint_role role, scheduling_format format) { return plan.wants(role) ? as_role(role, plan.picture(format)) : scheduling_resource{}; };
+        const std::array pictures{wanted(imaging_paint_role_shown, scheduling_format_any), wanted(imaging_paint_role_surface, scheduling_format_rgba32_float)};
         plan.output({.function = "imaging_paint_show"},
             pictures,
             {.resources = {plan.delivered(imaging_paint_role_painting, finished.paint), plan.delivered(imaging_paint_role_ground, finished.ground), optics, picture},
