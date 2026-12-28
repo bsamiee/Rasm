@@ -1261,7 +1261,7 @@ auto measured(const Bound_layout& layout) -> std::expected<material_unit_measure
     return scheduling::buffer(layout.library.get().queue->memory(), sizeof(material_unit_measure), MTLResourceStorageModeShared).and_then([&](id<MTLBuffer> found) {
         auto pass = layout.pass("_measured", MTLSizeMake(1U, 1U, 1U));
         pass.arguments.push_back({.slot = 2U, .value = Range{.buffer = found}});
-        pass.written = {found};
+        pass.written = {found, layout.record.buffer};
         return layout.run(std::span{&pass, 1UZ}).transform([&] { return read<material_unit_measure>(found, 1U).front(); });
     });
 }

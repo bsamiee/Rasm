@@ -501,9 +501,16 @@ MATERIAL_STAGE(material_bevel);
 MATERIAL_STAGE(material_shade_variation);
 MATERIAL_LOSS(material_lost_units);
 
-[[kernel, host_name("material_units_units_measured")]] void units_measured(
-    const device material_units& stated [[buffer(0)]], constant material_unit_site& site [[buffer(1)]], device material_unit_measure& measure [[buffer(2)]]) {
+[[kernel]] void material_bond_fitted(device material_units& stated [[buffer(0)]], constant material_region& region [[buffer(1)]]) {
     const material_units laid = stated;
+    stated.fit = laid.fitted(period_of(region));
+}
+
+[[kernel, host_name("material_units_units_measured")]] void units_measured(
+    device material_units& stated [[buffer(0)]], constant material_unit_site& site [[buffer(1)]], device material_unit_measure& measure [[buffer(2)]]) {
+    material_units laid = stated;
+    laid.fit = laid.fitted(Pattern_period(float2(site.tile), site.stretch));
+    stated.fit = laid.fit;
     const material_unit_object wall = laid.owner(site.object);
     const bool3 ended = float3(wall.high) > float3(wall.low);
     const auto longer = [&](const uint index, const float held) {

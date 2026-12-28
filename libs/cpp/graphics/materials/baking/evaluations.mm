@@ -17,6 +17,7 @@
 #include "data/outcomes/traversal.hxx"
 #include "graphics/materials/fields/reading.h"
 #include "graphics/materials/forming.h"
+#include "graphics/materials/layouts/units.h"
 #include "graphics/scheduling/transients.hxx"
 
 using data::outcomes::each;
@@ -31,6 +32,28 @@ namespace graphics::materials {
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto fit_bonds(Recorder& recorder, const Domain& domain, const Definition& definition, const Record_bytes& record, std::span<const field_control> controls, id<MTLBuffer> buffer) -> void {
+    const auto fixed = [&](const Part& part) {
+        const auto varies = [&](const field_control& control) {
+            const auto offset = control.rows != 0U ? control.rows - 1U : control.offset;
+            return offset >= part.at.offset && offset - part.at.offset < offsetof(material_units, zones);
+        };
+        const auto coursed = [&] {
+            const auto bond = got<material_bond>(record.at(part.at).subspan(offsetof(material_units, bond)));
+            return bond.tiling.outlines.count == 0U && bond.divisions.count > 0U;
+        };
+        return part.definition->name == "material_units" && coursed() && std::ranges::none_of(controls, varies);
+    };
+    const auto parts = parts_of(definition, {}, {}, {});
+    std::ranges::for_each(parts | std::views::filter(fixed), [&](const Part& part) {
+        recorder.enqueue(
+            {.kernel = {.name = "material_bond_fitted"},
+                .grid = MTLSizeMake(1U, 1U, 1U),
+                .arguments = {{.slot = 0U, .value = Range{.buffer = buffer, .offset = part.at.offset}}, {.slot = 1U, .value = bytes(domain.region({}, 0U))}},
+                .written = {buffer}});
+    });
+}
 
 auto plane_side(float length, float texel) -> std::size_t {
     constexpr auto longest = 2048.0F;
@@ -306,7 +329,9 @@ auto Evaluations::prepare() -> void {
     prepared_ = left.empty();
     std::ranges::for_each(std::views::indices(evaluations_.size()), std::bind_front(&Evaluations::lower, this));
     std::ranges::for_each(guides_, std::bind_front(&Evaluations::prepare_guide, this));
-    std::ranges::for_each(stages_, [this](const Stage& stage) {
+    std::ranges::for_each(std::views::zip(stages_, program_->surfaces.nodes, plan_.stages), [this](const auto& row) {
+        const auto& [stage, node, followed] = row;
+        fit_bonds(recorder_, domain_, *program_->library->catalog->record(node.stage), node.made, followed.controls, stage.record);
         std::ranges::for_each(stage.guides, [&](const auto& entry) {
             const auto& [index, offsets] = entry;
             const auto& guide = guides_[index];

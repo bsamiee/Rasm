@@ -82,6 +82,16 @@ typedef struct SUBJECT(variation) material_gathering {
     uint32_t open PARAMETER(parameter_unit_one, 0, 64, "Packs a layer takes units from at once, each unit from any of them, 0 for one after another. They run out together") USUAL(1, 6);
 } material_gathering;
 
+typedef struct material_bond_fit {
+    packed_float3 pitch;
+    float joint;
+    packed_float2 period;
+    packed_float2 closed;
+    packed_float2 repeat;
+    float course;
+    float stretch;
+} material_bond_fit;
+
 typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     simd_float2 size PARAMETER(
         parameter_unit_meter, 0.0F, 100.0F, "Length and height of a unit, which the bond counts, 0 for one undivided piece or for the units laid before, which take the lots stated here");
@@ -115,6 +125,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     float feed PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth in the block from one matched unit to the next, the saw's kerf included") USUAL(0.01F, 0.05F);
     float kerf PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Share of that depth the saw turned to dust. The two faces of one cut lie this far apart") USUAL(0.0F, 0.012F);
     uint32_t seed SEED("Draw of the units");
+    material_bond_fit fit SUPPLIED("Pitch and closure of courses worked out once for the tile");
 #ifdef __METAL_VERSION__
     template <typename Distort = struct Unit_distortion>
     auto laid(const Surface_state held, const Distort distorted = {}) const -> Surface_state;
@@ -140,7 +151,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     auto divided() const -> bool { return metal::all(size > 0.0F) && (coursed() || bond.tiling.outlines.count > 0U); }
 
-    auto gaps() const -> float2 { return coursed() ? float2(bond.between(1U, joint).width) : joint; }
+    auto gaps() const -> float2 { return fit.pitch.x > 0.0F ? float2(fit.joint) : coursed() ? float2(bond.between(1U, joint).width) : joint; }
 
     auto pitch() const -> float2 { return metal::max(size + gaps(), finest_relief); }
 
@@ -184,6 +195,8 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     auto steps() const -> shading_pattern_steps;
 
     auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{divided() ? steps() : shading_pattern_steps{}}}; }
+
+    auto fitted(const Pattern_period period) const -> material_bond_fit;
 
     auto module(const Pattern_period period) const -> struct Unit_module;
 
@@ -970,25 +983,37 @@ public:
 
 inline auto material_units::steps() const -> shading_pattern_steps {
     const auto lifted = [&]() -> shading_pattern_steps {
-        const float2 repeats = bond.module(sides(), joint, {}).repeats(FLT_MAX);
+        const float2 repeats = fit.pitch.x > 0.0F ? float2(fit.repeat) : bond.module(sides(), joint, {}).repeats(FLT_MAX);
         return {float2(repeats.x, 0.0F), float2(0.0F, repeats.y), angle};
     };
     const Tile_outline scale{{}, pitch()};
     return coursed() ? lifted() : shading_pattern_steps{scale.place(float4(bond.tiling.along)), scale.place(float4(bond.tiling.up)), angle};
 }
 
+inline auto material_units::fitted(const Pattern_period period) const -> material_bond_fit {
+    const auto laid = [&]() -> material_bond_fit {
+        const Bond_module set = bond.module(sides(), joint, metal::abs(angle) > 0.0F ? Pattern_period() : period);
+        return {set.pitch, set.joint, period.length, set.closed, set.repeats(FLT_MAX), course(), period.stretch};
+    };
+    return coursed() && divided() ? laid() : material_bond_fit{};
+}
+
 [[gnu::always_inline]] inline auto material_units::module(const Pattern_period period) const -> Unit_module {
     return by_reference([&]() __attribute__((always_inline)) -> Unit_module {
         const metal::float2x2 still(1.0F);
         const bool upright = coursed() && angle == 0.0F;
-        const Bond_module set = coursed() ? bond.module(sides(), joint, upright ? period : Pattern_period()) : Bond_module{};
+        const bool ready = fit.pitch.x > 0.0F && metal::all(as_type<uint2>(float2(fit.period)) == as_type<uint2>(period.length)) && as_type<uint>(fit.stretch) == as_type<uint>(period.stretch);
+        const Bond_module set = ready       ? Bond_module{bond, joint, float3(fit.pitch), fit.joint, upright ? period.length : float2(0.0F), float2(fit.closed)}
+                                : coursed() ? bond.module(sides(), joint, upright ? period : Pattern_period())
+                                            : Bond_module{};
         const auto patterned = [&] {
             const shading_pattern_steps repeat = steps();
             return repeating(bond.tiling.symmetry, metal::float2x2(float2(repeat.along), float2(repeat.up)), period, angle);
         };
         const Repeating_pattern pattern = coursed() ? Repeating_pattern{} : patterned();
         const auto closed = [&]() -> Repeating_lattice { return {.stated = still, .laid = still, .period = metal::select(float2(0.0F), period.length, set.closed > 0.0F)}; };
-        return {pitch(), float2(pitch().x, course()), period.length, set, pattern, upright ? closed() : coursed() ? repeating(steps(), period) : pattern.lattice};
+        const float2 span = ready ? metal::max(set.pitch.xy, finest_relief) : pitch();
+        return {span, float2(span.x, ready ? fit.course : course()), period.length, set, pattern, upright ? closed() : coursed() ? repeating(steps(), period) : pattern.lattice};
     });
 }
 
