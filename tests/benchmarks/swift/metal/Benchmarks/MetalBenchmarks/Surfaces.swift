@@ -4,6 +4,7 @@ internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
+internal import Vector
 internal import VectorLayout
 internal import simd
 
