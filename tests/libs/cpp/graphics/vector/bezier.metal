@@ -1,4 +1,4 @@
-#include "graphics/vector/bezier.h"
+#include "graphics/shading/numerics/bezier.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
