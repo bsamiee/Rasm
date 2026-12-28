@@ -173,6 +173,7 @@ public static class MaterialForm {
             parameter_unit.hertz => Scale.Of(FrequencyUnit.Hertz),
             parameter_unit.per_second => Scale.Of(FrequencyUnit.PerSecond),
             parameter_unit.meter_per_second => Scale.Of(SpeedUnit.MeterPerSecond),
+            parameter_unit.millimeter_per_hour => Scale.Of(SpeedUnit.MillimeterPerHour),
             parameter_unit.meter_per_second_squared => Scale.Of(AccelerationUnit.MeterPerSecondSquared),
             parameter_unit.square_meter_per_second => Scale.Of(KinematicViscosityUnit.SquareMeterPerSecond),
             parameter_unit.radian_per_second => Scale.Of(RotationalSpeedUnit.DegreePerSecond),
