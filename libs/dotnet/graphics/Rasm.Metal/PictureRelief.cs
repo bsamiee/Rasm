@@ -30,8 +30,8 @@ public static class PictureRelief {
     private static IO<RegionMap> Found(MetalRenderer renderer, Picture values, PixelExtent extent, RegionSearch search, int most) {
         int capacity = int.Min(most, extent.Width * extent.Height) + 1;
         KernelRun found = Reliefs.Searched(values, extent, search, capacity, None, [imaging_region_role.numbers, imaging_region_role.regions, imaging_region_role.entries, imaging_region_role.counts],
-            new KernelOutput.Picture(Channels: 1), KernelOutput.Rows.Of<Region>(capacity), new KernelOutput.Picture(Channels: 1), KernelOutput.Rows.Of<uint>(extent.Height + 1));
-        return from read in renderer.Measured((found.Rows(1).Read<Region>(), found.Rows(3).Read<uint>()).Apply(static (regions, counts) => (Regions: regions, Counts: counts)).As())
+            new KernelOutput.Picture(Channels: 1), KernelOutput.Rows.Of<imaging_region>(capacity), new KernelOutput.Picture(Channels: 1), KernelOutput.Rows.Of<uint>(extent.Height + 1));
+        return from read in renderer.Measured((found.Rows(1).Read<imaging_region>(), found.Rows(3).Read<uint>()).Apply(static (regions, counts) => (Regions: regions, Counts: counts)).As())
                let entries = checked((int)read.Counts.Span[^1]) + 1
                from map in entries <= capacity || search.Rule.Capacity.IsSome
                    ? IO.pure(new RegionMap(extent, search, read.Regions[..int.Min(entries, capacity)]) {

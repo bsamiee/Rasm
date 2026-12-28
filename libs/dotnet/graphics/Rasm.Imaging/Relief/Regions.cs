@@ -45,25 +45,25 @@ public sealed partial class RegionTrait {
     [Description("Length over width")] public static readonly RegionTrait Proportion = new("proportion", static region => region.half_extent == Vector2.Zero ? 1f : region.half_extent.X / region.half_extent.Y);
 
     [UseDelegateFromConstructor]
-    public partial float Of(Region region);
+    public partial float Of(imaging_region region);
 }
 
 [Description("Regions found in a picture. Each has its area, its middle and its axis in meters, and a key that names it from run to run. The pictures say which of them a texel lies in, and are drawn once something reads them")]
 public sealed record RegionMap(
     PixelExtent Extent, RegionSearch Search,
-    [property: Description("A region at each entry the pictures name. Entry 0 stands for no region, and one that joined another holds an area of 0")] ReadOnlyMemory<Region> Entries) {
+    [property: Description("A region at each entry the pictures name. Entry 0 stands for no region, and one that joined another holds an area of 0")] ReadOnlyMemory<imaging_region> Entries) {
     [Description("Entry each texel lies in, for a brush that stays inside a region, or a field or a table that reads it")] public required Picture Indices { get; init; }
     [Description("The same as whole numbers, which a material takes as its regions")] public required Picture Names { get; init; }
     [Description("Meters from the middle of its region along the axis and across it, then both over the half length and half width")] public required Picture Places { get; init; }
     [Description("Place in the raw block each texel was cut from, in meters")] public required Picture Cuts { get; init; }
     [Description("Meters its region stands proud, then its slope to the right and down")] public required Picture Lifts { get; init; }
 
-    public Seq<Region> Regions => toSeq(Entries.ToArray()).Filter(static region => region.area > 0f).Strict();
+    public Seq<imaging_region> Regions => toSeq(Entries.ToArray()).Filter(static region => region.area > 0f).Strict();
 
     // --- [FOLLOWING]
 
     [Description("Four numbers of each region over all its texels, as a tint, and others outside every region")]
-    public Picture Drawn(Func<Region, Vector4> value, Vector4 outside = default) {
+    public Picture Drawn(Func<imaging_region, Vector4> value, Vector4 outside = default) {
         int width = int.Clamp(Entries.Length, 1, 1 << 12);
         Vector4[] rows = [.. Enumerable.Range(0, (int.Max(Entries.Length, 1) + width - 1) / width * width).Select(entry =>
             entry is 0 ? outside : entry < Entries.Length && Entries.Span[entry] is { area: > 0f } region ? value(region) : default)];
@@ -71,15 +71,15 @@ public sealed record RegionMap(
     }
 
     [Description("A number of each region as a field, which an effect, a pattern or a mask follows")]
-    public Field Number(Func<Region, float> value, float outside = 0f)
+    public Field Number(Func<imaging_region, float> value, float outside = 0f)
         => Field.Of(Some(Drawn(region => new Vector4(value(region)), new Vector4(outside))), Sampling.Nearest);
 
     [Description("The regions chosen, as a mask")]
-    public Mask Within(Func<Region, bool> chosen)
+    public Mask Within(Func<imaging_region, bool> chosen)
         => new(MaskOperation.Multiply, MaskKey.Value, Some(Drawn(region => chosen(region) ? Vector4.One : Vector4.Zero)), Inverted: false);
 
     [Description("Middle and axis of a region, as an effect or a pattern is placed. None on a mesh, whose regions stand in the space of the object")]
-    public Option<FieldPlacement> Placement(Region region) {
+    public Option<FieldPlacement> Placement(imaging_region region) {
         ReliefGrid grid = Search.Grid;
         return Search.Mesh.IsSome ? None : new FieldPlacement(
             UnitPoint.Clamped(new Vector2(
