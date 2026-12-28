@@ -165,6 +165,14 @@ typedef struct metal_spectral_quadrature {
     SPECTRAL_SAMPLES
 } metal_spectral_quadrature;
 
+typedef struct shading_air_light {
+    packed_float4 wavelengths MEANING("Wavelengths at which light through air is computed, in um");
+    packed_float4 irradiance MEANING("Light of the sun above the air at each, in W/(m2 um)");
+    packed_float3 illuminance MEANING("That light in linear Rec.709, in lx");
+    packed_float3 colors MEANING("Linear Rec.709 in lm of one W/um at each")[4];
+    packed_float4 shares MEANING("Share at each wavelength of a red, a green and a blue one under that sun")[3];
+} shading_air_light;
+
 // --- [EMITTERS]
 
 typedef struct metal_thermal_emitter {
@@ -260,6 +268,7 @@ static_assert(sizeof(metal_working_gamut) == 72U && sizeof(metal_spectral_quadra
 static_assert(sizeof(metal_thermal_emitter) == 12U && sizeof(metal_daylight) == 8U && sizeof(metal_line_spectrum) == 196U);
 static_assert(sizeof(metal_sampled_spectrum) == 72U && sizeof(metal_color_spectrum) == 12U && sizeof(metal_refractive_index) == 40U);
 static_assert(sizeof(metal_dye) == 16U && sizeof(metal_dielectric) == 112U && sizeof(metal_conductor) == 168U);
+static_assert(sizeof(shading_air_light) == 140U && alignof(shading_air_light) == 4U);
 static_assert(sizeof(metal_film_layer) == 16U && sizeof(metal_grating) == 12U);
 
 // --- [STANDARDS]
@@ -371,6 +380,13 @@ PRESET metal_working_gamut acescg_gamut = {
     .from_xyz = {.c0 = {1.66058533F, -0.659926063F, 0.00900256914F}, .c1 = {-0.315295561F, 1.60839147F, -0.00356687639F}, .c2 = {-0.241509328F, 0.0172985947F, 0.913643313F}}
 };
 
+PRESET shading_air_light daylit_air = {
+    .wavelengths = {0.45F, 0.51F, 0.57F, 0.63F},
+    .irradiance = {2034.7F, 1829.8F, 1834.5F, 1646.5F},
+    .illuminance = {144002.0F, 130105.0F, 127601.0F},
+    .colors = {{6.45872F, -7.51652F, 68.7095F}, {-36.8681F, 42.0228F, -5.09041F}, {42.7799F, 42.0859F, 0.447858F}, {72.7841F, -5.28439F, -2.25486F}},
+    .shares = {{0.00805814F, -0.204971F, 0.305504F, 0.885273F}, {0.0628991F, 0.981047F, 0.728258F, 0.068445F}, {0.929043F, 0.223924F, -0.033762F, 0.0462823F}}
+};
 PRESET metal_spectral_quadrature visible_light = {.shortest = 0.4F, .longest = 0.7F, .count = metal_spectral_visible_wavelengths, .offset = 0.5F, .averaging = 1.0F};
 PRESET metal_spectral_quadrature glowing_light = {.shortest = 0.4F, .longest = 0.76F, .count = 16U, .offset = 0.5F, .averaging = 1.0F};
 PRESET metal_daylight illuminant_d65 = {.temperature = 6504.0F, .luminance = 1.0F};
@@ -585,21 +601,17 @@ static inline auto seen_bundle(const Spectral_sample sample, const metal_working
 
 // --- [LIGHT_THROUGH_AIR]
 
-constexpr constant float4 air_wavelengths(0.45F, 0.51F, 0.57F, 0.63F);
-constexpr constant float4 solar_irradiance(2034.7F, 1829.8F, 1834.5F, 1646.5F);
-constexpr constant float3 solar_illuminance(144002.0F, 130105.0F, 127601.0F);
-constexpr constant metal::float4x3 air_colors(
-    float3(6.45872F, -7.51652F, 68.7095F), float3(-36.8681F, 42.0228F, -5.09041F), float3(42.7799F, 42.0859F, 0.447858F), float3(72.7841F, -5.28439F, -2.25486F));
-constexpr constant metal::float3x4 air_lanes(
-    float4(0.00805814F, -0.204971F, 0.305504F, 0.885273F), float4(0.0628991F, 0.981047F, 0.728258F, 0.068445F), float4(0.929043F, 0.223924F, -0.033762F, 0.0462823F));
+static inline auto air_seen(const float4 light) -> float3 {
+    return light.x * float3(daylit_air.colors[0]) + light.y * float3(daylit_air.colors[1]) + light.z * float3(daylit_air.colors[2]) + light.w * float3(daylit_air.colors[3]);
+}
 
-static inline auto air_seen(const float4 light) -> float3 { return air_colors * light; }
+static inline auto air_passed(const float4 share) -> float3 { return metal::saturate(air_seen(float4(daylit_air.irradiance) * share) / float3(daylit_air.illuminance)); }
 
-static inline auto air_passed(const float4 share) -> float3 { return metal::saturate(air_seen(solar_irradiance * share) / solar_illuminance); }
+static inline auto air_shares(const float3 color) -> float4 {
+    return metal::max(color.r * float4(daylit_air.shares[0]) + color.g * float4(daylit_air.shares[1]) + color.b * float4(daylit_air.shares[2]), 0.0F);
+}
 
-static inline auto air_shares(const float3 color) -> float4 { return metal::max(air_lanes * color, 0.0F); }
-
-static inline auto air_emitted(const float3 light) -> float4 { return solar_irradiance * air_shares(light / solar_illuminance); }
+static inline auto air_emitted(const float3 light) -> float4 { return float4(daylit_air.irradiance) * air_shares(light / float3(daylit_air.illuminance)); }
 
 // --- [EMITTERS]
 
