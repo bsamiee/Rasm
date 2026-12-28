@@ -28,6 +28,7 @@ from rasm.records.hashes import content_hash
 from rasm.records.transactions import commit, unwrap
 from rasm.render.capture.frames import source_file
 from rasm.render.capture.results import RENDERS
+from rasm.render.compositor_effects import render_effects
 from rasm.render.execution.engines import samples
 from rasm.render.execution.preflight import file_audit
 from rasm.render.execution.render import NATIVE_RENDERER, render_scope, RenderCall, Renderer
@@ -152,7 +153,7 @@ def hold_beside(held: ExitStack, scene: bpy.types.Scene, folder: Path, /, *, nam
 
 def separate_effect_files(scene: bpy.types.Scene, managed: bpy.types.NodeTree | None, /) -> None:
     """Has the File Output nodes of an artist's effects write into a folder named for the job, where nothing in their path tells two jobs apart."""
-    effects = nested(entry.node_group for entry in scene.compositor_effects if entry.enable_for_render and entry.node_group is not None and entry.node_group != managed)
+    effects = nested(tree for effect in render_effects(scene) if (tree := effect.node_group) is not None and tree != managed)
 
     def separated(node: bpy.types.CompositorNodeOutputFile) -> None:
         fields = catch(lambda: (*Formatter().parse(node.directory), *Formatter().parse(node.file_name)), exception=ValueError)().default_value(())

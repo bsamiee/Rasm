@@ -44,7 +44,7 @@ from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit, unwrap
 from rasm.render.capture.color_origins import entering_space
 from rasm.render.capture.slots import private_slot
-from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
+from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT, render_effects
 from rasm.render.execution.render import private, rendered_scenes
 from rasm.render.files.nodes import FileItem, FileItems
 from rasm.render.formats import OutputFormat
@@ -98,18 +98,16 @@ class StagedScene:
 
     def isolated(self, scope: ExitStack) -> Outcome[None]:
         """Copies render-enabled graphs, suppresses authored File Output and Viewer nodes, and keeps what the scenes show and hold."""
-        entries = tuple(
-            (entry, tree) for source in self.sources for entry in source.compositor_effects if entry.enable_for_render and isinstance(tree := entry.node_group, bpy.types.CompositorNodeTree)
-        )
+        entries = tuple((entry, tree) for source in self.sources for entry in render_effects(source) if (tree := entry.node_group) is not None)
 
         def locked(scene: bpy.types.Scene) -> None:
             SceneFrame.preserve(scope, scene)
             unwrap(write(scene.render, {"use_render_cache": False, "use_lock_interface": True}, scope=scope))
 
-        def applied(pairs: tuple[tuple[bpy.types.NodeTree, bpy.types.CompositorNodeTree], ...]) -> Outcome[None]:
+        def applied(pairs: tuple[tuple[bpy.types.NodeTree, bpy.types.NodeTree], ...]) -> Outcome[None]:
             copies = dict(pairs)
 
-            def swapped(authored: Authored, group: bpy.types.CompositorNodeTree) -> Outcome[None]:
+            def swapped(authored: Authored, group: bpy.types.NodeTree) -> Outcome[None]:
                 scope.callback(lambda: unwrap(authored.assigned()))
                 return msgspec.structs.replace(authored, group=group).assigned()
 
@@ -335,6 +333,7 @@ def _captured(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, sp
     with bpy.context.temp_override(scene=scene), ExitStack() as selected, TemporaryDirectory(dir=bpy.app.tempdir) as directory:
         entries = tuple(scene.compositor_effects)
         selected_at = entries.index(entry)
+        unwrap(write(scene.render, {"use_compositing": True}, scope=selected))
         for index, item in enumerate(entries):
             unwrap(write(item, {"enable_for_render": item.enable_for_preview if index < selected_at else item == entry}, scope=selected))
         staging = StagedScene(scene, namespace)

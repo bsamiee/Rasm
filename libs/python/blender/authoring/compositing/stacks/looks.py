@@ -34,7 +34,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, present, 
 from rasm.records.fields import Name
 from rasm.records.transactions import commit, unwrap
 from rasm.render.capture.color_origins import origin_space, output_origin
-from rasm.render.compositor_effects import Enabled
+from rasm.render.compositor_effects import Enabled, render_effects
 from rasm.render.execution.render import private, RenderCall
 from rasm.render.execution.replay import COLOR_PASS, LayerPasses, Tile
 from rasm.render.formats import OutputFormat
@@ -207,7 +207,7 @@ def _graded(image: ImageFile, catalog: EffectCatalog, config: PyOpenColorIO.Conf
         }
 
         def read() -> Outcome[ImageFile]:
-            left = output_origin(config, (entry for entry in scene.compositor_effects if entry.enable_for_render)).bind(partial(origin_space, config))
+            left = output_origin(config, render_effects(scene)).bind(partial(origin_space, config))
             space = present(SceneLook, "colorspace of its result", left)
             shown = slice(None) if image.alpha_channel is not None else slice(3)
             return combined(space, pixels(OpenImageIO.ImageBuf(str(target)))).map(lambda name, values: msgspec.structs.replace(image, pixels=values[..., shown], colorspace=name))
