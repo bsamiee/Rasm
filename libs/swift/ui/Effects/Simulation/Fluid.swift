@@ -49,7 +49,7 @@ public import SimulationLayout
     private struct Flown {
         let grid: SimulationSpace.Grid
         let design: FluidDesign
-        let stream: Pass.Plan.Stream
+        let stream: Pass.Plan.Stream.Snapshot
         let last: SimulationStep
         let share: Double
         let rate: Double
@@ -306,7 +306,9 @@ public import SimulationLayout
             })
         let notes = run.last.states(in: run.state.designs)
         let kept = notes.after.value(at: run.last.index)
-        return Flown(grid: grid, design: kept ?? steady.at(frame.context.looped(run.last)), stream: run.state.stream, last: run.last, share: run.share, rate: played.rate, earlier: notes.before.value(at: run.last.index - 1))
+        return Flown(
+            grid: grid, design: kept ?? steady.at(frame.context.looped(run.last)), stream: run.state.stream.recorded(in: graph), last: run.last, share: run.share, rate: played.rate,
+            earlier: notes.before.value(at: run.last.index - 1))
     }
 }
 

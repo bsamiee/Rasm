@@ -115,6 +115,16 @@ extension Pass {
                 }
             }
 
+            public struct Snapshot: Sendable {
+                fileprivate let pairs: [UInt32: Pair]
+
+                public func states(of role: some RawRepresentable<UInt32>, at step: Int? = nil) -> (before: Resource?, current: Resource?) {
+                    let pair = pairs.values.first { pair in pair.places.contains { $0?.role == role.rawValue } }
+                    let current = step.map { ($0 + 1) % 2 } ?? pair?.current
+                    return (step == 0 ? nil : current.flatMap { pair?.places[1 - $0]?.resource }, current.flatMap { pair?.places[$0]?.resource })
+                }
+            }
+
             private let kept = Mutex<(revision: UInt64, pairs: [UInt32: Pair])>((0, [:]))
 
             public init() {}
@@ -123,11 +133,9 @@ extension Pass {
                 kept.withLock { kept in kept.pairs.sorted { left, right in left.key < right.key }.flatMap { _, pair in pair.places.compactMap { $0?.resource.allocation } } }
             }
 
-            public func states(of role: some RawRepresentable<UInt32>, at step: Int? = nil) -> (before: Resource?, current: Resource?) {
-                let pair = kept.withLock { kept in kept.pairs.values.first { pair in pair.places.contains { $0?.role == role.rawValue } } }
-                let current = step.map { ($0 + 1) % 2 } ?? pair?.current
-                return (step == 0 ? nil : current.flatMap { pair?.places[1 - $0]?.resource }, current.flatMap { pair?.places[$0]?.resource })
-            }
+            public var submitted: Snapshot { kept.withLock { Snapshot(pairs: $0.pairs) } }
+
+            public func recorded(in graph: borrowing PassGraph) -> Snapshot { Snapshot(pairs: graph.plans.pairs(of: self, in: graph.history)) }
 
             public func removeAll() { kept.withLock { $0.pairs = [:] } }
 
@@ -267,8 +275,12 @@ struct PlanChanges: Sendable {
 
     var follows: Bool { !streams.isEmpty }
 
+    fileprivate func pairs(of stream: Pass.Plan.Stream, in history: FrameHistory) -> [UInt32: Pass.Plan.Stream.Pair] {
+        streams[ObjectIdentifier(stream)]?.pairs ?? stream.pairs(in: history.revision)
+    }
+
     func pairs(of plan: Pass.Plan, in history: FrameHistory) -> [UInt32: Pass.Plan.Stream.Pair] {
-        plan.stream.map { stream in streams[ObjectIdentifier(stream)]?.pairs ?? stream.pairs(in: history.revision) }?.mapValues { $0.standing(at: plan.step) } ?? [:]
+        plan.stream.map { stream in pairs(of: stream, in: history).mapValues { $0.standing(at: plan.step) } } ?? [:]
     }
 
     mutating func keep(_ pairs: [UInt32: Pass.Plan.Stream.Pair], on stream: Pass.Plan.Stream?) { stream.map { stream in streams[ObjectIdentifier(stream)] = (stream, pairs) } }

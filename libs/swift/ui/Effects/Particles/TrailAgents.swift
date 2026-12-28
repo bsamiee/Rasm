@@ -84,6 +84,6 @@ internal import ShadingLayout
                     return [.plan(plan(step, on: stream, reading: fed.map { fed in [effect_trails_role.food: .texture(fed)] } ?? [:]))]
                 }
             })
-        return grid.field(of: try grown.state.textures(of: effect_trails_role.density, at: grown.last), share: grown.share, lanes: 0..<1, unit: parameter_unit_one)
+        return grid.field(of: try grown.state.recorded(in: graph).textures(of: effect_trails_role.density, at: grown.last), share: grown.share, lanes: 0..<1, unit: parameter_unit_one)
     }
 }

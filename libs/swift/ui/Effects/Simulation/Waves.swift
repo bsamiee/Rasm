@@ -51,7 +51,8 @@ internal import SimulationLayout
         return switch reading {
         case .height: grid.field(of: run.last.states(in: run.state.surfaces), share: run.share, lanes: 0..<1, unit: parameter_unit_meter)
         case .slope: grid.field(of: run.last.states(in: run.state.surfaces), share: run.share, lanes: 1..<(grid.cells.z > 1 ? 4 : 3), unit: parameter_unit_one)
-        case .rate: grid.field(of: try run.state.stream.textures(of: simulation_wave_role_state, at: run.last), share: run.share, lanes: 1..<2, unit: parameter_unit_meter_per_second)
+        case .rate:
+            grid.field(of: try run.state.stream.recorded(in: graph).textures(of: simulation_wave_role_state, at: run.last), share: run.share, lanes: 1..<2, unit: parameter_unit_meter_per_second)
         }
     }
 

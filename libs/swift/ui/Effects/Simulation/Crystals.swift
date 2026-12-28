@@ -108,7 +108,10 @@ internal import SwiftUI
                     ], at: step, showing: content, of: textures, in: frame, into: &graph)
                 return [.plan(plan(of: step, on: stream, over: grid, reading: supplied))]
             })
-        return Grown(grid: grid, states: try run.state.textures(of: simulation_crystal_role_state, at: run.last), heights: try run.state.textures(of: simulation_crystal_role_height, at: run.last), share: run.share, time: run.last.time - (1 - run.share) * run.last.seconds)
+        let stream = run.state.recorded(in: graph)
+        return Grown(
+            grid: grid, states: try stream.textures(of: simulation_crystal_role_state, at: run.last), heights: try stream.textures(of: simulation_crystal_role_height, at: run.last),
+            share: run.share, time: run.last.time - (1 - run.share) * run.last.seconds)
     }
 
     private func plan(

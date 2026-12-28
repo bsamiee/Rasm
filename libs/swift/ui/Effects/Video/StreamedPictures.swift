@@ -114,7 +114,7 @@ extension EffectTextures {
                 let shown = role == nil ? step.states(in: state.shown).after : picture
                 return [.plan(try plan(step, shown, state.stream, read(moment, &graph)) { source throws(RenderingError) in try graph.standing(for: source, in: self, of: moment) })]
             })
-        let shown = try role.map { role throws(RenderingError) in try run.state.stream.textures(of: role, at: run.last) } ?? run.last.states(in: run.state.shown)
+        let shown = try role.map { role throws(RenderingError) in try run.state.stream.recorded(in: graph).textures(of: role, at: run.last) } ?? run.last.states(in: run.state.shown)
         return (run.share > 0 ? shown.after : shown.before, run.last)
     }
 }

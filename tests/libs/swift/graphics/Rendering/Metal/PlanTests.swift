@@ -76,16 +76,15 @@ extension Pass.Plan {
         return (device, .pipeline(try await PipelineLibrary.compiled(from: shaders, on: device)))
     }
 
-    private func number(on stream: Pass.Plan.Stream) throws -> UInt32? { try stream.states(of: Role.number).current?.buffer?.values(UInt32.self, count: 1).first }
+    private func number(on stream: Pass.Plan.Stream) throws -> UInt32? { try stream.submitted.states(of: Role.number).current?.buffer?.values(UInt32.self, count: 1).first }
 
     @Test func theStatesOfAStreamAreReadInTheGraphThatTakesItsSteps() async throws {
         let (device, library) = try await kernels()
         let (stream, output) = (Pass.Plan.Stream(), try device.buffer([0, 0] as [UInt32]))
         let steps = ([1, 2, 3] as [UInt32]).enumerated().map { step, digit in Pass.Plan.appending(digit, on: stream, at: step, from: library) }
-        try stream.allocate(steps[0], on: device)
         _ = try await FrameRing.alone(on: device).submit { graph throws(RenderingError) in
             _ = try steps.map { step throws(RenderingError) in try graph.encode(step) }
-            let (before, current) = stream.states(of: Role.number, at: 2)
+            let (before, current) = stream.recorded(in: graph).states(of: Role.number, at: 2)
             _ = try [before, current].enumerated().map { place, state throws(RenderingError) in
                 switch state?.buffer {
                 case let buffer?: try graph.encode(.copy(from: buffer, to: output, size: 4, targetOffset: 4 * place))

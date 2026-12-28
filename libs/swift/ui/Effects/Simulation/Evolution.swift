@@ -242,7 +242,7 @@ extension ComputeEffectSession {
     }
 }
 
-extension Pass.Plan.Stream {
+extension Pass.Plan.Stream.Snapshot {
     public func textures(of role: some RawRepresentable<UInt32>, at step: SimulationStep) throws(RenderingError) -> (before: any MTLTexture, after: any MTLTexture) {
         let kept = states(of: role, at: step.index)
         switch (kept.before?.texture ?? kept.current?.texture, kept.current?.texture) {

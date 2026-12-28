@@ -67,8 +67,9 @@ public import SimulationLayout
                 }
                 return [.plan(plan(step, on: stream, within: walls))]
             })
-        let particles = poured.state.states(of: simulation_liquid_role.particles, at: poured.last.index).current
-        let slopes = poured.state.states(of: simulation_liquid_role.affine, at: poured.last.index).current
+        let stream = poured.state.recorded(in: graph)
+        let particles = stream.states(of: simulation_liquid_role.particles, at: poured.last.index).current
+        let slopes = stream.states(of: simulation_liquid_role.affine, at: poured.last.index).current
         let contour = try graph.effectTexture(like: destination, format: .r16Float, label: "Liquid.Outline")
         let before = Float((1 - poured.share) * poured.last.seconds)
         let outline = Pass.Plan(reading: [simulation_liquid_role.particles: particles, .affine: slopes], writing: [.outline: .texture(contour)], library: .bundle(EffectLibrary.bundle)) {

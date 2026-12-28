@@ -130,7 +130,7 @@ public import SimulationLayout
                 return [.plan(plan(of: step, after: before, on: state.stream, under: try raised(at: step.time, into: &graph)))]
             })
         let (last, notes) = (run.last, run.last.states(in: run.state.windows))
-        let ages = try run.state.stream.textures(of: simulation_foam_role.age, at: last)
+        let ages = try run.state.stream.recorded(in: graph).textures(of: simulation_foam_role.age, at: last)
         return run.share > 0 ? (ages.after, notes.after.value(at: last.index) ?? window(at: last.time)) : (ages.before, notes.before.value(at: last.index - 1) ?? window(at: last.time - last.seconds))
     }
 }

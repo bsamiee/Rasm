@@ -54,7 +54,7 @@ internal import SimulationLayout
                     ], at: step, showing: content, of: textures, in: frame, into: &graph)
                 return [.plan(plan(of: step, on: stream, over: grid, reading: supplied))]
             })
-        let states = try run.state.textures(of: simulation_shallow_role_state, at: run.last)
+        let states = try run.state.recorded(in: graph).textures(of: simulation_shallow_role_state, at: run.last)
         return switch reading {
         case .height: grid.field(of: states, share: run.share, lanes: 0..<1, unit: parameter_unit_meter)
         case .velocity: grid.field(of: states, share: run.share, lanes: 1..<3, unit: parameter_unit_meter_per_second)

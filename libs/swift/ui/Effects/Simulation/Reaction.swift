@@ -115,7 +115,8 @@ internal import SwiftUI
                     ], at: step, showing: content, of: textures, in: frame, into: &graph)
                 return [.plan(plan(of: step, on: stream, over: grid, reading: supplied, begins: begins))]
             })
-        return Grown(grid: grid, states: try run.state.textures(of: simulation_reaction_role_state, at: run.last), share: run.share, time: run.last.time - (1 - run.share) * run.last.seconds)
+        let states = try run.state.recorded(in: graph).textures(of: simulation_reaction_role_state, at: run.last)
+        return Grown(grid: grid, states: states, share: run.share, time: run.last.time - (1 - run.share) * run.last.seconds)
     }
 
     private func begins(at step: SimulationStep, every seconds: Double) -> Bool {
