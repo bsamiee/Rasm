@@ -120,9 +120,9 @@ class OperatorType(Keyed, frozen=True, kw_only=True):
         """Build the operator class and what it registers beside it."""
         ...
 
-    def namespace(self, addon: Addon, /, *, asks: bool = False) -> dict[str, object]:
-        """Return the class members Blender reads for text, flags and availability."""
-        options = self.options | {"REGISTER"} | ({"DEPENDS_ON_CURSOR"} if self.cursor_pending is not None else frozenset())
+    def namespace(self, addon: Addon, /, *, asks: bool = False, in_steps: bool = False) -> dict[str, object]:
+        """Return the class members Blender reads for text, flags and availability. A press of an operator that runs in steps changes nothing yet, and its job stores the undo step."""
+        options = self.options - ({"UNDO"} if in_steps else frozenset()) | {"REGISTER"} | ({"DEPENDS_ON_CURSOR"} if self.cursor_pending is not None else frozenset())
         grouped = self.undo_group is not None or "UNDO_GROUPED" in options
         return {
             "bl_idname": self.idname(addon),
@@ -215,7 +215,7 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
             {
                 "__annotations__": annotations,
                 "execute": execute,
-                **self.namespace(addon, asks=invoke is not None and invoke.asks),
+                **self.namespace(addon, asks=invoke is not None and invoke.asks, in_steps=self._in_steps),
                 **self.bl_property.map(lambda member: {"bl_property": member}).default_value({}),
                 **({"draw": body.drawing(self.draw)} if self.draw is not None else {}),
                 **({"check": body.checking(self.check)} if self.check is not None else {}),

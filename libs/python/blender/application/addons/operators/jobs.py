@@ -4,7 +4,7 @@ from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass, field
-from typing import Final, TYPE_CHECKING
+from typing import Final, override, TYPE_CHECKING
 
 import bpy
 from expression import Error, Ok
@@ -39,7 +39,7 @@ class Job:
 
     def advance(self) -> None:
         """Takes one step. One that raises ends the job in its fault."""
-        match bpy_call(self.title, next, self.steps):
+        match bpy_call(self.title, self.steps.__next__):
             case Ok(float() | int() as share):
                 self.share = share
             case Ok(answer):
@@ -47,18 +47,28 @@ class Job:
             case Error((fault, *_)):
                 self.answer = Error(Fault.of(Reason.FAILED, self.title, fault.cause))
 
+    def result(self) -> Outcome[OperatorResult]:
+        """Takes the steps left, and stores an undo step where they changed the file."""
+        while self.answer is None:
+            self.advance()
+        if self.edits and any(isinstance(done, Finished) for done in self.answer.to_option().to_list()):
+            bpy.ops.ed.undo_push(message=self.title)
+        return self.answer
+
 
 @dataclass(slots=True, eq=False)
 class Jobs:
     """Jobs of one add-on in the order they were asked for, the first one running.
 
     The step after a share of 1 is taken inside an operator, so what a job changes in the file is one undo step and
-    its result is reported. Another file and disabling the add-on close them all, and undo those that change the
-    file, as they hold data it replaces. A render has them wait.
+    its result is reported. That operator waits for a timer event, as Blender shows no report of one that a script
+    called and that ended in the call. Another file and disabling the add-on close every job, and undo those that
+    change the file, as they hold data it replaces. A render has them wait.
     """
 
     addon: Addon
     _queue: deque[Job] = field(default_factory=deque)
+    _ending: tuple[Job, bpy.types.Timer] | None = None
 
     @property
     def running(self) -> Job | None:
@@ -78,37 +88,58 @@ class Jobs:
         job = Job(title=title, edits=edits, steps=_answering(steps), report=report, captured=self.addon.scheduler.captured())
         job.advance()
         if job.answer is not None:
-            return job.answer
+            return job.result()
         self._queue.append(job)
-        self.addon.scheduler.repeat(self._advance, persistent=False)
+        self.proceed()
         return Ok(Finished())
+
+    def proceed(self) -> None:
+        """Has the main loop take the next step of the running job."""
+        if self._queue:
+            self.addon.scheduler.repeat(self._advance, persistent=False)
+
+    def wait(self, operator: bpy.types.Operator, context: bpy.types.Context, /) -> set["rna_enums.OperatorReturnItems"]:
+        """Has an operator end the running job on the next timer event, or at once where no window gives one."""
+        job, window, manager = self.running, context.window, context.window_manager
+        if job is None or window is None or manager is None or not manager.modal_handler_add(operator):
+            return self.end(operator)
+        self._ending = job, manager.event_timer_add(0.01, window=window)
+        return {"RUNNING_MODAL"}
 
     def end(self, operator: bpy.types.Operator, /) -> set["rna_enums.OperatorReturnItems"]:
         """Takes the steps the running job has left, and reports its result as its own operator does."""
-        if not self._queue:
-            return {"CANCELLED"}
-        job = self._queue.popleft()
-        while job.answer is None:
-            job.advance()
-        flags = job.report(operator, job.answer)
-        if job.edits and "FINISHED" in flags:
-            bpy.ops.ed.undo_push(message=job.title)
-        return flags
+        job = self.wake()
+        if job is not None:
+            self._queue.popleft()
+        self.proceed()
+        return {"CANCELLED"} if job is None else job.report(operator, job.result())
+
+    def wake(self) -> Job | None:
+        """Stops the wait for an event, and returns the job to end, none where it was closed meanwhile."""
+        if self._ending is None:
+            return self.running
+        (job, timer), self._ending = self._ending, None
+        manager = bpy.context.window_manager
+        if manager is not None:
+            manager.event_timer_remove(timer)
+        return job if self.running is job else None
 
     def _advance(self) -> Outcome[float | None]:
-        if (job := self.running) is None:
+        job = self.running
+        if job is None or self._ending is not None:
             return Ok(None)
         captured = job.captured
         with nullcontext() if captured is None else captured.override() or captured.override(editor=False) or nullcontext():
             if job.share < 1.0:
                 job.advance()
             if job.share >= 1.0 or job.answer is not None:
-                call_operator(_ending_name(self.addon), {}, accept=frozenset())
-                if self.running is job:
+                called = call_operator(_ending_name(self.addon), {}, context="INVOKE_DEFAULT", accept=frozenset())
+                if self.running is job and self._ending is None:
+                    self.addon.log.faults(called)
                     self._queue.popleft().steps.close()
         AreaQuery().redraw(region="UI")
         AreaQuery(space=bpy.types.SpaceProperties).redraw()
-        return Ok(0.0 if self._queue else None)
+        return Ok(0.0 if self._queue and self._ending is None else None)
 
     def close(self, *, edits: bool = False) -> None:
         """Stops every job, or those alone that change the file, each taking back what it had not finished."""
@@ -120,12 +151,21 @@ class Jobs:
 class _Running(Resource[Jobs]):
     """Jobs of each add-on, with the hidden operator that ends one."""
 
+    @override
     def declarations(self, addon: Addon, /) -> Declarations:
-        def execute(operator: bpy.types.Operator, _context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
-            return self[addon].end(operator)
+        def invoke(operator: bpy.types.Operator, context: bpy.types.Context, _event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
+            return self[addon].wait(operator, context)
+
+        def modal(operator: bpy.types.Operator, _context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
+            return self[addon].end(operator) if event.type == "TIMER" else {"PASS_THROUGH"}
+
+        def cancel(_operator: bpy.types.Operator, _context: bpy.types.Context) -> None:
+            self[addon].wake()
+            self[addon].proceed()
 
         name = _ending_name(addon)
-        return (*super().declarations(addon), type(name, (bpy.types.Operator,), {"bl_idname": name, "bl_label": "End Job", "bl_options": {"INTERNAL"}, "execute": execute}))
+        members = {"bl_idname": name, "bl_label": "End Job", "bl_options": {"INTERNAL"}, "invoke": invoke, "modal": modal, "cancel": cancel}
+        return *super().declarations(addon), type(name, (bpy.types.Operator,), members)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -144,6 +184,7 @@ def _ending_name(addon: Addon, /) -> str:
 def _held(addon: Addon, /) -> Generator[Jobs]:
     jobs, events = Jobs(addon), bpy.app.handlers
     with ExitStack() as stack:
+        stack.callback(jobs.wake)
         stack.callback(jobs.close)
         addon.listeners.attached(stack, lambda *_: jobs.close(), events.load_pre)
         addon.listeners.attached(stack, lambda *_: jobs.close(edits=True), events.undo_pre, events.redo_pre)
