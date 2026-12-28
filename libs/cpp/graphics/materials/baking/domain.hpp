@@ -173,8 +173,6 @@ auto parts_of(const Window& window, Texels side) -> std::vector<Window>;
 
 // --- [START]
 
-auto complete(const material_drawing& drawing) -> bool;
-
 auto place(Recorder& recorder, const Environment& environment) -> Placement_maps;
 
 auto placement_bytes(const Domain& domain, const Environment& environment) -> Held_bytes;

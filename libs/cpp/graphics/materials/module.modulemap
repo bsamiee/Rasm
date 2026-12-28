@@ -3,6 +3,7 @@ module MaterialsLayout {
     use Meshes
     use SchedulingLayout
     use ShadingLayout
+    use VectorLayout
     umbrella "."
     exclude header "baking/bake.hpp"
     exclude header "baking/delivery.hpp"

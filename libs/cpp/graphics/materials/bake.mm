@@ -189,8 +189,7 @@ auto graphics::materials::validate_domain(const Library& library, const material
             {.holds = domain.padding <= 32767U, .reason = "padding reaches at most 32,767 texels"},
             {.holds = outline == nullptr || (outline->mask == nullptr) != (outline->drawing == nullptr), .reason = "an outline needs a mask or a drawing, and not both"},
             {.holds = outline == nullptr || outline->channel < sizeof(simd_float4) / sizeof(float), .reason = "a mask has four channels"},
-            {.holds = outline == nullptr || outline->drawing == nullptr || graphics::materials::complete(*outline->drawing),
-                .reason = "a drawing needs the outline of shapes, and a row for each shape it names"},
+            {.holds = outline == nullptr || outline->drawing == nullptr || outline->drawing->paths->path_count > 0U, .reason = "a drawing needs the path of one unit or more"},
             {.holds = outline == nullptr || outline->mask == nullptr
                       || std::max(domain.width, domain.height) <= (domain.across == metal_wrap_mode_code_periodic || domain.down == metal_wrap_mode_code_periodic ? 16384U : 32767U),
                 .reason = "a mask takes 16,384 texels a side where it repeats and 32,767 elsewhere"},
