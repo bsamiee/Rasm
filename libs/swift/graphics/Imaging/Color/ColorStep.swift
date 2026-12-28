@@ -22,7 +22,7 @@ public struct ColorTable: Equatable, Sendable {
         self.init(width: width, texels: rows.flatMap { row in row + repeatElement(.zero, count: width - row.count) })
     }
 
-    public init(_ stock: FilmStock) { self.init(width: FilmStock.extent.width, bytes: stock.texels) }
+    public init(_ table: FilmTable) { self.init(width: FilmTable.extent.width, bytes: table.texels) }
 
     public init?(_ picture: FieldPicture) {
         switch picture.numbers() {
@@ -324,7 +324,7 @@ extension ColorStep {
         return Self(record, in: space, tables: [thresholds, ColorTable([colors.map { color in color.linearRGBA(.sRGB) }])], members)
     }
 
-    public static func film(_ stock: FilmStock) -> Self { Self(Film_parameters(), tables: [ColorTable(stock)]) }
+    public static func film(_ table: FilmTable) -> Self { Self(Film_parameters(), tables: [ColorTable(table)]) }
 }
 
 // --- [MATTES]

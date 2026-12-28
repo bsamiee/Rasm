@@ -5,7 +5,7 @@ public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct FilmStock: Equatable, Sendable {
+public struct FilmTable: Equatable, Sendable {
     public static let extent = MTLSize(width: Int(film_table_width), height: Int(film_table_height), depth: 1)
 
     public let texels: Data
