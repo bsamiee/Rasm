@@ -20,7 +20,7 @@
 #include <vector>
 
 #include "pieces.hpp"
-#include "pixels.h"
+#include "pixels.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"

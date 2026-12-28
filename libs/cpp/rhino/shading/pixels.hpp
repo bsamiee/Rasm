@@ -9,7 +9,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+#ifndef __METAL_VERSION__
 extern "C" {
 #endif
 
@@ -127,6 +127,6 @@ static_assert(sizeof(rhino_shading_result) == 528U && __builtin_offsetof(rhino_s
 
 #undef SHADING_ROWS
 
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+#ifndef __METAL_VERSION__
 }
 #endif

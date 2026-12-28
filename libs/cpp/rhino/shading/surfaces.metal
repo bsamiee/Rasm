@@ -8,7 +8,7 @@
 #include "graphics/shading/lights.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
-#include "pixels.h"
+#include "pixels.hpp"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -301,7 +301,7 @@ auto channels_of() -> uint {
 }
 
 template <uint Map>
-auto varied(material_texel texel, const metal::texture2d<float> map, const Shown_texel shown) -> material_texel {
+[[gnu::always_inline]] auto varied(material_texel texel, const metal::texture2d<float> map, const Shown_texel shown) -> material_texel {
     constexpr metal::sampler smooth(metal::filter::linear, metal::address::clamp_to_edge);
     const metal::uchar4 channels = as_type<metal::uchar4>(channels_of<Map>());
     thread float* const lanes = reinterpret_cast<thread float*>(&texel);
@@ -319,7 +319,8 @@ auto varied(material_texel texel, const metal::texture2d<float> map, const Shown
 }
 
 template <uint... Map>
-auto varied(material_texel texel, const metal::array<metal::texture2d<float>, rhino_shading_most_maps> maps, const Shown_texel shown, metal::integer_sequence<uint, Map...>) -> material_texel {
+[[gnu::always_inline]] auto varied(material_texel texel, const metal::array<metal::texture2d<float>, rhino_shading_most_maps> maps, const Shown_texel shown, metal::integer_sequence<uint, Map...>)
+    -> material_texel {
     ((texel = varied<Map>(texel, maps[Map], shown)), ...);
     return texel;
 }

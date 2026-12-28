@@ -28,7 +28,7 @@
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/lights.h"
 #include "leases.hpp"
-#include "pixels.h"
+#include "pixels.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/callbacks.hpp"

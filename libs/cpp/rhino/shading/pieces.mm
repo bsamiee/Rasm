@@ -19,7 +19,7 @@
 
 #include "engine.hpp"
 #include "graphics/scheduling/transients.hpp"
-#include "pixels.h"
+#include "pixels.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"

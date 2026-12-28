@@ -17,7 +17,7 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pipelines.hpp"
 #include "graphics/scheduling/schedule.hpp"
-#include "pixels.h"
+#include "pixels.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/viewport/passes.hpp"
