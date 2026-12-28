@@ -137,6 +137,18 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
                 return stated
 
     @property
+    def _covered_limits(self) -> Mapping[str, Plane]:
+        """Least and most of each lane over the covered texels, which alone say whether a property varies, and of coverage itself over all."""
+        coverage = self[COVERAGE][..., 0] > 0.0
+
+        def ends(name: str, plane: Plane, /) -> Plane:
+            lanes = plane.reshape(-1, plane.shape[-1]) if name == COVERAGE or coverage.shape == (1, 1) or plane.shape[:2] == (1, 1) else plane[coverage]
+            return numpy.stack((lanes.min(axis=0, initial=numpy.inf), lanes.max(axis=0, initial=-numpy.inf)))
+
+        shown = coverage.any()
+        return {name: ends(name, plane) if shown or name == COVERAGE else ends(name, plane[:0]) for name, plane in self._planes.items()}
+
+    @property
     def varying(self) -> Mapping[str, Plane]:
         """Properties that differ between texels."""
         return {name: values for name, values in self.values.items() if values.shape[:2] != (1, 1)}
@@ -361,9 +373,9 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             missing = tuple(name for name in limits if maps.sampled(name) is None)
             if missing or maps.extent != (window.height, window.width):
                 return Error(Fault.of(Reason.OUTSIDE, path, missing or maps.extent, member=f"windows of {window.width} by {window.height} texels holding every property"))
-            planes = {name: maps[name] for name in limits}
-            pixels = numpy.broadcast_to(joined := _beside(*planes.values()), (window.height, window.width, joined.shape[-1]))
-            reached = {name: numpy.stack((numpy.minimum(least, planes[name].min(axis=(0, 1))), numpy.maximum(most, planes[name].max(axis=(0, 1))))) for name, (least, most) in limits.items()}
+            pixels = numpy.broadcast_to(joined := _beside(*(maps[name] for name in limits)), (window.height, window.width, joined.shape[-1]))
+            found = maps._covered_limits
+            reached = {name: numpy.stack((numpy.minimum(least, found[name][0]), numpy.maximum(most, found[name][1]))) for name, (least, most) in limits.items()}
             return file.write(window.top, pixels).map(lambda _: (file, reached))
 
         def published(held: tuple[BandFile, Mapping[str, Plane]] | None, /) -> Outcome[Path]:
