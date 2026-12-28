@@ -4,7 +4,6 @@
 #include <oneapi/tbb/enumerable_thread_specific.h>
 
 #include <Eigen/Core>
-#include <Eigen/Geometry>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -47,7 +46,7 @@ struct Reading {
 };
 
 struct Meetings {
-    std::size_t triangle;
+    std::size_t triangle{};
     std::vector<Piece> pieces;
 };
 
@@ -58,20 +57,21 @@ struct Meetings {
 auto drawn(std::span<const mesh_line_point> points, bool closed, std::uint32_t line) -> std::vector<Piece> {
     const auto steps = points.size() < 2UZ ? points.size() : points.size() - (closed ? 0UZ : 1UZ);
     const auto after = [&](std::size_t index) { return points[(index + 1UZ) % points.size()]; };
-    auto lengths =
+    const auto lengths =
         std::views::indices(steps) | std::views::transform([&](std::size_t index) { return (vector_of(after(index).place) - vector_of(points[index].place)).norm(); }) | std::ranges::to<std::vector>();
     std::vector<float> starts(lengths.size() + 1UZ, 0.0F);
     std::partial_sum(lengths.begin(), lengths.end(), std::ranges::next(starts.begin()));
     return std::views::indices(steps) | std::views::transform([&](std::size_t index) {
         return Piece{
-            .segment = {.start = points[index], .end = after(index), .along = {starts[index], starts[index + 1UZ]}, .line = line}, .facings = {Eigen::Vector3f::Zero(), Eigen::Vector3f::Zero()}
+            .segment = {.start = points[index], .end = after(index), .along = {.x = starts[index], .y = starts[index + 1UZ]}, .line = line},
+            .facings = {Eigen::Vector3f::Zero(), Eigen::Vector3f::Zero()}
         };
     }) | std::ranges::to<std::vector>();
 }
 
 auto bare_piece(const std::array<Eigen::Vector3f, 2>& ends, std::uint32_t line, const Eigen::Vector3f& first, const Eigen::Vector3f& second) -> Piece {
     const auto point = [](const Eigen::Vector3f& place) static { return mesh_line_point{.place = packed(place), .width = 0.0F, .pressure = 1.0F}; };
-    return {.segment = {.start = point(ends[0]), .end = point(ends[1]), .along = {0.0F, (ends[1] - ends[0]).norm()}, .line = line}, .facings = {first, second}};
+    return {.segment = {.start = point(ends[0]), .end = point(ends[1]), .along = {.x = 0.0F, .y = (ends[1] - ends[0]).norm()}, .line = line}, .facings = {first, second}};
 }
 
 // --- [CONTACTS]
