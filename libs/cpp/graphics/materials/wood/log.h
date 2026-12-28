@@ -409,8 +409,6 @@ struct Wood_sample {
         constexpr float hollowest = 0.8F;
         return min(squared((1.0F - solid) * (1.0F / hollowest)), 1.0F);
     }
-
-    auto resurfaced(const Surface_state next) const -> Wood_sample { return with<&Wood_sample::state>(*this, next); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

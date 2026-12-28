@@ -6,7 +6,7 @@
         "formed": [
             { "stage": "material_units", "base": "chevron_veneer" },
             { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "teak", "stem": "tropical", "grain": { "fibers": { "variety": 0.4, "clouding": 0.15 } } },
+            { "stage": "material_log", "base": "teak", "drying": 0.04, "grain": { "fibers": { "variety": 0.4, "clouding": 0.15 } } },
             { "stage": "material_tooling", "base": "sanded" },
             { "stage": "material_oiling", "base": "honey" },
             { "stage": "material_pointing", "base": "floor_dirt" }
@@ -75,7 +75,7 @@
         "formed": [
             { "stage": "material_units", "base": "cladding", "size": [2.397, 0.195], "angle": 1.5708 },
             { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
+            { "stage": "material_log", "base": "larch" },
             { "stage": "material_tooling", "base": "planed" },
             { "stage": "material_greying", "base": "seasoned" },
             { "stage": "material_oiling", "base": "ebonized" },
