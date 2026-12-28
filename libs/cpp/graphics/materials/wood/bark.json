@@ -629,11 +629,11 @@
                 "crumbling": 0.003,
                 "sheet": 0.0125,
                 "tread": 0.02,
+                "crazing": 0.06,
+                "lift": 0.012,
                 "seed": 115
             },
-            "inner": 0.008,
-            "lift": 0.012,
-            "lift_reach": 0.06
+            "inner": 0.008
         }
     },
     "material_bark_damp": { "north_side": { "source": "Authored. Height and north side together explain a third of where Trentepohlia grows, Plant Ecology and Evolution 146(3)", "share": 0.6, "pull": 0.6, "height": 3.0 } },

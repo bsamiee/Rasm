@@ -257,10 +257,10 @@
                     "tread": 0.003,
                     "edge": 2.0,
                     "crumbling": 0.0006,
+                    "crazing": 0.006,
+                    "lift": 6e-5,
                     "seed": 17
                 },
-                "lift": 6e-5,
-                "reach": 0.006,
                 "regrowth": 0.3
             },
             "settling": 0.4,

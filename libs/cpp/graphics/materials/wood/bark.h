@@ -142,8 +142,6 @@ typedef struct material_bark_stripping {
 typedef struct material_bark_peeling {
     material_detachment loss MEANING("Where a dead stem has let go of its bark and the ledges it leaves in, an age and a share of 0 for bark that holds");
     float inner PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Thickness of the bark between the thick bark and the wood") USUAL(0.002F, 0.015F);
-    float lift PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Height the border of the bark that is left stands off the wood") USUAL(0.0F, 0.03F);
-    float lift_reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from that border over which it lifts") USUAL(0.01F, 0.1F);
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return loss.active(); }
 
@@ -362,11 +360,11 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
     const Dual<2> whole = thick + inner;
     const Dual<2> taken = loss.removed(gone, whole);
     const float beyond = metal::max(-gone.inside.value, 0.0F);
-    const float wall = taken.value + lift;
+    const float wall = taken.value + loss.lift;
     return {
         .ledge = gone.share,
         .wood = loss.bared(gone, whole),
-        .rise = gone.beside(lift_reach) * (1.0F - gone.share) * lift - taken,
+        .rise = gone.lift - taken,
         .seen = 1.0F - 0.5F * gone.share.value * (1.0F - beyond * metal::rsqrt(beyond * beyond + wall * wall + FLT_MIN)),
         .years = gone.since
     };

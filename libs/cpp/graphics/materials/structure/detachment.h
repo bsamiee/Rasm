@@ -78,13 +78,13 @@ typedef struct material_detachment {
     float holding_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Octaves from the median of that time to the shortest and longest, drawn for each place") USUAL(0.0F, 2.0F);
     float breakage PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Layer wears away along its fronts at 0 and leaves in whole plates between its cracks at 1");
     float scatter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance ahead of a front at which weak plates leave and strong ones stay behind it") USUAL(0.0F, 0.03F);
-    float crazing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance around a bare place over which the layer cracked, 0 for cracks all over") USUAL(0.0F, 0.3F);
+    float crazing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance around a bare place over which the layer came loose, so it cracks and stands off there, 0 for cracks all over") USUAL(0.0F, 0.3F);
+    float lift PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Height it stands off its ground at a broken edge, falling to 1/e over that distance") USUAL(0.0F, 0.03F);
     float edge PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Width over which its broken edge slopes or rolls back, over the thickness of the layer, 0 for a square break") USUAL(0.0F, 2.0F);
     float crumbling PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Size of the crumbs that edge breaks in, 0 for a clean one") USUAL(0.0F, 0.004F);
     float sheet PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of one sheet where the layer leaves sheet by sheet, 0 where it leaves whole") USUAL(0.0F, 0.002F);
     float tread PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance each sheet draws back from the one beneath it") USUAL(0.0005F, 0.02F);
     uint32_t seed MEANING("Draw of the plates and crumbs");
-    uint32_t reserved;
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return age > 0.0F || torn.share > 0.0F; }
 
@@ -207,7 +207,8 @@ inline auto material_detachment::lost(const Surface_state ground, const Layer_ho
                 .loosened = share,
                 .standing = share.value > 0.0F ? age : 0.0F});
     };
-    return torn.share * torn.size > 0.0F ? parted() : worn;
+    const Layer_loss gone = torn.share * torn.size > 0.0F ? parted() : worn;
+    return lift > 0.0F ? with<&Layer_loss::lift>(gone, gone.beside(crazing) * (1.0F - gone.share) * lift) : gone;
 }
 
 inline auto material_detachment::profile(const Layer_loss gone, const Dual<2> thickness, const Dual<2> rim) const -> Dual<2> {
