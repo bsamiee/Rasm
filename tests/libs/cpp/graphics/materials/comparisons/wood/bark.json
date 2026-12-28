@@ -88,23 +88,23 @@
             {
                 "stage": "material_bark",
                 "base": "pine",
-                "variety": 0.223,
-                "girth": { "dilatation": 0.56, "laid": 0.00134, "unevenness": 0.054 },
-                "furrows": { "spread": 0.96, "turn": 0.19, "bend": 0.14, "spacing": 0.059, "length": 0.142, "aperture": 0.0028, "walls": { "amplitude": 0.00173, "wavelength": 0.081, "hurst": 0.67 }, "share": 0.84, "depth": 0.00427, "rounding": 0.5, "aperture_spread": 0.19 },
+                "variety": 0.16,
+                "girth": { "dilatation": 0.74, "laid": 0.00134, "unevenness": 0.054 },
+                "furrows": { "spread": 0.96, "turn": 0.19, "bend": 0.14, "spacing": 0.083, "length": 0.213, "aperture": 0.0018, "walls": { "amplitude": 0.00173, "wavelength": 0.081, "hurst": 0.67 }, "share": 0.59, "depth": 0.0028, "rounding": 0.3, "aperture_spread": 0.19 },
                 "reach": 0.013,
                 "faces": [
                     { "base": "pine_crown" },
                     {
                         "base": "pine",
-                        "skin": { "relief": 0.00023, "mottle": 0.21, "patch": 0.044, "body": { "color": [0.14, 0.096, 0.063] } },
+                        "skin": { "relief": 0.00071, "mottle": 0.21, "patch": 0.044, "body": { "color": [0.14, 0.096, 0.063] } },
                         "fresh": { "color": [0.204, 0.066, 0.023] },
                         "turned": { "color": [0.179, 0.091, 0.043] },
-                        "scales": { "rhythm": { "thickness": 0.00118, "extent": 11, "variation": 0.53 }, "shedding": { "amplitude": 0.00059, "wavelength": 0.016, "hinge": 0.025 }, "shade": { "contrast": 0.11 }, "steps": { "steepness": 1.08, "curl": 0.00012, "curl_reach": 0.00179 } },
-                        "plates": { "interval": 7, "size": [0.074, 0.031], "thickness": 0.00046, "curl": 0.00009 }
+                        "scales": { "rhythm": { "thickness": 0.0023, "extent": 7, "variation": 0.54 }, "shedding": { "amplitude": 0.0024, "wavelength": 0.018, "hinge": 0.053 }, "shade": { "contrast": 0.18 }, "steps": { "steepness": 1.49, "curl": 0.00096, "curl_reach": 0.0038 } },
+                        "plates": { "interval": 3.7, "size": [0.06, 0.024], "thickness": 0.0021, "curl": 0.00074 }
                     }
                 ],
                 "cork": { "body": { "color": [0.079, 0.051, 0.028] }, "relief": 0.00029 },
-                "motion": { "tilt": 0.016, "rise": 0.00053 }
+                "motion": { "tilt": 0.046, "rise": 0.0015 }
             },
             {
                 "stage": "material_growth",

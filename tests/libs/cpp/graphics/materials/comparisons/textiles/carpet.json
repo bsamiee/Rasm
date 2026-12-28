@@ -47,15 +47,15 @@
             {
                 "stage": "material_pile",
                 "base": "sheared_fur",
-                "yarn": { "color": [0.335, 0.237, 0.162], "diameter": 0.000196, "shade": 0.086 },
+                "yarn": { "color": [0.335, 0.237, 0.162], "diameter": 0.000196, "shade": 0.107 },
                 "dyes": [{ "color": [0.574, 0.478, 0.344] }],
                 "rows": { "runs": [{ "dye": 1, "count": 1 }] },
                 "carving": {
                     "length": 1,
                     "looped": 0,
                     "inlaid": 1,
-                    "groove": 0.00404,
-                    "depth": 0.318,
+                    "groove": 0.0036,
+                    "depth": 0.244,
                     "figure": {
                         "field": {
                             "stage": "field_shape",
@@ -68,8 +68,9 @@
                     }
                 },
                 "nap": { "length": 0.00221, "lean": 0.064, "disorder": 0.097, "hollow": 0.1 },
-                "tufts": { "pitch": [0.000145, 0.000145], "strands": 16, "disorder": 0.065, "unevenness": 0.018, "height_spread": 0.009, "level": 1, "spread": [1.38, 1.38], "reach": 0.76, "turn": 0.53, "crimp": 0.05, "scatter": 0.41, "droop": 0.23, "gathering": 0.34, "bunched": 0.16 }
-            }
+                "tufts": { "pitch": [0.000104, 0.000104], "strands": 16, "disorder": 0.065, "unevenness": 0.018, "height_spread": 0.004, "level": 1, "spread": [1.38, 1.38], "reach": 0.76, "turn": 0.53, "crimp": 0.05, "scatter": 0.41, "droop": 0.23, "gathering": 0.34, "bunched": 0.16 }
+            },
+            { "stage": "material_hairs", "base": "cotton", "strands": { "length": 0.00263, "width": 0.000042, "density": 0.157, "depth": 0.000004, "curvature_spread": 395 }, "color": { "sections": [{ "color": [0.6, 0.49, 0.36] }] }, "lift": 0.000011, "paling": 0.1 }
         ]
     },
     {

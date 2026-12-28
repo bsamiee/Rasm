@@ -141,18 +141,17 @@
             {
                 "stage": "material_units",
                 "base": "cladding",
-                "size": [0.05, 0.227],
-                "joint": [0.001, 0],
+                "size": [0.054, 0.228],
+                "joint": [0.0005, 0],
                 "depth": 0.008,
                 "bond": { "base": "stack", "divisions": { "courses": { "scatter": [0, 0.03, 0] }, "stretchers": { "scatter": [0.35, 0, 0] } } },
                 "lap": [0, 0.03],
-                "tolerance": { "shift": [0.001, 0.003], "thickness": 0.0015, "end_rise": 0.0016, "lippage": [0.00165, 0.0006], "bow": 0.00031 },
+                "tolerance": { "shift": [0.001, 0.003], "thickness": 0.0015, "end_rise": 0.0016, "lippage": [0.0014, 0.00071], "bow": 0.00031 },
                 "edge": { "base": "handled", "chips": { "share": 0.12, "size": 0.008 }, "width": 0.0012, "depth": 0.001 }
             },
-            { "stage": "material_sawing", "base": "quarter" },
-            { "stage": "material_log", "base": "larch", "riven": 1.0 },
-            { "stage": "material_tooling", "base": "bandsawn", "proud": 0.00025 },
-            { "stage": "material_greying", "base": "silver" },
+            { "stage": "material_sawing", "base": "quarter", "angle_scatter": 0.27 },
+            { "stage": "material_log", "base": "larch", "riven": 0.52, "grain": { "fibers": { "contrast": 0.48, "clouding": 0.071, "length": 0.089 } } },
+            { "stage": "material_greying", "base": "silver", "color": [0.603, 0.499, 0.398], "mildew_share": 0.038, "wet": 0.219, "unevenness": 0.28, "patch": 0.012, "patch_length": 8, "checks": { "spacing": 0.049, "depth": 0.00091, "aperture": 0.00044 }, "erosion": 0.000127 },
             { "stage": "material_pointing", "base": "cladding_dirt" }
         ]
     }

@@ -58,9 +58,23 @@
         "formed": [
             { "stage": "material_alloy", "base": "copper" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_units", "base": "sheets", "size": [1.385, 0.278], "lap": [0.0018, 0.0006], "bond": { "base": "uneven", "divisions": { "stretchers": { "scatter": [0.29, 0, 0] }, "lapped": { "scatter": [0.29, 0, 0] } } }, "angle": 1.570796, "joint": [0.007, 0.004], "depth": 0.009 },
-            { "stage": "material_profile", "base": "standing_seam", "pitch": 0.278 },
-            { "stage": "material_corrosion", "base": "green_copper", "age": 104, "climate": "marine", "system": { "crust": { "crystal": 0.0018, "variation": 0.17, "relief": 0.19 }, "attack": { "preference": { "seam": 1.5, "reach": 0.012 } } } }
+            { "stage": "material_units", "base": "sheets", "size": [1.385, 0.278], "lap": [0.0012, 0.0004], "bond": { "base": "uneven", "divisions": { "stretchers": { "scatter": [0.29, 0, 0] }, "lapped": { "scatter": [0.29, 0, 0] } } }, "angle": 1.570796, "joint": [0.007, 0.004], "depth": 0.0074 },
+            { "stage": "material_profile", "base": "standing_seam", "pitch": 0.278, "canning": 0.0022 },
+            {
+                "stage": "material_corrosion",
+                "base": "green_copper",
+                "age": 131,
+                "climate": "marine",
+                "system": {
+                    "crust": { "crystal": 0.0017, "crumble": 0.18, "variation": 0.29, "relief": 0.11, "aging": { "least": 0.00037, "most": 0.059, "exponent": 1.61 } },
+                    "attack": { "preference": { "seam": 1.5, "reach": 0.012 } },
+                    "outer": { "brochantite": { "matter": { "separation": 0.47, "scattering": 121000 } }, "atacamite": { "matter": { "separation": 0.44, "scattering": 141000, "aged": { "color": [0.239, 0.362, 0.349] }, "dried": { "color": [0.32, 0.42, 0.398] }, "sealed": { "color": [0.217, 0.292, 0.28] } } } },
+                    "general": 1,
+                    "shedding": { "age": 0 },
+                    "streaking": { "washed": 0.12, "dried": 0.13 }
+                }
+            },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.086, 0.076, 0.068], "stain": [0.52, 0.57, 0.56], "tint": [1.1, 1.15, 1.14] } }, "reach": 0.041 }
         ]
     },
     {

@@ -40,12 +40,12 @@
                 "base": "wound_manila",
                 "cords": {
                     "rope": {
-                        "strand": { "color": [0.335, 0.32, 0.289], "melange": { "blend": { "color": [0.36, 0.34, 0.3] } }, "diameter": 0.0317, "ply_twist": -2.31, "twist": 19, "plies": 24, "looseness": 0.069, "shade": 0.088, "fiber": { "diameter": 0.000292, "relief": 0.192 }, "unevenness": 0.019, "ply_press": 0.86 }
+                        "strand": { "color": [0.335, 0.32, 0.289], "melange": { "blend": { "color": [0.36, 0.34, 0.3] } }, "diameter": 0.0317, "ply_twist": -8.42, "twist": -10.1, "plies": 23, "looseness": 0.152, "shade": 0.13, "fiber": { "diameter": 0.00043, "disorder": 0.34 }, "unevenness": 0.071, "ply_press": 0.87 }
                     }
                 },
                 "lines": { "pitch": [0.039, 0], "direction": [-0.711, 0] }
             },
-            { "stage": "material_hairs", "base": "manila", "strands": { "density": 0.003 } }
+            { "stage": "material_hairs", "base": "manila", "strands": { "width": 0.000109, "length": 0.00295, "density": 0.127, "depth": 0.000037, "curvature_spread": 800 }, "color": { "sections": [{ "color": [0.46, 0.44, 0.41] }] }, "lift": 0.00012, "paling": 0.09 }
         ]
     }
 ]

@@ -7,8 +7,8 @@
         "formed": [
             { "stage": "material_alloy", "base": "aluminum" },
             { "stage": "material_metal_finish", "base": "bead_blast", "name": "beads" },
-            { "stage": "material_foaming", "base": "closed_cell_metal", "size": 0.00248, "depth": 0.465, "wall": 0.108, "openings": [{ "base": "gas_pores", "size": 0.00036, "share": 0.13, "depth": 0.28 }], "easing": 0.89, "spread": 0.45, "sizes": 0.93, "nested": 1, "corner": 0.33, "glow": 4.4, "ratio": 0.35 },
-            { "stage": "material_tarnish", "matter": { "fresh": { "color": [0.061, 0.065, 0.068], "roughness": 0.58 }, "scattering": 300000, "ior": 1.65 }, "thickness": 0.51, "size": 0.0024, "spread": 0.19, "rubbed": 0.00049, "polish": 0.44 }
+            { "stage": "material_foaming", "base": "closed_cell_metal", "size": 0.00257, "wall": 0.139, "openings": [{ "base": "gas_pores", "size": 0.00028, "share": 0.22, "depth": 0.23 }], "sizes": 0.61, "nested": 0, "corner": 0.27, "glow": 1.92, "wall_spread": 0.32, "stretch": 1.03, "irregularity": 0.07 },
+            { "stage": "material_tarnish", "matter": { "fresh": { "color": [0.249, 0.246, 0.248], "roughness": 0.58 }, "scattering": 300000, "ior": 1.65 }, "thickness": 0.345, "size": 0.0024, "spread": 0.22, "rubbed": 0.00039, "polish": 0.27, "streaking": 0.15, "hurst": 0.18, "streak": 0.00012 }
         ]
     },
     {
@@ -30,9 +30,10 @@
         "source": "Width estimated in the reference study",
         "formed": [
             { "stage": "material_alloy", "base": "aluminum" },
-            { "stage": "material_metal_finish", "base": "caustic", "roughness": 0.43, "mottle": 0.17, "mottle_size": 0.031, "waves": [{ "amplitude": 0.000162, "wavelength": 0.084, "stretch": 1 }] },
-            { "stage": "material_tarnish", "matter": { "fresh": { "color": [0.192, 0.189, 0.18], "roughness": 0.46 }, "scattering": 300000, "ior": 1.65 }, "thickness": 0.92, "size": 0.034, "spread": 0.142, "rubbed": 0.00009, "streak": 0.00028, "hurst": 0.12, "streaking": 0.132 },
-            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.003, "width": 0.000016 } }
+            { "stage": "material_metal_finish", "base": "caustic", "roughness": 0.43, "mottle": 0.12, "mottle_size": 0.029, "waves": [{ "amplitude": 0.0011, "wavelength": 0.137, "stretch": 1.1 }] },
+            { "stage": "material_tarnish", "matter": { "fresh": { "color": [0.216, 0.214, 0.213], "roughness": 0.46 }, "scattering": 300000, "ior": 1.65 }, "thickness": 0.82, "size": 0.022, "spread": 0.12, "rubbed": 0.00022, "streak": 0.00046, "hurst": 0.24, "streaking": 0.038, "stretch": 1.16 },
+            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.003, "width": 0.000016 } },
+            { "stage": "material_stain", "base": "rained", "spacing": 1.04, "strength": 0.23, "tide": 0.06, "raggedness": 0.39, "color": [0.097, 0.068, 0.039], "sizes": { "least": 0.00014, "most": 0.0026, "exponent": 1.48, "reach": 0.025, "contrast": 0.96, "bare": 0.36 } }
         ]
     },
     {

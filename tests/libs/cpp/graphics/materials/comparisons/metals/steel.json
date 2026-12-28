@@ -151,28 +151,30 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
-            { "chain": "riveted_bands" },
+            { "stage": "material_profile", "base": "riveted_bands" },
+            { "stage": "material_stamping", "base": "rivets", "gauge": 0.0128, "shapes": { "rows": { "stray": 0.007 } } },
             {
                 "stage": "material_protective_paint",
                 "base": "distressed_black",
                 "paint": {
                     "coats": {
                         "color": { "pigments": { "colorants": [{ "name": "slate", "pigment": { "color": [0.05, 0.053, 0.052], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": "chalking" }, "film": { "roughness": 0.82 } },
-                        "primer": { "pigments": { "colorants": [{ "name": "umber", "pigment": { "color": [0.19, 0.123, 0.102], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": "chalking" } }
+                        "primer": { "pigments": { "colorants": [{ "name": "umber", "pigment": { "color": [0.247, 0.132, 0.106], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": "chalking" } }
                     },
                     "loss": {
                         "age": {
                             "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 0.14, 0], "past": "mirrored" },
                             "knots": [
-                                [0, 0.7],
-                                [0.1, 1.43],
-                                [0.139, 8.3]
+                                [0, 0.44],
+                                [0.084, 0.95],
+                                [0.105, 6.2],
+                                [0.139, 11.3]
                             ],
                             "blend": "smooth"
                         },
-                        "fronts": { "preference": { "edge": 3, "seam": 2.4 }, "drift": [0.048, 0], "scoring": 0.88, "sites": { "sizes": { "reach": 0.16, "contrast": 1.22 } } }
+                        "fronts": { "preference": { "edge": 1.5, "seam": 2.4 }, "sites": { "sizes": { "least": 0.00028, "most": 0.027, "exponent": 1.49, "reach": 0.12, "contrast": 0.72, "bare": 0.16 }, "delay": 55, "speed": 0.00049, "raggedness": 0.82 }, "drift": [0.0017, 0], "scoring": 0.15 }
                     },
-                    "undercoat": 0.27
+                    "undercoat": 0.45
                 }
             },
             {
@@ -182,16 +184,16 @@
                 "years": {
                     "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 0.14, 0], "past": "mirrored" },
                     "knots": [
-                        [0, 0.17],
-                        [0.061, 0.14],
-                        [0.068, 0.008],
-                        [0.14, 0.014]
+                        [0, 0.099],
+                        [0.068, 0.08],
+                        [0.089, 0.006],
+                        [0.14, 0.01]
                     ],
                     "blend": "linear"
                 },
                 "preference": { "pit": 0.83 },
                 "matter": { "fresh": { "color": [0.205, 0.241, 0.238] } },
-                "sizes": { "least": 0.0002188, "most": 0.028, "exponent": 1.24, "reach": 0.028, "contrast": 0.48, "bare": 0 }
+                "sizes": { "least": 0.00031, "most": 0.096, "exponent": 1.14, "reach": 0.171, "contrast": 0.45, "bare": 0.05 }
             }
         ]
     },
@@ -222,9 +224,21 @@
         "width": 0.5,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "hammer", "dents": { "blows": { "size": 0.041, "depth": 0.023, "spread": 0.51 } }, "roughness": 0.58, "waves": [{ "amplitude": 0.00081, "wavelength": 0.224, "stretch": 1.2 }] },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.087, 0.078, 0.071], "roughness": 0.58 } }, "thickness": 0.272, "spread": 0.29, "size": 0.067, "rubbed": 0.0032, "streak": 0.0013, "hurst": 0.29, "streaking": 0.348 },
-            { "stage": "material_scratches", "base": "keys", "strokes": { "length": 0.043, "width": 0.00031, "depth": -0.000052, "density": 0.0042 }, "splinters": [0.063, 0.052, 0.043], "filling": 0.8 }
+            { "stage": "material_metal_finish", "base": "hammer", "dents": { "blows": { "size": 0.041, "depth": 0.009, "spread": 0.51 } }, "roughness": 0.58, "waves": [{ "amplitude": 0.00127, "wavelength": 0.224, "stretch": 1.2 }] },
+            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.231, 0.221, 0.216], "roughness": 0.55 } }, "thickness": 1.5, "size": 0.031, "spread": 0.15, "rubbed": 0.001 },
+            {
+                "stage": "material_paint",
+                "coats": [
+                    {
+                        "base": "forge_scale",
+                        "loss": { "age": 0.043, "torn": { "share": 0.54, "hurst": 0.44, "sizes": { "least": 0.00042, "most": 0.052, "exponent": 1.67, "reach": 0.12, "contrast": 0, "bare": 0 }, "seed": 91 } },
+                        "cracks": { "loss": 0.0017, "shrunk": 0.02 },
+                        "pigments": { "colorants": [{ "pigment": { "color": [0.146, 0.137, 0.136], "scattering": 270000 }, "share": 0.84 }] },
+                        "film": { "ior": 1.7, "thickness": 0.000039 }
+                    }
+                ]
+            },
+            { "stage": "material_scratches", "base": "keys", "strokes": { "length": 0.043, "width": 0.00048, "depth": -0.000061, "density": 0.04 }, "splinters": [0.063, 0.052, 0.043], "filling": 0.8 }
         ]
     },
     {
@@ -315,8 +329,7 @@
         "width": 0.25,
         "formed": [
             { "stage": "material_alloy", "base": "ferritic_steel" },
-            { "stage": "material_metal_finish", "base": "radial", "roughness": 0.31, "tool": { "lay": { "center": [0.125, 0.125] }, "grit": { "grooves": { "width": 0.000022, "length": 0.29, "density": 0.59 }, "grades": 3, "abundance": 1.3 } }, "loss": 0.039, "lane": 0.00019, "mottle": 0.066, "rebound": 0.051 },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.034, 0.066, 0.12], "roughness": 0.26 } }, "thickness": 0.005, "spread": 0.042, "size": 0.014, "rubbed": 0.000056 }
+            { "stage": "material_metal_finish", "base": "radial", "roughness": 0.26, "tool": { "lay": { "center": [0.125, 0.125] }, "grit": { "grooves": { "length": 0.34, "depth": -0.0000019, "density": 0.41 }, "grades": 2, "abundance": 0.88 }, "removal": 0.0000037 }, "loss": 0.042, "lane": 0.00167, "waves": [] }
         ]
     },
     {

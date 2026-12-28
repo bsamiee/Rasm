@@ -272,34 +272,40 @@
         "reference": "Peeling Paint Oak Wood Board, Brown_11269_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "fence", "size": [5.4, 0.188], "joint": [0.002, 0.004], "depth": 0.0067 },
+            { "stage": "material_units", "base": "fence", "size": [5.4, 0.188], "joint": [0.002, 0.005], "depth": 0.008 },
             { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "wood": { "base": "oak", "heartwood": [0.252, 0.132, 0.084], "sapwood": [0.284, 0.154, 0.089] }, "stem": "conifer", "grain": { "base": "straight", "fibers": { "clouding": 0.019, "bundle": 0.0017, "contrast": 0.35 } }, "trees": 12 },
-            { "stage": "material_tooling", "base": "bandsawn" },
+            {
+                "stage": "material_log",
+                "wood": { "heartwood": [0.105, 0.039, 0.026], "sapwood": [0.174, 0.094, 0.062] },
+                "stem": { "branches": { "limbs": { "whorls": { "spacing": 0.44, "size": 0.169, "life": 0.16 } } } },
+                "grain": { "base": "straight", "fibers": { "clouding": 0.019, "bundle": 0.0017, "contrast": 0.63 } },
+                "trees": 12,
+                "base": "larch"
+            },
             {
                 "stage": "material_greying",
                 "base": "silver",
                 "checks": { "spacing": 0.024, "depth": 0.0027, "aperture": 0.002 },
-                "years": 4.01,
-                "erosion": 0.00014,
+                "years": 2.73,
+                "erosion": 0.00019,
                 "patch": 0.024,
                 "patch_length": 7.4,
                 "mildew_share": 0.13,
                 "unevenness": 0.19,
                 "browned": [0.146, 0.071, 0.05],
                 "wet": 0.186,
-                "color": [0.262, 0.184, 0.129]
+                "color": [0.171, 0.112, 0.089]
             },
             {
                 "stage": "material_paint",
                 "coats": [
                     {
                         "name": "finish",
-                        "film": { "thickness": 0.000137, "leveling": 0.002, "cling": 0.3, "roughness": 0.72, "ior": 1.5, "batch": 0.23, "drainage": 0.006 },
-                        "pigments": { "colorants": [{ "pigment": { "color": [0.398, 0.337, 0.259], "scattering": 200000 }, "share": 0.3 }], "chalking": 0.3, "weather": "chalking" },
+                        "film": { "thickness": 0.00018, "leveling": 0.002, "cling": 0.13, "roughness": 0.72, "ior": 1.5, "batch": 0.23, "drainage": 0.006 },
+                        "pigments": { "colorants": [{ "pigment": { "color": [0.409, 0.392, 0.327], "scattering": 200000 }, "share": 0.3 }], "chalking": 0.3, "weather": "chalking" },
                         "strokes": "brush",
                         "seed": 86,
-                        "loss": { "age": 2.31, "torn": { "sizes": { "least": 0.0018, "most": 0.031, "exponent": 1.2, "reach": 0.16, "bare": 0.08, "contrast": 0.31 }, "share": 0.69, "hurst": 0.48, "border": 0.0013, "direction": 1.5708, "stretch": 10.1, "seed": 86 } },
+                        "loss": { "age": 2.31, "torn": { "sizes": { "least": 0.00084, "most": 0.075, "exponent": 1.59, "reach": 0.28, "bare": 0.07, "contrast": 0.21 }, "share": 0.55, "hurst": 0.49, "border": 0.00043, "direction": 1.5708, "stretch": 5.3, "seed": 86 } },
                         "cracks": {
                             "base": "aged_paint",
                             "pattern": {
@@ -327,20 +333,8 @@
                     }
                 ]
             },
-            { "stage": "material_stamping", "base": "iron_nails", "section": "head", "shapes": { "rows": { "spacing": [1.25, 0], "margin": [0, 0.032], "stray": 0.0018 }, "extent": [0.018, 0.018] }, "gauge": 0.0021, "piece": { "color": [0.074, 0.041, 0.025], "roughness": 0.61 } },
-            {
-                "stage": "material_tarnish",
-                "matter": { "fresh": { "color": [0.049, 0.028, 0.017], "roughness": 0.69 }, "scattering": 160000, "ior": 1.51, "porosity": 0.31 },
-                "thickness": 0.045,
-                "size": 0.11,
-                "stretch": 5.81,
-                "direction": 1.57,
-                "streak": 0.0032,
-                "hurst": 0.26,
-                "streaking": 0.44,
-                "spread": 0.27,
-                "rubbed": 0.00077
-            }
+            { "stage": "material_stamping", "base": "iron_nails", "section": "head", "shapes": { "rows": { "spacing": [1.25, 0], "margin": [0, 0.032], "stray": 0.0018 }, "extent": [0.022, 0.022] }, "gauge": 0.0037, "piece": { "color": [0.074, 0.041, 0.025], "roughness": 0.61 } },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.12, 0.135, 0.151], "stain": [0.58, 0.55, 0.51] } }, "reach": 0.014 }
         ]
     },
     {

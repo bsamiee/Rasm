@@ -43,23 +43,10 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "bronze" },
-            { "chain": "pitted_cast_skin" },
+            { "stage": "material_metal_finish", "base": "sand_skin", "dents": { "grains": { "share": 1.6, "size": 0.00039, "depth": -0.093 } }, "seed": 290, "waves": [] },
+            { "stage": "material_metal_finish", "base": "gas_pores", "dents": { "pores": { "share": 0.18, "size": 0.00088, "depth": 0.186, "clustering": { "reach": [0.015, 0.015, 0], "contrast": 1.48 } } }, "seed": 291 },
             { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
-            {
-                "stage": "material_tarnish",
-                "base": "handled",
-                "matter": { "fresh": { "color": [0.176, 0.113, 0.069], "roughness": 0.48 }, "ior": 1.86, "scattering": 330000 },
-                "thickness": 0.216,
-                "spread": 0.11,
-                "size": 0.016,
-                "rubbed": 0.00148,
-                "age": 0,
-                "stretch": 1.13,
-                "direction": 0.51,
-                "streak": 0.00062,
-                "hurst": 0.08,
-                "streaking": 0.181
-            }
+            { "stage": "material_tarnish", "base": "handled", "matter": { "fresh": { "color": [0.17, 0.113, 0.069], "roughness": 0.48 }, "ior": 1.86, "scattering": 330000 }, "thickness": 0.202, "spread": 0.14, "size": 0.013, "rubbed": 0.00033, "age": 0, "streak": 0.00062, "hurst": 0.21, "streaking": 0.048 }
         ]
     },
     {
