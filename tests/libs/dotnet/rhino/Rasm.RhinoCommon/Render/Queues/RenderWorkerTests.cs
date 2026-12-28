@@ -30,7 +30,7 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
         Seq<Guid> ids = await SubmittedAsync(queue, study, ("film", 3), ("garden", 1), ("dropped", 1), ("urgent", 1));
         Seq<QueuedJob> jobs = await RhinoHost.RunAsync(
             from kept in IO.lift(study.Kept.Encode(1))
-            from asleep in Interrupted(queue, clock, new JobProgress(clock.Value, [new QueuedFrame(SequenceNumber.MinValue, s_laptop, clock.Value)]) { Attempt = 1, Kept = Some(kept) })
+            from asleep in Interrupted(queue, clock, job => job with { Rendered = [new QueuedFrame(SequenceNumber.MinValue, s_laptop, clock.Value)], Attempt = 1, Kept = Some(kept) })
             from moved in queue.MoveToFront(ids[3])
             from cancelled in queue.Cancel(ids[2])
             from worked in Worker(queue, study).Run
@@ -86,8 +86,10 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
             from manifest in sealedBefore ? store.Run(stage.Seal(DigestKind.Xxh128)) : IO.pure(stage)
             select manifest).RunAsync(TestContext.Current.CancellationToken);
         _ = await SubmittedAsync(queue, program, ("study", 2));
-        _ = await RhinoHost.RunAsync(Interrupted(queue, clock, new JobProgress(clock.Value) {
-            Attempt = 1, Destination = Some(new OutputAddress(saved, output.Stem.Of(None).ThrowIfFail())), Pending = Some(new StagedFrame(Some(SequenceNumber.MinValue), output.Mode, pending)),
+        _ = await RhinoHost.RunAsync(Interrupted(queue, clock, job => job with {
+            Attempt = 1,
+            Destination = Some(new OutputAddress(saved, output.Stem.Of(None).ThrowIfFail())),
+            Pending = Some(new StagedFrame(Some(SequenceNumber.MinValue), output.Mode, pending)),
         }) >> (Worker(queue, program) with { Failure = JobFailure.Skip, Report = Refusing(begun) }).Run);
 
         Assert.False(File.Exists(Path.Join(saved.To(), pending.Entries[0].StagedKey)));
@@ -140,9 +142,10 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
         => (await RhinoHost.RunAsync(RhinoHost.Headless(doc => IO.lift(views.Traverse(view => program.Job(view.Title, view.Frames, view.Title)).As()).Bind(jobs => queue.Submit(doc, jobs)))))
             .Map(static job => job.Id);
 
-    private static IO<Unit> Interrupted(RenderQueue queue, Atom<Instant> clock, JobProgress progress)
+    private static IO<Unit> Interrupted(RenderQueue queue, Atom<Instant> clock, Func<QueuedJob, QueuedJob> change)
         => from leases in queue.Use(store => store.Run(Work.Lease(queue.Name, s_laptop, s_minute, RenderQueue.Codec, RenderQueue.Codec)))
-           from saved in queue.Use(store => store.Run(leases[0].Checkpoint(RenderQueue.Encoded(progress))))
+           from job in IO.lift(RenderQueue.Decoded(leases[0].Id, leases[0].Data, leases[0].Resume))
+           from saved in queue.Use(store => store.Run(leases[0].Checkpoint(RenderQueue.Encoded(change(job)))))
            from asleep in clock.SwapIO(static at => at + s_minute)
            select unit;
 

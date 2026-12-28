@@ -25,13 +25,15 @@ public class QueuedJobBenchmarks {
     public void Prepare() {
         EncodedBytes work = StoreCodec.Json<int>(JsonSerializerOptions.Default).Encode(1).ThrowIfFail();
         WorkerId studio = new("studio", 1, s_start);
-        Seq<QueuedFrame> rendered = toSeq(Range(0, Frames)).Map(index => new QueuedFrame(SequenceNumber.From(index).ThrowIfFail(), studio, s_start) { Render = NodaTime.Duration.FromMinutes(1) }).Strict();
+        Seq<QueuedFrame> rendered = toSeq(Range(0, Frames))
+            .Map(index => new QueuedFrame(SequenceNumber.From(index).ThrowIfFail(), studio, s_start) { Render = NodaTime.Duration.FromMinutes(1) }).Strict();
         _items = toSeq(Range(0, Jobs)).Map(index => {
             WorkId id = WorkId.Create(Guid.CreateVersion7(DateTimeOffset.UnixEpoch.AddSeconds(index)));
             bool saved = index % 2 is 0;
+            QueuedJob job = new("Study", 1, "View", Frames, work);
             return new WorkItem<JsonElement, JsonElement>(id, RenderProgram.Partition("Study", 1), saved ? WorkStatus.Completed : WorkStatus.Ready,
-                RenderQueue.Encoded(new QueuedJob("Study", 1, "View", Frames, work)),
-                saved ? Some(RenderQueue.Encoded(new JobProgress(s_start, rendered))) : None,
+                RenderQueue.Encoded(job),
+                saved ? Some(RenderQueue.Encoded(job with { Started = Some(s_start), Rendered = rendered })) : None,
                 None, None, 1, int.MaxValue, 0, s_start, s_start, None);
         }).Strict();
         Verify();
