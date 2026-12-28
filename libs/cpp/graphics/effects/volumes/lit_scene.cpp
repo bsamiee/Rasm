@@ -126,6 +126,8 @@ auto froxels_of(const effect_volume_scene& scene, std::span<const effect_volume>
     return {.reach = reach > 0.0F ? reach : farthest(scene.view.camera.camera.view_to_world.rows[3], volumes), .growth = growth};
 }
 
+auto billows(const effect_volume& volume) -> bool { return volume.form == effect_volume_form_filled && volume.billows.turbulence > 0.0F; }
+
 // --- [FIRES]
 
 auto burns(const effect_volume& volume) -> bool {
@@ -215,7 +217,10 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
         return every(within("volumes.size", std::ranges::min(Extent{volume.size}.sides), least_normal, greatest_finite, row),
             within("volumes.flame.width", volume.flame.width, volume.form == effect_volume_form_flame ? least_normal : 0.0, greatest_finite, row),
             within("volumes.fire.hottest", volume.fire.hottest, glows ? 1.0 : 0.0, greatest_finite, row),
-            within("volumes.noise_cells", volume.noise_cells, volume.variation > 0.0F ? 1.0 : 0.0, effect_volume_most_noise_cells, row),
+            within("volumes.noise_cells", volume.noise_cells, volume.variation > 0.0F || billows(volume) ? 1.0 : 0.0, effect_volume_most_noise_cells, row),
+            within("volumes.billows.turbulence", volume.billows.turbulence, 0.0, greatest_finite, row),
+            within("volumes.billows.roughness", volume.billows.roughness, billows(volume) ? 0.5 : 0.0, 2.0, row),
+            within("volumes.billows.interface", volume.billows.interface, billows(volume) ? least_normal : 0.0, greatest_finite, row),
             within("volumes.layers", volume.layers, volume.sheet > 0.0F ? 1.0 : 0.0, effect_volume_most_layers, row),
             stands("volumes.density", volume.density),
             stands("volumes.temperature", volume.temperature),
@@ -274,8 +279,9 @@ auto joined(std::initializer_list<std::span<const Resource>> lists) -> std::vect
 
 // --- [PASSES]
 
-auto prepare_grids(Plan& plan, const Lit_scene& lit) -> std::vector<Resource> {
-    auto grids = supplied(plan, effect_volume_role_grid, effect_volume_most_grids, scheduling_resource_kind_volume);
+auto prepare_grids(Plan& plan, const Lit_scene& lit, Resource matter) -> std::vector<Resource> {
+    const auto given = supplied(plan, effect_volume_role_grid, effect_volume_most_grids, scheduling_resource_kind_volume);
+    auto grids = given;
     std::ranges::transform(lit.volumes | std::views::take(lit.filled), std::back_inserter(grids), [&](const effect_volume& volume) {
         const auto noise = [&] {
             return plan.run({.function = "effect_volume_noise", .weight = volume.noise.octaves.detail + 1.0F},
@@ -283,6 +289,20 @@ auto prepare_grids(Plan& plan, const Lit_scene& lit) -> std::vector<Resource> {
                 {.records = {Record{volume}, Record{lit.frame.view.up}}});
         };
         return volume.variation > 0.0F ? noise() : Resource::none;
+    });
+    grids.resize(effect_volume_most_grids + effect_volume_most_filled, Resource::none);
+    std::ranges::transform(std::views::indices(lit.filled), std::back_inserter(grids), [&](std::uint32_t index) {
+        constexpr auto levels_read = 34.0F;
+        const auto& volume = lit.volumes[index];
+        const auto surface = [&] {
+            auto reads = given;
+            reads.resize(volume_stored_grids, Resource::none);
+            reads.push_back(matter);
+            return plan.run({.function = "effect_volume_surface", .weight = levels_read},
+                grid(scheduling_format_rg16_float, Extent{volume.size}.cells(volume.noise_cells, 1U)),
+                {.resources = std::move(reads), .records = {Record{index}}});
+        };
+        return billows(volume) ? surface() : Resource::none;
     });
     grids.resize(volume_stored_grids, Resource::none);
     return grids;
@@ -324,7 +344,8 @@ auto emission_of(Plan& plan, const Lit_scene& lit, const Prepared& held, std::ui
 }
 
 auto prepare_light(Plan& plan, const Lit_scene& lit) -> Prepared {
-    Prepared held{.matter = prepare_matter(plan, lit), .glow = prepare_glow(plan, lit), .emitters = Resource::none, .grids = prepare_grids(plan, lit), .flames = {}, .depths = {}};
+    const auto matter = prepare_matter(plan, lit);
+    Prepared held{.matter = matter, .glow = prepare_glow(plan, lit), .emitters = Resource::none, .grids = prepare_grids(plan, lit, matter), .flames = {}, .depths = {}};
     auto emissions = lit.fires | std::views::transform([&](std::uint32_t index) { return emission_of(plan, lit, held, index); }) | std::ranges::to<std::vector>();
     emissions.resize(effect_volume_most_fires, Resource::none);
     const auto rows = std::max(lit.frame.volumes, 1U);

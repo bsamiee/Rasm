@@ -224,6 +224,35 @@ template <typename Through>
     output.write(float4(noise.share(Field_site(Surface_location{laid, float3(width, 0.0F, 0.0F), float3(0.0F, width, 0.0F)}, volume.turnover)).value), cell);
 }
 
+MEANING("Distance to where density falls to half of what stands around it, below 0 inside, and that density. It is found over the largest billow, so a thin wisp has a surface of its own")
+[[kernel]] void
+effect_volume_surface(metal::texture3d<float, metal::access::write> output [[texture(0)]],
+    metal::array<metal::texture3d<float>, volume_stored_grids> grids [[texture(1)]],
+    const device Volume_matter* matter [[buffer(0)]],
+    constant uint& volume [[buffer(1)]]) {
+    constexpr uint across = 3U;
+    const uint3 cell = grid_index();
+    const float3 cells = float3(volume_extent(output));
+    const device Volume_matter& held = matter[volume];
+    const Volumes volumes{matter, volume + 1U, metal_table_texture{}, float2(0.0F), float3(0.0F, 1.0F, 0.0F), Grid_reads{grids}};
+    const float3 size(held.stated.size);
+    const float reach = held.stated.billows.turbulence;
+    const float3 share = (float3(cell) + 0.5F) / cells;
+    const auto level = [&](const float3 at) { return metal::all(at >= 0.0F && at <= 1.0F) ? volumes.given(held, held.box.point(at)) : 0.0F; };
+    const float3 rise = unrolled<0, 3>(float3(0.0F), [&](const int axis, float3 before) {
+        const float3 step = metal::select(float3(0.0F), 1.0F / cells, int3(0, 1, 2) == axis);
+        before[axis] = (level(share + step) - level(share - step)) * cells[axis] / (2.0F * size[axis]);
+        return before;
+    });
+    const float2 around = fold(Steps<across * across * across>(), float2(0.0F), [&](const uint tap, const float2 sum) {
+        const float found = level(share + 0.5F * reach * float3(cell_at(tap, uint3(across)) - 1) / size);
+        return sum + found * float2(found, 1.0F);
+    });
+    const float inside = safe_div(around.x, around.y);
+    const float distance = inside > 0.0F ? metal::clamp((0.5F * inside - level(share)) / metal::max(metal::length(rise), 0.5F * inside / reach), -reach, reach) : reach;
+    output.write(float4(distance, inside, 0.0F, 0.0F), cell);
+}
+
 // --- [LIGHT_OF_FLAMES]
 
 [[kernel]] void effect_fire_glow(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Volume_fire* fires [[buffer(0)]]) {
