@@ -1,197 +1,274 @@
+using System.ComponentModel;
 using System.Drawing;
-using System.Drawing.Imaging;
-using System.Numerics;
+using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
+using Rhino.DocObjects;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Capture;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum DepthCoordinates { Buffer, CameraDistance }
+public sealed record DepthObject(uint Id, GeometryBase Geometry, Option<MeshingParameters> Mesh = default);
 
-public enum DepthProducer { Drawn, ViewCapture, ZBufferCapture, Scene }
-
-public sealed record DepthPass(uint Serial, uint Channel, int RenderPass, int NestLevel, Rectangle ViewportPort) {
-    public Option<FrameScreenPort> ScreenPort { get; init; }
-    public System.Drawing.Point FramebufferOrigin { get; init; }
-    public Size FramebufferSize { get; init; }
-    public double DpiScale { get; init; }
+public enum DepthComparison {
+    Nearer = (int)rhino_depth_comparison.nearer,
+    NearerOrEqual = (int)rhino_depth_comparison.nearer_or_equal,
+    Farther = (int)rhino_depth_comparison.farther,
+    FartherOrEqual = (int)rhino_depth_comparison.farther_or_equal,
+    Always = (int)rhino_depth_comparison.always,
 }
 
-public sealed record DepthRegistration(DepthProducer Producer, DepthCoordinates Coordinates, Size FrameSize, Rectangle Area) {
-    public Option<(uint Document, Guid Viewport)> Viewport { get; init; }
-    public Option<DepthPass> Pass { get; init; }
-    public Option<DepthProjection> Projection { get; init; }
-    public Option<Rectangle> ColorArea { get; init; }
+public enum DepthFacing {
+    Both = (int)rhino_depth_facing.both,
+    Front = (int)rhino_depth_facing.front,
+    Back = (int)rhino_depth_facing.back,
 }
 
-public closed record DepthProjection {
-    public sealed record Buffer(Transform PixelToWorld) : DepthProjection;
-    public sealed record Distance(Transform PixelToCamera, Transform CameraToWorld, bool Perspective) : DepthProjection;
+public closed record DepthSource {
+    [Description("What the view shows now, or the view drawn again in the same mode where a size is stated")]
+    public sealed record Drawn(ViewportTarget Viewport, Option<Size> Size = default, Option<Rectangle> Region = default) : DepthSource {
+        [Description("Reads the picture of the same frame with the depth, the whole frame unless cropped to the region")]
+        public bool IncludeColor { get; init; }
 
-    public Point3d At(System.Drawing.Point pixel, double depth) {
-        Point3d center = new(pixel.X + 0.5d, pixel.Y + 0.5d, 0d);
-        return this switch {
-            Buffer buffer => buffer.PixelToWorld * (center with { Z = depth }),
-            Distance { Perspective: true } perspective => perspective.CameraToWorld * Along(perspective.PixelToCamera * center, depth),
-            Distance parallel => parallel.CameraToWorld * ((parallel.PixelToCamera * center) with { Z = -depth }),
-        };
+        public bool CropColor { get; init; }
     }
 
-    private static Point3d Along(Point3d ray, double depth) => ray * (-depth / ray.Z);
+    [Description("Rhino's own capture of the view, whose steps choose the kinds of objects drawn")]
+    public sealed record Captured(ViewportTarget Viewport, Seq<Step<ZBufferCapture>> Steps, Option<Rectangle> Region = default) : DepthSource;
+
+    public sealed record Computed(ViewportInfo Projection, Seq<DepthObject> Objects, Size Size) : DepthSource {
+        public Seq<Seq<Plane>> InwardClippingRegions { get; init; }
+        public Option<Rectangle> Region { get; init; }
+        public DepthComparison Comparison { get; init; }
+        public DepthFacing Facing { get; init; }
+        public bool IncludeIds { get; init; } = true;
+
+        [Description("Which triangle of a mesh each pixel shows, counted through its faces with two for a quad")]
+        public bool IncludeTriangles { get; init; }
+
+        public Option<int> Workers { get; init; }
+        public int BandsPerWorker { get; init; } = 4;
+    }
 }
 
 public sealed class DepthReading {
-    private readonly Func<Seq<System.Drawing.Point>, IO<Seq<(System.Drawing.Point Pixel, double Depth, Point3d World)>>> _samples;
+    private readonly Transform _pixelToWorld;
+    private readonly Transform _pixelToCamera;
 
-    public DepthRegistration Registration { get; }
-    public Rectangle Area => Registration.Area;
-    public Size FrameSize => Registration.FrameSize;
-    public DepthCoordinates Coordinates => Registration.Coordinates;
-    public IO<Option<(int Hits, double Near, double Far)>> Range { get; }
-    public IO<Option<ReadOnlyMemory2D<float>>> BufferDepths { get; }
-    public IO<ReadOnlyMemory2D<double>> Depths { get; }
-    public IO<Option<ReadOnlyMemory2D<uint>>> Ids { get; }
-    public IO<Option<ReadOnlyMemory2D<uint>>> Triangles { get; private init; } = IO.pure(Option<ReadOnlyMemory2D<uint>>.None);
-    public IO<Option<Bitmap>> Picture { get; }
-    public IO<Bitmap> Grayscale { get; }
+    private DepthReading(Size frame, Rectangle area, Transform pixelToWorld, Transform pixelToCamera, double[] depths)
+        => (FrameSize, Area, _pixelToWorld, _pixelToCamera, Depths) = (frame, area, pixelToWorld, pixelToCamera, new ReadOnlyMemory2D<double>(depths, area.Height, area.Width));
 
-    private DepthReading(DepthRegistration registration, IO<Option<ReadOnlyMemory2D<float>>> bufferDepths, IO<ReadOnlyMemory2D<double>> depths,
-        IO<Option<(int Hits, double Near, double Far)>> range, IO<Bitmap> grayscale, Option<ReadOnlyMemory2D<uint>> ids, Option<Bitmap> picture,
-        Func<Seq<System.Drawing.Point>, IO<Seq<(System.Drawing.Point Pixel, double Depth, Point3d World)>>> sample) {
-        Registration = registration;
-        BufferDepths = bufferDepths;
-        Depths = depths;
-        Range = range;
-        Grayscale = grayscale;
-        Ids = IO.pure(ids);
-        Picture = IO.pure(picture);
-        _samples = sample;
+    public Size FrameSize { get; }
+    public Rectangle Area { get; }
+
+    [Description("How far each surface lies in front of the camera, along the direction it looks. Infinite where nothing was hit")]
+    public ReadOnlyMemory2D<double> Depths { get; }
+
+    public Option<ReadOnlyMemory2D<uint>> Ids { get; private init; }
+    public Option<ReadOnlyMemory2D<uint>> Triangles { get; private init; }
+    public Option<Bitmap> Picture { get; private init; }
+
+    [Description("Viewport the depth was read in, by its id where the source named it another way")]
+    public Option<Guid> Viewport { get; private init; }
+
+    [Description("Which drawing of the view was read, by the count Rhino keeps, and where that frame lies")]
+    public Option<(uint Serial, rhino_frame_pass Pass)> Frame { get; private init; }
+
+    // --- [VALUES]
+
+    public Option<(double Near, double Far)> Range {
+        get {
+            (double near, double far) = (double.PositiveInfinity, double.NegativeInfinity);
+            foreach (double depth in Depths.Span)
+                (near, far) = double.IsFinite(depth) ? (double.Min(near, depth), double.Max(far, depth)) : (near, far);
+            return Conversions.Present(near <= far, (near, far));
+        }
     }
 
-    // --- [SOURCES]
+    public Point3d At(System.Drawing.Point pixel, double depth)
+        => _pixelToWorld * new Point3d(pixel.X + 0.5d, pixel.Y + 0.5d,
+            (_pixelToCamera.M23 + _pixelToCamera.M33 * depth) / -(_pixelToCamera.M32 * depth + _pixelToCamera.M22));
 
-    internal static DepthReading Buffered(DepthRegistration registration, ReadOnlyMemory2D<float> pixels, DepthProjection project, Option<Bitmap> picture) {
-        Rectangle area = registration.Area;
-        return Normalized(registration, IO.pure(pixels), () => Measure(pixels, DrawnHit), picture,
-            points => Sampled(points, pixel => pixels.Span[pixel.Y - area.Y, pixel.X - area.X], DrawnHit, project.At));
-    }
+    [Description("What each pixel shows, in their order, none where nothing was hit")]
+    public Fin<Seq<Option<(double Depth, Point3d World)>>> Samples(params Seq<System.Drawing.Point> pixels)
+        => pixels.Map(static (pixel, index) => (Pixel: pixel, Index: index)).Find(row => !Area.Contains(row.Pixel)).Match<Fin<Seq<Option<(double Depth, Point3d World)>>>>(
+            Some: static row => Fault.Of(RhinoReason.OutOfRange, row.Pixel, row.Index),
+            None: () => pixels.Map(pixel => {
+                double depth = Depths.Span[pixel.Y - Area.Y, pixel.X - Area.X];
+                return Conversions.Present(double.IsFinite(depth), (depth, At(pixel, depth)));
+            }).Strict());
 
-    internal static DepthReading Captured(DepthRegistration registration, ZBufferCapture capture) {
-        Rectangle area = registration.Area;
-        Lazy<ReadOnlyMemory2D<float>> pixels = new(() => CapturedPixels(capture, area));
-        return Normalized(registration, IO.lift(() => pixels.Value).OnMainThread,
-            () => area.Size != registration.FrameSize ? Measure(pixels.Value, DrawnHit) : capture.HitCount() switch {
-                > 0 and var count => Some((count, (double)capture.MinZ(), (double)capture.MaxZ())),
-                _ => None,
-            }, None,
-            points => Sampled(points, pixel => capture.ZValueAt(pixel.X, pixel.Y), DrawnHit, (pixel, _) => capture.WorldPointAt(pixel.X, pixel.Y)).OnMainThread);
-    }
-
-    private static DepthReading Normalized(DepthRegistration registration, IO<ReadOnlyMemory2D<float>> grid, Func<Option<(int Hits, double Near, double Far)>> measure,
-        Option<Bitmap> picture, Func<Seq<System.Drawing.Point>, IO<Seq<(System.Drawing.Point Pixel, double Depth, Point3d World)>>> samples) {
-        bool host = registration.Producer is DepthProducer.ZBufferCapture;
-        Lazy<Option<(int Hits, double Near, double Far)>> range = new(measure);
-        IO<Option<(int Hits, double Near, double Far)>> measured = IO.lift(() => range.Value);
-        IO<Option<(int Hits, double Near, double Far)>> extrema = host ? measured.OnMainThread : measured;
-        Lazy<ReadOnlyMemory2D<double>>? expanded = null;
-        IO<ReadOnlyMemory2D<double>> depths = grid.Map(pixels => LazyInitializer.EnsureInitialized(ref expanded, () => new Lazy<ReadOnlyMemory2D<double>>(() => Widened(pixels))).Value);
-        return new DepthReading(registration, grid.Map(Some), depths, extrema, Shade(grid, extrema, DrawnHit), None, picture, samples);
-    }
-
-    internal static DepthReading Computed(DepthRegistration registration, ReadOnlyMemory2D<double> pixels, DepthProjection project, Option<ReadOnlyMemory2D<uint>> ids,
-        Option<ReadOnlyMemory2D<uint>> triangles) {
-        Lazy<Option<(int Hits, double Near, double Far)>> range = new(() => Measure(pixels, double.IsFinite));
-        IO<Option<(int Hits, double Near, double Far)>> extrema = IO.lift(() => range.Value);
-        IO<ReadOnlyMemory2D<double>> grid = IO.pure(pixels);
-        return new DepthReading(registration, IO.pure(Option<ReadOnlyMemory2D<float>>.None), grid, extrema, Shade(grid, extrema, double.IsFinite), ids, None,
-            points => Sampled(points, pixel => pixels.Span[pixel.Y - registration.Area.Y, pixel.X - registration.Area.X], double.IsFinite, project.At)) { Triangles = IO.pure(triangles) };
-    }
-
-    private static ReadOnlyMemory2D<float> CapturedPixels(ZBufferCapture capture, Rectangle area) {
-        float[] pixels = GC.AllocateUninitializedArray<float>(area.Width * area.Height);
-        for (int y = 0; y < area.Height; y++)
-            for (int x = 0; x < area.Width; x++)
-                pixels[y * area.Width + x] = capture.ZValueAt(area.X + x, area.Y + y);
-        return new ReadOnlyMemory2D<float>(pixels, area.Height, area.Width);
-    }
-
-    private static ReadOnlyMemory2D<double> Widened(ReadOnlyMemory2D<float> pixels) {
-        double[] depths = GC.AllocateUninitializedArray<double>(pixels.Width * pixels.Height);
+    [Description("White at the nearest surface and black at the farthest, by distance. Black where nothing was hit")]
+    public Fin<Bitmap> Grayscale() {
+        (double near, double far) = Range.IfNone((0d, 0d));
+        uint[] shades = GC.AllocateUninitializedArray<uint>(Area.Width * Area.Height);
         int index = 0;
-        foreach (float sample in pixels.Span)
-            depths[index++] = sample;
-        return new ReadOnlyMemory2D<double>(depths, pixels.Height, pixels.Width);
-    }
-
-    private static Option<(int Hits, double Near, double Far)> Measure<T>(ReadOnlyMemory2D<T> pixels, Func<double, bool> hit)
-        where T : unmanaged, IFloatingPointIeee754<T> {
-        (int Hits, double Near, double Far) range = (0, double.PositiveInfinity, double.NegativeInfinity);
-        foreach (T sample in pixels.Span) {
-            double depth = double.CreateChecked(sample);
-            range = hit(depth) ? (range.Hits + 1, double.Min(range.Near, depth), double.Max(range.Far, depth)) : range;
-        }
-
-        return Conversions.Present(range.Hits > 0, range);
-    }
-
-    private static IO<Bitmap> Shade<T>(IO<ReadOnlyMemory2D<T>> grid, IO<Option<(int Hits, double Near, double Far)>> range, Func<double, bool> hit)
-        where T : unmanaged, IFloatingPointIeee754<T>
-        => from found in range
-           from pixels in grid
-           let ramp = found.Map(static row => (row.Far, Span: row.Far - row.Near)).IfNone((0d, 0d))
-           from shade in Scopes.Transfer(() => new Bitmap(pixels.Width, pixels.Height, PixelFormat.Format32bppArgb), bitmap =>
-                (from data in use(() => bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.WriteOnly, bitmap.PixelFormat), bitmap.UnlockBits)
-                 from copied in IO.lift(() => ParallelHelper.For2D(..pixels.Height, ..pixels.Width, new Shading<T>(pixels, data.Scan0, data.Stride, hit, ramp.Far, ramp.Span)))
-                 select bitmap).Bracket())
-           select shade;
-
-    private readonly unsafe struct Shading<T>(ReadOnlyMemory2D<T> grid, nint pixels, int stride, Func<double, bool> hit, double far, double span) : IAction2D
-        where T : unmanaged, IFloatingPointIeee754<T> {
-        public void Invoke(int i, int j) {
-            double depth = double.CreateChecked(grid.Span[i, j]);
-            double share = (hit(depth), span) switch {
+        foreach (double depth in Depths.Span)
+            shades[index++] = 0xff000000u + 0x010101u * (uint)double.Round(byte.MaxValue * (double.IsFinite(depth), far - near) switch {
                 (false, _) => 0d,
-                (_, > 0d) => double.Clamp((far - depth) / span, 0d, 1d),
-                _ => 1d,
-            };
-            int gray = (int)double.Round(share * byte.MaxValue, MidpointRounding.AwayFromZero);
-            ((int*)(pixels + (nint)i * stride))[j] = Color.FromArgb(gray, gray, gray).ToArgb();
-        }
+                (true, > 0d and var span) => (far - depth) / span,
+                (true, _) => 1d,
+            });
+        return new PixelView(Area.Size, Area.Width * sizeof(uint), DisplayPixelFormat.Bgra8, MemoryMarshal.AsBytes(shades.AsSpan())).ToBitmap();
     }
 
-    // --- [READS]
+    // --- [READING]
 
-    public static IO<T> Read<T>(RhinoDoc doc, DepthSource source, Func<DepthReading, IO<T>> body) => source.Open(doc).Bind(body).Bracket();
+    public static IO<T> Read<T>(RhinoDoc doc, DepthSource source, Func<DepthReading, IO<T>> body)
+        => (source switch {
+            DepthSource.Drawn { Viewport: var target, Size: var size, Region: var region } drawn => (
+                from row in Viewports.Resolve(doc, target)
+                let pixels = size.IfNone(Size.Empty)
+                from reading in Scopes.Acquired(IO.lift(() => Shown(row.Viewport, row.Id, doc.RuntimeSerialNumber, region, new rhino_depth_view {
+                    width = pixels.Width, height = pixels.Height, color = drawn.IncludeColor, crops_color = drawn.CropColor,
+                })), static held => IO.lift(() => held.Picture.Iter(static picture => picture.Dispose())))
+                select reading).OnMainThread,
+            DepthSource.Captured captured => Buffered(doc, captured),
+            DepthSource.Computed computed => Rendered(computed),
+        }).Bind(body).Bracket();
 
-    public static IO<T> Read<T>(DepthSource.Computed source, Func<DepthReading, IO<T>> body) => source.Render().Bind(body).Bracket();
+    public static IO<T> Read<T>(DepthSource.Computed source, Func<DepthReading, IO<T>> body) => Rendered(source).Bind(body).Bracket();
 
-    public static IO<Option<double>> AtClient(RhinoViewport viewport, System.Drawing.Point pixel) => Hit(viewport, pixel).Map(static hit => hit.Map(static found => found.Depth));
+    [Description("The surface shown under a pixel of the view's own area on screen, without drawing the view again")]
+    public static IO<Option<(double Depth, Point3d World)>> Under(RhinoViewport viewport, System.Drawing.Point client)
+        => IO.lift(() => Shown(viewport, viewport.Id, document: 0u, Some(new Rectangle(client, new Size(1, 1))), new rhino_depth_view { client_region = true })
+            .Bind(static reading => reading.Samples(reading.Area.Location)).Map(static hits => hits[0])).OnMainThread;
 
-    public static IO<Option<Point3d>> PointAtClient(RhinoViewport viewport, System.Drawing.Point pixel) => Hit(viewport, pixel).Map(static hit => hit.Map(static found => found.World));
+    // --- [VIEWS]
 
-    private static unsafe IO<Option<(double Depth, Point3d World)>> Hit(RhinoViewport viewport, System.Drawing.Point pixel)
-        => IO.lift(() => Native.Value<rhino_depth_hit>(pixel,
-            hit => HostNative.rhino_depth_client_read((CRhinoViewport*)Interop.NativeNonConstPointer(viewport), pixel, hit), viewport)
-            .Map(static hit => Conversions.Present(DrawnHit(hit.depth), (Depth: (double)hit.depth, World: hit.world)))).OnMainThread;
+    private static Fin<Rectangle> Within(Size frame, Option<Rectangle> region) {
+        Rectangle area = region.IfNone(new Rectangle(System.Drawing.Point.Empty, frame));
+        return Fault.Unless(Viewports.Fits(area, frame) && (long)area.Width * area.Height <= System.Array.MaxLength, RhinoReason.OutOfRange, (frame, region)).Map(_ => area);
+    }
 
-    internal static bool DrawnHit(double depth) => depth is >= 0d and < 1d;
+    private static Fin<(Transform ToWorld, Transform ToCamera)> Unprojected(Transform pixelToWorld, Transform worldToCamera)
+        => Fault.Unless(pixelToWorld.IsValid && worldToCamera.IsValid, RhinoReason.Invalid, (pixelToWorld, worldToCamera)).Map(_ => (pixelToWorld, worldToCamera * pixelToWorld));
 
-    private static IO<Seq<(System.Drawing.Point Pixel, double Depth, Point3d World)>> Sampled(
-        Seq<System.Drawing.Point> pixels, Func<System.Drawing.Point, double> read, Func<double, bool> hit, Func<System.Drawing.Point, double, Point3d> world)
-        => IO.lift(() => pixels.Map(pixel => {
-            double depth = read(pixel);
-            return (Pixel: pixel, Depth: depth, World: hit(depth) ? world(pixel, depth) : Point3d.Unset);
-        }).Strict());
+    private static Fin<(Transform ToWorld, Transform ToCamera)> Unprojected(ViewportInfo camera, Size frame)
+        => Fault.Unless(camera.SetScreenPort(new Rectangle(System.Drawing.Point.Empty, frame), 0, 1), RhinoReason.Invalid, frame)
+            .Bind(_ => Unprojected(camera.GetXform(CoordinateSystem.Screen, CoordinateSystem.World), camera.GetXform(CoordinateSystem.World, CoordinateSystem.Camera)));
 
-    public IO<Seq<(System.Drawing.Point Pixel, double Depth, Point3d World)>> Samples(Seq<System.Drawing.Point> pixels)
-        => IO.lift(() => pixels.Map((pixel, index) => (Pixel: pixel, Index: index)).Find(row => !Area.Contains(row.Pixel)).Match<Fin<Seq<System.Drawing.Point>>>(
-            Some: row => Fault.Of(RhinoReason.OutOfRange, row.Pixel, row.Index), None: () => pixels)).Bind(_samples);
+    private static double[] Measured(Rectangle area, Func<int, int, double> depth) {
+        double[] depths = GC.AllocateUninitializedArray<double>(area.Width * area.Height);
+        for (int index = 0; index < depths.Length; index++)
+            depths[index] = depth(index % area.Width, index / area.Width);
+        return depths;
+    }
+
+    private static bool Drawn(float buffer) => buffer is >= 0f and < 1f;
+
+    private static unsafe Fin<DepthReading> Shown(RhinoViewport viewport, Guid id, uint document, Option<Rectangle> region, rhino_depth_view view) {
+        Transform camera = viewport.GetTransform(CoordinateSystem.World, CoordinateSystem.Camera);
+        return Native.Sent(region, area => Native.Rows<rhino_depth_snapshot, Fin<DepthReading>>(id, snapshot => Decoded(snapshot, camera), rows => {
+            rhino_depth_source source = new() { viewport = id, document = document };
+            rhino_depth_view request = view with { region = area };
+            return HostNative.rhino_depth_read(&source, &request, *rows);
+        })).Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, id))).Bind(identity);
+    }
+
+    private static unsafe Fin<DepthReading> Decoded(rhino_depth_snapshot snapshot, Transform worldToCamera) {
+        Rectangle area = snapshot.area;
+        float* bottomUp = snapshot.bottom_up;
+        return from maps in Unprojected(snapshot.pixel_to_world, worldToCamera)
+               let depths = Measured(area, (x, y) => bottomUp[(area.Height - 1 - y) * area.Width + x] switch {
+                   var buffer when Drawn(buffer) => -(maps.ToCamera.M22 * buffer + maps.ToCamera.M23) / (maps.ToCamera.M32 * buffer + maps.ToCamera.M33),
+                   _ => double.PositiveInfinity,
+               })
+               from picture in snapshot.color is null ? Option<Bitmap>.None : PixelView.Read(*snapshot.color, static color => color.ToBitmap()).Bind(identity).Map(Some)
+               select new DepthReading(new Size(snapshot.pass.frame_width, snapshot.pass.frame_height), area, maps.ToWorld, maps.ToCamera, depths) {
+                   Picture = picture,
+                   Viewport = Some((Guid)snapshot.pass.viewport),
+                   Frame = Some((snapshot.serial, snapshot.pass)),
+               };
+    }
+
+    private static IO<DepthReading> Buffered(RhinoDoc doc, DepthSource.Captured source)
+        => (from row in Viewports.Resolve(doc, source.Viewport)
+            let frame = row.Viewport.Size
+            from area in IO.lift(() => Within(frame, source.Region))
+            from risky in use(static () => new RiskyAction(nameof(ZBufferCapture)))
+            from capture in use(() => new ZBufferCapture(row.Viewport))
+            from staged in EditStage.InPlace<ZBufferCapture>().Apply(capture, source.Steps)
+            from camera in use(() => new ViewportInfo(row.Viewport))
+            from maps in IO.lift(() => Unprojected(camera, frame))
+            from depths in IO.lift(() => {
+                Transform toCamera = camera.GetXform(CoordinateSystem.World, CoordinateSystem.Camera);
+                return Measured(area, (x, y) => Drawn(staged.ZValueAt(area.X + x, area.Y + y)) ? -(toCamera * staged.WorldPointAt(area.X + x, area.Y + y)).Z : double.PositiveInfinity);
+            })
+            select new DepthReading(frame, area, maps.ToWorld, maps.ToCamera, depths) { Viewport = Some(row.Id) }).Bracket().OnMainThread;
+
+    // --- [SCENES]
+
+    private static IO<T> InBackground<T>(Func<CancellationToken, Fin<T>> work)
+        => IO.liftAsync(environment => Task.Run(() => work(environment.Token), environment.Token)).Bind(static made => IO.lift(made));
+
+    private static unsafe IO<DepthReading> Rendered(DepthSource.Computed source)
+        => (from area in IO.lift(() => Within(source.Size, source.Region))
+            from workers in IO.lift(Fault.Unless(source.Workers.ForAll(static count => count > 0) && source.BandsPerWorker > 0, RhinoReason.OutOfRange, (source.Workers, source.BandsPerWorker)))
+            from projection in Scopes.Acquired(IO.lift(() => new ViewportInfo(source.Projection)).OnMainThread)
+            from maps in IO.lift(() => Unprojected(projection, source.Size)).OnMainThread
+            from objects in source.Objects.MapM(static entry => entry.Geometry.IsDocumentControlled
+                ? Scopes.Acquired(Calls.Of(entry.Geometry.Duplicate)).Map(copy => entry with { Geometry = copy })
+                : IO.pure(entry)).OnMainThread
+            from scene in Scopes.Acquired(InBackground(_ => Created(source with { Objects = objects }, projection)),
+                static made => IO.lift(() => HostNative.rhino_depth_scene_destroy((rhino_depth_scene*)made)))
+            from grids in InBackground(token => {
+                Fin<(double[] Depths, uint[]? Ids, uint[]? Triangles)> sampled = Native.Cancelable(stop => Sampled(scene, source, area, stop), token);
+                token.ThrowIfCancellationRequested();
+                return sampled;
+            })
+            select new DepthReading(source.Size, area, maps.ToWorld, maps.ToCamera, grids.Depths) { Ids = Grid(grids.Ids, area), Triangles = Grid(grids.Triangles, area) }).Bracket();
+
+    private static Option<ReadOnlyMemory2D<uint>> Grid(uint[]? values, Rectangle area)
+        => Optional(values).Map(held => new ReadOnlyMemory2D<uint>(held, area.Height, area.Width));
+
+    private static unsafe Fin<nint> Created(DepthSource.Computed computed, ViewportInfo projection)
+        => Native.Value<nint>(computed.Size, scene => {
+            Seq<Seq<Plane>> regions = computed.InwardClippingRegions;
+            Plane[] sides = [.. regions.Bind(static region => region)];
+            rhino_depth_object[] entries = [.. computed.Objects.Map(static entry => new rhino_depth_object {
+                geometry = (ON_Geometry*)Interop.NativeGeometryConstPointer(entry.Geometry),
+                mesh_parameters = (ON_MeshParameters*)entry.Mesh.Map(Native.ConstPointer).IfNone(nint.Zero),
+                id = entry.Id,
+            })];
+            fixed (Plane* planes = sides)
+            fixed (rhino_depth_object* objects = entries) {
+                Seq<nint> offsets = regions.Scan((nint)planes, static (start, region) => start + (nint)region.Count * sizeof(Plane));
+                rhino_depth_region[] clipping = [.. regions.Zip(offsets, static (region, start) => new rhino_depth_region {
+                    planes = (Plane*)start,
+                    plane_count = (nuint)region.Count,
+                })];
+                fixed (rhino_depth_region* clips = clipping) {
+                    return HostNative.rhino_depth_scene_create(
+                        (ON_Viewport*)Interop.NativeNonConstPointer(projection), (uint)computed.Size.Width, (uint)computed.Size.Height,
+                        objects, (nuint)entries.Length, clips, (nuint)clipping.Length, (rhino_depth_scene**)scene);
+                }
+            }
+        }, computed, projection);
+
+    private static unsafe Fin<(double[] Depths, uint[]? Ids, uint[]? Triangles)> Sampled(nint scene, DepthSource.Computed computed, Rectangle area, rhino_cancellation stop) {
+        double[] depths = GC.AllocateUninitializedArray<double>(area.Width * area.Height);
+        uint[]? ids = computed.IncludeIds ? GC.AllocateUninitializedArray<uint>(depths.Length) : null;
+        uint[]? triangles = computed.IncludeTriangles ? GC.AllocateUninitializedArray<uint>(depths.Length) : null;
+        return Native.Value<Unit>(area, _ => {
+            fixed (double* depth = depths)
+            fixed (uint* hits = ids)
+            fixed (uint* faces = triangles) {
+                rhino_depth_request request = new() {
+                    area = area, comparison = (rhino_depth_comparison)computed.Comparison, facing = (rhino_depth_facing)computed.Facing, depths = depth, ids = hits, triangles = faces,
+                    count = (nuint)depths.Length, cancellation = stop, workers = (uint)computed.Workers.IfNone(0), bands_per_worker = (uint)computed.BandsPerWorker,
+                };
+                return HostNative.rhino_depth_scene_sample((rhino_depth_scene*)scene, &request);
+            }
+        }).Map(_ => (Depths: depths, Ids: ids, Triangles: triangles));
+    }
 }

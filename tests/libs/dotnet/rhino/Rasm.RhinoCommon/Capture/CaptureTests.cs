@@ -29,7 +29,7 @@ public sealed class CaptureTests(Fixtures fixtures) {
         FileOutput files = new(OutputFolder.Validated(folder.FullName).ThrowIfFail(), Stem.Validated("proof").ThrowIfFail());
 
         await Expect.FailReasonAsync(RhinoHost.Headless(doc =>
-            Captures.Save(doc, FailingAtTheSecond(Fault.Of(RhinoReason.Unwritable, folder.Name)), new CaptureDestination.Files(files))), RhinoReason.Unwritable);
+            Captures.Save(doc, FailingAtTheSecond(Fault.Of(RhinoReason.Unwritable, folder.Name)), files)), RhinoReason.Unwritable);
 
         Assert.Empty(folder.EnumerateFileSystemInfos());
     }
@@ -37,7 +37,7 @@ public sealed class CaptureTests(Fixtures fixtures) {
     [Fact]
     public async Task ACancelledSecondPictureClosesBothStreamsAndNeverOpensTheThird() {
         Atom<Seq<MemoryStream>> opened = Atom(Seq<MemoryStream>());
-        CaptureDestination.Streams target = new(_ => IO.lift(static () => new MemoryStream()).Bind(stream => opened.SwapIO(held => held.Add(stream)).Map<Stream>(_ => stream)));
+        Func<int, IO<Stream>> target = _ => IO.lift(static () => new MemoryStream()).Bind(stream => opened.SwapIO(held => held.Add(stream)).Map<Stream>(_ => stream));
 
         Error failure = await RhinoHost.Headless(doc => Captures.Save(doc, FailingAtTheSecond(Errors.Cancelled), target)).RequireFailureAsync();
 

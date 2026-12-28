@@ -4,6 +4,9 @@ using System.Numerics;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
@@ -48,32 +51,39 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task LinearLightStaysTheSameWhenTheViewIsShownWithAnotherGamma() {
+    public async Task LightPassesOneAndIsTheSameWhateverGammaTheViewIsShownWith() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
             from staged in Staged(doc, new Size(230, 160))
+            from lamp in use(static () => new Light { LightStyle = LightStyle.WorldDirectional, Direction = -Vector3d.ZAxis, Diffuse = Color.White, Intensity = 50d })
+            from lit in Calls.Accepted(() => doc.Lights.Add(lamp) >= 0)
             let pixel = Pixel(staged.Camera, SteppedScene.OnBlock)
-            from read in Seq(1.4f, 2.2f).MapM(gamma => new ViewportCapture(staged.Target, staged.Camera, DisplayModeDescription.RenderedId) { Style = Some<CaptureStyle>(Shown(gamma)) }
-                .Whole(doc, tile =>
-                    from code in tile.Picture((picture, _) => picture.Row(pixel.Y)[pixel.X * 4 + 1])
-                    from light in tile.Light((samples, tone) => (Green: samples[pixel.Y, pixel.X].Y, tone.Linear))
-                    select (Code: code, light.Green, light.Linear)))
+            from greens in Seq(1.4f, 2.2f).MapM(gamma => new ViewportCapture(staged.Target, staged.Camera, DisplayModeDescription.RenderedId) { Style = Some((Shown(gamma), Option<Guid>.None)) }
+                .Whole(doc, tile => tile.Light((light, _) => light[pixel.Y, pixel.X].Y)))
             from compared in IO.lift(() => {
-                Assert.All(read, static row => Assert.True(row.Linear));
-                Assert.NotEqual(read[0].Code, read[1].Code);
-                Assert.InRange(read[0].Green, 0.02f, 0.98f);
-                Assert.Equal(read[0].Green, read[1].Green, 2.2f / byte.MaxValue);
+                Assert.True(greens[0] > 1f, $"The block sends {greens[0]}");
+                Assert.Equal(greens[0], greens[1], 1e-3f * greens[0]);
             })
             select unit));
 
-        static CaptureStyle Shown(float gamma)
-            => new CaptureStyle.Defined(new DisplayModeDefinition(nameof(ViewportCaptureTests), DisplayModeDescription.RenderedId) {
+        static DisplayModeDefinition Shown(float gamma)
+            => new(nameof(ViewportCaptureTests), DisplayModeDescription.RenderedId) {
                 Style = new ViewportStyle {
                     Workflow = new ViewportWorkflow {
                         Source = DisplayPipelineAttributes.LinearWorkflowUsages.Custom, Colors = true, Textures = true, InputGamma = 2.2f, FrameBuffer = true, OutputGamma = gamma,
                     },
                 },
-            });
+            };
+    }
+
+    [Fact]
+    public async Task WorkWaitingOnTheMainLoopRunsBetweenTwoTilesAndItsEditEndsTheCapture() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        await Expect.FailReasonAsync(RhinoHost.Native(
+            from staged in Staged(doc, new Size(460, 320))
+            from tiles in new ViewportCapture(staged.Target, staged.Camera, DisplayModeDescription.ShadedId) { Tiles = new PictureTiles(new Size(230, 320)) { Border = 0 } }
+                .Read(doc, _ => MainLoop.Post(IO.lift(() => ignore(doc.Objects.AddPoint(Point3d.Origin)))))
+            select tiles), RhinoReason.Mismatched);
     }
 
     [Fact]
@@ -82,9 +92,9 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
         await RhinoHost.RunAsync(RhinoHost.Native(
             from staged in Staged(doc, new Size(120, 80))
             from read in Seq(1, 64).MapM(samples => new ViewportCapture(staged.Target, staged.Camera, DisplayModeDescription.RaytracedId) { Samples = Some(samples) }
-                .Whole(doc, static tile => tile.Light(static (light, tone) => (Variation: Variation(light.ToArray()), Tone: tone))))
+                .Whole(doc, static tile => tile.Light(static (light, taken) => (Variation: Variation(light.ToArray()), Samples: taken))))
             from compared in IO.lift(() => {
-                Assert.Equal(Seq(1, 64).Map(static samples => new CapturedTone(32) { Gamma = Some(1d), Exposure = Some(1d), Samples = Some(samples) }), read.Map(static row => row.Tone));
+                Assert.Equal(Seq(Some(1), Some(64)), read.Map(static row => row.Samples));
                 Assert.True(read[0].Variation > read[1].Variation, $"One sample varies by {read[0].Variation}, 64 samples by {read[1].Variation}");
                 Assert.Equal(Some(DisplayModeDescription.ShadedId), Viewports.Mode(staged.View.ActiveViewport));
             }).OnMainThread

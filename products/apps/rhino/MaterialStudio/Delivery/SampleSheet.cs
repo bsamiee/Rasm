@@ -177,7 +177,7 @@ internal static class SampleSheet {
                 from print in IO.lift(PagePrint.Validated(sheet.Extent, PrintPaper.Of(sheet), DrawingScale.Full, state.Bench.Delivery.Density))
                 from page in Drawn(state, finish, print)
                 from saved in Captures.Save(state.Document, new CaptureOutput.Pdf(IterableNE.singleton(page), new PageText()),
-                    new CaptureDestination.Files(new FileOutput(new OutputFolder.Absolute(file.Folder), new Stem.Literal(stem), FileWriteMode.Overwrite)))
+                    new FileOutput(new OutputFolder.Absolute(file.Folder), new Stem.Literal(stem), FileWriteMode.Overwrite))
                 from shown in FileViewer.Reveal(saved.Map(static row => row.Path).Strict())
                 select shown).Bracket();
     }

@@ -30,12 +30,11 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
             let pixels = points.Map(port.WorldToClient).Map(static at => new System.Drawing.Point((int)at.X, (int)at.Y)).Strict()
             let crop = Rectangle.FromLTRB(pixels[1].X - 2, pixels[0].Y - 2, pixels[0].X + 3, pixels[1].Y + 3)
             let target = new ViewportTarget.Serial(view.RuntimeSerialNumber)
-            from read in DepthReading.Read(doc, cropped ? new DepthSource.Drawn(target, Some(port.Size), Some(crop)) : new DepthSource.Captured(target, []), reading =>
-                from hits in reading.Samples(pixels)
-                from picture in reading.Picture
-                select (Hits: hits, Picture: picture.Map(static drawn => drawn.Size)))
+            from read in DepthReading.Read(doc, cropped ? new DepthSource.Drawn(target, Some(port.Size), Some(crop)) { IncludeColor = true } : new DepthSource.Captured(target, []), reading =>
+                IO.lift(() => reading.Samples(pixels)).Map(hits => (Hits: hits.Somes().Strict(), Picture: reading.Picture.Map(static drawn => drawn.Size))))
             from located in IO.lift(() => {
                 Assert.Equal(cropped ? Some(port.Size) : None, read.Picture);
+                Assert.Equal(points.Count, read.Hits.Count);
                 Assert.All(read.Hits, (hit, index) => {
                     Point2d screen = port.WorldToClient(hit.World);
                     Assert.Equal(points[index].Z, hit.World.Z, doc.ModelAbsoluteTolerance);
@@ -65,14 +64,16 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
     public Task AComputedSceneGivesEachPixelItsPlaceItsObjectAndAShadeFromWhiteNearestToBlack() {
         Seq<System.Drawing.Point> pixels = [new(130, 55), new(70, 95), new(10, 55)];
         return RhinoHost.RunAsync(Computed(reading =>
-            from hits in reading.Samples(pixels)
-            from ids in reading.Ids
-            from gray in use(reading.Grayscale)
+            from hits in IO.lift(() => reading.Samples(pixels))
+            from gray in use(IO.lift(reading.Grayscale))
             from compared in IO.lift(() => {
-                RhinoHost.PointsClose(new Point3d(3.05d, 1.95d, 4d), hits[0].World, ModelGrid.Model.Absolute);
-                RhinoHost.PointsClose(new Point3d(-2.95d, -2.05d, 1d), hits[1].World, ModelGrid.Model.Absolute);
-                Assert.False(hits[2].World.IsValid);
-                Assert.Equal(Some(Seq(73u, 19u)), ids.Map(grid => pixels.Take(2).Map(pixel => grid.Span[pixel.Y - s_crop.Y, pixel.X - s_crop.X]).Strict()));
+                Assert.All([(At: new Point3d(3.05d, 1.95d, 4d), Depth: 16d), (At: new Point3d(-2.95d, -2.05d, 1d), Depth: 19d)], (seen, index) => {
+                    (double depth, Point3d world) = Assert.Single(hits[index].ToSeq());
+                    Assert.Equal(seen.Depth, depth, ModelGrid.Model.Absolute);
+                    RhinoHost.PointsClose(seen.At, world, ModelGrid.Model.Absolute);
+                });
+                Assert.True(hits[2].IsNone);
+                Assert.Equal(Some(Seq(73u, 19u)), reading.Ids.Map(grid => pixels.Take(2).Map(pixel => grid.Span[pixel.Y - s_crop.Y, pixel.X - s_crop.X]).Strict()));
                 Assert.Equal([Color.White.ToArgb(), Color.Black.ToArgb(), Color.Black.ToArgb()], pixels.Map(pixel => gray.GetPixel(pixel.X - s_crop.X, pixel.Y - s_crop.Y).ToArgb()));
             })
             select unit));
@@ -82,7 +83,7 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
     public async Task ThePixelPastTheCropIsRefusedWithItsPlaceInTheList() {
         System.Drawing.Point outside = new(s_crop.Right, s_crop.Top);
 
-        Fault<RhinoReason> refusal = await Expect.FailReasonAsync(Computed(reading => reading.Samples([s_crop.Location, outside])), RhinoReason.OutOfRange);
+        Fault<RhinoReason> refusal = await Expect.FailReasonAsync(Computed(reading => IO.lift(() => reading.Samples(s_crop.Location, outside))), RhinoReason.OutOfRange);
 
         Assert.Equal(Some(1), refusal.Index);
         Assert.Equal(outside, refusal.Subject);
