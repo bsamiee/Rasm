@@ -57,7 +57,8 @@ CASES = frozendict(
     """),
     iterated=dedent("""\
         from collections.abc import Callable, Iterable, Iterator
-        from expression import Option, Result, Some
+        from expression import EffectError, Option, Result, Some
+        import pytest
 
         def traced[**P, R](function: Callable[P, R]) -> Callable[P, R]:
             return function
@@ -79,6 +80,8 @@ CASES = frozendict(
             match found:
                 case Some() as held:
                     print(*held, *found.to_list())
+            with pytest.raises(EffectError):
+                print(*found)
 
         def delegated(found: Option[int]) -> Iterator[int]:
             yield from found  # expect: TRZ117 `found` `Nothing`
@@ -95,6 +98,6 @@ def test_a_misused_result_or_option_reports_where_it_is_declared_or_iterated(unm
     """Text and exception errors report where declared, and an `Option` or `Result` reports where iterated.
 
     Each rejected type reports once at the alias or function stating it, an alias reporting only the types it adds to the alias it specializes, and a function returning a reported alias, the package fault, or a recursive fault union passes.
-    A loop, a star unpacking, and an iterable parameter over an `Option` or `Result` report, and a parameter taking the `Option` itself or a value a pattern narrowed passes.
+    A loop, a star unpacking, and an iterable parameter over an `Option` or `Result` report, and a parameter taking the `Option` itself, a value a pattern narrowed, or an iteration expected to raise passes.
     """
     assert unmatched == ((), ())
