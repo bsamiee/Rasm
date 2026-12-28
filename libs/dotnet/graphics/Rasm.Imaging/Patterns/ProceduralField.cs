@@ -214,6 +214,12 @@ public closed record ProceduralField {
         [Description("Water on the pane, drawn as it is in place of the drops of a storm: height in millimeters, slope to the right and down, and micrometers of fog")] public Option<Picture> Form { get; init; }
     }
 
+    [Description("A scene wetted, flooded or snowed under by a storm. Linear Rec.709")]
+    public sealed record GroundWeather(Skies.GroundWeather Settings, Picture Scene, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : ProceduralField {
+        public Option<Picture> Depth { get; init; }
+        [Description("Share of the weather each place takes, in red")] public Option<Picture> Cover { get; init; }
+    }
+
     [Description("A bolt through places before a camera, over the scene where one is given. Linear Rec.709")]
     public sealed record Bolt(Lightning Settings, Camera Camera, Seq<Vector3> Places) : ProceduralField {
         [Description("Seconds since this flash began")] public double Elapsed { get; init; }
