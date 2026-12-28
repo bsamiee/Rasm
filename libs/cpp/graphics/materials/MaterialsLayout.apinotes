@@ -22,10 +22,8 @@ Tags:
     - { Name: material_contact, EnumKind: CFClosedEnum }
     - { Name: material_bark_part, EnumKind: CFClosedEnum }
 Globals:
-    - { Name: material_light_rig_photographic, SwiftName: material_light_rig.photographic }
-    - { Name: material_light_rig_sunlit, SwiftName: material_light_rig.sunlit }
     - { Name: material_view_face, SwiftName: material_view.face }
     - { Name: material_view_grazing, SwiftName: material_view.grazing }
     - { Name: material_view_close, SwiftName: material_view.close }
     - { Name: material_view_corner, SwiftName: material_view.corner }
-    - { Name: material_shot_quick, SwiftName: material_shot.quick }
+    - { Name: material_sampling_quick, SwiftName: material_sampling.quick }

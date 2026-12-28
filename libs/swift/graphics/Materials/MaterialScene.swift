@@ -3,6 +3,7 @@ public import MaterialsLayout
 internal import MemberwiseInit
 public import Meshes
 @unsafe @preconcurrency public import Metal
+public import OrderedCollections
 public import Rendering
 public import SchedulingLayout
 public import ShadingLayout
@@ -50,9 +51,9 @@ public enum MaterialSurface: Sendable {
 
 @safe public final class Studio: Sendable {
     @MemberwiseInit(.public) public struct Surroundings: Sendable {
-        public var backdrop: metal_studio = unsafe material_light_rig.photographic.backdrop
+        public var backdrop: metal_studio = .photographic
         public var panorama: (any MTLTexture)? = nil
-        public var turn: metal_packed_quaternion = unsafe material_light_rig.photographic.turn
+        public var turn: metal_packed_quaternion = .zero
         public var gain: SIMD3<Float> = SIMD3(repeating: 1)
         public var size: Float = 0
         public var side: UInt32 = 0
@@ -106,9 +107,13 @@ public enum MaterialSurface: Sendable {
             record.emitter = lamp.emitter == nil ? 0 : UInt32(place.emitter + 1)
             return record
         }
-        let rig = try unsafe material_light_rig(
-            lights: arena.buffer(records), light_count: records.count, masks: arena.buffer(masks), mask_count: masks.count, emitters: arena.buffer(emitters), emitter_count: emitters.count, panorama: surroundings.panorama.map(library.opaque),
-            backdrop: surroundings.backdrop, turn: surroundings.turn, gain: packed_float3(surroundings.gain), size: surroundings.size, side: surroundings.side, filtered_side: surroundings.filteredSide)
+        var rig = unsafe material_light_rig()
+        unsafe (rig.lights.first, rig.lights.count) = (arena.buffer(records), UInt32(records.count))
+        unsafe (rig.masks.first, rig.masks.count) = (arena.buffer(masks), UInt32(masks.count))
+        unsafe (rig.emitters.first, rig.emitters.count) = (arena.buffer(emitters), UInt32(emitters.count))
+        unsafe rig.panorama = try surroundings.panorama.map(library.opaque)
+        unsafe (rig.backdrop, rig.turn, rig.gain) = (surroundings.backdrop, surroundings.turn, packed_float3(surroundings.gain))
+        unsafe (rig.size, rig.side, rig.filtered_side) = (surroundings.size, surroundings.side, surroundings.filteredSide)
         return unsafe arena.stored(rig)
     }
 
@@ -122,12 +127,13 @@ public enum MaterialSurface: Sendable {
         try self.init(lamps.map { lamp in Lamp(lamp) }, in: surroundings, library: library)
     }
 
-    public convenience init(photographicIn library: MaterialLibrary) throws(RenderingError) { try unsafe self.init(nil, in: library) }
+    public convenience init(in library: MaterialLibrary) throws(RenderingError) { try unsafe self.init(nil, in: library) }
 
-    public convenience init(sunlitIn library: MaterialLibrary) throws(RenderingError) {
-        let arena = RecordArena()
-        defer { withExtendedLifetime(arena) {} }
-        try unsafe self.init(arena.stored(material_light_rig.sunlit), in: library)
+    public convenience init(_ rig: MaterialLibrary.Preset, in library: MaterialLibrary) throws(RenderingError) {
+        try RenderingError.require(rig.record.count == MemoryLayout<material_light_rig>.size, .parameters)
+        let arena = Arena()
+        defer { withExtendedLifetime((arena, rig)) {} }
+        try unsafe self.init(arena.stored(rig.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: material_light_rig.self) }), in: library)
     }
 
     deinit { withExtendedLifetime(library) { unsafe library.runtime.lighting_destroy(handle) } }
@@ -147,7 +153,7 @@ public enum MaterialSurface: Sendable {
     public var lamps: [metal_light] {
         edits.withLock { _ in
             let rig = unsafe library.runtime.lighting_rig_read(handle)
-            return unsafe Array(UnsafeBufferPointer(start: rig.lights, count: rig.light_count))
+            return unsafe Array(UnsafeBufferPointer(start: rig.lights.first, count: Int(rig.lights.count)))
         }
     }
 
@@ -362,5 +368,7 @@ public enum MaterialSurface: Sendable {
 extension material_view: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension MaterialLibrary {
+    public var rigs: OrderedDictionary<String, Preset> { stages[String(describing: material_light_rig.self)]?.presets ?? [:] }
+
     public func supports(_ method: material_method) -> Bool { withExtendedLifetime(self) { unsafe runtime.method_supports(handle, method) } }
 }

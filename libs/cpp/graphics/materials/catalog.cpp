@@ -106,9 +106,12 @@ auto definition_of(const glz::generic& row) -> std::expected<Definition, Failure
         .stated = &row,
     };
     const auto keep = [&](const glz::generic& parameter) { return parameter_of(made, parameter).transform([&](const material_parameter& held) { made.parameters.push_back(held); }); };
+    const auto read = rows_in(row, "parameters") | std::views::filter([](const glz::generic& parameter) static {
+        return text_in(parameter, "kind") != name_of(material_parameter_kind_picture) || text_in(parameter, "type") == "field_picture_slot";
+    });
     return made.name.empty() ? failure(Cause::invalid, "a listed record needs a name")
            : !role           ? failure(Cause::unsupported, std::format("{} is listed as {}, a role this library does not know", made.name, stated_role))
-                             : each(rows_in(row, "parameters"), keep).transform([&] { return std::move(made); });
+                             : each(read, keep).transform([&] { return std::move(made); });
 }
 
 auto channel_of(std::deque<std::string>& texts, const glz::generic& row) -> material_channel {
