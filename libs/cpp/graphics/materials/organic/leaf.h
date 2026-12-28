@@ -377,7 +377,6 @@ inline auto material_venation::coursed(const Leaf_place blade) const -> Vein_run
     case material_vein_course_forked:
         return forked();
     }
-    return leaving();
 }
 
 inline auto material_venation::sampled(const Surface_location at, const Leaf_place blade) const -> Leaf_net {
