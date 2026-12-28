@@ -18,7 +18,6 @@
 #include <string_view>
 #include <vector>
 
-#include "catch2/string_makers.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.hpp"
@@ -27,6 +26,7 @@
 #include "rhino/values/pixels.h"
 #include "rhino/values/pixels.hpp"
 #include "rhino/values/text.hpp"
+#include "testing/string_makers.hpp"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

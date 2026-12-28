@@ -7,9 +7,9 @@
 #include <cmath>
 #include <limits>
 
-#include "catch2/string_makers.hpp"
 #include "geometry.hpp"
 #include "rhino/modeling/proximity.h"
+#include "testing/string_makers.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

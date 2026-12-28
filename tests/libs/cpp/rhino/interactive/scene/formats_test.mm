@@ -17,8 +17,6 @@
 #include <string_view>
 #include <utility>
 
-#include "catch2/string_makers.hpp"
-#include "rhino/headless_document.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"
@@ -26,6 +24,8 @@
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/text.hpp"
+#include "rhino_host/headless_document.hpp"
+#include "testing/string_makers.hpp"
 
 namespace rhino::interactive::scene {
 

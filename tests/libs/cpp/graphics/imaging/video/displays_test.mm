@@ -9,9 +9,9 @@
 #include <span>
 #include <vector>
 
-#include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
 #include "relief/passes.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/video/tubes.h"

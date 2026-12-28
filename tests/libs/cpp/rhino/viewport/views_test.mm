@@ -7,7 +7,6 @@
 #include <cstdint>
 
 #include "rhino/events/events.h"
-#include "rhino/library_session.hpp"
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/events.h"
@@ -15,6 +14,7 @@
 #include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/realtime.h"
 #include "rhino/viewport/views.h"
+#include "rhino_host/library_session.hpp"
 
 namespace {
 

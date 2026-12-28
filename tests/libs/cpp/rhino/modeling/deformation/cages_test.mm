@@ -15,10 +15,10 @@
 #include <utility>
 
 #include "../geometry.hpp"
-#include "catch2/string_makers.hpp"
 #include "rhino/modeling/deformation/cages.h"
 #include "rhino/modeling/deformation/morphs.h"
 #include "rhino/values/geometry.hpp"
+#include "testing/string_makers.hpp"
 
 namespace {
 

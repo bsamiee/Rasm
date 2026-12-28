@@ -10,8 +10,8 @@
 #include <cstdint>
 #include <limits>
 
-#include "catch2/tolerance.hpp"
 #include "passes.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/relief/exposure.h"

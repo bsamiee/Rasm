@@ -15,11 +15,11 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/lettering.hpp"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/top_view.hpp"
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/registrations.hpp"
 #include "rhino/viewport/displays.hpp"
+#include "rhino_host/top_view.hpp"
 
 namespace rhino::interactive::hosts {
 

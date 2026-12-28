@@ -16,11 +16,11 @@
 #include <variant>
 #include <vector>
 
-#include "catch2/string_makers.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.h"
+#include "testing/string_makers.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

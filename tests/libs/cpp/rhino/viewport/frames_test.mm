@@ -19,9 +19,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/library_session.hpp"
 #include "rhino/session/library.h"
-#include "rhino/top_view.hpp"
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/identities.h"
@@ -29,6 +27,8 @@
 #include "rhino/viewport/depth.h"
 #include "rhino/viewport/drawings.h"
 #include "rhino/viewport/frames.h"
+#include "rhino_host/library_session.hpp"
+#include "rhino_host/top_view.hpp"
 
 namespace {
 

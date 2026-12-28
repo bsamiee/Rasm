@@ -1,8 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include "rhino/headless_document.hpp"
 #include "rhino/interactive/hosts/grips.hpp"
 #include "rhino/values/arguments.hpp"
+#include "rhino_host/headless_document.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

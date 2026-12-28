@@ -11,8 +11,8 @@
 #include <numbers>
 #include <ranges>
 
-#include "catch2/tolerance.hpp"
 #include "passes.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/relief/transport.h"

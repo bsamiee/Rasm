@@ -20,10 +20,10 @@
 #include <utility>
 #include <vector>
 
-#include "catch2/tolerance.hpp"
 #include "graphics/shading/color/blending.h"
 #include "graphics/vector/pictures/picture.h"
 #include "metal/compute_harness.hpp"
+#include "testing/tolerance.hpp"
 
 namespace {
 

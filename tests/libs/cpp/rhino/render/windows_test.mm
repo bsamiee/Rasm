@@ -5,11 +5,11 @@
 #include <bit>
 #include <cstdint>
 
-#include "rhino/library_session.hpp"
 #include "rhino/render/windows.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
+#include "rhino_host/library_session.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
