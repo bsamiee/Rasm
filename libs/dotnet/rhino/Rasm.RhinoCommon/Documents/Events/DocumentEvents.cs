@@ -109,8 +109,7 @@ public static unsafe class DocumentEvents {
     // --- [LIFETIME]
 
     extension(RhinoDoc) {
-        public static Option<RhinoDoc> Live(uint serial)
-            => serial is not 0u && RhinoDoc.FromRuntimeSerialNumber(serial) is { IsClosing: false } open ? Some(open) : None;
+        public static Option<RhinoDoc> Live(uint serial) => Conversions.Document(serial).Filter(static doc => !doc.IsClosing);
     }
 
     extension(RhinoDoc doc) {
@@ -196,7 +195,7 @@ public static unsafe class DocumentEvents {
         static h => RhinoDoc.DocumentPropertiesChanged += h, static h => RhinoDoc.DocumentPropertiesChanged -= h, DocumentSerial);
 
     public static DocumentEvent<(RhinoDoc Document, bool Merge)> ViewsPreparing { get; } = NativeEvents.Of(rhino_event_flags.before_post_read_view_update,
-        static raised => NativeEvents.Opened(raised->document).Map(document => (Document: document, Merge: raised->data.document.merge)),
+        static raised => Conversions.Document(raised->document).Map(document => (Document: document, Merge: raised->data.document.merge)),
         static change => Conversions.Serial(change.Document));
 
     public static DocumentEvent<(Option<RhinoDoc> Document, Option<RhinoDoc> Previous, uint PreviousSerialNumber)> TargetChanged { get; } = Switched(rhino_event_flags.target_doc_changed);
@@ -317,7 +316,7 @@ public static unsafe class DocumentEvents {
                 rhino_layer_deletion_event asked = raised->data.layer_deletion;
                 Span<int> layers = new(asked.layers, checked((int)asked.count));
                 Seq<int> indices = [.. layers];
-                HashSet<int> allowed = NativeEvents.Opened(raised->document).Map(doc => toHashSet(deletable((
+                HashSet<int> allowed = Conversions.Document(raised->document).Map(doc => toHashSet(deletable((
                     doc, indices.Choose(index => Optional(doc.Layers.FindIndex(index))).Strict(), asked.quiet)).Map(static layer => layer.Index))).IfNone([]);
                 indices.Map(index => allowed.Contains(index) ? index : -1).Strict().AsSpan().CopyTo(layers);
                 return rhino_status.done;
@@ -395,7 +394,7 @@ public static unsafe class DocumentEvents {
 
     private static DocumentEvent<(Option<RhinoDoc> Document, Option<RhinoDoc> Previous, uint PreviousSerialNumber)> Switched(rhino_event_flags kind, [CallerMemberName] string label = "")
         => NativeEvents.Of(kind,
-            static raised => Some((Document: NativeEvents.Opened(raised->document), Previous: NativeEvents.Opened(raised->data.document.previous), PreviousSerialNumber: raised->data.document.previous)),
+            static raised => Some((Document: Conversions.Document(raised->document), Previous: Conversions.Document(raised->data.document.previous), PreviousSerialNumber: raised->data.document.previous)),
             static change => change.Document.Bind(static document => Conversions.Serial(document)), label: label);
 
     private static Option<(uint DocumentSerialNumber, Seq<ObjectRevision> Selected, Seq<ObjectRevision> Deselected, Option<int> Cleared)> Selection(

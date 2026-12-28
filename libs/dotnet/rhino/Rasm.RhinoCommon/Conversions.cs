@@ -76,6 +76,8 @@ public static class Conversions {
 
     public static Option<uint> Serial(RhinoDoc? document) => Optional(document).Bind(static value => Present(value.RuntimeSerialNumber));
 
+    internal static Option<RhinoDoc> Document(uint serial) => Present(serial).Bind(static id => Optional(RhinoDoc.FromRuntimeSerialNumber(id)));
+
     // --- [SEQUENCES]
 
     public static Seq<T> Rows<T>(IEnumerable<T?>? rows) => rows is null ? [] : LanguageExt.Seq.createRange(rows).Choose(static row => Optional(row)).Strict();

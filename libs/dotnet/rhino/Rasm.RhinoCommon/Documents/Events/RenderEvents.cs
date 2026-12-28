@@ -39,7 +39,7 @@ public static unsafe class RenderEvents {
     // --- [SETTINGS]
 
     public static DocumentEvent<(RhinoDoc Document, RenderSetting Setting)> SettingsChanged { get; } = NativeEvents.Of(rhino_event_flags.rendering_settings_changed,
-            static raised => NativeEvents.Opened(raised->document).Map(document => (Document: document, Setting: (RenderSetting)raised->data.document.setting)),
+            static raised => Conversions.Document(raised->document).Map(document => (Document: document, Setting: (RenderSetting)raised->data.document.setting)),
             static change => Conversions.Serial(change.Document))
         | Monoid.combine(Seq(
                 Changed(RenderSetting.RenderChannels, static h => RenderChannels.Changed += h, static h => RenderChannels.Changed -= h),
@@ -58,7 +58,7 @@ public static unsafe class RenderEvents {
     // --- [RENDERS]
 
     public static DocumentEvent<(Option<RhinoDoc> Document, Guid Session, bool Succeeded)> Finished { get; } = NativeEvents.Of(rhino_event_flags.rendering_finished,
-        static raised => Some((Document: NativeEvents.Opened(raised->document), Session: raised->data.render.session, Succeeded: raised->data.render.succeeded)),
+        static raised => Some((Document: Conversions.Document(raised->document), Session: raised->data.render.session, Succeeded: raised->data.render.succeeded)),
         static ended => Serial(ended.Document));
 
     public static HostEvent<bool> EngineBusy { get; } = NativeEvents.Of(rhino_event_flags.render_engine_state_changed, static raised => Some(raised->data.render.busy));
@@ -88,42 +88,42 @@ public static unsafe class RenderEvents {
 
     public static DocumentEvent<(Option<RhinoDoc> Document, Guid Content, ContentText Text, string Before, string After)> ContentTextChanged { get; } = NativeEvents.Of(
         rhino_event_flags.content_text_changed,
-        static raised => Some((Document: NativeEvents.Opened(raised->document), Content: raised->data.content.content, Text: (ContentText)raised->data.content.text,
+        static raised => Some((Document: Conversions.Document(raised->document), Content: raised->data.content.content, Text: (ContentText)raised->data.content.text,
             Before: Native.Text(raised->data.content.before), After: Native.Text(raised->data.content.after))),
         static change => Serial(change.Document));
 
     public static DocumentEvent<(Option<RhinoDoc> Document, Guid Editor, Seq<Guid> Contents, Seq<Guid> Editable)> ContentsSelected { get; } = NativeEvents.Of(
         rhino_event_flags.content_selection,
-        static raised => Some((Document: NativeEvents.Opened(raised->document), Editor: raised->data.contents.editor,
+        static raised => Some((Document: Conversions.Document(raised->document), Editor: raised->data.contents.editor,
             Contents: NativeEvents.Rows(raised->data.contents.contents, raised->data.contents.content_count),
             Editable: NativeEvents.Rows(raised->data.contents.editable, raised->data.contents.editable_count))),
         static change => Serial(change.Document));
 
     public static DocumentEvent<(Option<RhinoDoc> Document, Seq<Guid> Contents, bool NameLoaded)> ContentsAddedByUser { get; } = NativeEvents.Of(
         rhino_event_flags.content_added_by_user,
-        static raised => Some((Document: NativeEvents.Opened(raised->document),
+        static raised => Some((Document: Conversions.Document(raised->document),
             Contents: NativeEvents.Rows(raised->data.contents.contents, raised->data.contents.content_count), NameLoaded: raised->data.contents.name_loaded)),
         static change => Serial(change.Document));
 
     public static DocumentEvent<(Option<RhinoDoc> Document, Guid Content, bool Entered)> ContentAutoDeletion { get; } = NativeEvents.Of(
         rhino_event_flags.content_auto_deletion,
-        static raised => Some((Document: NativeEvents.Opened(raised->document), Content: raised->data.content.content, Entered: raised->data.content.entering)),
+        static raised => Some((Document: Conversions.Document(raised->document), Content: raised->data.content.content, Entered: raised->data.content.entering)),
         static change => Serial(change.Document));
 
     public static DocumentEvent<(Option<RhinoDoc> Document, Seq<Guid> ExcludedEngines)> ContentFilterChanged { get; } = NativeEvents.Of(
         rhino_event_flags.content_filter_changed,
-        static raised => Some((Document: NativeEvents.Opened(raised->document),
+        static raised => Some((Document: Conversions.Document(raised->document),
             ExcludedEngines: NativeEvents.Rows(raised->data.contents.excluded_engines, raised->data.contents.excluded_engine_count))),
         static change => Serial(change.Document));
 
     public static DocumentEvent<(Option<RhinoDoc> Document, Guid Content, Guid Group, Guid Previous)> ContentGroupChanged { get; } = NativeEvents.Of(
         rhino_event_flags.content_group_id_changed,
-        static raised => Some((Document: NativeEvents.Opened(raised->document), Content: raised->data.content.content, Group: raised->data.content.group, Previous: raised->data.content.previous_group)),
+        static raised => Some((Document: Conversions.Document(raised->document), Content: raised->data.content.content, Group: raised->data.content.group, Previous: raised->data.content.previous_group)),
         static change => Serial(change.Document));
 
     public static DocumentEvent<(Option<RhinoDoc> Document, Option<Guid> Content, bool Began)> MaterialBlossoming { get; } = NativeEvents.Of(
         rhino_event_flags.content_blossom_begin | rhino_event_flags.content_blossom_end,
-        static raised => Some((Document: NativeEvents.Opened(raised->document), Content: Conversions.Present(raised->data.content.content), Began: raised->kind is rhino_event_flags.content_blossom_begin)),
+        static raised => Some((Document: Conversions.Document(raised->document), Content: Conversions.Present(raised->data.content.content), Began: raised->kind is rhino_event_flags.content_blossom_begin)),
         static change => Serial(change.Document));
 
     public static DocumentEvent<(RhinoDoc Document, RenderSettings.EnvironmentUsage Usage, Option<Guid> Content)> EnvironmentChosen { get; } =
@@ -137,7 +137,7 @@ public static unsafe class RenderEvents {
             .Documented(static change => Conversions.Serial(change.Document));
 
     public static DocumentEvent<(RhinoDoc Document, Guid Mapping)> TextureMappingsChanged { get; } = NativeEvents.Of(rhino_event_flags.texture_mapping_table_changed,
-        static raised => NativeEvents.Opened(raised->document).Map(document => (Document: document, Mapping: raised->data.id)),
+        static raised => Conversions.Document(raised->document).Map(document => (Document: document, Mapping: raised->data.id)),
         static change => Conversions.Serial(change.Document));
 
     public static HostEvent<bool> DisplayUpdating { get; } = NativeEvents.Of(rhino_event_flags.display_update_begin | rhino_event_flags.display_update_ended,
@@ -158,7 +158,7 @@ public static unsafe class RenderEvents {
     // --- [SOURCES]
 
     private static DocumentEvent<RhinoDoc> Documented(rhino_event_flags kind, [CallerMemberName] string label = "")
-        => NativeEvents.Of(kind, static raised => NativeEvents.Opened(raised->document), static document => Conversions.Serial(document), label: label);
+        => NativeEvents.Of(kind, static raised => Conversions.Document(raised->document), static document => Conversions.Serial(document), label: label);
 
     private static Option<uint> Serial(Option<RhinoDoc> document) => document.Bind(static held => Conversions.Serial(held));
 

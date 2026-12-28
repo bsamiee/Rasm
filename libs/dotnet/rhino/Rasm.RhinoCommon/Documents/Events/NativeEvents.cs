@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Events;
-using Rhino;
 
 namespace Rasm.RhinoCommon.Documents.Events;
 
@@ -35,8 +34,6 @@ internal static unsafe class NativeEvents {
     private static rhino_status Raised(void* context, rhino_event* raised) => Native.Dispatch<NativeEntry<rhino_event>>(context, receive => receive(raised));
 
     // --- [FACTS]
-
-    internal static Option<RhinoDoc> Opened(uint serial) => Conversions.Present(serial).Bind(static id => Optional(RhinoDoc.FromRuntimeSerialNumber(id)));
 
     internal static ObjectRevision Revision(rhino_object_revision held) => new(held.id, held.serial);
 
