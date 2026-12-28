@@ -52,7 +52,7 @@
         },
         "reticulated_python": {
             "base": "python",
-            "wrinkles": { "base": "crushed", "lines": { "walls": { "amplitude": 7.09e-5, "wavelength": 0.0017 }, "spacing": 0.0017, "length": 0.005, "aperture": 0.00013, "sheets": 1, "seed": 8, "band": [0.008, 0.0025], "finest": 0.001 }, "steepness": 0.13 },
+            "wrinkles": { "base": "crushed", "lines": { "walls": { "amplitude": 7.09e-5, "wavelength": 0.0017 }, "spacing": 0.0017, "length": 0.005, "aperture": 0.00013, "sheets": 1, "seed": 8, "bands": { "size": 0.0025, "finest": 0.00125, "border": 0.000205, "stretch": 3.2 }, "finest": 0.001 }, "steepness": 0.13 },
             "marking": "reticulated"
         },
         "lizard": {
