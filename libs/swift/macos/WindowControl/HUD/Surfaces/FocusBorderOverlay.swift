@@ -340,7 +340,8 @@ extension FocusBorderConfiguration {
         let primary = primaryColor ?? PerceptualColor(cgColor: NSColor.controlAccentColor.cgColor) ?? PerceptualColor(gamut: .displayP3, linear: SIMD3(0, 0.2, 1))
         let palette = [primary, secondaryColor ?? primary, glowColor ?? primary, PerceptualColor(gamut: .displayP3, linear: SIMD3(1, 1, 1))]
         let mixed = { (shares: SIMD4<Double>) in
-            let light = zip(palette, [shares.x, shares.y, shares.z, shares.w]).reduce(SIMD3<Double>.zero) { sum, part in sum + part.1 * part.0.linear(.displayP3) }
+            let parts: [SIMD3<Double>] = zip(palette, [shares.x, shares.y, shares.z, shares.w]).map { color, share in color.linear(.displayP3) * share }
+            let light: SIMD3<Double> = parts.reduce(.zero) { sum, part in sum + part }
             return PerceptualColor(gamut: .displayP3, linear: light, alpha: primary.alpha, headroom: primary.headroom)
         }
         let halo =
@@ -367,19 +368,22 @@ extension FocusBorderConfiguration {
         let shed = { (line: effect_layer_line, radius: CGFloat) -> effect_layer_line in
             line.with { line in line.glow = radius > 0 ? packed_float3(x: Float(radius / thickness), y: Float(haloExtentMultiplier), z: 1) : packed_float3() }
         }
-        let glow = glowColor.map { color in halo > 0 ? [stroke(shed(line, halo), ColorGradient(colors: [color]))] : [] } ?? []
-        let own = shed(line, glow.isEmpty ? thrown : 0)
-        return thickness > 0 ? [LayerBody(surface: nil, styles: glow + [stroke(own, colors)] + rails(around: window))] : []
+        let glow: LayerStyle? = halo > 0 ? glowColor.map { color in stroke(shed(line, halo), ColorGradient(colors: [color])) } : nil
+        let own = stroke(shed(line, glow == nil ? thrown : 0), colors)
+        let styles: [LayerStyle] = [glow, own].compactMap(\.self) + rails(around: window)
+        return thickness > 0 ? [LayerBody(surface: nil, styles: styles)] : []
     }
 
     private func rails(around window: WindowSnapshot) -> [LayerStyle] {
         let start = Double(min(max(railOffset, 0), 1))
         let isGrouped = tabbedRail && window.tabGroupID != nil && railSpan == 0
-        let end = isGrouped ? 1 : min(max(Double(railOffset + railSpan), start), 1)
+        let end: Double = isGrouped ? 1 : min(max(Double(railOffset + railSpan), start), 1)
         let outline = OverlayOutline(size: window.frame.size, radii: cornerRadii ?? window.cornerRadii)
-        let edges: [(SwiftUI.Edge, Double)?] = [tabbedRail ? (.top, Double(window.frame.width)) : nil, stackedRail && !isGrouped ? (.leading, Double(window.frame.height)) : nil]
+        let isShown: Bool = end > start && railWidth > 0
+        let top: (SwiftUI.Edge, Double)? = isShown && tabbedRail ? (.top, Double(window.frame.width)) : nil
+        let leading: (SwiftUI.Edge, Double)? = isShown && stackedRail && !isGrouped ? (.leading, Double(window.frame.height)) : nil
         let color = (secondaryColor ?? primaryColor).map { color in Color(cgColor: color.cgColor) } ?? .accentColor
-        return (end > start && railWidth > 0 ? edges.compactMap(\.self) : []).map { edge, length -> LayerStyle in
+        return [top, leading].compactMap(\.self).map { edge, length -> LayerStyle in
             var line = effect_layer_line.solid
             (line.part, line.place) = (outline.part(of: edge, over: (start * length)...(end * length)), alignment.side * Float(thickness) / 2)
             line.light *= 1 + hdrBoost
@@ -400,7 +404,8 @@ extension FocusBorderConfiguration {
         let layers = window.frame.isFiniteNonEmpty ? looks.border(window, self) : []
         let radii = (cornerRadii ?? window.cornerRadii).rectangle
         let whole = effect_layer_region(CGRect(origin: .zero, size: window.frame.size), radii: radii)
-        let margin = (layers.map { layer in RegionGroup(whole, layer: layer).spread() }.max() ?? 0) + 2 / scale
+        let thrown: CGFloat = layers.map { layer in RegionGroup(whole, layer: layer).spread() }.max() ?? 0
+        let margin: CGFloat = thrown + 2 / scale
         let canvas = window.frame.insetBy(dx: -margin, dy: -margin).pixelAligned(scale: scale)
         let frame = window.frame.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
         return layers.isEmpty || !canvas.isFiniteNonEmpty ? nil : FocusBorderDrawing(canvas: canvas, frame: frame, radii: radii, layers: layers, frameRate: frameRate, accent: accent)

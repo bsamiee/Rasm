@@ -34,10 +34,11 @@ public enum WindowProxyMode: String, CaseIterable, Codable, Sendable {
     public var vanishes = false
 
     public var edge: SwiftUI.Edge {
-        let way = SIMD2((to.midX - from.midX) / max(from.width, 1), (to.midY - from.midY) / max(from.height, 1))
-        return switch abs(way.x) > abs(way.y) {
-        case true: way.x > 0 ? .trailing : .leading
-        case false: way.y >= 0 ? .bottom : .top
+        let right: CGFloat = (to.midX - from.midX) / max(from.width, 1)
+        let down: CGFloat = (to.midY - from.midY) / max(from.height, 1)
+        return switch abs(right) > abs(down) {
+        case true: right > 0 ? .trailing : .leading
+        case false: down >= 0 ? .bottom : .top
         }
     }
 
@@ -303,11 +304,14 @@ extension WindowTravel {
         let changing = { (frame: CGRect, transition: any PairedTransition, leaving: RegionPicture, arriving: RegionPicture?) in
             RegionGroup(frame: frame.insetBy(dx: -margin, dy: -margin), picture: .change(transition, from: leaving, to: arriving, progress: share), opacity: opacity)
         }
+        let leaves: Bool = share < 0.5
         switch (moves, look.transition, look.way, first, second) {
         case (false, _, _, _, _):
-            return share < 0.5 ? [window(from, first, opacity * (1 - 2 * share))] : vanishes ? [] : [window(to, second, opacity * (2 * share - 1))]
+            let seen: Double = leaves ? 1 - 2 * share : vanishes ? 0 : 2 * share - 1
+            return [leaves ? window(from, first, opacity * seen) : window(to, second, opacity * seen)]
         case (true, let transition?, .handedOver, let first?, let second?):
-            return [changing(from, transition, dressed(from, first), nil)] + (vanishes ? [] : [changing(to, transition, .sheet([]), dressed(to, second))])
+            let (gone, come) = (changing(from, transition, dressed(from, first), nil), changing(to, transition, .sheet([]), dressed(to, second)))
+            return vanishes ? [gone] : [gone, come]
         case (true, .some, .carried, let first?, _):
             let canvas = self.canvas(margin: margin)
             let placed = grown(by: margin).offset(by: CGSize(width: -canvas.minX, height: -canvas.minY))
@@ -316,7 +320,9 @@ extension WindowTravel {
             } ?? []
         case (true, let transition?, .moving, let first?, _) where vanishes: return [changing(frame(at: share), transition, dressed(frame(at: share), first), nil)]
         case (true, let transition?, _, let first?, let second?): return [window(frame(at: share), .change(transition, from: first, to: second, progress: share), opacity)]
-        case (true, _, _, _, _): return [window(frame(at: share), arriving == nil || share < 0.5 ? first : second, vanishes ? opacity * (1 - share) : opacity)]
+        case (true, _, _, _, _): 
+            let (shown, seen): (RegionPicture?, Double) = (arriving == nil || leaves ? first : second, vanishes ? 1 - share : 1)
+            return [window(frame(at: share), shown, opacity * seen)]
         }
     }
 }
@@ -329,7 +335,8 @@ extension WindowProxyStyle {
             .stated(Color(cgColor: shadowColor.cgColor)), radius: 3 * CGFloat(shadowFeather), offset: CGSize(width: CGFloat(shadowOffset.x), height: CGFloat(shadowOffset.y)), opacity: 1
         ).cutOut
         let rim = LayerStyle.stroke(RegionLine(thickness: CGFloat(rimWidth), side: -1), color: .stated(Color(cgColor: rimColor.cgColor)))
-        let layer = LayerBody(surface: nil, styles: (shadowColor.alpha > 0 ? [shadow] : []) + (rimWidth > 0 && rimColor.alpha > 0 ? [rim] : []) + (mode == .edgePeek ? [handle(on: travel)] : []))
+        let styles: [LayerStyle?] = [shadowColor.alpha > 0 ? shadow : nil, rimWidth > 0 && rimColor.alpha > 0 ? rim : nil, mode == .edgePeek ? handle(on: travel) : nil]
+        let layer = LayerBody(surface: nil, styles: styles.compactMap(\.self))
         let (pattern, softness) = (revealPattern ?? RevealPattern(), clampedHUDMetric(feather))
         let (side, softened) = (Float(max(1, min(travel.from.width, travel.from.height))), 2 * softness / (1 + 2 * softness))
         let grain = pattern.grainSize > 0 ? pattern.grainSize / side : nil
@@ -368,7 +375,8 @@ extension WindowProxyStyle {
         case .burn:
             let burn = PictureTransition<FlatGeometry>.burn.with { picture in
                 let (width, ember, light) = (burnEmberWidth, picture.scene.fronts.1, burnColor.linearRGBA(.displayP3))
-                let glow = light * (light.w * (1 + hdrBoost) * ember.emission.max())
+                let gain: Float = light.w * (1 + hdrBoost) * ember.emission.max()
+                let glow: SIMD4<Float> = light * gain
                 (picture.scene.wipe.angle, picture.scene.wipe.roughness) = (heading + .pi, 1 - min(1, clampedHUDMetric(pattern.burnDirectionalShare)))
                 picture.scene.wipe.grain = grain.map { grain in grain * picture.scene.frame.side } ?? picture.scene.wipe.grain
                 picture.scene.fronts.0.ahead = softness

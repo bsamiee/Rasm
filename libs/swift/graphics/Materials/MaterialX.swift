@@ -21,7 +21,7 @@ extension SurfaceGraph.Node {
 
 extension SurfaceGraph {
     var text: String {
-        let ports = [("surfaceshader", surface), ("displacementshader", displacement)].compactMap { name, value in value.map { value in Self.input(name, value) } }
+        let ports = [surface.map { value in Self.input("surfaceshader", value) }, displacement.map { value in Self.input("displacementshader", value) }].compactMap(\.self)
         let stated: [(String, String)] = statement.isEmpty ? [] : [("statement", statement.json)]
         let kinds = stated.map { name, _ in
             Self.element("attributedef", [("name", "AD_\(name)"), ("attrname", name), ("type", "string"), ("value", ""), ("elements", "surfacematerial")])

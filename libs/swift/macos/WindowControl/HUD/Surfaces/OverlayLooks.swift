@@ -29,7 +29,9 @@ struct OverlayOutline {
     let radii: BezelRadii
 
     private func run(to place: Double, of length: Double, _ first: Double, _ last: Double) -> Double {
-        (min(place, first) + max(place - (length - last), 0)) * .pi / 4 + min(max(place - first, 0), max(length - first - last, 0))
+        let turned: Double = min(place, first) + max(place - (length - last), 0)
+        let straight: Double = min(max(place - first, 0), max(length - first - last, 0))
+        return turned * .pi / 4 + straight
     }
 
     func part(of edge: SwiftUI.Edge, over places: ClosedRange<Double>) -> SIMD2<Float> {
@@ -39,12 +41,15 @@ struct OverlayOutline {
             (.leading, height, radii.bottomLeading, radii.topLeading)
         ]
         let lengths = sides.map { side in run(to: side.length, of: side.length, side.first, side.last) }
-        let (whole, index) = (lengths.reduce(0) { total, length in total + length }, sides.firstIndex { side in side.edge == edge } ?? 0)
+        let whole: Double = lengths.reduce(0) { total, length in total + length }
+        let index = sides.firstIndex { side in side.edge == edge } ?? 0
         let side = sides[index]
         let turned = edge == .bottom || edge == .leading ? (side.length - places.upperBound)...(side.length - places.lowerBound) : places
         let held = turned.clamped(to: 0...side.length)
         let ends = (run(to: held.lowerBound, of: side.length, side.first, side.last), run(to: held.upperBound, of: side.length, side.first, side.last))
-        let start = (lengths.prefix(index).reduce(0) { total, length in total + length } + ends.0 - run(to: width / 2, of: width, radii.topLeading, radii.topTrailing)) / whole
+        let before: Double = lengths.prefix(index).reduce(0) { total, length in total + length }
+        let top = run(to: width / 2, of: width, radii.topLeading, radii.topTrailing)
+        let start: Double = (before + ends.0 - top) / whole
         return SIMD2(Float(start - start.rounded(.down)), Float((ends.1 - ends.0) / whole))
     }
 }

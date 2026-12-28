@@ -120,7 +120,8 @@ internal import simd
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         let given: [effect_sky_role: Bool] = [.scene: true, .depth: scene.depth != nil, .aurora: aurora != nil]
         let view = try scene.views(of: frame.pixels, in: frame).seen
-        let isBounded = !scene.readsContent && !(painted + (clouds?.textures ?? [])).contains { picture in picture.source == .content }
+        let clouded: [FieldPicture] = clouds?.textures ?? []
+        let isBounded = !scene.readsContent && !(painted + clouded).contains { picture in picture.source == .content }
         return try isBounded
             ? plan(seen: view, at: frame.context.time, size: frame.pixels, reading: .expected(given.filter { _, isRead in isRead }.keys)) { _, _ in .expected }.reach : .whole
     }

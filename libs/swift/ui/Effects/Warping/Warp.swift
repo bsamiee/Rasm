@@ -145,7 +145,11 @@ public struct Warp: DrawnEffect {
     }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
-        draw(in: frame).refusals + steps.flatMap { step in step.maps(in: frame).flatMap(\.refusals) + ((step as? UnreadEffect)?.refusals(in: frame) ?? []) }
+        let stated = steps.flatMap { step -> [RenderingError.Refusal] in
+            let unread: [RenderingError.Refusal] = (step as? UnreadEffect)?.refusals(in: frame) ?? []
+            return step.maps(in: frame).flatMap(\.refusals) + unread
+        }
+        return draw(in: frame).refusals + stated
     }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {

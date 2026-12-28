@@ -61,7 +61,8 @@ extension Retouch {
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
         let scale = scale(in: frame)
-        return filling(by: scale).refusals + flow.refusals + (search?.scaled(by: scale).refusals ?? [])
+        let sought: [RenderingError.Refusal] = search?.scaled(by: scale).refusals ?? []
+        return filling(by: scale).refusals + flow.refusals + sought
     }
 
     private var marking: Following? {
@@ -104,7 +105,8 @@ extension Retouch {
             case .place, .picture: nil
             }
         }
-        return Array((given + (isCompared ? [-1, 1] : [])).uniqued())
+        let beside: [Int] = isCompared ? [-1, 1] : []
+        return Array((given + beside).uniqued())
     }
 
     private var ahead: Int { max(offsets.max() ?? 0, 0) }

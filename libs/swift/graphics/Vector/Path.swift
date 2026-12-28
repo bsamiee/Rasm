@@ -203,7 +203,8 @@ extension VectorSegment {
     ) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
         let incoming = control - start
         let bend = incoming - (end - control)
-        let turns = [(incoming.x, bend.x), (incoming.y, bend.y)].compactMap { speed, change -> Float? in
+        let ways: [(speed: Float, change: Float)] = [(incoming.x, bend.x), (incoming.y, bend.y)]
+        let turns = ways.compactMap { speed, change -> Float? in
             let (turn, margin): (Float, Float) = (speed / change, 1e-4)
             let isWithin = turn > margin && turn < 1 - margin
             return abs(change) > 1e-6 && isWithin ? turn : nil

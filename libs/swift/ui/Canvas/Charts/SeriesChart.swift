@@ -74,9 +74,10 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, ~Se
     public func reading(of position: Position.PrimitivePlottable, in locale: Locale) -> ChartReading? {
         let text = SeriesText(positions: dimensions.positions, values: dimensions.values, domain: data.positions, locale: locale, calendar: calendar)
         let names = data.names
-        let readings = (data.readings[position] ?? []).map { observation in ChartReading.Entry(name: names[observation.series], text: text.value(observation.value)) }
+        let readings: [ChartReading.Entry] = (data.readings[position] ?? []).map { observation in .init(name: names[observation.series], text: text.value(observation.value)) }
         let missing = LocalizedStringResource("Missing", bundle: .module).resolved(in: locale)
-        let entries = readings + (data.missingSeries[position] ?? []).map { index in ChartReading.Entry(name: data.series[index].name, text: missing) }
+        let absent: [ChartReading.Entry] = (data.missingSeries[position] ?? []).map { index in .init(name: data.series[index].name, text: missing) }
+        let entries = readings + absent
         return switch entries {
         case [] where !data.supplied.contains(position): nil
         case []: ChartReading(heading: text.heading(position), entries: [.init(text: missing)])
@@ -198,7 +199,8 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
             case .at, .after, .value: nil
             }
         }
-        let ends = (stated + (startsAtZero ? [0] : []) + drawn).minAndMax()
+        let base: [Double] = startsAtZero ? [0] : []
+        let ends = (stated + base + drawn).minAndMax()
         return valueDomain ?? ends.map { ends in ends.min...ends.max } ?? 0...1
     }
 

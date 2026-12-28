@@ -77,7 +77,8 @@ internal struct Swirl: Codable, FieldDesign {
         let share = Float(whilePressed ? hand.press : hand.presence)
         let point = SIMD2(Float(hand.normalizedLocation.x), Float(hand.normalizedLocation.y))
         let velocity = SIMD2(Float(hand.velocity.dx), Float(hand.velocity.dy)) / side
-        return drawn + (followsPointer && share > 0 ? [Touch(place: place(point), velocity: velocity, share: share)] : [])
+        let touch = Touch(place: place(point), velocity: velocity, share: share)
+        return followsPointer && share > 0 ? drawn + [touch] : drawn
     }
 
     private func field(_ reading: Reading, of touch: Touch) -> Field {
