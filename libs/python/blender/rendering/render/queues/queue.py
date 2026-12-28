@@ -19,7 +19,7 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.render.execution.renderers import Renderer
-from rasm.render.files.routing import PassRouting
+from rasm.render.files.controls import PassRouting
 from rasm.render.queues.plans import Dispatch, Plan, plan_scenes
 from rasm.render.queues.preferences import Queued, QueuePreferences
 from rasm.render.queues.progress import Observed, QueueState, Refused, REFUSED_DECODER

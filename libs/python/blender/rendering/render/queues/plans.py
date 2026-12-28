@@ -27,7 +27,7 @@ from rasm.records.iterables import grouped
 from rasm.render.cameras.views import camera_cuts
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.sets.members import Members
-from rasm.render.view_layers.selection import used
+from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import NumberKey, OutputName, TextKey
 from rasm.render_jobs.queues.inventory import FixedCamera, Frames, JobCamera, MarkedCamera, Marker
 
@@ -127,7 +127,7 @@ class _Claim(msgspec.Struct, frozen=True, kw_only=True):
     def of(cls, index: int, scope: JobScope, scene: bpy.types.Scene, path: OutputPath, /) -> Self:
         """Reads the paths a scope writes, one for each camera and layer its template tells apart."""
         keys, fixed = path.name.keys, path.name.keys - {TextKey.DATE}
-        layers = tuple(layer.name for layer in used(scene)) if scope.layer is None else (scope.layer,)
+        layers = tuple(layer.name for layer in rendered_layers(scene)) if scope.layer is None else (scope.layer,)
         varied = (tuple((key, name) for name in names) for key, names in ((TextKey.CAMERA, scope.camera.names), (TextKey.LAYER, layers)) if names and key in keys)
         selections = tuple(copy.replace(path.fields, texts={**path.fields.texts, **dict(row)}) for row in product(*varied))
         return cls(

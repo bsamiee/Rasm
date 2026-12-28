@@ -29,7 +29,7 @@ from rasm.render.paths.images import frame_file, written_out
 from rasm.render.queues.plans import JobScope, Plan, ranged, scene_of
 from rasm.render.resolution.regions import Framing
 from rasm.render.view_layers.passes import PassFlags
-from rasm.render.view_layers.selection import layer_of, used
+from rasm.render.view_layers.selection import layer_of, rendered_layers
 from rasm.render_jobs.outputs import Output
 from rasm.render_jobs.queues.inventory import FixedCamera, Job, RenderQueue
 
@@ -144,7 +144,7 @@ def save_job(
     Returns:
         The job with the files it writes, those of its current frame, or the faults of a path or the file.
     """
-    render, layers, origin = scene.render, used(scene), source_file(namespace)
+    render, layers, origin = scene.render, rendered_layers(scene), source_file(namespace)
     counts = tuple(count for layer in layers for count in samples(scene, layer).to_list())
     passes = {flag.path for layer in layers for _, flag in PassFlags.of().every for owner in struct_at(layer, flag.owner).to_list() if flag.read(owner) is True}
 

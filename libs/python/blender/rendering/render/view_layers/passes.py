@@ -34,7 +34,7 @@ from rasm.records.fields import Identifier
 from rasm.records.iterables import reachable
 from rasm.records.names import label
 from rasm.records.transactions import commit
-from rasm.render.view_layers.selection import layer_of, used
+from rasm.render.view_layers.selection import layer_of, rendered_layers
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -282,7 +282,7 @@ def enable_passes(scene: bpy.types.Scene, requests: Iterable[PassRequest], /, *,
 
     def resolved(request: PassRequest) -> Outcome[dict[bpy.types.ViewLayer, frozenset[str]]]:
         met = Equals(descriptor=ENGINE, accepted=tuple(sorted(request.accepted))).check(bpy.context, Some(scene)) if request.accepted else Ok(None)
-        layers = Ok(used(scene)) if request.layer is None else layer_of(scene, request.layer).map(lambda layer: (layer,))
+        layers = Ok(rendered_layers(scene)) if request.layer is None else layer_of(scene, request.layer).map(lambda layer: (layer,))
         return combined(met, layers).map(lambda _, held: dict.fromkeys(held, request.written_by(engine)))
 
     def enabled(found: tuple[dict[bpy.types.ViewLayer, frozenset[str]], ...]) -> Outcome[None]:
@@ -339,7 +339,7 @@ def add_used_passes(scene: bpy.types.Scene, /, *, layers: Iterable[bpy.types.Vie
                 .bind(lightgroups)
             )
 
-        return commit(accumulated(map(update, used(scene) if layers is None else dict.fromkeys(layers))).map(lambda _: None), rollback, scope)
+        return commit(accumulated(map(update, rendered_layers(scene) if layers is None else dict.fromkeys(layers))).map(lambda _: None), rollback, scope)
 
 
 def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterable[bpy.types.ShaderNodeTree]:

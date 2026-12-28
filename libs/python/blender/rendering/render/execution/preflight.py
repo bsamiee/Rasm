@@ -31,7 +31,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.errors import RenderReason
 from rasm.render.paths.templates import OutputPath, SAVED_FILE
 from rasm.render.resolution.regions import Framing
-from rasm.render.view_layers.selection import used
+from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import NumberKey, Output, TextKey
 from rasm.render_jobs.queues.inventory import Frames
 from rasm.render_jobs.workers.processes import reap, spawn
@@ -216,7 +216,7 @@ def preflight(scene: bpy.types.Scene, /, *, framing: Framing | None = None, inte
 
 def templated(path: OutputPath, scene: bpy.types.Scene, frames: Frames, *, layer: str | None) -> Outcome[None]:
     """Accumulates output path faults and missing layer, pass, or frame template fields."""
-    layers = option.of_optional(layer).map(lambda layer: (layer,)).default_with(lambda: tuple(layer.name for layer in used(scene)))
+    layers = option.of_optional(layer).map(lambda layer: (layer,)).default_with(lambda: tuple(layer.name for layer in rendered_layers(scene)))
     keys = path.name.keys
     required = (
         (TextKey.LAYER, len(layers) > 1 and TextKey.LAYER not in keys),

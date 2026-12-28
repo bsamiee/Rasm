@@ -28,7 +28,7 @@ from rasm.compositing.strips import Strips
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import Outcome
 from rasm.render.compositor_effects import Enabled
-from rasm.render.files.routing import RoutingRow
+from rasm.render.files.controls import FileOutputs
 from rasm.render.previews.scene import PreviewScene
 from rasm.render.sets.locks import ENTRY_LOCK_PANEL, ENTRY_LOCKS
 
@@ -62,7 +62,7 @@ class EffectChain(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         leading, trailing = starmap(frozenset[str]().union, (kinds[:forming], kinds[forming:]))
         return SceneEffects(
             phases=self.phases,
-            pinned=(PINNED, Pinned(ownership=RoutingRow.ownership, edge=StackEnd.TAIL, enables=frozenset({Enabled.RENDER}))),
+            pinned=(PINNED, Pinned(ownership=FileOutputs.ownership, edge=StackEnd.TAIL, enables=frozenset({Enabled.RENDER}))),
             borders=(StageBorder(leading=leading, trailing=trailing, description="Scene-linear effects stay ahead of image formation"),),
         )
 

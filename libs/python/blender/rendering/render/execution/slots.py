@@ -42,7 +42,7 @@ from rasm.render.capture.results import RENDERS
 from rasm.render.capture.slots import added_slot
 from rasm.render.execution.render import render_scope, RenderCall
 from rasm.render.execution.renderers import NativeRenderer, Renderer
-from rasm.render.files.routing import PassRouting, RoutingRow
+from rasm.render.files.controls import FileOutputs, PassRouting
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.resolution.controls import FrameSize
 from rasm.render.resolution.overscan import remove_overscan
@@ -116,7 +116,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     presets: ClassVar[Preset[Snapshot]] = Preset(key="render_override", decoder=msgspec.json.Decoder(Snapshot))
     bakes: ClassVar[Preset[Snapshot]] = Preset(key="bake", decoder=msgspec.json.Decoder(Snapshot))
     bake_presets: ClassVar[Menu] = PresetList.settings(bakes, Scenes(), ("render.bake",)).menu()
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (override, RENDER_HISTORY, RENDERS, FrameSize.attachment, *RoutingRow.prerequisites)
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (override, RENDER_HISTORY, RENDERS, FrameSize.attachment, *FileOutputs.prerequisites)
 
     # --- [COMMANDS]
 
@@ -139,7 +139,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def bound(self, addon: Addon) -> Outcome[RenderBinding]:
         """Binds override store, frame size, pass routing, and recovery."""
-        return combined(self.override.bound(addon), RoutingRow.bound(addon)).map(lambda override, routing: RenderBinding(override, routing, RevertibleEdit.of(addon.manifest.id, "render_restore")))
+        return combined(self.override.bound(addon), FileOutputs.bound(addon)).map(lambda override, routing: RenderBinding(override, routing, RevertibleEdit.of(addon.manifest.id, "render_restore")))
 
     def render_slot(self, bound: RenderBinding, call: Call[Launch]) -> Outcome[Finished]:
         """Renders into the chosen slot under temporary scene overrides."""

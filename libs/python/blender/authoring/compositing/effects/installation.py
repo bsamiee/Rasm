@@ -54,7 +54,7 @@ from rasm.render.compositor_effects import add_effect, COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import output_ports, render_layer, render_layers
 from rasm.render.resolution.overscan import render_rasters
 from rasm.render.view_layers.passes import enable_passes, PassRequest
-from rasm.render.view_layers.selection import used
+from rasm.render.view_layers.selection import rendered_layers
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -368,7 +368,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         layer = view_layer.or_else_with(
             lambda: (
                 option
-                .of_optional(next(iter(used(scene)), None))
+                .of_optional(next(iter(rendered_layers(scene)), None))
                 .or_else_with(lambda: NOTHING if request.is_some() else option.of_optional(next(iter(scene.view_layers), None)))
                 .map(lambda held: held.name)
             )

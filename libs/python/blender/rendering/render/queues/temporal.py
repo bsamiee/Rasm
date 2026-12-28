@@ -29,7 +29,7 @@ from rasm.render.execution.replay import COLOR_PASS, LayerPasses, MOTION_PASS, P
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.queues.plans import JobScope, Plan, ranged, scene_of
 from rasm.render.resolution.regions import Framing
-from rasm.render.view_layers.selection import layer_of, used
+from rasm.render.view_layers.selection import layer_of, rendered_layers
 from rasm.render_jobs.outputs import NumberKey
 from rasm.render_jobs.queues.inventory import Frames, JobCamera
 
@@ -139,7 +139,7 @@ def temporal_layers(scene: bpy.types.Scene, scope: JobScope, frames: Frames, /) 
             lambda _: not render.use_sequencer or not any(strip.left_handle <= frames.end and strip.right_handle > frames.start for strip in strips),
             lambda _: Fault.of(Reason.UNMET, scene, member="temporal render without active video sequencer output"),
         )
-        .bind(lambda _: Ok(used(scene)) if scope.layer is None else layer_of(scene, scope.layer).map(lambda layer: (layer,)))
+        .bind(lambda _: Ok(rendered_layers(scene)) if scope.layer is None else layer_of(scene, scope.layer).map(lambda layer: (layer,)))
         .filter_with(bool, lambda _: Fault.of(Reason.ABSENT, scene, member="temporal view layer"))
     )
 

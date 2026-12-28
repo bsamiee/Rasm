@@ -38,7 +38,7 @@ from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.render.execution.preflight import file_audit, Preflight, preflight, templated
 from rasm.render.execution.renderers import NativeRenderer, Renderer
-from rasm.render.files.routing import RoutingRow
+from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.queues.plans import Dispatch, JobScope, Plan, PLAN_DECODER, ranged, scene_of, usual_frames
 from rasm.render.queues.preferences import Queued, QueuePreferences
@@ -128,7 +128,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     def bound(self, addon: Addon) -> Outcome[Dispatcher]:
         """Binds dispatcher to identity stores, render sets, routing, render, planning, and queue preference."""
-        return combined(self.sets.bound(addon), RoutingRow.bound(addon), QueueRun.record.attachment.bound(addon)).map(
+        return combined(self.sets.bound(addon), FileOutputs.bound(addon), QueueRun.record.attachment.bound(addon)).map(
             lambda sets, routing, run: Dispatcher(addon, QUEUES[addon], sets, routing, run, self.render, self.planning, self.preparing.or_else(self.planning), self.preference, self.temporal)
         )
 
@@ -200,7 +200,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers queue state, render sets, framing, output routing, and the renderer."""
-        return (self.record, QUEUES, *self.sets.prerequisites, FrameSize.attachment, *RoutingRow.prerequisites, *self.render.prerequisites)
+        return (self.record, QUEUES, *self.sets.prerequisites, FrameSize.attachment, *FileOutputs.prerequisites, *self.render.prerequisites)
 
     def declarations(self, addon: Addon) -> Outcome[Declarations]:
         """Registers commands and the queue observation started after each registration and file load."""

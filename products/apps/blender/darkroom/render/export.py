@@ -35,7 +35,7 @@ from rasm.render.delivery.deliverables import Delivery
 from rasm.render.delivery.exports import Export
 from rasm.render.delivery.mattes import ids_export, matte_layering
 from rasm.render.execution.slots import RenderSlots
-from rasm.render.files.routing import RoutingRow
+from rasm.render.files.controls import FileOutputs
 from rasm.render.formats import FORMATS
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.resolution.controls import FrameSize
@@ -78,7 +78,7 @@ def _tiff_layers(_addon: Addon, context: bpy.types.Context) -> Iterable[str | Li
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-passes: Final = RoutingRow()
+passes: Final = FileOutputs()
 layers: Final = LayerControls()
 exports: Final = Export(selected=lambda addon, context: HISTORY[addon].selected(context).map(snd), layering=(effect_chain.stack_editor.layering, matte_layering))
 slots: Final = RenderSlots(render=effect_chain.render)

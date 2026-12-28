@@ -41,7 +41,7 @@ from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.render.view_layers.collections import Extent, restrict_collection, RESTRICTIONS, split_layers
 from rasm.render.view_layers.freestyle import Freestyle, LINE_STYLES
-from rasm.render.view_layers.selection import colors, layer_listing, layer_of, LAYER_TAG, LayerTag, Palette, rename_layers, render_alone, Role, SATURATION, spread, used, VALUE
+from rasm.render.view_layers.selection import colors, layer_listing, layer_of, LAYER_TAG, LayerTag, Palette, rename_layers, render_alone, rendered_layers, Role, SATURATION, spread, VALUE
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -208,7 +208,7 @@ def view_layer_paste(call: Call[Pasting]) -> Outcome[OperatorResult]:
             case PasteScope.ACTIVE:
                 return (active,)
             case PasteScope.USED:
-                return used(scene)
+                return rendered_layers(scene)
             case PasteScope.ALL:
                 return tuple(scene.view_layers)
 
@@ -296,7 +296,7 @@ def freestyle_copy(call: Call) -> Outcome[OperatorResult]:
     """Copy active layer Freestyle settings and line sets to other used layers."""
 
     def copied(scene: bpy.types.Scene, active: bpy.types.ViewLayer) -> Outcome[OperatorResult]:
-        others = tuple(layer for layer in used(scene) if layer != active)
+        others = tuple(layer for layer in rendered_layers(scene) if layer != active)
         return Freestyle.read(active).bind(lambda held: spread(held, others, Freestyle.read, operator.eq, partial(_freestyle_written, call.addon), "Used view layers match Freestyle settings"))
 
     return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer)).bind(copied)

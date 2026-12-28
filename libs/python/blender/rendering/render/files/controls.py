@@ -41,7 +41,7 @@ from rasm.render.files.nodes import render_layer
 from rasm.render.files.passes import FileSocket, FileSplit, PASS_FILES, PassFiles, reconcile_passes, sources, VectorSpace
 from rasm.render.paths.templates import OutputPath, Outputs, ScenePaths
 from rasm.render.view_layers.passes import CryptomatteKind, Derived, EMISSION, ENVIRONMENT, Family, LightSlot, lobe_group, named_entities, OCCLUSION, PassFlags, Recolor, Recoloring
-from rasm.render.view_layers.selection import colors, layer_listing, LAYER_TAG, LayerTag, Role, used
+from rasm.render.view_layers.selection import colors, layer_listing, LAYER_TAG, LayerTag, rendered_layers, Role
 from rasm.render_jobs.outputs import Output
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -107,7 +107,7 @@ class PassPreset(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
-    """`RoutingRow` bound to an add-on, with the settings its files come from."""
+    """`FileOutputs` bound to an add-on, with the settings its files come from."""
 
     addon: Addon
     routing: Attached[Routing]
@@ -121,6 +121,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
     def chosen(self, layer: bpy.types.ViewLayer) -> PassFiles:
         """Returns what the settings of a layer state."""
         routing, tag = self.routing.struct(layer), self.layers.struct(layer)
+        color = tag.color.from_scene_linear_to_srgb()
         return PassFiles(
             split=FileSplit[routing.split],
             nuke=routing.nuke,
@@ -131,12 +132,12 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
             ids=enum_flag(CryptomatteKind, routing.ids),
             data=Role[tag.role] is Role.DATA,
             outputs={row.name: Output[row.output] if row.use_output else None for row in routing.files},
-            color=tag.color.from_scene_linear_to_srgb()[:],
+            color=(color.r, color.g, color.b),
         )
 
     def reconciled(self, scene: bpy.types.Scene, path: Outcome[OutputPath]) -> Outcome[bool]:
         """Brings the files of every layer that renders to its settings."""
-        return reconcile_passes(scene, {layer.name: self.chosen(layer) for layer in used(scene)}, path, self.addon.manifest.id)
+        return reconcile_passes(scene, {layer.name: self.chosen(layer) for layer in rendered_layers(scene)}, path, self.addon.manifest.id)
 
     def placed(self, scene: bpy.types.Scene, path: OutputPath) -> Outcome[OutputPath]:
         """Stores path as the scene's render path, then reconciles routing to it."""
@@ -193,10 +194,10 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
         def applied(_addon: Addon, value: PassPreset, layer: bpy.types.ViewLayer) -> Outcome[object]:
             return combined(value.flags.apply(layer).outcome, value.routing.apply(self.routing.struct(layer)).outcome).outcome
 
-        return layer_listing(msgspec.structs.replace(RoutingRow.presets, stock={name: stock(enabled, totals, derived) for name, enabled, totals, derived in recipes}), captured, same, applied)
+        return layer_listing(msgspec.structs.replace(FileOutputs.presets, stock={name: stock(enabled, totals, derived) for name, enabled, totals, derived in recipes}), captured, same, applied)
 
 
-class RoutingRow(msgspec.Struct, frozen=True):
+class FileOutputs(msgspec.Struct, frozen=True):
     """Controls for authoring view layer pass files and presets."""
 
     key: ClassVar[Identifier] = ROUTING.key
@@ -300,14 +301,14 @@ def unlisted(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[FileSock
 
         return routing.held(scene).map(from_tree).default_value(Ok(()))
 
-    return combined(RoutingRow.bound(addon), context_member(context, bpy.types.ViewLayer), context_member(context, bpy.types.Scene)).bind(searched)
+    return combined(FileOutputs.bound(addon), context_member(context, bpy.types.ViewLayer), context_member(context, bpy.types.Scene)).bind(searched)
 
 
 @Operator.of()
 def passes_update(call: Call) -> Outcome[OperatorResult]:
     """Reconcile scene pass routing and File Output nodes."""
     return (
-        combined(RoutingRow.bound(call.addon), context_member(call.context, bpy.types.Scene))
+        combined(FileOutputs.bound(call.addon), context_member(call.context, bpy.types.Scene))
         .bind(lambda row, scene: row.reconciled(scene, ScenePaths.path(call.addon, scene)))
         .map(lambda _: Finished())
     )
@@ -352,4 +353,4 @@ def pass_file_add(call: Call[bpy.types.PropertyGroup]) -> Outcome[OperatorResult
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RoutingRow"]
+__all__ = ["FileOutputs"]

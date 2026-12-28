@@ -66,8 +66,8 @@ SATURATION: Final = 0.7
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def used(scene: bpy.types.Scene) -> tuple[bpy.types.ViewLayer, ...]:
-    """Returns scene layers with `use` on, in list order."""
+def rendered_layers(scene: bpy.types.Scene) -> tuple[bpy.types.ViewLayer, ...]:
+    """Returns the view layers a render of the scene includes, in list order."""
     return tuple(layer for layer in scene.view_layers if layer.use)
 
 
@@ -140,7 +140,7 @@ def layer_listing[T: msgspec.Struct](
         preset=preset,
         current=current,
         apply=lambda addon, context, value: context_member(context, bpy.types.Scene).bind(
-            lambda scene: spread(value, used(scene), captured, same, partial(applied, addon), f"Used view layers of {scene.name} match preset")
+            lambda scene: spread(value, rendered_layers(scene), captured, same, partial(applied, addon), f"Used view layers of {scene.name} match preset")
         ),
         matches=lambda addon, context, values: current(addon, context).map(lambda held: tuple(same(held, value) for value in values)),
     )
@@ -163,4 +163,4 @@ LAYER_TAG: Final = Attachment(key="layer", form=LayerTag, owner=bpy.types.ViewLa
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["rename_layers", "render_alone", "used"]
+__all__ = ["rename_layers", "render_alone", "rendered_layers"]

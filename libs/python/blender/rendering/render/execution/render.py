@@ -27,7 +27,7 @@ from rasm.records.iterables import reachable
 from rasm.render.execution.replay import engined, LayerPasses, PassSource, replaying, ScenePasses
 from rasm.render.files.written import movie_files, native_files, node_files, Written
 from rasm.render.resolution.regions import Framing, RenderRegion
-from rasm.render.view_layers.selection import layer_of, used
+from rasm.render.view_layers.selection import layer_of, rendered_layers
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -212,7 +212,7 @@ def render_scope(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[Outco
 
         def chosen(_: object) -> Outcome[tuple[bpy.types.ViewLayer, ...]]:
             alone = bpy.context.view_layer if settings.use_single_layer else None
-            return accumulated(layer_of(scene, name) for name in call.layers) if call.layers is not None else Ok(used(scene) if alone is None else (alone,))
+            return accumulated(layer_of(scene, name) for name in call.layers) if call.layers is not None else Ok(rendered_layers(scene) if alone is None else (alone,))
 
         yield completed(values.apply(owner, scope=scope).required(owner) for owner, values in call.values).bind(chosen).bind(layered).bind(held)
 

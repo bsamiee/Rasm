@@ -37,7 +37,7 @@ from rasm.render.execution.render import framed_region, render, RenderCall, rend
 from rasm.render.execution.replay import COLOR_PASS, EnginePass, LayerPasses, MOTION_PASS, ScenePasses, stored_layers, StoredTile, Tile
 from rasm.render.resolution.regions import Framing
 from rasm.render.view_layers.passes import enable_passes, PassRequest
-from rasm.render.view_layers.selection import layer_of, used
+from rasm.render.view_layers.selection import layer_of, rendered_layers
 from rasm.render_jobs.queues.inventory import tile_regions
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -110,7 +110,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
         framing = Framing.of(scene.render)
         (_, tall), window = framing.bounds
         left, bottom, width, height = window.xbegin, tall - window.yend, window.width, window.height
-        reach = max(self.overlap, DENOISER_REACH if any(_denoises(scene, layer) and _cycles(layer, "use_pass_shadow_catcher") for layer in used(scene)) else 0)
+        reach = max(self.overlap, DENOISER_REACH if any(_denoises(scene, layer) and _cycles(layer, "use_pass_shadow_catcher") for layer in rendered_layers(scene)) else 0)
 
         def grown(x: int, y: int, across: int, up: int) -> tuple[int, int, int, int]:
             west, south = max(x - reach, 0), max(y - reach, 0)
@@ -169,7 +169,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _layer_names(scene: bpy.types.Scene, /) -> tuple[str, ...]:
-    return tuple(layer.name for layer in used(scene))
+    return tuple(layer.name for layer in rendered_layers(scene))
 
 
 def _border(pixels: tuple[int, int, int, int], size: tuple[int, int], /) -> Rectangle:
@@ -197,7 +197,7 @@ def _joins(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /) -> bool:
 
 def _keep_noisy(scope: ExitStack, scene: bpy.types.Scene, /) -> Outcome[None]:
     noisy = {"cycles.use_denoising": False, "cycles.denoising_store_passes": True}
-    return accumulated(write(layer, noisy, scope=scope) for layer in used(scene) if _joins(scene, layer)).map(lambda _: None)
+    return accumulated(write(layer, noisy, scope=scope) for layer in rendered_layers(scene) if _joins(scene, layer)).map(lambda _: None)
 
 
 def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...], /) -> Outcome[ScenePasses]:
@@ -228,7 +228,7 @@ def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...],
 
         return accumulated(map(cleaned, views)).map(replaced)
 
-    return accumulated(map(finished, used(scene))).map(dict[str, LayerPasses])
+    return accumulated(map(finished, rendered_layers(scene))).map(dict[str, LayerPasses])
 
 
 def _as_noisy(tile: Tile, /) -> Tile:
@@ -332,7 +332,7 @@ def capture_passes(
                 .bind(lambda files: Ok(path) if files else Error(Fault.of(Reason.FAILED, scene, path, member="a file of the render")))
             )
 
-    chosen = Ok(used(scene)) if layers is None else accumulated(layer_of(scene, name) for name in layers)
+    chosen = Ok(rendered_layers(scene)) if layers is None else accumulated(layer_of(scene, name) for name in layers)
     return chosen.bind(lambda held: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).bind(lambda space: captured(held, space)))
 
 

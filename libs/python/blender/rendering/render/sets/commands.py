@@ -24,7 +24,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.transactions import commit
 from rasm.render.execution.engines import samples
 from rasm.render.sets.members import Category, Form, Members, MemberScope, Owner, OWNERSHIP
-from rasm.render.view_layers.selection import used
+from rasm.render.view_layers.selection import rendered_layers
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -220,7 +220,7 @@ def render_set_convert(members: Members, call: Call[Converting]) -> Outcome[Oper
                     return members.copies(context).bind(layered)
                 case Form.COPIES:
                     return members.source(context).bind(
-                        lambda source: accumulated(transferred_scene(members, rollback, source, layer) for layer in used(source)).bind(lambda names: committed(names, source, ()))
+                        lambda source: accumulated(transferred_scene(members, rollback, source, layer) for layer in rendered_layers(source)).bind(lambda names: committed(names, source, ()))
                     )
 
     return context_member(context, bpy.types.WindowManager).bind(switch)

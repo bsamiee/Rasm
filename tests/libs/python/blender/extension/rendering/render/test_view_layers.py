@@ -13,7 +13,7 @@ from rasm.datablocks.rna.enums import enum_flag
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.links import endpoints
 from rasm.records.faults import Reason
-from rasm.render.files.routing import RoutingRow
+from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.view_layers.controls import LayerControls
 from rasm.render.view_layers.passes import enable_passes, Family, PassFlags, PassRequest
@@ -98,10 +98,10 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     assert "denoising_store_passes" in flag_ids
     assert "denoising_pass_use_albedo_roughness_weighting" not in flag_ids
 
-    routing_row = RoutingRow()
+    outputs = FileOutputs()
     paths_ext = ScenePaths()
-    active = registered((paths_ext, routing_row))
-    routing = settled(RoutingRow.bound(active))
+    active = registered((paths_ext, outputs))
+    routing = settled(FileOutputs.bound(active))
     layer = scene.view_layers[0]
     layer_routing = routing.routing.struct(layer)
     scene.render.engine = "BLENDER_EEVEE"
