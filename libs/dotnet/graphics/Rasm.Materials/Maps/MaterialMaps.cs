@@ -129,7 +129,7 @@ public sealed record MaterialMaps {
                select Holding(shared, [.. stated.Filter(property => property.Channel.Derived || !shared.Includes(property)).AsParallel().Select(property => Covering(property).With(part.Covering(property)))]);
     }
 
-    [Description("Finished maps side by side on a larger raster, each in its window, which maps without a plane fill evenly. Where none lies a property takes the mean of the parts, as a far view averages it in, and an identity names nothing")]
+    [Description("Finished maps side by side on a larger raster, each in its window, which maps without a plane fill evenly. A later one lies over an earlier one. Where none lies a property takes the mean of the parts, as a far view averages it in, and an identity names nothing")]
     public static Fin<MaterialMaps> Laid(PixelExtent extent, MapPlacement placement, Seq<(Rectangle Window, MaterialMaps Part)> parts) {
         Seq<MaterialMaps> laid = parts.Map(row => new MaterialMaps(extent, row.Window, row.Part.Values, toSeq(row.Part.Planes).Map(plane => plane.At(extent, row.Window.Location)).Strict(), placement)).Strict();
         return from first in laid.Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(parts)))
