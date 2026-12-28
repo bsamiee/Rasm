@@ -69,6 +69,12 @@ public:
         return held.has_value();
     }
 
+    auto hold(const DisplayAttrsMgrListDesc& mode, const CDisplayPipelineAttributes& attributes) -> std::expected<void, values::Rhino_error> {
+        return values::require(mode.SaveProfile(CRhinoDisplayAttrsMgr::ProfileSection(), *this), values::Rhino_error::declined).transform([&] {
+            rows_.insert_or_assign(Key{.section = {}, .entry = L"Name"}, ON_wString{attributes.EnglishName()});
+        });
+    }
+
     auto read(const rhino_rows& receiver) const -> std::expected<void, values::Rhino_error> {
         values::Text_rows texts;
         return values::traverse(rows_, [&texts](const auto& row) {
@@ -311,21 +317,20 @@ namespace {
 auto read_rows(const DisplayAttrsMgrListDesc& mode, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     return attributes_of(mode).and_then([&](const CDisplayPipelineAttributes& attributes) {
         Mode_profile profile{attributes.Id()};
-        return values::require(mode.SaveProfile(CRhinoDisplayAttrsMgr::ProfileSection(), profile), values::Rhino_error::declined).and_then([&] { return profile.read(receiver); });
+        return profile.hold(mode, attributes).and_then([&] { return profile.read(receiver); });
     });
 }
 
 auto overlay_rows(const DisplayAttrsMgrListDesc& mode, const rhino_uuid& id, std::span<const rhino_mode_row> rows) -> std::expected<DisplayAttrsMgrListDesc, values::Rhino_error> {
     DisplayAttrsMgrListDesc defaults{mode};
     return attributes_of(defaults).and_then([&](CDisplayPipelineAttributes& basis) {
-        const auto* const section = CRhinoDisplayAttrsMgr::ProfileSection();
         Mode_profile profile{basis.Id()};
-        return values::require(defaults.SaveProfile(section, profile), values::Rhino_error::declined).and_then([&] { return profile.write(rows); }).and_then([&](std::optional<int> lights) {
+        return profile.hold(defaults, basis).and_then([&] { return profile.write(rows); }).and_then([&](std::optional<int> lights) {
             auto preserved = std::move(basis.m_Lights);
             basis.m_Lights.Empty();
             const Runtime_appearance runtime{basis};
             return values::filled(mode, values::Rhino_error::mismatched, [&](DisplayAttrsMgrListDesc& held) {
-                held.LoadProfile(section, profile, defaults);
+                held.LoadProfile(CRhinoDisplayAttrsMgr::ProfileSection(), profile, defaults);
                 held.m_bProfilePersistent = mode.m_bProfilePersistent;
                 const auto complete = [&](CDisplayPipelineAttributes& loaded) {
                     const auto keep = [&] {
