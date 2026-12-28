@@ -266,7 +266,7 @@
             },
             "gelatin": { "size_spread": 0.4, "cloud_density": 0.04, "inhibitor_reach": 11.0 },
             "development": "ecn2",
-            "middle_exposure": 0.0,
+            "middle_exposure": -1.59,
             "balance": 3200.0,
             "image": "exposed",
             "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "fitted", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
@@ -341,7 +341,7 @@
             },
             "gelatin": { "size_spread": 0.4, "cloud_density": 0.04, "inhibitor_reach": 11.0 },
             "development": "ecn2",
-            "middle_exposure": 0.0,
+            "middle_exposure": -1.29,
             "balance": 5500.0,
             "image": "exposed",
             "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "fitted", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
@@ -415,7 +415,7 @@
             },
             "gelatin": { "size_spread": 0.4, "cloud_density": 0.04, "inhibitor_reach": 11.0 },
             "development": "c41",
-            "middle_exposure": 0.0,
+            "middle_exposure": -1.44,
             "balance": 5500.0,
             "image": "exposed",
             "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "estimated", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
@@ -489,7 +489,7 @@
             },
             "gelatin": { "size_spread": 0.4, "cloud_density": 0.04, "inhibitor_reach": 11.0 },
             "development": "c41",
-            "middle_exposure": 0.0,
+            "middle_exposure": -0.84,
             "balance": 5500.0,
             "image": "exposed",
             "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "estimated", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
@@ -562,7 +562,7 @@
             },
             "gelatin": { "size_spread": 0.4, "cloud_density": 0.3, "inhibitor_reach": 9.0 },
             "development": "e6",
-            "middle_exposure": 0.0,
+            "middle_exposure": -0.99,
             "balance": 5500.0,
             "image": "unexposed",
             "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "fitted", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
@@ -623,7 +623,7 @@
             "support": { "thickness": 125.0, "index": 1.48, "antihalation": 1.6, "density": { "shortest": 0.3, "interval": 0.6, "count": 2, "values": [0.17, 0.17] } },
             "gelatin": { "size_spread": 0.4, "cloud_density": 0.3, "inhibitor_reach": 7.0 },
             "development": "k14",
-            "middle_exposure": 0.0,
+            "middle_exposure": -0.81,
             "balance": 5500.0,
             "image": "unexposed",
             "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "estimated", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
@@ -694,7 +694,7 @@
             "support": { "thickness": 100.0, "index": 1.64, "antihalation": 0.4, "density": { "shortest": 0.3, "interval": 0.6, "count": 2, "values": [0.15, 0.15] } },
             "gelatin": { "size_spread": 0.4, "cloud_density": 0.3, "inhibitor_reach": 9.0 },
             "development": "e6",
-            "middle_exposure": 0.0,
+            "middle_exposure": -0.6,
             "balance": 5500.0,
             "image": "unexposed",
             "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "estimated", "inhibition": "chosen", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
@@ -729,7 +729,7 @@
             "support": { "thickness": 125.0, "index": 1.48, "antihalation": 0.3, "density": { "shortest": 0.3, "interval": 0.6, "count": 2, "values": [0.32, 0.32] } },
             "gelatin": { "size_spread": 0.4, "cloud_density": 0.6, "inhibitor_reach": 8.0 },
             "development": "d76",
-            "middle_exposure": 0.0,
+            "middle_exposure": -1.6,
             "balance": 5500.0,
             "image": "exposed",
             "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "fitted", "inhibition": "chosen", "optics": "estimated", "development": "fitted", "reciprocity": "fitted" }
@@ -989,7 +989,7 @@
             },
             "gelatin": { "size_spread": 0.5, "cloud_density": 0.02, "inhibitor_reach": 12.0 },
             "development": { "seconds": 180.0, "temperature": 294.15, "activation": 6000.0, "still": 1.0, "push_step": 0.3, "speed_gain": 0.1 },
-            "middle_exposure": 0.0,
+            "middle_exposure": -1.78,
             "balance": 5500.0,
             "image": "unexposed",
             "evidence": { "sensitivity": "estimated", "dyes": "estimated", "curve": "estimated", "grain": "estimated", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
