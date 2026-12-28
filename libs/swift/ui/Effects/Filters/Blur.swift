@@ -24,6 +24,7 @@ public import SwiftUI
     public var edge: imaging_blur_edge = .normalize
 
     public var appliesLimit: Bool { true }
+    public var drivers: EffectDriver { opening.drawing?.drivers ?? [] }
 
     private func record(in frame: EffectFrame, share: Double = 1) -> imaging_blur {
         let radius = SIMD2(frame.points(radius), frame.points(across ?? radius)) * share

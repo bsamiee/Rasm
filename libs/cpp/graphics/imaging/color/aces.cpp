@@ -20,8 +20,8 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr double reference{imaging_aces_reference};
-constexpr double hues{imaging_aces_hues};
+constexpr auto reference = double{imaging_aces_reference};
+constexpr auto hues = double{imaging_aces_hues};
 constexpr metal_working_gamut acescg{
     .to_xyz = {.c0 = {0.6624541811F, 0.2722287168F, -0.0055746495F}, .c1 = {0.1340042065F, 0.6740817658F, 0.0040607335F}, .c2 = {0.1561876870F, 0.0536895174F, 1.0103391003F}},
     .from_xyz = {.c0 = {1.6410233797F, -0.6636628587F, 0.0117218943F}, .c1 = {-0.3248032942F, 1.6153315917F, -0.0082844420F}, .c2 = {-0.2364246952F, 0.0167563477F, 0.9883948585F}}
@@ -61,7 +61,7 @@ auto rendered(double peak, const metal_working_gamut& limit) -> Aces_rendering {
     constexpr double field = 5.0 * reference;
     constexpr double background = 20.0;
     constexpr double surround = 0.59;
-    constexpr double contrast{imaging_aces_contrast};
+    constexpr auto contrast = double{imaging_aces_contrast};
     constexpr float chroma = 4.0F * 100.0F * 43.0F * 0.9F;
     const double k = 1.0 / std::pow(field + 1.0, 4.0);
     const double adaptation = (0.2 * k * field) + (0.1 * (1.0 - k) * (1.0 - k) * std::cbrt(field));

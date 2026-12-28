@@ -698,8 +698,8 @@ auto render_bands(const rhino_depth_scene& scene, const rhino_depth_request& req
     const auto drain = [&] {
         std::ranges::for_each(std::views::indices(count), [&](std::size_t) {
             const auto band = next.fetch_add(1UZ, std::memory_order_relaxed);
-            std::ranges::for_each(borrowed(band < count ? &outcomes[band] : nullptr),
-                [&](std::expected<void, values::Rhino_error>& outcome) { outcome = values::unpooled_catch(values::outcome_of, [&] { return render(band); }); });
+            auto* const outcome = band < count ? &outcomes[band] : nullptr;
+            std::ranges::for_each(borrowed(outcome), [&](std::expected<void, values::Rhino_error>& held) { held = values::unpooled_catch(values::outcome_of, [&] { return render(band); }); });
         });
     };
     const auto& work = drain;

@@ -6,19 +6,25 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <iterator>
 #include <memory>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "data/outcomes/traversal.hpp"
 #include "graphics/emulation/formats.hpp"
+#include "graphics/emulation/image.hpp"
 #include "graphics/emulation/kernel.hpp"
 #include "graphics/imaging/pixel_format.h"
+#include "graphics/materials/catalog.hpp"
+#include "graphics/materials/library.h"
 #include "graphics/materials/library.hpp"
+#include "graphics/materials/loss.h"
+#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "layouts.hpp"
 
 #pragma clang assume_nonnull begin
@@ -73,7 +79,7 @@ auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::s
         std::size_t size;
     };
 
-    static const auto layouts = [] {
+    [[clang::no_destroy]] static const auto layouts = [] {
         material_layouts sizes{};
         emulation::Bindings bindings{};
         bindings.buffers.front() = &sizes;
@@ -129,8 +135,7 @@ auto texel_bytes(MTLPixelFormat format) -> std::size_t {
         .value_or(0U);
 }
 
-auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value, MTLTextureType type) const -> bool {
-    static_cast<void>(usage);
+auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage, MTLDataType value, MTLTextureType type) const -> bool {
     const auto placed = [&] {
         const auto& memory = texture.object()->memory();
         const auto width = texture.object()->occupied().width;
@@ -144,9 +149,9 @@ auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::size_t 
     return texture != nil ? id<MTLTexture>{texture.object()->view(first, count, 0U, channels)} : id<MTLTexture>{};
 }
 
-auto fill(id<MTLTexture> texture, std::span<const std::byte> texels) -> void {
-    const auto length = texels.size() / texture.height;
-    std::ranges::for_each(std::views::enumerate(level_rows(texture, length)), [&](const auto& entry) {
+auto fill(id<MTLTexture> texture, std::span<const std::byte> texels, std::size_t from) -> void {
+    const auto length = texture.width * texel_bytes(texture.pixelFormat);
+    std::ranges::for_each(std::views::enumerate(level_rows(texture, length) | std::views::drop(from) | std::views::take(texels.size() / length)), [&](const auto& entry) {
         const auto& [row, into] = entry;
         std::ranges::copy(texels.subspan(static_cast<std::size_t>(row) * length, length), into.begin());
     });

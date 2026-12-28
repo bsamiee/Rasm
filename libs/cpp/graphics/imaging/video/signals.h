@@ -134,7 +134,7 @@ typedef struct SUBJECT(tone) Video_decoder {
 
 typedef struct SUBJECT(motion) Video_transport {
     float head_step PARAMETER(parameter_unit_second, -3e-5F, 3e-5F, "Time a line jumps by where one head takes over from the other, which stretched tape gives back over the field");
-    float head_lines PARAMETER(parameter_unit_one, 0.0F, 2048.0F, "Lines before the end of a field where one head takes over from the other, at any height of the picture") USUAL(0.0F, 20.0F);
+    float head_lines PARAMETER(parameter_unit_one, 0.0F, 2048.0F, "Lines above the end of the picture where one head takes over from the other, at any height of it") USUAL(0.0F, 20.0F);
     float head_bow PARAMETER(parameter_unit_second, -3e-5F, 3e-5F, "Time lines lean the other way in the middle of a pass, as where the guide that presses tape to the heads stands wrong")
         USUAL(-1e-5F, 1e-5F);
     float switch_sway PARAMETER(parameter_unit_one, 0.0F, 2048.0F, "Deviation in lines of the place where the heads change, as with a servo that hunts") USUAL(0.0F, 40.0F);
@@ -160,7 +160,10 @@ typedef struct SUBJECT(age) Video_tape {
     float deviation PARAMETER(parameter_unit_hertz, 0.0F, 1e8F, "Swing of the luma carrier from black to white, 0 for no tape") USUAL(5e5F, 5e6F);
     float emphasis PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Boost of fine luma before recording, less 1");
     float emphasis_time PARAMETER(parameter_unit_second, 1e-8F, 1e-4F, "Time constant of that boost");
-    float clip PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Boosted level the recorder clips at, which smears bright edges, 0 without limit");
+    float clip PARAMETER(parameter_unit_one,
+        0.0F,
+        16.0F,
+        "Boosted level the recorder clips at, which smears bright edges. Dark edges clip below the tip of sync, by two thirds of what passes above white. 0 without limit");
     float carrier_noise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tape noise over the recorded carrier, which gives fine luma noise and near 1 clicks") USUAL(0.005F, 0.1F);
     float chroma_noise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color noise on a good track") USUAL(0.002F, 0.03F);
     float hue_noise PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Deviation of hue from line to line");

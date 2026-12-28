@@ -53,6 +53,15 @@ internal struct DrawnPicture: PictureSource {
     }
 }
 
+internal enum PictureUse {
+    case picture(_ encoding: metal_pixel_encoding? = nil)
+    case swatch(_ encoding: metal_pixel_encoding? = nil)
+    case map(atAnySize: Bool = false)
+    case labels
+    case integers
+    case table
+}
+
 internal struct PicturePart: Sendable {
     var area = SIMD4<Float>(0, 0, 1, 1)
     var texels = Data()
@@ -138,15 +147,30 @@ extension FieldPicture {
         }
     }
 
-    fileprivate func numbers(in frame: EffectFrame) throws(RenderingError) -> (texels: Data, width: Int, height: Int)? {
+    internal var drivers: EffectDriver {
+        switch source {
+        case .made(let reading as FieldReading): reading.drivers
+        case .content, .texture, .file, .image, .made: []
+        }
+    }
+
+    internal func rows(in frame: EffectFrame) throws(RenderingError) -> (texels: [SIMD4<Float>], columns: Int)? {
+        try frame.grids.flatMap { _ throws(RenderingError) in try numbers(in: frame, within: 1 << 14) }.map { held in
+            (texels: unsafe held.texels.withUnsafeBytes { bytes in unsafe Array(bytes.bindMemory(to: SIMD4<Float>.self)) }, columns: held.width)
+        }
+    }
+
+    fileprivate func numbers(in frame: EffectFrame, within most: Int = PackedPictures.mostTexels) throws(RenderingError) -> (texels: Data, width: Int, height: Int)? {
         switch (source, frame.grids) {
         case (.made(let reading as FieldReading), let grids?):
             let grid = try grids.grid(of: reading, in: frame)
             return (grid.texels, grid.width, grid.height)
-        case (.made, _), (.content, _), (.texture, _), (.file, _), (.image, _): return try numbers(within: PackedPictures.mostTexels)
+        case (.made, _), (.content, _), (.texture, _), (.file, _), (.image, _): return try numbers(within: most)
         }
     }
 }
+
+extension Sequence<FieldPicture> { internal var drivers: EffectDriver { EffectDriver(map(\.drivers)) } }
 
 extension [FieldPicture?] {
     internal var shared: (picture: FieldPicture?, refusal: RenderingError?) {
@@ -197,27 +221,30 @@ extension PassGraph {
         }
     }
 
-    internal mutating func texture(
-        of picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, over textures: EffectTextures, in frame: EffectFrame
-    ) throws(RenderingError) -> (any MTLTexture)? {
-        try picture.map { picture throws(RenderingError) in
-            let whole =
-                try picture.source == .content
-                ? textures.content() : picture.texture(on: textures.destination.device) { made throws(RenderingError) in try standing(for: made, in: textures, of: frame) }
-            let held = try picture.part.map { part throws(RenderingError) in try cut(whole, to: part) } ?? whole
-            let given = metal_pixel_encoding(space: picture.source == .content ? frame.context.destination.stored(in: held.pixelFormat) : .extendedLinearSRGB)
-            switch encoding {
-            case let wanted? where picture.holds == .color && (given.encoding != wanted.encoding || given.alpha != wanted.alpha):
-                let colored = try effectTexture(like: held, format: held.pixelFormat.working, label: "Effects.Picture")
-                try encode(ImagePresentation.copy(held, into: colored, color: .init(from: given, to: wanted)))
-                return colored
-            case .some, nil: return held
-            }
+    internal mutating func opened(
+        _ picture: FieldPicture, as encoding: metal_pixel_encoding? = nil, over textures: EffectTextures, in frame: EffectFrame
+    ) throws(RenderingError) -> any MTLTexture {
+        let whole =
+            try picture.source == .content
+            ? textures.content() : picture.texture(on: textures.destination.device) { made throws(RenderingError) in try standing(for: made, in: textures, of: frame) }
+        let held = try picture.part.map { part throws(RenderingError) in try cut(whole, to: part) } ?? whole
+        let given = metal_pixel_encoding(space: picture.source == .content ? frame.context.destination.stored(in: held.pixelFormat) : .extendedLinearSRGB)
+        switch encoding {
+        case let wanted? where picture.holds == .color && (given.encoding != wanted.encoding || given.alpha != wanted.alpha):
+            let colored = try effectTexture(like: held, format: held.pixelFormat.working, label: "Effects.Picture")
+            try encode(ImagePresentation.copy(held, into: colored, color: .init(from: given, to: wanted)))
+            return colored
+        case .some, nil: return held
         }
     }
 
     internal mutating func texture(
-        laying picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, atAnySize isFree: Bool = false, sampling: field_sampling = .linear, over textures: EffectTextures, in frame: EffectFrame
+        of picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, over textures: EffectTextures, in frame: EffectFrame
+    ) throws(RenderingError) -> (any MTLTexture)? { try picture.map { picture throws(RenderingError) in try opened(picture, as: encoding, over: textures, in: frame) } }
+
+    internal mutating func texture(
+        laying picture: FieldPicture?, as encoding: metal_pixel_encoding? = nil, atAnySize isFree: Bool = false, sampling: field_sampling = .linear, over textures: EffectTextures,
+        in frame: EffectFrame
     ) throws(RenderingError) -> (any MTLTexture)? {
         let light = metal_pixel_encoding(space: frame.context.working(for: textures.source ?? textures.destination))
         return try texture(of: picture, as: encoding ?? light, over: textures, in: frame).map { held throws(RenderingError) in
@@ -233,9 +260,24 @@ extension PassGraph {
     }
 
     internal mutating func textures<Role: Hashable>(
-        laying pictures: [Role: FieldPicture?], as encoding: metal_pixel_encoding? = nil, over textures: EffectTextures, in frame: EffectFrame
+        of pictures: [Role: FieldPicture?], over textures: EffectTextures, in frame: EffectFrame, as use: (Role) -> PictureUse = { _ in .picture() }
     ) throws(RenderingError) -> [Role: any MTLTexture] {
-        try pictures.mapValues { picture throws(RenderingError) in try texture(laying: picture, as: encoding, over: textures, in: frame) }.compactMapValues(\.self)
+        try pictures.compactMapKeyedValues { role, picture throws(RenderingError) -> (any MTLTexture)? in
+            switch use(role) {
+            case .picture(let encoding): try texture(laying: picture, as: encoding, over: textures, in: frame)
+            case .swatch(let encoding): try texture(of: picture, as: encoding, over: textures, in: frame)
+            case .map(let isFree): try texture(laying: picture?.holding(.data), atAnySize: isFree, over: textures, in: frame)
+            case .labels: try texture(laying: picture?.holding(.data), sampling: .nearest, over: textures, in: frame)
+            case .integers: try integers(of: picture, over: textures, in: frame)
+            case .table: try texture(of: picture?.holding(.data), over: textures, in: frame)
+            }
+        }
+    }
+
+    private mutating func integers(of picture: FieldPicture?, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> (any MTLTexture)? {
+        let held = try texture(of: picture?.holding(.data), over: textures, in: frame)
+        try RenderingError.require(held?.pixelFormat.laid == nil, .pixelFormat(.r32Uint))
+        return held
     }
 
     private mutating func cut(_ picture: any MTLTexture, to part: CGRect) throws(RenderingError) -> any MTLTexture {

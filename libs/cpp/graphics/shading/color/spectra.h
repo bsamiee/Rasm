@@ -107,6 +107,8 @@ struct Band_spectrum {
     template <typename Spectrum>
     static auto sampled(const Spectrum& spectrum) -> Band_spectrum;
 
+    auto operator()(const Wavelengths at) const -> float4;
+
     auto color(const Band_spectrum light = 1.0F) const -> float3;
 
     auto metamerism() const -> float4;
@@ -813,6 +815,11 @@ template <typename Spectrum>
 inline auto Band_spectrum::sampled(const Spectrum& spectrum) -> Band_spectrum {
     const auto read = [&](const float4 band) { return spectrum(Wavelengths{band_places.x + band_places.y * band, 0.0F}); };
     return {read(float4(0.0F, 1.0F, 2.0F, 3.0F)), read(float4(4.0F, 5.0F, 6.0F, 7.0F))};
+}
+
+inline auto Band_spectrum::operator()(const Wavelengths at) const -> float4 {
+    const metal::array<float, metal_spectral_bands> readings{{shorter.x, shorter.y, shorter.z, shorter.w, longer.x, longer.y, longer.z, longer.w}};
+    return spectral_curve(&readings[0], metal_spectral_bands, float2(band_places), at);
 }
 
 inline auto Band_spectrum::color(const Band_spectrum light) const -> float3 {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -8,6 +9,11 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#else
+#include <stddef.h>
+#include <stdint.h>
+
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,7 +31,48 @@ typedef struct SUBJECT(light) effect_caustics {
 
 static_assert(sizeof(effect_caustics) == 80U && alignof(effect_caustics) == 16U && __builtin_offsetof(effect_caustics, focusing) == 64U);
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+typedef struct SUBJECT(light) effect_light_net {
+    float lines PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Bright lines across the short side of the picture") USUAL(2.0F, 16.0F);
+    float gain PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Light of the lines over that around them, less 1") USUAL(0.0F, 1.0F);
+    float bending PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest the water moves what lies under it, over the short side") USUAL(0.0F, 0.02F);
+    float speed PARAMETER(parameter_unit_radian_per_second, -1024.0F, 1024.0F, "Way the widest wave runs, a whole turn from one crest to the next") USUAL(0.0F, 3.0F) SUBJECT(motion);
+    float heading PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction that wave runs in, from the right toward the bottom") USUAL(-3.1415927F, 3.1415927F) SUBJECT(motion);
+    float turbulence PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Wavelengths by which the lines wander") USUAL(0.0F, 1.0F) SUBJECT(variation);
+    float dispersion PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share by which blue is bent farther than green, and red less. 0.01 for water") USUAL(0.0F, 0.1F);
+    packed_float3 tint TINT("Color of the light in the lines");
+    uint32_t seed SEED("Draw of the waves and of how the lines wander");
+} effect_light_net;
+
+typedef struct effect_light_net_scene {
+    effect_light_net net;
+    double seconds MEANING("Time of the picture");
+    packed_float4 margin MEANING("Pixels the whole picture runs on past the part drawn: left, top, right and bottom, below 0");
+    shading_color_encoding encoding MEANING("How both pictures are stored");
+} effect_light_net_scene;
+
+typedef enum __attribute__((enum_extensibility(closed))) effect_light_net_role : uint32_t {
+    effect_light_net_role_picture MEANING("What lies under the water, in the net of its light"),
+    effect_light_net_role_scene MEANING("What lies under the water, which the caller gives")
+} effect_light_net_role;
+
+static_assert(sizeof(effect_light_net) == 44U && alignof(effect_light_net) == 4U && __builtin_offsetof(effect_light_net, tint) == 28U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] MEANING("Draws the net of light that waves throw on the ground under them, over a picture of that ground") size_t effect_light_net_plan(
+    const effect_light_net_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#if defined(__cplusplus)
+}
+#endif
+
+#else
 
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_caustics& record, const Layer_site<Layer> at) -> float4 {

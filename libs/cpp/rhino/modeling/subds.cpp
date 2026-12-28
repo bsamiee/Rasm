@@ -164,7 +164,8 @@ auto separate_report(const ON_SimpleArray<ON_SubDComponentPtrPair>& separated, c
             return start != end && candidate && original.contains(*candidate) ? std::optional{index_of(*candidate)} : std::nullopt;
         };
         std::ranges::for_each(vertices_of(edge), [&](const ON_SubDVertex& vertex) {
-            std::ranges::for_each(original.contains(vertex) ? std::nullopt : added.add(vertex), [&](rhino_component_index fresh) { report.append(change_of(fresh, origin(vertex))); });
+            const auto unseen = original.contains(vertex) ? std::nullopt : added.add(vertex);
+            std::ranges::for_each(unseen, [&](rhino_component_index fresh) { report.append(change_of(fresh, origin(vertex))); });
         });
     };
     std::ranges::for_each(separated, [&](const ON_SubDComponentPtrPair& pair) {

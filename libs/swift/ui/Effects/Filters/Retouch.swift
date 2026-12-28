@@ -45,7 +45,13 @@ extension Retouch {
 
     public var drivers: EffectDriver {
         let masks = [source, marking].compactMap(\.self).map { mask in Varying(1, follows: mask).drivers }
-        return offsets.isEmpty ? EffectDriver(masks) : .clock.union(EffectDriver(masks))
+        let given = donors.flatMap { donor -> [FieldPicture?] in
+            switch donor {
+            case .picture(let picture, _, let motion): [picture, motion]
+            case .frame, .place: []
+            }
+        }
+        return EffectDriver(masks + [given.compactMap(\.self).drivers, offsets.isEmpty ? [] : .clock])
     }
 
     public var appliesLimit: Bool { ahead > 0 }
@@ -184,7 +190,7 @@ extension Retouch {
         of light: any MTLTexture, by search: imaging_defects?, _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> (shown: Shot, beside: [Int: Shot]) {
         let (ahead, room) = (ahead, ahead + behind + 2)
-        let (kept, last, share) = try textures.session.led(by: lead).evolve(
+        let run = try textures.session.staged { stage in stage.shift -= lead }.evolve(
             Self.self, for: room, over: [light.width, light.height], clock: clock, to: frame.context.time + lead, retakes: true, decidedBy: { _ in Pass.Plan.Past(pictures: room - 1) }, into: &graph,
             make: { allocator throws(RenderingError) in
                 try (0..<room).map { _ throws(RenderingError) in
@@ -195,9 +201,9 @@ extension Retouch {
             },
             step: { kept, step, graph throws(RenderingError) in
                 let marks = try holes(of: light, by: search, textures, in: frame.at(step.time), into: &graph)
-                try graph.encode(ImagePresentation.copy(light, into: kept[step.index % room].picture) + [.copy(from: marks, to: kept[step.index % room].holes)])
+                return try ImagePresentation.copy(light, into: kept[step.index % room].picture) + [.copy(from: marks, to: kept[step.index % room].holes)]
             })
-        let newest = last.index - (share > 0 ? 0 : 1)
+        let (kept, newest) = (run.state, run.last.index - (run.share > 0 ? 0 : 1))
         let index = max(newest - ahead, 0)
         let shown = Shot(picture: kept[index % room].picture, holes: try holes(of: kept[index % room].picture, by: search, textures, in: frame, into: &graph))
         try graph.encode(.copy(from: shown.holes, to: kept[index % room].holes))

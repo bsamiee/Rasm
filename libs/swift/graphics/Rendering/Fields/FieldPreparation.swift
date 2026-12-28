@@ -27,14 +27,12 @@ internal import simd
         let isOwn: Bool = extent == self.extent
         let start: SIMD2<Float> = isOwn ? SIMD2(corner.x, corner.y) : .zero
         let way: SIMD2<Float> = isOwn ? SIMD2(across.x, across.y) : .zero
-        let (right, below): (packed_float3, packed_float3) = (packed(across * repeats.x), packed(down * repeats.y))
+        let (right, below): (packed_float3, packed_float3) = (packed_float3(across * repeats.x), packed_float3(down * repeats.y))
         let open: Float = Float(max(0, shutter))
         return field_grid(
-            origin: packed(middle), across: packed(steps.0), down: packed(steps.1), inward: packed(steps.2), extent: extent, corner: start, along: way, right: right, below: below, stretch: 1,
+            origin: packed_float3(middle), across: packed_float3(steps.0), down: packed_float3(steps.1), inward: packed_float3(steps.2), extent: extent, corner: start, along: way, right: right, below: below, stretch: 1,
             time: Float(time), shutter: open, block: 0)
     }
-
-    private func packed(_ vector: SIMD3<Float>) -> packed_float3 { packed_float3(x: vector.x, y: vector.y, z: vector.z) }
 }
 
 public struct FieldTarget: Sendable {
@@ -79,7 +77,7 @@ extension Pass {
     ) throws(RenderingError) -> (pass: Self, isMoving: Bool) {
         let roots = targets.map { target in AuthoredRecord(UInt32.zero, [.field(target.field, at: \.self)]) }
         let record = roots.dropFirst().reduce(roots[0]) { record, root in record.followed(by: root) }
-        let lowered = try Result { () throws(FieldRefusal) in try record.lowered(under: conditions) }.mapError { refusal in RenderingError(refusal) }.get()
+        let lowered = try record.lowered(under: conditions)
         try RenderingError.require(!lowered.readsContent, .requiredInput)
         let device = targets[0].texture.device
         let pictures = try lowered.pictures.map { picture throws(RenderingError) in
@@ -108,27 +106,5 @@ extension field_picture_form {
         case .layers: .type2DArray
         case .volume: .type3D
         }
-    }
-}
-
-// --- [REFUSALS]
-
-extension RenderingError {
-    package init(_ refusal: FieldRefusal) {
-        let (reason, message): (Refusal.Reason, String) =
-            switch refusal.cause {
-            case .type: (.unknown, "No evaluator knows the type of this field")
-            case .order: (.circular, "A field reads itself, or a control names a row that is not there")
-            case .steps: (.unfit, "The fields take more steps than one chain holds, so this one has to be prepared as a picture")
-            case .places: (.unfit, "The fields hold more results at once than a chain has places for, so this one has to be prepared as a picture")
-            case .record: (.invalid, "The rows of this field cannot be made, for reason \(refusal.reason) at entry \(refusal.entry), part \(refusal.part)")
-            case .list: (.unfit, "Row \(refusal.part) of a list follows this field, which varies from place to place")
-            case .distribution: (.missing, "A knot stands at a share of the surface, and this field has not been measured")
-            case .picture: (.missing, "A figure of this shape is read from a picture, and none is given or it is a volume")
-            case .visits: (.unfit, "This scatter asks a point to visit more places than it can, so elements would go missing. A wider spacing, smaller elements or fewer layers pass")
-            case .capacity: (.unfit, "The lowered fields outgrew the room measured for them")
-            case .none, .memory: (.missing, "No memory was left to lower the fields")
-            }
-        self = .refused(Refusal(reason, at: refusal.field?.record.name, stating: message))
     }
 }

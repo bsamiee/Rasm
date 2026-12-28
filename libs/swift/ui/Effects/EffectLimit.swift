@@ -15,13 +15,12 @@ public import ShadingLayout
     public var keepsReach: Bool = false
 }
 
-public struct Limited<Base: Effect>: Effect {
+public struct Limited<Base: Effect>: EffectGroup {
     public var base: Base
     public var limit: EffectLimit
 
     public var drivers: EffectDriver { base.drivers.union(limit.mix.drivers) }
-    public var authoredColors: [EffectColor] { base.authoredColors }
-    public var degradesOnReduceTransparency: Bool { base.degradesOnReduceTransparency }
+    public var parts: [any Effect] { [base] }
     public var withoutFlashes: Self { Self(base: base.withoutFlashes, limit: limit) }
     public var withoutTransparency: Self { Self(base: base.withoutTransparency, limit: limit) }
 
@@ -62,8 +61,6 @@ extension EffectLimit {
 extension Limited: Equatable where Base: Equatable {}
 
 extension Limited: SurfaceEffect, InlineSurfaceEffect, DrawnEffect where Base: DrawnEffect {
-    public var resolvesOverTime: Bool { base.resolvesOverTime }
-
     public func draw(in frame: EffectFrame) -> EffectDraw { base.draw(in: frame).limited(by: limit) }
 
     public func draws(in frame: EffectFrame) -> [EffectDraw] { limit.mix.follows?.field.readsContent == true ? [draw(in: frame)] : base.draws(in: frame).map { draw in draw.limited(by: limit) } }
@@ -92,8 +89,6 @@ extension EffectPass {
 
 extension Limited: ComputeEffect where Base: ComputeEffect {
     public var appliesLimit: Bool { base.appliesLimit }
-
-    public func sourceTime(at time: Double) -> Double { base.sourceTime(at: time) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()

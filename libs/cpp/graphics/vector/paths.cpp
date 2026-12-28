@@ -14,7 +14,10 @@
 
 namespace {
 
+using graphics::vector::conic;
+using graphics::vector::cubic;
 using graphics::vector::Cubic;
+using graphics::vector::line;
 using graphics::vector::met;
 using graphics::vector::Projective;
 
@@ -108,15 +111,15 @@ struct Outline_pen {
         case vector_verb_move:
             return std::nullopt;
         case vector_verb_line:
-            return vector_line(at, points[0]);
+            return line(at, points[0]);
         case vector_verb_quadratic:
-            return vector_quadratic(at, points[0], points[1]);
+            return conic(at, points[0], points[1]);
         case vector_verb_cubic:
-            return vector_cubic(at, points[0], points[1], points[2]);
+            return cubic(at, points[0], points[1], points[2]);
         case vector_verb_conic:
-            return vector_conic(at, points[0], points[1], weights[0]);
+            return conic(at, points[0], points[1], weights[0]);
         case vector_verb_close:
-            return resting || !met(simd_double(at), simd_double(start)) ? std::optional{vector_line(at, start)} : std::nullopt;
+            return resting || !met(simd_double(at), simd_double(start)) ? std::optional{line(at, start)} : std::nullopt;
         }
         return std::nullopt;
     }
@@ -181,7 +184,8 @@ auto graphics::vector::measure(std::span<const vector_curve> curves, std::span<c
             spans[at - origin] = {.distance = static_cast<float>(whole.distance), .whole = 0.0F, .contour = index, .previous = whole.last, .next = vector_none};
             whole = {.distance = whole.distance + length(curves[at], space), .first = drawn && whole.first == vector_none ? at : whole.first, .last = drawn ? at : whole.last};
         });
-        std::ranges::for_each(own | std::views::reverse, [&, next = closed ? whole.first : std::uint32_t{vector_none}](std::uint32_t at) mutable {
+        auto next = closed ? whole.first : std::uint32_t{vector_none};
+        std::ranges::for_each(own | std::views::reverse, [&](std::uint32_t at) {
             auto& span = spans[at - origin];
             span.whole = static_cast<float>(whole.distance);
             span.previous = closed && span.previous == vector_none ? whole.last : span.previous;

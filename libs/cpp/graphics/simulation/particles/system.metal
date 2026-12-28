@@ -127,8 +127,8 @@ struct Newborn {
 inline auto surroundings(
     constant simulation_particle_frame& frame, const Company_buffers beside, const metal::texture3d<float> velocity, const metal::texture3d<float> faces, const metal::texture3d<float> walls)
     -> Particle_surroundings {
-    const Grid sides = Grid::of(frame.domain, int3(2));
-    const Grid grid = metal::is_null_texture(faces) ? sides : Grid::of(frame.domain, faces);
+    const Grid sides = grid_over(frame.domain, int3(2));
+    const Grid grid = metal::is_null_texture(faces) ? sides : grid_over(frame.domain, faces);
     return {
         {frame.company, beside.starts, beside.placed, beside.particles},
         {grid, velocity, faces, float3(0.0F)},
@@ -156,7 +156,7 @@ inline auto rows_at(constant simulation_particle_frame& frame, const device ucha
     const float3 size(domain.size);
     const float3 passed = float3(particle.position) - float3(particle.before);
     const float3 turns = metal::rint(safe_div(particle.flown(interval) * float3(particle.velocity) - passed, size));
-    return passed + metal::select(float3(0.0F), size, Grid::of(domain, int3(2)).joined) * turns;
+    return passed + metal::select(float3(0.0F), size, grid_over(domain, int3(2)).joined) * turns;
 }
 
 template <typename State, typename Step>

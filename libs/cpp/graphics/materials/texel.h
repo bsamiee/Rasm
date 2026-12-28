@@ -28,49 +28,49 @@
 #define UNBOUNDED __FLT_MAX__
 
 #define MATERIAL_SURFACE(SURFACE) \
-    SURFACE(base, 0U, 4, base, COLORED EXCHANGE("base_color", "base_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color light leaves the body with, linear Rec.709, and its weight")) \
-    SURFACE(conductor, 4U, 4, conductor, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Reflectance of the metal at normal incidence, linear Rec.709, where gold and copper pass 1 in red, and its share of the surface")) \
+    SURFACE(base, 0U, 4, base, COLORED EXCHANGE("base_color", "base_weight")) \
+    SURFACE(conductor, 4U, 4, conductor, COLORED) \
     SURFACE(base_metalness, 7U, 1, conductor, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the surface that is metal")) \
-    SURFACE(edge_tint, 8U, 3, edge, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color at 82 degrees over that head on, linear Rec.709, of the metal and of haze from within")) \
-    SURFACE(base_diffuse_roughness, 11U, 1, diffuse_roughness, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the diffuse falloff")) \
-    SURFACE(specular, 12U, 4, specular, COLORED EXCHANGE("specular_color", "specular_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tint of the dielectric highlight, linear Rec.709, and its weight")) \
-    SURFACE(specular_roughness, 16U, 1, roughness, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the highlight, stating all relief finer than 0.1 mm, without the coarser relief a texel hides")) \
-    SURFACE(specular_ior, 17U, 1, ior, EXCHANGED PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of the body")) \
-    SURFACE(anisotropy, 18U, 2, anisotropy, TRANSFORM(moment) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Moment of the slopes, its length the strength and half its angle the direction, y down")) \
-    SURFACE(haze_roughness, 20U, 1, haze_roughness, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the second highlight")) \
-    SURFACE(retroreflection, 21U, 1, retroreflection, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the highlight sent back to the light")) \
-    SURFACE(haze_anisotropy, 22U, 2, haze_anisotropy, TRANSFORM(moment) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Moment of the slopes of the second highlight, its length the strength and half its angle the direction, y down")) \
-    SURFACE(transmission, 24U, 4, transmission, COLORED EXCHANGE("transmission_color", "transmission_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of light through the clear body at transmission_depth, linear Rec.709, and its weight")) \
+    SURFACE(edge_tint, 8U, 3, edge, COLORED) \
+    SURFACE(base_diffuse_roughness, 11U, 1, diffuse_roughness, EXCHANGED) \
+    SURFACE(specular, 12U, 4, specular, COLORED EXCHANGE("specular_color", "specular_weight")) \
+    SURFACE(specular_roughness, 16U, 1, roughness, EXCHANGED) \
+    SURFACE(specular_ior, 17U, 1, ior, EXCHANGED) \
+    SURFACE(anisotropy, 18U, 2, anisotropy, TRANSFORM(moment)) \
+    SURFACE(haze_roughness, 20U, 1, haze_roughness,) \
+    SURFACE(retroreflection, 21U, 1, retroreflection,) \
+    SURFACE(haze_anisotropy, 22U, 2, haze_anisotropy, TRANSFORM(moment)) \
+    SURFACE(transmission, 24U, 4, transmission, COLORED EXCHANGE("transmission_color", "transmission_weight")) \
     SURFACE(scattering, 28U, 3, scattering, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Cloudiness of the clear body, linear Rec.709")) \
     SURFACE(transmission_scatter_anisotropy, 31U, 1, scattering, EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the clear body scatters light in, from backward to forward")) \
-    SURFACE(transmission_depth, 32U, 1, transmission_depth, EXCHANGED PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth at which the clear body reaches its color")) \
-    SURFACE(dispersion, 33U, 1, dispersion, PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Reciprocal of the Abbe number, the spread of the refractive index between wavelengths")) \
-    SURFACE(thickness, 34U, 1, thickness, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the body behind the surface, 0 for a deep one")) \
-    SURFACE(geometry_thin_walled, 35U, 1, thin_wall, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "1 for a sheet seen from both sides, as a window modeled as one open mesh. 0 for a body with a face on either side, as a pane of glass with both its faces")) \
-    SURFACE(subsurface, 36U, 4, subsurface, COLORED EXCHANGE("subsurface_color", "subsurface_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of light leaving beside where it entered, linear Rec.709, and its weight")) \
+    SURFACE(transmission_depth, 32U, 1, transmission_depth, EXCHANGED) \
+    SURFACE(dispersion, 33U, 1, dispersion,) \
+    SURFACE(thickness, 34U, 1, thickness,) \
+    SURFACE(geometry_thin_walled, 35U, 1, thin_wall, EXCHANGED) \
+    SURFACE(subsurface, 36U, 4, subsurface, COLORED EXCHANGE("subsurface_color", "subsurface_weight")) \
     SURFACE(subsurface_radius, 40U, 3, subsurface_radius, EXCHANGE("subsurface_radius_scale", "") PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Mean free path for each band")) \
     SURFACE(subsurface_scatter_anisotropy, 43U, 1, subsurface_radius, EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the body scatters light in, from backward to forward")) \
-    SURFACE(coat, 44U, 4, coat, COLORED EXCHANGE("coat_color", "coat_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the coat, linear Rec.709, and the share it covers")) \
-    SURFACE(coat_roughness, 48U, 1, coat_roughness, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the coat")) \
-    SURFACE(coat_ior, 49U, 1, coat_ior, EXCHANGED PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of the coat")) \
-    SURFACE(coat_anisotropy, 50U, 2, coat_anisotropy, TRANSFORM(moment) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Moment of the slopes of the coat, its length the strength and half its angle the direction, y down")) \
-    SURFACE(coat_darkening, 52U, 1, coat_darkening, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the coat traps over the body")) \
-    SURFACE(coat_thickness, 53U, 1, coat_thickness, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the coat that sets its color")) \
-    SURFACE(fuzz_roughness, 54U, 1, fuzz_roughness, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the fibers or dust")) \
-    SURFACE(geometry_opacity, 55U, 1, opacity, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the texel matter covers")) \
-    SURFACE(fuzz, 56U, 4, fuzz, COLORED EXCHANGE("fuzz_color", "fuzz_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of upright fibers or dust, linear Rec.709, and their weight")) \
-    SURFACE(thin_film_thickness, 60U, 1, film_thickness, EXCHANGED PARAMETER(parameter_unit_micrometer, 0.0F, __FLT_MAX__, "Thickness of the interference film")) \
-    SURFACE(thin_film_ior, 61U, 1, film_ior, EXCHANGED PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of that film")) \
-    SURFACE(conductor_weight, 62U, 1, conductor_weight, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of the light the metal reflects")) \
-    SURFACE(thin_film_weight, 63U, 1, film_weight, EXCHANGED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share the interference film covers")) \
-    SURFACE(emission, 64U, 4, emission, COLORED EXCHANGE("emission_color", "emission_luminance") PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, __FLT_MAX__, "Color of emitted light, linear Rec.709, and its luminance")) \
-    SURFACE(haze, 68U, 4, haze, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the second highlight over that of the whole, linear Rec.709, and its share of it. The first highlight keeps what it leaves")) \
-    SURFACE(fluorescence, 72U, 4, fluorescence, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the light given off, linear Rec.709, and the share it gives back of what fluorescence_band absorbs")) \
-    SURFACE(fluorescence_band, 76U, 2, fluorescence_band, PARAMETER(parameter_unit_micrometer, 0.0F, 1.0F, "Center of the band that excites it, and its width at half height")) \
-    SURFACE(fuzz_lean, 78U, 2, fuzz_lean, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction the fibers lean to the right and down, its length the sine of their lean")) \
-    SURFACE(metamerism, 80U, 4, metamerism, PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "What the spectrum of the body holds beyond the one its color gives, as four amounts of metameric black over the mean of that color. By day it changes nothing")) \
-    SURFACE(haze_within, 84U, 1, haze_within, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the haze that comes back from inside the body, taken from the light the body returns. It stays under a coat, as the flash of figured wood, satin or nacre does. The rest stands on the face")) \
-    SURFACE(haze_lean, 86U, 2, haze_lean, TRANSFORM(gradient) PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Mean direction the layers or fibers behind haze_within lean to the right and down inside the body, taken across them, its length the sine of their lean. The flash turns about it"))
+    SURFACE(coat, 44U, 4, coat, COLORED EXCHANGE("coat_color", "coat_weight")) \
+    SURFACE(coat_roughness, 48U, 1, coat_roughness, EXCHANGED) \
+    SURFACE(coat_ior, 49U, 1, coat_ior, EXCHANGED) \
+    SURFACE(coat_anisotropy, 50U, 2, coat_anisotropy, TRANSFORM(moment)) \
+    SURFACE(coat_darkening, 52U, 1, coat_darkening, EXCHANGED) \
+    SURFACE(coat_thickness, 53U, 1, coat_thickness,) \
+    SURFACE(fuzz_roughness, 54U, 1, fuzz_roughness, EXCHANGED) \
+    SURFACE(geometry_opacity, 55U, 1, opacity, EXCHANGED) \
+    SURFACE(fuzz, 56U, 4, fuzz, COLORED EXCHANGE("fuzz_color", "fuzz_weight")) \
+    SURFACE(thin_film_thickness, 60U, 1, film_thickness, EXCHANGED) \
+    SURFACE(thin_film_ior, 61U, 1, film_ior, EXCHANGED) \
+    SURFACE(conductor_weight, 62U, 1, conductor_weight,) \
+    SURFACE(thin_film_weight, 63U, 1, film_weight, EXCHANGED) \
+    SURFACE(emission, 64U, 4, emission, COLORED EXCHANGE("emission_color", "emission_luminance")) \
+    SURFACE(haze, 68U, 4, haze, COLORED) \
+    SURFACE(fluorescence, 72U, 4, fluorescence, COLORED) \
+    SURFACE(fluorescence_band, 76U, 2, fluorescence_band,) \
+    SURFACE(fuzz_lean, 78U, 2, fuzz_lean, TRANSFORM(gradient)) \
+    SURFACE(metamerism, 80U, 4, metamerism,) \
+    SURFACE(haze_within, 84U, 1, haze_within,) \
+    SURFACE(haze_lean, 86U, 2, haze_lean, TRANSFORM(gradient))
 
 #define MATERIAL_PROPERTIES(HELD, AROUND, SEEN) \
     HELD(height, 88U, 1, (0.0F), area, Dual<2>, height, TRANSFORM(height) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the substance")) \
@@ -97,7 +97,7 @@
     AROUND(washed, 111U, 1, (0.0F), area, float, PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "What water carried here, in the unit of the property it was taken from")) \
     HELD(heat, 112U, 1, (0.0F), fired, float, heat, PARAMETER(parameter_unit_kelvin, 0.0F, __FLT_MAX__, "Temperature the piece reached in firing, 0 where it was never fired")) \
     HELD(age, 113U, 1, (UNBOUNDED), front, float, age, PARAMETER(parameter_unit_year, 0.0F, __FLT_MAX__, "Time since this face was laid or opened, the largest number where it is as old as the body")) \
-    AROUND(loose, 114U, 1, (0.0F), area, Dual<2>, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of loose matter, which coat_height includes")) \
+    AROUND(loose, 114U, 1, (0.0F), area, Dual<2>, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of loose matter, which the height of the coat includes")) \
     AROUND(water, 115U, 1, (0.0F), area, Dual<2>, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of standing water")) \
     AROUND(matter, 116U, 3, (0.0F, 0.0F, 0.0F), gathered, float3, COLORED PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the loose matter when dry, linear Rec.709")) \
     SEEN(piece_depth, 119U, 1, (0.0F), front, piece.depth, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth the walls around that piece reach below the face")) \
@@ -131,7 +131,7 @@
     HELD(recess, 164U, 1, (0.0F), area, Dual<2>, recess, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the face below the ground a groove, a scratch or an engraving was cut into")) \
     HELD(recess_extent, 165U, 2, (0.0F, 0.0F), deeper, float2, recess_extent, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth and width of the deepest marks below that ground, 0 where none states them")) \
     HELD(constituent_cleavage, 167U, 1, (0.0F), front, Dual<2>, constituent_cleavage, PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Distance to the plane that grain splits along, through its middle, 0 where the body has none")) \
-    SEEN(coarse_glint_density, 168U, 1, (0.0F), area, held.flakes.density.y, PARAMETER(parameter_unit_per_square_meter, 0.0F, __FLT_MAX__, "Coarser facets among those of glint_density, 0 where all are of one kind")) \
+    SEEN(coarse_glint_density, 168U, 1, (0.0F), area, held.flakes.density.y, PARAMETER(parameter_unit_per_square_meter, 0.0F, __FLT_MAX__, "Coarser facets among those that flash on their own, 0 where all are of one kind")) \
     SEEN(coarse_glint_roughness, 169U, 1, (0.0F), area, held.flakes.roughness.y, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the face of one of them")) \
     SEEN(coarse_glint_share, 170U, 1, (0.0F), area, held.flakes.coarse, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light all facets mirror that comes off them")) \
     HELD(leveled, 171U, 1, (0.0F), area, Differential, leveled, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Way the line of the face came down under tools that plane it, which a chip or a dent leaves alone")) \
@@ -203,7 +203,7 @@ struct Material_area {
 };
 #endif
 
-#define SURFACE_ROW(name, number, lanes, member, ...) material_property_##name CHANNEL(number, lanes) __VA_ARGS__ = number,
+#define SURFACE_ROW(name, number, lanes, member, ...) material_property_##name CHANNEL(number, lanes) STATED_BY(metal_surface_properties, member) __VA_ARGS__ = number,
 #define HELD_ROW(name, number, lanes, start, weight, type, member, ...) material_property_##name CHANNEL(number, lanes) __VA_ARGS__ = number,
 #define SEEN_ROW(name, number, lanes, start, weight, source, ...) material_property_##name CHANNEL(number, lanes) __VA_ARGS__ = number,
 #define DERIVED_ROW(name, number, lanes, source, sources, expression, ...) \

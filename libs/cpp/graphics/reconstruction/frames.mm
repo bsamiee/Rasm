@@ -10,6 +10,7 @@
 #include <bit>
 #include <cfloat>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -26,9 +27,9 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/motion.h"
@@ -38,6 +39,7 @@
 using data::outcomes::borrowed;
 using data::outcomes::each;
 using data::outcomes::traverse;
+using graphics::scheduling::aliases;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
@@ -65,6 +67,7 @@ struct Extent {
 
 constexpr auto effect_count = 4UZ;
 constexpr auto most_inputs = 12UZ;
+constexpr auto most_effects = 8UZ;
 
 struct Limits {
     float least{1.0F};
@@ -82,6 +85,7 @@ struct Key {
     bool jittered_motion{};
     bool enlarged_motion{};
     bool resizes{};
+    bool exposed{};
 
     auto operator==(const Key&) const noexcept -> bool = default;
 };
@@ -93,17 +97,24 @@ struct Made {
     id _Nullable scaler{};
     std::array<id<MTLTexture> _Nullable, most_inputs + 1UZ> copies{};
     bool started{};
+    bool falling{};
 
     auto serves(const Key& wanted, id _Nullable joined) const -> bool { return key == wanted && scaler == joined; }
+
+    auto moves() const -> bool { return key.effect != Effect::spatial; }
 };
 
 struct Slot {
-    std::optional<Made> current{};
-    std::optional<Made> prepared{};
+    std::vector<Made> effects{};
 
-    auto find(const Key& key, id _Nullable joined) const -> std::optional<Made> {
-        const auto matching = [&](const Made& made) { return made.serves(key, joined) ? std::optional{made} : std::nullopt; };
-        return current.and_then(matching).or_else([&] { return prepared.and_then(matching); });
+    auto find(std::predicate<const Made&> auto fits) const -> std::optional<Made> {
+        return data::outcomes::find(effects, fits).transform([](const Made& made) static { return made; });
+    }
+
+    auto place(const Made& made) -> void {
+        std::erase_if(effects, [&](const Made& held) { return held.serves(made.key, made.scaler) || (held.moves() && held.started == made.started); });
+        effects.insert(effects.begin(), made);
+        effects.erase(effects.begin() + static_cast<std::ptrdiff_t>(std::min(effects.size(), most_effects)), effects.end());
     }
 };
 
@@ -270,6 +281,7 @@ constexpr Form<MTLFXTemporalScalerDescriptor, id<MTLFXTemporalScalerBase>, 5UZ> 
         [](MTLFXTemporalScalerDescriptor* descriptor, const Key& key, const Building& with) static {
             const auto [least, most] = key.resizes ? limits_of<MTLFXTemporalScalerDescriptor>(with.device) : Limits{.least = descriptor.inputContentMinScale, .most = descriptor.inputContentMaxScale};
             descriptor.requiresSynchronousInitialization = with.waits;
+            descriptor.autoExposureEnabled = descriptor.autoExposureEnabled && !key.exposed;
             descriptor.jitteredMotionVectorsEnabled = key.jittered_motion;
             descriptor.outputResolutionMotionVectorsEnabled = key.enlarged_motion;
             descriptor.inputContentPropertiesEnabled = key.resizes;
@@ -311,7 +323,11 @@ constexpr Form<MTLFXTemporalDenoisedScalerDescriptor, id<MTLFXTemporalDenoisedSc
             OPTIONAL(render, reactiveMask, reactive),
             EXPOSURE}},
     .limits = limits_of<MTLFXTemporalDenoisedScalerDescriptor>,
-    .describe = [](MTLFXTemporalDenoisedScalerDescriptor* descriptor, const Key&, const Building& with) static { descriptor.requiresSynchronousInitialization = with.waits; },
+    .describe =
+        [](MTLFXTemporalDenoisedScalerDescriptor* descriptor, const Key& key, const Building& with) static {
+            descriptor.requiresSynchronousInitialization = with.waits;
+            descriptor.autoExposureEnabled = descriptor.autoExposureEnabled && !key.exposed;
+        },
     .configure =
         [](id<MTLFXTemporalDenoisedScalerBase> scaler, const reconstruction_frame& frame, const Key& key, bool restarts) static {
             place_frame(scaler, frame, key);
@@ -406,6 +422,12 @@ auto enlarges(const reconstruction_effect_support& support, Extent from, Extent 
     return within(from.width, into.width) && within(from.height, into.height);
 }
 
+auto same_shape(Extent one, Extent other) -> bool {
+    const auto across = one.height * other.width;
+    const auto over = one.width * other.height;
+    return std::max(across, over) - std::min(across, over) < std::max(other.width, other.height);
+}
+
 // --- [FRAME_DECODING]
 
 auto check_texture(id<MTLTexture> _Nullable image, id<MTLDevice> device, Extent size, std::string_view field, bool needed) -> std::expected<void, Failure> {
@@ -428,6 +450,7 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
     const auto region = frame.content;
     const auto content = content_of(frame, rendered);
     const bool enlarged_motion = effect == Effect::temporal && moved != rendered && moved == shown;
+    const bool resizes = effect == Effect::temporal && region.width != 0U;
     const std::array sizes{rendered, enlarged_motion ? shown : rendered, shown, Extent{.width = 1U, .height = 1U}};
     return with_form(effect, [&](const auto& form) {
         const auto runs = [&] {
@@ -446,6 +469,7 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
                         .control = "content"},
                     {.holds = effect != Effect::denoised || content == rendered, .reason = "must cover its textures where noise guides are given", .control = "content"},
                     {.holds = effect != Effect::spatial || (region.x == 0U && region.y == 0U), .reason = "must begin at the first pixel of a picture without motion", .control = "content"},
+                    {.holds = !resizes || same_shape(content, shown), .reason = "must have the shape of the output, as its history is kept across sizes", .control = "content"},
                     {.holds = enlarges(support, content, shown), .reason = "enlarges the picture past the limits of the device, within which reconstruction_render_size stays", .control = "output"},
                     {.holds = exposure == nil || exposure.pixelFormat == MTLPixelFormatR16Float, .reason = "must hold its texel as R16Float", .control = "exposure"},
                     {.holds = frame.color_mode <= reconstruction_color_mode_hdr, .reason = "names no encoding", .control = "color_mode"},
@@ -469,7 +493,8 @@ auto key_of(const reconstruction_frame& frame, reconstruction_commands commands,
                 .mode = effect == Effect::spatial ? frame.color_mode : reconstruction_color_mode_perceptual,
                 .jittered_motion = frame.motion_jittered != 0U,
                 .enlarged_motion = enlarged_motion,
-                .resizes = effect == Effect::temporal && region.width != 0U
+                .resizes = resizes,
+                .exposed = frame.exposed != 0U
             };
         });
     });
@@ -588,7 +613,7 @@ auto encode_frame(Made& made, const reconstruction_frame& frame, id<NSObject> co
         };
         const auto targeted = [&](const std::vector<Copy>& inputs) {
             const MTLTextureUsage usage = scaler.outputTextureUsage;
-            const bool shared = std::ranges::any_of(inputs, [&](const Copy& input) { return graphics::scheduling::aliases(input.into, output); });
+            const bool shared = std::ranges::any_of(inputs, [&](const Copy& input) { return aliases(input.into, output); });
             const bool direct = output.storageMode == MTLStorageModePrivate && grants(output, usage) && !shared;
             return (direct ? std::expected<id<MTLTexture>, Failure>{output} : copy_for(most_inputs, output, usage)).transform([&](id<MTLTexture> drawn) {
                 return Copy{.from = drawn, .into = output};
@@ -607,7 +632,7 @@ auto encode_frame(Made& made, const reconstruction_frame& frame, id<NSObject> co
                 const auto& [input, given] = entry;
                 input.bind(scaler, given.into);
             });
-            form.configure(scaler, frame, made.key, restarts || !made.started);
+            form.configure(scaler, frame, made.key, restarts);
             scaler.outputTexture = target.from;
             scaler.fence = frame.fence;
             form.encode(scaler, commands, kind);
@@ -642,13 +667,18 @@ struct reconstruction_scaler {
 
     auto slot(const Key& key) -> Slot& { return key.effect == Effect::interpolated ? interpolating : enlarging; }
 
+    auto held_for(const Key& key, id _Nullable joined) -> std::optional<Made> {
+        return slot(key).find([&](const Made& made) { return made.serves(key, joined); });
+    }
+
     auto joined(const Key& key, bool ahead) const -> id<MTLFXFrameInterpolatableScaler> _Nullable {
-        const auto shares = [&](const Made& made) {
-            const bool same = made.key.effect != Effect::spatial && made.key.commands == key.commands && made.key.rendered == key.rendered && made.key.shown == key.shown;
-            return same ? std::optional{static_cast<id<MTLFXFrameInterpolatableScaler>>(made.effect)} : std::nullopt;
+        const auto shares = [&](bool started) {
+            return enlarging.find([&, started](const Made& made) {
+                return made.moves() && made.started == started && made.key.commands == key.commands && made.key.rendered == key.rendered && made.key.shown == key.shown;
+            });
         };
-        const auto next = ahead ? enlarging.prepared.and_then(shares) : std::nullopt;
-        return key.effect == Effect::interpolated ? next.or_else([&] { return enlarging.current.and_then(shares); }).value_or(nil) : nil;
+        const auto next = (ahead ? shares(false) : std::nullopt).or_else([&] { return shares(true); });
+        return key.effect == Effect::interpolated ? next.transform([](const Made& made) static { return static_cast<id<MTLFXFrameInterpolatableScaler>>(made.effect); }).value_or(nil) : nil;
     }
 
     auto building(const Key& key, id<MTLFXFrameInterpolatableScaler> _Nullable scaler, bool waits) -> std::expected<Building, Failure> {
@@ -665,14 +695,11 @@ struct reconstruction_scaler {
         const auto started = [&] -> std::expected<std::optional<Building>, Failure> {
             const std::unique_lock held{turn};
             const auto scaler = joined(key, true);
-            return slot(key).find(key, scaler) ? std::expected<std::optional<Building>, Failure>{}
-                                               : building(key, scaler, true).transform([](const Building& with) static { return std::optional{with}; });
+            return held_for(key, scaler) ? std::expected<std::optional<Building>, Failure>{} : building(key, scaler, true).transform([](const Building& with) static { return std::optional{with}; });
         };
         const auto keep = [&](const Made& made) {
             const std::unique_lock held{turn};
-            auto& mine = slot(key);
-            const bool running = mine.current && mine.current->serves(key, made.scaler);
-            mine.prepared = running ? std::nullopt : std::optional{made};
+            std::ranges::for_each(held_for(key, made.scaler) ? std::nullopt : std::optional{made}, [&](const Made& ready) { slot(key).place(ready); });
         };
         return started().and_then([&](const std::optional<Building>& with) { return with ? make_effect(key, *with).transform(keep) : std::expected<void, Failure>{}; });
     }
@@ -680,17 +707,17 @@ struct reconstruction_scaler {
     auto encode(const reconstruction_frame& frame, const Key& key, id<NSObject> commands) -> std::expected<NSArray*, Failure> {
         const std::unique_lock held{turn};
         const bool interpolates = key.effect == Effect::interpolated;
+        const bool falling = falls(frame.view.depth);
         const auto scaler = joined(key, false);
-        auto& mine = slot(key);
-        const auto found = mine.find(key, scaler);
+        const auto found = held_for(key, scaler);
         const auto made = found ? std::expected<Made, Failure>{*found} : building(key, scaler, false).and_then([&](const Building& with) { return make_effect(key, with); });
-        const bool restarts = frame.reset != 0U || (interpolates && unfollowed > 1U);
         return made.and_then([&](Made next) {
+            const bool restarts = frame.reset != 0U || !next.started || next.falling != falling || (interpolates && unfollowed > 1U);
             return encode_frame(next, frame, commands, device, restarts).transform([&](NSArray* resources) {
                 next.started = true;
-                mine.prepared = mine.prepared.and_then([&](const Made& waiting) { return waiting.serves(key, scaler) ? std::nullopt : std::optional{waiting}; });
-                mine.current = std::move(next);
-                unfollowed = interpolates ? 0U : std::saturating_add(unfollowed, 1U);
+                next.falling = falling;
+                slot(key).place(next);
+                unfollowed = interpolates ? 0U : std::saturating_add(unfollowed, restarts ? 2U : 1U);
                 return resources;
             });
         });

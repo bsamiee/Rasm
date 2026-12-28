@@ -91,10 +91,10 @@ auto indexed(std::uint32_t count) -> Work {
 auto register_benchmarks() -> void {
     record_gpu_context();
     const auto add = [](const std::string& name, std::function<Work(std::uint32_t)> stated) static {
-        benchmark::RegisterBenchmark(name, [stated = std::move(stated)](benchmark::State& state) { run_plan(state, {}, stated(static_cast<std::uint32_t>(state.range(0)))); })
+        benchmark::RegisterBenchmark(name, [make = std::move(stated)](benchmark::State& state) { run_plan(state, {}, make(static_cast<std::uint32_t>(state.range(0)))); })
             ->ArgName("count")
-            ->Arg(1 << 14)
-            ->Arg(1 << 22)
+            ->Arg(1U << 14U)
+            ->Arg(1U << 22U)
             ->UseManualTime()
             ->Unit(benchmark::kMicrosecond);
     };

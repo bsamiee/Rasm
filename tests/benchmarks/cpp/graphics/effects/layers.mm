@@ -18,9 +18,9 @@
 #include "graphics/effects/layers/forms.h"
 #include "graphics/effects/layers/regions.h"
 #include "graphics/effects/presets.h"
-#include "graphics/shading/fields/section.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/textures.h"
 #include "metal/runner.hpp"
 
 namespace bench {
@@ -48,8 +48,9 @@ auto page_of(Extent extent, std::uint32_t across, const Look& look) -> std::shar
     const simd_float2 size{static_cast<float>(extent.width) * pixel, static_cast<float>(extent.height) * pixel};
     const simd_float2 cell = size / static_cast<float>(across);
     const auto panel = [&](std::uint32_t at) {
+        const auto row = at / across;
         effect_layer_region region{};
-        region.rectangle = {(static_cast<float>(at % across) + 0.05F) * cell.x, (static_cast<float>(at / across) + 0.05F) * cell.y, 0.9F * cell.x, 0.9F * cell.y};
+        region.rectangle = {(static_cast<float>(at % across) + 0.05F) * cell.x, (static_cast<float>(row) + 0.05F) * cell.y, 0.9F * cell.x, 0.9F * cell.y};
         region.radii = {24, 24, 24, 24};
         region.smoothness = 1;
         return region;
@@ -57,10 +58,10 @@ auto page_of(Extent extent, std::uint32_t across, const Look& look) -> std::shar
     const auto lamp = [&](float place, float level) {
         metal_light held{};
         held.shape = metal_light_shape_sphere;
-        held.center = {place * size.x, -0.4F * size.y, 300};
-        held.across = {60, 0, 0};
-        held.up = {0, 60, 0};
-        held.radiance = {level, level, level};
+        held.center = {.x = place * size.x, .y = -0.4F * size.y, .z = 300};
+        held.across = {.x = 60, .y = 0, .z = 0};
+        held.up = {.x = 0, .y = 60, .z = 0};
+        held.radiance = {.x = level, .y = level, .z = level};
         return held;
     };
     auto page = std::make_shared<Page>(

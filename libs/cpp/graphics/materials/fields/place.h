@@ -118,19 +118,19 @@ struct Face_bearings {
     float3 up;
     float3 east;
 
-    static auto of(const Surface_state held, const material_place place) -> Face_bearings {
+    [[gnu::always_inline]] static auto of(const Surface_state held, const material_place place) -> Face_bearings {
         const metal::float3x3 level = held.upright();
         const float3 up = level[1];
         const auto drawn = [&] {
-            const float3 north = level * float3(bearing(place.bearing).y, 0.0F, bearing(place.bearing).x);
-            return Face_bearings{north, up, metal::cross(up, north) * held.surroundings.rightward};
+            const float3 ahead = level * float3(bearing(place.bearing).y, 0.0F, bearing(place.bearing).x);
+            return Face_bearings{ahead, up, metal::cross(up, ahead) * held.surroundings.rightward};
         };
         const auto stood = [&] {
             const metal::float3x3 axes = surface_axes(held.site);
             const float3 above = axes * up;
             const float side = -held.surroundings.rightward * held.site.outward;
-            const float3 east = side * safe_normalize(metal::cross(float3(place.north), above));
-            return Face_bearings{(side * metal::cross(above, east)) * axes, up, east * axes};
+            const float3 aside = side * safe_normalize(metal::cross(float3(place.north), above));
+            return Face_bearings{(side * metal::cross(above, aside)) * axes, up, aside * axes};
         };
         return metal::any(float3(place.north) != 0.0F) ? stood() : drawn();
     }

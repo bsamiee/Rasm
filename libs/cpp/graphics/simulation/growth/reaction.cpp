@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <ranges>
+#include <vector>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"

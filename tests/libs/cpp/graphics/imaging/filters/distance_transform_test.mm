@@ -11,14 +11,14 @@
 #include "metal/operation.hpp"
 
 extern "C" {
-#include "graphics/imaging/relief/regions.h"
+#include "graphics/imaging/filters/distance_transform.h"
 }
 
 namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside and out, on square and long texels", "[gpu][relief]") {
+TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside and out, on square and long texels", "[gpu][filters]") {
     constexpr auto width = 80U;
     constexpr auto height = 40U;
     constexpr double pitch = 0.01;
@@ -37,13 +37,19 @@ TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside a
         const double held = share < 0.5 ? 2.0 * share * double{level} : double{level} + (2.0 * share - 1.0) * (1.0 - double{level});
         return std::array{0.0F, static_cast<float>(held), 0.0F, 1.0F};
     });
-    const auto distances = stage.picture(imaging_outline_plan,
-        imaging_outline{
-            .domain = {.texel_size = {static_cast<float>(across), static_cast<float>(pitch)}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic},
-            .boundary = {.level = level, .channel = 1U}
+    const auto distances = stage.picture(imaging_distance_plan,
+        imaging_distance_transform{
+            .threshold = level,
+            .first = 0b0010U,
+            .second = 0b0010U,
+            .complement = 1U,
+            .across = metal_wrap_mode_code_periodic,
+            .down = metal_wrap_mode_code_periodic,
+            .texel_size = {static_cast<float>(across), static_cast<float>(pitch)},
+            .antialiased = 1U
         },
-        imaging_outline_role_distance,
-        {{.role = imaging_outline_role_mask, .object = mask}});
+        imaging_distance_role_field,
+        {{.role = imaging_distance_role_mask, .object = mask}});
     const auto missed = [&](std::uint32_t at) {
         const auto [u, v] = from(at % width, at / width);
         return std::abs(double{distances[at][0]} - std::hypot(u, v) + radius);

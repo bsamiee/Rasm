@@ -1,9 +1,8 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
-internal import Interface
 internal import MemberwiseInit
-public import Rendering
+internal import Rendering
 public import ShadingLayout
 internal import SwiftUI
 
@@ -20,6 +19,14 @@ internal import SwiftUI
     public var stretch: CGSize = CGSize(width: 1, height: 1)
     public var feather: EffectLength = 0
     public var growth: EffectLength = 0
+}
+
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerTilt: Equatable, Sendable {
+    public var lean: CGVector = .zero
+    public var toward: LayerPosition? = nil
+    public var reach: CGFloat = 0.3
+    public var rocking: CGFloat = 0
+    public var cyclesPerSecond: Double = 0.15
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct LayerBacking: Equatable, Sendable {
@@ -39,8 +46,8 @@ internal import SwiftUI
 @DefaultedCodable @MemberwiseInit(.public) public struct LayerSurface: Equatable, Sendable {
     public var profile: LayerProfile = LayerProfile()
     public var tilt: LayerTilt = LayerTilt()
-    public var front: LayerFace = .plain
-    public var back: LayerFace = .plain
+    public var front: LayerFace = LayerFace()
+    public var back: LayerFace = LayerFace()
     public var material: LayerMaterial = .glass()
     public var backing: LayerBacking = LayerBacking()
     public var content: effect_layer_content = .beneath
@@ -50,7 +57,9 @@ internal import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LayerSurface {
-    internal var drivers: EffectDriver { [profile.center.drivers, tilt.drivers, front.drivers, back.drivers, lighting?.drivers ?? []].reduce([]) { held, drivers in held.union(drivers) } }
+    internal var drivers: EffectDriver { EffectDriver([profile.center.drivers, tilt.drivers, front.drivers, back.drivers, lighting?.drivers ?? []]) }
+
+    internal var colors: [EffectColor] { [material.color].compactMap(\.self) + (lighting?.colors ?? []) }
 
     internal var passes: Bool { backing.opacity > 0 && effect_layer_passes(material.surface, content) }
 
@@ -60,7 +69,13 @@ extension LayerSurface {
             backing: LayerBacking(thickness: 0), content: content, lighting: .falling(.one, from: .distant(toward: SIMD3(0, 0, 1), radius: .degrees(1))))
     }
 
-    internal var colors: [EffectColor] { [material.color].compactMap(\.self) + (lighting?.colors ?? []) }
+    @unsafe internal func body(around edge: LayerEdge, covering own: EffectFrame, in frame: EffectFrame, lit light: effect_layer_light) -> effect_layer_body {
+        let paint = material.color?.sRGB(in: frame.context) ?? .zero
+        return unsafe effect_layer_body(
+            material: material.surface, backing: backing.record(in: own), light: light, outline: profile.record(of: edge, in: frame, sized: own), front: front.record(in: own),
+            back: back.record(in: own), paint: packed_float3(x: paint.x, y: paint.y, z: paint.z), painted: paint.w * material.colorShare, glints: material.glints, content: content, regions: 0,
+            styles: 0, lines: 0, lean: tilt.slope(in: frame), tile: 0)
+    }
 }
 
 extension LayerProfile {
@@ -75,25 +90,35 @@ extension LayerProfile {
         }
     }
 
-    internal func record(of edge: LayerEdge, in frame: EffectFrame, sized own: EffectFrame, corners offset: Int) -> effect_layer_outline {
-        let size = frame.bounds.size
-        let middle = center.point(in: size, following: frame.context.interaction)
-        let share = SIMD2(size.width > 0 ? Float(middle.x / size.width) : 0.5, size.height > 0 ? Float(middle.y / size.height) : 0.5)
-        let rows = unsafe field_section_corner_rows(first: nil, count: UInt32(drawn.count), offset: UInt32(offset))
-        return unsafe effect_layer_outline(
+    @unsafe fileprivate func record(of edge: LayerEdge, in frame: EffectFrame, sized own: EffectFrame) -> effect_layer_outline {
+        unsafe effect_layer_outline(
             source: edge.source, flow: Float(edge.flow), bezel: SIMD2(Float(own.points(width)), Float(cornerShare)), rise: Float(own.points(rise)), section: section, dome: Float(own.points(dome)),
-            center: share, stretch: SIMD2(Float(stretch.width), Float(stretch.height)), feather: Float(own.points(feather)), growth: Float(own.points(growth)), reserved: 0, corners: rows)
+            center: center.share(in: frame), stretch: SIMD2(Float(stretch.width), Float(stretch.height)), feather: Float(own.points(feather)), growth: Float(own.points(growth)), reserved: 0,
+            corners: field_section_corner_rows())
+    }
+}
+
+extension LayerTilt {
+    fileprivate var drivers: EffectDriver { (toward?.drivers ?? []).union(rocking != 0 && cyclesPerSecond != 0 ? .clock : []) }
+
+    fileprivate func slope(in frame: EffectFrame) -> SIMD2<Float> {
+        let share = toward?.share(in: frame) ?? SIMD2(repeating: 0.5)
+        let swing = Angle(degrees: 360 * frame.context.cycle(cyclesPerSecond)).direction * Float(rocking)
+        return SIMD2(Float(lean.dx), Float(lean.dy)) + Float(reach) * (1 - 2 * share) + swing
+    }
+}
+
+extension LayerPosition {
+    fileprivate func share(in frame: EffectFrame) -> SIMD2<Float> {
+        let (size, place) = (frame.bounds.size, point(in: frame.bounds.size, following: frame.context.interaction))
+        return SIMD2(size.width > 0 ? Float(place.x / size.width) : 0.5, size.height > 0 ? Float(place.y / size.height) : 0.5)
     }
 }
 
 extension LayerBacking {
-    internal func record(under index: Float, in frame: EffectFrame) -> (backing: effect_layer_backing, roughness: Float) {
-        let (thick, away) = (frame.points(thickness), frame.points(distance))
-        let bend = max(index, 1)
-        let frosted = effect_layer_roughness(Float(max(frame.points(frost), 0)), Float(hypot(thick / Double(bend) + away, away)), bend, 1)
-        let record = effect_layer_backing(
-            thickness: Float(thick), distance: Float(away), roughness: max(frosted, roughness), saturation: saturation, brightness: brightness, opacity: opacity, legibility: legibility,
-            contrast: SIMD2(contrast.lowerBound, contrast.upperBound))
-        return (record, frosted)
+    fileprivate func record(in frame: EffectFrame) -> effect_layer_backing {
+        effect_layer_backing(
+            thickness: Float(frame.points(thickness)), distance: Float(frame.points(distance)), frost: Float(frame.points(frost)), roughness: roughness, saturation: saturation,
+            brightness: brightness, opacity: opacity, legibility: legibility, contrast: contrast.ends)
     }
 }

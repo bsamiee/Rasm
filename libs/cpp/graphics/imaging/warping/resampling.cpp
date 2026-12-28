@@ -2,25 +2,43 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
-#include "graphics/imaging/camera/exposure.h"
+#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "maps.h"
 #include "strokes.h"
 
+namespace graphics::imaging {
+
 namespace {
+
+using data::outcomes::borrowed;
+using scheduling::constant;
+using scheduling::every;
+using scheduling::Plan;
+using scheduling::plane;
+using scheduling::Reach;
+using scheduling::Record;
+using scheduling::Resource;
+using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -108,13 +126,13 @@ auto loaded(std::span<const std::byte> bytes) -> Record {
 }
 
 auto steps_of(std::span<const std::byte> bytes, std::size_t most) -> std::vector<std::span<const std::byte>> {
-    const auto stride = bytes.size() > sizeof(metal_step_header) ? std::size_t{loaded<metal_step_header>(bytes).stride} : 0UZ;
+    const auto stride = bytes.size() >= sizeof(metal_step_header) ? std::size_t{loaded<metal_step_header>(bytes).stride} : 0UZ;
     const auto joined = [&] {
         auto records = steps_of(bytes.subspan(stride), most - 1UZ);
         records.insert(records.begin(), bytes.subspan(sizeof(metal_step_header), stride - sizeof(metal_step_header)));
         return records;
     };
-    return most > 0UZ && stride > sizeof(metal_step_header) && stride <= bytes.size() ? joined() : std::vector<std::span<const std::byte>>{};
+    return most > 0UZ && stride >= sizeof(metal_step_header) && stride <= bytes.size() ? joined() : std::vector<std::span<const std::byte>>{};
 }
 
 template <typename Row>
@@ -127,7 +145,8 @@ auto rows_of(std::span<const std::byte> record) -> std::vector<Row> {
 
 auto cell_of(const Box& part, std::size_t index) -> Box {
     const auto size = (part.high - part.low) / static_cast<float>(cuts);
-    const auto low = part.low + size * simd_make_float2(static_cast<float>(index % cuts), static_cast<float>(index / cuts));
+    const auto row = index / cuts;
+    const auto low = part.low + size * simd_make_float2(static_cast<float>(index % cuts), static_cast<float>(row));
     return {.low = low, .high = low + size};
 }
 
@@ -269,7 +288,8 @@ auto moved(const Box& from, const Warp_lens& lens, const Frame& frame) -> Move {
     const auto size_of = [](const shading_camera_lens& seen) static { return simd_make_float2(static_cast<float>(seen.width), static_cast<float>(seen.height)); };
     const auto turn = simd_quaternion(simd_make_float4(lens.turn.x, lens.turn.y, lens.turn.z, lens.turn.w));
     const auto shown = [&](std::size_t index) {
-        const auto share = simd_make_float2(static_cast<float>(index % sites), static_cast<float>(index / sites)) / static_cast<float>(sites - 1UZ);
+        const auto row = index / sites;
+        const auto share = simd_make_float2(static_cast<float>(index % sites), static_cast<float>(row)) / static_cast<float>(sites - 1UZ);
         const auto pixel = (from.low + (from.high - from.low) * share) * size_of(lens.output) / frame.extent;
         const auto ahead = shading_camera_direction(lens.output, packed_float2{pixel.x, pixel.y});
         const auto taken = simd_act(turn, simd_make_float3(ahead.x, ahead.y, ahead.z));
@@ -290,13 +310,27 @@ auto moved(const Box& from, const Warp_lens& lens, const Frame& frame) -> Move {
     return landed(from, place + Box::around(margin.x, margin.y));
 }
 
-auto moved(const Box& from, warp_map_code kind, std::span<const std::byte> record, const Frame& frame) -> Move {
-#define WARP_STATED(name, type) kind == warp_map_code_##name ? moved(from, loaded<type>(record), frame):
-#define WARP_LISTED(name, type) kind == warp_map_code_##name ? moved(from, std::span<const type>{rows_of<type>(record)}, frame):
-    return WARP_MAPS(WARP_STATED, WARP_STATED, WARP_LISTED) carried(from, Box::around(0.0F, 0.0F));
+// --- [KINDS]
+
+struct Kind {
+    warp_map_code code;
+    bool listed;
+    Move (*move)(const Box& from, std::span<const std::byte> record, const Frame& frame);
+};
+
+#define WARP_STATED(name, type) \
+    Kind{.code = warp_map_code_##name, .listed = false, .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { return moved(from, loaded<type>(record), frame); }},
+#define WARP_LISTED(name, type) \
+    Kind{.code = warp_map_code_##name, .listed = true, .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { \
+             return moved(from, std::span<const type>{rows_of<type>(record)}, frame); \
+         }},
+
+constexpr std::array known_kinds{WARP_MAPS(WARP_STATED, WARP_STATED, WARP_LISTED)};
+
 #undef WARP_STATED
 #undef WARP_LISTED
-}
+
+auto kind_of(std::span<const std::byte> record) -> std::optional<const Kind&> { return borrowed(std::ranges::find(known_kinds, loaded<Warp_map>(record).kind, &Kind::code), known_kinds.end()); }
 
 // --- [CHAINS]
 
@@ -339,7 +373,9 @@ auto chained(const Box& cell, std::span<const std::byte> chain, const Frame& fra
     return std::ranges::fold_left(steps_of(chain, warp_most_maps), carried(cell, Box::around(0.0F, 0.0F)), [&](const Move& held, std::span<const std::byte> record) {
         const auto map = loaded<Warp_map>(record);
         const auto passed = [&] {
-            const auto next = held.place.is_bounded() ? moved(held.place, map.kind, record, frame) : Move{.place = everywhere, .way = everywhere, .delay = everywhere};
+            const auto stepped = [&](const Kind& kind) { return kind.move(held.place, record, frame); };
+            const auto next =
+                held.place.is_bounded() ? kind_of(record).transform(stepped).value_or(carried(held.place, Box::around(0.0F, 0.0F))) : Move{.place = everywhere, .way = everywhere, .delay = everywhere};
             const auto way = next.way.scaled(map.share);
             const auto straight = held.place + way;
             const auto mixed = held.place.scaled(1.0F - map.share) + next.place.scaled(map.share);
@@ -365,18 +401,116 @@ auto reads_of(const Box& cell, std::span<const std::byte> chain, const Warp_samp
     const auto whole = chained(cell, chain, frame);
     const auto way = whole.way.scaled(sampling.share).joined(Box::around(0.0F, 0.0F));
     const Move shared{.place = sampling.share == 1.0F ? whole.place : cell + way, .way = way, .delay = whole.delay.scaled(sampling.share)};
-    const auto around = parted(shared, sampling, frame) + Box::around(warp_filter_reach(sampling), warp_filter_reach(sampling));
+    const auto spread = parted(shared, sampling, frame) + Box::around(warp_filter_reach(sampling), warp_filter_reach(sampling));
+    const auto across_seam = [&](metal_wrap_mode_code edge, float feather, std::size_t axis) {
+        const auto [low, high] = (shared.place + spread).along(axis);
+        return edge == metal_wrap_mode_code_periodic && (feather > 0.0F || low < 0.0F || high > frame.extent[axis]) ? frame.extent[axis] : 0.0F;
+    };
+    const auto around = spread + Box::around(across_seam(sampling.across, sampling.feather, 0UZ), across_seam(sampling.down, 0.0F, 1UZ));
     const auto place = edged(shared.place + around, std::to_underlying(sampling.across) + 1U, std::to_underlying(sampling.down) + 1U, frame);
     return shared.place.is_nothing() || place.is_nothing() ? Move::nothing() : Move{.place = place, .way = shared.way + around, .delay = shared.delay};
+}
+
+// --- [PLANS]
+
+auto accepted(const imaging_warp& warp, const scheduling_request& request, const std::vector<std::vector<std::span<const std::byte>>>& chains) -> std::expected<void, scheduling_refusal> {
+    constexpr auto planes = (1U << std::uint32_t{warp_most_planes}) - 1U;
+    constexpr double farthest = std::numeric_limits<std::int32_t>::max();
+    const auto& sampling = warp.sampling;
+    const auto& region = sampling.region;
+    const auto finished = request.wanted == 0U ? 1U : request.wanted & planes;
+    const auto located = [&] { return every(within("sampling.region.right", region.right, region.left + 1.0, farthest), within("sampling.region.bottom", region.bottom, region.top + 1.0, farthest)); };
+    const auto fits = [](std::span<const std::byte> map, std::uint32_t row) static {
+        const auto rows = kind_of(map).transform([map](const Kind& kind) { return kind.listed ? loaded<Warp_rows>(map).count : 0U; });
+        return within("moments.maps.count", rows.value_or(0U), 0, warp_most_rows, row);
+    };
+    return every(scheduling::sized(request),
+        within_limits(warp, warp.sampling, warp.placement),
+        scheduling::inside_whole(sampling, request),
+        within("moments", chains.size(), sampling.moments, sampling.moments),
+        scheduling::each_row(chains, [](const auto& maps, std::uint32_t row) static { return within("moments.maps", maps.size(), 0, warp_most_maps, row); }),
+        scheduling::each_row(chains | std::views::join, fits),
+        within("plane_count", borrowed(warp.contents, warp.plane_count).size(), std::bit_width(finished), warp_most_planes),
+        within("frame_count", borrowed(warp.frames, warp.frame_count).size(), warp.plane_count * sampling.frames, warp.plane_count * sampling.frames),
+        within("placement.moment", warp.placement.moment, 0, sampling.moments - 1.0),
+        request.wanted >> imaging_warp_role_places != 0U ? located() : std::expected<void, scheduling_refusal>{},
+        request.wanted >> imaging_warp_role_regions != 0U ? within_limits(warp, warp.regions) : std::expected<void, scheduling_refusal>{});
+}
+
+auto reach_of(const Warp_sampling& sampling, std::span<const std::byte> moments, const scheduling_request& request) -> Reach {
+    const auto& region = sampling.region;
+    const packed_float2 extent{static_cast<float>(region.right - region.left), static_cast<float>(region.bottom - region.top)};
+    const auto shown = simd_make_float2(static_cast<float>(sampling.whole.x), static_cast<float>(sampling.whole.y)) / simd_make_float2(extent.x, extent.y);
+    const auto low = simd_make_float2(static_cast<float>(sampling.origin.x), static_cast<float>(sampling.origin.y)) / shown;
+    const auto high = low + simd_make_float2(static_cast<float>(request.width), static_cast<float>(request.height)) / shown;
+    const auto farthest = imaging_warp_reach(&sampling, moments.data(), moments.size(), extent, {.low = {low.x, low.y}, .high = {high.x, high.y}}).farthest;
+    const auto along = [](float way, float side, float scale) static { return way < side ? scheduling::texels(way * scale) : scheduling::everywhere.across; };
+    return {.across = along(farthest.x, extent.x, shown.x), .down = along(farthest.y, extent.y, shown.y)};
+}
+
+auto planned(const imaging_warp& warp, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    const auto moments = borrowed(static_cast<const std::byte*>(warp.moments), warp.bytes);
+    const auto chains = steps_of(moments, std::min(warp.sampling.moments, std::uint32_t{warp_most_moments}))
+                        | std::views::transform([](std::span<const std::byte> chain) static { return steps_of(chain, warp_most_maps + 1UZ); })
+                        | std::ranges::to<std::vector>();
+    return accepted(warp, request, chains).transform([&] {
+        Plan plan{request, imaging_warp_role_plane};
+        auto sampling = warp.sampling;
+        sampling.whole = scheduling::whole_of(sampling, request);
+        const auto maps = chains | std::views::join | std::views::transform([](std::span<const std::byte> map) static { return loaded<Warp_map>(map); }) | std::ranges::to<std::vector>();
+        const auto kinds = std::ranges::fold_left(maps, 0U, [](std::uint32_t held, const Warp_map& map) static { return held | 1U << std::to_underlying(map.kind); });
+        const auto follows = sampling.fields != 0U || std::ranges::any_of(maps, [](const Warp_map& map) static { return map.fields != 0U; });
+        const auto known = sampling.region.right > sampling.region.left && sampling.region.bottom > sampling.region.top;
+        const auto frames = borrowed(warp.frames, warp.frame_count);
+        const auto recalled = sampling.frames > 1U && std::ranges::any_of(frames, [](const Warp_frame& frame) static { return frame.motion.handle != 0U; });
+        const auto reach = known && !recalled ? reach_of(sampling, moments, request) : scheduling::everywhere;
+        const auto traced = [&](const char* function, std::span<const Resource> outputs, std::array<std::uint32_t, 2> grid, float weight, Record settings, std::uint32_t contents = 0U) {
+            plan.update({.function = function, .grid = {grid[0], grid[1], 1U}, .cut = scheduling_axis_flags_all, .weight = weight},
+                outputs,
+                {.records = {Record{sampling, moments}, std::move(settings)},
+                    .constants = {constant(warp_constant_contents, contents), constant(warp_constant_kinds, kinds), constant(warp_constant_followed, follows)},
+                    .reached = reach},
+                scheduling_access_written);
+        };
+        const auto wanted = [&](std::uint32_t role, const scheduling_resource& content) { return plan.wants(role) ? plan.result(role, content) : Resource::none; };
+        const auto contents = borrowed(warp.contents, warp.plane_count);
+        const auto planes = std::views::enumerate(contents) | std::views::transform([&](const auto& row) {
+            const auto& [role, content] = row;
+            return content != warp_content_none ? wanted(static_cast<std::uint32_t>(role), plan.picture(scheduling_format_any)) : Resource::none;
+        }) | std::ranges::to<std::vector>();
+        const auto held = std::ranges::fold_left(std::views::indices(planes.size()), 0U, [&](std::uint32_t bits, std::size_t index) {
+            return planes[index] != Resource::none ? bits | std::to_underlying(contents[index]) << 4U * index : bits;
+        });
+        const auto traces = 5.0F * static_cast<float>(maps.size());
+        const auto reads = static_cast<float>(sampling.taps) * static_cast<float>(planes.size() - static_cast<std::size_t>(std::ranges::count(planes, Resource::none)));
+        traced("imaging_warp", planes, {request.width, request.height}, traces + reads, Record{frames}, held);
+
+        const std::array places{wanted(imaging_warp_role_places, plan.picture(scheduling_format_rgba32_float))};
+        traced("imaging_warp_places", places, {request.width, request.height}, traces / static_cast<float>(sampling.moments), Record{warp.placement});
+
+        const auto tiles = [side = std::max(warp.regions.tile, 1U)](std::uint32_t pixels) { return (pixels - 1U) / side + 1U; };
+        const auto tiled = [&](scheduling_format format) {
+            auto content = plane(format, tiles(request.width), tiles(request.height));
+            content.step = warp.regions.tile;
+            return content;
+        };
+        const std::array bounds{wanted(imaging_warp_role_regions, tiled(scheduling_format_rgba32_float)), wanted(imaging_warp_role_delays, tiled(scheduling_format_rg32_float))};
+        traced("imaging_warp_regions", bounds, {tiles(request.width), tiles(request.height)}, traces * static_cast<float>(warp.regions.cuts * warp.regions.cuts), Record{warp.regions});
+        return plan;
+    });
 }
 
 }
 
 // --- [INTERFACE]
 
+extern "C" auto imaging_warp_plan(const imaging_warp* warp, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*warp, *request); }, storage, size, refusal);
+}
+
 extern "C" auto imaging_warp_reach(const Warp_sampling* sampling, const void* moments, std::size_t bytes, packed_float2 extent, Warp_box part) noexcept -> Warp_reach {
     const Frame frame{.extent = simd_make_float2(extent.x, extent.y)};
-    const auto chains = steps_of(data::outcomes::borrowed(static_cast<const std::byte*>(moments), bytes), warp_most_moments);
+    const auto chains = steps_of(borrowed(static_cast<const std::byte*>(moments), bytes), sampling->moments);
     const auto drawn = Box::of({.low = part.low.x, .high = part.high.x}, {.low = part.low.y, .high = part.high.y});
     const auto found = std::ranges::fold_left(std::views::indices(cuts * cuts * chains.size()), Move::nothing(), [&](const Move& held, std::size_t index) {
         return held.joined(reads_of(cell_of(drawn, index / chains.size()), chains[index % chains.size()], *sampling, frame));
@@ -393,9 +527,11 @@ extern "C" auto imaging_warp_reach(const Warp_sampling* sampling, const void* mo
 extern "C" auto imaging_warp_strokes_farthest(const Warp_brushing* brushing) noexcept -> packed_float2 {
     const auto& work = brushing->work;
     const Frame frame{.extent = work.width > 0U ? simd_make_float2(static_cast<float>(work.width), static_cast<float>(work.height)) : simd_make_float2(1.0F, 1.0F)};
-    const auto strokes = data::outcomes::borrowed(brushing->strokes, work.count);
+    const auto strokes = borrowed(brushing->strokes, work.count);
     const auto farthest = std::ranges::fold_left(std::views::indices(cuts * cuts), simd_make_float2(0.0F, 0.0F), [&](simd_float2 held, std::size_t index) {
         return simd_max(held, moved(cell_of({.low = simd_make_float2(0.0F, 0.0F), .high = frame.extent}, index), strokes, frame).way.farthest());
     }) / frame.side();
     return {farthest.x, farthest.y};
+}
+
 }

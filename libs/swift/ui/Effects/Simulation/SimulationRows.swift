@@ -88,11 +88,11 @@ internal protocol RecordOverRows: Sendable {
 
 extension SimulationRow: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
-        let (stated, parts) = (try JSONValue(from: decoder).entries ?? [:], DesignParts.of(decoder.userInfo))
+        let (stated, parts) = (try JSONValue(from: decoder), DesignParts.of(decoder.userInfo))
         let (name, within) = (stated["stage"]?.text ?? "Nothing", stated["within"])
         switch (parts.kind(of: stated, by: "stage") as? any RowRecord.Type).flatMap({ record in Self.number(of: record) }) {
         case let number?:
-            (type, record) = (number, try parts.record(stated.filter { key, _ in key != "within" }))
+            (type, record) = (number, try parts.record(.object((stated.entries ?? [:]).filter { key, _ in key != "within" })))
             place = try within.map { within throws(RenderingError) in try parts.decoded(Place.self, from: within, at: "\(name).within") }
         case nil: throw RenderingError.refused(.init(.unfit, at: name, stating: "\(name) is no row of this list"))
         }
@@ -101,8 +101,7 @@ extension SimulationRow: Codable {
     public func encode(to encoder: any Encoder) throws(any Error) {
         let parts = DesignParts.of(encoder.userInfo)
         let within = try place.map { place throws(RenderingError) in try parts.encoded(place) }
-        let around: [String: JSONValue?] = ["stage": .string(record.name), "within": within]
-        try JSONValue.object(record.stated(by: parts).merging(around.compactMapValues(\.self)) { _, around in around }).encode(to: encoder)
+        try JSONValue.object(record.stated(by: parts)).stating(["stage": .string(record.name), "within": within]).encode(to: encoder)
     }
 
     private static func number<Record: RowRecord>(of _: Record.Type) -> UInt32? { Record.Row.self == Row.self ? Record.number : nil }
@@ -123,13 +122,13 @@ extension SimulationRow.Place {
         func cut(open share: Float) -> AuthoredRecord {
             let figure = metal_field_instruction_parameters(operation: .ellipse, frame: .identity, first: SIMD4(half.x, half.y, 2, share), second: .zero)
             let shape = Field.shape([field_figure(shape: figure, carried: 0)], at: field_placement(basis: .site, origin: packed_float3(center), turn: .init()))
-            return placed.setting(\simulation_shape.measure, to: .distance).holding(shape, at: \simulation_shape.field)
+            return placed.setting(\simulation_shape.measure, to: .distance).adding(FieldMember.field(shape, at: \simulation_shape.field))
         }
         return switch outline {
         case .box: placed
         case .ellipse: cut(open: 0)
         case .ring: cut(open: 0.98)
-        case .following(let picture): placed.holding(picture.answered, at: \simulation_shape.field)
+        case .following(let picture): placed.adding(FieldMember.field(picture.answered, at: \simulation_shape.field))
         }
     }
 }
@@ -163,12 +162,6 @@ extension RecordOverRows {
     }
 }
 
-extension FieldLists {
-    internal init(stating rows: [[(type: UInt32, record: AuthoredRecord)]], under conditions: FieldConditions, types: FieldTypes = .shared) throws(RenderingError) {
-        self = try Result { () throws(FieldRefusal) in try Self(rows, under: conditions, types: types) }.mapError { refusal in RenderingError(refusal) }.get()
-    }
-}
-
 // --- [FRAMES]
 
 extension PassGraph {
@@ -184,11 +177,9 @@ extension PassGraph {
     }
 }
 
-extension [AuthoredRecord] { internal func framed(over extent: SIMD2<Float>) -> [Field] { Array(flatMap { record in record.below.flatMap { field in field.framed(over: extent) } }.uniqued()) } }
+extension [AuthoredRecord] { internal func framed(over extent: SIMD2<Float>) -> [Field] { Array(flatMap { record in record.reads.flatMap { field in field.framed(over: extent) } }.uniqued()) } }
 
 extension AuthoredRecord {
-    fileprivate var below: [Field] { fields + controls.map(\.following.field) }
-
     internal func stated<Record: BitwiseCopyable>(as _: Record.Type = Record.self) -> Record { unsafe bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } }
 }
 
@@ -212,7 +203,7 @@ extension Field {
             let basis = unsafe record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }
             return basis == field_basis.frame.rawValue || basis == field_basis.side.rawValue
         }
-        return record.below.reduce(Contents(isFramed: isDrawn || isLaid, isShared: bases[record.name] != nil)) { held, next in held.beside(next.contents(over: extent)) }
+        return record.reads.reduce(Contents(isFramed: isDrawn || isLaid, isShared: bases[record.name] != nil)) { held, next in held.beside(next.contents(over: extent)) }
     }
 
     fileprivate func framed(over extent: SIMD2<Float>) -> [Field] {
@@ -220,7 +211,7 @@ extension Field {
         return switch (contents.isFramed, contents.isShared) {
         case (false, _): []
         case (true, true): [self]
-        case (true, false): record(over: extent).below.flatMap { field in field.framed(over: extent) }
+        case (true, false): record(over: extent).reads.flatMap { field in field.framed(over: extent) }
         }
     }
 }

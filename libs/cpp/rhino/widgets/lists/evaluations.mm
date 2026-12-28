@@ -88,7 +88,8 @@ auto crowd(const List& list, Evaluation& evaluation, const View& view, Clock::ti
         };
         const bool crowded = held.waits && (any_overlap(stronger, box, crosses) || (held.rank > 1U && faces_eye(Reader{list, evaluation, held.part})));
         evaluation.placements[held.part].crowded = crowded;
-        std::ranges::for_each(crowded ? std::nullopt : std::optional{box}, [&](const ON_BoundingBox& shown) { stronger.Insert2d(shown.m_min, shown.m_max, static_cast<int>(index)); });
+        const auto standing_box = borrowed(crowded ? nullptr : &box);
+        std::ranges::for_each(standing_box, [&](const ON_BoundingBox& shown) { stronger.Insert2d(shown.m_min, shown.m_max, static_cast<int>(index)); });
     });
 }
 

@@ -346,7 +346,7 @@ template <typename Through>
     constexpr float distant = 16.0F;
     const uint3 cell = grid_index();
     const Volumes volumes{matter, frame.volumes, glow, float2(0.0F), float3(frame.view.up), Grid_reads{grids}};
-    const float3 point = matter[volume].box.middle(float3(cell), float3(metal::max(volume_extent(flames), volume_extent(depths))));
+    const float3 point = matter[volume].box.middle(float3(cell), float3(metal::is_null_texture(flames) ? volume_extent(depths) : volume_extent(flames)));
     const auto depth = [&](const float3 toward) { return shading::channel_mean(volumes.depth(point, toward, INFINITY, frame.view.shadow_samples, frame.view.shadow_growth, middle)); };
     const float3 up(frame.view.up);
     const float3 sun(frame.sun);
@@ -449,7 +449,7 @@ template <typename Through>
         const device field_picture& heat = own.stated.temperature;
         const float air = own.stated.air;
         const auto [first, last] = own.box.crossed(sight);
-        const auto summed = [&] {
+        const auto summed = [&, first = first, last = last] {
             const float3 cells = volumes.read.cells(heat.picture.slot);
             const auto refracted = [&](const float3 point) { return frame.view.refractivity * air / metal::max(volumes.value(own.temperature, heat, point), air); };
             const Steps<metal_march_most_samples> steps(frame.view.march.samples);

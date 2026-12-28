@@ -542,20 +542,22 @@ static inline auto view_point(const shading_camera_lens lens, const float2 pixel
 
 static inline auto is_surface(const float distance) -> bool { return distance > 0.0F && distance < depth_background_limit; }
 
-[[gnu::always_inline]] static inline auto world_ray(const shading_camera_pose camera, const float2 pixel) -> Ray {
+MEANING("Ray of a pixel through a point of the lens, in meters right and up of its middle. All meet at the depth one over sharp, 0 for far away, and part where it is below 0")
+[[gnu::always_inline]] static inline auto
+world_ray(const shading_camera_pose camera, const float2 pixel, const float2 opening = float2(0.0F), const float sharp = 0.0F) -> Ray {
     const metal::float4x4 placed = transform(camera.view_to_world);
     const Ray sight = view_ray(camera.lens, pixel);
-    return {(placed * float4(sight.origin, 1.0F)).xyz, safe_normalize((placed * float4(sight.direction, 0.0F)).xyz)};
+    const float3 aside(opening, 0.0F);
+    const float3 toward = sight.direction - aside * (sharp * view_depth(camera.lens, sight.direction));
+    return {(placed * float4(sight.origin + aside, 1.0F)).xyz, safe_normalize((placed * float4(toward, 0.0F)).xyz)};
+}
+
+[[gnu::always_inline]] static inline auto world_ray(const shading_camera_view view, const float2 pixel, const float2 opening = float2(0.0F), const float sharp = 0.0F) -> Ray {
+    return world_ray(view.camera, pixel - float2(view.jitter), opening, sharp);
 }
 
 [[gnu::always_inline]] static inline auto world_point(const shading_camera_pose camera, const float2 pixel, const float depth) -> float3 {
     return (transform(camera.view_to_world) * float4(view_point(camera.lens, pixel, depth), 1.0F)).xyz;
-}
-
-MEANING("Ray through a point of the opening of the lens, in meters right and up of its middle. All rays of one pixel meet at the sharp depth") [[gnu::always_inline]] static inline auto world_ray(
-    const shading_camera_pose camera, const float2 pixel, const float2 opening, const float sharp) -> Ray {
-    const float3 origin = world_ray(camera, pixel).origin + (transform(camera.view_to_world) * float4(opening, 0.0F, 0.0F)).xyz;
-    return {origin, safe_normalize(world_point(camera, pixel, sharp) - origin)};
 }
 
 [[gnu::always_inline]] static inline auto camera_pixel(const shading_camera_pose camera, const float4 world) -> Projected {
@@ -564,8 +566,6 @@ MEANING("Ray through a point of the opening of the lens, in meters right and up 
     const bool distant = world.w == 0.0F;
     return {present(image_point(camera.lens, view), !distant || camera.lens.kind != shading_camera_projection_orthographic), distant ? INFINITY : view_depth(camera.lens, view)};
 }
-
-[[gnu::always_inline]] static inline auto world_ray(const shading_camera_view view, const float2 pixel) -> Ray { return world_ray(view.camera, pixel - float2(view.jitter)); }
 
 static inline auto pixel_footprint(const shading_camera_pose camera, const Ray sight, const float2 pixel) -> float2 {
     const auto span = [&](const float2 offset) {

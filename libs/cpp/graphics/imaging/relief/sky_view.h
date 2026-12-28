@@ -7,7 +7,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Relief_sky_view {
-    float radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance within which relief shades a point") USUAL(0.001F, 0.1F);
+    float radius PARAMETER(parameter_unit_meter, 0.0F, 1.0e6F, "Distance within which relief shades a point") USUAL(0.001F, 0.1F);
     uint32_t slices PARAMETER(parameter_unit_one, 0, relief_slices, "Directions the horizon is traced along, 0 for the usual count") USUAL(4, 12);
     uint32_t steps PARAMETER(parameter_unit_one, 0, relief_steps, "Samples along each direction, 0 for the usual count") USUAL(6, 16);
 } Relief_sky_view;

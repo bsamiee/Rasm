@@ -482,6 +482,8 @@ inline auto material_texture::operator()(const Surface_state held) const -> Surf
         .raised((leans() ? leaning() : Dual<2>(height)) * color.a);
 }
 
-inline auto material_displacement::operator()(const Surface_state held) const -> Surface_state { return held.raised(height); }
+inline auto material_displacement::operator()(const Surface_state held) const -> Surface_state {
+    return held.raised(height).with<&Surface_state::bed>(held.ice.value != 0.0F ? held.bed + height : held.bed);
+}
 
 #endif

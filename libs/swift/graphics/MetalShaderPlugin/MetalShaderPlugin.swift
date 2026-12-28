@@ -179,6 +179,7 @@ extension URL {
             let directory = context.package.directoryURL.canonical
             let tools = URL(filePath: #filePath, directoryHint: .notDirectory).appending(path: "../../../../..", directoryHint: .isDirectory).canonical
             let includeRoot = tools.appending(path: "libs/cpp", directoryHint: .isDirectory).canonical
+            let digestRoot = zip(directory.pathComponents, tools.pathComponents).prefix { own, lent in own == lent }.dropFirst().reduce(URL(filePath: "/", directoryHint: .isDirectory)) { folder, step in folder.appending(component: step.0, directoryHint: .isDirectory) }
             let search = clangSearch + inputs.flatMap(\.search) + [includeRoot].filter(\.isDirectory)
             let inputDirectories = localDirectories + (generatedShaders + generatedHeaders).map { $0.deletingLastPathComponent() }
             let headerDirectories = declaredShaders.map { $0.deletingLastPathComponent() } + modules.compactMap(\.publicHeaderDirectory) + importedMetal.map(\.metalDirectory).filter(\.isDirectory)
@@ -214,7 +215,7 @@ extension URL {
             let partitions = [configuration, sources + [stamp], headers, textures].flatMap { ["--"] + $0.map(\.filePath) }
             let compiler = try Result { try context.tool(named: "MetalCompiler") }.mapError(ShaderPluginError.tool).get()
             let digest = [
-                "-Dinterface_root:PATH=\(directory.filePath)", "-Dinterface_include:PATH=\(includeRoot.filePath)", "-Dinterface_headers:STRING=\(interface.map(\.filePath).joined(separator: ";"))"
+                "-Dinterface_root:PATH=\(digestRoot.filePath)", "-Dinterface_include:PATH=\(includeRoot.filePath)", "-Dinterface_headers:STRING=\(interface.map(\.filePath).joined(separator: ";"))"
             ]
             let stated = ["-Dinterface_output:STRING=\(constant.filePath)", "-Dinterface_content:STRING=let \(interfaceConstant): UInt64 = 0x@digest@", "-P", script.filePath]
             let marked = digest + ["-Dinterface_output:STRING=\(stamp.filePath)", "-Dinterface_content:STRING=[[visible]] void layout_@digest@() {}", "-P", script.filePath]

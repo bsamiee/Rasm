@@ -345,21 +345,16 @@ static inline auto ripped(const Rip rip, const uint row, const Path path, const 
     const auto split = [&] {
         const float2 along(metal::dot(point, grain), wedge(grain, point));
         const float patches = roughened(along / float2(4.0F, 1.0F), 2.0F * metal::max(rip.straying, rip.core), texel, branch(field, 1U));
-        return share_below(rip.splitting, patches, texel / metal::max(rip.straying, rip.core));
+        return texel * (share_below(rip.splitting, patches, texel / metal::max(rip.straying, rip.core)) - 0.5F);
     };
-    const auto followed = [&] {
-        const float beyond = rip.ply * metal::exp2(1.2F * roughened(point, 3.0F * metal::max(rip.ply, texel), texel, branch(field, 2U)));
-        return shape_coverage(-(edge + beyond), metal::max(texel, metal::abs(fiber)));
-    };
-    const bool past = !opened && edge < 0.0F;
-    const float remains = metal::max(past && rip.splitting > 0.0F ? split() : 0.0F, past && rip.ply > 0.0F ? followed() : 0.0F);
+    const auto followed = [&] { return edge + rip.ply * metal::exp2(1.2F * roughened(point, 3.0F * metal::max(rip.ply, texel), texel, branch(field, 2U))); };
     const float2 toward = safe_normalize(found.offset) * (opened ? 1.0F : -inward);
     return {
-        remains > 0.0F ? metal::mix(edge, metal::abs(edge), remains) : edge,
-        remains > 0.0F ? 1.0F : 1.0F - shape_coverage(core - edge, metal::max(texel, metal::abs(fiber))),
+        !opened && edge < 0.5F * texel ? metal::max3(edge, rip.splitting > 0.0F ? split() : edge, rip.ply > 0.0F ? followed() : edge) : edge,
+        1.0F - shape_coverage(core - edge, metal::max(texel, metal::abs(fiber))),
         toward,
-        remains > 0.0F ? 0.45F : metal::mix(0.35F, 1.0F, metal::smoothstep(0.0F, metal::max(core, texel), edge)),
-        (1.0F - remains) * rip.lift * (0.4F + 0.6F * slant) * uneven
+        metal::mix(!opened && (edge < 0.0F || rip.ply > 0.0F) ? 0.45F : 0.35F, 1.0F, metal::smoothstep(0.0F, metal::max(core, texel), edge)),
+        edge > 0.0F ? rip.lift * (0.4F + 0.6F * slant) * uneven : 0.0F
     };
 }
 
@@ -389,13 +384,14 @@ template <typename Paths>
     const Sheet_cut parted = fold(Steps<paper_limit_rips>(rows.sheet->rips.count), trimmed, [&](const uint index, const Sheet_cut held) {
         const Paper_rip rip = rows.rips()[index];
         const Rip_place place = ripped(rip, index, paths, point, grain, 0.5F * fray, texel, branch(field, 8U + index));
-        const float kept = rip.action == rip_action_removed ? metal::max(place.inside, 2.0F * rip.core - fastened_by + fray) : place.inside;
+        const float pinned = rip.action == rip_action_removed ? 2.0F * rip.core - fastened_by + fray : -INFINITY;
+        const float loose = shape_coverage(pinned, texel);
         const float reach = metal::max(4.0F * rip.core, 8.0F * texel);
         const float lifted = place.inside > 0.0F ? place.lift * metal::exp(-place.inside / reach) : 0.0F;
         return with<&Sheet_cut::inside, &Sheet_cut::bare, &Sheet_cut::left, &Sheet_cut::lip>(held,
-            metal::min(held.inside, kept),
-            metal::max(held.bare, kept > place.inside ? 0.0F : place.bare),
-            metal::min(held.left, place.left),
+            metal::min(held.inside, metal::max(place.inside, pinned)),
+            metal::max(held.bare, loose * place.bare),
+            metal::min(held.left, metal::mix(1.0F, place.left, loose)),
             held.lip + lifted * float3(1.0F, -place.toward / reach));
     });
 

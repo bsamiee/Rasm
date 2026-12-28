@@ -53,7 +53,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(age) material_charring {
     float crown PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height a scale of charcoal rises above the cracks around it") USUAL(0.0F, 0.002F);
     float reach PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Distance from a crack over which it rises") USUAL(0.001F, 0.01F);
 #ifdef __METAL_VERSION__
-    auto split() const -> material_fractures { return {.network = cracks, .motion = motion, .filling = {.open = 1.0F}}; }
+    [[gnu::always_inline]] auto split() const -> material_fractures { return {.network = cracks, .motion = motion, .filling = {.open = 1.0F}}; }
 
     auto cracked(const Surface_state held) const -> struct Grain_split;
 #endif

@@ -6,6 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/textures.h"
+#include "step_arguments.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

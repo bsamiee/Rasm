@@ -3,7 +3,6 @@
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
 #include <benchmark/types.h>
-#include <benchmark/utils.h>
 
 #include <algorithm>
 #include <cstddef>

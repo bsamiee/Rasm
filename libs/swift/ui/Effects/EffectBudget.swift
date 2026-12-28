@@ -128,11 +128,9 @@ struct EffectPolicy: DynamicProperty {
 
     @MainActor var budget: EffectBudget { budget() }
 
-    @MainActor func budget(isVisible: Bool = true, preferredFrameRate: Int? = nil, capabilities: SurfaceCapabilities? = nil, requiresInteractiveMetal: Bool = false) -> EffectBudget {
-        let resolved = EffectBudget.resolve(
-            demand: EffectFrameDemand(
-                renderActivity: effectiveActivity, isVisible: isVisible, windowVisibility: windowVisibility, scenePhase: scenePhase, preferredFrameRate: preferredFrameRate, motionPolicy: motion,
-                load: load, capabilities: capabilities, requiresInteractiveMetal: requiresInteractiveMetal), configuration: budgets)
+    @MainActor func budget(isVisible: Bool = true) -> EffectBudget {
+        let demand = EffectFrameDemand(renderActivity: effectiveActivity, isVisible: isVisible, windowVisibility: windowVisibility, scenePhase: scenePhase, motionPolicy: motion, load: load)
+        let resolved = EffectBudget.resolve(demand: demand, configuration: budgets)
         return heldTime == nil ? resolved : resolved.with(activity: .paused)
     }
 }

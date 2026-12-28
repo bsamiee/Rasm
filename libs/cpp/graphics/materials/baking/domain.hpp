@@ -5,10 +5,11 @@
 #include <simd/simd.h>
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -42,6 +43,8 @@ struct Texels {
 
     constexpr auto longest() const -> std::int64_t { return std::max(x, y); }
 
+    auto grid() const -> MTLSize { return MTLSizeMake(static_cast<std::size_t>(x), static_cast<std::size_t>(y), 1U); }
+
     constexpr auto operator==(const Texels&) const -> bool = default;
 
     friend constexpr auto operator+(Texels left, Texels right) -> Texels { return {.x = left.x + right.x, .y = left.y + right.y}; }
@@ -72,19 +75,22 @@ struct Window {
     }
 };
 
+struct Point_list {
+    std::vector<scheduling::Argument> arguments MEANING("Points, and the relief prepared around them, for the kernels that ask where a texel lies");
+    std::uint32_t closing MEANING("Bit of each axis whose cut the points lie beside");
+};
+
 struct Tile {
     metal_grid_origin first{};
     std::uint32_t width{};
     std::uint32_t height{};
     Texels lattice{.x = first.x, .y = first.y};
+    std::shared_ptr<const Point_list> points MEANING("Where its texels lie, null where they lie side by side on the domain"){};
+
+    auto placed(scheduling::Pass pass) const -> scheduling::Pass;
 };
 
 // --- [DOMAIN]
-
-struct Interior {
-    MTLSize origin;
-    MTLSize grid;
-};
 
 struct Held_bytes {
     double kept{};
@@ -106,7 +112,6 @@ struct Domain {
     Host_object owner{};
     Relief_domain relief{.texel_size = bounds.placement.texel, .across = bounds.across, .down = bounds.down};
     Texels extent{.x = bounds.width, .y = bounds.height};
-    MTLSize raster{MTLSizeMake(bounds.width, bounds.height, 1U)};
     id<MTLBuffer> _Nullable continuations{};
 
     auto hold(scheduling::Storing& storing) -> void;
@@ -115,7 +120,8 @@ struct Domain {
 
     auto continued() const -> std::uint32_t { return static_cast<std::uint32_t>(bounds.continuation_count); }
 
-    auto nearest_bytes() const -> double { return bounds.positions != nullptr ? 3.0 * sizeof(std::uint16_t) : 0.0; }
+    MEANING("Its mesh for a plan of imaging, by the roles that plan names") auto mesh(std::uint32_t positions, std::uint32_t charts, std::uint32_t onward) const
+        -> std::map<std::uint32_t, id<MTLResource> _Nullable>;
 
     auto all() const -> Window { return {.size = extent}; }
 
@@ -125,9 +131,7 @@ struct Domain {
 
     auto over(const Window& window) const -> Relief_domain;
 
-    auto origin_of(const Window& window) const -> metal_grid_origin;
-
-    auto interior(const Window& over, const Window& need) const -> Interior;
+    MEANING("Texels of a map over one window that lie in another") auto inside(const Window& over, const Window& need) const -> Sample_region;
 
     auto region(const Tile& tile, std::uint32_t stride, metal_grid_origin continued = {}) const -> Material_region;
 };
@@ -138,7 +142,7 @@ struct Environment {
     explicit Environment(const material_environment& stated);
 
     std::vector<material_supply> supplies;
-    std::optional<Relief_relaxation> relaxation;
+    std::optional<std::uint32_t> cycles;
     std::optional<Relief_sky_view> exposure;
     std::optional<Relief_erosion> weathering;
     std::optional<material_wash> wash;
@@ -197,15 +201,13 @@ auto states_lane(const Library& library, const material_lane& lane) -> bool;
 
 auto states_supply(const Library& library, std::size_t index, const material_supply& supply) -> std::expected<void, scheduling::Failure>;
 
-auto place(Recorder& recorder, const Environment& environment) -> Placement_maps;
+auto place(Recorder& recorder, const Domain& domain, const Environment& environment) -> Placement_maps;
 
 auto placement_bytes(const Domain& domain, const Environment& environment) -> Held_bytes;
 
 // --- [REGIONS]
 
 auto region_search(const Domain& domain, Region_rule rule) -> imaging_region_search;
-
-auto region_bytes() -> double;
 
 }
 

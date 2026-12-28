@@ -10,7 +10,6 @@ module MaterialsLayout {
     exclude header "baking/domain.hpp"
     exclude header "baking/evaluations.hpp"
     exclude header "baking/formings.hpp"
-    exclude header "baking/memory.hpp"
     exclude header "baking/seams.hpp"
     exclude header "baking/stages.hpp"
     exclude header "baking/steps.hpp"

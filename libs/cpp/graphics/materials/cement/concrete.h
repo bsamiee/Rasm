@@ -42,15 +42,15 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
     material_matrix matrix MEANING("Hardened paste at half its weight of water with four fifths of the cement set, its skin what the form closed over the sand, as smooth as its lining, its relief "
                                    "that of the face a tear leaves");
     material_cement cement;
+    uint32_t seed SEED("Draw of the batches");
     material_batch_rows batches MEANING("Mixes the lifts or sheets were cast from, one gray where none is stated");
     material_aggregate aggregate MEANING("Stone and sand in the mix");
     material_exposure exposure MEANING("Paste missing from between the stones, as deep as water washed it out over a retarder or as it never reached where nobody vibrated the pour, what fell out "
                                        "with it, and the stones a tear ran around");
     material_packing air MEANING("Voids the placing trapped against the form. Half of those that can leave rise out in each 12 seconds of the effort of the aggregate");
-    material_lifts lifts;
+    material_lifts lifts MEANING("Lifts it was placed in, the clouds of tone in its paste ending where one meets the next");
     material_formwork form MEANING("Contact with the form, which is the surface beneath");
     material_ties ties;
-    uint32_t seed SEED("Draw of the batches");
     STAGE
 } material_concrete;
 
@@ -100,7 +100,8 @@ inline auto material_cement::set(const material_matrix matrix, const float gaine
     const uint pour = layered ? lift.key : face.draw;
     const material_batch batch = row_at(batches, 1U + row_drawn<&material_batch::share, &material_batch::name>(batches, [&](const uint name) { return unit_draws(pour, seed, name).x; }));
     const bool mixed = batches.count > 0U;
-    const material_matrix closed = with<&material_matrix::skin>(matrix, with<&material_skin::burnish>(matrix.skin, matrix.skin.burnish * face.polish));
+    const material_matrix closed = with<&material_matrix::skin, &material_matrix::seed>(
+        matrix, with<&material_skin::burnish>(matrix.skin, matrix.skin.burnish * face.polish), layered ? branch(matrix.seed, lift.key) : matrix.seed);
     const material_mix poured{
         .matrix = cement.set(closed, skin.value * (risen - face.drawn.value - cement.dryness), mixed ? float3(batch.tint) : float3(1.0F)),
         .aggregate = aggregate,

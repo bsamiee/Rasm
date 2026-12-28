@@ -11,7 +11,9 @@
 #include "graphics/imaging/analysis/sorting.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
+#include "graphics/shading/parameter.h"
 
 namespace graphics::imaging {
 

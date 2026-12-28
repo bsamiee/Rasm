@@ -223,7 +223,7 @@ static inline auto domed(const Dual<2> inward) -> Dual<2> {
     return across * (2.0F - across);
 }
 
-inline auto material_crust::mound(const Front site, const float largest) -> Mound {
+[[gnu::always_inline]] inline auto material_crust::mound(const Front site, const float largest) -> Mound {
     const Dual<2> extent = saturating_growth(max(site.depth, 0.0F) + site.radius, largest);
     return {extent, saturate(min(extent - site.radius, site.seam) / max(extent, FLT_EPSILON)) * site.covered};
 }
@@ -310,7 +310,7 @@ inline auto material_crust::place(const Surface_location at, const uint seed, co
 
 // --- [YEARS]
 
-inline auto material_growing_years::vigor(const material_needs needs, const Dual<2> soaked, const Dual<2> open, const float rained) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_growing_years::vigor(const material_needs needs, const Dual<2> soaked, const Dual<2> open, const float rained) const -> Dual<2> {
     const auto fed = [](const Dual<2> lit) { return lit * exp(1.0F - lit); };
     const Dual<2> lit = needs.light > 0.0F ? open * (light / needs.light) : Dual<2>(1.0F);
     const float dried = metal::exp(-safe_div(metal::min(needs.store * rains, rain * rained), drying));

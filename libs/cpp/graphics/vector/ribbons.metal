@@ -253,7 +253,7 @@ struct Ribbon_line {
         const float along = metal::mix(piece.start.w, piece.end.w, share);
         const float rate =
             safe_div((piece.end.w - piece.start.w) * piece.nearness.x * piece.nearness.y, metal::distance(piece.start.xy, piece.end.xy) * nearness * nearness, 1.0F / (view.scale * nearness));
-        const bool scaled = stroke.space == vector_width_space_path;
+        const bool scaled = stroke.space == vector_width_space_user;
         const float2 placed = safe_div(float2(along, piece.whole), float2(scaled ? 1.0F : rate));
         const Band band = Pen_widths{widths, stroke, placed.y}.at(placed.x);
         const float widened = scaled ? view.scale * nearness : 1.0F;
@@ -326,7 +326,7 @@ struct Ribbon_line {
                 const float whole = metal::floor(level);
                 return metal::mix(dashed(dashes, metal::exp2(whole)), dashed(dashes, metal::exp2(whole + 1.0F)), level - whole);
             };
-            return stroke.space == vector_width_space_path ? dashed(dashes, 1.0F) : moving && rate > 0.0F ? halved() : dashed(dashes, rate);
+            return stroke.space == vector_width_space_user ? dashed(dashes, 1.0F) : moving && rate > 0.0F ? halved() : dashed(dashes, rate);
         };
         const float opened = (piece.flags & ribbon_opens) != 0U && stroke.start.cap != vector_cap_round ? ended(stroke.start.cap, passed.x) : 1.0F;
         const float closed = (piece.flags & ribbon_closes) != 0U && stroke.end.cap != vector_cap_round ? ended(stroke.end.cap, passed.y) : 1.0F;
@@ -416,7 +416,7 @@ struct Ribbon_line {
     const float2 extent(view.extent);
     const Ribbon_hand hand = sketched ? Ribbon_hand::of(sketches, number, ribbon.path, pass << ribbon_pass) : Ribbon_hand{};
     const uint layered = (halo ? ribbon_beneath : 0U) | (resolves ? ribbon_resolves : 0U) | pass << ribbon_pass;
-    const auto widened = [&](const Ribbon_spot at) { return stroke.space == vector_width_space_path ? view.scale / at.clip.w : 1.0F; };
+    const auto widened = [&](const Ribbon_spot at) { return stroke.space == vector_width_space_user ? view.scale / at.clip.w : 1.0F; };
     const auto corner = [&](const bool seen, const float2 pixel, const Ribbon_spot at) {
         return seen ? float4(shading::clip_to_ndc(pixel, extent), at.clip.z / at.clip.w, 1.0F) : float4(2.0F, 2.0F, 0.0F, 1.0F);
     };
@@ -428,7 +428,7 @@ struct Ribbon_line {
     };
     const auto beyond = [&](const Ribbon_spot at, const Ribbon_spot other, const bool first) {
         const float past = end_beyond(first ? stroke.start : stroke.end, branch(ribbon.path, uint(!first))) + (sketched ? hand.sketch.overshoot * (first ? hand.draws.z : hand.draws.w) : 0.0F);
-        const float length = past * (stroke.space == vector_width_space_path ? 1.0F : at.clip.w / view.scale);
+        const float length = past * (stroke.space == vector_width_space_user ? 1.0F : at.clip.w / view.scale);
         return length > 0.0F ? at.toward(other, -safe_div(length, metal::abs(other.along - at.along))) : at;
     };
     const auto drawn = [&] {

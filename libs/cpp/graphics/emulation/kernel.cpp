@@ -99,8 +99,8 @@ Registration::Registration(std::string_view name, bool grouped, std::array<std::
     : kernel{.name = name, .grouped = grouped, .group = group, .run = run, .next = std::exchange(registered, &kernel)} {}
 
 auto kernel_named(std::string_view name) -> std::optional<const Kernel&> {
-    const auto found = data::outcomes::iterate(registered, [name](const auto& item) { return item == nullptr || item->name == name ? std::nullopt : std::optional{item->next}; });
-    return data::outcomes::borrowed(found);
+    return data::outcomes::iterate(
+        data::outcomes::borrowed(registered), [name](const auto& item) { return item.has_value() && item->name != name ? std::make_optional(data::outcomes::borrowed(item->next)) : std::nullopt; });
 }
 
 auto run(const Kernel& kernel, const Bindings& bindings) -> bool { return kernel.grouped ? dispatch_groups(kernel, bindings, 1U) : (kernel.run(bindings, {.size = bindings.grid}), true); }

@@ -72,7 +72,7 @@ Xcode and SwiftPM ownership:
 
 ## [03]-[MANIFESTS]
 
-The root manifest groups Swift libraries and their suites in `exported`. Each `module.modulemap` below `libs/cpp` supplies a native target's name and its `use` dependencies. SwiftPM discovers C, Objective-C and C++ sources in that folder. CMake owns the Objective-C++ implementations, and the shader and preset plugins read the Metal and JSON files. A module imported from a separately built library takes a `.systemLibrary` entry in `layouts()`.
+The root manifest groups Swift libraries and their suites in `exported`. Each `module.modulemap` below `libs/cpp` supplies a native target's name and its `use` dependencies. SwiftPM discovers C, Objective-C and C++ sources in that folder, and Objective-C++ ones where the map has a `link framework` line. Those units take what other packages lend them from headers alone. CMake owns every other Objective-C++ implementation, and the shader and preset plugins read the Metal and JSON files. A module imported from a separately built library takes a `.systemLibrary` entry in `layouts()`.
 
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target
@@ -85,6 +85,7 @@ Declaration rules:
 - App library targets pass `packageAccess: false`
 - Shader targets take `plugins: ["MetalShaderPlugin"]`. A target with shaders of its own holds them in `Metal/` and excludes `Metal`
 - `InterfaceDigestPlugin` computes each dynamic library’s expected digest from its public headers and the local includes they reach. Pass it to the resolver before reading the function table
+- Both digest plugins find our headers and `digest.cmake` from their own source, so a package outside this one applies them alike
 - `PresetsPlugin` generates `limits.cpp` for compiled Clang targets from the same header annotations as [CMake](Cpp.md#03-manifests)
 - For a Swift target, the plugin generates extensions for its direct Clang dependencies, skipping modules already reached through a Swift dependency. Fixed looks from JSON become `<record>.<look>` and `<record>.presets`
 - Annotated records conform to `NativeRecord` unless they contain pointers, in which case they conform to `ListedRecord`. On bitwise-copyable records, `<record>.parameter(\.<member>)` reads the declared range, unit and meaning

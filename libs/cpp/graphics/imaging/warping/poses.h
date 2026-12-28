@@ -114,12 +114,12 @@ static inline Warp_row warp_edge_line(const packed_float2 from, const packed_flo
 }
 
 static inline packed_float4 warp_corner_sum(const double first, const double second, const double third, const Warp_corners to) {
-    const packed_float2 a = to.places[0];
-    const packed_float2 b = to.places[1];
-    const packed_float2 c = to.places[2];
+    const packed_float2 start = to.places[0];
+    const packed_float2 middle = to.places[1];
+    const packed_float2 end = to.places[2];
     const packed_float4 sum = {
-        STATIC_CAST(float, first* STATIC_CAST(double, a.x) + second * STATIC_CAST(double, b.x) + third * STATIC_CAST(double, c.x)),
-        STATIC_CAST(float, first* STATIC_CAST(double, a.y) + second * STATIC_CAST(double, b.y) + third * STATIC_CAST(double, c.y)),
+        STATIC_CAST(float, first* STATIC_CAST(double, start.x) + second * STATIC_CAST(double, middle.x) + third * STATIC_CAST(double, end.x)),
+        STATIC_CAST(float, first* STATIC_CAST(double, start.y) + second * STATIC_CAST(double, middle.y) + third * STATIC_CAST(double, end.y)),
         0.0F,
         STATIC_CAST(float, first + second + third)
     };
@@ -133,12 +133,12 @@ static inline Warp_pinned warp_pinned(const Warp_corners from, const Warp_corner
     const packed_float2 first = from.places[0];
     const packed_float2 second = from.places[1];
     const packed_float2 third = from.places[2];
-    const Warp_row a = warp_edge_line(second, third, 1.0 / held.second);
-    const Warp_row b = warp_edge_line(third, first, nearest * shown.fourth / held.fourth);
-    const Warp_row c = warp_edge_line(first, second, nearest * shown.first / held.first);
-    const packed_float4 across = warp_corner_sum(a.x, b.x, c.x, to);
-    const packed_float4 down = warp_corner_sum(a.y, b.y, c.y, to);
-    const packed_float4 origin = warp_corner_sum(a.w, b.w, c.w, to);
+    const Warp_row right = warp_edge_line(second, third, 1.0 / held.second);
+    const Warp_row slant = warp_edge_line(third, first, nearest * shown.fourth / held.fourth);
+    const Warp_row top = warp_edge_line(first, second, nearest * shown.first / held.first);
+    const packed_float4 across = warp_corner_sum(right.x, slant.x, top.x, to);
+    const packed_float4 down = warp_corner_sum(right.y, slant.y, top.y, to);
+    const packed_float4 origin = warp_corner_sum(right.w, slant.w, top.w, to);
     const Warp_pinned pinned = {
         .matrix = {.rows = {{across.x, across.y, 0.0F, across.w}, {down.x, down.y, 0.0F, down.w}, {0.0F, 0.0F, 1.0F, 0.0F}, {origin.x, origin.y, 0.0F, origin.w}}},
         .fits = warp_convex(held) && warp_convex(shown) ? 1U : 0U

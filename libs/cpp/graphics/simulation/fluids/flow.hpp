@@ -104,7 +104,7 @@ struct Moment {
 
     template <typename Texture>
     [[gnu::always_inline]] static auto of(constant simulation_fluid_frame& step, const Texture cells, const metal::texture3d<float> velocity, const metal::texture3d<float> faces) -> Moment {
-        return {step, {Grid::of(step.domain, cells), velocity, faces, float3(step.numbers.fluid.wind)}};
+        return {step, {grid_over(step.domain, cells), velocity, faces, float3(step.numbers.fluid.wind)}};
     }
 
     auto heaviness(const metal::texture3d<float, metal::access::read> loads) const -> Heaviness { return {flow.grid, loads, record.even != 0U}; }

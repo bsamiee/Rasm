@@ -1,4 +1,3 @@
-internal import Concurrency
 internal import Encoding
 public import Foundation
 internal import Imaging
@@ -177,15 +176,9 @@ internal import Synchronization
     // --- [SAVING]
 
     @concurrent public func write(to url: URL, gatheringPictures gathers: Bool = false) async throws(RenderingError) {
-        let folder = url.deletingLastPathComponent()
-        let pictures = OrderedSet(images.compactMap(\.picture))
-        let stem = url.deletingPathExtension().lastPathComponent
-        let paths = try await pictures.elements.indices.concurrentMap { index async throws(RenderingError) -> (FieldPicture, String) in
-            let picture = pictures[index]
-            return (picture, try await picture.saved(in: folder, named: "\(stem)_\(index + 1)", copies: gathers, by: library.pictures.context))
-        }
-        let places = Dictionary(uniqueKeysWithValues: paths)
-        let moved = images.compactMap { image -> Edit? in image.picture.flatMap { picture in places[picture] }.map { path in .write(image.place, path) } }
+        let pictures = Dictionary(images.compactMap { image in image.picture.map { picture in (image.path, picture) } }) { first, _ in first }
+        let paths = try await pictures.saved(beside: url, copies: gathers, by: library.pictures.context)
+        let moved = images.compactMap { image in paths[image.path].map { path in Edit.write(image.place, path) } }
         let design = try moved.isEmpty ? self : applying(moved)
         try RenderingError.bridging(as: RenderingError.unwritten) { try design.text.write(to: url, atomically: true, encoding: .utf8) }
     }
@@ -356,8 +349,8 @@ extension MaterialDesign {
         case .choice:
             let numbers = unsafe parameter.numbers(at: place, count: parameter.lanes)
             let bits = numbers.first.map { number in Int64(number) } ?? 0
-            let chosen = parameter.cases.filter { _, value in value == bits || parameter.flags.contains(.combined) && value != 0 && value & bits == value }
-            return chosen.isEmpty ? .numbers(numbers) : .choice(Array(chosen.keys))
+            let chosen = parameter.cases.filter { choice in choice.value == bits || parameter.flags.contains(.combined) && choice.value != 0 && choice.value & bits == choice.value }
+            return chosen.isEmpty ? .numbers(numbers) : .choice(chosen.map(\.name))
         case .entry, .surface, .field: return unsafe .reference(Int(parameter.numbers(at: place, count: 1).first ?? 0))
         case .picture: return .picture(design.images.first { image in image.place == "\(self.place).\(position.path)" })
         case .word:

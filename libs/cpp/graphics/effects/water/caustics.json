@@ -1,0 +1,7 @@
+{
+    "effect_light_net": {
+        "pool": { "synonyms": ["swimming pool", "caustics"], "lines": 6.0, "gain": 0.35, "bending": 0.006, "speed": 0.8, "heading": 0.4, "turbulence": 0.42, "dispersion": 0.01, "tint": [1.0, 1.0, 1.0], "seed": 1 },
+        "shallows": { "base": "pool", "synonyms": ["seabed", "lagoon"], "lines": 11.0, "gain": 0.6, "bending": 0.004, "speed": 1.3, "turbulence": 0.7 },
+        "ceiling": { "base": "pool", "synonyms": ["light thrown up from water"], "lines": 4.0, "gain": 0.5, "bending": 0.0, "speed": 0.5, "turbulence": 0.9 }
+    }
+}

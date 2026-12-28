@@ -102,17 +102,18 @@ internal import SwiftUI
         let begun = raised ?? scattered(over: grid)
         let content = try textures.content(for: [begun] + followed, in: frame, into: &graph)
         let run = try textures.session.shared.instance(id).evolve(
-            Self.self, for: space.sides, over: grid.extent, clock: clock, to: frame.context.time, into: &graph, making: { _ in }, opening: { _, stream in plan(of: .first, on: stream, over: grid) },
-            plan: { step, _, stream, graph throws(RenderingError) in
+            Self.self, for: space.sides, over: grid.extent, clock: clock, to: frame.context.time, into: &graph,
+            make: { allocator throws(RenderingError) in try allocator.stream { stream in plan(of: .first, on: stream, over: grid) } },
+            step: { stream, step, graph throws(RenderingError) in
                 let begins = begins(at: frame.context.looped(step), every: frame.context.loop ?? 0)
                 let supplied = try grid.volumes(
                     [
                         (simulation_reaction_role_raised, begins ? begun.beside(quieted) : nil, .rg16Float), (simulation_reaction_role_rates, rates, .rg16Float),
                         (simulation_reaction_role_pace, pace, .r8Unorm), (simulation_reaction_role_grain, grain, .rg16Float), (simulation_reaction_role_openness, walls?.inverted, .rgba8Unorm)
                     ], at: step, showing: content, of: textures, in: frame, into: &graph)
-                return plan(of: step, on: stream, over: grid, reading: supplied, begins: begins)
+                return [.plan(plan(of: step, on: stream, over: grid, reading: supplied, begins: begins))]
             })
-        return Grown(grid: grid, states: try run.states(of: simulation_reaction_role_state), share: run.share, time: run.last.time - (1 - run.share) * run.last.seconds)
+        return Grown(grid: grid, states: try run.state.textures(of: simulation_reaction_role_state, at: run.last), share: run.share, time: run.last.time - (1 - run.share) * run.last.seconds)
     }
 
     private func begins(at step: SimulationStep, every seconds: Double) -> Bool {

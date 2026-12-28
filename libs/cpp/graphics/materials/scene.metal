@@ -216,7 +216,7 @@ Scattering_response(Response) -> Scattering_response<Response>;
 
 auto pixel_footprint(const shading_camera_pose camera, const float2 pixel, const Patch patch) -> metal::float2x2 {
     const float3 outward = patch.plane.outward;
-    const auto axes = patch.plane.dual_basis(outward);
+    const auto axes = patch.plane.dual_basis(patch.plane.geometric_normal());
     const auto met = [&](const float2 step) {
         const Ray ray = world_ray(camera, pixel + step);
         const float cosine = metal::dot(ray.direction, outward);
@@ -797,7 +797,7 @@ struct Scene {
         const shading_camera_view camera = view->view;
         const bool found = !shown.hit.missed();
         const bool changed = found && shape.changed > view->seen;
-        const auto put = [&](const auto plane, const auto value) { metal::is_null_texture(plane) ? void() : plane.write(value(), target); };
+        const auto put = [&](const auto picture, const auto value) { metal::is_null_texture(picture) ? void() : picture.write(value(), target); };
         const auto projected = [&](const shading_camera_pose from, const float3 point) { return camera_pixel(from, found ? float4(point, 1.0F) : float4(ray.direction, 0.0F)); };
         const Projected now = projected(camera.camera, at.patch.point);
         const auto moved = [&] {
@@ -1007,7 +1007,7 @@ auto integrate_environment_texel(const uint2 texel, const float2 size, const Rad
             const float2 coordinate(body.coordinates[first + corner]);
             return float2(coordinate.x, 1.0F - coordinate.y) * float2(body.extent);
         };
-        return body.coordinates != nullptr ? stated() : laid(points[corner] * scale);
+        return body.coordinates != nullptr ? stated() : laid(points[int(corner)] * scale);
     };
     const metal::float3x2 places(place(0U), place(1U), place(2U));
     const float2 right = places[1] - places[0];
@@ -1017,7 +1017,7 @@ auto integrate_environment_texel(const uint2 texel, const float2 size, const Rad
     each(Steps<3U>(), [&](const uint corner) {
         const float3 normal = body.normals != nullptr ? safe_normalize(float3(body.normals[first + corner])) : facing;
         const auto leveled = [&](const float3 tangent) { return tangent - metal::dot(tangent, normal) * normal; };
-        vertices[3U * at + corner] = {points[corner], leveled(chart[0]), leveled(chart[1]), places[corner]};
+        vertices[3U * at + corner] = {points[int(corner)], leveled(chart[0]), leveled(chart[1]), places[int(corner)]};
     });
 }
 

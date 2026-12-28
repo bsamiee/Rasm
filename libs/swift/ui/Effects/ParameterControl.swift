@@ -5,13 +5,13 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ParameterControl<Parameter: ListedParameter>: View {
-    private let parameter: Parameter
+public struct ParameterControl: View {
+    private let parameter: RecordParameter
     private let title: String
     @Binding private var value: Double
     private let onEditingChanged: (Bool) -> Void
 
-    public init(_ parameter: Parameter, titled title: String? = nil, value: Binding<Double>, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+    public init(_ parameter: RecordParameter, titled title: String? = nil, value: Binding<Double>, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
         (self.parameter, self.title, _value, self.onEditingChanged) = (parameter, title ?? parameter.title, value, onEditingChanged)
     }
 
@@ -36,7 +36,7 @@ public struct ParameterControl<Parameter: ListedParameter>: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ParameterControl where Parameter == RecordParameter {
+extension ParameterControl {
     public init?<Record: ListedRecord & BitwiseCopyable>(
         _ member: WritableKeyPath<Record, Float>, of record: Binding<Record>, titled title: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }
     ) {

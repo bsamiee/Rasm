@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <ranges>
+#include <span>
 
 #include "graphics/imaging/masks/chains.hpp"
 #include "metal/chains.hpp"
@@ -118,7 +119,8 @@ TEST_CASE("Damage bends color where a picture puts its blocks, and leaves luma a
             .lanes = 1U,
             .scalar = parameter_scalar_float32
         };
-        const auto chain = imaging::lowered({.fields = &node, .field_count = 1U, .controls = &density, .control_count = 1U, .extent = {float{width}, float{height}}}, &glitch);
+        const auto chain =
+            imaging::lowered({.fields = &node, .field_count = 1U, .controls = &density, .control_count = 1U, .extent = {float{width}, float{height}}}, std::as_writable_bytes(std::span{&glitch, 1UZ}));
         const auto bent = torn(stage,
             {.glitch = glitch, .fields = chain.data(), .pixels = codes},
             {{imaging_glitch_role_picture, stage.plane([&](std::uint32_t, std::uint32_t) { return signal; })}, {imaging_glitch_role_followed, half}});

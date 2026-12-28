@@ -12,13 +12,12 @@
 #include <vector>
 
 #include "domain.h"
-#include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/textures.h"
 
 using graphics::imaging::Nearest_sites;
+using graphics::imaging::texels_above;
 using graphics::scheduling::buffer;
 using graphics::scheduling::each_row;
 using graphics::scheduling::every;
@@ -74,9 +73,7 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
     constexpr std::array continued{"imaging_chart_continuation", "imaging_chart_continuation_integer", "imaging_chart_continuation_counts"};
     const auto each_plane = [](auto held) static { return std::views::indices(std::uint32_t{relief_planes}) | std::views::transform(held) | std::ranges::to<std::vector>(); };
     const auto wanted = [&](std::uint32_t index) { return plan.wants(imaging_padding_role_padded + index); };
-    const imaging_distance_transform covered{
-        .threshold = asked.threshold, .first = 1U << asked.channel, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
-    };
+    const auto covered = texels_above(asked.channel, asked.threshold);
     const auto side = [&](Resource mask, imaging_padding_role first) {
         const auto held = [&](std::uint32_t index) { return wanted(index) || index == 0U ? plan.required(first + index, whole) : Resource::none; };
         return Tile_side{.sites = Nearest_sites::of(plan, covered, mask, whole.extent[0], whole.extent[1]).storage, .planes = each_plane(held)};
@@ -105,6 +102,8 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
         pass(continued.at(asked.numbers), {count, 1U, 1U}, scheduling_access_updated, there, carried, rows);
     });
     return plan;
+}
+
 }
 
 // --- [INTERFACE]

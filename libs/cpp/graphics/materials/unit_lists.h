@@ -81,7 +81,7 @@ typedef struct material_unit_list {
     material_unit_order* _Nullable orders MEANING("What to buy, one for each lot and size, counted from the units as set out");
     size_t order_capacity;
     size_t order_count MEANING("Orders there are, whatever the capacity");
-    material_set_joint* _Nullable joints MEANING("Middles of the straight joints between two units, those across the border of a repeat drawn whole and once");
+    material_set_joint* _Nullable joints MEANING("Middles of the joints between two units, along an arc where their sides are round, those across the border of a repeat drawn whole and once");
     size_t joint_capacity;
     size_t joint_count MEANING("Joints there are, whatever the capacity");
     size_t unplaced MEANING("Kept or exchanged units whose place no region holds");

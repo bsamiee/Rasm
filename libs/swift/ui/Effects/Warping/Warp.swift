@@ -151,8 +151,8 @@ extension Warp: Codable {
     private enum CodingKeys: CodingKey { case steps, share, edges, fringe, exposure, sides, sampling, taps, content }
 
     public init(from decoder: any Decoder) throws(any Error) {
-        let (stated, parts) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.of(decoder.userInfo))
-        let listed: [any WarpStep] = try stated.decode([JSONValue].self, forKey: .steps).map { step in step.warpStep(by: parts) }
+        let (stated, parts) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.effects(decoder.userInfo))
+        let listed: [any WarpStep] = try stated.decode([JSONValue].self, forKey: .steps).map { step in step.effect(by: parts, else: "moves no place of a picture, so a warp takes no step from it") { unread in unread } }
         self.init { listed }
         share = try stated.decode(forKey: .share, default: share)
         edges = try stated.decodeIfPresent(Edges.self, forKey: .edges)
@@ -165,7 +165,7 @@ extension Warp: Codable {
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let parts = DesignParts.of(encoder.userInfo)
+        let parts = DesignParts.effects(encoder.userInfo)
         var stated = encoder.container(keyedBy: CodingKeys.self)
         try stated.encode(steps.map { step throws(RenderingError) in try step.statement(by: parts) }, forKey: .steps)
         try stated.encode(share, forKey: .share)
@@ -176,14 +176,6 @@ extension Warp: Codable {
         try stated.encode(sampling, forKey: .sampling)
         try stated.encode(taps, forKey: .taps)
         try stated.encode(content, forKey: .content)
-    }
-}
-
-extension JSONValue {
-    fileprivate func warpStep(by parts: DesignParts) -> any WarpStep {
-        let effect = effect(by: parts)
-        return effect as? any WarpStep
-            ?? UnreadEffect(self, for: .refused(.init(.unfit, at: self["effect"]?.text, stating: "\(self["effect"]?.text ?? "Nothing") moves no place of a picture, so a warp takes no step from it")))
     }
 }
 

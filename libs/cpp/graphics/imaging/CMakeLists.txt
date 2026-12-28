@@ -12,5 +12,8 @@ endif()
 target_interface(${PROJECT_NAME})
 target_limits(${PROJECT_NAME})
 target_presets(${PROJECT_NAME})
-target_sources(${PROJECT_NAME} PUBLIC FILE_SET HEADERS FILES analysis/pyramids.hpp analysis/scores.hpp filters/distance_transform.hpp filters/downsampling.hpp)
+target_sources(
+    ${PROJECT_NAME}
+    PUBLIC FILE_SET HEADERS FILES analysis/pyramids.hpp analysis/scores.hpp filters/distance_transform.hpp filters/downsampling.hpp potentials/multigrid.hpp
+)
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading PRIVATE rasm-outcomes)

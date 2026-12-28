@@ -21,19 +21,7 @@
         "curtain_link": { "wire": { "width": 0.002, "thickness": 0.002, "rounding": 1.0 }, "place": [0.25, 0.5], "radius": 0.003, "lean": 0.7854, "length": 0.008, "join": { "place": 0.14, "gap": 0.0002 } }
     },
     "material_mail": {
-        "butted": {
-            "source": "Links of 1.6 mm wire wound on an 8 mm rod and pressed shut, four through one",
-            "links": [{ "name": "ring", "base": "butted_ring" }],
-            "answer": [0.5, 0.5],
-            "cell": [0.0114, 0.0074],
-            "tolerance": 0.0001,
-            "slack": 0.04,
-            "irregularity": 0.006,
-            "worn": 0.3,
-            "rub": 0.0004,
-            "coil": 6.0,
-            "seed": 3
-        },
+        "butted": { "source": "Links of 1.6 mm wire wound on an 8 mm rod and pressed shut, four through one", "links": [{ "name": "ring", "base": "butted_ring" }], "answer": [0.5, 0.5], "cell": [0.0114, 0.0074], "tolerance": 0.0001, "slack": 0.04, "irregularity": 0.006, "coil": 6.0, "seed": 3 },
         "riveted": {
             "source": "Gauntlet, England, 1500s, Cleveland Museum of Art 1921.1255, CC0: links 6 mm across of 0.9 mm wire, laps 3 by 1.9 mm, most at the left end. Read off the scan to about 10%, pitches of 6.2 and 5 mm closed up by 4% so links clear each other",
             "synonyms": ["chainmail", "hauberk"],
@@ -46,8 +34,6 @@
             "irregularity": 0.015,
             "drift": 0.0002,
             "reach": 0.05,
-            "worn": 0.6,
-            "rub": 0.0003,
             "seed": 1
         },
         "flat_riveted": {
@@ -61,7 +47,6 @@
             "irregularity": 0.012,
             "drift": 0.0003,
             "reach": 0.06,
-            "worn": 0.6,
             "seed": 12
         },
         "alternating": {
@@ -78,8 +63,6 @@
             "irregularity": 0.01,
             "drift": 0.0002,
             "reach": 0.05,
-            "worn": 0.5,
-            "rub": 0.00025,
             "seed": 2,
             "answer": [0.0, 0.0]
         },
@@ -110,11 +93,10 @@
             "irregularity": 0.008,
             "drift": 0.0002,
             "reach": 0.05,
-            "rub": 0.0003,
             "seed": 13,
             "length": 0.13
         },
-        "butcher": { "source": "Welded links 4.2 mm across in 0.55 mm stainless wire, Niroflex 2000", "base": "butted", "links": [{ "name": "ring", "base": "welded_ring" }], "cell": [0.0043, 0.0024], "tolerance": 3e-5, "slack": 0.03, "irregularity": 0.004, "worn": 0.4, "rub": 0.00012, "seed": 4 },
+        "butcher": { "source": "Welded links 4.2 mm across in 0.55 mm stainless wire, Niroflex 2000", "base": "butted", "links": [{ "name": "ring", "base": "welded_ring" }], "cell": [0.0043, 0.0024], "tolerance": 3e-5, "slack": 0.03, "irregularity": 0.004, "seed": 4 },
         "six_in_one": {
             "source": "Six links through one, as in standards and collars. Neighbors shingle, so each link turns out of its row. Sizes are estimates",
             "base": "butted",
@@ -122,7 +104,6 @@
             "cell": [0.0074, 0.0086],
             "tolerance": 8e-5,
             "slack": 0.02,
-            "worn": 0.5,
             "seed": 5,
             "answer": [0.0, 0.5]
         },
@@ -137,8 +118,6 @@
             "tolerance": 4e-5,
             "slack": 0.015,
             "irregularity": 0.004,
-            "worn": 0.4,
-            "rub": 0.0003,
             "seed": 6
         },
         "square_kusari": {
@@ -153,7 +132,6 @@
             "tolerance": 5e-5,
             "slack": 0.05,
             "irregularity": 0.01,
-            "rub": 0.0003,
             "seed": 7,
             "answer": [0.0, 0.0]
         },
@@ -171,7 +149,6 @@
             "tolerance": 5e-5,
             "slack": 0.05,
             "irregularity": 0.01,
-            "rub": 0.0003,
             "seed": 8,
             "answer": [0.0, 0.0]
         },
@@ -183,8 +160,6 @@
             "slack": 0.06,
             "drift": 0.0012,
             "reach": 0.2,
-            "worn": 0.8,
-            "rub": 0.0015,
             "seed": 9,
             "answer": [0.5, 0.0],
             "tolerance": 0.0
@@ -199,7 +174,6 @@
             "slack": 0.12,
             "drift": 0.001,
             "reach": 0.12,
-            "rub": 0.0005,
             "seed": 10,
             "answer": [0.5, 0.0]
         }

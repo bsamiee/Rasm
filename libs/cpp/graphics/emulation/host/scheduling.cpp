@@ -213,12 +213,13 @@ struct Queue::State {
 };
 
 auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> {
-    return std::make_shared<Queue>(std::make_shared<State>(opening.memory), opening.kept);
+    const auto state = std::make_shared<State>(opening.memory);
+    return std::make_shared<Queue>(state, opening.limit(state->device));
 }
 
 auto Queue::device() const -> id<MTLDevice> { return state_->device; }
 
-auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory}; }
+auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory, .trim = trim()}; }
 
 auto Queue::usage() const -> scheduling_usage {
     const std::unique_lock held{state_->lock};
@@ -258,8 +259,13 @@ auto Queue::prepare(std::span<const Step> steps, const Submission& submission) c
     return each(passes_of(steps), [&](const Pass& pass) { return prepare(std::span{&pass.kernel, 1UZ}, borrowed(submission.cancelled)); }).and_then([&] { return demand(steps); });
 }
 
-auto Queue::encode(std::span<const Step>, scheduling_commands&, std::shared_ptr<const void>) const -> Lent {
-    return {.outcome = failure(Cause::unsupported, "work written into a command buffer needs a GPU")};
+auto Queue::encode(std::span<const Step> steps, scheduling_commands&, std::shared_ptr<const void>) const -> Lent {
+    const auto passes = passes_of(steps);
+    const auto missing = std::ranges::find_if(passes, [this](const Pass& pass) { return library(pass.kernel.name) == nullptr; });
+    return {
+        .outcome = failure(
+            Cause::unsupported, missing == passes.end() ? "work written into a command buffer needs a GPU" : missing->get().kernel.name + " has no processor kernel and a command buffer needs a GPU")
+    };
 }
 
 auto Queue::encode(std::span<const Operation>, scheduling_commands& commands) const -> Lent { return encode(std::span<const Step>{}, commands); }
@@ -337,8 +343,6 @@ auto Queue::perform(const std::function<std::expected<void, Failure>(Schedule&)>
 
 // --- [RESOURCES]
 
-auto Memory::room(std::uint64_t bytes) const -> std::uint64_t { return host.room != nullptr ? host.room(host.context, bytes) : emulation::available_memory(); }
-
 auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool {
     return first != nil && second != nil && first.object()->occupied().overlaps(second.object()->occupied());
 }
@@ -357,7 +361,6 @@ auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions option
             .depth = slices,
             .levels = static_cast<std::uint32_t>(shape.levels)
         };
-        const auto bytes = raster.bytes();
         const auto stored = [&] {
             const auto kept = std::make_shared<const emulation::Raster>(raster);
             const auto levels = kept->levels();
@@ -375,7 +378,7 @@ auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions option
             };
             return id<MTLTexture>{registered(std::make_shared<MTLTexture>(stated, std::vector{std::from_range, levels}, kept))};
         };
-        return bytes > 0U && bytes <= memory.room(bytes) ? std::expected<id<MTLTexture>, Failure>{stored()} : failure(Cause::out_of_memory, std::format("{} bytes do not fit in memory", bytes));
+        return memory.allocate<id<MTLTexture>>(raster.bytes(), stored);
     };
     const auto number = static_cast<std::uint32_t>(shape.format);
     const auto layout = emulation::layout_of(number);
@@ -385,7 +388,7 @@ auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions option
 auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions options) -> std::expected<id<MTLBuffer>, Failure> {
     static_cast<void>(options);
     const auto bytes = std::max(length, sizeof(std::max_align_t));
-    return bytes <= memory.room(bytes) ? std::expected<id<MTLBuffer>, Failure>{std::make_shared<MTLBuffer>(bytes)} : failure(Cause::out_of_memory, std::format("{} bytes do not fit in memory", bytes));
+    return memory.allocate<id<MTLBuffer>>(bytes, [&] { return id<MTLBuffer>{std::make_shared<MTLBuffer>(bytes)}; });
 }
 
 auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure> {

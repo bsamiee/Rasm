@@ -36,7 +36,7 @@
         "pinpoint_gate": {
             "source": "Sink over a rib of 3.75 mm on a wall of 2.5 mm, 0.1 mm in ABS after 5 s at 50 MPa, US 5972276, comparative example 1, as a share of the excess of Heuvers' circle. Gloss of 43 over a rib against 28 beside it in high impact polystyrene, US 5730926, comparative example 10, taken for ABS too. Ripple assumed",
             "components": [{ "base": "pinpoint", "position": [-0.05, 0.04] }],
-            "ribs": { "pitch": 0.06, "thickness": 0.0015 },
+            "ribs": { "pitch": [0.06, 0.0], "thickness": [0.0015, 0.0] },
             "wall": 0.0025,
             "shrinkage": 0.071,
             "releasing": 0.2,
@@ -50,14 +50,15 @@
         },
         "opposed_gates": {
             "base": "pinpoint_gate",
-            "source": "Weld line up to 400 um wide and about 10 um deep in ABS, NDT&E International S0963869521000967. Rib half the wall, as for polypropylene, whose loss is an estimate from that of ABS",
+            "source": "Weld line up to 400 um wide and about 10 um deep in ABS, NDT&E International S0963869521000967. Rib half the wall, as for polypropylene, which lost 0.11 to 0.34 of the excess of Heuvers' circle in four runs, 0.2 in the mean, doi.org/10.1155/2020/3793505",
             "components": [
                 { "base": "pinpoint", "position": [0.026, 0.082] },
                 { "base": "pinpoint", "position": [0.18, 0.075], "rate": 0.87, "delay": 0.012 },
                 { "base": "core_pin", "position": [0.062, 0.05] }
             ],
-            "ribs": { "pitch": 0.045, "thickness": 0.00125 },
-            "shrinkage": 0.12,
+            "ribs": { "pitch": [0.045, 0.0], "thickness": [0.00125, 0.0] },
+            "shrinkage": 0.34,
+            "packing": 0.4,
             "weld_width": 0.0002,
             "weld_depth": 1e-5,
             "weld_loss": 0.35
@@ -73,20 +74,32 @@
                 { "base": "ejector_pin", "position": [0.04, 0.02], "pitch": [0.07, 0.09] }
             ],
             "shrinkage": 0.071,
+            "packing": 0.0,
             "freezing": 1.2,
             "weld_loss": 0.85
         },
+        "crossed_ribs": {
+            "source": "Polypropylene tray of 3 mm that sank 0.365 mm where a rib of 2 mm crosses one of 3 mm, after 60 MPa for 5 s, doi.org/10.1155/2020/3793505, figure 1 and page 6. Shine of its sinks taken from polystyrene, its gate a choice",
+            "components": [{ "base": "pinpoint", "position": [0.0, 0.0], "radius": 0.0 }],
+            "ribs": { "pitch": [0.146, 0.096], "thickness": [0.002, 0.003] },
+            "wall": 0.003,
+            "shrinkage": 0.34,
+            "releasing": 0.2,
+            "warp": 0.0001,
+            "span": 0.15,
+            "seed": 5
+        },
         "wet_granules": { "components": [{ "base": "clipped", "position": [-0.045, -0.03] }], "wall": 0.002, "splay": "silver_streaks", "silvering": 1.6, "weld_width": 0.00012, "weld_depth": 6e-6, "jet": { "length": 0.055, "width": 0.0022, "turn": 0.6, "swing": 0.0045, "fold": 0.011, "dulling": 0.25 }, "seed": 3 },
         "crate": {
-            "source": "Loss of polyethylene over its ribs and the shine of its sinks are estimates from ABS and polystyrene, the rest a choice",
+            "source": "Loss of polyethylene over its ribs taken from polypropylene, the shine of its sinks from polystyrene, the rest a choice",
             "components": [
                 { "base": "torn", "position": [0.0, 0.0] },
                 { "base": "ejector_pin", "position": [0.012, -0.018], "pitch": [0.075, 0.09] }
             ],
-            "ribs": { "pitch": 0.05, "thickness": 0.002 },
+            "ribs": { "pitch": [0.05, 0.0], "thickness": [0.002, 0.0] },
             "wall": 0.003,
-            "shrinkage": 0.15,
-            "packing": 0.3,
+            "shrinkage": 0.34,
+            "packing": 0.4,
             "releasing": 0.2,
             "warp": 0.0004,
             "span": 0.25,

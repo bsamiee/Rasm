@@ -38,7 +38,7 @@ public import SwiftUI
     public var edge: imaging_blur_edge = .clamp
 
     public var appliesLimit: Bool { true }
-    public var drivers: EffectDriver { dragged != 0 ? .drag : [] }
+    public var drivers: EffectDriver { (motion?.picture.drivers ?? []).union(dragged != 0 ? .drag : []) }
 
     private func record(in frame: EffectFrame, share: Double = 1) -> imaging_path_blur {
         let velocity = frame.context.interaction.velocity
@@ -95,6 +95,8 @@ public import SwiftUI
     public var behind: FieldPicture? = nil
     public var draw: UInt32 = 0
 
+    public var drivers: EffectDriver { [depth, behind, moved?.identifiers].compactMap(\.self).drivers }
+
     private func record(behind lens: shading_camera_depth = .init(), over size: CGSize, in frame: EffectFrame) -> imaging_motion_blur {
         imaging_motion_blur(
             through: shutter, following: motion_field_displacement(-Float(interval)), depth: lens, discontinuity: discontinuity,
@@ -107,7 +109,7 @@ public import SwiftUI
         let source = try textures.content()
         try RenderingError.require(interval.isFinite && interval > 0, .parameters)
         let identifiers = try graph.texture(laying: moved?.identifiers.holding(.data), sampling: .nearest, over: textures, in: frame)
-        let seen: [imaging_motion_blur_role: any MTLTexture] = try graph.textures(laying: [.depth: depth.holding(.data), .behind: behind], over: textures, in: frame)
+        let seen: [imaging_motion_blur_role: any MTLTexture] = try graph.textures(of: [.depth: depth.holding(.data), .behind: behind], over: textures, in: frame)
         let (view, poses) = try Frame_motion(camera, after: previous, covering: source).parted(over: shutter.held, after: Float(interval))
         let motion = try graph.effectTexture(like: source, format: .rgba16Float, label: "Camera.Motion")
         let record = record(behind: view.current.depth, over: frame.context.size(of: source), in: frame).held

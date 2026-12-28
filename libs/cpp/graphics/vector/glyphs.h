@@ -14,7 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "graphics/shading/fields/paths.h"
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -114,7 +114,7 @@ struct Pixel_slab {
         return float2(through.x - slope * through.y, slope);
     }
 
-    static auto crossings(const Quadratic_arc arc, const float2 line, const float2 range) -> float2 {
+    static auto crossings(const Quadratic_curve arc, const float2 line, const float2 range) -> float2 {
 #pragma METAL fp math_mode(safe)
         const float2 first = arc.control - arc.start;
         const float2 bend = (arc.end - arc.control) - first;
@@ -123,7 +123,7 @@ struct Pixel_slab {
         return discriminant >= 0.0F ? metal::clamp(float2(metal::min(roots.x, roots.y), metal::max(roots.x, roots.y)), range.x, range.y) : float2(range.x);
     }
 
-    auto swept(const Quadratic_arc arc) const -> float {
+    auto swept(const Quadratic_curve arc) const -> float {
         const float2 span(metal::max(rows.x, metal::min(arc.start.y, arc.end.y)), metal::min(rows.y, metal::max(arc.start.y, arc.end.y)));
         const float2 reach(metal::min3(arc.start.x, arc.control.x, arc.end.x), metal::max3(arc.start.x, arc.control.x, arc.end.x));
         const float2 lefts = left.x + left.y * span;
@@ -182,10 +182,10 @@ struct Pixel_parallelogram {
         return {{{slab(0U), slab(1U), slab(2U)}}, 0.5F * (metal::abs(a) + metal::abs(b)), wedge(a, b)};
     }
 
-    auto share(const Quadratic_arc arc) const -> float {
+    auto share(const Quadratic_curve arc) const -> float {
         const float rise = arc.control.y - arc.start.y;
         const float turn = safe_div(rise, rise - (arc.end.y - arc.control.y));
-        const auto swept = [&](const Quadratic_arc part) { return slabs[0].swept(part) + slabs[1].swept(part) + slabs[2].swept(part); };
+        const auto swept = [&](const Quadratic_curve part) { return slabs[0].swept(part) + slabs[1].swept(part) + slabs[2].swept(part); };
         return (turn > 0.0F && turn < 1.0F ? swept(arc.between(float2(0.0F, turn))) + swept(arc.between(float2(turn, 1.0F))) : swept(arc)) / area;
     }
 };
@@ -215,8 +215,8 @@ struct Glyph_outlines {
         const float2 reach = parallelogram.reach + weight * (metal::abs(pixel.sides[0]) + metal::abs(pixel.sides[1]));
         const float2 low = pixel.center - reach;
         const float2 high = pixel.center + reach;
-        const auto grown = [&](const Quadratic_arc arc, const float2 following) {
-            const Quadratic_arc held{to_pixels * arc.start, to_pixels * arc.control, to_pixels * arc.end};
+        const auto grown = [&](const Quadratic_curve arc, const float2 following) {
+            const Quadratic_curve held{to_pixels * arc.start, to_pixels * arc.control, to_pixels * arc.end};
             const float2 chord = held.end - held.start;
             const auto moved = [&](const float2 at, const float2 along) {
                 const float2 heading = safe_normalize(metal::any(along != 0.0F) ? along : chord);
@@ -225,7 +225,7 @@ struct Glyph_outlines {
             const Boundary first = moved(held.start, held.control - held.start);
             const Boundary last = moved(held.end, held.end - held.control);
             const float2 next = moved(held.end, to_pixels * following).point;
-            const auto placed = [&](const Quadratic_arc part) { return parallelogram.share({pixel.sides * part.start, pixel.sides * part.control, pixel.sides * part.end}); };
+            const auto placed = [&](const Quadratic_curve part) { return parallelogram.share({pixel.sides * part.start, pixel.sides * part.control, pixel.sides * part.end}); };
             return placed(arc_between(first, last)) + placed({last.point, 0.5F * (last.point + next), next});
         };
         const float count = float(outline.band_count);
@@ -238,7 +238,7 @@ struct Glyph_outlines {
             const uint entry = entries()[at];
             const auto crossed = [&] {
                 const vector_glyph_curve curve = curves()[entry & ~uint(vector_glyph_entry_continued)];
-                const Quadratic_arc arc{float2(curve.start) - pixel.center, float2(curve.control) - pixel.center, float2(curve.end) - pixel.center};
+                const Quadratic_curve arc{float2(curve.start) - pixel.center, float2(curve.control) - pixel.center, float2(curve.end) - pixel.center};
                 const bool beyond = metal::min(arc.start.x, arc.end.x) >= reach.x;
                 const bool apart = beyond || metal::max(arc.start.y, arc.end.y) <= -reach.y || metal::min(arc.start.y, arc.end.y) >= reach.y;
                 const auto swept = [&] { return growth != 0.0F ? grown(arc, float2(curve.following)) : parallelogram.share(arc); };
@@ -297,22 +297,25 @@ static inline auto swept(const Sample tap, const float reach) -> decltype(tap(0.
 extern "C" {
 #endif
 
-[[gnu::nothrow]]
-MEANING("Prepares outlines once for any number of letters, sizes and views, and returns the bytes they take. Writes nothing where size is smaller. contour_counts states how many contours "
-        "each outline takes, in order, and every contour closes. tolerance is the farthest a curve may stray, in the space of the letter")
-size_t vector_glyph_set_write(const vector_curve* _Nullable curves,
-    const vector_contour* _Nullable contours,
-    const uint32_t* _Nullable contour_counts,
-    uint32_t outline_count,
-    float tolerance,
+#pragma clang assume_nonnull begin
+
+[[gnu::nothrow]] MEANING("Prepares outlines once for any number of letters, sizes and views, one for each path, and returns the bytes they take. Storage of that size receives the "
+                         "vector_glyph_set. Every contour closes, and flatness is the farthest a curve may stray, in the space of the letter")
+size_t vector_glyph_set_write(const vector_paths* outlines, float flatness, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Fits paths as one letter into a tile of an atlas and returns the bytes of the field_tree its distances are read from. Edges count in two of three channels, which change "
+                         "at each turn of more than corner radians, so corners stay sharp in a map read larger than it was drawn. frame receives the low corner and the size of the tile in the space "
+                         "of the letter") size_t
+vector_outline_tree_write(const vector_paths* letter,
+    const vector_distance_atlas* atlas,
+    float flatness,
+    float corner,
+    packed_float4* _Nullable frame,
     void* _Nullable storage,
-    size_t size);
+    size_t size,
+    scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Bytes of the tree over the outline of one tile of an atlas, 0 where it needs more than field_tree_leaf_limit leaves") size_t vector_outline_tree_size(
-    const vector_arc* _Nullable arcs, uint32_t arc_count);
-
-[[gnu::nothrow]] MEANING("Writes the tree an atlas of distances is read from. placed holds the channels an arc counts in, one bit each") void vector_outline_tree_write(
-    const vector_arc* _Nullable arcs, uint32_t arc_count, field_tree* _Nonnull tree);
+#pragma clang assume_nonnull end
 
 #ifdef __cplusplus
 }

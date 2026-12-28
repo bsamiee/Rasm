@@ -1,6 +1,7 @@
 internal import AsyncAlgorithms
 internal import Fixtures
 internal import Foundation
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency internal import MetalFX
 internal import TestSupport
@@ -156,8 +157,8 @@ extension Trait where Self == Scoped<GPU> {
             let frame = try await scene.send(side, side) { output in
                 .interpolate(
                     FrameInterpolator.Frame(
-                        color: squares[index], depth: scene.depth, motion: motion, into: output, between: Double(index - 1), and: Double(index), fieldOfView: 90, depthRange: 0.1...100,
-                        worldToView: matrix_identity_float4x4, viewToClip: projection, previousColor: squares[index - 1]), using: interpolator)
+                        color: squares[index], depth: scene.depth, motion: motion, into: output, between: Double(index - 1), and: Double(index), worldToView: matrix_identity_float4x4,
+                        viewToClip: projection, previousColor: squares[index - 1]), using: interpolator)
             }
             return try await Self.shown(frame)
         }

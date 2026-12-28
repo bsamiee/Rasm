@@ -14,66 +14,20 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct SurfaceEffectClock: Equatable, Sendable {
-    private var elapsed: TimeInterval = 0
-    private var resumed: TimeInterval?
-    private var reachedBoundary: TimeInterval = 0
-    private var held: TimeInterval?
-
-    var isRunning: Bool { resumed != nil }
-
-    func holding(_ time: TimeInterval?) -> Self {
-        var copy = self
-        copy.held = time
-        return copy
-    }
-
-    func time(at timestamp: @autoclosure () -> TimeInterval) -> TimeInterval { held ?? elapsed + (resumed.map { max(0, max(timestamp(), reachedBoundary) - $0) } ?? 0) }
-
-    func timestamp(for elapsed: TimeInterval) -> TimeInterval? { resumed.map { $0 + elapsed - self.elapsed } }
-
-    func step(at timestamp: TimeInterval, previousSample: TimeInterval?, nominalInterval: TimeInterval? = nil) -> (time: TimeInterval, timing: EffectContext.FrameTiming, nextSample: TimeInterval?) {
-        let now = max(timestamp, reachedBoundary)
-        let step = resumed == nil ? 0 : previousSample.map { max(0, now - $0) } ?? 0
-        let timing = EffectContext.FrameTiming(presentationTimestamp: now, elapsed: step, nominalInterval: nominalInterval)
-        return (time(at: now), timing, resumed == nil ? nil : now)
-    }
-
-    func nextBoundary(in windows: [Range<Double>], at elapsed: TimeInterval) -> Double? {
-        windows.lazy.compactMap { interval -> Double? in
-            switch elapsed {
-            case ..<interval.lowerBound: interval.lowerBound
-            case interval: interval.upperBound
-            default: nil
-            }
-        }.min()
-    }
-
-    func hasActiveWindow(in windows: [Range<Double>], at elapsed: TimeInterval) -> Bool { windows.contains { $0.contains(elapsed) } }
-
-    mutating func setRunning(_ running: Bool, at timestamp: TimeInterval) {
-        let now = max(timestamp, reachedBoundary)
-        elapsed = time(at: now)
-        resumed = running ? now : nil
-    }
-
-    mutating func reachBoundary(_ timestamp: TimeInterval) { reachedBoundary = max(reachedBoundary, timestamp) }
-}
-
 struct SceneLighting: Equatable, Sendable {
     let lighting: LayerLighting
     let space: UUID
 }
 
-@MainActor private final class SurfaceEffectFrameCursor {
-    private var lastSampleTimestamp: TimeInterval?
-    func sample(clock: SurfaceEffectClock, at timestamp: TimeInterval, nominalInterval: TimeInterval?) -> (time: TimeInterval, timing: EffectContext.FrameTiming) {
-        let sampled = clock.step(at: timestamp, previousSample: lastSampleTimestamp, nominalInterval: nominalInterval)
-        lastSampleTimestamp = sampled.nextSample
-        return (sampled.time, sampled.timing)
+@MainActor private final class FrameCursor {
+    private var last: TimeInterval?
+
+    func timing(at moment: TimeInterval, every interval: TimeInterval?) -> EffectContext.FrameTiming {
+        defer { last = moment }
+        return EffectContext.FrameTiming(presentationTimestamp: moment, elapsed: last.map { last in max(0, moment - last) } ?? 0, nominalInterval: interval)
     }
 
-    func reset() { lastSampleTimestamp = nil }
+    func reset() { last = nil }
 }
 
 @MemberwiseInit(.public) public struct EffectEvent: Hashable, Sendable {
@@ -129,8 +83,8 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     @State private var origin = CGPoint.zero
     @State private var held = SurfaceInteraction.idle
     @State private var events: [EffectEvent] = []
-    @State private var clock = SurfaceEffectClock()
-    @State private var frameCursor = SurfaceEffectFrameCursor()
+    @State private var clock = EffectClock()
+    @State private var frameCursor = FrameCursor()
     @State private var grids = FieldGrids()
     @GestureState private var drag: SurfaceInteraction?
 
@@ -160,8 +114,10 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: EffectFrame(size: drawnSize, context: colors, budget: budget))
         let shown = clock.holding(policy.heldTime)
         let elapsed = shown.time(at: CACurrentMediaTime())
-        let clockRunning = motionAllowed && requested.contains(.clock) && (windows.map { clock.hasActiveWindow(in: $0, at: elapsed) } ?? true)
-        let wakeup = motionAllowed ? windows.flatMap { clock.nextBoundary(in: $0, at: elapsed) }.flatMap(clock.timestamp(for:)) : nil
+        let isAnimating: Bool = windows.map { windows in windows.contains { window in window.contains(elapsed) } } ?? true
+        let clockRunning = motionAllowed && requested.contains(.clock) && isAnimating
+        let boundary: Double? = windows.flatMap { windows in windows.flatMap { window in [window.lowerBound, window.upperBound] }.filter { time in time > elapsed }.min() }
+        let wakeup = motionAllowed ? boundary.flatMap(clock.moment(of:)) : nil
         let readsPointer = !requested.isDisjoint(with: [.hover, .drag])
         let admitsLocalInput = active && visible && !policy.effectiveActivity.isPaused && inputEnabled && inheritedChannel == nil
         let tracksHover = admitsLocalInput && !suppressesHover && requested.contains(.hover)
@@ -184,11 +140,12 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
                 case .minutes: 60.0
                 @unknown default: budget.activity.frameInterval
                 }
-            let sampled = ticks ? frameCursor.sample(clock: clock, at: CACurrentMediaTime(), nominalInterval: nominalInterval) : nil
+            let timing = ticks ? frameCursor.timing(at: CACurrentMediaTime(), every: nominalInterval) : nil
             content.padding(margin).motionAnimation(.custom(follow)) { view in
                 view.modifier(
                     InlineEffects(interaction: interaction, isEnabled: rendersEffect, slots: slots, failures: failures, layer: layer, grids: grids) { eased in
-                        let now = colors.with { shown in (shown.time, shown.interaction, shown.frameTiming) = (sampled?.time ?? elapsed, eased, sampled?.timing) }
+                        let time = timing.map { timing in clock.time(at: timing.presentationTimestamp) } ?? elapsed
+                        let now = colors.with { shown in (shown.time, shown.interaction, shown.frameTiming) = (time, eased, timing) }
                         return effect.resolvedPasses(context: now, budget: budget)
                     })
             }.padding(-margin)
@@ -226,7 +183,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
                 let delay = max(0, wakeup - CACurrentMediaTime())
                 switch await Result(catching: { try await SuspendingClock().sleep(for: .seconds(delay)) }) {
                 case .success:
-                    clock.reachBoundary(wakeup)
+                    clock = clock.reaching(wakeup)
                     events = play?.live(events, at: clock.time(at: CACurrentMediaTime()), in: surfaceSize) ?? []
                 case .failure: ()
                 }
@@ -243,7 +200,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     }
 
     private func updateClock(running: Bool) {
-        clock.setRunning(running, at: CACurrentMediaTime())
+        clock = clock.running(running, at: CACurrentMediaTime())
         frameCursor.reset()
         events = running ? events : []
     }
@@ -290,11 +247,19 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
 }
 
 struct EffectSurfaces: View {
+    private struct Shown: Equatable, Sendable {
+        let pass: ResolvedEffectPass.ID
+        let chain: EffectChain
+        let origin: CGPoint
+        let layer: CGRect?
+    }
+
+    @Environment(\.effectFailures) private var failures
     let placement: EffectPass.Placement
     let chain: EffectChain
     let isEnabled: Bool
     let context: EffectContext
-    let clock: SurfaceEffectClock
+    let clock: EffectClock
     let budget: EffectBudget
     let origin: CGPoint
     let layer: CGRect?
@@ -302,86 +267,38 @@ struct EffectSurfaces: View {
     let isTicking: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !(isTicking && chain.resolvesOverTime))) { _ in
-            layers(in: context.with { shown in shown.time = isTicking && chain.resolvesOverTime ? clock.time(at: CACurrentMediaTime()) : shown.time })
+        let resolves = isTicking && chain.resolvesOverTime
+        TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !resolves)) { _ in
+            let shown = context.with { shown in shown.time = resolves ? clock.time(at: CACurrentMediaTime()) : shown.time }
+            ZStack { ForEach(chain.resolvedPasses(context: shown, budget: budget)) { pass in surface(of: pass, in: shown) } }
         }
     }
 
-    private func layers(in context: EffectContext) -> some View {
-        let layers = chain.resolvedPasses(context: context, budget: budget).compactMap { pass in
-            switch pass.pass {
-            case .surface(placement, let configuration, let cadence, let pipelines, let limit, let encode):
-                Optional(
-                    (
-                        id: pass.id, configuration: configuration, cadence: pass.isClocked && !isTicking && cadence == .display ? EffectPass.Cadence.demand : cadence, pipelines: pipelines,
-                        limit: limit, encode: encode, enabled: isEnabled && pass.isEnabled
-                    ))
-            case .inline, .surface: nil
+    @ContentBuilder private func surface(of pass: ResolvedEffectPass, in context: EffectContext) -> some View {
+        switch pass.pass {
+        case .surface(placement, let configuration, let stated, let pipelines, let limit, let encode):
+            let cadence = pass.isClocked && !isTicking && stated == .display ? EffectPass.Cadence.demand : stated
+            let isShown = isEnabled && pass.isEnabled
+            let program: MetalSurfaceProgram<Shown> = .encoder { graph, drawing throws(RenderingError) in
+                let view = CGRect(origin: drawing.state.origin, size: drawing.frame.bounds.size)
+                try encode(drawing.textures, drawing.frame.viewed(in: view, showing: drawing.state.layer), &graph)
             }
-        }
-        return ZStack {
-            ForEach(layers, id: \.id) { layer in
-                let limit = layer.limit
-                let surface = ProceduralSurface(
-                    id: layer.id, chain: chain, configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, origin: origin,
-                    whole: self.layer, encode: layer.encode
-                ).environment(\.showsSurfaces, layer.enabled).opacity(layer.enabled ? limit?.mix.value ?? 1 : 0)
-                switch limit?.mix.follows {
-                case nil: surface
-                case let mask?:
-                    surface.mask {
-                        Rectangle().visualEffect { [context, whole = self.layer, grids = grids.observed] view, proxy in
-                            let frame = EffectFrame(size: proxy.size, context: context).viewed(in: CGRect(origin: .zero, size: proxy.size), showing: whole, reading: grids)
-                            return view.applying(FieldPreview(mask).inlinePass(in: frame), isEnabled: true)
-                        }
+            let content = MetalSurfaceContent(state: Shown(pass: pass.id, chain: chain, origin: origin, layer: layer), program: program, cadence: cadence)
+            let time = clock.isRunning && cadence == .display ? clock : clock.holding(context.time)
+            let surface = MetalSurface(content, configuration: configuration, pipelines: pipelines, in: context, by: time).onStatusChange { [failures] status in
+                failures?.found([status.error].compactMap(\.self))
+            }.environment(\.showsSurfaces, isShown).opacity(isShown ? limit?.mix.value ?? 1 : 0)
+            switch limit?.mix.follows {
+            case nil: surface
+            case let mask?:
+                surface.mask {
+                    Rectangle().visualEffect { [context, layer, grids = grids.observed] view, proxy in
+                        let frame = EffectFrame(size: proxy.size, context: context).viewed(in: CGRect(origin: .zero, size: proxy.size), showing: layer, reading: grids)
+                        return view.applying(FieldPreview(mask).inlinePass(in: frame), isEnabled: true)
                     }
                 }
             }
-        }
-    }
-}
-
-private struct ProceduralSurfaceState: Equatable, Sendable {
-    let passID: ResolvedEffectPass.ID
-    let chain: EffectChain
-    let content: EffectContext
-    let interaction: SurfaceInteraction
-    let origin: CGPoint
-    let layer: CGRect?
-    let staticTime: Double?
-}
-
-private struct ProceduralSurface: View {
-    @Environment(\.effectFailures) private var failures
-    let id: ResolvedEffectPass.ID
-    let chain: EffectChain
-    let configuration: MetalSurfaceConfiguration
-    let cadence: EffectPass.Cadence
-    let pipelines: Set<EffectLibrary.Pipeline>
-    let context: EffectContext
-    let clock: SurfaceEffectClock
-    let origin: CGPoint
-    let whole: CGRect?
-    let encode: @MainActor @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void
-
-    var body: some View {
-        let liveClock = clock.isRunning && cadence == .display
-        let state = ProceduralSurfaceState(
-            passID: id, chain: chain, content: context.content, interaction: context.interaction, origin: origin, layer: whole, staticTime: liveClock ? nil : context.time)
-        let program: MetalSurfaceProgram<ProceduralSurfaceState> = .encoder { graph, drawing throws(RenderingError) in
-            let live = drawing.frame.context
-            let rendered = context.with { shown in
-                (shown.destination, shown.frameTiming, shown.pixelLength, shown.headroom) = (live.destination, live.frameTiming, live.pixelLength, live.headroom)
-                shown.time = drawing.state.staticTime ?? live.frameTiming.map { timing in clock.time(at: timing.presentationTimestamp) } ?? live.time
-            }
-            let view = CGRect(origin: drawing.state.origin, size: drawing.frame.bounds.size)
-            try encode(drawing.textures, EffectFrame(bounds: view, context: rendered, budget: drawing.frame.budget).viewed(in: view, showing: drawing.state.layer), &graph)
-        }
-        MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, pipelines: pipelines).onStatusChange { [failures] status in
-            switch status {
-            case .faulted(let error), .unavailable(let error): failures?.found([error])
-            case .idle, .preparing, .active, .paused: ()
-            }
+        case .inline, .surface: EmptyView()
         }
     }
 }

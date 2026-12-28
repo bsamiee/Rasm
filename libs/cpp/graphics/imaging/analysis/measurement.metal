@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "differences.h"
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/shading/color/blending.h"
@@ -13,7 +14,12 @@
 #include "graphics/shading/textures.h"
 #include "measurement.h"
 #include "measurement.hpp"
-#include "sorting.h"
+
+struct Palette_sums {
+    uint words[palette_lanes][2];
+};
+
+static_assert(sizeof(Palette_sums) == palette_lanes * sizeof(ulong));
 
 namespace {
 
@@ -103,8 +109,16 @@ struct Measured_picture {
         return color.a > 0.0F && present(color) ? color : float4(0.0F);
     }
 
+    auto selected(const uint2 at) const -> float {
+        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        return metal::is_null_texture(selection) ? 1.0F : metal::saturate(selection.sample(linear, share(at)).r);
+    }
+
     auto difference(const float3 color, const uint2 at) const -> float4 {
-        const float4 reference = metal::all(at < texture_extent(pictures[1])) ? straight(pictures[1].read(at)) : float4(0.0F);
+        const metal::float3x2 alignment = transform(place.alignment);
+        const bool elsewhere = metal::any(alignment[0] != 0.0F || alignment[1] != 0.0F);
+        const auto beside = [&] { return metal::all(at < texture_extent(pictures[1])) ? pictures[1].read(at) : float4(0.0F); };
+        const float4 reference = straight(elsewhere ? differences::aligned(pictures[1], alignment, share(at), float2(whole())) : beside());
         const float3 error = metal::abs(color - reference.rgb);
         const float amount = channel_range(metal::max(metal::abs(color), metal::abs(reference.rgb))).y;
         const float4 joined(channel_range(error).y, error.r + error.g + error.b, metal::length_squared(error), metal::length_squared(reference.rgb));
@@ -112,8 +126,10 @@ struct Measured_picture {
     }
 
     auto slope(const uint2 at) const -> float4 {
+        const Pixel_bounds held = Pixel_bounds::of(place.region, whole());
         const auto beside = [&](const int2 offset) {
-            const float4 color = straight(clamped(pictures[0], int2(at), offset));
+            const uint2 next = uint2(metal::clamp(int2(at) + offset, int2(0), int2(extent) - 1));
+            const float4 color = straight(pictures[0].read(held.holds(origin() + next) && selected(next) > 0.0F ? next : at));
             return present(measured(settings.measures.x, settings.light, color), color.a > 0.0F);
         };
         const float2 rise = 0.5F * float2(beside(int2(1, 0)) - beside(int2(-1, 0)), beside(int2(0, -1)) - beside(int2(0, 1)));
@@ -137,7 +153,6 @@ struct Measured_picture {
     }
 
     auto weight(const float4 color, const uint2 at) const -> float {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const float2 range = channel_range(color.rgb);
         const float level = measured(settings.ranged, settings.light, color);
         const float2 kept = band();
@@ -148,9 +163,8 @@ struct Measured_picture {
         const float even = settings.gain == 0.0F && settings.offset == 0.0F ? 1.0F : metal::max(metal::fma(settings.gain, power.x * power.y, settings.offset), 0.0F);
         const float above = settings.excess != 0U && settings.band != measured_band_none ? metal::max(level - kept.x, 0.0F) : 1.0F;
         const float placed = Pixel_bounds::of(settings.center, whole()).holds(origin() + at) ? 1.0F : 1.0F - settings.surround;
-        const float selected = metal::is_null_texture(selection) ? 1.0F : metal::saturate(selection.sample(linear, share(at)).r);
         const float covered = settings.coverage != 0U ? metal::saturate(color.a) : 1.0F;
-        return within ? even * above * placed * selected * covered : 0.0F;
+        return within ? even * above * placed * selected(at) * covered : 0.0F;
     }
 
     auto level(const uint2 at) const -> float {
@@ -165,7 +179,7 @@ struct Measured_picture {
         return present(held) && share > 0.0F && metal::isfinite(share) ? Measured_pixel{held, share} : Measured_pixel{float4(0.0F), 0.0F};
     }
 
-    auto at(const uint2 place) const -> Measured_pixel { return bounds().holds(place) ? operator()(place) : Measured_pixel{float4(0.0F), 0.0F}; }
+    auto at(const uint2 pixel) const -> Measured_pixel { return bounds().holds(pixel) ? operator()(pixel) : Measured_pixel{float4(0.0F), 0.0F}; }
 };
 
 struct Measured_part {
@@ -281,14 +295,6 @@ struct Share_search {
         return partition_point(0U, turn.count, [&](const uint at) { return found[at].key < digits; });
     }
 };
-
-// --- [PALETTES]
-
-struct Palette_sums {
-    uint words[palette_lanes][2];
-};
-
-static_assert(sizeof(Palette_sums) == palette_lanes * sizeof(ulong));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

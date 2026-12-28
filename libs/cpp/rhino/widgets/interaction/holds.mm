@@ -252,7 +252,7 @@ auto record(Holding& held, const CRhinoViewport& viewport, const Pointer& pointe
             sampled.dpi = seen.dpi;
             sampled.source = seen.source;
         });
-        sampled.world = known(authority.contact.origin.source) ? std::bit_cast<rhino_point>(ON_3dPoint::NanPoint) : sampled.world;
+        std::ranges::for_each(known(authority.contact.origin.source), [&sampled](const ON_2dPoint&) { sampled.world = std::bit_cast<rhino_point>(ON_3dPoint::NanPoint); });
         authority.contact.sampled = sampled;
     });
 }

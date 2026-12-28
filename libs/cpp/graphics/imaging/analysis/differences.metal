@@ -10,17 +10,14 @@
 
 [[kernel]] void imaging_difference_seen(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> picture [[texture(1)]],
+    const metal::texture2d<float> selection [[texture(2)]],
     const constant imaging_difference& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
-    const float2 extent = float2(texture_extent(output));
-    const float2 size = float2(texture_extent(picture));
-    const float2 place = transform(settings.alignment) * float3(shading::sample_position(pixel) / extent, 1.0F);
-    const float2 footprint = size / extent;
-    const auto read = [&] {
-        const float4 color = metal::any(footprint > 1.0F) ? area_average(picture, place * size, metal::max(footprint, 1.0F)) : bilinear(picture, place * size);
-        return differences::seen(display_decoded(color, settings.encoding));
-    };
-    output.write(metal::all(place >= 0.0F && place <= 1.0F) ? read() : float4(0.0F), pixel);
+    const uint2 extent = texture_extent(output);
+    const float2 share = shading::sample_position(pixel) / float2(extent);
+    const float compared = metal::saturate(sampled_or(selection, share, float4(1.0F)).r);
+    const auto read = [&] { return compared * differences::seen(display_decoded(differences::aligned(picture, transform(settings.alignment), share, float2(extent)), settings.encoding)); };
+    output.write(Pixel_bounds::of(settings.region, extent).holds(pixel) && compared > 0.0F ? read() : float4(0.0F), pixel);
 }
 
 [[host_name("imaging_difference")]] [[kernel]] void difference(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

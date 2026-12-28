@@ -1,6 +1,5 @@
 internal import Containers
 internal import Encoding
-internal import Foundation
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -12,9 +11,13 @@ private let known = Mutex(BoundedCache<ObjectIdentifier, [RecordParameter.Case]>
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NativeChoice {
-    public static var cases: [RecordParameter.Case] { known.value(forKey: ObjectIdentifier(Self.self)) { RecordParameter.Case.listed(listing, by: Self.self) } }
+    public static var cases: [RecordParameter.Case] { known.value(forKey: ObjectIdentifier(Self.self)) { [RecordParameter.Case](listing: listing, of: Self.self) } }
 
-    public var name: String? { Self.cases.first { choice in choice.value == Int64(rawValue) }?.name }
+    private var listed: RecordParameter.Case? { Self.cases.first { choice in choice.value == Int64(rawValue) } }
+
+    public var name: String? { listed?.name }
+
+    package var meaning: String? { listed?.meaning }
 
     public static func read(from decoder: any Decoder) throws(any Error) -> Self { try Self(stated: JSONValue(from: decoder)) }
 
@@ -24,7 +27,10 @@ extension NativeChoice {
 
     public init?(codingKey key: some CodingKey) {
         func plain(_ name: String) -> String { name.filter { letter in letter != "_" }.lowercased() }
-        let number = Self.cases.first { choice in plain(choice.name) == plain(key.stringValue) }?.value
+        self.init(Self.cases.first { choice in plain(choice.name) == plain(key.stringValue) }?.value)
+    }
+
+    private init?(_ number: Int64?) {
         switch number.flatMap({ number in RawValue(exactly: number) }).flatMap({ raw in Self(rawValue: raw) }) {
         case let choice?: self = choice
         case nil: return nil
@@ -34,18 +40,9 @@ extension NativeChoice {
     internal var stated: JSONValue { Self.cases.stated(Int64(rawValue)) }
 
     internal init(stated: JSONValue) throws(RenderingError) {
-        switch Self.cases.number(stated).flatMap({ number in RawValue(exactly: number) }).flatMap({ raw in Self(rawValue: raw) }) {
+        switch Self(Self.cases.number(stated)) {
         case let choice?: self = choice
         case nil: throw .refused(.init(.unknown, at: String(describing: Self.self), stating: "\(stated.text) is no \(String(describing: Self.self)), which is one of \(Self.cases.map(\.name).joined(separator: ", "))"))
-        }
-    }
-}
-
-extension RecordParameter.Case {
-    internal static func listed(_ listing: String, by choice: Any.Type) -> [Self] {
-        switch Result(catching: { () throws(any Error) in try JSONDecoder().decode([Self].self, from: Data(listing.utf8)) }) {
-        case .success(let cases): cases
-        case .failure(let error): preconditionFailure("The cases of \(choice) cannot be read: \(error)")
         }
     }
 }

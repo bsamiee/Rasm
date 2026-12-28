@@ -211,7 +211,7 @@ struct Knit_lattice {
     // --- [CHART]
 
     auto charted(const float wale, const float course) const -> material_stitch {
-        const float2 size(knit.chart.extent());
+        const float2 size = float2(knit.chart.extent());
         const float2 at = float2(wale, course) - size * metal::floor(float2(wale, course) / size);
         return knit.chart[uint(at.y) * uint(size.x) + uint(at.x)];
     }
@@ -388,7 +388,7 @@ struct Knit_lattice {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_knit::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_knit::operator()(const Surface_state held) const -> Surface_state {
     constexpr uint loops = 7U;
     constexpr uint pieces = 8U;
     constexpr uint row = 4U;

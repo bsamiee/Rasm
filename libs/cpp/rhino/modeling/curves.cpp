@@ -342,7 +342,8 @@ auto solve(const ON_Surface& surface, std::span<const rhino_surface_node> nodes,
                         const auto& [index, node] = row;
                         points.Append(ON_2dPoint{node.uv.x, node.uv.y});
                         parameters.Append(node.parameter);
-                        std::ranges::for_each(node.fixed ? std::optional{static_cast<int>(index)} : std::nullopt, [&anchors](int anchor) { anchors.Append(anchor); });
+                        const int anchor = static_cast<int>(index);
+                        anchors.Append(node.fixed ? 1 : 0, &anchor);
                     });
                     const auto fixed = anchors.Count();
                     return require(RhinoCurveOnSurfaceSolver(surface, points, anchors, parameters, tolerances, options.periodic, options.levels), values::Rhino_error::declined).and_then([&] {

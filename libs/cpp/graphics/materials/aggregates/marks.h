@@ -10,6 +10,7 @@
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -140,16 +141,18 @@ ROWS(material_marks);
 static_assert(sizeof(material_marks) == 168U && alignof(material_marks) == 8U);
 
 typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_spots {
-    material_marks marks MEANING("Where they lie, how large and how ragged they are, and how far one sinks or stands");
+    material_marks marks MEANING("Where they lie, how large and how ragged they are, and how far one sinks or stands. A stage lays them over the whole work, joints and all, and a clay, a glaze or a "
+                                 "bark over each piece");
     packed_float3 color COLOR("Color of the palest, linear Rec.709");
     packed_float3 dark COLOR("Color of the darkest, linear Rec.709");
     float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a spot that reflects as metal in the color of the palest");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground a spot hides, 0 leaving its relief alone");
     float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the solid ground a spot opens to liquids, a pit as deep as it goes");
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Thickness of the film over the body a spot needs before it forms, 0 for none");
+    float penetration PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth a spot goes below the face, which later wear takes with it, 0 for one that goes through the body") USUAL(0.000001F, 0.005F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a spot");
 #ifdef __METAL_VERSION__
-    auto settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude = 1.0F, const Dual<2> laid = INFINITY) const -> Surface_state;
+    auto settled(const Surface_state held, const Dual<2> kept = 1.0F, const Dual<2> amplitude = 1.0F, const Dual<2> laid = INFINITY) const -> Surface_state;
 #endif
     STAGE
 } material_spots;
@@ -230,26 +233,6 @@ inline auto material_clustering::alike(const float own, const Surface_location m
 template <typename Rich>
 [[gnu::always_inline]] inline auto material_marks::landed(const Surface_location at, const float lay, const Rich rich, const float richest, const float through, const float beyond) const
     -> Impression {
-    struct Section {
-        float easing;
-
-        auto feature() const -> float { return 1.0F; }
-
-        auto integral(const float x) const -> float4 {
-            const float level = metal::max(x, 0.0F);
-            const float height = metal::powr(level, easing);
-            return float4(level * height / (easing + 1.0F), level * height * height / (2.0F * easing + 1.0F), height, safe_div(easing * height, level));
-        }
-
-        auto steepness(const float x) const -> float {
-            const float level = metal::max(x, 0.0F);
-            const float rise = easing * metal::powr(level, easing);
-            return safe_div(rise * rise, level * (2.0F * easing - 1.0F));
-        }
-
-        auto bend(const float x) const -> float { return x > 0.0F ? easing * (easing - 1.0F) * metal::powr(x, easing) / (x * x) : 0.0F; }
-    };
-
     constexpr float4 levels(0.00482078F, 0.10890626F, 0.44888730F, 0.86595709F);
     constexpr float4 weights(0.02415220F, 0.21521408F, 0.43693107F, 0.32370264F);
     constexpr float faintest = 1.0e-6F;
@@ -321,7 +304,7 @@ template <typename Rich>
             const auto sunk = [&] {
                 const float sharp = 1.0F - blunted;
                 const Place<2, 2, true> pixel{.pixel = metal::float2x2(metal::sqrt(sharp))};
-                const Dual<2> sunken = pixel.averaged(Profile<Section>{{easing}}, inside - sharp * fine * kept) * (steep * mark.radius * own * kept);
+                const Dual<2> sunken = (1.0F - pixel.averaged(crowned(easing, true), inside - sharp * fine * kept)) * (steep * mark.radius * own * kept);
                 const Dual<2> covered = shape_coverage(-inside, 2.0F * grading) * kept;
                 const Dual<2> hollow = sunken + slanted * (own * metal::sqrt((1.0F - kept * kept) * covered.value / (2.0F * easing - 1.0F)));
                 return before.joined({.rise = hollow, .pressed = covered, .tone = covered.value * mark.draw.x}, ridge);
@@ -420,7 +403,8 @@ MEANING("Opened to liquids over a share of the solid face, by pits as deep as th
 }
 
 [[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude, const Dual<2> laid) const -> Surface_state {
-    const Dual<2> retained = film > 0.0F ? kept * smoothstep(0.5F * film, film, laid) : kept;
+    const Dual<2> left = penetration > 0.0F ? kept * (1.0F - held.surroundings.pierced(penetration)) : kept;
+    const Dual<2> retained = film > 0.0F ? left * smoothstep(0.5F * film, film, laid) : left;
     const auto spotted = [&] {
         const Impression found = marks.landed(held.stock);
         const Dual<2> area = found.pressed * retained;
@@ -436,6 +420,8 @@ MEANING("Opened to liquids over a share of the solid face, by pits as deep as th
     return marks.active() && retained.value > 0.0F ? spotted() : held;
 }
 
-[[gnu::always_inline]] inline auto material_spots::operator()(const Surface_state held) const -> Surface_state { return settled(held, 1.0F, 1.0F, held.coat - held.height); }
+[[gnu::always_inline]] inline auto material_spots::operator()(const Surface_state held) const -> Surface_state {
+    return settled(held.with<&Surface_state::stock>(held.site), 1.0F, 1.0F, held.coat - held.height).with<&Surface_state::stock>(held.stock);
+}
 
 #endif

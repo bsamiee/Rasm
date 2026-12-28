@@ -2,6 +2,6 @@ module ReconstructionLayout {
     use SchedulingLayout
     use ShadingLayout
     umbrella "."
-    exclude header "frames.h"
+    link framework "MetalFX"
     export *
 }

@@ -230,14 +230,14 @@ struct Interval {
 
     auto contour(const float2 at) const thread -> Shape_contour {
         const float radius = rounding(at);
-        const auto ring = [reach = extent.y, middle = middle](const auto x, const auto y) {
-            const auto outward = length(x, y) - middle;
-            return Shape_sample{abs(outward) - reach, 2.0F * reach, primal(outward) < 0.0F ? 2.0F * (middle - reach) : INFINITY};
+        const auto ring = [reach = extent.y, inner = middle](const auto x, const auto y) {
+            const auto outward = length(x, y) - inner;
+            return Shape_sample{abs(outward) - reach, 2.0F * reach, primal(outward) < 0.0F ? 2.0F * (inner - reach) : INFINITY};
         };
-        const auto sector = [reach = extent.y, middle = middle, radius, open = gap.x + radius, edge = bearing(extent.x), width = 2.0F * metal::min(extent.y, middle * extent.x)](
+        const auto sector = [reach = extent.y, inner = middle, radius, open = gap.x + radius, edge = bearing(extent.x), width = 2.0F * metal::min(extent.y, middle * extent.x)](
                                 const auto x, const auto y) {
             const auto along = abs(y) * edge.x - x * edge.y + open;
-            const auto beyond = abs(length(x, y) - middle) - (reach - radius);
+            const auto beyond = abs(length(x, y) - inner) - (reach - radius);
             return Shape_sample{corner_distance(along, beyond) - radius, width};
         };
         return !round ? Shape_contour::of(rounded_box(extent, radius), at) : extent.x < M_PI_F ? Shape_contour::of(sector, at) : Shape_contour::of(ring, at);

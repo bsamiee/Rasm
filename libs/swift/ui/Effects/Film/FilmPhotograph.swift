@@ -18,7 +18,7 @@ private final class RunningFilm: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FilmPhotograph: ComputeEffect {
-    public var drivers: EffectDriver { gauge.rate == 0 && burn == nil ? [] : .clock }
+    public var drivers: EffectDriver { pictures.values.drivers.union(gauge.rate == 0 && burn == nil ? [] : .clock) }
 
     public var withoutFlashes: Self {
         with { film in
@@ -38,18 +38,21 @@ extension FilmPhotograph: ComputeEffect {
             RunningFilm(scene: try allocator.texture(width: light.width, height: light.height, pixelFormat: .rgba16Float, label: "Effects.Film.Scene"))
         }
         let picture = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Film")
-        let given = try pictures.map { role, picture throws(RenderingError) -> (imaging_film_role, Pass.Plan.Resource?) in
-            let numbers = picture.holding(.data)
-            let held =
-                switch role {
-                case .exposed: try graph.texture(laying: picture, as: encoding, over: textures, in: frame)
-                case .guide, .dodging: try graph.texture(laying: numbers, over: textures, in: frame)
-                case .drawings, .spectrum: try textures.leveled(graph.texture(of: picture, as: encoding, over: textures, in: frame), into: &graph)?.planes()
-                default: try graph.texture(of: numbers, over: textures, in: frame)
-                }
-            return (role, held.map { held in .texture(held) })
+        let held = try graph.textures(of: pictures, over: textures, in: frame) { role in
+            switch role {
+            case .exposed: .picture(encoding)
+            case .guide, .dodging: .map()
+            case .drawings, .spectrum: .swatch(encoding)
+            default: .table
+            }
         }
-        let reading = Dictionary(uniqueKeysWithValues: given).merging([.scene: .texture(film.scene)]) { _, scene in scene }
+        let given = try held.mapKeyedValues { role, picture throws(RenderingError) -> Pass.Plan.Resource? in
+            switch role {
+            case .drawings, .spectrum: .texture(try textures.leveled(picture, into: &graph)?.planes() ?? picture)
+            default: .texture(picture)
+            }
+        }
+        let reading = given.merging([.scene: .texture(film.scene)]) { _, scene in scene }
         let photograph = with { film in
             film.pictures = [:]
             film.seconds += frame.context.time

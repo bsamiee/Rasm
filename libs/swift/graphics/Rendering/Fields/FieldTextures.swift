@@ -2,7 +2,7 @@ internal import Containers
 internal import CoreGraphics
 package import Foundation
 internal import ImageIO
-@unsafe @preconcurrency package import Metal
+@unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 internal import Synchronization
 
@@ -53,7 +53,7 @@ extension FieldPicture {
         }
     }
 
-    package func texture(on device: (any MTLDevice)?) throws(RenderingError) -> any MTLTexture {
+    public func texture(on device: (any MTLDevice)?) throws(RenderingError) -> any MTLTexture {
         try RenderingError.require(part == nil, .region)
         switch (source, device) {
         case (.texture(let texture), nil): return texture

@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "iteration.h"
 
@@ -165,6 +166,17 @@ template <uint Bins, typename Count, typename Observe>
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     return recorded;
+}
+
+MEANING("Number whose order among whole numbers is that of the value") static inline auto ordered_float(const float value) -> uint {
+    constexpr uint sign = uint(1) << (sizeof(uint) * CHAR_BIT - 1U);
+    const uint bits = as_type<uint>(value);
+    return (bits & sign) != 0U ? 0U - bits : bits | sign;
+}
+
+static inline auto float_of(const uint key) -> float {
+    constexpr uint sign = uint(1) << (sizeof(uint) * CHAR_BIT - 1U);
+    return as_type<float>((key & sign) != 0U ? key ^ sign : 0U - key);
 }
 
 static inline auto nearest_rank(const uint count, const float share) -> uint {

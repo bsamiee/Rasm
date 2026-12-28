@@ -55,12 +55,12 @@ auto matter(const benchmark::State& state, const imaging_noise_density& formed) 
                 }},
         .given =
             {{.role = imaging_density_role_colors,
+                .size = Extent{.width = tones, .height = 1U},
                 .content =
                     [](std::uint32_t x, std::uint32_t) static {
                         const auto tone = static_cast<_Float16>(static_cast<float>(x) / static_cast<float>(tones - 1U));
                         return Texel{{tone, tone, _Float16{1}, tone}};
-                    },
-                .size = Extent{.width = tones, .height = 1U}}},
+                    }}},
         .wanted = imaging_density_role_shown,
         .expected = varied
     };

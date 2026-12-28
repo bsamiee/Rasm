@@ -60,9 +60,9 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(pattern) material_granite {
     material_vein_rows veins MEANING("Aplite, quartz and healed joints that cross the grown rock, oldest first");
     material_granite_phase phases MEANING("Minerals in the order they grew")[material_crystal_phases];
     material_crystals growth;
+    float banding PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Weight of the layers in the enrichment that draws minerals together, 0 for a rock without layers");
     material_layering layering;
     material_variation foliation MEANING("Change of the enrichment from layer to layer");
-    float banding PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Weight of the layers in the enrichment that draws minerals together, 0 for a rock without layers");
     STAGE
 } material_granite;
 

@@ -311,7 +311,7 @@ auto write_obj_refs(CRhinoHistory& history, int slot, std::span<const rhino_obje
 // --- [RECORDS]
 
 auto record_of(const ON_UUID& id, const CRhinoDoc& doc) -> std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error> {
-    thread_local constinit int latest{};
+    [[clang::no_destroy]] static constinit int latest{};
     const auto& table = doc.m_history_record_table;
     const auto count = std::max(0, table.HistoryRecordCount());
     const auto first = std::clamp(latest, 0, count);
@@ -451,7 +451,8 @@ extern "C" rhino_status rhino_history_broken_count_read(bool reset, int32_t* cou
     return values::boundary(borrowed(count), values::main_thread_only([reset] {
         return present(RhinoHistoryManager(), values::Rhino_error::missing).transform([reset](CRhinoHistoryManager& manager) {
             const auto broken = manager.BrokenRecordCount();
-            std::ranges::for_each(borrowed(reset ? &manager : nullptr), &CRhinoHistoryManager::ZeroBrokenRecordCounter);
+            auto* const cleared = reset ? &manager : nullptr;
+            std::ranges::for_each(borrowed(cleared), &CRhinoHistoryManager::ZeroBrokenRecordCounter);
             return broken;
         });
     }));

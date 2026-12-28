@@ -11,10 +11,13 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <filesystem>
+#include <format>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -26,6 +29,7 @@
 #include <variant>
 #include <vector>
 
+#include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
 
@@ -57,18 +61,18 @@ struct Plan {
     std::function<std::size_t(const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable)> states;
 
     template <typename Record>
-    Plan(std::size_t (*planner)(const Record*, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable), std::shared_ptr<const Record> record)
-        : states{[planner, record = std::move(record)](auto... asked) { return planner(record.get(), asked...); }} {}
+    Plan(std::size_t (*_Nonnull planner)(const Record* _Nonnull, const scheduling_request* _Nonnull, void* _Nullable, std::size_t, scheduling_refusal* _Nullable), std::shared_ptr<const Record> record)
+        : states{[planner, held = std::move(record)](auto... asked) { return planner(held.get(), asked...); }} {}
 
     template <typename Record>
-    Plan(std::size_t (*planner)(const Record*, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable), const Record& record)
+    Plan(std::size_t (*_Nonnull planner)(const Record* _Nonnull, const scheduling_request* _Nonnull, void* _Nullable, std::size_t, scheduling_refusal* _Nullable), const Record& record)
         : Plan{planner, std::make_shared<const Record>(record)} {}
 };
 
 struct Given {
     std::uint32_t role;
-    std::variant<std::function<Texel(std::uint32_t, std::uint32_t)>, std::vector<std::uint32_t>> content;
     std::optional<Extent> size{};
+    std::variant<std::function<Texel(std::uint32_t, std::uint32_t)>, std::vector<std::uint32_t>> content;
 };
 
 struct Work {
@@ -91,7 +95,7 @@ auto call(auto&&... arguments) -> std::expected<void, std::string> {
     const auto status = Operation(std::forward<decltype(arguments)>(arguments)..., &error);
     NSError* const reason = (__bridge_transfer NSError*)error;
     return status == scheduling_status_done ? std::expected<void, std::string>{}
-                                            : std::unexpected{std::string{[NSString stringWithFormat:@"status %u: %@", status, reason.localizedDescription].UTF8String}};
+                                            : std::unexpected{std::format("status {}: {}", std::to_underlying(status), graphics::scheduling::text(reason.localizedDescription))};
 }
 
 // --- [PICTURES]
@@ -102,15 +106,18 @@ auto picture_of(id<MTLDevice> device, Extent extent) -> id<MTLTexture> _Nullable
 
 auto picture_of(id<MTLDevice> device, Extent extent, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> id<MTLTexture> _Nullable;
 
-auto write_texels(id<MTLTexture> picture, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> void;
+auto write_texels(id<MTLTexture> _Nullable target, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> void;
 
 auto texels_of(id<MTLTexture> picture) -> std::vector<Texel>;
 
 // --- [MEASUREMENT]
 
-auto measure_gpu(benchmark::State& state, const std::function<std::expected<double, std::string>()>& submit, benchmark::IterationCount batch = 1) -> std::expected<void, std::string>;
+auto measure_gpu(benchmark::State& state,
+    const std::function<std::expected<double, std::string>()>& submit,
+    benchmark::IterationCount batch = 1,
+    std::chrono::steady_clock::time_point (&now)() noexcept = std::chrono::steady_clock::now) -> std::expected<void, std::string>;
 
-auto run_plan(benchmark::State& state, Extent extent, const Work& work) -> void;
+auto run_plan(benchmark::State& state, Extent extent, const Work& work, std::filesystem::path (&temporary)() = std::filesystem::temp_directory_path) -> void;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -122,7 +129,7 @@ auto sized(benchmark::Benchmark& registered, std::span<const Extent> sizes, cons
 }
 
 auto register_plan(const std::string& name, std::function<Work(const benchmark::State&)> stated, std::span<const Extent> sizes, const std::same_as<Parameter> auto&... axes) -> void {
-    sized(*benchmark::RegisterBenchmark(name, [stated = std::move(stated)](benchmark::State& state) { run_plan(state, extent_of(state), stated(state)); }), sizes, axes...);
+    sized(*benchmark::RegisterBenchmark(name, [make = std::move(stated)](benchmark::State& state) { run_plan(state, extent_of(state), make(state)); }), sizes, axes...);
 }
 
 }

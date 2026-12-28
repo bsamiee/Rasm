@@ -7,6 +7,7 @@
 #include "yarn.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/structure/interlacing.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/noise.h"
@@ -195,14 +196,6 @@ struct Loom_yarn {
     }
 };
 
-struct Thread_lap {
-    float threads MEANING("Threads after which a tile holds the same ones again, 0 where it never does");
-    float shift MEANING("Meters a thread has run on where it meets its copy there");
-    float round MEANING("Meters after which it comes round to its start, 0 for one that never does");
-
-    auto laps(const float number) const -> float { return threads > 0.0F ? metal::floor((number + 0.5F) / threads) : 0.0F; }
-};
-
 struct Weave_span {
     uint first;
     Dual<2> share;
@@ -256,7 +249,7 @@ inline auto material_weave::spacings() const -> metal::array<Pattern_steps, 3> {
 }
 
 template <bool Embedded>
-inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer {
+[[gnu::always_inline]] inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer {
     constexpr uint middle = 2U;
     constexpr uint window = 2U * middle + 1U;
     constexpr uint neighbors = 3U;
@@ -276,13 +269,11 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const Pattern_period edges = held.period.on(held.stock);
     const Pattern_period period(edged ? float2(0.0F, edges.length.y) : edges.length, edges.stretch);
     const Repeating_lattice frame = repeating(metal::float2x2(float2(units.x * pitch.x, 0.0F), float2(0.0F, units.y * pitch.y)), period, grain);
-    const auto lapping = [&](const uint side) -> Thread_lap {
+    const auto lapping = [&](const uint side) {
         const auto taken = [&](const int2 step) { return float2(side == 0U ? step.yx : step); };
-        const Lattice_tiling whole = lattice_tiling(metal::float2x2(taken(frame.steps[0]), taken(frame.steps[1])));
-        const float run = units[1U - side] * pitch[1U - side];
-        return {float(whole.period.y) * units[side], float(whole.slant) * run, float(whole.period.x) * run};
+        return Strand_lap::of(metal::float2x2(taken(frame.steps[0]), taken(frame.steps[1])), units[1U - side] * pitch[1U - side], units[side]);
     };
-    const metal::array<Thread_lap, 2> laps{{lapping(0U), lapping(1U)}};
+    const metal::array<Strand_lap, 2> laps{{lapping(0U), lapping(1U)}};
     const float2 facing(back ? -1.0F : 1.0F, 1.0F);
     const metal::float2x2 taken(frame.stated[0] * facing, frame.stated[1] * facing);
     const metal::float2x2 tile(taken[0] * edges.length.x, taken[1] * edges.length.y);
@@ -298,7 +289,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     };
 
     const auto wound = [&](const uint side, const float sought, const bool numbered) -> Wound_yarn {
-        const auto across = [&](const float at) { return wound_yarn(order(side), orders[side], at, numbered, laps[side].threads, branch(seed, 16U + side), spaced(side)); };
+        const auto across = [&](const float at) { return wound_yarn(order(side), orders[side], at, numbered, laps[side].strands, branch(seed, 16U + side), spaced(side)); };
         const auto within = [&]() -> Wound_yarn {
             const float2 whole = numbered ? float2(every_end, rim.yarns) : float2(wide, rim.length);
             const float place = numbered ? sought : metal::clamp(sought, 0.0F, wide);
@@ -316,16 +307,14 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         };
         return edged && side == 0U ? within() : across(sought);
     };
-    const auto feed = [&](const uint side, const float number) -> Loom_yarn {
+    const auto feed = [&](const uint side, const float number) __attribute__((always_inline)) -> Loom_yarn {
         const Wound_yarn own = wound(side, number, true);
         const material_yarns* const yarns = yarns_of(side, own.yarn);
-        const thread Thread_lap& lap = laps[side];
-        const float turns = lap.laps(number);
-        const int home = int(number - turns * lap.threads);
-        const uint key = pcg(uint4(as_type<uint2>(side == 0U ? int2(home, 0) : int2(0, home)), seed, side)).x;
+        const float2 home = laps[side].homed(number);
+        const uint key = pcg(uint4(as_type<uint2>(side == 0U ? int2(int(home.x), 0) : int2(0, int(home.x))), seed, side)).x;
         const float fineness = yarns->count_spread > 0.0F ? lognormal(yarns->count_spread, normal_quantile(unit_draws(key, 0U, 7U).x)) : 1.0F;
         const bool present = !edged || side == 1U || inward(number) >= 0.0F;
-        return {own, yarns, present ? yarns->yarn.diameter * metal::rsqrt(fineness) : 0.0F, fineness, -turns * lap.shift, key};
+        return {own, yarns, present ? yarns->yarn.diameter * metal::rsqrt(fineness) : 0.0F, fineness, home.y, key};
     };
 
     // --- [INTERLACING]
@@ -356,7 +345,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const float2 rest = 1.0F - metal::min(pressed / pitch.yx * steepness * metal::rsqrt(1.0F + steepness * steepness), 0.7F);
 
     const Dual<2> worn = plane_field(held.stock, max(held.surroundings.worn, 0.0F));
-    const auto rubbed = [&](const material_yarn yarn, const float2 at) {
+    const auto rubbed = [&](const material_yarn yarn, const float2 at) __attribute__((always_inline)) {
         return with<&material_yarn::abrasion>(yarn, yarn.abrasion + metal::max(worn.value + metal::dot(worn.slope, at - held.stock.point.xy), 0.0F));
     };
     const auto dyed_at = [&](const uint side, const thread Loom_yarn& strand, const float along, const float span, const float inside) {
@@ -366,7 +355,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const float3 plain = inside > 0.0F ? metal::mix(regular, order_color(side == 0U ? figure_ends : figure_picks, regular, dyes, own.number + float2(0.0F, 1.0F)), inside) : regular;
         const auto laid = [&] {
             const float2 across = side == 0U ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
-            const float home = own.number - laps[side].laps(own.number) * laps[side].threads;
+            const float home = laps[side].homed(own.number).x;
             const float2 place = frame.laid * (across * own.center + across.yx * along);
             const float2 turns = repeating(dyeing.steps(pitch[side], side == 0U, grain), period).inverse * place;
             return dyeing(plain, turns.x, held.stock, place, frame.laid * metal::float2x2(across.yx, across * pitch[side]), home, span, branch(seed, 20U + side));
@@ -455,7 +444,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const Dual<2> gathers = puckered ? puckers(point) : Dual<2>();
         const metal::float2x2 axes = inverted(metal::transpose(metal::float2x2(point[0].slope, point[1].slope)));
 
-        const auto laid = [&](const uint index) -> Yarn_section {
+        const auto laid = [&](const uint index) __attribute__((always_inline)) -> Yarn_section {
             const uint side = index / neighbors;
             const uint own = middle - 1U + index % neighbors;
             const thread Loom_yarn& strand = loom[side][own];
@@ -515,9 +504,9 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const Thread_float run = rise > 0.0F || rubbing ? thread_float(before.wound.number, span.share, crossing) : Thread_float{};
             const float outward = back && yarn.abrasion > 0.0F ? -1.0F : 1.0F;
             const Dual<2> aside = point[int(side)] - strand.wound.center;
-            const auto parted = [&]() -> Strand_state {
+            const auto parted = [&]() __attribute__((always_inline)) -> Strand_state {
                 const float reach = run.length * pitch[1U - side];
-                const uint key = pcg(uint3(strand.key, as_type<uint>(int(run.start - laps[1U - side].laps(run.start) * laps[1U - side].threads)), 12U)).x;
+                const uint key = pcg(uint3(strand.key, as_type<uint>(int(laps[1U - side].homed(run.start).x)), 12U)).x;
                 const float4 draw = unit_draws(key, 0U);
                 const float gone = yarn.abrasion / (yarn.breaking.strength * strand.thickness() * lognormal(yarn.unevenness, normal_quantile(draw.x)));
                 const Dual<2> beyond = (run.middle - 0.5F) * reach;
@@ -536,7 +525,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const Dual<2> fallen = lean * arch;
             const Dual<2> shoved = crowding + fallen / sqrt(1.0F + squared(fallen * (1.0F / strand.wound.pitch)));
 
-            const auto section = [&](const Dual<2> distance, const Dual<2> off, const Dual<2> height, const float2 heading) {
+            const auto section = [&](const Dual<2> distance, const Dual<2> off, const Dual<2> height, const float2 heading) __attribute__((always_inline)) {
                 const Yarn_path path{
                     .along = distance,
                     .across = off,
@@ -563,7 +552,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                 const Dual<2> dip = 1.0F - 2.0F * squared(cospi(span.share - 0.5F));
                 return section(along, (swing - aside) * cosine, lift - standing * bend * (1.0F - dip), float2(slant.value, 1.0F) * cosine.value);
             };
-            const auto returned = [&]() -> Yarn_section {
+            const auto returned = [&]() __attribute__((always_inline)) -> Yarn_section {
                 const bool left = place.x < 0.0F;
                 const Dual<2> out = (left ? -point[0] : point[0] - wide) - 0.5F * pitch.x;
                 const bool even = strand.wound.number - 2.0F * metal::floor(0.5F * strand.wound.number) < 0.5F;
@@ -631,6 +620,6 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     return hairs.brushed<material_strand_visits / (Embedded ? 2U : 1U)>(drawn_out.x + drawn_out.y > 0.0F ? teaseled() : cloth, opacity);
 }
 
-inline auto material_weave::operator()(const Surface_state held) const -> Surface_state { return woven<false>(held).state; }
+[[gnu::always_inline]] inline auto material_weave::operator()(const Surface_state held) const -> Surface_state { return woven<false>(held).state; }
 
 #endif

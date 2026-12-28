@@ -111,6 +111,12 @@ struct Frame {
     bool trial{};
 };
 
+struct Piece {
+    std::size_t index;
+    simd_ulong3 first;
+    simd_ulong3 part;
+};
+
 }
 
 struct Queue::State {
@@ -162,6 +168,18 @@ auto slot_of(const std::shared_ptr<Queue::State>& state) -> std::expected<std::s
     return (taken != nullptr ? std::expected<std::unique_ptr<Command_slot>, Failure>{std::move(taken)} : Command_slot::open(state->queue.device)).transform([&](std::unique_ptr<Command_slot> owned) {
         return std::shared_ptr<Command_slot>{owned.release(), returned};
     });
+}
+
+// --- [PIECES]
+
+auto pieces_of(const Work& work, const Piece& whole, double limit) -> std::vector<Piece> {
+    const auto halves = work.halves(whole.part, limit);
+    const auto both = [&](const Halves& cut) {
+        auto pieces = pieces_of(work, {.index = whole.index, .first = whole.first, .part = cut.near}, limit);
+        pieces.append_range(pieces_of(work, {.index = whole.index, .first = whole.first + cut.step, .part = cut.far}, limit));
+        return pieces;
+    };
+    return halves ? both(*halves) : std::vector{whole};
 }
 
 // --- [RECORDING]
@@ -231,22 +249,7 @@ private:
 
     auto encode(const Work& work, double portion) -> std::expected<void, Failure> {
         const Charge charge{.work = std::cref(work), .accesses = storages(work.touched, ++charges_), .portion = portion};
-        return work.enqueue ? enqueue(work) : !work.encode ? std::expected<void, Failure>{} : work.timing == nullptr ? apart(charge) : divide(charge, {}, work.extent);
-    }
-
-    auto divide(const Charge& charge, simd_ulong3 first, simd_ulong3 part) -> std::expected<void, Failure> {
-        const Work& work = charge.work;
-        const auto grain = simd_any(part > work.grain) || !known(work.timing->read()) ? work.grain : work.finest;
-        const simd_ulong3 cuts = (part - 1U) / grain;
-        const auto axis = std::ranges::max(std::views::indices(3UZ), {}, [&](std::size_t side) { return cuts[side]; });
-        const auto split = [&] {
-            simd_ulong3 step{};
-            step[axis] = (cuts[axis] + 1U) / 2U * grain[axis];
-            auto near = part;
-            near[axis] = step[axis];
-            return divide(charge, first, near).and_then([&] { return divide(charge, first + step, part - step); });
-        };
-        return cuts[axis] > 0U ? within_budget(charge, first, part, split) : within_budget(charge, first, part);
+        return work.enqueue ? enqueue(work) : !work.encode ? std::expected<void, Failure>{} : work.timing == nullptr ? apart(charge) : within_budget(charge, {}, work.extent);
     }
 
     auto grow(const Work& work) -> std::expected<void, Failure> {
@@ -254,7 +257,7 @@ private:
         const Charge charge{.work = std::cref(work), .accesses = storages(work.touched, ++charges_), .portion = 0.0};
         const auto next = [&](simd_ulong3 part) {
             const simd_ulong3 first = (work.extent - part) / 2U / work.grain * work.grain;
-            return within_budget(charge, first, part).and_then([&] { return submit(true); }).transform([&] {
+            return within_budget(charge, first, part, true).and_then([&] { return submit(true); }).transform([&] {
                 const bool tells = simd_equal(part, work.extent) || work.timing->tried().seconds >= telling_share * static_cast<double>(pace_.command);
                 return tells ? std::nullopt : std::optional{simd_min(work.extent, part * 2U)};
             });
@@ -289,7 +292,7 @@ private:
         return settle(0UZ).transform([&] { frame_->slot->in_flight = frame_->slot->own; });
     }
 
-    auto within_budget(const Charge& charge, simd_ulong3 first, simd_ulong3 part, const std::function<std::expected<void, Failure>()>& split = {}) -> std::expected<void, Failure> {
+    auto within_budget(const Charge& charge, simd_ulong3 first, simd_ulong3 part, bool whole = false) -> std::expected<void, Failure> {
         return begin().and_then([&] {
             const Work& work = charge.work;
             auto& slot = *frame_->slot;
@@ -299,16 +302,15 @@ private:
             const bool probing = !known(cost) || amount > cost.proven;
             const bool full = !slot.workloads.entries.empty() && (probing || crowded(charge) || slot.workloads.predicted + scheduling_cost_estimate(cost, amount) > budget);
             const bool waiting = crowded(charge) && !sent_.empty();
-            const auto again = [&] { return within_budget(charge, first, part, split); };
+            const auto halves = whole ? std::nullopt : work.halves(part, budget);
+            const auto split = [&](const Halves& cut) { return within_budget(charge, first, cut.near).and_then([&] { return within_budget(charge, first + cut.step, cut.far); }); };
+            const auto again = [&] { return within_budget(charge, first, part, whole); };
             const auto account = [&] {
                 slot.workloads.add(work.timing, amount);
                 frame_->completes += charge.portion * amount / work.amount(work.extent);
                 return require(!probing, [&] { return submit(true); });
             };
-            return split && scheduling_cost_permits(cost, amount, budget) == 0U ? split()
-                   : full                                                       ? submit().and_then(again)
-                   : waiting                                                    ? drain().and_then(again)
-                                                                                : work.encode(slot, charge.accesses, first, part).and_then(account);
+            return halves ? split(*halves) : full ? submit().and_then(again) : waiting ? drain().and_then(again) : work.encode(slot, charge.accesses, first, part).and_then(account);
         });
     }
 
@@ -478,13 +480,13 @@ auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::exp
             return library_of(device, shaders).and_then(add);
         }).and_then([&] {
               return each(opening.libraries, add);
-          }).transform([&] { return std::make_shared<Queue>(std::make_shared<State>(queue, std::move(pipelines), opening.memory), opening.kept); });
+          }).transform([&] { return std::make_shared<Queue>(std::make_shared<State>(queue, std::move(pipelines), opening.memory), opening.limit(device)); });
     });
 }
 
 auto Queue::device() const -> id<MTLDevice> { return state_->queue.device; }
 
-auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory}; }
+auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory, .trim = trim()}; }
 
 auto Queue::usage() const -> scheduling_usage {
     const std::unique_lock held{state_->lock};
@@ -550,7 +552,8 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
     const bool earlier_pass = conforms(@protocol(MTLRenderCommandEncoder));
     const bool drawn_into = earlier_pass || conforms(@protocol(MTL4RenderCommandEncoder));
     NSMutableArray<id<NSObject>>* const objects = [NSMutableArray new];
-    const auto write = [&](std::span<const Step> part, std::span<const Work> works) {
+    const auto write = [&](std::span<const Step> stated, std::span<const Work> works, std::span<const Piece> pieces) {
+        const auto part = pieces.empty() ? std::span<const Step>{} : stated.subspan(pieces.front().index, pieces.back().index - pieces.front().index + 1U);
         const auto recorded = [&](Commands into, const std::shared_ptr<Command_slot>& slot) {
             const bool clocked = into.visit<bool>(data::outcomes::Overloaded{
                 [&](Latest& model) {
@@ -585,12 +588,12 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
             };
             buffered ? handled() : handed();
             const auto outcome = slot->begin(std::move(into)).and_then([&] {
-                return each(std::views::enumerate(works), [&](const auto& row) {
-                    const auto& [index, work] = row;
+                return each(pieces, [&](const Piece& piece) {
+                    const Work& work = works[piece.index];
                     const auto encoded = [&] {
-                        return work.encode(*slot, storages(work.touched, static_cast<std::size_t>(index) + 1U), {}, work.extent).transform([&] {
+                        return work.encode(*slot, storages(work.touched, piece.index + 1U), piece.first, piece.part).transform([&] {
                             const auto priced = std::views::repeat(work.timing, work.timing != nullptr ? 1 : 0);
-                            std::ranges::for_each(priced, [&](const std::shared_ptr<Timing>& timing) { slot->workloads.add(timing, work.amount(work.extent)); });
+                            std::ranges::for_each(priced, [&](const std::shared_ptr<Timing>& timing) { slot->workloads.add(timing, work.amount(piece.part)); });
                         });
                     };
                     return work.encode ? encoded() : std::expected<void, Failure>{};
@@ -607,25 +610,36 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
         return next != nil ? std::expected<void, Failure>{} : failure(Cause::cancelled, "the caller lent no further command buffer");
     };
     const auto entered = [&](std::span<const Step> stated, std::span<const Work> works) {
+        const auto needed = time_of(works);
+        const auto pieces = std::views::enumerate(works)
+                            | std::views::transform([&](const auto& row) {
+                                  const auto& [index, work] = row;
+                                  const Piece whole{.index = static_cast<std::size_t>(index), .first = {}, .part = work.extent};
+                                  const bool divides = commands.next != nullptr && !drawn_into && work.timing != nullptr && known(work.timing->read());
+                                  return divides ? pieces_of(work, whole, limit) : std::vector{whole};
+                              })
+                            | std::views::join
+                            | std::ranges::to<std::vector>();
         std::size_t first{};
         commands.seconds = 0.0;
         const auto send = [&](std::size_t last) {
-            const auto part = works.subspan(first, last - first);
-            return valid({{.holds = drawn_into || time_of(part).fits({.command = static_cast<float>(limit)}), .cause = Cause::unsupported, .reason = "the work takes longer than one command may"}})
-                .and_then([&] { return write(stated.subspan(std::exchange(first, last), part.size()), part); });
+            const auto count = last - first;
+            return write(stated, works, std::span{pieces}.subspan(std::exchange(first, last), count));
         };
-        return valid(
-            {{.holds = drawn_into || time_of(works).unmeasured == 0U, .cause = Cause::unsupported, .reason = "a pass has never run on this device. Prepare the work or run it once before recording"}})
+        return valid({{.holds = drawn_into || needed.unmeasured == 0U, .cause = Cause::unsupported, .reason = "a pass has never run on this device. Prepare the work or run it once before recording"},
+                         {.holds = drawn_into || commands.next != nullptr || needed.fits({.command = static_cast<float>(limit)}),
+                             .cause = Cause::unsupported,
+                             .reason = "the work takes longer than one command may, and the caller lends no further buffer"}})
             .and_then([&] {
-                return each(std::views::enumerate(works), [&](const auto& row) {
-                    const auto& [at, work] = row;
+                return each(std::views::enumerate(pieces), [&](const auto& row) {
+                    const auto& [at, piece] = row;
                     const auto index = static_cast<std::size_t>(at);
-                    const auto seconds = time_of(std::span{&work, 1UZ}).seconds;
+                    const auto seconds = works[piece.index].seconds(piece.part);
                     const bool full = commands.next != nullptr && index > first && commands.seconds + seconds > limit;
                     return (full ? send(index).and_then(renew) : std::expected<void, Failure>{}).transform([&] { commands.seconds += seconds; });
                 });
             })
-            .and_then([&] { return send(works.size()); });
+            .and_then([&] { return send(pieces.size()); });
     };
     const auto compiled = [&](const std::vector<Kernel>& kernels) {
         const auto begin = [&] {
@@ -634,10 +648,15 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
         };
         return drawn_into ? state_->pipelines->ready(kernels) : begin();
     };
+    const auto open = [&]() -> bool {
+        const auto buffer = static_cast<id<MTLCommandBuffer>>(commands.current);
+        return buffer.device == state_->queue.device && buffer.status <= MTLCommandBufferStatusEnqueued;
+    };
     const auto outcome = contain([&] {
         const auto refit = commands.attachments != nullptr ? fitted(steps, *commands.attachments, earlier_pass) : std::vector<Step>{};
         const std::span<const Step> stated = commands.attachments != nullptr ? std::span<const Step>{refit} : steps;
-        return valid({{.holds = drawn_into == (commands.attachments != nullptr), .reason = "a render encoder, and it alone, comes with the formats of its pass"},
+        return valid({{.holds = !buffered || open(), .reason = "a lent command buffer is still open for encoding, on the device of the queue"},
+                         {.holds = drawn_into == (commands.attachments != nullptr), .reason = "a render encoder, and it alone, comes with the formats of its pass"},
                          {.holds = commands.attachments == nullptr || commands.attachments->color_formats[0] != 0U, .reason = "draws go into the first color attachment, which has no format"}})
             .and_then([&] { return compiled(kernels_of(stated)); })
             .and_then([&] { return state_->works(stated); })

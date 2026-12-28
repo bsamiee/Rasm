@@ -318,7 +318,7 @@ static inline float appearance_persistence(const float* _Nonnull const fine, con
     return spread > 0.0F ? (products - ones * others / count) / __builtin_sqrtf(spread) : 0.0F;
 }
 
-static inline float* _Nonnull appearance_transformed(float* _Nonnull const waves, float* _Nonnull const spare, const int32_t side) {
+static inline void appearance_transform(float* _Nonnull const waves, float* _Nonnull const spare, const int32_t side) {
     float* source = waves;
     float* target = spare;
     for (int32_t axis = 0; axis < 2; axis++) {
@@ -353,7 +353,6 @@ static inline float* _Nonnull appearance_transformed(float* _Nonnull const waves
         source = target;
         target = upright;
     }
-    return source;
 }
 
 static inline float appearance_regularity(const float* _Nonnull const band, const int32_t columns, const int32_t rows, float* _Nonnull const waves) {
@@ -373,19 +372,19 @@ static inline float appearance_regularity(const float* _Nonnull const band, cons
         waves[2 * at + 1] = 0.0F;
     }
     float* const spare = waves + 2 * side * side;
-    float* const power = appearance_transformed(waves, spare, side);
+    appearance_transform(waves, spare, side);
     for (int32_t at = 0; at < side * side; at++) {
-        power[2 * at] = power[2 * at] * power[2 * at] + power[2 * at + 1] * power[2 * at + 1];
-        power[2 * at + 1] = 0.0F;
+        waves[2 * at] = waves[2 * at] * waves[2 * at] + waves[2 * at + 1] * waves[2 * at + 1];
+        waves[2 * at + 1] = 0.0F;
     }
-    const float* const echoes = appearance_transformed(power, power == waves ? spare : waves, side);
+    appearance_transform(waves, spare, side);
     float loudest = 0.0F;
     for (int32_t at = 0; at < side * side; at++) {
         const int32_t right = at % side < side / 2 ? at % side : side - at % side;
         const int32_t down = at / side < side / 2 ? at / side : side - at / side;
-        loudest = right * right + down * down > near * near ? __builtin_fmaxf(loudest, echoes[2 * at]) : loudest;
+        loudest = right * right + down * down > near * near ? __builtin_fmaxf(loudest, waves[2 * at]) : loudest;
     }
-    return echoes[0] > 0.0F ? loudest / echoes[0] : 0.0F;
+    return waves[0] > 0.0F ? loudest / waves[0] : 0.0F;
 }
 
 // --- [MEASUREMENT]
@@ -428,7 +427,8 @@ static inline Appearance_measurement appearance_measured(const packed_float4* _N
     float* const planes = workspace;
     float* const across = planes + 4 * count;
     float* const shared = across + 3 * count;
-    Appearance_color* const colors = STATIC_CAST(Appearance_color*, STATIC_CAST(void*, shared));
+    void* const room = shared;
+    Appearance_color* const colors = STATIC_CAST(Appearance_color*, room);
     Appearance_color* const bins = colors + 2 * appearance_most_colors;
     Appearance_measurement measured = {};
     measured.finest = 4.0F / STATIC_CAST(float, columns);
@@ -486,7 +486,8 @@ static inline float appearance_moved(const Appearance_color* _Nonnull const lit,
     float* const left = costs + sides * sides;
     float* const level = left + 2 * sides;
     float* const reached = level + 2 * sides;
-    int32_t* const through = STATIC_CAST(int32_t*, STATIC_CAST(void*, reached + 2 * sides));
+    void* const room = reached + 2 * sides;
+    int32_t* const through = STATIC_CAST(int32_t*, room);
     int32_t* const settled = through + 2 * sides;
     for (int32_t at = 0; at < sides * sides; at++) {
         const int32_t row = at / sides;
@@ -604,7 +605,8 @@ static inline Appearance_color_difference appearance_recolored(
     const int32_t rows = STATIC_CAST(int32_t, first->color_count);
     const int32_t columns = STATIC_CAST(int32_t, second->color_count);
     const int32_t rounds = comparison.stops > 0.0F || comparison.tint > 0.0F ? 2 : 0;
-    Appearance_color* const lit = STATIC_CAST(Appearance_color*, STATIC_CAST(void*, workspace));
+    void* const room = workspace;
+    Appearance_color* const lit = STATIC_CAST(Appearance_color*, room);
     float* const flow = workspace + 4 * appearance_most_colors;
     packed_float3 light = {1.0F, 1.0F, 1.0F};
     float apart = 0.0F;
@@ -649,13 +651,17 @@ static inline Appearance_octave appearance_between(const Appearance_measurement*
     const int32_t below = STATIC_CAST(int32_t, held);
     const Appearance_octave one = picture->octaves[below];
     const Appearance_octave other = picture->octaves[below < last ? below + 1 : last];
-    Appearance_octave mixed = one;
-    const float* const low = STATIC_CAST(const float*, STATIC_CAST(const void*, &one));
-    const float* const high = STATIC_CAST(const float*, STATIC_CAST(const void*, &other));
-    float* const lanes = STATIC_CAST(float*, STATIC_CAST(void*, &mixed));
-    for (int32_t lane = 0; lane < STATIC_CAST(int32_t, sizeof(Appearance_octave) / sizeof(float)); lane++) {
-        lanes[lane] = low[lane] + (held - STATIC_CAST(float, below)) * (high[lane] - low[lane]);
-    }
+    const float share = held - STATIC_CAST(float, below);
+    const Appearance_octave mixed = {
+        one.contrast + share * (other.contrast - one.contrast),
+        one.chroma + share * (other.chroma - one.chroma),
+        one.sparsity + share * (other.sparsity - one.sparsity),
+        one.asymmetry + share * (other.asymmetry - one.asymmetry),
+        one.persistence + share * (other.persistence - one.persistence),
+        {one.direction.x + share * (other.direction.x - one.direction.x), one.direction.y + share * (other.direction.y - one.direction.y)},
+        {one.crossing.x + share * (other.crossing.x - one.crossing.x), one.crossing.y + share * (other.crossing.y - one.crossing.y)},
+        one.regularity + share * (other.regularity - one.regularity)
+    };
     return mixed;
 }
 

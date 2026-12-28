@@ -43,9 +43,9 @@ typedef struct SUBJECT(form) material_mold_component {
 ROWS(material_mold_component);
 
 typedef struct SUBJECT(pattern) material_mold_ribs {
-    float pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between ribs behind the face, 0 for none") USUAL(0.01F, 0.1F);
-    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of a rib at its root") USUAL(0.0005F, 0.003F);
-    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction across the ribs");
+    packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between ribs behind the face, then between those that cross them at right angles, 0 for none") USUAL(0.01F, 0.1F);
+    packed_float2 thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of each at its root") USUAL(0.0005F, 0.003F);
+    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction across the first ribs");
 } material_mold_ribs;
 
 // --- [SHOT]
@@ -63,8 +63,9 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_molding {
     material_mold_component_rows components MEANING("Gates that feed the cavity, pins that push the part out and cores that leave holes, in any order");
     material_mold_ribs ribs;
     float wall PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Thickness of the wall") USUAL(0.001F, 0.004F);
-    float shrinkage PARAMETER(parameter_unit_one, 0.0F, 0.3F, "Share of the extra plastic over a rib the face sinks by as it freezes, 0.07 for ABS and 0.09 for polystyrene after a short hold")
-        USUAL(0.05F, 0.15F);
+    float shrinkage PARAMETER(
+        parameter_unit_one, 0.0F, 0.5F, "Share of the extra plastic over a rib the face sinks by as it freezes, 0.07 for ABS, 0.09 for polystyrene and 0.34 for polypropylene after a short hold")
+        USUAL(0.05F, 0.35F);
     float packing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that loss a longer hold fed in, near 0.8 for twice the time");
     float releasing PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "Share of the mold's finish the skin gives up where it sinks clear of the wall, half of it by 20 um, so a sink shines. 0.2 for high impact polystyrene")
@@ -123,14 +124,17 @@ struct Melt_front {
     const Surface_location at = held.site;
     const float pixel = at.footprint();
     const auto place = in_plane(at);
-    const auto melt = fold(Steps<field_rows_limit>(components.count), metal::array<Melt_front, 2>{}, [&](const uint index, const metal::array<Melt_front, 2> found) {
+    const auto melt = fold(Steps<field_rows_limit>(components.count), metal::array<Melt_front, 2>{}, [&](const uint index, const metal::array<Melt_front, 2> found) __attribute__((always_inline)) {
         const material_mold_component gate = components.first[index];
         const auto entered = [&] {
-            return over_copies(place - float2(gate.position), copy_steps(held.period, float2(gate.pitch)), found, [&](const Dual_vector<2, 2> offset, const metal::array<Melt_front, 2> ahead) {
-                const Melt_front front{length(offset) / gate.rate + gate.delay, offset, index};
-                const bool leads = front.time.value < ahead[0].time.value;
-                return front.time.value < ahead[1].time.value ? metal::array<Melt_front, 2>{{leads ? front : ahead[0], leads ? ahead[0] : front}} : ahead;
-            });
+            return over_copies(place - float2(gate.position),
+                copy_steps(held.period, float2(gate.pitch)),
+                found,
+                [&](const Dual_vector<2, 2> offset, const metal::array<Melt_front, 2> ahead) __attribute__((always_inline)) {
+                    const Melt_front front{length(offset) / gate.rate + gate.delay, offset, index};
+                    const bool leads = front.time.value < ahead[0].time.value;
+                    return front.time.value < ahead[1].time.value ? metal::array<Melt_front, 2>{{leads ? front : ahead[0], leads ? ahead[0] : front}} : ahead;
+                });
         };
         return gate.rate > 0.0F ? entered() : found;
     });
@@ -140,12 +144,17 @@ struct Melt_front {
 
     // --- [SHAPE]
 
-    const auto sunken = [&] {
-        const Repeating_guide standing = straight_guide(at, ribs.turn, float2(ribs.pitch, 0.0F), held.period);
-        const float excess = 0.25F * ribs.thickness * ribs.thickness / wall;
-        return Crease_profile{wall + 0.5F * ribs.thickness, standing.step.x}(standing.path.along - 0.5F * standing.step.x) * (shrinkage * (1.0F - packing) * excess);
+    const auto sunken = [&](const int way) {
+        const float pitch = float2(ribs.pitch)[way];
+        const float thickness = float2(ribs.thickness)[way];
+        const auto followed = [&] {
+            const Repeating_guide standing = straight_guide(at, ribs.turn + float(way) * M_PI_2_F, float2(pitch, 0.0F), held.period);
+            const float excess = 0.25F * thickness * thickness / wall;
+            return Crease_profile{wall + 0.5F * thickness, standing.step.x}(standing.path.along - 0.5F * standing.step.x) * (shrinkage * (1.0F - packing) * excess);
+        };
+        return pitch * thickness * wall > 0.0F ? followed() : Dual<2>();
     };
-    const Dual<2> sink = ribs.pitch * ribs.thickness * wall > 0.0F ? sunken() : Dual<2>();
+    const Dual<2> sink = sunken(0) + sunken(1);
 
     // --- [SKIN]
 
@@ -155,7 +164,7 @@ struct Melt_front {
         const Dual<2> kept = freezing > 0.0F && filling.poured() ? exp(filling.time * (-1.0F / freezing)) * touching : touching;
         return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(dulled(held.surface, 0.0F, 1.0F, metal::sqrt(touching.value)), held.height * kept, held.coat * kept);
     };
-    const auto stalled = [&](const Surface_state so) {
+    const auto stalled = [&](const Surface_state so) __attribute__((always_inline)) {
         const Dual<2> front = filling.time / surge + wave(straying * surge, 1U);
         const Dual<2> seen = frequency_clamp(length(gradient(front.without_unresolved_variance())));
         const float strength = unit_draws(as_type<uint>(int(metal::rint(front.value))), seed, 2U).x;
@@ -163,22 +172,22 @@ struct Melt_front {
         const Dual<2> relief = mix(Dual<2>(0.25F), stall, seen) + hidden(front, M_PI_F * M_PI_F / 6.0F, seen.value);
         return so.with<&Surface_state::surface>(dulled(so.surface, dulling, metal::mix(0.125F, stall.value * stall.value, seen.value))).raised(relief * ripple);
     };
-    const auto welded = [&](const Surface_state so, const Dual<2> line) {
+    const auto welded = [&](const Surface_state so, const Dual<2> line) __attribute__((always_inline)) {
         const float lost = weld_loss * line.value;
         const auto turned = with<&metal_surface_properties::conductor>(so.surface, float4(so.surface.conductor.rgb, so.surface.conductor.a * (1.0F - lost)));
         return so.with<&Surface_state::surface, &Surface_state::flakes>(dulled(turned, 0.25F * weld_loss, line.value), so.flakes.thinned(1.0F - lost)).raised(line * -weld_depth);
     };
-    const auto joined = [&](const Surface_state so) {
+    const auto joined = [&](const Surface_state so) __attribute__((always_inline)) {
         const auto against = melt[1].direction();
         const Dual<2> grade = length(against * (1.0F / components.first[melt[1].gate].rate) - toward * (1.0F / components.first[filling.gate].rate));
         return welded(so, mound(safe_div(melt[1].time - filling.time, grade), weld_width, pixel) * 0.5F * (1.0F - dot(toward, against)));
     };
-    const auto silvered = [&](const Surface_state so) {
+    const auto silvered = [&](const Surface_state so) __attribute__((always_inline)) {
         const auto thrown = with<&material_strands::seed>(splay, branch(splay.seed, filling.gate));
         const Strand_sample streaks = thrown.sampled(round_guide(at, at.point.xy - filling.offset.value()));
         return so.with<&Surface_state::surface>(turbid(so.surface, silvering * streaks.coverage())).raised(streaks.height);
     };
-    const auto jetted = [&](const Surface_state so) {
+    const auto jetted = [&](const Surface_state so) __attribute__((always_inline)) {
         const auto path = filling.offset.turned<2>(bearing(-jet.turn));
         const Dual<2> phase = path[0] * (2.0F / jet.fold);
         const Dual<2> steep = cospi(phase) * (math_tau * jet.swing / jet.fold);
@@ -189,7 +198,7 @@ struct Melt_front {
 
     // --- [COMPONENTS]
 
-    const auto left = [&](const uint index, const Surface_state so) {
+    const auto left = [&](const uint index, const Surface_state so) __attribute__((always_inline)) {
         constexpr float faint = 4.0F;
         const material_mold_component part = components.first[index];
         const auto offset = from_nearest(place - float2(part.position), copy_steps(held.period, float2(part.pitch)));
@@ -200,7 +209,7 @@ struct Melt_front {
             const Dual<2> across = offset[1] * toward[0] - offset[0] * toward[1];
             return welded(so, mound(across, weld_width, pixel) * shape_coverage(-along, part.radius) * (square / (squared(along) + square)));
         };
-        const auto marked = [&](const Surface_state face) {
+        const auto marked = [&](const Surface_state face) __attribute__((always_inline)) {
             const Dual<2> round = shape_coverage(beyond, part.clearance);
             const Dual<2> tooth = part.raggedness > 0.0F ? 1.0F + wave(0.5F * part.radius, 16U + index) * (0.5F * part.raggedness) : Dual<2>(1.0F);
             const float strained = mound(max(beyond, 0.0F), part.halo, pixel).value;

@@ -107,7 +107,7 @@ typedef struct ROLE(substance, 0.5F) material_panel {
 
 // --- [SHEETS]
 
-inline auto material_lathe_checks::opened(const Surface_location sheet, const float thickness, const uint key) const -> Lumen_sample {
+[[gnu::always_inline]] inline auto material_lathe_checks::opened(const Surface_location sheet, const float thickness, const uint key) const -> Lumen_sample {
     constexpr float deepest = 8.0F;
     const float usual = depth * (thickness - thinnest);
     const auto place = sheet.coordinates();

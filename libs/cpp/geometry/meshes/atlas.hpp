@@ -51,25 +51,25 @@ struct Crossing {
 struct Cell_reach {
     Eigen::AlignedBox3f bounds;
     Eigen::Vector3f facing;
-    float spread;
+    float spread{};
 };
 
 struct Continued {
-    std::size_t place;
-    std::uint32_t chart;
-    mesh_site site;
-    mesh_continuation row;
+    std::size_t place{};
+    std::uint32_t chart{};
+    mesh_site site{};
+    mesh_continuation row{};
     Eigen::Matrix<float, 3, 2> ways;
 };
 
 struct Place {
-    mesh_site site;
-    std::uint32_t chart;
+    mesh_site site{};
+    std::uint32_t chart{};
     std::optional<Surface_point> point;
 };
 
 struct Patch {
-    mesh_window window;
+    mesh_window window{};
     std::vector<mesh_site> sites;
     std::vector<std::uint64_t> regions;
     std::vector<Continued> continued;
@@ -85,7 +85,7 @@ struct Accuracy {
 struct Ball {
     Eigen::Vector3f center;
     Eigen::Vector3f facing;
-    float radius;
+    float radius{};
 };
 
 struct Unsettled {
@@ -206,7 +206,7 @@ template <int Lanes, std::invocable<const Surface_point&> Measure, std::invocabl
 auto refined(const Placed& body, const Patch& patch, const mesh_window& wanted, float error, std::uint32_t stride, const Measure& measure, const Settle& settle)
     -> std::vector<Eigen::Vector<float, Lanes>> {
     struct Part {
-        mesh_window block;
+        mesh_window block{};
         std::vector<std::uint32_t> members;
     };
 

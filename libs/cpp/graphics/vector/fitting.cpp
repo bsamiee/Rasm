@@ -122,10 +122,10 @@ struct Moment {
 };
 
 struct Seen_stroke {
-    vector_hand hand;
     double length;
     double slower;
     double across;
+    vector_hand hand;
     bool bends;
     bool straight;
 };
@@ -233,7 +233,7 @@ auto smoothed(std::span<const simd_double2> places, std::span<const double> time
             std::ranges::for_each(std::views::zip(window, weights), [&](const auto& row) { sums.add(powers(std::get<0>(row)), places[std::get<0>(row)] - places[index], std::get<1>(row)); });
             return sums.solved();
         };
-        const auto averaged = [&]() -> simd_double2 {
+        const auto averaged = [&] -> simd_double2 {
             auto weights = window
                            | std::views::transform([&](std::size_t at) { return (1 - powers(at)[2]) * (times[std::min(at + 1U, last)] - times[std::max(at, first + 1U) - 1U]); })
                            | std::ranges::to<std::vector>();
@@ -399,7 +399,8 @@ auto slowness_of(std::span<const double> lengths, std::span<const double> turns)
     std::vector<double> sums(bends.size());
     const auto looked = [&](auto order) {
         std::ranges::for_each(sight, [&](const std::array<double, 2>& seen) {
-            std::ranges::for_each(order, [&, held = bends[*std::ranges::begin(order)]](std::size_t index) mutable {
+            auto held = bends[*std::ranges::begin(order)];
+            std::ranges::for_each(order, [&](std::size_t index) {
                 const auto kept = std::exp(-0.5 * seen[1] * turns[index]);
                 const auto middle = std::lerp(bends[index], held, kept);
                 sums[index] += seen[0] / seen[1] * middle;
@@ -550,7 +551,9 @@ auto drawn_by_hand(const vector_paths& paths, const vector_hand& hand) -> Path_r
         const auto level = double{hand.pressure} * std::max(1 + double{hand.pressure_spread} * draws.normal(0U, Lane::pressure), 0.1);
         const auto verbs = made.verbs.size();
         const auto samples = made.samples.size();
-        std::ranges::for_each(std::views::enumerate(own), [&, distance = 0.0, started = 0.0](const auto& row) mutable {
+        double distance{};
+        double started{};
+        std::ranges::for_each(std::views::enumerate(own), [&](const auto& row) {
             const auto& [number, contour] = row;
             const bool closed = contour.closed != 0U;
             const Draws strokes{.seed = draws.word(static_cast<std::uint32_t>(number), Lane::contour)};
@@ -593,8 +596,7 @@ auto readable(std::span<const vector_pen_sample> samples, const vector_smoothing
 }
 
 auto drawable(const vector_paths& paths, const vector_hand& hand) -> std::expected<void, scheduling_refusal> {
-    const auto curves = vector_paths_outline(paths, nullptr, nullptr, nullptr).curve_count;
-    return every(within_limits(hand), within("unit", hand.unit, least_normal, greatest_finite), within("paths.verbs", curves, paths.verb_count > 0U ? 1 : 0, vector_curve_limit));
+    return every(within_limits(hand), within("unit", hand.unit, least_normal, greatest_finite), traceable(paths));
 }
 
 // --- [MEASURED_HANDS]
@@ -660,10 +662,10 @@ auto seen_in(std::span<const vector_pen_sample> samples, const vector_smoothing&
     const bool runs_straight = simd_length(chord) >= straight * whole;
     const auto course = runs_straight ? std::vector{line_through(std::array{start, start + chord}).curve} : cubics;
     return {
-        .hand = hand,
         .length = meters * whole,
         .slower = times.back() / Stretch::of(course, usual).times.back(),
         .across = meters * mean(column([](const vector_pen_sample& sample) static { return sample.place.x; })),
+        .hand = hand,
         .bends = !cornered && !runs_straight,
         .straight = !cornered && runs_straight
     };
@@ -680,7 +682,8 @@ auto measured(const vector_hand& usual, const vector_paths& strokes, const vecto
     constexpr std::size_t fewest = 8U;
     constexpr auto stated = 0.1;
     std::vector<Seen_stroke> seen{};
-    std::ranges::for_each(borrowed(strokes.paths, strokes.path_count), [&, rest = borrowed(strokes.samples, strokes.sample_count)](const vector_path& path) mutable {
+    auto rest = borrowed(strokes.samples, strokes.sample_count);
+    std::ranges::for_each(borrowed(strokes.paths, strokes.path_count), [&](const vector_path& path) {
         const auto own = rest.first(std::min(std::size_t{path.sample_count}, rest.size()));
         rest = rest.subspan(own.size());
         const bool shows = own.size() >= fewest && readable(own, smoothing) && own.back().time > own.front().time;

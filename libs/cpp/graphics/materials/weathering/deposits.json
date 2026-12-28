@@ -20,10 +20,10 @@
         "acanthite": { "fresh": { "color": [0.075, 0.055, 0.05], "roughness": 0.35 }, "aged": { "color": [0.02, 0.019, 0.022], "roughness": 0.3 }, "turning": 2.0, "scattering": 400000.0, "porosity": 0.05, "ior": 2.9 },
         "zincite": { "fresh": { "color": [0.42, 0.43, 0.44], "roughness": 0.5 }, "aged": { "color": [0.3, 0.31, 0.32], "roughness": 0.6 }, "turning": 1.0, "scattering": 60000.0, "porosity": 0.1, "ior": 2.0 },
         "brass_oxide": { "fresh": { "color": [0.24, 0.13, 0.05], "roughness": 0.42 }, "aged": { "color": [0.1, 0.06, 0.03], "roughness": 0.4 }, "turning": 6.0, "scattering": 120000.0, "porosity": 0.08, "ior": 2.35 },
-        "salt": { "fresh": { "color": [0.85, 0.85, 0.82], "roughness": 0.9 }, "aged": { "color": [0.72, 0.71, 0.66], "roughness": 0.95 }, "turning": 10.0, "scattering": 60000.0, "porosity": 0.7, "ior": 1.49, "fuzz": 0.2 },
+        "salt": { "fresh": { "color": [0.85, 0.85, 0.82], "roughness": 0.9 }, "aged": { "color": [0.72, 0.71, 0.66], "roughness": 0.95 }, "turning": 10.0, "scattering": 60000.0, "porosity": 0.7, "ior": 1.49, "fuzz": 0.2, "loose": 1.0 },
         "limescale": { "source": "Calcite in crystals near 1 um. Its light is estimated so that 6 um hide a face", "fresh": { "color": [0.72, 0.71, 0.68], "roughness": 1.0 }, "scattering": 500000.0, "porosity": 0.5, "ior": 1.59 },
         "kitchen_grease": { "source": "Cooking fat set by heat and air. Index of a drying oil, its color and its light estimated", "fresh": { "color": [0.62, 0.42, 0.14], "roughness": 0.35 }, "aged": { "color": [0.3, 0.16, 0.045], "roughness": 0.45 }, "turning": 4.0, "scattering": 12000.0, "ior": 1.47 },
-        "skin_grease": { "source": "Drops of fat and sweat with air between them. Estimated to turn back 7% of the light under a full ridge", "fresh": { "color": [0.75, 0.72, 0.66], "roughness": 0.42 }, "scattering": 100000.0, "porosity": 0.5, "ior": 1.46 },
+        "skin_grease": { "source": "Drops of fat and sweat with air between them. Estimated to turn back 7% of the light under a full ridge", "fresh": { "color": [0.75, 0.72, 0.66], "roughness": 0.42 }, "scattering": 100000.0, "porosity": 0.5, "ior": 1.46, "loose": 1.0 },
         "ice_crystals": { "fresh": { "color": [0.9, 0.94, 0.97], "roughness": 0.4 }, "scattering": 6666.6667, "ior": 1.3098 },
         "house_dust": { "source": "100 m2 of shadow a kilogram and 500 kg in a cubic meter", "fresh": { "color": [0.33, 0.29, 0.25], "roughness": 1.0 }, "scattering": 50000.0, "porosity": 0.811321, "ior": 1.5 },
         "city_grit": { "source": "45 m2 of shadow a kilogram and 700 kg in a cubic meter", "fresh": { "color": [0.16, 0.145, 0.13], "roughness": 1.0 }, "scattering": 31500.0, "porosity": 0.735849, "ior": 1.5 }
@@ -82,10 +82,25 @@
         },
         "attic_beam": { "source": "Fall and lint are estimates for a room nobody lives in", "base": "household", "lint": { "density": 0.001 }, "fall": 10.0, "years": 60.0, "preference": { "clustering": 0.5 }, "seed": 10 }
     },
-    "material_wiping": { "fingertip": { "synonyms": ["smudge", "smear"], "width": 0.013, "margin": 0.0015, "left": 0.05, "streak": 0.0005, "streaking": 0.6, "heaped": 0.5, "seed": 1 }, "cloth": { "width": 0.1, "margin": 0.01, "left": 0.12, "streak": 0.003, "streaking": 0.9, "heaped": 0.05, "seed": 2 } },
+    "material_wiping": {
+        "fingertip": { "synonyms": ["smudge", "smear"], "width": 0.013, "margin": 0.0015, "left": 0.05, "streak": 0.0005, "streaking": 0.6, "heaped": 0.5, "seed": 1 },
+        "cloth": {
+            "synonyms": ["dry cloth", "duster"],
+            "source": "A dry tissue leaves 0.27 of dust of 5 to 10 um, 0.13 either way over 18 tests, and 0.40 once a stroke is 10 cm long: Duisterwinkel and others, Effective cleaning methods, Indoor Air 2005, table 1 and figure 1. Its width, streaks and heap are estimates",
+            "width": 0.1,
+            "margin": 0.01,
+            "left": 0.27,
+            "streak": 0.003,
+            "streaking": 0.9,
+            "heaped": 0.05,
+            "seed": 2
+        },
+        "damp_cloth": { "base": "cloth", "synonyms": ["wet cloth", "microfiber"], "source": "A damp cloth or damp microfiber leaves under 0.01 of such dust in 11 tests, in the same table", "left": 0.01 }
+    },
     "material_fingerprints": {
         "hand": {
             "synonyms": ["greasy finger marks"],
+            "source": "Ridges lie 0.48 mm apart, between 0.37 in children and 0.52 in grown men: Fowler and others 2020, PMC7164663. A press of 10 N covers 239 mm2 (Andre and others 2011, PMC3177614), this one 247. Its film of 0.7 um, half of it air, is three times the 0.1 um a print has on average (Fingerprint Sourcebook, 7.2.5), as greasy fingers leave. The rest is an estimate",
             "extent": [0.015, 0.021],
             "ridge": 0.00048,
             "spacing": 0.034,

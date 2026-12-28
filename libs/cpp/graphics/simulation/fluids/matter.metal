@@ -229,7 +229,7 @@ struct Standing {
     constant simulation_fluid_frame& step [[buffer(1)]],
     const device uchar* const rows [[buffer(2)]]) {
     const uint3 index = grid_index();
-    const Grid fine = Grid::of(step.domain, matter);
+    const Grid fine = grid_over(step.domain, matter);
     const float3 point = fine.center(int3(index));
     const bool open = pictured(faces, fine, float3(index) + 0.5F, float4(1.0F)).w > 0.0F;
     const Field_site at = cell_site(fine, point, step.time, step.interval);
@@ -261,7 +261,7 @@ struct Standing {
     constant simulation_fluid_frame& step [[buffer(1)]],
     const device uchar* const rows [[buffer(2)]]) {
     const uint3 index = grid_index();
-    const Grid fine = Grid::of(step.domain, matter);
+    const Grid fine = grid_over(step.domain, matter);
     const Gas gas = gas_of(step);
     const float interval = step.interval;
     const int3 cell = int3(index);
@@ -316,7 +316,7 @@ struct Standing {
     const metal::texture3d<float, metal::access::read> loads [[texture(5)]],
     constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
-    const Transport transport = Transport::of(step, Grid::of(step.domain, drained), velocity, faces, provisional, pressure, loads);
+    const Transport transport = Transport::of(step, grid_over(step.domain, drained), velocity, faces, provisional, pressure, loads);
     drained.write(float4(transport.lost(int3(index))), index);
 }
 
@@ -337,7 +337,7 @@ struct Standing {
     const uint3 index = grid_index();
     const int3 cell = int3(index);
     const Gas gas = gas_of(step);
-    const Grid fine = Grid::of(step.domain, matter);
+    const Grid fine = grid_over(step.domain, matter);
     const Transport transport = Transport::of(step, fine, velocity, faces, provisional, pressure, loads);
     const Stains stains{color, age};
     const auto loaded = [&](const uint3 at) { return Load::of(gas, Matter::of(matter.read(at)), stains.read(at)); };
@@ -347,7 +347,7 @@ struct Standing {
             const Load held = loaded(uint3(donor));
             const float share = drained.read(uint3(donor)).r / filled(uint3(donor), step.part);
             const auto sharpened = [&] {
-                const auto beside = [&](const int3 step) { return fine.beside(donor, step, held, [&](const int3 near) { return transport.opened(near) ? loaded(uint3(near)) : held; }); };
+                const auto beside = [&](const int3 offset) { return fine.beside(donor, offset, held, [&](const int3 near) { return transport.opened(near) ? loaded(uint3(near)) : held; }); };
                 return held.bent(beside(-axis_unit(axis)), beside(axis_unit(axis)), direction * 0.5F * step.numbers.fluid.sharpness * (1.0F - share));
             };
             const bool sharp = advection > 0.0F && step.numbers.fluid.sharpness > 0.0F && share < 1.0F;

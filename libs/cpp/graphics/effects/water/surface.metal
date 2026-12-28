@@ -126,49 +126,38 @@ struct Water_depths {
     }
 };
 
-// --- [RELIEF]
-
-struct Water_step {
-    float before = 0.0F;
-    float at = 0.0F;
-    float gap = 0.0F;
-    float2 aside = float2(0.0F);
-    bool met = false;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto water_met(const thread Water_surface& surface, const constant effect_water_scene& water, const Ray sight, const float2 spread, const float farthest) -> Water_step {
+static inline auto water_met(const thread Water_surface& surface, const constant effect_water_scene& water, const Ray sight, const float2 spread, const float farthest) -> Crossing<float3> {
     constexpr float level_sight = 1e-5F;
     constexpr float least_stride = 1e-4F;
     constexpr float steepest = 4.0F;
     const float tallest = surface.tallest();
+    const float steepness = surface.steepness();
     const float rise = metal::copysign(metal::max(metal::abs(sight.direction.y), level_sight), sight.direction.y);
     const float fall = water.level - sight.origin.y;
     const float2 ends = (fall + float2(tallest, -tallest)) / rise;
     const float first = metal::max(metal::min(ends.x, ends.y), 0.0F);
     const float last = metal::min3(metal::max(ends.x, ends.y), farthest, metal::max(safe_div(tallest, spread.y, INFINITY), first));
-    const auto walked = [&](const Water_step held, const float distance) {
+    const auto above = [&](const float distance, const float3 held) {
         const float3 point = sight.origin + distance * sight.direction;
-        const float3 raised = surface.raised(point.xz - held.aside, metal::fma(spread.y, distance, spread.x));
-        return Water_step{held.at, distance, point.y - water.level - raised.y, raised.xz, false};
+        const float3 raised = surface.raised(point.xz - held.yz, metal::fma(spread.y, distance, spread.x));
+        return float3(point.y - water.level - raised.y, raised.xz);
     };
-    const Water_step start = walked({}, first);
-    const auto reached = [&](const Water_step held, const float distance) {
-        const Water_step found = walked(held, distance);
-        return with<&Water_step::met>(found, found.gap * start.gap <= 0.0F);
-    };
-    const auto step = [&](const uint index, const Water_step held) {
-        const float open = metal::abs(held.gap) / metal::fma(steepest, surface.steepness(), metal::abs(rise));
+    const float3 begun = above(first, float3(0.0F));
+    const float3 side(metal::copysign(1.0F, begun.x), 1.0F, 1.0F);
+    const auto next = [&](const uint index, const Crossing<float3> held) {
+        const float open = held.read.x / metal::fma(steepest, steepness, metal::abs(rise));
         const float near = held.at + metal::max3(open, metal::fma(spread.y, held.at, spread.x), least_stride);
-        return reached(held, metal::min(metal::max(near, near * metal::powr(last / near, 1.0F / float(water.steps - index))), last));
+        return metal::min(metal::max(near, near * metal::powr(last / near, 1.0F / float(water.steps - index))), last);
     };
-    const Water_step crossed = last > first ? fold(Steps<128U>(water.steps), start, step, [&](const Water_step held) { return !held.met && held.at < last; }) : start;
-    const auto halved = [&](const uint, const Water_step held) {
-        const Water_step middle = reached(held, 0.5F * (held.before + held.at));
-        return middle.met ? with<&Water_step::before>(middle, held.before) : Water_step{middle.at, held.at, held.gap, middle.aside, true};
-    };
-    return crossed.met ? fold(Steps<6U>(), crossed, halved) : Water_step{0.0F, fall / rise, 0.0F, float2(0.0F), fall / rise > last && fall / rise < farthest};
+    const Crossing<float3> met = first_crossing<6U>(
+        Steps<128U>(last > first ? water.steps : 0U),
+        Crossing<float3>{first, first, side * begun},
+        next,
+        [&](const float distance, const float3 held) { return side * above(distance, held); },
+        [&](const Crossing<float3> held) { return held.at < last; });
+    return met.met ? met : Crossing<float3>{0.0F, fall / rise, float3(0.0F), fall / rise > last && fall / rise < farthest};
 }
 
 }
@@ -197,11 +186,12 @@ static inline auto water_met(const thread Water_surface& surface, const constant
     const float2 spread = pixel_footprint(water.view.camera, sight, at - float2(water.view.jitter));
     const float standing = picture.distance(sight, at);
     const Water_surface surface{waves, water.bands, ripples, water.ripples};
-    const Water_step meeting = water_met(surface, water, sight, spread, stands ? standing : INFINITY);
+    const Crossing<float3> meeting = water_met(surface, water, sight, spread, stands ? standing : INFINITY);
+    const float2 aside = meeting.read.yz;
     const float distance = meeting.met ? meeting.at : 0.0F;
     const float3 point = sight.origin + distance * sight.direction;
     const float footprint = metal::fma(spread.y, distance, spread.x) * metal::rsqrt(metal::max3(metal::abs(sight.direction.y), surface.steepness(), grazing));
-    const float2 origin = point.xz - meeting.aside;
+    const float2 origin = point.xz - aside;
     const Water_room room{picture, &water, point, spread.y, footprint};
     const float4 own = sampled_or(scene, share, float4(0.0F));
     const auto behind = [&] { return own.rgb + (1.0F - own.a) * room.radiance(sight.direction, 0.0F); };
@@ -222,7 +212,7 @@ static inline auto water_met(const thread Water_surface& surface, const constant
                 const bool sunk = Scene_picture::holds(found) && picture.standing(found) >= camera_pixel(picture.seen, float4(point, 1.0F)).depth;
                 return depths.lost(sunk ? picture.shown(found, 0.0F, spread.y).rgb : own.rgb, bed);
             };
-            return depths.along(point, heading, length, meeting.aside).over(!falls ? float3(0.0F) : stands && own.a > 0.0F ? shown() : depths.floored(bed));
+            return depths.along(point, heading, length, aside).over(!falls ? float3(0.0F) : stands && own.a > 0.0F ? shown() : depths.floored(bed));
         };
         const auto surfaced = [&] {
             const Water_relief relief = surface.relief(origin, footprint);

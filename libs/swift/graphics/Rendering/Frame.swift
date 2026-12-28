@@ -6,12 +6,12 @@ internal import Synchronization
 final class FrameHistory: Sendable {
     private struct State {
         var textures: [AnyHashable: (key: TextureKey, texture: any MTLTexture)] = [:]
+        var values: [ObjectIdentifier: any Sendable] = [:]
         var revision = revisions.wrappingAdd(1, ordering: .relaxed).newValue
     }
 
     private static let revisions = Atomic<UInt64>(0)
 
-    let metalFX = MetalFXResources()
     let prepared: PreparedResources
     private let state = Mutex(State())
 
@@ -29,6 +29,18 @@ final class FrameHistory: Sendable {
                 let texture = try device.texture(descriptor)
                 state.textures[name] = (key, texture)
                 return texture
+            }
+        }
+    }
+
+    func value<Value: Sendable>(_ make: () throws(RenderingError) -> Value) throws(RenderingError) -> Value {
+        try state.withLock { state throws(RenderingError) in
+            switch state.values[ObjectIdentifier(Value.self)] as? Value {
+            case let held?: return held
+            case nil:
+                let made = try make()
+                state.values[ObjectIdentifier(Value.self)] = made
+                return made
             }
         }
     }

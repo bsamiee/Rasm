@@ -18,9 +18,12 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "drawings.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/vectors.h"
 #include "paints.h"
 #include "paths.h"
@@ -42,6 +45,7 @@ using graphics::vector::Box;
 using graphics::vector::outlined;
 using graphics::vector::Outlined_paths;
 using graphics::vector::Projective;
+using graphics::vector::Rows_writer;
 using graphics::vector::seed_of;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -52,7 +56,7 @@ struct Drawn_area {
 
     static auto of(const Box& bounds, const Projective& space, std::optional<const vector_stroke&> pen) -> Drawn_area {
         const auto reach = pen ? static_cast<double>(vector_stroke_reach(*pen)) : 0.0;
-        const bool scaled = pen && pen->space == vector_width_space_path;
+        const bool scaled = pen && pen->space == vector_width_space_user;
         return {.box = space.around(bounds.grown(scaled ? reach : 0.0)), .margin = scaled ? 0.0 : reach};
     }
 
@@ -138,7 +142,7 @@ constexpr auto at_row = [](scheduling_refusal refusal, std::size_t row) static {
 };
 
 template <typename Row>
-auto run_of(std::span<const Row> rows, std::uint32_t first, std::uint32_t count) -> std::span<const Row> {
+auto run_of(std::span<const Row> rows [[clang::lifetimebound]], std::uint32_t first, std::uint32_t count) -> std::span<const Row> {
     return rows.subspan(count > 0U ? first : 0U, count);
 }
 
@@ -280,10 +284,11 @@ MEANING("Area of all that is not in both in one order") auto differing(std::span
     });
     std::vector<Drawn_area> old_areas(std::from_range, old_looks | std::views::transform(&Look::area));
     std::vector<Drawn_area> new_areas(std::from_range, new_looks | std::views::transform(&Look::area));
-    std::ranges::for_each(std::views::indices(last.size()), [&, pair = last.empty() ? 0UZ : last.back()](std::size_t) mutable {
-        old_areas[pairs[pair].before] = {};
-        new_areas[pairs[pair].after] = {};
-        pair = link[pair];
+    auto kept = last.empty() ? 0UZ : last.back();
+    std::ranges::for_each(std::views::indices(last.size()), [&](std::size_t) {
+        old_areas[pairs[kept].before] = {};
+        new_areas[pairs[kept].after] = {};
+        kept = link[kept];
     });
     return std::ranges::fold_left(
         std::array{std::span{old_areas}, std::span{new_areas}} | std::views::join, Drawn_area{}, [](const Drawn_area& held, const Drawn_area& area) static { return held.joined(area); });
@@ -291,34 +296,12 @@ MEANING("Area of all that is not in both in one order") auto differing(std::span
 
 // --- [BLOCK]
 
-class Block_writer {
-public:
-    explicit Block_writer(std::span<std::byte> room [[clang::lifetimebound]])
-        : room_{room} {}
-
-    template <std::ranges::contiguous_range Rows>
-    auto rows(const Rows& items) -> vector_rows {
-        const auto bytes = std::as_bytes(std::span{items});
-        const vector_rows placed{.first = static_cast<std::uint32_t>(used_ / vector_block_alignment), .count = static_cast<std::uint32_t>(std::ranges::size(items))};
-        const auto fits = used_ + bytes.size() <= room_.size();
-        std::ranges::copy(bytes.first(fits ? bytes.size() : 0U), room_.subspan(fits ? used_ : 0U).begin());
-        used_ += (bytes.size() + vector_block_alignment - 1U) / vector_block_alignment * vector_block_alignment;
-        return placed;
-    }
-
-    auto used() const -> std::size_t { return used_; }
-
-private:
-    std::span<std::byte> room_;
-    std::size_t used_{sizeof(vector_block)};
-};
-
 class Preparation {
 public:
-    Preparation(Drawing_rows rows, std::span<const Look> before, std::span<vector_change> changed)
+    Preparation(Drawing_rows rows, std::span<const Look> before [[clang::lifetimebound]], std::span<vector_change> changed [[clang::lifetimebound]])
         : rows_{std::move(rows)}, before_{before}, changed_{changed}, first_items_(rows_.nodes.size() + 1U) {
-        const auto& [curves, contours, before] = rows_.outlines;
-        std::ranges::transform(std::views::zip(before, before | std::views::drop(1), rows_.paths), std::back_inserter(paths_), [&](const auto& range) {
+        const auto& [curves, contours, openings] = rows_.outlines;
+        std::ranges::transform(std::views::zip(openings, openings | std::views::drop(1), rows_.paths), std::back_inserter(paths_), [&](const auto& range) {
             const auto& [opening, closing, stated] = range;
             const auto own = std::span{contours}.subspan(opening, closing - opening);
             const auto first = own.empty() ? 0U : own.front().first_curve;
@@ -360,43 +343,46 @@ public:
     }
 
     auto write(std::span<std::byte> room) const -> std::size_t {
-        const auto& [curves, contours, before] = rows_.outlines;
+        const auto& [curves, contours, openings] = rows_.outlines;
         std::vector<vector_span> spans(curves.size());
         graphics::vector::measure(curves, contours, 0U, {}, spans);
-        Block_writer writer{room};
+        Rows_writer writer{room, sizeof(vector_block), vector_block_alignment};
+        const auto stored = [&](const auto& rows) {
+            const auto first = static_cast<std::uint32_t>(writer.used() / vector_block_alignment);
+            writer.store(rows);
+            return vector_rows{.first = first, .count = static_cast<std::uint32_t>(std::ranges::size(rows))};
+        };
         const vector_block block{
-            .items = writer.rows(items_),
-            .levels = writer.rows(levels_),
-            .batches = writer.rows(batches_),
-            .placements = writer.rows(placements_),
-            .curves = writer.rows(curves),
-            .contours = writer.rows(contours),
-            .spans = writer.rows(spans),
-            .strokes = writer.rows(rows_.strokes),
-            .dashes = writer.rows(rows_.dashes),
-            .widths = writer.rows(rows_.widths),
-            .paints = writer.rows(paints_),
-            .stops = writer.rows(rows_.stops),
-            .mesh_points = writer.rows(rows_.mesh_points),
-            .values = writer.rows(rows_.levels),
-            .nodes = writer.rows(first_items_),
-            .drawn = writer.rows(drawn_),
-            .measured = writer.rows(measured_),
-            .uneven = writer.rows(uneven_),
-            .looks = writer.rows(looks_),
+            .items = stored(items_),
+            .levels = stored(levels_),
+            .batches = stored(batches_),
+            .placements = stored(placements_),
+            .curves = stored(curves),
+            .contours = stored(contours),
+            .spans = stored(spans),
+            .strokes = stored(rows_.strokes),
+            .dashes = stored(rows_.dashes),
+            .widths = stored(rows_.widths),
+            .paints = stored(paints_),
+            .stops = stored(rows_.stops),
+            .mesh_points = stored(rows_.mesh_points),
+            .values = stored(rows_.levels),
+            .nodes = stored(first_items_),
+            .drawn = stored(drawn_),
+            .measured = stored(measured_),
+            .uneven = stored(uneven_),
+            .looks = stored(looks_),
             .mixed_stops = mixed_stops_,
             .mixed_points = mixed_points_,
             .encoding = rows_.encoding,
             .depth = std::ranges::fold_left(levels_ | std::views::transform(&vector_level::depth), 0U, std::ranges::max),
             .length = static_cast<std::uint32_t>(writer.used() / vector_block_alignment),
         };
-        const bool fits = writer.used() <= room.size();
-        std::ranges::copy(std::as_bytes(std::span{&block, 1UZ}).first(fits ? sizeof(block) : 0U), room.begin());
-        std::ranges::for_each(changed_.first(fits ? changed_.size() : 0UZ), [this](vector_change& into) {
+        std::ranges::for_each(changed_.first(writer.fits() ? changed_.size() : 0UZ), [this](vector_change& into) {
             const auto [box, margin] = differing(before_, looks_);
             into = {.bounds = box.corners(), .margin = static_cast<float>(margin)};
         });
-        return writer.used();
+        return writer.finish(block);
     }
 
 private:
@@ -420,7 +406,7 @@ private:
         auto inside = around;
         inside.space = around.space * Projective::of(node.transform);
         ++inside.depth;
-        const auto drawn = [&]() -> std::expected<void, scheduling_refusal> {
+        const auto drawn = [&] {
             switch (node.kind) {
             case vector_node_kind_shape:
                 return shaped(row, inside);
@@ -431,7 +417,7 @@ private:
                 return node.opacity == 1.0F && node.blend_mode == blending_mode_code_normal ? repeated(row, inside) : grouped(row, plain, inside);
             }
             }
-            return {};
+            return std::expected<void, scheduling_refusal>{};
         };
         return within("nodes", around.depth, 0U, vector_nesting_limit / 2U, static_cast<std::uint32_t>(row) + 1U).and_then(drawn);
     }
@@ -575,9 +561,10 @@ private:
         const auto step = Projective::of(stated.step);
         const auto stepped = [&](const vector_placement& placement) {
             std::vector<vector_placement> made{placement};
-            std::ranges::generate_n(std::back_inserter(made), std::max(stated.step_count, 1U) - 1U, [&, space = Projective::of(placement.transform)] mutable {
+            auto space = Projective::of(placement.transform);
+            std::ranges::for_each(std::views::indices(std::max(stated.step_count, 1U) - 1U), [&](std::uint32_t) {
                 space = space * step;
-                return vector_placement{.transform = space.plane(), .tint = placement.tint};
+                made.push_back({.transform = space.plane(), .tint = placement.tint});
             });
             return made;
         };
@@ -690,7 +677,7 @@ std::size_t vector_drawing_write(const vector_drawing* const drawing,
     return graphics::scheduling::stated(
         [&] {
             Drawing_rows rows{*drawing};
-            return checked(rows).and_then([&]() -> std::expected<Preparation, scheduling_refusal> {
+            return checked(rows).and_then([&] -> std::expected<Preparation, scheduling_refusal> {
                 const auto before = borrowed(static_cast<const vector_block*>(previous)).transform([](const vector_block& header) static { return Block{header}.rows<Look>(header.looks); });
                 Preparation made{std::move(rows), before.value_or(std::span<const Look>{}), borrowed(changed, 1UZ)};
                 return made.run().transform([&] { return std::move(made); });

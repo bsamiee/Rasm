@@ -251,8 +251,9 @@
                 {
                     "stage": "material_layer",
                     "name": "plaster_repair",
+                    "source": "12 mm over brick and tile that stand 0.1 m high, of which it levels eight tenths",
                     "share": { "field": { "stage": "field_combination", "operation": "above", "first": "edge", "second": "patch", "softness": 0.004, "share": 1.0 } },
-                    "thickness": 0.012,
+                    "thickness": 0.092,
                     "leveling": 0.8,
                     "blend": 0.002,
                     "with": [
@@ -266,7 +267,7 @@
         "brick_front": {
             "width": 5.5,
             "synonyms": ["brick house front", "terraced house", "row house", "town house", "Georgian front", "colonial brickwork", "storey rod"],
-            "source": "A street front laid to a storey rod. Give the width of the house, the height of its storeys, the width of an opening and the size of a brick once. Openings come to the nearest whole brick, storeys to the nearest pair of courses, and the joints take up the rest. Rod counts courses from the ground, and upper rod from each floor above: to the top of the plinth, the sills and the springing, then the courses of the string course. Even counts keep the bond across each line. Bond is 0 for Flemish, 1 for English and 2 for heading bond, each with a quarter lap and its quoins and closers at both ends of every pier. Rubbed brick turns the corners and the reveals course by course. A front takes up to five bays and three storeys. The door stands in the bay it counts, with none past the last, and bricked up fills it with later stock brick. New brick gives the middle and half the size of a repair in whole bricks, right of the house and up from the ground. Left and ground place the house, so several laid in turn make a terrace. Later pointing, frost and soot are laid after it. Its brick and joints are those of Kiskiack, HABS VA-183-6, studies/evidence/references/brickwork.md, a plinth stands out a quarter brick, as Rivington and Mitchell have it, and bonds and flat arches follow studies/evidence/masonry/bonds.md. How far the string course stands out and all other sizes are a choice",
+            "source": "A street front laid to a storey rod. Give the width of the house, the height of its storeys, the width of an opening and the size of a brick once. Openings come to the nearest width that leaves the bond whole at both reveals, a brick and a half apart in Flemish bond and a brick in the others, storeys to the nearest pair of courses, and the joints take up the rest. Rod counts courses from the ground, and upper rod from each floor above: to the top of the plinth, the sills and the springing, then the courses of the string course. Even counts keep the bond across each line. Bond is 0 for Flemish, 1 for English and 2 for heading bond, each with a quarter lap and its quoins and closers at both ends of every pier. Rubbed brick turns the corners and the reveals course by course. A front takes up to five bays and three storeys. The door stands in the bay it counts, with none past the last, and bricked up fills it with later stock brick. New brick gives the middle and half the size of a repair in whole bricks, right of the house and up from the ground. Left and ground place the house, so several laid in turn make a terrace. Later pointing, frost and soot are laid after it. Its brick and joints are those of Kiskiack, HABS VA-183-6, studies/evidence/references/brickwork.md, a plinth stands out a quarter brick, as Rivington and Mitchell have it, and bonds and flat arches follow studies/evidence/masonry/bonds.md. Unglazed is the share of burnt headers the fire hole missed, shed the share of the glass gone since, and torn takes arrises from handled to worn. How far the string course stands out and all other sizes are a choice",
             "fields": {
                 "left": { "stage": "field_value", "value": 0.0, "least": -100.0, "most": 100.0, "unit": "meter" },
                 "width": { "stage": "field_value", "value": 5.5, "least": 3.0, "most": 30.0, "unit": "meter" },
@@ -286,16 +287,17 @@
                 "clay": { "stage": "field_value", "value": [0.285, 0.103, 0.067, 1.0] },
                 "rubbed": { "stage": "field_value", "value": [0.34, 0.108, 0.05, 1.0] },
                 "heat": { "stage": "field_value", "value": 1303.0, "least": 1073.0, "most": 1473.0, "unit": "kelvin" },
-                "glazed": { "stage": "field_value", "value": 1.0, "least": 0.0, "most": 1.0 },
+                "unglazed": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 1.0 },
                 "shed": { "stage": "field_value", "value": 0.88, "least": 0.0, "most": 1.0 },
                 "mortar": { "stage": "field_value", "value": [0.225, 0.188, 0.132, 1.0] },
                 "new_brick": { "stage": "field_value", "value": [0.0, 0.0, -1.0, -1.0] },
                 "pitch": { "stage": "field_combination", "operation": "sum", "first": "brick", "first_lane": "each", "second": "joint", "second_lane": "each", "share": 1.0 },
-                "step": { "stage": "field_value", "value": { "field": "bond", "knots": [[0.0, 1.5], [1.0, 1.0]], "blend": "linear" } },
-                "half_step": { "stage": "field_combination", "operation": "product", "first": "step", "other": 0.5, "share": 1.0 },
-                "bricks_wanted": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "quotient", "first": "width", "second": "pitch", "share": 1.0 }, "second": "half_step", "share": 1.0 },
-                "bricks": { "stage": "field_combination", "operation": "difference", "first": "bricks_wanted", "second": { "stage": "field_ramp", "along": { "stage": "field_combination", "operation": "difference", "first": "bricks_wanted", "other": 1.0, "share": 1.0 }, "end": ["step", 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
-                "length": { "stage": "field_combination", "operation": "quotient", "first": "width", "second": "bricks", "share": 1.0 },
+                "repeat": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_combination", "operation": "least", "first": "bond", "other": 1.0, "share": 1.0 }, "other": -0.5, "share": 1.0 }, "other": 1.5, "share": 1.0 },
+                "nearest": { "stage": "field_combination", "operation": "product", "first": "repeat", "other": 0.5, "share": 1.0 },
+                "bricks_across": { "stage": "field_combination", "operation": "quotient", "first": "width", "second": "pitch", "share": 1.0 },
+                "front_wanted": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "difference", "first": "bricks_across", "other": 1.0, "share": 1.0 }, "second": "nearest", "share": 1.0 },
+                "front": { "stage": "field_combination", "operation": "difference", "first": "front_wanted", "second": { "stage": "field_ramp", "along": "front_wanted", "end": ["repeat", 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
+                "length": { "stage": "field_combination", "operation": "quotient", "first": "width", "second": { "stage": "field_combination", "operation": "sum", "first": "front", "other": 1.0, "share": 1.0 }, "share": 1.0 },
                 "perpend": { "stage": "field_combination", "operation": "difference", "first": "length", "second": "brick", "share": 1.0 },
                 "courses_wanted": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "quotient", "first": "storey", "second": "pitch", "second_lane": "y", "share": 1.0 }, "other": 1.0, "share": 1.0 },
                 "courses": { "stage": "field_combination", "operation": "difference", "first": "courses_wanted", "second": { "stage": "field_ramp", "along": "courses_wanted", "end": [2.0, 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
@@ -304,54 +306,85 @@
                 "upper_wanted": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "quotient", "first": "upper", "second": "course", "share": 1.0 }, "other": 1.0, "share": 1.0 },
                 "upper_courses": { "stage": "field_combination", "operation": "difference", "first": "upper_wanted", "second": { "stage": "field_ramp", "along": "upper_wanted", "end": [2.0, 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
                 "upper_height": { "stage": "field_combination", "operation": "product", "first": "upper_courses", "second": "course", "share": 1.0 },
-                "window_wanted": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "quotient", "first": "opening", "second": "length", "share": 1.0 }, "second": "half_step", "share": 1.0 },
-                "window": { "stage": "field_combination", "operation": "difference", "first": "window_wanted", "second": { "stage": "field_ramp", "along": { "stage": "field_combination", "operation": "sum", "first": "window_wanted", "other": 1.0, "share": 1.0 }, "end": ["step", 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
-                "bays_wanted": { "stage": "field_combination", "operation": "least", "first": { "stage": "field_combination", "operation": "quotient", "first": { "stage": "field_combination", "operation": "difference", "first": "bricks", "other": 0.9, "share": 1.0 }, "second": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "sum", "first": "window", "second": "step", "share": 1.0 }, "second": { "stage": "field_combination", "operation": "sum", "first": "step", "other": 1.0, "share": 1.0 }, "share": 1.0 }, "share": 1.0 }, "other": 5.0, "share": 1.0 },
-                "bays": { "stage": "field_combination", "operation": "difference", "first": "bays_wanted", "second": { "stage": "field_ramp", "along": "bays_wanted", "end": [1.0, 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
-                "masonry": { "stage": "field_combination", "operation": "difference", "first": "bricks", "second": { "stage": "field_combination", "operation": "product", "first": "bays", "second": "window", "share": 1.0 }, "share": 1.0 },
-                "pier_wanted": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "quotient", "first": "masonry", "second": { "stage": "field_combination", "operation": "sum", "first": "bays", "other": 1.0, "share": 1.0 }, "share": 1.0 }, "other": 0.1, "share": 1.0 },
-                "pier": { "stage": "field_combination", "operation": "difference", "first": "pier_wanted", "second": { "stage": "field_ramp", "along": { "stage": "field_combination", "operation": "difference", "first": "pier_wanted", "other": 1.0, "share": 1.0 }, "end": ["step", 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
-                "both_ends": { "stage": "field_combination", "operation": "difference", "first": "masonry", "second": { "stage": "field_combination", "operation": "product", "first": "pier", "second": { "stage": "field_combination", "operation": "difference", "first": "bays", "other": 1.0, "share": 1.0 }, "share": 1.0 }, "share": 1.0 },
-                "end_wanted": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "product", "first": "both_ends", "other": 0.5, "share": 1.0 }, "other": 0.1, "share": 1.0 },
-                "near_end": { "stage": "field_combination", "operation": "difference", "first": "end_wanted", "second": { "stage": "field_ramp", "along": { "stage": "field_combination", "operation": "difference", "first": "end_wanted", "other": 1.0, "share": 1.0 }, "end": ["step", 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
-                "far_end": { "stage": "field_combination", "operation": "difference", "first": "both_ends", "second": "near_end", "share": 1.0 },
+                "bricks_open": { "stage": "field_combination", "operation": "quotient", "first": "opening", "second": "length", "share": 1.0 },
+                "window_wanted": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "sum", "first": "bricks_open", "other": 1.0, "share": 1.0 }, "second": "nearest", "share": 1.0 },
+                "window": { "stage": "field_combination", "operation": "difference", "first": "window_wanted", "second": { "stage": "field_ramp", "along": "window_wanted", "end": ["repeat", 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
+                "bay_least": { "stage": "field_combination", "operation": "sum", "first": "window", "second": { "stage": "field_combination", "operation": "product", "first": "repeat", "other": 2.0, "share": 1.0 }, "share": 1.0 },
+                "bays_wanted": { "stage": "field_combination", "operation": "quotient", "first": { "stage": "field_combination", "operation": "sum", "first": "front", "other": 0.1, "share": 1.0 }, "second": "bay_least", "share": 1.0 },
+                "bays_held": { "stage": "field_combination", "operation": "least", "first": "bays_wanted", "other": 5.0, "share": 1.0 },
+                "bays": { "stage": "field_combination", "operation": "difference", "first": "bays_held", "second": { "stage": "field_ramp", "along": "bays_held", "end": [1.0, 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
+                "masonry": { "stage": "field_combination", "operation": "difference", "first": "front", "second": { "stage": "field_combination", "operation": "product", "first": "bays", "second": "window", "share": 1.0 }, "share": 1.0 },
+                "piers": { "stage": "field_combination", "operation": "sum", "first": "bays", "other": 1.0, "share": 1.0 },
+                "pier_wanted": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "quotient", "first": "masonry", "second": "piers", "share": 1.0 }, "other": 0.1, "share": 1.0 },
+                "pier": { "stage": "field_combination", "operation": "difference", "first": "pier_wanted", "second": { "stage": "field_ramp", "along": "pier_wanted", "end": ["repeat", 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
+                "inner_piers": { "stage": "field_combination", "operation": "difference", "first": "bays", "other": 1.0, "share": 1.0 },
+                "ends": { "stage": "field_combination", "operation": "difference", "first": "masonry", "second": { "stage": "field_combination", "operation": "product", "first": "pier", "second": "inner_piers", "share": 1.0 }, "share": 1.0 },
+                "near_wanted": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "product", "first": "ends", "other": 0.5, "share": 1.0 }, "other": 0.1, "share": 1.0 },
+                "near": { "stage": "field_combination", "operation": "difference", "first": "near_wanted", "second": { "stage": "field_ramp", "along": "near_wanted", "end": ["repeat", 0.0, 0.0], "past": "repeated" }, "share": 1.0 },
                 "bay": { "stage": "field_combination", "operation": "sum", "first": "pier", "second": "window", "share": 1.0 },
-                "door_bricks": { "stage": "field_combination", "operation": "sum", "first": "near_end", "second": { "stage": "field_combination", "operation": "product", "first": "bay", "second": { "stage": "field_combination", "operation": "difference", "first": "door", "other": 1.0, "share": 1.0 }, "share": 1.0 }, "share": 1.0 },
-                "across": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_value", "value": ["pier", "window", "bricks", 0.0] }, "first_lane": "each", "second": "length", "share": 1.0 }, "first_lane": "each", "second": "perpend", "share": 1.0 },
-                "ends": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_value", "value": ["near_end", "far_end", "door_bricks", 0.0] }, "first_lane": "each", "second": "length", "share": 1.0 }, "first_lane": "each", "second": "perpend", "share": 1.0 },
+                "door_bay": { "stage": "field_combination", "operation": "product", "first": "bay", "second": { "stage": "field_combination", "operation": "difference", "first": "door", "other": 1.0, "share": 1.0 }, "share": 1.0 },
+                "across_bricks": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_value", "value": ["pier", "window", "front", 0.0] }, "first_lane": "each", "other": [1.0, -1.0, 1.0, 0.0], "share": 1.0 },
+                "across": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_combination", "operation": "product", "first": "across_bricks", "first_lane": "each", "second": "length", "share": 1.0 }, "first_lane": "each", "second": "perpend", "share": 1.0 },
+                "far": { "stage": "field_combination", "operation": "difference", "first": "ends", "second": "near", "share": 1.0 },
+                "door_side": { "stage": "field_combination", "operation": "sum", "first": "near", "second": "door_bay", "share": 1.0 },
+                "end_bricks": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_value", "value": ["near", "far", "door_side", 0.0] }, "first_lane": "each", "other": 1.0, "share": 1.0 },
+                "end_piers": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_combination", "operation": "product", "first": "end_bricks", "first_lane": "each", "second": "length", "share": 1.0 }, "first_lane": "each", "second": "perpend", "share": 1.0 },
                 "under_string": { "stage": "field_combination", "operation": "difference", "first": "courses", "second": "rod", "second_lane": "w", "share": 1.0 },
-                "ground_bands": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_value", "value": [{ "field": "rod", "lane": "y" }, { "field": "rod", "lane": "z" }, "under_string", "courses"] }, "first_lane": "each", "second": { "stage": "field_value", "value": ["rod", { "field": "rod", "lane": "y" }, { "field": "rod", "lane": "z" }, "under_string"] }, "second_lane": "each", "share": 1.0 }, "first_lane": "each", "second": "course", "share": 1.0 }, "first_lane": "each", "second": "bed", "share": 1.0 },
+                "marks": { "stage": "field_value", "value": [{ "field": "rod", "lane": "y" }, { "field": "rod", "lane": "z" }, "under_string", "courses"] },
+                "marks_below": { "stage": "field_value", "value": ["rod", { "field": "rod", "lane": "y" }, { "field": "rod", "lane": "z" }, "under_string"] },
+                "ground_courses": { "stage": "field_combination", "operation": "difference", "first": "marks", "first_lane": "each", "second": "marks_below", "second_lane": "each", "share": 1.0 },
+                "ground_bands": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_combination", "operation": "product", "first": "ground_courses", "first_lane": "each", "second": "course", "share": 1.0 }, "first_lane": "each", "second": "bed", "share": 1.0 },
                 "under_upper_string": { "stage": "field_combination", "operation": "difference", "first": "upper_courses", "second": "upper_rod", "second_lane": "w", "share": 1.0 },
-                "upper_bands": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_value", "value": [{ "field": "upper_rod", "lane": "y" }, { "field": "upper_rod", "lane": "z" }, "under_upper_string", "upper_courses"] }, "first_lane": "each", "second": { "stage": "field_value", "value": ["upper_rod", { "field": "upper_rod", "lane": "y" }, { "field": "upper_rod", "lane": "z" }, "under_upper_string"] }, "second_lane": "each", "share": 1.0 }, "first_lane": "each", "second": "course", "share": 1.0 }, "first_lane": "each", "second": "bed", "share": 1.0 },
+                "upper_marks": { "stage": "field_value", "value": [{ "field": "upper_rod", "lane": "y" }, { "field": "upper_rod", "lane": "z" }, "under_upper_string", "upper_courses"] },
+                "upper_marks_below": { "stage": "field_value", "value": ["upper_rod", { "field": "upper_rod", "lane": "y" }, { "field": "upper_rod", "lane": "z" }, "under_upper_string"] },
+                "courses_above": { "stage": "field_combination", "operation": "difference", "first": "upper_marks", "first_lane": "each", "second": "upper_marks_below", "second_lane": "each", "share": 1.0 },
+                "upper_bands": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_combination", "operation": "product", "first": "courses_above", "first_lane": "each", "second": "course", "share": 1.0 }, "first_lane": "each", "second": "bed", "share": 1.0 },
                 "plinth_line": { "stage": "field_combination", "operation": "product", "first": "rod", "second": "course", "share": 1.0 },
                 "plinth_height": { "stage": "field_combination", "operation": "difference", "first": "plinth_line", "second": "bed", "share": 1.0 },
-                "clear": { "stage": "field_combination", "operation": "product", "first": "window", "second": "length", "share": 1.0 },
+                "clear": { "stage": "field_combination", "operation": "product", "first": "across_bricks", "first_lane": "y", "second": "length", "share": 1.0 },
                 "bay_length": { "stage": "field_combination", "operation": "product", "first": "bay", "second": "length", "share": 1.0 },
-                "first_middle": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_combination", "operation": "sum", "first": "near_end", "second": { "stage": "field_combination", "operation": "product", "first": "window", "other": 0.5, "share": 1.0 }, "share": 1.0 }, "second": "length", "share": 1.0 }, "second": { "stage": "field_combination", "operation": "product", "first": "perpend", "other": 0.5, "share": 1.0 }, "share": 1.0 },
-                "middles": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_value", "value": [0.0, 1.0, 2.0, 3.0] }, "first_lane": "each", "second": "bay_length", "share": 1.0 }, "first_lane": "each", "second": "first_middle", "share": 1.0 },
+                "reveal": { "stage": "field_combination", "operation": "sum", "first": "near", "second": { "stage": "field_combination", "operation": "product", "first": "window", "other": 0.5, "share": 1.0 }, "share": 1.0 },
+                "reveal_length": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_combination", "operation": "sum", "first": "reveal", "other": 0.5, "share": 1.0 }, "second": "length", "share": 1.0 },
+                "first_middle": { "stage": "field_combination", "operation": "difference", "first": "reveal_length", "second": { "stage": "field_combination", "operation": "product", "first": "perpend", "other": 0.5, "share": 1.0 }, "share": 1.0 },
+                "steps": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_value", "value": [0.0, 1.0, 2.0, 3.0] }, "first_lane": "each", "second": "bay_length", "share": 1.0 },
+                "middles": { "stage": "field_combination", "operation": "sum", "first": "steps", "first_lane": "each", "second": "first_middle", "share": 1.0 },
                 "last_middle": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "product", "first": "bay_length", "other": 4.0, "share": 1.0 }, "second": "first_middle", "share": 1.0 },
-                "spans": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_combination", "operation": "above", "first": "bays", "second": { "stage": "field_value", "value": [0.5, 1.5, 2.5, 3.5] }, "second_lane": "each", "share": 1.0 }, "first_lane": "each", "second": "clear", "share": 1.0 },
+                "standing": { "stage": "field_combination", "operation": "above", "first": "bays", "second": { "stage": "field_value", "value": [0.5, 1.5, 2.5, 3.5] }, "second_lane": "each", "share": 1.0 },
+                "spans": { "stage": "field_combination", "operation": "product", "first": "standing", "first_lane": "each", "second": "clear", "share": 1.0 },
                 "last_span": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_combination", "operation": "above", "first": "bays", "other": 4.5, "share": 1.0 }, "second": "clear", "share": 1.0 },
                 "head": { "stage": "field_combination", "operation": "product", "first": "rod", "first_lane": "z", "second": "course", "share": 1.0 },
                 "upper_head": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "product", "first": "upper_rod", "first_lane": "z", "second": "course", "share": 1.0 }, "second": "storey", "share": 1.0 },
                 "top_head": { "stage": "field_combination", "operation": "sum", "first": "upper_head", "second": "upper_height", "share": 1.0 },
-                "height": { "stage": "field_combination", "operation": "sum", "first": "storey", "second": { "stage": "field_combination", "operation": "product", "first": "upper_height", "second": { "stage": "field_combination", "operation": "difference", "first": "storeys", "other": 1.0, "share": 1.0 }, "share": 1.0 }, "share": 1.0 },
+                "floors": { "stage": "field_combination", "operation": "difference", "first": "storeys", "other": 1.0, "share": 1.0 },
+                "height": { "stage": "field_combination", "operation": "sum", "first": "storey", "second": { "stage": "field_combination", "operation": "product", "first": "upper_height", "second": "floors", "share": 1.0 }, "share": 1.0 },
                 "ground": { "stage": "field_combination", "operation": "product", "first": "height", "other": -1.0, "share": 1.0 },
                 "edge": { "stage": "field_value", "value": 0.0 },
-                "half_extent": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_value", "value": ["width", "height", 0.0, 0.0] }, "first_lane": "each", "other": 0.5, "share": 1.0 },
-                "middle": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_value", "value": ["left", { "field": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_combination", "operation": "sum", "first": "ground", "second": "height", "share": 1.0 }, "other": -1.0, "share": 1.0 } }, 0.0, 0.0] }, "first_lane": "each", "second": "half_extent", "second_lane": "each", "share": 1.0 },
-                "house": { "stage": "field_shape", "place": { "origin": "middle" }, "figures": [{ "base": "band", "shape": { "first": "half_extent" } }] },
+                "half": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_value", "value": ["width", "height", 0.0, 0.0] }, "first_lane": "each", "other": 0.5, "share": 1.0 },
+                "depth": { "stage": "field_combination", "operation": "product", "first": "ground", "other": -1.0, "share": 1.0 },
+                "middle": { "stage": "field_combination", "operation": "sum", "first": "left", "second": "half", "share": 1.0 },
+                "level": { "stage": "field_combination", "operation": "difference", "first": "depth", "second": "half", "second_lane": "y", "share": 1.0 },
+                "house": { "stage": "field_combination", "operation": "above", "first": "edge", "second": { "stage": "field_shape", "place": { "origin": ["middle", "level", 0.0] }, "figures": [{ "base": "band", "shape": { "first": "half" } }] }, "share": 1.0 },
                 "up": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_ramp", "end": [0.0, -1.0, 0.0] }, "second": "ground", "share": 1.0 },
                 "plinth": { "stage": "field_combination", "operation": "above", "first": "plinth_line", "second": "up", "share": 1.0 },
-                "renewed": { "stage": "field_combination", "operation": "above", "first": "edge", "second": { "stage": "field_shape", "place": { "origin": [{ "field": { "stage": "field_combination", "operation": "sum", "first": "left", "second": "new_brick", "share": 1.0 } }, { "field": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_combination", "operation": "sum", "first": "ground", "second": "new_brick", "second_lane": "y", "share": 1.0 }, "other": -1.0, "share": 1.0 } }, 0.0] }, "figures": [{ "base": "band", "shape": { "first": [{ "field": "new_brick", "lane": "z" }, { "field": "new_brick", "lane": "w" }, 0.0, 0.0] } }] }, "share": 1.0 },
-                "door_middle": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_combination", "operation": "sum", "first": "left", "second": "first_middle", "share": 1.0 }, "second": { "stage": "field_combination", "operation": "product", "first": "bay_length", "second": { "stage": "field_combination", "operation": "difference", "first": "door", "other": 1.0, "share": 1.0 }, "share": 1.0 }, "share": 1.0 },
-                "doorway": { "stage": "field_shape", "place": { "origin": ["door_middle", { "field": { "stage": "field_combination", "operation": "product", "first": "ground", "other": -1.0, "share": 1.0 } }, 0.0] }, "figures": [{ "base": "band", "shape": { "first": ["clear", { "field": { "stage": "field_combination", "operation": "sum", "first": "head", "other": 0.1, "share": 1.0 } }, 0.0, 0.0] } }] },
-                "filled": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_combination", "operation": "product", "first": "bricked_up", "second": { "stage": "field_combination", "operation": "above", "first": "edge", "second": "doorway", "share": 1.0 }, "share": 1.0 }, "second": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_value", "value": 1.0 }, "second": { "stage": "material_reading", "property": "geometry_opacity" }, "share": 1.0 }, "share": 1.0 }
+                "brick_place": { "stage": "field_combination", "operation": "sum", "first": "left", "second": "new_brick", "share": 1.0 },
+                "brick_level": { "stage": "field_combination", "operation": "difference", "first": "depth", "second": "new_brick", "second_lane": "y", "share": 1.0 },
+                "repair": { "stage": "field_shape", "place": { "origin": ["brick_place", "brick_level", 0.0] }, "figures": [{ "base": "band", "shape": { "first": [{ "field": "new_brick", "lane": "z" }, { "field": "new_brick", "lane": "w" }, 0.0, 0.0] } }] },
+                "renewed": { "stage": "field_combination", "operation": "above", "first": "edge", "second": "repair", "share": 1.0 },
+                "first_bay": { "stage": "field_combination", "operation": "sum", "first": "left", "second": "first_middle", "share": 1.0 },
+                "door_middle": { "stage": "field_combination", "operation": "sum", "first": "first_bay", "second": { "stage": "field_combination", "operation": "product", "first": "door_bay", "second": "length", "share": 1.0 }, "share": 1.0 },
+                "door_height": { "stage": "field_combination", "operation": "sum", "first": "head", "other": 0.1, "share": 1.0 },
+                "door_width": { "stage": "field_combination", "operation": "product", "first": "clear", "other": 0.6, "share": 1.0 },
+                "doorway": { "stage": "field_combination", "operation": "above", "first": "edge", "second": { "stage": "field_shape", "place": { "origin": ["door_middle", "depth", 0.0] }, "figures": [{ "base": "band", "shape": { "first": ["door_width", "door_height", 0.0, 0.0] } }] }, "share": 1.0 },
+                "filling": { "stage": "field_combination", "operation": "product", "first": "bricked_up", "second": "doorway", "share": 1.0 },
+                "opened": { "stage": "field_combination", "operation": "difference", "first": { "stage": "field_value", "value": 0.99 }, "second": { "stage": "material_reading", "property": "geometry_opacity" }, "share": 1.0 },
+                "filled": { "stage": "field_combination", "operation": "product", "first": "filling", "second": { "stage": "field_combination", "operation": "above", "first": "opened", "share": 1.0 }, "share": 1.0 },
+                "loss": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_value", "value": [0.008, 0.005, 0.006, 0.3] }, "first_lane": "each", "second": "torn", "share": 1.0 },
+                "arris": { "stage": "field_combination", "operation": "sum", "first": "loss", "first_lane": "each", "other": [0.003, 0.002, 0.004, 0.1], "share": 1.0 }
             },
             "stages": [
                 {
                     "stage": "material_mixture",
-                    "share": { "field": "house", "knots": [[-0.0005, 1.0], [0.0005, 0.0]], "blend": "linear" },
+                    "share": "house",
                     "contrast": 1.0,
                     "with": [
                         {
@@ -362,12 +395,7 @@
                             "breadth": { "field": "brick", "lane": "z" },
                             "joint": ["perpend", "bed"],
                             "origin": ["left", "ground"],
-                            "edge": {
-                                "width": { "field": "torn", "knots": [[0.0, 0.0032], [1.0, 0.011]], "blend": "linear" },
-                                "depth": { "field": "torn", "knots": [[0.0, 0.0023], [1.0, 0.0075]], "blend": "linear" },
-                                "corner": { "field": "torn", "knots": [[0.0, 0.0038], [1.0, 0.01]], "blend": "linear" },
-                                "chips": { "share": { "field": "torn", "knots": [[0.0, 0.1], [1.0, 0.4]], "blend": "linear" }, "size": { "field": "torn", "knots": [[0.0, 0.02], [1.0, 0.034]], "blend": "linear" } }
-                            },
+                            "edge": { "width": "arris", "depth": { "field": "arris", "lane": "y" }, "corner": { "field": "arris", "lane": "z" }, "chips": { "share": { "field": "arris", "lane": "w" } } },
                             "bond": {
                                 "base": "flemish",
                                 "joints": { "perpend": { "least": 0.95, "most": 1.05 }, "[4]": "putty" },
@@ -375,7 +403,7 @@
                                 "sizes": [
                                     { "name": "brick", "size": "brick" },
                                     { "name": "across", "size": "across" },
-                                    { "name": "ends", "size": "ends" },
+                                    { "name": "ends", "size": "end_piers" },
                                     { "name": "ground", "size": "ground_bands" },
                                     { "name": "upper", "size": "upper_bands" },
                                     { "name": "strings", "size": [{ "field": "ground_bands", "lane": "w" }, { "field": "upper_bands", "lane": "w" }, "plinth_height"] }
@@ -407,15 +435,69 @@
                                         "axis": "along",
                                         "joint": "perpend",
                                         "first": [{ "span": [1, 0, 0], "size": "ends", "inside": "leaves" }],
-                                        "units": [{ "span": [0, 1, 0], "size": "across", "kind": "window" }, { "span": [1, 0, 0], "size": "across", "inside": "leaves" }],
-                                        "last": [{ "span": [0, 1, 0], "size": "across", "kind": "window" }, { "span": [0, 1, 0], "size": "ends", "inside": "leaves" }]
+                                        "units": [
+                                            { "span": [0, 1, 0], "size": "across", "kind": "window" },
+                                            { "span": [1, 0, 0], "size": "across", "inside": "leaves" }
+                                        ],
+                                        "last": [
+                                            { "span": [0, 1, 0], "size": "across", "kind": "window" },
+                                            { "span": [0, 1, 0], "size": "ends", "inside": "leaves" }
+                                        ]
                                     },
-                                    { "name": "doorway", "axis": "along", "joint": "perpend", "first": [{ "span": [0, 0, 1], "size": "ends", "inside": "leaves" }, { "span": [0, 1, 0], "size": "across", "kind": "window" }], "units": [{ "inside": "leaves" }] },
-                                    { "name": "plinth_doorway", "axis": "along", "joint": "perpend", "first": [{ "span": [0, 0, 1], "size": "ends", "inside": "english" }, { "span": [0, 1, 0], "size": "across", "kind": "window" }], "units": [{ "inside": "english" }] },
-                                    { "name": "leaves", "axis": "through", "joint": "collar", "shift": ["bond", 0.0, 0.0], "units": [{ "span": [1, 0, 0], "inside": "courses" }, { "span": [1, 0, 0], "inside": "heading" }, { "span": [1, 0, 0], "inside": "english" }] },
-                                    { "base": "courses", "units": [{ "span": [0, 1, 0], "size": "brick", "inside": "stretcher_first" }, { "span": [0, 1, 0], "size": "brick", "inside": "header_first" }] },
-                                    { "base": "courses", "name": "english", "units": [{ "span": [0, 1, 0], "size": "brick", "inside": "stretchers" }, { "span": [0, 1, 0], "size": "brick", "inside": "headers" }] },
-                                    { "base": "courses", "name": "heading", "units": [{ "span": [0, 1, 0], "size": "brick", "inside": "stretcher_and_headers" }, { "span": [0, 1, 0], "size": "brick", "inside": "bat_and_headers" }] },
+                                    {
+                                        "name": "doorway",
+                                        "axis": "along",
+                                        "joint": "perpend",
+                                        "first": [
+                                            { "span": [0, 0, 1], "size": "ends", "inside": "leaves" },
+                                            { "span": [0, 1, 0], "size": "across", "kind": "window" }
+                                        ],
+                                        "units": [{ "inside": "leaves" }]
+                                    },
+                                    {
+                                        "name": "plinth_doorway",
+                                        "axis": "along",
+                                        "joint": "perpend",
+                                        "first": [
+                                            { "span": [0, 0, 1], "size": "ends", "inside": "english" },
+                                            { "span": [0, 1, 0], "size": "across", "kind": "window" }
+                                        ],
+                                        "units": [{ "inside": "english" }]
+                                    },
+                                    {
+                                        "name": "leaves",
+                                        "axis": "through",
+                                        "joint": "collar",
+                                        "shift": ["bond", 0.0, 0.0],
+                                        "units": [
+                                            { "span": [1, 0, 0], "inside": "courses" },
+                                            { "span": [1, 0, 0], "inside": "heading" },
+                                            { "span": [1, 0, 0], "inside": "english" }
+                                        ]
+                                    },
+                                    {
+                                        "base": "courses",
+                                        "units": [
+                                            { "span": [0, 1, 0], "size": "brick", "inside": "stretcher_first" },
+                                            { "span": [0, 1, 0], "size": "brick", "inside": "header_first" }
+                                        ]
+                                    },
+                                    {
+                                        "base": "courses",
+                                        "name": "english",
+                                        "units": [
+                                            { "span": [0, 1, 0], "size": "brick", "inside": "stretchers" },
+                                            { "span": [0, 1, 0], "size": "brick", "inside": "headers" }
+                                        ]
+                                    },
+                                    {
+                                        "base": "courses",
+                                        "name": "heading",
+                                        "units": [
+                                            { "span": [0, 1, 0], "size": "brick", "inside": "stretcher_and_headers" },
+                                            { "span": [0, 1, 0], "size": "brick", "inside": "bat_and_headers" }
+                                        ]
+                                    },
                                     { "base": "courses", "name": "string_courses", "units": [{ "span": [0, 1, 0], "size": "brick", "inside": "string" }] },
                                     { "name": "stretcher_first", "least": [0.25, 0.0, 0.0], "first": [{ "base": "stretcher", "kind": "jamb" }], "endings": [], "units": [{ "base": "header", "span": [0.5, 0, 0] }, "stretcher"] },
                                     { "name": "header_first", "first": [{ "base": "header", "span": [0.5, 0, 0], "kind": "jamb" }, "queen_closer"], "endings": [], "units": ["stretcher", { "base": "header", "span": [0.5, 0, 0] }] },
@@ -423,7 +505,7 @@
                                     { "base": "headers", "first": [{ "base": "header", "span": [0.5, 0, 0], "kind": "jamb" }, "queen_closer"], "endings": [], "units": [{ "base": "header", "span": [0.5, 0, 0] }] },
                                     { "base": "headers", "name": "stretcher_and_headers", "first": [{ "base": "stretcher", "kind": "jamb" }], "endings": [], "units": [{ "base": "header", "span": [0.5, 0, 0] }] },
                                     { "base": "headers", "name": "bat_and_headers", "first": [{ "base": "three_quarter_bat", "kind": "jamb" }], "endings": [], "units": [{ "base": "header", "span": [0.5, 0, 0] }] },
-                                    { "base": "stretchers", "name": "string", "advance": [0.5, 0.0, 0.0], "endings": [], "units": [{ "base": "stretcher", "kind": "string" }] }
+                                    { "base": "stretchers", "name": "string", "cut": "last", "advance": [0.25, 0.0, 0.0], "endings": [], "units": [{ "base": "stretcher", "kind": "string" }] }
                                 ]
                             },
                             "zones": [
@@ -452,7 +534,7 @@
                             "clays": { "red": { "body": { "matrix": { "body": { "color": "clay" } } } }, "rubbing": { "body": { "matrix": { "body": { "color": "rubbed" } } } } },
                             "kiln": {
                                 "temperature": "heat",
-                                "flames": { "firehole": { "pieces": { "missed": { "field": "glazed", "knots": [[0.0, 1.0], [1.0, 0.0]], "blend": "linear" } }, "shed": { "share": "shed" } } },
+                                "flames": { "firehole": { "pieces": { "missed": "unglazed" }, "shed": { "share": "shed" } } },
                                 "lots": [
                                     { "name": "voussoir" },
                                     { "name": "jamb", "clay": "rubbing", "forming": "rubbed", "spread": 8.0, "stray": 0.03 },
@@ -471,9 +553,13 @@
                         {
                             "stage": "material_mixture",
                             "name": "doorway",
-                            "share": { "field": "filled", "knots": [[0.0, 0.0], [0.02, 1.0]], "blend": "linear" },
+                            "share": "filled",
                             "contrast": 1.0,
-                            "with": [{ "stage": "material_fired_clay", "base": "stock", "units": { "origin": ["door_middle", "ground"] } }, { "stage": "material_pointing", "base": "flush" }, { "stage": "material_displacement", "height": -0.012 }]
+                            "with": [
+                                { "stage": "material_fired_clay", "base": "stock", "units": { "origin": ["door_middle", "ground"] } },
+                                { "stage": "material_pointing", "base": "flush" },
+                                { "stage": "material_displacement", "height": -0.012 }
+                            ]
                         }
                     ]
                 }

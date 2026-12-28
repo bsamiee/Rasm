@@ -69,12 +69,6 @@ inline auto seen_scene(scheduling::Plan& plan, const shading_camera_view& stated
     };
 }
 
-inline auto placed_in(const shading_camera_lens& whole, const shading_camera_lens& tile) -> packed_float4 {
-    const auto across = tile.size.x / whole.size.x;
-    const auto down = tile.size.y / whole.size.y;
-    return {(0.5F * (1.0F - across)) + ((tile.center.x - whole.center.x) / whole.size.x), (0.5F * (1.0F - down)) - ((tile.center.y - whole.center.y) / whole.size.y), across, down};
-}
-
 inline auto accepted(const shading_camera_view& view) -> std::expected<void, scheduling_refusal> {
     return scheduling::every(scheduling::within("view.camera.lens.width", view.camera.lens.width, 1U, scheduling::greatest_finite),
         scheduling::within("view.camera.lens.height", view.camera.lens.height, 1U, scheduling::greatest_finite));

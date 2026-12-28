@@ -75,7 +75,7 @@ ROWS(material_unit_size);
 
 typedef struct SUBJECT(joints) material_joint_width {
     uint32_t name WORD("Name a pointing finds the joint by");
-    float width PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between two units, 0 for that of the wall as far as its range allows, so a range of 0 stays closed") USUAL(0.0F, 0.02F);
+    float width PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width of the gap between two units, 0 for that of the wall as far as its range allows, so a range of 0 stays closed") USUAL(0.0F, 0.02F);
     float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Narrowest it may become over that width where a row has to end on a line");
     float most PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Widest it may become there, over that width") USUAL(0.0F, 2.0F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of the gap where nothing fills it, 0 for that of the wall") USUAL(0.002F, 0.05F);
@@ -309,7 +309,7 @@ struct Unit_place {
 
     auto divided(const int lane) const -> bool { return ((parted >> uint(lane)) & 1U) != 0U; }
 
-    auto cut(const int lane, const float2 clay, const float2 limits, const float gap, const uint joint, const int place) const -> Unit_place {
+    [[gnu::always_inline]] auto cut(const int lane, const float2 clay, const float2 limits, const float gap, const uint joint, const int place) const -> Unit_place {
         const float2 left(metal::max(clay.x, limits.x), metal::min(clay.y, limits.y));
         const bool2 inner(left.x - 0.5F * gap > piece.low[lane], left.y + 0.5F * gap < piece.high[lane]);
         const int outer = address[lane];
@@ -420,7 +420,7 @@ public:
 
     auto gaps(const material_bond_drawing drawing) const -> float2 { return float2(between(drawing.perpend, 0).width, between(drawing.bed, drawing.plan != 0U ? 2 : 1).width); }
 
-    auto blocked(const material_division row) const -> float2 { return pitch.xy - joint + float2(between(row.joint, 0).width, between(row.joint, 1).width); }
+    [[gnu::always_inline]] auto blocked(const material_division row) const -> float2 { return pitch.xy - joint + float2(between(row.joint, 0).width, between(row.joint, 1).width); }
 
     auto squared(const material_bond_drawing drawing) const -> float2 { return float2(spanned(float3(drawing.across)), spanned(float3(drawing.rise))) + gaps(drawing) - joint; }
 
@@ -443,7 +443,7 @@ public:
         return Row_unit{held.entry, held.times - copy, held.place, held.start, held.span}.moved(float(copy) * held.span, int(copy));
     }
 
-    auto filled(Unit_place held, const uint kind, const uint inside, const uint quarters) const -> Unit_place {
+    [[gnu::always_inline]] auto filled(Unit_place held, const uint kind, const uint inside, const uint quarters) const -> Unit_place {
         held.projection += row_at(bond.kinds, kind).projection;
         held.kind = kind != 0U ? kind : held.kind;
         held.inside = inside;
@@ -821,7 +821,7 @@ inline auto material_bond_drawing::letter(const int2 place) const -> uint {
 
 // --- [BONDS]
 
-inline auto material_bond::module(const float3 size, const float2 joint, const Pattern_period period) const -> Bond_module {
+[[gnu::always_inline]] inline auto material_bond::module(const float3 size, const float2 joint, const Pattern_period period) const -> Bond_module {
     const float first = between(1U, joint).width;
     const Bond_module stated{*this, joint, size + first, first, period.length, 0.0F};
     const float2 lengths = stated.repeats(1.5F * period.length);

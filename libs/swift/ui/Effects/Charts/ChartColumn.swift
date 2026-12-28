@@ -77,8 +77,9 @@ public struct ChartColumn: Sendable {
         let isMarked = present.map { bits in bits.offset >= 0 && rows <= (bits.buffer.length - bits.offset) * 8 } ?? true
         try RenderingError.require(count >= 0 && isHeld && isMarked && (capacity == 0 || (0..<capacity).contains(first) && count <= capacity), .parameters)
         (self.count, self.firstRow, memory) = (count, firstRow, Memory(numbers: buffer, offset: offset, present: present))
+        let bits: UInt64 = present.map { bits in bits.buffer.gpuAddress + UInt64(bits.offset) } ?? 0
         record = chart_column(
-            values: buffer.gpuAddress + UInt64(offset), present: present.map { bits in bits.buffer.gpuAddress + UInt64(bits.offset) } ?? 0, origin: .init(), number: 0, stride: UInt32(stride),
+            values: buffer.gpuAddress + UInt64(offset), present: bits, origin: .init(), number: 0, stride: UInt32(stride),
             first: UInt32(first), capacity: UInt32(capacity), scalar: count == 0 ? .constant : scalar, count: UInt32(count))
     }
 

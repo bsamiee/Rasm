@@ -29,7 +29,6 @@ constexpr auto dry_cooling = standard_gravity / dry_air_heat;
 constexpr auto rise_for_spread = 125.0F;
 constexpr auto step = 50.0F;
 constexpr auto ceiling_height = 20000.0F;
-constexpr auto surface_layer = 100.0F;
 constexpr auto saturated_spread = 2.0F;
 constexpr auto crossed_deficit = 3.0F;
 constexpr auto crossed_depth = 2000.0F;
@@ -64,7 +63,7 @@ struct Sounding {
             .height = above_ground,
             .temperature = mixed(low.temperature, high.temperature),
             .dew_point = mixed(low.dew_point, high.dew_point),
-            .wind = {mixed(low.wind.x, high.wind.x), mixed(low.wind.y, high.wind.y), mixed(low.wind.z, high.wind.z)}
+            .wind = {.x = mixed(low.wind.x, high.wind.x), .y = mixed(low.wind.y, high.wind.y), .z = mixed(low.wind.z, high.wind.z)}
         };
     }
 
@@ -162,7 +161,7 @@ auto rise_of(const effect_cloud_deck& deck, const Sounding& air, bool based) -> 
         return risen_from(based ? rise_for_spread * air.spread(0.0F) : deck.base_height);
     case effect_cloud_body_sheet:
     case effect_cloud_body_noise:
-        return layered(based ? air.moistest(surface_layer) : deck.base_height);
+        return layered(based ? air.moistest(shading_weather_surface_layer) : deck.base_height);
     case effect_cloud_body_streaks:
         return {.base = based ? head() : deck.base_height, .depth = deck.depth, .speed = updraft_speed({})};
     case effect_cloud_body_volume:
@@ -183,7 +182,7 @@ auto formed(effect_cloud_deck deck, const Sounding& air, effect_cloud_derived_fl
     const auto lacking = (shading_climate_vapor_pressure(beside.temperature) - shading_climate_vapor_pressure(beside.dew_point)) / (vapor_constant * beside.temperature);
     const auto gained = density * dry_air_heat * (dry_cooling - moist_cooling(beside.temperature, level + air.elevation())) / condensation_heat;
     const auto freezing = air.falls_to(first_ice);
-    const auto falling = shading_weather_mean_pace(shading_weather_form_rain, shading_weather_drops_of({.rate = deck.matter.rain}, shading_weather_form_rain)).speed;
+    const auto falling = 1.0F / shading_weather_rain_drift(deck.matter.rain);
     deck.lean = choose(effect_cloud_derived_flags_lean, deck.body == effect_cloud_body_updrafts ? sheared(air, deck.base_height, top, rise.speed, steepest_lean) : deck.lean, deck.lean);
     deck.wind = choose(effect_cloud_derived_flags_wind, packed_float2{beside.wind.x, beside.wind.z}, deck.wind);
     deck.matter.rain_slant = choose(effect_cloud_derived_flags_lean, sheared(air, level, 0.5F * deck.base_height, falling, steepest_lean), deck.matter.rain_slant);

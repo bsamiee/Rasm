@@ -105,24 +105,27 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
         };
         return met != 0U && met != from && joined() ? met : 0U;
     };
-    const auto kept = [&] {
+    const auto kept = [&](const Laid_site site, const uint2 texel) {
         constexpr int reach = 2;
         constexpr uint side = 2U * uint(reach) + 1U;
         const motion_field field = page.course.motion;
         const float seconds = field.span < 0.0F ? field.span : -page.course.interval;
-        const float2 moved = shading::Motion_reader::over(motion, field, table.whole)(own.middle, seconds).offset;
-        const int2 home = int2(position) + int2(metal::rint(moved * float2(table.texels) / table.whole));
+        const float2 moved = shading::Motion_reader::over(motion, field, table.whole)(site.middle, seconds).offset;
+        const int2 home = int2(texel) + int2(metal::rint(moved * float2(table.texels) / table.whole));
         const auto same = [&](const uint index, const uint) {
             const uint2 held = clamped(last, home + int2(uint2(index % side, index / side)) - reach).xy;
-            return held.y == own.key ? held.x : 0U;
+            return held.y == site.key ? held.x : 0U;
         };
         return fold(Steps<side * side>(), 0U, same, [](const uint found) { return found == 0U; });
     };
     const auto linked = [&] {
-        const uint place = metal::is_null_texture(last) ? 0U : kept();
+        const bool first = metal::is_null_texture(last);
+        const uint place = first ? 0U : kept(own, position);
         const uint before = place == 0U ? beside(number, -1.0F) : 0U;
+        const uint after = place == 0U && !first ? beside(number, 1.0F) : 0U;
         const bool goes_on = before != 0U && beside(before, 1.0F) == number;
-        return uint4(goes_on ? before : number, uint(goes_on), place, own.key);
+        const bool leads_on = after != 0U && beside(after, -1.0F) == number;
+        return uint4(goes_on ? before : number, uint(goes_on), place, leads_on ? kept(table.read(cells, after), table.texel(after)) : 0U);
     };
     links.write(own.laid() ? linked() : uint4(0U), position);
 }
@@ -134,16 +137,36 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
     links.write(uint4(next.x, own.y + next.y, next.z, own.w), position);
 }
 
-[[kernel]] void imaging_glyph_lengths(metal::texture2d<uint, metal::access::read> links [[texture(0)]], device metal::atomic_uint* const lengths [[buffer(0)]]) {
+[[kernel]] void imaging_glyph_heads(metal::texture2d<uint, metal::access::read> links [[texture(0)]], device uint* const heads [[buffer(0)]], constant imaging_glyph_page& page [[buffer(1)]]) {
     const uint4 own = links.read(grid_position());
-    static_cast<void>(own.x != 0U && own.z == 0U ? metal::atomic_fetch_add_explicit(lengths + own.x - 1U, 1U, metal::memory_order_relaxed) : 0U);
+    const uint letters = metal::max(page.letters, 1U);
+    const uint back = own.y + 1U;
+    static_cast<void>(own.z == 0U && own.w != 0U ? (heads[own.x - 1U] = own.w > back ? own.w - back : letters - (back - own.w) % letters) : 0U);
 }
 
-[[kernel]] void imaging_glyph_places(
-    metal::texture2d<uint, metal::access::write> places [[texture(0)]], metal::texture2d<uint, metal::access::read> links [[texture(1)]], const device uint* const starts [[buffer(0)]]) {
+[[kernel]] void imaging_glyph_lengths(metal::texture2d<uint, metal::access::read> links [[texture(0)]],
+    metal::texture2d<uint, metal::access::read> last [[texture(1)]],
+    device metal::atomic_uint* const lengths [[buffer(0)]],
+    const device uint* const heads [[buffer(1)]]) {
     const uint2 position = grid_position();
     const uint4 own = links.read(position);
-    places.write(own.x != 0U ? uint4(own.y + (own.z != 0U ? own.z : starts[own.x - 1U] + 1U), own.w, 0U, 0U) : uint4(0U), position);
+    const bool unplaced = own.x != 0U && own.z == 0U && heads[own.x - 1U] == 0U;
+    static_cast<void>(unplaced ? metal::atomic_fetch_add_explicit(lengths + own.x, 1U, metal::memory_order_relaxed) : 0U);
+    static_cast<void>(metal::is_null_texture(last) ? 0U : metal::atomic_fetch_max_explicit(lengths, last.read(position).x, metal::memory_order_relaxed));
+}
+
+[[kernel]] void imaging_glyph_places(metal::texture2d<uint, metal::access::write> places [[texture(0)]],
+    metal::texture2d<uint, metal::access::read> links [[texture(1)]],
+    metal::texture2d<uint, metal::access::read> cells [[texture(2)]],
+    const device uint* const starts [[buffer(0)]],
+    const device uint* const heads [[buffer(1)]]) {
+    const uint2 position = grid_position();
+    const uint4 own = links.read(position);
+    const auto placed = [&] {
+        const uint stated = own.z != 0U ? own.z : heads[own.x - 1U];
+        return uint4(own.y + (stated != 0U ? stated : starts[own.x] + 1U), Site_table{texture_extent(cells), float2(1.0F)}.read(cells, position).key, 0U, 0U);
+    };
+    places.write(own.x != 0U ? placed() : uint4(0U), position);
 }
 
 // --- [PAGE]

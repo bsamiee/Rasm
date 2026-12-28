@@ -22,15 +22,16 @@ public struct VectorPath: Hashable, Sendable {
 
     public init(_ path: CGPath, transform: CGAffineTransform = .identity) { self.init(elements: path.elements(placedBy: transform)) }
 
-    public init(_ segments: [VectorSegment]) {
-        let contours = segments.chunked { previous, next in previous.endpoints.end == next.endpoints.start }
-        let elements = contours.flatMap { contour -> [PathElement] in
-            let start = contour[contour.startIndex].endpoints.start
-            let drawn = contour.map { segment in PathElement(verb: segment.verb, points: Array(segment.points.dropFirst())) }
-            let closing = contour.last?.endpoints.end == start ? [PathElement(verb: .close, points: [])] : []
-            return [[PathElement(verb: .move, points: [start])], drawn, closing].flatMap(\.self)
-        }
-        self.init(elements: elements)
+    public init(_ segments: [VectorSegment]) { self.init(contours: segments.chunked { previous, next in previous.endpoints.end == next.endpoints.start }) }
+
+    init(contours: some Sequence<some BidirectionalCollection<VectorSegment>>) {
+        self.init(
+            elements: contours.flatMap { contour -> [PathElement] in
+                let start = contour[contour.startIndex].endpoints.start
+                let drawn = contour.map { segment in PathElement(verb: segment.verb, points: Array(segment.points.dropFirst())) }
+                let closing = contour.last?.endpoints.end == start ? [PathElement(verb: .close, points: [])] : []
+                return [[PathElement(verb: .move, points: [start])], drawn, closing].flatMap(\.self)
+            })
     }
 
     private init(elements: [PathElement]) { (verbs, points) = (elements.map(\.verb), elements.flatMap(\.points)) }
@@ -113,7 +114,7 @@ extension vector_end {
     public var bristleWidth: Float = 0
     public var bristleLength: Float = 0
     public var widths: [Width] = []
-    public var space: vector_width_space = .path
+    public var space: vector_width_space = .user
 
     package var profile: [vector_width] {
         widths.sorted { one, other in one.position < other.position }.map { width in vector_width(position: width.position, left: width.left, right: width.right) }
@@ -156,14 +157,6 @@ extension VectorSegment {
     var endpoints: (start: SIMD2<Float>, end: SIMD2<Float>) {
         switch self {
         case .line(let start, let end), .quadratic(let start, _, let end), .cubic(let start, _, _, let end): (start, end)
-        }
-    }
-
-    package var curve: vector_curve {
-        switch self {
-        case .line(let start, let end): .init(from: start, to: end)
-        case .quadratic(let start, let control, let end): .init(from: start, control: control, to: end)
-        case .cubic(let start, let first, let second, let end): .init(from: start, startControl: first, endControl: second, to: end)
         }
     }
 

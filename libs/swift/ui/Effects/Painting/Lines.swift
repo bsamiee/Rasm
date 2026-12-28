@@ -2,13 +2,13 @@ internal import Color
 internal import CoreGraphics
 internal import Encoding
 internal import Foundation
-internal import Imaging
+public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -24,6 +24,7 @@ internal import simd
     public var paper: EffectColor = .white
     public var form: FieldPicture? = nil
 
+    public var drivers: EffectDriver { form?.drivers ?? [] }
     public var authoredColors: [EffectColor] { [ink, paper] }
 
     private func lines(in frame: EffectFrame, over working: PixelColorSpace = .extendedLinearSRGB) -> imaging_coherent_lines {
@@ -49,7 +50,7 @@ internal import simd
     public var motion: motion_field = motion_field()
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 
-    internal var drivers: EffectDriver { pictures[.motion] == nil ? [] : .clock }
+    internal var drivers: EffectDriver { pictures.values.drivers.union(pictures[.motion] == nil ? [] : .clock) }
 
     internal func course(_ course: imaging_course, at step: SimulationStep) -> imaging_course {
         var course = course
@@ -62,10 +63,7 @@ internal import simd
         _ plan: (_ step: SimulationStep, _ led: [imaging_guide: any MTLTexture], _ picture: any MTLTexture, Pass.Plan.Stream?) throws(RenderingError) -> Pass.Plan
     ) throws(RenderingError) -> [Pass] {
         func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> [imaging_guide: any MTLTexture] {
-            let held = try pictures.map { guide, picture throws(RenderingError) -> (imaging_guide, (any MTLTexture)?) in
-                (guide, try graph.texture(laying: picture.holding(.data), atAnySize: guide == .motion, over: textures, in: frame))
-            }
-            return Dictionary(uniqueKeysWithValues: held).compactMapValues(\.self)
+            try graph.textures(of: pictures, over: textures, in: frame) { guide in .map(atAnySize: guide == .motion) }
         }
         switch pictures[.motion] {
         case nil: return [.plan(try plan(.first, read(in: frame, &graph), output, nil))]
@@ -97,10 +95,16 @@ internal import simd
     public var seed: UInt32 = 0
 
     public var clock: SimulationClock { guides.clock }
-    public var drivers: EffectDriver { guides.drivers }
+    public var drivers: EffectDriver {
+        let laid: [FieldPicture?] = grounds.flatMap { ground in [ground.form, ground.area] }
+        return EffectDriver([laid.compactMap(\.self).drivers, map?.drivers ?? [], guides.drivers])
+    }
     public var authoredColors: [EffectColor] { [ink, paper] }
 
-    private var isStraight: Bool { (course.following == 0 || layers.isEmpty) && guides.pictures.isEmpty && grounds.isEmpty && layers.allSatisfy { layer in layer.crowding == .zero } }
+    private var isStraight: Bool {
+        let isEven = layers.allSatisfy { layer in layer.crowding == .zero }
+        return (course.following == 0 || layers.isEmpty) && guides.pictures.isEmpty && grounds.isEmpty && isEven
+    }
 
     private var failure: RenderingError? { layers.count > Int(hatch_most_layers) ? .unmet(.capacity(layers.count, limit: Int(hatch_most_layers))) : isStraight ? nil : .textureInputs }
 

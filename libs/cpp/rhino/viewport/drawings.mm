@@ -344,7 +344,7 @@ auto make_pen(const rhino_pen& pen) -> std::expected<std::unique_ptr<CRhinoDispl
 auto draw_annotation(CRhinoDisplayPipeline& pipeline, ON_Annotation& drawn, rhino_color color, float thickness, std::optional<CRhinoCacheHandle&> cache) -> std::expected<void, values::Rhino_error> {
     return build_from([&](const CRhinoDisplayEngine&, const auto& pen) { draw_annotation_with_pen(pipeline, &drawn, *pen, cache ? &*cache : nullptr); },
         present(pipeline.Engine(), values::Rhino_error::declined),
-        values::positive(thickness).and_then([&](double) {
+        values::positive(static_cast<double>(thickness)).and_then([&](double) {
             return make_pen(
                 {.color = color,
                     .thickness_space = std::to_underlying(ON::coordinate_system::screen_cs),

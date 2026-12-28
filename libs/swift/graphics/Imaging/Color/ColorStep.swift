@@ -401,9 +401,9 @@ extension ColorStep: Codable {
         ] as [any (ColorStepRecord & BitwiseCopyable).Type]).map { record in (record.function, record) })
 
     public init(from decoder: any Decoder) throws(any Error) {
-        let (stated, parts) = (try JSONValue(from: decoder).entries ?? [:], DesignParts.of(decoder.userInfo))
+        let (stated, parts) = (try JSONValue(from: decoder), DesignParts.of(decoder.userInfo))
         let name = stated["step"]?.text ?? ""
-        let own = stated.filter { key, _ in !["step", "working_space", "mix", "tables", "moves"].contains(key) }
+        let own = (stated.entries ?? [:]).filter { key, _ in !["step", "working_space", "mix", "tables", "moves"].contains(key) }
         let tables = try parts.decoded([ColorTable].self, from: stated["tables"] ?? .array([]), at: "\(name).tables")
         let moves = try parts.decoded([Imaging_color_move].self, from: stated["moves"] ?? .array([]), at: "\(name).moves")
         let whole = [Self.gamutCheck, .withoutNegatives].first { step in step.code.function == name }

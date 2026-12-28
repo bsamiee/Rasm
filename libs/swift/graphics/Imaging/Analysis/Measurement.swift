@@ -70,8 +70,9 @@ internal import simd
     public var tiles: imaging_tiles? = nil
     public var patches: imaging_patches? = nil
     public var sum: imaging_running_sum? = nil
+    public var alignment: metal_packed_float3x2 = .init()
     public var samples: UInt32 = 0
-    public var part = imaging_part()
+    public var part: imaging_part = .init()
 
     // --- [PLANS]
 
@@ -142,7 +143,7 @@ internal import simd
                                         rows: rows.baseAddress.unsafelyUnwrapped, row_count: rows.count, single: isSingleColumn ? 1 : 0, followed: followed == nil ? nil : parts.pointer(to: \.followed),
                                         ranks: ranks == nil ? nil : ranked.baseAddress, palette: palette == nil ? nil : parts.pointer(to: \.palette), scope: scope == nil ? nil : view,
                                         tiles: tiles == nil ? nil : parts.pointer(to: \.tiles), patches: patches == nil ? nil : parts.pointer(to: \.patches),
-                                        sum: sum == nil ? nil : parts.pointer(to: \.sum), samples: samples, part: part), body)
+                                        sum: sum == nil ? nil : parts.pointer(to: \.sum), alignment: alignment, samples: samples, part: part), body)
                             }
                         }
                     }

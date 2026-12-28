@@ -53,13 +53,13 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_board_edge {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_corrugation::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_corrugation::operator()(const Surface_state held) const -> Surface_state {
     constexpr float straightest = 64.0F;
     const auto varied = [&] { return undulation(lay_axes(flutes.turn + M_PI_2_F, straightest) * held.stock, 2.0F * flutes.pitch[0], seed) * unevenness + 1.0F; };
     return held.raised(flutes(held.stock, held.period, flutes.corners.first) * (unevenness * flutes.pitch[0] > 0.0F ? varied() : Dual<2>(1.0F)));
 }
 
-inline auto material_board_edge::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_board_edge::operator()(const Surface_state held) const -> Surface_state {
     struct Cut_board {
         Dual<2> liners = INFINITY;
         Dual<2> mediums = INFINITY;

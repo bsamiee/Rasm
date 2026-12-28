@@ -35,6 +35,13 @@ typedef struct shading_color_encoding {
     shading_color_transfer transfer;
 } shading_color_encoding;
 
+typedef enum __attribute__((enum_extensibility(closed))) shading_color_mixing : uint32_t {
+    shading_color_mixing_oklab MEANING("Straight through at even lightness"),
+    shading_color_mixing_oklch MEANING("Around the hues at even lightness, the most vivid way"),
+    shading_color_mixing_linear MEANING("As lights add"),
+    shading_color_mixing_encoded MEANING("On the curve of sRGB, as drawing programs mix stored values, with grayed colors between opposite hues")
+} shading_color_mixing;
+
 typedef enum __attribute__((enum_extensibility(closed))) metal_pixel_alpha : uint32_t { metal_pixel_alpha_premultiplied, metal_pixel_alpha_straight, metal_pixel_alpha_opaque } metal_pixel_alpha;
 
 typedef struct metal_pixel_encoding {
@@ -108,14 +115,14 @@ shading_white_converted(const packed_float3 xyz, const packed_float3 from, const
 // --- [PRIMARIES]
 
 static inline metal_packed_float3x3 shading_inverted(const metal_packed_float3x3 matrix) {
-    const packed_float3 a = matrix.c0;
-    const packed_float3 b = matrix.c1;
-    const packed_float3 c = matrix.c2;
-    const float scale = 1.0F / (a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x));
+    const packed_float3 u = matrix.c0;
+    const packed_float3 v = matrix.c1;
+    const packed_float3 w = matrix.c2;
+    const float scale = 1.0F / (u.x * (v.y * w.z - v.z * w.y) + u.y * (v.z * w.x - v.x * w.z) + u.z * (v.x * w.y - v.y * w.x));
     const metal_packed_float3x3 inverse = {
-        .c0 = {scale * (b.y * c.z - b.z * c.y), scale * (c.y * a.z - c.z * a.y), scale * (a.y * b.z - a.z * b.y)},
-        .c1 = {scale * (b.z * c.x - b.x * c.z), scale * (c.z * a.x - c.x * a.z), scale * (a.z * b.x - a.x * b.z)},
-        .c2 = {scale * (b.x * c.y - b.y * c.x), scale * (c.x * a.y - c.y * a.x), scale * (a.x * b.y - a.y * b.x)}
+        .c0 = {scale * (v.y * w.z - v.z * w.y), scale * (w.y * u.z - w.z * u.y), scale * (u.y * v.z - u.z * v.y)},
+        .c1 = {scale * (v.z * w.x - v.x * w.z), scale * (w.z * u.x - w.x * u.z), scale * (u.z * v.x - u.x * v.z)},
+        .c2 = {scale * (v.x * w.y - v.y * w.x), scale * (w.x * u.y - w.y * u.x), scale * (u.x * v.y - u.y * v.x)}
     };
     return inverse;
 }
@@ -460,6 +467,39 @@ static inline auto oklch_mix(const float4 from, const float4 to, const float amo
         return float4(oklab_to_rgb(float3(metal::mix(start.x, end.x, amount), reach * axis)), metal::mix(from.a, to.a, amount));
     };
     return amount == 0.0F ? from : amount == 1.0F ? to : mixed();
+}
+
+MEANING("Linear light in the space its colors mix in") static inline auto mixing_entered(const float3 light, const shading_color_mixing mixing) -> float3 {
+    switch (mixing) {
+    case shading_color_mixing_oklab:
+    case shading_color_mixing_oklch:
+        return rgb_to_oklab(light);
+    case shading_color_mixing_linear:
+        return light;
+    case shading_color_mixing_encoded:
+        return srgb_encoded(light);
+    }
+}
+
+static inline auto mixing_left(const float3 mixed, const shading_color_mixing mixing) -> float3 {
+    switch (mixing) {
+    case shading_color_mixing_oklab:
+    case shading_color_mixing_oklch:
+        return oklab_to_rgb(mixed);
+    case shading_color_mixing_linear:
+        return mixed;
+    case shading_color_mixing_encoded:
+        return srgb_decoded(mixed);
+    }
+}
+
+MEANING("Straight color a share of the way between two") static inline auto color_mixed(const float4 from, const float4 to, const float amount, const shading_color_mixing mixing) -> float4 {
+    const auto straight = [&] {
+        const float opacity = metal::mix(from.a, to.a, amount);
+        const float3 mixed = metal::mix(from.a * mixing_entered(from.rgb, mixing), to.a * mixing_entered(to.rgb, mixing), amount) / metal::max(opacity, FLT_MIN);
+        return float4(mixing_left(mixed, mixing), opacity);
+    };
+    return mixing == shading_color_mixing_oklch ? oklch_mix(from, to, amount) : straight();
 }
 
 // --- [QUANTIZATION]

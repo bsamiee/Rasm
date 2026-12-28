@@ -72,15 +72,10 @@ auto rounded(const benchmark::State& state, bool diffuses) -> Work {
     };
     dither.errors = diffuses ? imaging_error_diffusion_floyd_steinberg : dither.errors;
     std::vector<Given> given{{.role = imaging_dither_role_scene, .content = evenly(Texel::of(level, level, level))}};
-    given.insert(given.end(),
-        colors > 0U ? 1U : 0U,
-        {.role = imaging_dither_role_palette,
-            .content =
-                [colors](std::uint32_t x, std::uint32_t) {
-                    const auto light = static_cast<float>(x) / static_cast<float>(colors - 1U);
-                    return Texel::of(light, light, light);
-                },
-            .size = Extent{.width = colors, .height = 1U}});
+    given.insert(given.end(), colors > 0U ? 1U : 0U, {.role = imaging_dither_role_palette, .size = Extent{.width = colors, .height = 1U}, .content = [colors](std::uint32_t x, std::uint32_t) {
+                                                          const auto light = static_cast<float>(x) / static_cast<float>(colors - 1U);
+                                                          return Texel::of(light, light, light);
+                                                      }});
     return {.plan = {imaging_dither_plan, dither}, .given = std::move(given), .wanted = imaging_dither_role_picture, .expected = [](std::span<const Texel> texels) static {
                 return varied(texels) && std::abs(mean_of(texels) - double{level}) < 0.04;
             }};

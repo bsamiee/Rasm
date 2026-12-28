@@ -1,6 +1,6 @@
-internal import Algorithms
 internal import ChartsLayout
 internal import Concurrency
+internal import CoreGraphics
 public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -133,7 +133,8 @@ extension ChartPage {
 
 extension SeriesLayer {
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
-        lines.flatMap { line in line.style.refusals + (line.medium?.refusals ?? []) } + bands.flatMap(\.colors.scale.refusals) + paper.tooth.refusals
+        let pens = lines.flatMap { line in line.style.refusals + line.medium.refusals }
+        return pens + bands.flatMap(\.colors.scale.refusals) + paper.tooth.refusals
     }
 
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] { lines.isEmpty ? [] : try drawn(on: page, graph: &graph) }
@@ -142,8 +143,10 @@ extension SeriesLayer {
         try RenderingError.require(bands.allSatisfy { band in lines.indices.contains(band.upper) && band.lower.map(lines.indices.contains) ?? true }, .parameters)
         let inks = lines.map { line in line.color.sRGB(in: page.context) }
         let halos = lines.map { line in line.halo?.color.sRGB(in: page.context) }
-        let gathers = lines.contains { line in line.medium != nil } || (inks + halos.compactMap(\.self)).contains { ink in ink.w < 1 }
-        let layers = (gathers ? 2 : 1) * (lines.contains { line in line.halo != nil } ? 2 : 1)
+        let tints: [SIMD4<Float>] = inks + halos.compactMap(\.self)
+        let gathers = lines.contains { line in line.medium != nil } || tints.contains { ink in ink.w < 1 }
+        let isHaloed = lines.contains { line in line.halo != nil }
+        let layers: Int = (gathers ? 2 : 1) * (isHaloed ? 2 : 1)
         let pieces = Int(vector_ribbon_group_limit) * Int(vector_ribbon_group_pieces) / layers
         let ribbons = lines.enumerated().map { index, line in
             var ribbon = vector_ribbon()
@@ -159,9 +162,11 @@ extension SeriesLayer {
         switch (reduced.results[.joints], reduced.results[.distances], reduced.results[.counts], reduced.results[.runs], reduced.results[.buckets]) {
         case (let joints?, let distances?, let counts?, let runs?, let buckets?):
             let paths = lines.indices.map { index in reduced.plan.path(of: UInt32(index)) }
+            let pens: [VectorRibbons.Stroke] = lines.map { line in line.stroke(widened: 0) }
+            let parting: [VectorRibbons.Stroke] = lines.map { line in line.stroke(widened: line.halo?.width ?? 0, isEven: true) }
+            let around: [SIMD4<Float>] = halos.map { halo in halo ?? .zero }
             let drawing = VectorRibbons(
-                strokes: lines.map { line in line.stroke(widened: 0) } + lines.map { line in line.stroke(widened: line.halo?.width ?? 0, isEven: true) },
-                paints: (inks + halos.map { halo in halo ?? .zero }).map(page.ink),
+                strokes: pens + parting, paints: (inks + around).map(page.ink),
                 joined: VectorRibbons.Joined(paths: .array(paths), joints: .buffer(joints), distances: .buffer(distances)), view: page.placement.view(nearest: 0x1p-20), page: page.sheet(of: paper),
                 heights: paper.heights, gathers: gathers)
             let parts = lines.indices.map { index in
@@ -196,7 +201,11 @@ extension SeriesLayer {
     }
 
     public func samples(at across: Double, on renderer: Renderer? = nil) async throws(RenderingError) -> [ChartHit?] {
-        let renderer = try renderer ?? Renderer.shared
+        let renderer =
+            switch renderer {
+            case let renderer?: renderer
+            case nil: try Renderer.shared
+            }
         return try await Array(lines.enumerated()).concurrentMap { index, line async throws(RenderingError) in try await line.hit(at: across, named: index, on: renderer) }
     }
 }
@@ -241,7 +250,8 @@ extension WaveformLayer {
         let head = min(max(playhead, 0), 1)
         let (past, ahead) = (played.sRGB(in: page.context), remaining.sRGB(in: page.context))
         func layer(from low: ChartColumn, to high: ChartColumn, colored colors: (SIMD4<Float>) -> SIMD4<Float>) -> BarLayer {
-            let stops = [(0, past), (head, past), (head, ahead), (1, ahead)].map { share, color in ColorScale.Stop(share: share, color: .light(colors(color))) }
+            let ends: [(share: Float, color: SIMD4<Float>)] = [(0, past), (head, past), (head, ahead), (1, ahead)]
+            let stops = ends.map { end in ColorScale.Stop(share: end.share, color: .light(colors(end.color))) }
             let edge = chart_edge(corners: SIMD4(repeating: Float(bar) / 2), gap: SIMD2(Float(gap), 0), least: SIMD2(0, Float(page.pixel)))
             return BarLayer(
                 BarLayer.Rows(across: (low: .rows, high: ChartColumn.rows.shifted(by: 1)), up: (low: low, high: high), color: ChartChannel(.number(0), scale: across.scale, stops: stops)),
@@ -252,7 +262,10 @@ extension WaveformLayer {
         switch (try column(\.least, plus: height), try column(\.most, plus: height), try column(\.root_mean_square)) {
         case (let least?, let most?, let loudness?):
             let peaks = layer(from: least, to: most) { color in color.faded(by: quiet) }
-            let loud = layer(from: .number(-frame.up.origin), to: loudness) { color in color.faded(by: color.w * quiet < 1 ? (1 - quiet) / (1 - color.w * quiet) : 0) }
+            let loud = layer(from: .number(-frame.up.origin), to: loudness) { color in
+                let open: Float = 1 - color.w * quiet
+                return color.faded(by: open > 0 ? contrast / open : 0)
+            }
             let (low, high) = (frame.up.lowest - frame.up.origin, frame.up.highest - frame.up.origin)
             let (upright, turned) = (ChartFrame(across: across, up: ChartAxis(from: low, to: high)), ChartFrame(across: across, up: ChartAxis(from: -low, to: -high)))
             return try [(peaks, upright), (loud, upright), (loud, turned)].enumerated().map { index, member throws(RenderingError) in

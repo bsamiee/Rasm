@@ -130,8 +130,9 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_mosaic_role : uin
     imaging_mosaic_role_surface MEANING("Height in pixels, its slope to the right and down, and the share the face has of the pixel"),
     imaging_mosaic_role_shown MEANING("The finished mosaic, premultiplied with the coverage of the picture"),
     imaging_mosaic_role_rows MEANING("Rows and their waves, kept from frame to frame"),
-    imaging_mosaic_role_distances MEANING("Texels to the nearest edge of the regions in red, below 0 inside one, and the direction out of it to the right and down in green and blue, as "
-                                          "vector_picture_role_distance holds them. Without it an edge is found between the numbers, and a slow slant wavers by a third of a texel"),
+    imaging_mosaic_role_distances MEANING("Texels of the drawing to the nearest edge of all its regions in red, below 0 inside one, and the direction out of it to the right and down in green and "
+                                          "blue, as vector_picture_role_distance holds them. Where regions touch, and all over without it, an edge is found between the numbers, and one that "
+                                          "slants by less than 1 in 64 wavers by up to a third of a texel"),
     imaging_mosaic_role_guides MEANING("What the rows follow, a role for each imaging_guide in its order")
 } imaging_mosaic_role;
 

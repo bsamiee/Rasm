@@ -22,9 +22,9 @@ TEST_CASE("A deck stands where Bolton's formula saturates rising air, as high as
         return effect_cloud_formed(&stated, air.data(), air.size(), static_cast<effect_cloud_derived_flags>(effect_cloud_derived_flags_base | effect_cloud_derived_flags_depth));
     };
     constexpr std::array stormy{
-        shading_weather_level{.height = 0, .temperature = 303.15F, .dew_point = 293.15F, .wind = {2, 0, 0}},
-        shading_weather_level{.height = 11000, .temperature = 216.65F, .dew_point = 200.0F, .wind = {32, 0, 0}},
-        shading_weather_level{.height = 20000, .temperature = 216.65F, .dew_point = 190.0F, .wind = {32, 0, 0}}
+        shading_weather_level{.height = 0, .temperature = 303.15F, .dew_point = 293.15F, .wind = {.x = 2, .y = 0, .z = 0}},
+        shading_weather_level{.height = 11000, .temperature = 216.65F, .dew_point = 200.0F, .wind = {.x = 32, .y = 0, .z = 0}},
+        shading_weather_level{.height = 20000, .temperature = 216.65F, .dew_point = 190.0F, .wind = {.x = 32, .y = 0, .z = 0}}
     };
     constexpr std::array capped{
         shading_weather_level{.height = 0, .temperature = 295.15F, .dew_point = 287.15F, .wind = {}},

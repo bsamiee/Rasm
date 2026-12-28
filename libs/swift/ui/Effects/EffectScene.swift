@@ -37,6 +37,8 @@ internal import simd
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EffectScene {
+    internal var drivers: EffectDriver { [depth, whole?.light, whole?.depth, surroundings?.radiance].compactMap(\.self).drivers }
+
     internal func views(of picture: any MTLTexture) throws(RenderingError) -> (seen: shading_camera_view, whole: shading_camera_view) {
         let size = SIMD2(Double(picture.width), Double(picture.height))
         switch whole?.part {

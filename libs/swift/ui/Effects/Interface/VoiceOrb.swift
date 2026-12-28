@@ -71,7 +71,7 @@ public import SwiftUI
         let size = frame.bounds.size
         let radius: CGFloat = max(min(size.width, size.height) / 2 - CGFloat(frame.points(rim)), frame.context.pixelLength)
         let place = CGRect(x: size.width / 2 - radius, y: size.height / 2 - radius, width: 2 * radius, height: 2 * radius)
-        let ball = SurfaceRegion(place, radii: RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius), smoothness: 0)
+        let ball = effect_layer_region(place, radii: RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius), smoothness: 0)
         let fluid = OrbFluid(orb: self)
         return skin.map { material -> [any DrawnEffect] in
             let shell = LayerBody(outline: .region(ball), surface: LayerSurface(profile: LayerProfile(dome: .points(radius)), material: material, backing: LayerBacking(thickness: 0), lighting: lighting))

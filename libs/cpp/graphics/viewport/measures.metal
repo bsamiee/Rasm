@@ -113,10 +113,8 @@ inline auto turn_about(const float3 direction, const float3 axis, const float3 s
     const viewport::Surface surface = surfaces.at(pixel);
     const float3 axis(measure.axis);
     const float depth = surfaces.view.distance(surface.position);
-    const auto behind = [&] {
-        const float gap = depth - viewport::Surfaces<viewport::View>{surfaces.view, scene_positions, {}, {}, scene_depths}.distance(int2(pixel));
-        return present(gap, gap > measure.tolerance);
-    };
+    const auto behind = [&] { return depth - viewport::Surfaces<viewport::View>{surfaces.view, scene_positions, {}, {}, scene_depths}.distance(int2(pixel)); };
+    const auto beyond = [&](const float gap) { return present(gap, gap > measure.tolerance); };
     const auto lit = [&] {
         const auto light = [&](const float3 normal, const float aspect) { return measure.ambient + received(lamps, measure.lamps, surface.position, normal, axis, aspect); };
         const float held = light(surface.normal, measure.aspect);
@@ -135,7 +133,9 @@ inline auto turn_about(const float3 direction, const float3 axis, const float3 s
         case viewport_reading_depth:
             return depth;
         case viewport_reading_hidden:
-            return behind();
+            return beyond(behind());
+        case viewport_reading_seen:
+            return present(depth, behind() <= measure.tolerance);
         case viewport_reading_curvature:
             return curvature(surfaces, pixel, surface, measure.reach);
         case viewport_reading_light:

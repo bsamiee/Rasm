@@ -156,27 +156,28 @@ extension Pass {
         let writing: [UInt32: Resource]
         let making: Set<UInt32>
         let library: Library?
+        let reaching: [any MTLResource]
         private let ask: @Sendable (UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int
 
         @safe public init<Role: RawRepresentable<UInt32> & Hashable>(
             size: SIMD2<Int>? = nil, reading: [Role: Resource?] = [:], writing: [Role: Resource] = [:], making: Set<Role> = [], stream: Stream? = nil, step: Int? = nil, library: Library? = nil,
-            asking ask: @escaping @Sendable (UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int
+            reaching: [any MTLResource] = [], asking ask: @escaping @Sendable (UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int
         ) {
             let read = Dictionary(uniqueKeysWithValues: reading.compactMap { role, resource in resource.map { (role.rawValue, $0) } })
             let written = Dictionary(uniqueKeysWithValues: writing.map { ($0.rawValue, $1) })
             let picture = [written, read].firstNonNil { bound in bound.filter { $1.texture != nil }.min { $0.key < $1.key }?.value.texture }
             self.size = size ?? picture.map { SIMD2($0.width, $0.height) } ?? .zero
             (self.reading, self.writing, self.making) = (read, written, Set(making.map(\.rawValue)))
-            (self.stream, self.step, self.library) = (stream, step, library)
+            (self.stream, self.step, self.library, self.reaching) = (stream, step, library, reaching)
             unsafe self.ask = unsafe ask
         }
 
         @safe public init<Record: BitwiseCopyable & Sendable, Role: RawRepresentable<UInt32> & Hashable>(
             _ planner: @escaping @Sendable (UnsafePointer<Record>, UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int,
             _ record: Record, size: SIMD2<Int>? = nil, reading: [Role: Resource?] = [:], writing: [Role: Resource] = [:], making: Set<Role> = [], stream: Stream? = nil, step: Int? = nil,
-            library: Library? = nil
+            library: Library? = nil, reaching: [any MTLResource] = []
         ) {
-            self.init(size: size, reading: reading, writing: writing, making: making, stream: stream, step: step, library: library) { request, storage, bytes, refusal in
+            self.init(size: size, reading: reading, writing: writing, making: making, stream: stream, step: step, library: library, reaching: reaching) { request, storage, bytes, refusal in
                 withUnsafePointer(to: record) { record in unsafe planner(record, request, storage, bytes, refusal) }
             }
         }

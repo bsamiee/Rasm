@@ -10,7 +10,6 @@
 #include <limits>
 #include <numbers>
 #include <ranges>
-#include <span>
 
 #include "data/outcomes/borrowed.hpp"
 #include "distance_transform.h"
@@ -19,6 +18,8 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 
 namespace graphics::imaging {
 

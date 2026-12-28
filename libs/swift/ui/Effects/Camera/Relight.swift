@@ -28,6 +28,8 @@ public import Rendering
     public var bounced: FieldPicture? = nil
     public var shadowRays: Int = 1
 
+    public var drivers: EffectDriver { [depth, normals, albedo, light, hidden, open, bounced].compactMap(\.self).drivers }
+
     private var record: Relighting {
         Relighting(
             view: .init(), level: .init(level), retained: retained, ambient: .init(ambient), bounce: bounce, sky: .init(sky), discontinuity: discontinuity, shadow_bias: shadowBias,
@@ -39,7 +41,7 @@ public import Rendering
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let measures: [relighting_role: any MTLTexture] = try graph.textures(
-            laying: [.depth: depth.holding(.data), .normals: normals?.holding(.data), .albedo: albedo, .light: light, .hidden: hidden?.holding(.data), .open: open?.holding(.data), .bounced: bounced],
+            of: [.depth: depth.holding(.data), .normals: normals?.holding(.data), .albedo: albedo, .light: light, .hidden: hidden?.holding(.data), .open: open?.holding(.data), .bounced: bounced],
             over: textures, in: frame)
         let view = try camera.view(of: source)
         let record = record.held.with { record in record.view = view }

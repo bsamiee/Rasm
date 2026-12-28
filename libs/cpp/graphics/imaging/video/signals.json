@@ -67,22 +67,29 @@
         "studio": { "source": "Estimated, a monitor of a control room", "band": { "luma": 6000000.0, "chroma": [1300000.0, 1300000.0], "lobes": 2.0 }, "comb": 1.0, "comb_luma": 1.0, "comb_caution": 12.5 }
     },
     "Video_transport": {
-        "steady": { "source": "Estimated. Runs true, and holds the place and pace each fault takes once it is given an amount", "head_lines": 7.0, "switch_rate": 2.0, "wow_lines": 60.0, "tracking_position": 0.85, "tracking_height": 0.12 },
-        "vhs": { "title": "VHS", "base": "steady", "source": "Estimated", "head_step": 4e-6, "jitter": 2e-8, "wow": 4e-8 },
-        "vhs_long_play": { "title": "VHS, long play", "base": "steady", "source": "Estimated", "head_step": 7e-6, "jitter": 5e-8, "wow": 1.2e-7 },
+        "steady": {
+            "source": "Runs true, and holds the place and pace each fault takes once it is given an amount. Heads change 4.5 lines above the end of the picture, measured on one tape of NTSC and one of PAL, within the 5 to 8 lines before the field pulse of IEC 774-1, 5.5.2, https://archive.org/details/iec60774-1-1994. The rest estimated",
+            "head_lines": 4.5,
+            "switch_rate": 2.0,
+            "wow_lines": 60.0,
+            "tracking_position": 0.85,
+            "tracking_height": 0.12
+        },
+        "vhs": { "title": "VHS", "base": "steady", "source": "Heads change where a steady deck changes them. The rest estimated", "head_step": 4e-6, "jitter": 2e-8, "wow": 4e-8 },
+        "vhs_long_play": { "title": "VHS, long play", "base": "steady", "source": "Heads change where a steady deck changes them. The rest estimated", "head_step": 7e-6, "jitter": 5e-8, "wow": 1.2e-7 },
         "vhs_worn": { "title": "VHS, worn", "base": "steady", "source": "Estimated", "head_step": 9e-6, "head_lines": 9.0, "switch_sway": 6.0, "jitter": 8e-8, "wow": 3e-7, "tracking": 0.45, "tracking_position": 0.88, "tracking_height": 0.1 }
     },
     "Video_tape": {
         "vhs": {
             "title": "VHS",
-            "source": "1 MHz from sync tip to white, emphasis of 14 dB with 1.3 µs, the same for NTSC and PAL, https://github.com/oyvindln/vhs-decode/blob/vhs_decode/vhsdecode/format_defs/vhs.py. Luma of 3 MHz, https://en.wikipedia.org/wiki/VHS. Noise, dropouts and color band estimated",
+            "source": "1 MHz from sync tip to white, emphasis of 14 dB with 1.3 µs, the same for NTSC and PAL, https://github.com/oyvindln/vhs-decode/blob/vhs_decode/vhsdecode/format_defs/vhs.py. Luma of 3 MHz, https://en.wikipedia.org/wiki/VHS. White clip at 160% of the step from sync tip to white, IEC 774-1, https://archive.org/details/iec60774-1-1994. Noise, dropouts and color band estimated",
             "input": "trap",
             "band": { "luma": 3000000.0, "chroma": [400000.0, 400000.0], "lobes": 2.0, "delay": 2.5e-7 },
             "transport": "vhs",
             "deviation": 714000.0,
             "emphasis": 4.0,
             "emphasis_time": 1.3e-6,
-            "clip": 1.6,
+            "clip": 1.84,
             "carrier_noise": 0.03,
             "chroma_noise": 0.0126,
             "hue_noise": 0.04,
@@ -94,10 +101,9 @@
         "vhs_long_play": {
             "title": "VHS, long play",
             "base": "vhs",
-            "source": "Carrier and emphasis as at standard play. Bands, noise and dropouts estimated",
+            "source": "Carrier, emphasis and clip as at standard play. Bands, noise and dropouts estimated",
             "band": { "luma": 2400000.0, "chroma": [300000.0, 300000.0], "lobes": 2.0, "delay": 4e-7 },
             "transport": "vhs_long_play",
-            "clip": 1.5,
             "carrier_noise": 0.065,
             "chroma_noise": 0.025,
             "hue_noise": 0.08,
@@ -105,15 +111,15 @@
             "dropout_length": 1e-5,
             "compensation": 0.7
         },
-        "vhs_worn": { "title": "VHS, worn", "base": "vhs", "source": "Carrier and emphasis as at standard play. The rest estimated", "transport": "vhs_worn", "carrier_noise": 0.06, "chroma_noise": 0.03, "hue_noise": 0.1, "dropouts": 220.0, "dropout_length": 1.4e-5, "compensation": 0.5 },
+        "vhs_worn": { "title": "VHS, worn", "base": "vhs", "source": "Carrier, emphasis and clip as at standard play. The rest estimated", "transport": "vhs_worn", "carrier_noise": 0.06, "chroma_noise": 0.03, "hue_noise": 0.1, "dropouts": 220.0, "dropout_length": 1.4e-5, "compensation": 0.5 },
         "super_vhs": {
             "title": "Super VHS",
             "base": "vhs",
-            "source": "1.6 MHz from sync tip to white, https://github.com/oyvindln/vhs-decode/blob/vhs_decode/vhsdecode/format_defs/vhs.py. Luma of 5 MHz, https://en.wikipedia.org/wiki/VHS. The rest estimated",
+            "source": "1.6 MHz from sync tip to white, https://github.com/oyvindln/vhs-decode/blob/vhs_decode/vhsdecode/format_defs/vhs.py. Luma of 5 MHz, https://en.wikipedia.org/wiki/VHS. White clip at 210% of the step from sync tip to white, IEC 774-3, https://archive.org/details/iec60774-3-1993. The rest estimated",
             "input": "comb_filter",
             "band": { "luma": 5000000.0, "chroma": [400000.0, 400000.0], "lobes": 2.0, "delay": 1.5e-7 },
             "deviation": 1140000.0,
-            "clip": 2.1,
+            "clip": 2.54,
             "carrier_noise": 0.022,
             "chroma_noise": 0.01,
             "hue_noise": 0.03,
@@ -141,7 +147,16 @@
         "portable": { "title": "Portable television", "source": "Estimated", "decoder": { "base": "trap", "peaking": 0.5 }, "leveling": 0.8, "color_gain": 4.0, "killer": 0.12, "saturation": 0.14, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
         "comb": { "title": "Television with a comb filter", "source": "Estimated", "decoder": { "base": "comb_filter", "peaking": 0.3 }, "leveling": 0.9, "color_gain": 4.0, "killer": 0.12, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
         "pal": { "title": "PAL television", "source": "Estimated", "decoder": { "base": "delay_line", "peaking": 0.3 }, "leveling": 0.9, "color_gain": 4.0, "killer": 0.12, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
-        "monitor": { "title": "Studio monitor", "source": "Estimated", "decoder": "studio", "color_gain": 1.0, "killer": 0.05, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
+        "monitor": {
+            "title": "Studio monitor",
+            "source": "Line oscillator with a time constant of 1 ms, 15.7 lines, as in the Sony PVM-20M4U, https://archive.org/details/SonyPVM20M220M4ServiceManual. The rest estimated",
+            "decoder": "studio",
+            "color_gain": 1.0,
+            "killer": 0.05,
+            "gamma": 2.4,
+            "flywheel": 15.0,
+            "vertical_slip": 9.0
+        },
         "capture": { "title": "Capture", "source": "Estimated. Signal values without the gamma of a set, each line put straight by its own sync, as a time base corrector does", "base": "comb", "decoder": "comb_filter", "leveling": 1.0, "gamma": 1.0, "flywheel": 0.0 },
         "capture_pal": { "title": "Capture, PAL", "base": "capture", "decoder": "delay_line" }
     },

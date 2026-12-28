@@ -182,7 +182,7 @@ auto Fluid::field(const State& state, simulation_quantity quantity, double time)
 auto Fluid::motion(const State& state) const -> std::expected<motion_field, Failure> {
     return required(state.made.at(simulation_fluid_role_picture), "a flow one cell deep that tracks simulation_quantity_motion has a picture of it", Cause::missing).transform([&](id<MTLTexture>) {
         const auto [across, up, _] = spacing_of(domain_, cells_);
-        return motion_field{.across = {1.0F / across, 0.0F}, .down = {0.0F, -1.0F / up}, .span = 1.0F, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched};
+        return motion_field_velocity(packed_float2{across, up});
     });
 }
 

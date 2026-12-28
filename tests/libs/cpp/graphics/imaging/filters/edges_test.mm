@@ -57,7 +57,7 @@ TEST_CASE("A line along a mask is as wide as the field its width follows, here t
     const field_node node{.type = field_kind_ramp, .record = &ahead};
     const field_control follows{.field = 1U, .lane = field_lane_x, .reach = field_reach_texel, .offset = offsetof(imaging_contour_line, width), .lanes = 1U, .scalar = parameter_scalar_float32};
     imaging_contour_line line{.color = {1.0F, 0.0F, 0.0F, 1.0F}, .width = 4.0F};
-    const auto chain = test::metal::lowered({.fields = &node, .field_count = 1U, .controls = &follows, .control_count = 1U}, &line);
+    const auto chain = test::metal::lowered({.fields = &node, .field_count = 1U, .controls = &follows, .control_count = 1U}, std::as_writable_bytes(std::span{&line, 1UZ}));
     const std::array strokes{imaging_contour_stroke{.line = line, .marks = 1U, .fields = chain.data()}};
     constexpr std::array marks{imaging_contour_mark{.kind = imaging_contour_kind_mask, .limit = 0.5F}};
     const auto actual = stage.picture(imaging_contours_plan,

@@ -23,7 +23,9 @@ extension DrawnEffect {
 
     public func draws(in frame: EffectFrame) -> [EffectDraw] { [draw(in: frame)] }
 
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draws(in: frame).flatMap(\.refusals).uniqued(on: \.place) }
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { refusals(of: draws(in: frame)) }
+
+    internal func refusals(of draws: [EffectDraw]) -> [RenderingError.Refusal] { draws.flatMap(\.refusals).uniqued(on: \.place) }
 
     internal func inlinePasses(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let count = draws(in: EffectFrame(size: CGSize(width: 1, height: 1), context: context, budget: budget)).count
@@ -35,8 +37,11 @@ extension DrawnEffect {
     public func inlinePass(in frame: EffectFrame) -> InlinePass { draw(in: frame).inline(in: frame) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try encode(draws(in: frame), textures, in: frame, into: &graph)
+    }
+
+    internal func encode(_ stated: [EffectDraw], _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let stated = draws(in: frame)
         let draws = stated.isEmpty ? [.unchanged] : stated
         let limit = try draws.count > 1 ? textures.settledLimit(in: frame, into: &graph) : textures.limit
         let targets = try draws.dropLast().map { _ throws(RenderingError) in try graph.effectTexture(like: textures.destination, label: "Effects.Step") } + [textures.destination]
@@ -84,12 +89,12 @@ public struct EffectDraw: Sendable {
 extension EffectDraw {
     public init<Record: BitwiseCopyable>(
         _ record: Record, in bundle: ShaderBundle = EffectLibrary.bundle, members: [FieldMember<Record>] = [], payload: RecordRows = RecordRows(), colors: [SIMD4<Float>] = [],
-        picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], needsTextures: Bool = false, time: Double? = nil, dithers: Bool = false,
-        refusal: RenderingError? = nil, refusals: [RenderingError.Refusal] = []
+        picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil,
+        refusals: [RenderingError.Refusal] = []
     ) {
         self.init(
-            authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, needsTextures: needsTextures,
-            time: time, dithers: dithers, refusal: refusal)
+            authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, time: time,
+            dithers: dithers, refusal: refusal)
         stated = refusals
     }
 
@@ -99,7 +104,8 @@ extension EffectDraw {
     ) {
         self.init(
             function: Function(view: "\(authored.name)_view", kernel: authored.name, bundle: bundle, usage: reach == nil ? .colorEffect : .layerEffect, dithers: dithers), authored: authored,
-            colors: colors, picture: picture, reach: reach ?? .zero, spread: spread ?? reach ?? .zero, reads: reads, needsTextures: needsTextures || !reads.isEmpty, time: time, limit: nil, refusal: refusal)
+            colors: colors, picture: picture, reach: reach ?? .zero, spread: spread ?? reach ?? .zero, reads: reads, needsTextures: needsTextures || !reads.isEmpty, time: time, limit: nil,
+            refusal: refusal)
     }
 
     internal func limited(by outer: EffectLimit) -> Self {
@@ -114,10 +120,10 @@ extension EffectDraw {
 
     internal func layout(of record: String) -> RecordLayout? { holds(record) ? authored.layout : nil }
 
-    internal func driven(by control: FieldControl, of record: String) -> Self {
+    internal func driven(by member: AuthoredRecord.Member, of record: String) -> Self {
         var copy = self
         switch (holds(record), function == Self.unchanged.function) {
-        case (true, _): copy.authored = authored.driven(by: control)
+        case (true, _): copy.authored = authored.adding(member)
         case (false, true): ()
         case (false, false): copy.refusal = .refused(.init(.unknown, at: record, stating: "This effect draws \(authored.name) in place of the record named"))
         }
@@ -147,30 +153,15 @@ extension EffectDraw {
             blending: limit.space.blending(limit.blend), margin: frame.margin, spread: SIMD2(Float(spread.width), Float(spread.height)), time: Float(now), shutter: 0,
             pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0, across: edges.across, down: edges.down, reserved: (0, 0))
         let heading = AuthoredRecord(placement, limit.mix.members(at: \.mix))
-        switch (heading.refusals + authored.refusals).first(where: { refusal in refusal.reason == .invalid }) {
+        switch (heading.refusals + refusals).first(where: { refusal in refusal.reason == .invalid }) {
         case let refusal?: throw .refused(refusal)
         case nil: ()
         }
-        let lowered = try lowered(behind: heading, under: FieldConditions(extent: frame.bounds.size.extent, time: now), preparing: prepare)
+        let lowered = try authored.lowered(behind: heading, under: FieldConditions(extent: frame.bounds.size.extent, time: now), types: .keys, preparing: prepare)
         let pictures = lowered.pictures + [picture].compactMap(\.self).filter { picture in isTexture || !lowered.pictures.contains(picture) }
         var settled = lowered.heading(as: effect_placement.self)
         settled.image = picture.flatMap { picture in pictures.lastIndex(of: picture) }.map { index in UInt32(index + 1) } ?? 0
         return Placed(placement: settled, record: lowered.bytes, chain: lowered.chain, pictures: pictures, reach: CGFloat(lowered.reach))
-    }
-
-    private func lowered(behind heading: AuthoredRecord, under conditions: FieldConditions, preparing prepare: (Field) throws(RenderingError) -> Field?) throws(RenderingError) -> LoweredRecord {
-        switch Result(catching: { () throws(FieldRefusal) in try authored.lowered(behind: heading, under: conditions, types: .keys) }) {
-        case .success(let lowered): return lowered
-        case .failure(let refusal):
-            let long = refusal.overflowing.flatMap { field in conditions.prepared[field] == nil ? field : nil }
-            switch try long.flatMap({ field throws(RenderingError) in try prepare(field).map { picture in (field: field, picture: picture) } }) {
-            case let prepared?:
-                var eased = conditions
-                eased.prepared[prepared.field] = prepared.picture
-                return try lowered(behind: heading, under: eased, preparing: prepare)
-            case nil: throw RenderingError(refusal)
-            }
-        }
     }
 
     // --- [DRAWING]

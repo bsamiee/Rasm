@@ -34,11 +34,9 @@ extension DesignCatalog {
 
     internal func file(at url: URL) throws(RenderingError) -> (any Sendable)? { try files[url]?.get() }
 
-    internal func name(of type: Any.Type) -> String? { types.elements.first { _, listed in listed == type }?.key }
-
-    internal static func tag(of type: Any.Type) -> (name: String, type: String?) {
+    internal func tag(of type: Any.Type) -> (name: String, type: String?) {
         let words = String(describing: type).prefix { letter in letter != "<" }
-        let name = words.reduce("") { name, letter in name + (letter.isUppercase && name.last?.isLowercase == true ? "_" : "") + letter.lowercased() }
-        return (name, _mangledTypeName(type))
+        let own = words.reduce("") { name, letter in name + (letter.isUppercase && name.last?.isLowercase == true ? "_" : "") + letter.lowercased() }
+        return types.elements.first { _, listed in listed == type }.map { name, _ -> (name: String, type: String?) in (name, nil) } ?? (own, _mangledTypeName(type))
     }
 }

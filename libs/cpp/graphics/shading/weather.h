@@ -9,6 +9,10 @@
 #include "graphics/shading/random/hash.h"
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+CONSTANT float shading_weather_surface_layer = 100.0F;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -94,6 +98,14 @@ static_assert(sizeof(shading_weather_drops) == 8U && sizeof(shading_weather_pace
 
 // --- [PROFILE]
 
+MEANING("Velocity of a wind of so many meters a second that comes from a bearing, clockwise from north, as a weather station reports it. North lies in the scene this far from -z toward x, as its sky "
+        "states it") static inline packed_float3
+shading_weather_wind_from(const float speed, const float bearing, const float north) {
+    const float turned = bearing + north;
+    const packed_float3 velocity = {-speed * __builtin_sinf(turned), 0.0F, speed * __builtin_cosf(turned)};
+    return velocity;
+}
+
 static inline packed_float3 shading_weather_wind_at(const shading_weather_wind wind, const float height) {
     const float above = height > 0.0F ? height : 0.0F;
     const float share = __builtin_logf(1.0F + above / wind.roughness) / __builtin_logf(1.0F + 10.0F / wind.roughness);
@@ -103,20 +115,19 @@ static inline packed_float3 shading_weather_wind_at(const shading_weather_wind w
 
 static inline packed_float3 shading_weather_wind_between(
     const shading_weather_wind wind, const shading_weather_level below, const shading_weather_level above, const float ground, const float height) {
-    const float surface_layer = 100.0F;
     const float top = above.height - ground;
-    const float base = below.height - ground > surface_layer ? below.height - ground : surface_layer;
-    const packed_float3 near = below.height - ground > surface_layer ? below.wind : shading_weather_wind_at(wind, surface_layer);
+    const float base = below.height - ground > shading_weather_surface_layer ? below.height - ground : shading_weather_surface_layer;
+    const packed_float3 near = below.height - ground > shading_weather_surface_layer ? below.wind : shading_weather_wind_at(wind, shading_weather_surface_layer);
     const float climbed = top > base ? (height - base) / (top - base) : 1.0F;
     const float share = climbed < 1.0F ? climbed : 1.0F;
     const packed_float3 mixed = {near.x + share * (above.wind.x - near.x), near.y + share * (above.wind.y - near.y), near.z + share * (above.wind.z - near.z)};
-    return height <= surface_layer || top <= surface_layer ? shading_weather_wind_at(wind, height) : mixed;
+    return height <= shading_weather_surface_layer || top <= shading_weather_surface_layer ? shading_weather_wind_at(wind, height) : mixed;
 }
 
 #ifndef __METAL_VERSION__
 #pragma clang unsafe_buffer_usage begin
 
-static inline packed_float3 shading_weather_wind_aloft(const shading_weather_wind wind, const shading_weather_level* const levels, const uint32_t count, const float height) {
+static inline packed_float3 shading_weather_wind_aloft(const shading_weather_wind wind, const shading_weather_level* _Nonnull const levels, const uint32_t count, const float height) {
     uint32_t next = 1U;
     while (next + 1U < count && levels[next].height - levels[0].height <= height) {
         next++;
@@ -180,15 +191,36 @@ static inline shading_weather_pace shading_weather_mean_pace(const shading_weath
     return mean;
 }
 
+MEANING("Meters rain of so many mm/h is carried for each meter it falls in a wind of 1 m/s, by the driving rain of ISO 15927-3") static inline float shading_weather_rain_drift(const float rate) {
+    const float trace = 0.05F;
+    return 0.2222222F * __builtin_powf(rate > trace ? rate : trace, -0.1111111F);
+}
+
+MEANING("Speed at which what falls through still air comes down where the air rises, in m/s. A strong updraft holds it back and never carries it away") static inline float shading_weather_descent(
+    const float speed, const float rising) {
+    const float slowest = 0.05F;
+    const float fallen = speed - rising;
+    return fallen > slowest ? fallen : slowest;
+}
+
 static inline shading_weather_approach shading_weather_slant(const shading_weather_wind wind, const shading_weather_precipitation fall, const float height) {
     const shading_weather_pace rain = shading_weather_mean_pace(shading_weather_form_rain, shading_weather_drops_of(fall, shading_weather_form_rain));
     const shading_weather_pace snow = shading_weather_mean_pace(shading_weather_form_snow, shading_weather_drops_of(fall, shading_weather_form_snow));
-    const float mean = (1.0F - fall.frozen) / rain.speed + fall.frozen / snow.speed;
-    const float squared = (1.0F - fall.frozen) * rain.slowness / rain.speed + fall.frozen * snow.slowness / snow.speed;
-    const float excess = (1.0F + wind.gustiness * wind.gustiness) * squared / (mean * mean) - 1.0F;
     const packed_float3 carried = shading_weather_wind_at(wind, height);
+    const float watery = 1.0F - fall.frozen;
+    const float rained = shading_weather_descent(1.0F / shading_weather_rain_drift(watery * fall.rate), carried.y);
+    const float snowed = shading_weather_descent(snow.speed, carried.y);
+    const float mean = watery / rained + fall.frozen / snowed;
+    const float squared = watery * rain.speed * rain.slowness / (rained * rained) + fall.frozen * snow.speed * snow.slowness / (snowed * snowed);
+    const float excess = (1.0F + wind.gustiness * wind.gustiness) * squared / (mean * mean) - 1.0F;
     const shading_weather_approach approach = {{mean * carried.x, mean * carried.z}, __builtin_sqrtf(excess > 0.0F ? excess : 0.0F)};
     return approach;
+}
+
+MEANING("Water a face takes over what level ground takes, from what falls at a slant. Its normal is stated along the axes of the wind") static inline float shading_weather_received(
+    const packed_float2 slant, const packed_float3 normal) {
+    const float met = normal.y - slant.x * normal.x - slant.y * normal.z;
+    return met > 0.0F ? met : 0.0F;
 }
 
 // --- [THAW]

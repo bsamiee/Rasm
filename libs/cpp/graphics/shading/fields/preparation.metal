@@ -2,20 +2,14 @@
 
 #include "evaluation.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/textures.h"
 #include "preparation.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto number_order(const float number) -> uint {
-    const uint bits = as_type<uint>(number);
-    return (bits >> 31U) != 0U ? ~bits : bits | (1U << 31U);
-}
-
-static inline auto ordered_number(const uint order) -> float { return as_type<float>((order >> 31U) != 0U ? order & ~(1U << 31U) : ~order); }
-
 static inline auto distribution_reached(const float value, device field_distribution& distribution) -> void {
-    const uint order = number_order(value);
+    const uint order = ordered_float(value);
     const auto reached = [&] {
         metal::atomic_fetch_max_explicit(reinterpret_cast<device metal::atomic_uint*>(&distribution.below), ~order, metal::memory_order_relaxed);
         metal::atomic_fetch_max_explicit(reinterpret_cast<device metal::atomic_uint*>(&distribution.above), order, metal::memory_order_relaxed);
@@ -25,8 +19,8 @@ static inline auto distribution_reached(const float value, device field_distribu
 }
 
 static inline auto distribution_counted(const float value, device field_distribution& distribution) -> void {
-    const float least = ordered_number(~distribution.below);
-    const float most = ordered_number(distribution.above);
+    const float least = float_of(~distribution.below);
+    const float most = float_of(distribution.above);
     const float share = safe_div(value - least, most - least);
     const auto counted = [&] {
         const uint bin = metal::min(uint(share * float(field_distribution_bins)), uint(field_distribution_bins) - 1U);

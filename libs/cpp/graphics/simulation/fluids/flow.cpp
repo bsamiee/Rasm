@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <exception>
 #include <expected>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -18,6 +19,7 @@
 #include "combustion.h"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "graphics/imaging/potentials/multigrid.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/lowering.h"
@@ -25,14 +27,15 @@
 #include "graphics/simulation/domain.hpp"
 #include "graphics/simulation/fields.h"
 #include "graphics/simulation/fields.hpp"
-#include "graphics/simulation/potentials/poisson.hpp"
 #include "matter.h"
+#include "poisson.hpp"
 
 namespace graphics::simulation {
 
 namespace {
 
 using data::outcomes::borrowed;
+using imaging::Multigrid;
 using scheduling::buffer;
 using scheduling::constant;
 using scheduling::each_row;
@@ -192,7 +195,7 @@ auto seals(const simulation_fluid_step& step) -> bool {
 auto refused(const field_lowered& lowered) -> scheduling_refusal { return refusal_of("scene.follows.fields", lowered); }
 
 auto divides(const simulation_fluid_step& step) -> std::expected<void, scheduling_refusal> {
-    const simulation_domain counted{.size = {static_cast<float>(step.cells[0]), static_cast<float>(step.cells[1]), static_cast<float>(step.cells[2])}};
+    const simulation_domain counted{.size = {.x = static_cast<float>(step.cells[0]), .y = static_cast<float>(step.cells[1]), .z = static_cast<float>(step.cells[2])}};
     const auto longest = std::ranges::max(step.cells);
     return each_row(std::views::zip(step.cells, resolved(counted, 1.0F)), [](const auto& axis, std::uint32_t row) static {
         const auto& [count, fit] = axis;
@@ -261,7 +264,7 @@ auto pushes(const simulation_fluid_source& source, std::span<const field_control
 auto reached(const simulation_shape& stated, std::span<const field_control> controls) -> simulation_shape {
     constexpr auto everywhere = std::numeric_limits<float>::infinity();
     const bool moves = std::ranges::any_of(controls, meeting(Part{.first = offsetof(simulation_shape, radius), .last = sizeof(simulation_shape)}));
-    return moves ? simulation_shape{.extent = {everywhere, everywhere, everywhere}} : stated;
+    return moves ? simulation_shape{.extent = {.x = everywhere, .y = everywhere, .z = everywhere}} : stated;
 }
 
 auto listed(const simulation_fluid_scene& scene, Field_moment moment, const simulation_fluid_numbers& numbers, std::span<const field_control> controls, auto takes)
@@ -387,10 +390,25 @@ auto fed(const Stage& stage, simulation_fluid_frame frame, const Rows& rows, std
     };
 }
 
-auto pressed(Plan& plan, const Stage& stage, const simulation_fluid_frame& frame, Resource loads, const Equation& equation, Resource guess) -> void {
+auto sides_of(std::span<const simulation_side, 3U> sides, simulation_side wanted) -> std::uint32_t {
+    return std::ranges::fold_left(std::views::zip(std::views::iota(0U), sides), 0U, [wanted](std::uint32_t held, const auto& row) {
+        const auto& [axis, side] = row;
+        return held | (side == wanted ? 1U : 0U) << axis;
+    });
+}
+
+auto box_of(const simulation_domain& domain) -> multigrid_box {
+    return {
+        .size = domain.size,
+        .joined = sides_of(domain.lower, simulation_side_periodic) & sides_of(domain.upper, simulation_side_periodic),
+        .open = sides_of(domain.lower, simulation_side_open) | sides_of(domain.upper, simulation_side_open) << std::size(domain.lower)
+    };
+}
+
+auto pressed(Plan& plan, const Stage& stage, const simulation_fluid_frame& frame, Resource loads, const Multigrid::Equation& equation, Resource guess) -> void {
     const auto weights = plan.scratch(grid_of(scheduling_format_rgba16_float, stage.coarse));
-    run(plan, "simulation_weights", stage.coarse, {weights, guess != Resource::none ? equation.pressure : Resource::none}, {.resources = {loads, stage.faces, guess}, .records = {Record{frame}}});
-    Multigrid{plan, stage.domain, {.cells = stage.coarse, .kind = scheduling_resource_kind_volume, .faces = weights}}.solve(plan, equation, stage.cycles);
+    run(plan, "simulation_weights", stage.coarse, {weights, guess != Resource::none ? equation.solution : Resource::none}, {.resources = {loads, stage.faces, guess}, .records = {Record{frame}}});
+    Multigrid{plan, box_of(stage.domain), {.cells = stage.coarse, .kind = scheduling_resource_kind_volume, .faces = weights}}.solve(plan, equation, stage.cycles);
 }
 
 auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulation_fluid_frame& frame, const State& from, const State& into) -> Driven {
@@ -443,7 +461,7 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
 
     // --- [PRESSURE]
 
-    const Equation equation{.pressure = into.pressure, .source = made(scheduling_format_r32_float, coarse)};
+    const Multigrid::Equation equation{.solution = into.pressure, .source = made(scheduling_format_r32_float, coarse)};
     run(plan, "simulation_divergence", coarse, {equation.source}, alone({provisional, stage.faces, stage.walls, acceleration, balance}));
     frame.even != 0U ? solve_spectrally(plan, stage.domain, coarse, equation) : pressed(plan, stage, frame, loads, equation, from.pressure);
     run(plan, "simulation_project", coarse, {into.velocity}, alone({provisional, into.pressure, loads, stage.faces, stage.walls}));

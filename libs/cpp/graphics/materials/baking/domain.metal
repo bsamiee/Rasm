@@ -94,14 +94,15 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
         const auto texels = [&]() -> Drawn_edge {
             const float4 edge = distances.read(raster);
             const float2 slope = edge.yz * (regions != nullptr ? steps() : step);
+            const float distance = metal::abs(edge.x) < HALF_MAX ? edge.x : metal::copysign(FLT_MAX, edge.x);
             return {
-                seat.seen(Dual<2>(metal::clamp(edge.x, -FLT_MAX, FLT_MAX) + metal::dot(slope, seat.beside()), slope)),
+                seat.seen(Dual<2>(distance + metal::dot(slope, seat.beside()), slope)),
                 entry.x != 0U ? entry.x : uint(field_none),
                 raster_up(float3(float2(as_type<int2>(entry.yz)) * size_of(region), 0.0F)).xy
             };
         };
         const auto outline = [&] {
-            const auto side = [&](const float3 step) { return raster_up(rotated(region.turn, step)).xy; };
+            const auto side = [&](const float3 way) { return raster_up(rotated(region.turn, way)).xy; };
             const metal::float2x2 repeat(side(float3(period.length.x, 0.0F, 0.0F)), side(float3(0.0F, period.length.y, 0.0F)));
             return Drawn_outlines{outlines, raster_up(float3(region.origin)).xy, repeat}.at(own);
         };

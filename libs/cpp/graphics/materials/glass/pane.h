@@ -196,7 +196,7 @@ inline auto material_glass_forming::guide(const Surface_location at) const -> St
     return radius > 0.0F ? spun() : straight_guide(at, direction);
 }
 
-inline auto material_glass_forming::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_glass_forming::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     const Strand_guide path = guide(at);
     const auto middle = [&] {
         const auto torn = [&] {
@@ -228,7 +228,7 @@ inline auto material_glass_forming::operator()(const Surface_location at, const 
 
 // --- [IMPRESSED_FIGURES]
 
-inline auto material_glass_roller::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_glass_roller::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     const auto filled_in = with<&field_pressing::depth, &field_pressing::fillet>(figure, figure.depth * (1.0F - chill), figure.fillet + 0.25F * chill * figure.pitch.x);
     const Dual<2> engraved = filled_in(at, period, figure.corners.first);
     const auto printed = [&] {
@@ -240,7 +240,7 @@ inline auto material_glass_roller::operator()(const Surface_location at, const P
     return girth > 0.0F && joint != 0.0F ? engraved + printed() : engraved;
 }
 
-inline auto material_glass_trails::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_glass_trails::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     const auto laid = [&] {
         const Surface_location swayed = sway > 0.0F ? at.moved(float3(bearing(threads.orientation + M_PI_2_F), 0.0F), undulation(at, float3(reach), threads.seed) * sway) : at;
         const Strand_guide path = straight_guide(swayed, 0.0F, period);
@@ -268,7 +268,7 @@ inline auto material_glass::spacings() const -> metal::array<Pattern_steps, 3> {
     const float total = fold(colors, 0.0F, [&](const uint index, const float sum) { return sum + weight(index); });
     const auto cut = [&] { return palette.first[weighted_index(colors, draw.x, total, weight)].medium; };
     const material_constituent chosen = (total > 0.0F ? cut() : sheet.matrix).solved();
-    const float strength = metal::exp(tint_spread * normal_quantile(draw.y)) * (bleed > 0.0F ? 1.0F - 0.5F * metal::exp(metal::min(held.edge.value, 0.0F) / bleed) : 1.0F);
+    const float strength = metal::exp(tint_spread * normal_quantile(draw.y)) * (1.0F - 0.5F * bordering(held, -min(held.edge, 0.0F), bleed).value);
     return strength != 1.0F ? chosen.attenuating(float3(chosen.absorption) * strength, float3(chosen.scattering), chosen.asymmetry) : chosen;
 }
 
@@ -393,7 +393,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
         const float facing = 0.5F * metal::mix(cone, 1.0F, lost);
         const float2 half_extent = float3(held.unit.half_extent).xy;
         const float gathered = metal::all(metal::isfinite(half_extent)) && reach > 0.0F ? half_extent.x * half_extent.y / ((half_extent.x + half_extent.y) * reach) : 0.0F;
-        const float edging = (1.0F - 2.0F * facing) * gathered * metal::exp(safe_div(metal::min(held.edge.value, 0.0F), reach, -INFINITY));
+        const float edging = (1.0F - 2.0F * facing) * gathered * bordering(held, -min(held.edge, 0.0F), reach).value;
         const float strongest = metal::max3(color.x, color.y, color.z);
         const float returned = yield * band.x / emission * -expm1(-absorption * surface.thickness) * (facing + edging) * strongest;
         return with<&metal_surface_properties::fluorescence, &metal_surface_properties::fluorescence_band>(surface, float4(float3(color) / strongest, metal::saturate(returned)), float2(band));

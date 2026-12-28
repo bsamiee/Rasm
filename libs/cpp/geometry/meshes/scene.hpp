@@ -153,18 +153,18 @@ struct Disjoint_sets {
 };
 
 struct Entry {
-    std::uint32_t triangle;
-    std::uint32_t side;
+    std::uint32_t triangle{};
+    std::uint32_t side{};
     Eigen::Vector3f weights;
 };
 
 struct Walk {
-    std::uint32_t triangle;
+    std::uint32_t triangle{};
     Eigen::Vector3f weights;
     Eigen::Vector3f heading;
     Eigen::Matrix<float, 3, 2> axes;
-    float left;
-    std::uint32_t crossings;
+    float left{};
+    std::uint32_t crossings{};
 };
 
 // --- [SHAPES]
@@ -176,7 +176,7 @@ struct Hit {
 
 struct Rates {
     Eigen::Matrix<float, 3, 2> scaled;
-    float determinant;
+    float determinant{};
 };
 
 struct Charts;
@@ -249,8 +249,8 @@ struct Placed {
     std::shared_ptr<const Shape> shape;
     Eigen::Matrix3f turn;
     Eigen::Vector3f origin;
-    std::uint32_t identity;
-    bool shelters;
+    std::uint32_t identity{};
+    bool shelters{};
 
     auto frame() const -> Eigen::Matrix<float, 3, 4> { return (Eigen::Matrix<float, 3, 4>{} << turn, origin).finished(); }
 

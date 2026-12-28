@@ -16,13 +16,13 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "glyphs.h"
 #include "graphics/scheduling/limits.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/vectors.h"
+#include "graphics/shading/vectors.hpp"
 #include "paths.h"
 #include "paths.hpp"
 
@@ -72,19 +72,21 @@ auto finest_of(std::span<const vector_curve> curves) -> double {
 class Edges {
 public:
     explicit Edges(std::vector<Quadratic> edges)
-        : sorted_{std::move(edges)}, highest_(sorted_.size()) {
-        std::ranges::sort(sorted_, {}, [](const Quadratic& edge) static { return edge.low().y; });
-        static_cast<void>(reach(0U, sorted_.size()));
-    }
+        : sorted_{rising(std::move(edges))}, highest_(sorted_.size()), most_{reach(0U, sorted_.size())} {}
 
     auto all() const [[clang::lifetimebound]] -> std::span<const Quadratic> { return sorted_; }
 
     template <typename State>
     auto over(double low, double high, State held, const auto& step) const -> State {
-        return over(0U, sorted_.size(), low, high, std::move(held), step);
+        return low <= most_ ? over(0U, sorted_.size(), low, high, std::move(held), step) : held;
     }
 
 private:
+    static auto rising(std::vector<Quadratic> edges) -> std::vector<Quadratic> {
+        std::ranges::sort(edges, {}, [](const Quadratic& edge) static { return edge.low().y; });
+        return edges;
+    }
+
     auto reach(std::size_t first, std::size_t last) -> double {
         const auto middle = std::midpoint(first, last);
         const auto own = [&] { return highest_[middle] = std::max({sorted_[middle].high().y, reach(first, middle), reach(middle + 1U, last)}); };
@@ -104,22 +106,20 @@ private:
 
     std::vector<Quadratic> sorted_;
     std::vector<double> highest_;
+    double most_;
 };
 
 struct Exposure {
-    const Edges& edges;
+    std::reference_wrapper<const Edges> edges;
     vector_fill_rule rule;
     double clearance;
 
     auto inside(simd_double2 at) const -> bool {
-        return filled(edges.over(at.y,
-                          at.y,
-                          0,
-                          [&](int sum, const Quadratic& edge) {
-                              const auto met = crossing(edge, at.y);
-                              return sum + (met.along < at.x ? met.winding : 0);
-                          }),
-            rule);
+        const auto winding = edges.get().over(at.y, at.y, 0, [&](int sum, const Quadratic& edge) {
+            const auto found = crossing(edge, at.y);
+            return sum + (found.along < at.x ? found.winding : 0);
+        });
+        return filled(winding, rule);
     }
 
     auto side(const Quadratic& edge, double t) const -> int {
@@ -130,7 +130,7 @@ struct Exposure {
     }
 
     auto crowded(const Quadratic& edge) const -> bool {
-        return edges.over(edge.low().y, edge.high().y, false, [&](bool held, const Quadratic& other) {
+        return edges.get().over(edge.low().y, edge.high().y, false, [&](bool held, const Quadratic& other) {
             const auto low = simd_max(edge.low(), other.low());
             const auto high = simd_min(edge.high(), other.high());
             const auto ends = [&](const Quadratic& own) { return met(low, own.start) || met(low, own.end); };
@@ -171,34 +171,21 @@ struct Exposure {
     }
 };
 
-struct Area_record {
-    std::vector<field_tree_leaf> leaves{};
-    float seam{};
-
-    auto write(std::span<std::byte> room) const -> std::size_t {
-        const auto count = static_cast<std::uint32_t>(leaves.size());
-        const auto needed = field_outline_tree_size(count);
-        std::ranges::for_each(std::views::repeat(room.data(), needed <= room.size() ? 1 : 0),
-            [&](std::byte* into) { field_outline_tree_write(leaves.data(), count, seam, static_cast<field_tree*>(__builtin_assume_aligned(into, alignof(field_tree)))); });
-        return needed;
-    }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto spread_of(std::span<const Quadratic> edges) -> vector_area {
     const auto origin = edges.empty() ? simd_double2{0, 0} : edges.front().start;
-    const auto moments = std::ranges::fold_left(edges, std::pair<simd_double3, simd_double3>{}, [&](const auto& sum, const Quadratic& edge) {
+    const auto moments = std::ranges::fold_left(edges, std::pair<shading::Vector3, shading::Vector3>{}, [&](const auto& sum, const Quadratic& edge) {
         const auto place = [&](double t) { return edge.at(t) - origin; };
         const auto first = integrated(0, 1, [&](double t) {
             const auto at = place(t);
             const auto rate = edge.velocity(t);
-            return simd_double3{0.5 * (at.x * rate.y - at.y * rate.x), 0.5 * at.x * at.x * rate.y, -0.5 * at.y * at.y * rate.x};
+            return shading::Vector3{.x = 0.5 * (at.x * rate.y - at.y * rate.x), .y = 0.5 * at.x * at.x * rate.y, .z = -0.5 * at.y * at.y * rate.x};
         });
         const auto second = integrated(0, 1, [&](double t) {
             const auto at = place(t);
             const auto rate = edge.velocity(t);
-            return simd_double3{at.x * at.x * at.x * rate.y / 3, -at.y * at.y * at.y * rate.x / 3, 0.5 * at.x * at.x * at.y * rate.y};
+            return shading::Vector3{.x = at.x * at.x * at.x * rate.y / 3, .y = -at.y * at.y * at.y * rate.x / 3, .z = 0.5 * at.x * at.x * at.y * rate.y};
         });
         return std::pair{sum.first + first, sum.second + second};
     });
@@ -222,13 +209,12 @@ auto spread_of(std::span<const Quadratic> edges) -> vector_area {
     return first.x > 0 ? described() : vector_area{.middle = packed(origin), .along = {1, 0}, .size = {0, 0}, .covered = 0};
 }
 
-auto enclosed(const vector_paths& paths, vector_fill_rule rule, float flatness, std::span<vector_area> areas) -> std::expected<Area_record, scheduling_refusal> {
-    const auto needs = vector_paths_outline(paths, nullptr, nullptr, nullptr);
-    const auto traced = [&]() -> std::expected<Area_record, scheduling_refusal> {
+auto enclosed(const vector_paths& paths, vector_fill_rule rule, float flatness, std::span<vector_area> areas) -> std::expected<Outline_tree, scheduling_refusal> {
+    const auto traced = [&] -> std::expected<Outline_tree, scheduling_refusal> {
         const auto [curves, contours, before] = outlined(paths);
         const auto seam = 4 * finest_of(curves);
         const auto finest = std::max(double{flatness}, finest_of(curves));
-        Area_record record{.seam = static_cast<float>(seam)};
+        Outline_tree record{.seam = static_cast<float>(seam)};
         std::ranges::for_each(std::views::indices(paths.path_count), [&](std::size_t path) {
             std::vector<Quadratic> pieces{};
             std::ranges::for_each(std::span{contours}.subspan(before[path], before[path + 1U] - before[path]),
@@ -244,35 +230,7 @@ auto enclosed(const vector_paths& paths, vector_fill_rule rule, float flatness, 
         });
         return within("paths.points", record.leaves.size(), 0.0, field_tree_leaf_limit).transform([&] { return std::move(record); });
     };
-    return every(within("paths.verbs", needs.curve_count, paths.verb_count > 0U ? 1.0 : 0.0, vector_curve_limit), within("flatness", flatness, 0.0, greatest_finite)).and_then(traced);
-}
-
-// --- [ARCS]
-
-auto snapped(const Quadratic& piece) -> Quadratic {
-    constexpr auto steps = double{vector_pixel_steps};
-    const auto place = [](simd_double2 at) static { return simd_double2{std::rint(at.x * steps) / steps, std::rint(at.y * steps) / steps}; };
-    Quadratic made{.start = place(piece.start), .control = piece.control, .end = place(piece.end)};
-    made.control = simd_clamp(made.control, made.low(), made.high());
-    return made;
-}
-
-auto leaves_over(const Quadratic& piece) -> std::uint32_t {
-    constexpr auto side = 4.0;
-    return 2U * std::max(static_cast<std::uint32_t>(std::ceil(simd_reduce_max(piece.high() - piece.low()) / side)), 1U);
-}
-
-auto each_piece(std::span<const vector_arc> arcs, const auto& emit) -> void {
-    std::ranges::for_each(arcs, [&](const vector_arc& arc) {
-        const Quadratic whole{.start = wide(arc.start), .control = wide(arc.control), .end = wide(arc.end)};
-        std::ranges::for_each(whole.monotone() | std::views::filter(&Quadratic::extended), [&](const Quadratic& piece) { emit(snapped(piece), arc.placed); });
-    });
-}
-
-auto leaf_count(std::span<const vector_arc> arcs) -> std::uint32_t {
-    std::uint32_t count{};
-    each_piece(arcs, [&](const Quadratic& piece, std::uint32_t) { count = std::min(count + leaves_over(piece), 2U * field_tree_leaf_limit); });
-    return count;
+    return traceable(paths, flatness).and_then(traced);
 }
 
 // --- [HATCHES]
@@ -349,7 +307,8 @@ auto inside(std::span<const Quadratic> outline, const Ruled_line& line, vector_f
                | std::ranges::to<std::vector>();
     std::ranges::sort(met, {}, &Crossing::along);
     std::vector<double> edges{};
-    std::ranges::for_each(met, [&, winding = 0](const Crossing& found) mutable {
+    int winding{};
+    std::ranges::for_each(met, [&](const Crossing& found) {
         const auto before = std::exchange(winding, winding + found.winding);
         edges.append_range(std::views::repeat(found.along, filled(before, rule) != filled(winding, rule) ? 1 : 0));
     });
@@ -383,7 +342,7 @@ struct Hatcher {
         return spread([](simd_double2 at) static { return at.x; });
     }
 
-    auto lengths() const -> std::span<const float> { return std::span{hatch.family.lengths}.first(hatch.family.dashes); }
+    auto lengths() const [[clang::lifetimebound]] -> std::span<const float> { return std::span{hatch.family.lengths}.first(hatch.family.dashes); }
 
     auto period() const -> double {
         return std::ranges::fold_left(lengths(), 0.0, [](double sum, float length) static { return sum + std::abs(double{length}); });
@@ -408,11 +367,12 @@ struct Hatcher {
         return std::views::indices(turns * count)
                | std::views::filter([&](std::size_t place) { return !(lengths()[place % count] < 0.0F); })
                | std::views::transform([&](std::size_t place) {
-                     const auto turn = phase + (first + static_cast<double>(place / count)) * whole;
+                     const auto turned = place / count;
+                     const auto turn = phase + (first + static_cast<double>(turned)) * whole;
                      return Dash{.piece = drawn.cut({.low = turn + starts[place % count], .high = turn + starts[place % count + 1U]}), .dot = !(lengths()[place % count] > 0.0F)};
                  })
                | std::views::filter([](const Dash& dash) static { return dash.piece.low < dash.piece.high || (dash.dot && dash.piece.low <= dash.piece.high); })
-               | std::views::transform(&Dash::piece)
+               | std::views::transform([](const Dash& dash) static { return dash.piece; })
                | std::ranges::to<std::vector>();
     }
 
@@ -456,7 +416,8 @@ struct Hatcher {
         };
 
         add(made, strand.seed, [&] {
-            std::ranges::for_each(std::views::enumerate(strand.lines), [&, last = Lift{}](const auto& entry) mutable {
+            Lift last{};
+            std::ranges::for_each(std::views::enumerate(strand.lines), [&](const auto& entry) {
                 const auto& [number, line] = entry;
                 const auto [low, high] = line.drawn;
                 const auto [from, to] = number % 2 == 0 ? std::pair{low, high} : std::pair{high, low};
@@ -528,7 +489,8 @@ struct Hatcher {
 
     auto strands(double first, std::int64_t count, double middle) const -> std::vector<Strand> {
         std::vector<Strand> made{};
-        std::ranges::for_each(std::views::indices(count), [&, open = std::vector<std::size_t>{}](std::int64_t index) mutable {
+        std::vector<std::size_t> open{};
+        std::ranges::for_each(std::views::indices(count), [&](std::int64_t index) {
             const auto number = first + static_cast<double>(index);
             const auto row = row_of(number);
             const auto own = lines(line_at(number, middle), row);
@@ -607,25 +569,6 @@ extern "C" auto vector_paths_hatch(const vector_hatch* _Nullable hatches,
     std::size_t size,
     scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return hatched(data::outcomes::borrowed(hatches, count), *area, rule); }, storage, size, refusal);
-}
-
-extern "C" size_t vector_outline_tree_size(const vector_arc* _Nullable const arcs, const uint32_t arc_count) noexcept {
-    return field_outline_tree_size(leaf_count(data::outcomes::borrowed(arcs, arc_count)));
-}
-
-extern "C" void vector_outline_tree_write(const vector_arc* _Nullable const arcs, const uint32_t arc_count, field_tree* _Nonnull const tree) noexcept {
-    constexpr auto seam = 0x1p-7F;
-    const auto traced = data::outcomes::borrowed(arcs, arc_count);
-    std::vector<field_tree_leaf> leaves;
-    leaves.reserve(leaf_count(traced));
-    each_piece(traced, [&](const Quadratic& piece, std::uint32_t placed) {
-        const auto count = leaves_over(piece);
-        leaves.append_range(std::views::indices(count) | std::views::transform([&, count](std::uint32_t at) {
-            const auto share = [count](std::uint32_t step) { return static_cast<double>(step) / count; };
-            return piece.part(share(at), share(at + 1U)).leaf(placed);
-        }));
-    });
-    field_outline_tree_write(leaves.data(), static_cast<std::uint32_t>(leaves.size()), seam, tree);
 }
 
 extern "C" auto vector_marks_widths(const Stroke_marks marks, vector_width* widths) noexcept -> void {

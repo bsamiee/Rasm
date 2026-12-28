@@ -189,8 +189,8 @@ struct Material_host {
         const Raster_place seat = raster_place(texel.pixel, site, region);
         const bool opens = property == uint(material_property_sky);
         const auto over = [&] {
-            const auto held = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
-            return collected<4>([&](const uint lane) { return seat.seen(held[lane]) * (opens && lane == 1U ? -1.0F : 1.0F); });
+            const auto found = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
+            return collected<4>([&](const uint lane) { return seat.seen(found[lane]) * (opens && lane == 1U ? -1.0F : 1.0F); });
         };
         const auto relief = metal::is_null_texture(map) ? held_lanes(opens ? float4(0.0F, 0.0F, 1.0F, 1.0F) : float4(0.0F)) : material_has_points() ? pages().seen(map, within(site, region)) : over();
         const Supplies known{supplies, seat, region};
@@ -287,6 +287,7 @@ template <bool Loses, typename Stage, auto... Part>
     const auto run = [&]() __attribute__((always_inline)) {
         const Surface_location stock = state[index].stock;
         const Dual<2> ground = state[index].coat;
+        const Dual<2> bed = state[index].bed;
         const Surface_state held = material_has_losses ? past().given(state[index]) : state[index];
         const auto form = [&](const Stage& own) __attribute__((always_inline)) {
             const Stage whole = stated<Part...>(own);
@@ -302,7 +303,7 @@ template <bool Loses, typename Stage, auto... Part>
             }
         };
         material_is_varied ? formed_following(Stage_controls<Stage>{record, following, index}, state[index], form) : void(state[index] = form(record));
-        Loses ? void() : bury(ground, held.surroundings.loose, state[index]);
+        Loses ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
         material_has_losses ? past().settle(stock, ground, held.stock, state[index]) : void();
     };
     const bool skips = material_has_losses ? past().skipped() : false;

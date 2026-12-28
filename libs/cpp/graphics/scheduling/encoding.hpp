@@ -1,13 +1,11 @@
 #pragma once
 
 #include <Foundation/Foundation.h>
-#include <IOSurface/IOSurfaceTypes.h>
 #include <Metal/Metal.h>
 #include <objc/objc.h>
 #include <simd/simd.h>
 
 #include <array>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -26,6 +24,7 @@
 #include "pace.hpp"
 #include "pipelines.hpp"
 #include "queue.hpp"
+#include "transients.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -37,23 +36,11 @@ namespace graphics::scheduling {
 
 enum class Conflict : std::uint8_t { none, shared, aliased };
 
-struct Storage {
+struct Storage : Placement {
     id<MTLAllocation> resource;
-    id<MTLAllocation> allocation;
-    id<MTLAllocation> root;
-    NSRange placement{};
-    NSRange mapped{};
     std::size_t step{};
-    IOSurfaceID surface{};
     bool written{};
     bool ordered{};
-
-    auto identity() const -> std::uintptr_t { return surface != 0U ? surface : std::bit_cast<std::uintptr_t>((__bridge const void*)allocation); }
-
-    auto overlaps(const Storage& other) const -> bool {
-        return root == other.root || (surface != 0U && surface == other.surface) || (allocation == other.allocation && NSIntersectionRange(placement, other.placement).length != 0U)
-               || NSIntersectionRange(mapped, other.mapped).length != 0U;
-    }
 
     auto conflict(const Storage& later) const -> Conflict {
         const bool dependent = step != later.step && (written || later.written) && overlaps(later);
@@ -153,6 +140,12 @@ struct Command_slot {
 
 // --- [WORK]
 
+struct Halves {
+    simd_ulong3 near;
+    simd_ulong3 far;
+    simd_ulong3 step;
+};
+
 struct Work {
     simd_ulong3 extent{1U, 1U, 1U};
     simd_ulong3 grain{extent};
@@ -166,6 +159,8 @@ struct Work {
     bool tried{};
 
     auto priced() const -> double;
+    auto seconds(simd_ulong3 part) const -> double;
+    auto halves(simd_ulong3 part, double limit) const -> std::optional<Halves>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

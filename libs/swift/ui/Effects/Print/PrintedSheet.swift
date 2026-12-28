@@ -5,7 +5,7 @@ public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
-public import ShadingLayout
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,6 +20,13 @@ public import ShadingLayout
             case .print(let print, _): print.refusals
             case .scan(let scan, let keys, let copier, _, let sheet): scan.refusals + keys.refusals + copier.refusals + sheet.refusals
             case .photograph(let photograph): photograph.refusals
+            }
+        }
+
+        fileprivate var pictures: [imaging_print_role: FieldPicture] {
+            switch self {
+            case .print(_, let pictures): pictures
+            case .scan, .photograph: [:]
             }
         }
 
@@ -71,7 +78,7 @@ public import ShadingLayout
     public var sheetsPerSecond: Double = 0
     public var redrawn: [Draw]? = nil
 
-    public var drivers: EffectDriver { sheetsPerSecond > 0 ? .clock : [] }
+    public var drivers: EffectDriver { steps.flatMap(\.pictures.values).drivers.union(sheetsPerSecond > 0 ? .clock : []) }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { steps.flatMap(\.refusals) }
 
@@ -102,26 +109,20 @@ public import ShadingLayout
     private func pictures(
         of step: Step, as encoding: metal_pixel_encoding, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> [imaging_print_role: any MTLTexture] {
-        let stated: [imaging_print_role: FieldPicture] =
-            switch step {
-            case .print(_, let pictures): pictures
-            case .scan, .photograph: [:]
-            }
-        let held = try stated.map { role, picture throws(RenderingError) -> (imaging_print_role, (any MTLTexture)?) in
-            let numbers = picture.holding(.data)
-            return switch role {
-            case .picture, .beneath, .back: (role, try graph.texture(laying: picture, as: encoding, over: textures, in: frame))
-            case .stock, .stock_light, .mark: (role, try graph.texture(of: picture, as: encoding, over: textures, in: frame))
-            case .bends, .beneath_relief, .strokes, .positions, .normals, .outlines: (role, try graph.texture(laying: numbers, over: textures, in: frame))
-            case .artwork: (role, try graph.texture(laying: numbers, over: textures, in: frame)?.planes())
-            default: (role, try graph.texture(of: numbers, over: textures, in: frame))
+        let held = try graph.textures(of: step.pictures, over: textures, in: frame) { role in
+            switch role {
+            case .picture, .beneath, .back: .picture(encoding)
+            case .stock, .stock_light, .mark: .swatch(encoding)
+            case .bends, .beneath_relief, .strokes, .positions, .normals, .outlines, .artwork: .map()
+            default: .table
             }
         }
-        return Dictionary(uniqueKeysWithValues: held).compactMapValues(\.self)
+        return try held.mapKeyedValues { role, picture throws(RenderingError) in try role == .artwork ? picture.planes() : picture }
     }
 
     private func passes(
-        of step: Step, from page: Page, into next: Page, reading pictures: [imaging_print_role: any MTLTexture], writing planes: [imaging_print_role: any MTLTexture], on stream: Pass.Plan.Stream, in run: Run, into graph: inout PassGraph
+        of step: Step, from page: Page, into next: Page, reading pictures: [imaging_print_role: any MTLTexture], writing planes: [imaging_print_role: any MTLTexture],
+        on stream: Pass.Plan.Stream, in run: Run, into graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         switch step {
         case .print(let print, _): return [.plan(dealt(print, in: run).plan(of: page.picture, reading: pictures, writing: planes, on: stream))]

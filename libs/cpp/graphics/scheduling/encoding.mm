@@ -1,7 +1,5 @@
 #include "encoding.hpp"
 
-#import <IOSurface/IOSurfaceObjC.h>
-
 #include <algorithm>
 #include <cmath>
 #include <concepts>
@@ -83,30 +81,6 @@ struct Groups {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ACCESSES]
-
-auto storage_of(id<MTLAllocation> resource, bool written, std::size_t step) -> Storage {
-    const auto root = data::outcomes::iterate(resource, [](id<MTLAllocation> held) static -> std::optional<id<MTLAllocation>> {
-        const id<MTLTexture> texture = [held respondsToSelector:@selector(parentTexture)] ? static_cast<id<MTLTexture>>(held) : nil;
-        const id<MTLResource> parent = texture.parentTexture;
-        const id<MTLResource> backing = parent != nil ? parent : texture.buffer;
-        return backing != nil ? std::optional<id<MTLAllocation>>{backing} : std::nullopt;
-    });
-    const id<MTLResource> placed = [root respondsToSelector:@selector(heap)] ? static_cast<id<MTLResource>>(root) : nil;
-    const id<MTLHeap> heap = placed.heap;
-    const id<MTLBuffer> buffer = [root conformsToProtocol:@protocol(MTLBuffer)] ? static_cast<id<MTLBuffer>>(root) : nil;
-    const id<MTLTexture> texture = [root respondsToSelector:@selector(iosurface)] ? static_cast<id<MTLTexture>>(root) : nil;
-    const auto surface = (__bridge IOSurface*)texture.iosurface;
-    return Storage{
-        .resource = resource,
-        .allocation = heap != nil ? static_cast<id<MTLAllocation>>(heap) : root,
-        .root = root,
-        .placement = heap != nil && heap.type == MTLHeapTypePlacement ? NSMakeRange(placed.heapOffset, placed.allocatedSize) : NSRange{},
-        .mapped = buffer != nil && buffer.storageMode == MTLStorageModeShared ? NSMakeRange(std::bit_cast<std::uintptr_t>(buffer.contents), buffer.length) : NSRange{},
-        .step = step,
-        .surface = surface.surfaceID,
-        .written = written
-    };
-}
 
 auto read_only(id<MTLAllocation> resource) -> Access { return {.resource = resource, .written = false}; }
 
@@ -864,14 +838,8 @@ auto History::follow(std::span<const Storage> accesses) -> Conflict {
     return conflict;
 }
 
-auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool {
-    const auto left = filled(first);
-    const auto right = filled(second);
-    return left && right && storage_of(*left, false, 0U).overlaps(storage_of(*right, false, 0U));
-}
-
 auto storages(std::span<const Access> accesses, std::size_t step) -> std::vector<Storage> {
-    return accesses | std::views::transform([step](const Access& access) { return storage_of(access.resource, access.written, step); }) | std::ranges::to<std::vector>();
+    return accesses | std::views::transform([step](const Access& access) { return Storage{Placement::of(access.resource), access.resource, step, access.written}; }) | std::ranges::to<std::vector>();
 }
 
 // --- [COMMAND_SLOTS]
@@ -996,14 +964,29 @@ auto Work::priced() const -> double {
     return known(cost) ? scheduling_cost_estimate(cost, whole) : std::fmax(whole, 1.0) * unmeasured_seconds;
 }
 
+auto Work::seconds(simd_ulong3 part) const -> double {
+    const auto cost = cost_of(*this);
+    return known(cost) ? scheduling_cost_estimate(cost, amount(part)) : 0.0;
+}
+
+auto Work::halves(simd_ulong3 part, double limit) const -> std::optional<Halves> {
+    const auto cost = cost_of(*this);
+    const auto unit = simd_any(part > grain) || !known(cost) ? grain : finest;
+    const simd_ulong3 cuts = (part - 1U) / unit;
+    const auto axis = std::ranges::max(std::views::indices(3UZ), {}, [&](std::size_t side) { return cuts[side]; });
+    simd_ulong3 step{};
+    step[axis] = (cuts[axis] + 1U) / 2U * unit[axis];
+    auto near = part;
+    near[axis] = step[axis];
+    return cuts[axis] > 0U && scheduling_cost_permits(cost, amount(part), limit) == 0U ? std::optional{Halves{.near = near, .far = part - step, .step = step}} : std::nullopt;
+}
+
 auto time_of(std::span<const Work> works) -> Demand {
     return std::ranges::fold_left(works, Demand{}, [](const Demand& held, const Work& work) static {
-        const auto cost = cost_of(work);
-        const auto expected = [&](simd_ulong3 part) { return known(cost) ? scheduling_cost_estimate(cost, work.amount(part)) : 0.0; };
         return Demand{
-            .seconds = held.seconds + expected(work.extent),
-            .indivisible = std::fmax(held.indivisible, expected(simd_min(work.extent, work.grain))),
-            .unmeasured = held.unmeasured + (work.tried && !known(cost) ? 1U : 0U)
+            .seconds = held.seconds + work.seconds(work.extent),
+            .indivisible = std::fmax(held.indivisible, work.seconds(simd_min(work.extent, work.grain))),
+            .unmeasured = held.unmeasured + (work.tried && !known(cost_of(work)) ? 1U : 0U)
         };
     });
 }

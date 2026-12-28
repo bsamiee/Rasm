@@ -33,8 +33,8 @@ using data::outcomes::require;
 struct Look {
     std::vector<Eigen::Vector3f> ways;
     Eigen::Vector3f center;
-    float reach;
-    bool own;
+    float reach{};
+    bool own{};
 };
 
 struct Way_out {

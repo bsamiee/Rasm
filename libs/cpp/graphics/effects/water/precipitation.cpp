@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -16,6 +17,8 @@
 #include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/weather.h"
@@ -45,16 +48,6 @@ constexpr std::array kinds{effect_precipitation_kind_drop, effect_precipitation_
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Drops {
-    effect_precipitation_kind kind;
-    std::uint32_t number;
-    packed_float2 widths;
-    float slope;
-    float radius;
-    float crowding;
-    float speed;
-};
-
 struct Falling {
     shading_weather_spell spell;
     std::uint32_t number;
@@ -71,22 +64,10 @@ auto speed_of(effect_precipitation_kind kind, float melted) -> float {
                                                      : shading_weather_fall_speed(kind == effect_precipitation_kind_drop ? shading_weather_form_rain : shading_weather_form_snow, melted);
 }
 
-auto drops_of(const effect_precipitation& look, const shading_weather_precipitation& fall, effect_precipitation_kind kind) -> std::vector<Drops> {
-    const auto held = shading_weather_drops_of(fall, kind == effect_precipitation_kind_drop ? shading_weather_form_rain : shading_weather_form_snow);
-    const auto share = kind == effect_precipitation_kind_drop ? 1.0F : kind == effect_precipitation_kind_graupel ? look.rimed : 1.0F - look.rimed;
-    const auto drawn = [&](std::size_t index) {
-        const packed_float2 widths{class_edges[index] / held.slope, class_edges[index + 1U] / held.slope};
-        return Drops{
-            .kind = kind,
-            .number = static_cast<std::uint32_t>(index),
-            .widths = widths,
-            .slope = held.slope,
-            .radius = 0.5F * look.width * effect_precipitation_width(kind, widths.y),
-            .crowding = share * look.count * shading_weather_drop_count(held, widths.x, widths.y),
-            .speed = look.pace * speed_of(kind, class_middles[index] / held.slope)
-        };
-    };
-    return std::views::indices(share * held.crowding > 0.0F ? class_middles.size() : 0UZ) | std::views::transform(drawn) | std::ranges::to<std::vector>();
+auto drops_of(const effect_precipitation& look, const shading_weather_precipitation& fall, effect_precipitation_kind kind) -> shading_weather_drops {
+    auto drops = shading_weather_drops_of(fall, kind == effect_precipitation_kind_drop ? shading_weather_form_rain : shading_weather_form_snow);
+    drops.crowding *= look.count * (kind == effect_precipitation_kind_drop ? 1.0F : kind == effect_precipitation_kind_graupel ? look.rimed : 1.0F - look.rimed);
+    return drops;
 }
 
 auto overlapping(std::span<const shading_weather_spell> spells) -> std::vector<Falling> {
@@ -103,28 +84,32 @@ auto pixel_width(const shading_camera_lens& lens, float distance) -> float {
     return (lens.kind == shading_camera_projection_orthographic ? 1.0F : distance) * lens.size.x / width;
 }
 
-auto population_of(const effect_precipitation_scene& scene, const shading_camera_pose& camera, const Falling& falling, const Drops& drops, std::uint32_t doubling) -> effect_precipitation_population {
+auto population_of(const effect_precipitation_scene& scene, const shading_camera_pose& camera, const Falling& falling, effect_precipitation_kind kind, std::uint32_t number, std::uint32_t doubling)
+    -> effect_precipitation_population {
     constexpr auto occupancy = 0.5F;
     constexpr auto most_overlapping = 3.0F;
-    constexpr auto slowest = 0.05F;
     constexpr auto least = std::numeric_limits<float>::min();
     const auto& look = scene.look;
+    const auto drops = drops_of(look, falling.spell.fall, kind);
+    const packed_float2 widths{class_edges[number] / drops.slope, class_edges[number + 1U] / drops.slope};
+    const auto half_width = 0.5F * look.width * effect_precipitation_width(kind, widths.y);
+    const auto speed = look.pace * speed_of(kind, class_middles[number] / drops.slope);
     const auto start = look.nearest * std::exp2(static_cast<float>(doubling));
     const auto pitch = start / static_cast<float>(look.sheets);
     const packed_float4 stands = camera.view_to_world.rows[3];
     const std::array eye{double{stands.x}, double{stands.y}, double{stands.z}};
-    const auto wind = shading_weather_wind_at(falling.spell.wind, stands.y + (drops.speed * drops.speed / standard_gravity));
-    const auto fallen = std::max(drops.speed - wind.y, slowest);
+    const auto wind = shading_weather_wind_at(falling.spell.wind, stands.y + (speed * speed / standard_gravity));
+    const auto fallen = shading_weather_descent(speed, wind.y);
     const packed_float2 slant{wind.x / fallen, wind.z / fallen};
 
     const auto defocus = [&](float distance) { return 0.5F * look.aperture * std::abs((distance / look.focus) - 1.0F); };
-    const auto radius = std::hypot(drops.radius, std::max(defocus(start), defocus(2.0F * start)), pixel_width(camera.lens, 2.0F * start));
-    const auto swung = drops.kind == effect_precipitation_kind_flake ? look.sway : 0.0F;
+    const auto radius = std::hypot(half_width, std::max(defocus(start), defocus(2.0F * start)), pixel_width(camera.lens, 2.0F * start));
+    const auto swung = kind == effect_precipitation_kind_flake ? look.sway : 0.0F;
     const auto crossed = std::hypot(scene.travel.x, scene.travel.z) + (falling.spell.wind.gustiness * std::hypot(wind.x, wind.z));
     const packed_float2 reach{
         (2.0F * (radius + swung)) + std::min(crossed * look.shutter, look.streak.longest), (2.0F * radius) + std::min((fallen + std::abs(scene.travel.y)) * look.shutter, look.streak.longest)
     };
-    const auto spread = drops.crowding * pitch;
+    const auto spread = shading_weather_drop_count(drops, widths.x, widths.y) * pitch;
     const auto kept = std::min(most_overlapping / std::max(spread * reach.x * reach.y, least), 1.0F);
     const auto area = occupancy / std::max(spread * kept, least);
     const packed_float2 cell{std::sqrt(area * reach.x / reach.y), std::sqrt(area * reach.y / reach.x)};
@@ -133,21 +118,21 @@ auto population_of(const effect_precipitation_scene& scene, const shading_camera
     effect_precipitation_population population{
         .cells = {},
         .place = {},
-        .velocity = {wind.x - scene.travel.x, -fallen - scene.travel.y, wind.z - scene.travel.z},
+        .velocity = {.x = wind.x - scene.travel.x, .y = -fallen - scene.travel.y, .z = wind.z - scene.travel.z},
         .slant = slant,
         .cell = cell,
         .side = side,
         .start = start,
         .pitch = pitch,
-        .widths = drops.widths,
+        .widths = widths,
         .slope = drops.slope,
         .share = occupancy * falling.share,
         .stands_for = 1.0F / kept,
         .temperature = falling.spell.fall.temperature,
-        .kind = drops.kind,
-        .key = mixed_word(mixed_word(falling.spell.fall.seed + falling.number) + (16U * doubling) + (4U * std::uint32_t{drops.kind}) + drops.number)
+        .kind = kind,
+        .key = mixed_word(mixed_word(falling.spell.fall.seed + falling.number) + (16U * doubling) + (4U * std::uint32_t{kind}) + number)
     };
-    const auto moved = [&](std::size_t axis, float speed) { return eye[axis] - (double{speed} * scene.time); };
+    const auto moved = [&](std::size_t axis, float rate) { return eye[axis] - (double{rate} * scene.time); };
     const auto sheared = [&](std::size_t axis, float lean) { return eye[axis] + (double{lean} * eye[1]); };
     const auto height = moved(1U, -fallen);
     const std::array positions{
@@ -165,14 +150,16 @@ auto population_of(const effect_precipitation_scene& scene, const shading_camera
 }
 
 auto populations_of(const effect_precipitation_scene& scene, const shading_camera_pose& camera, std::span<const shading_weather_spell> spells) -> std::vector<effect_precipitation_population> {
+    constexpr auto classes = std::uint32_t{class_middles.size()};
     const auto& look = scene.look;
     const auto doublings = static_cast<std::uint32_t>(std::clamp(std::ceil(std::log2(look.farthest / look.nearest)), 1.0F, static_cast<float>(effect_precipitation_most_doublings)));
     std::vector<effect_precipitation_population> populations{};
     std::ranges::for_each(overlapping(spells), [&](const Falling& falling) {
-        const auto drops = kinds | std::views::transform([&](effect_precipitation_kind kind) { return drops_of(look, falling.spell.fall, kind); }) | std::views::join | std::ranges::to<std::vector>();
-        populations.append_range(std::views::indices(doublings * drops.size()) | std::views::transform([&](std::size_t index) {
-            return population_of(scene, camera, falling, drops[index % drops.size()], static_cast<std::uint32_t>(index / drops.size()));
-        }));
+        const auto falls = kinds | std::views::filter([&](effect_precipitation_kind kind) { return drops_of(look, falling.spell.fall, kind).crowding > 0.0F; }) | std::ranges::to<std::vector>();
+        const auto each = static_cast<std::uint32_t>(falls.size()) * classes;
+        std::ranges::transform(std::views::indices(doublings * each), std::back_inserter(populations), [&](std::uint32_t index) {
+            return population_of(scene, camera, falling, falls[index % each / classes], index % classes, index / each);
+        });
     });
     return populations;
 }

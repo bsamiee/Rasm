@@ -48,12 +48,19 @@ typedef struct SUBJECT(form) effect_layer_region {
     float range PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points a distance of 1 in that picture stands for, or points its levels span to each side of the outline");
     float growth MEANING("Points the outline grows, or shrinks below 0") USUAL(-4.0F, 4.0F);
     effect_layer_tracing tracing MEANING("What the picture beside the layer says of the outline");
-    uint32_t first_side MEANING("First of its effect_layer_side rows in the list of the layer. A shader counts them, in rows of that size, from the first row after the record");
+    uint32_t first_side MEANING("First of its effect_layer_side rows in the list of the layer. Behind a record, bytes to it from the first row there");
     uint32_t sides PARAMETER(parameter_unit_one, 0U, effect_layer_most_sides, "Rows that draw its outline, 0 for none. Contours inside each other leave holes");
     uint32_t reserved[2];
 } effect_layer_region;
 
+typedef struct SUBJECT(form) effect_layer_shape {
+    effect_layer_outline_source source;
+    float flow PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points over which regions run together") USUAL(0.0F, 32.0F);
+    uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows that draw it, the first right after the record unless the record says otherwise");
+} effect_layer_shape;
+
 static_assert(sizeof(effect_layer_side) == 16U && alignof(effect_layer_side) == 4U);
+static_assert(sizeof(effect_layer_shape) == 12U && alignof(effect_layer_shape) == 4U);
 static_assert(sizeof(effect_layer_region) == 96U && alignof(effect_layer_region) == 16U && __builtin_offsetof(effect_layer_region, tracing) == 76U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -170,9 +177,10 @@ struct Region_shape {
     }
 };
 
-struct Region_place {
+struct Outline_run {
     Shape_contour contour;
-    Outline_place place;
+    Outline_place place MEANING("How far along the outline it is");
+    effect_layer_region region MEANING("What the way around is counted on");
 };
 
 // --- [REGIONS]
@@ -185,9 +193,9 @@ static inline auto region_outside(const float2 point, const effect_layer_region 
 }
 
 static inline auto region_contour(const Site at, const effect_layer_region region) -> Shape_contour {
-    const float2 point = at.position - at.bounds.xy;
+    const float2 point = at.local();
     const auto walled = [&]() -> Shape_contour {
-        const device effect_layer_side* const rows = at.items<effect_layer_side>() + region.first_side;
+        const device effect_layer_side* const rows = reinterpret_cast<const device effect_layer_side*>(at.payload + region.first_side);
         const Closed_outline walked = fold(Steps<effect_layer_most_sides>(region.sides), Closed_outline{}, [&](const uint index, const Closed_outline held) {
             const effect_layer_side row = rows[index];
             const float3 corner(float2(row.corner), row.bulge);
@@ -216,29 +224,66 @@ static inline auto region_contour(const Site at, const effect_layer_region regio
     return metal::all(region.rectangle.zw > 0.0F) ? drawn().grown(region.growth) : Shape_contour{INFINITY, float2(0.0F), 0.0F};
 }
 
-static inline auto region_place(const Site at, const effect_layer_region region) -> Region_place {
-    const Shape_contour contour = region_contour(at, region);
-    return {contour, Region_shape::of(region).place(at.position - at.bounds.xy - region_middle(region), contour)};
-}
+struct Layer_outline {
+    effect_layer_outline_source source;
+    float flow;
+    const device effect_layer_region* regions;
+    uint count;
+    float2 middle MEANING("Point it is stretched about") = float2(0.0F);
+    float2 inverse = float2(1.0F);
+    float growth = 0.0F;
 
-template <typename Rows, typename Carried, typename Fill>
-[[gnu::always_inline]] static inline auto regions_joined(const Site at, const Rows regions, const uint count, const Shape_join<Carried> start, const Fill fill) -> Shape_join<Carried> {
-    return fold(Steps<effect_layer_most_regions>(count), start, [&](const uint index, const Shape_join<Carried> held) {
-        const effect_layer_region region = regions(index);
-        const auto nearby = [&] {
-            const Shape_contour own = region_contour(at, region);
-            return held.joined(own, fill(index, own));
+    auto measured() const -> bool { return source != effect_layer_outline_source_alpha || count > 0U; }
+
+    MEANING("Place on the outline as it is stated of a place on it as it is stretched") auto unstretched(const Site at) const -> Site {
+        return with<&Site::position>(at, at.bounds.xy + middle + (at.local() - middle) * inverse);
+    }
+
+    auto stretched(const Shape_contour stated) const -> Shape_contour {
+        const float2 slope = stated.slope * inverse;
+        const float squeezed = safe_div(metal::length(slope), metal::length(stated.slope), 1.0F);
+        return Shape_contour{stated.distance / squeezed, slope / squeezed, stated.width / squeezed}.grown(growth);
+    }
+
+    MEANING("The regions as they run together, each with what it carries into the joint") template <typename Carried, typename Fill>
+    [[gnu::always_inline]] auto joined(const Site at, const Fill fill) const -> Shape_join<Carried> {
+        return fold(Steps<effect_layer_most_regions>(count), Shape_join<Carried>{flow, Carried(0.0F)}, [&](const uint index, const Shape_join<Carried> held) {
+            const effect_layer_region region = regions[index];
+            const auto nearby = [&] {
+                const Shape_contour own = region_contour(at, region);
+                return held.joined(own, fill(index, own));
+            };
+            return held.counts(region_outside(at.local(), region)) ? nearby() : held;
+        });
+    }
+
+    MEANING("The one region it is, or the rectangle around all of it") auto around(const Site at) const -> effect_layer_region {
+        const auto spanned = [&] {
+            const float4 corners = fold(Steps<effect_layer_most_regions>(count), float4(INFINITY, INFINITY, -INFINITY, -INFINITY), [&](const uint index, const float4 held) {
+                const float4 rectangle = regions[index].rectangle;
+                return float4(metal::min(held.xy, rectangle.xy), metal::max(held.zw, rectangle.xy + rectangle.zw));
+            });
+            return effect_layer_region{.rectangle = float4(corners.xy, corners.zw - corners.xy)};
         };
-        return held.counts(region_outside(at.position - at.bounds.xy, region)) ? nearby() : held;
-    });
-}
+        return source == effect_layer_outline_source_bounds || !measured() ? effect_layer_region{.rectangle = float4(float2(0.0F), at.bounds.zw)} : count == 1U ? regions[0] : spanned();
+    }
 
-MEANING("Distance to the outline of a layer at the place of a site. Its opacity has a distance where one region reads it from the picture beside the layer") static inline auto outline_contour(
-    const Site at, const effect_layer_outline_source source, const float flow, const device effect_layer_region* const regions, const uint count) -> Shape_contour {
-    const auto joined = [&] {
-        return regions_joined(at, [=](const uint index) { return regions[index]; }, count, Shape_join<float>{flow, 0.0F}, [](const uint, const Shape_contour) { return 0.0F; }).contour();
-    };
-    return source == effect_layer_outline_source_bounds ? region_contour(at, {.rectangle = float4(float2(0.0F), at.bounds.zw)}) : count == 1U ? region_contour(at, regions[0]) : joined();
-}
+    MEANING("Distance to it as it is stated. Opacity has a distance where one region reads it from the picture beside the layer") auto contour(const Site at) const -> Shape_contour {
+        const auto run_together = [&] { return joined<float>(at, [](const uint, const Shape_contour) { return 0.0F; }).contour(); };
+        return source == effect_layer_outline_source_bounds || count == 1U ? region_contour(at, around(at)) : run_together();
+    }
+};
+
+struct Layer_mark {
+    Shape_contour contour;
+    float cover MEANING("Share of the pixel inside it, by the opacity of the layer where that is the outline");
+
+    static auto of(const Site at, const effect_layer_shape shape, const device effect_layer_region* const regions) -> Layer_mark {
+        const Shape_contour contour = Layer_outline{shape.source, shape.flow, regions, shape.regions}.contour(at);
+        return {contour, shape.source == effect_layer_outline_source_alpha ? at.color.a : contour.area(float2(at.pixel))};
+    }
+
+    static auto of(const Site at, const effect_layer_shape shape) -> Layer_mark { return of(at, shape, at.items<effect_layer_region>()); }
+};
 
 #endif

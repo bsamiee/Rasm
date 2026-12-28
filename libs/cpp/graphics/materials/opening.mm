@@ -1,5 +1,8 @@
 #include <algorithm>
-#include <format>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <memory>
 #include <ranges>
 #include <span>
 #include <string>
@@ -22,7 +25,8 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto matched(std::span<const id<MTLLibrary>> before, id<MTLLibrary> holder, const Listed& listed) -> std::expected<void, Failure> {
-    NSString* const layout = [@"layout_" stringByAppendingString:@(listed.digest.c_str())];
+    NSString* const digest = @(listed.digest.c_str());
+    NSString* const layout = [@"layout_" stringByAppendingString:digest];
     const auto stage = [&](const Definition* held) -> std::expected<void, Failure> {
         NSString* const name = @(held->name.c_str());
         const auto earlier = std::ranges::find_if(before, [name](id<MTLLibrary> other) { return [other.functionNames containsObject:name]; });
@@ -47,22 +51,23 @@ auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shade
             return std::make_unique<material_library>(catalog, nullptr);
         });
     };
-    const auto native = [&] {
+    const auto native = [&](id<MTL4CommandQueue> through) {
+        const id<MTLDevice> device = through.device;
         std::vector<id<MTLLibrary>> holders{};
         const auto add = [&](const material_shaders& source) {
-            return scheduling::library_of(queue.device, {.path = source.path, .bytes = source.bytes, .size = source.size}).and_then([&](id<MTLLibrary> holder) {
+            return scheduling::library_of(device, {.path = source.path, .bytes = source.bytes, .size = source.size}).and_then([&](id<MTLLibrary> holder) {
                 return catalog->read(source).and_then([&](const Listed& held) { return matched(holders, holder, held); }).transform([&] { holders.push_back(holder); });
             });
         };
         const auto open = [&] {
             opening.libraries = holders;
-            return scheduling::Queue::open(queue, opening);
+            return scheduling::Queue::open(through, opening);
         };
         return each(sources, add).and_then(described).and_then(open).transform([&](std::shared_ptr<scheduling::Queue> held) {
             return std::make_unique<material_library>(catalog, std::make_shared<const Library>(catalog, std::move(held)));
         });
     };
-    return queue != nil ? native() : portable();
+    return queue != nil ? native(queue) : portable();
 }
 
 auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::size_t {
@@ -78,9 +83,10 @@ auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::s
 
 auto Library::measured_loss(const std::string& stage) const -> Material_loss {
     constexpr auto places = 5U;
-    const auto name = lost_kernel(stage);
-    const id<MTLLibrary> holder = queue->library(name);
-    NSArray<id<MTLBinding>>* const bindings = [holder reflectionForFunctionWithName:@(name.c_str())].bindings;
+    const auto kernel = lost_kernel(stage);
+    NSString* const name = @(kernel.c_str());
+    const id<MTLLibrary> holder = queue->library(kernel);
+    NSArray<id<MTLBinding>>* const bindings = [holder reflectionForFunctionWithName:name].bindings;
     const auto at = [bindings indexOfObjectPassingTest:^BOOL(id<MTLBinding> held, NSUInteger, BOOL*) {
         return held.used && held.type == MTLBindingTypeBuffer && held.index == places;
     }];
@@ -97,8 +103,9 @@ auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::size_t 
     return [texture newTextureViewWithPixelFormat:texture.pixelFormat textureType:MTLTextureType2D levels:NSMakeRange(first, count) slices:NSMakeRange(0U, 1U) swizzle:channels];
 }
 
-auto fill(id<MTLTexture> texture, std::span<const std::byte> texels) -> void {
-    [texture replaceRegion:MTLRegionMake2D(0U, 0U, texture.width, texture.height) mipmapLevel:0U withBytes:texels.data() bytesPerRow:texels.size() / texture.height];
+auto fill(id<MTLTexture> texture, std::span<const std::byte> texels, std::size_t from) -> void {
+    const auto length = texture.width * texel_bytes(texture.pixelFormat);
+    [texture replaceRegion:MTLRegionMake2D(0U, from, texture.width, texels.size() / length) mipmapLevel:0U withBytes:texels.data() bytesPerRow:length];
 }
 
 auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void {
@@ -108,8 +115,9 @@ auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void {
 auto Library::longest_side() const -> std::uint32_t { return [device() supportsFamily:MTLGPUFamilyApple10] ? 32768U : 16384U; }
 
 auto Library::accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value, MTLTextureType type) const -> bool {
-    return texture != nil && texture.device == device() && texture.textureType == type && !texture.framebufferOnly && texture.storageMode != MTLStorageModeMemoryless
-           && pixel_type(texture.pixelFormat) == value && value != MTLDataTypeNone && scheduling::grants(texture, usage);
+    const id<MTLTexture> held = texture;
+    return held != nil && held.device == device() && held.textureType == type && !held.framebufferOnly && held.storageMode != MTLStorageModeMemoryless && pixel_type(held.pixelFormat) == value
+           && value != MTLDataTypeNone && scheduling::grants(held, usage);
 }
 
 }

@@ -4,19 +4,16 @@
 #include <objc/objc.h>
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string>
 #include <utility>
 #include <vector>
 
 #include "delivery.h"
 #include "domain.hpp"
-#include "seams.hpp"
 #include "stages.hpp"
 #include "surveys.hpp"
 
@@ -27,7 +24,9 @@ namespace graphics::materials {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Plane {
-    Plane(const Library& library, const material_plane& stated);
+    Plane(const Library& library, id<MTLTexture> into, std::span<const material_lane> held, std::optional<const Viewing_lamp&> lamp = std::nullopt);
+
+    static auto of(const Library& library, const material_plane& stated) -> Plane;
 
     id<MTLTexture> texture;
     Delivery_lanes lanes{};
@@ -45,11 +44,12 @@ struct Plane {
 
 struct Output {
     std::vector<Plane> planes{};
-    Texels base{};
+    Texels base MEANING("Texel of the domain the planes start at, where they reach past the window"){};
     id<MTLTexture> _Nullable rows{};
     std::uint64_t row_mask{};
     Window window{};
     std::uint32_t reduction{1U};
+    bool ranged MEANING("Finds between which values every lane lies"){};
 
     static auto over(const Library& library, const material_window& stated) -> Output;
 
@@ -69,22 +69,20 @@ struct Padded_output {
 };
 
 struct Delivery {
-    explicit Delivery(Seams& closed)
-        : recorder{closed.recorder}, stages{closed.stages}, seams{closed} {}
+    explicit Delivery(Stages& formed)
+        : stages{formed} {}
 
     Delivery(const Delivery&) = delete;
 
-    Recorder& recorder;
     Stages& stages;
-    Seams& seams;
+    id<MTLBuffer> _Nullable range{};
+    std::map<std::pair<std::uint64_t, std::uint32_t>, id<MTLTexture>> row_tiles{};
 
-    auto form(const Output& output, const Window& part, std::size_t count) -> void;
+    auto begin(const Output& output) -> void;
 
-    auto write(const Output& output, id<MTLBuffer> state, const Tile& rows, const Tile& planes, metal_grid_origin source) -> void;
+    MEANING("Writes one formed tile into all an output holds") auto write(const Output& output, id<MTLBuffer> state, const Tile& tile) -> void;
 
-    auto measure(const Window& part, id<MTLBuffer> range) -> void;
-
-    auto note(const Tile& tile, id<MTLBuffer> state, id<MTLBuffer> range) -> void;
+    auto measured() const -> material_measure;
 
     auto padded(const Output& output) -> std::optional<Padded_output>;
 
@@ -92,27 +90,17 @@ struct Delivery {
 
     auto pad(const Output& output, const Padded_output& padded) -> void;
 
-    auto forget() -> void { tiles_.clear(); }
+    auto forget() -> void { row_tiles.clear(); }
 
 private:
     auto pads(const Output& output) const -> bool;
     auto widened(const Output& output) const -> Window;
     auto row_tile(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture>;
-    auto write_rows(const Tile& tile, id<MTLBuffer> state, id<MTLTexture> texture, std::uint64_t mask, bool whole, metal_grid_origin source, std::uint32_t reduction) -> void;
-    auto export_plane(const Tile& tile, const Plane& plane, id<MTLTexture> rows, std::uint64_t mask) -> void;
-
-    std::map<std::pair<std::uint64_t, std::uint32_t>, id<MTLTexture>> tiles_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto states_lanes(const Library& library, const material_plane& plane) -> bool;
-
-auto plane_kernel(std::string name, MTLPixelFormat format) -> std::string;
-
-auto unmeasured() -> Texel_range;
-
-auto measured(const Texel_range& range) -> material_measure;
 
 }
 

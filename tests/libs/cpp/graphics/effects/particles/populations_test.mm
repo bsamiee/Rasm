@@ -14,6 +14,10 @@
 #include <vector>
 
 #include "graphics/effects/effect.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/vectors.h"
 #include "metal/image.hpp"
 #include "metal/operation.hpp"
 
@@ -63,7 +67,7 @@ auto emitted(const metal_population_parameters& population, std::uint32_t tiles,
     const auto starts = stage.items<std::uint32_t>(effect_population_plan, asked, effect_population_role_starts, (threads / 4U + 1U) * 4U);
     asked.emission.capacity = starts[threads];
     REQUIRE(asked.emission.capacity > 32);
-    const std::initializer_list<test::metal::Supplied> counted{{effect_population_role_starts, stage.buffer(starts)}};
+    const std::initializer_list<test::metal::Supplied> counted{{.role = effect_population_role_starts, .object = stage.buffer(starts)}};
     CHECK(stage.items<std::uint32_t>(effect_population_plan, asked, effect_population_role_count, 1U, counted).front() == asked.emission.capacity);
     auto elements = stage.items<population_element>(effect_population_plan, asked, effect_population_role_elements, asked.emission.capacity, counted);
     std::erase_if(elements, [](const population_element& element) static { return element.share <= 0; });

@@ -22,10 +22,10 @@ public enum MetalSurfaceExecutionPolicy: Equatable, Hashable, Sendable {
         }
     }
 
-    @MainActor func displayLinkLoop() -> DisplayLinkLoop {
+    @MainActor func renderLoop() -> RenderLoop {
         switch self {
         case .sharedRunLoop: .shared
-        case .dedicatedThread(let stackSize): DisplayLinkLoop(stackSize: max(Self.minimumStackSize, stackSize))
+        case .dedicatedThread(let stackSize): RenderLoop(stackSize: max(Self.minimumStackSize, stackSize))
         }
     }
 }
@@ -37,55 +37,41 @@ public enum MetalSurfaceInvalidation: Equatable, Hashable, Sendable {
 
 public struct SurfaceDrawing<State: Sendable>: Sendable {
     public let drawable: any CAMetalDrawable
+    public let target: any MTLTexture
     public let state: State
     public let frame: EffectFrame
     public let session: ComputeEffectSession
+    let label: String
 
-    public var textures: EffectTextures { EffectTextures(destination: drawable.texture, session: session) }
+    public var textures: EffectTextures { EffectTextures(destination: target, session: session) }
 }
 
 public struct MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
-    enum Work: Sendable {
-        case encoder(@Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void)
-        case passes(bundle: ShaderBundle?, @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass])
-
-        var bundle: ShaderBundle? {
-            switch self {
-            case .encoder: nil
-            case .passes(let bundle, _): bundle
-            }
-        }
-
-        var makesPasses: Bool {
-            switch self {
-            case .encoder: false
-            case .passes: true
-            }
-        }
-    }
-
-    let work: Work
+    let bundle: ShaderBundle?
     let execution: MetalSurfaceExecutionPolicy?
+    let make: @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass]
 
-    public static func encoder(_ encode: @escaping @MainActor @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void) -> Self {
-        Self(work: .encoder(unsafe free(encode)), execution: nil)
-    }
+    public static func encoder(_ encode: @escaping @MainActor @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void) -> Self { recording(unsafe free(encode), on: nil) }
 
     public static func encoder(on execution: MetalSurfaceExecutionPolicy, _ encode: @escaping @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void) -> Self {
-        Self(work: .encoder(encode), execution: execution)
+        recording(encode, on: execution)
+    }
+
+    private static func recording(_ encode: @escaping @Sendable (inout PassGraph, SurfaceDrawing<State>) throws(RenderingError) -> Void, on execution: MetalSurfaceExecutionPolicy?) -> Self {
+        Self(bundle: nil, execution: execution) { _, drawing throws(RenderingError) in
+            [.recorded(drawing.label, filling: drawing.target) { graph throws(RenderingError) in try encode(&graph, drawing) }]
+        }
     }
 
     public static func passes(bundle: ShaderBundle? = nil, _ make: @escaping @MainActor @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass]) -> Self {
-        Self(work: .passes(bundle: bundle, unsafe free(make)), execution: nil)
+        Self(bundle: bundle, execution: nil, make: unsafe free(make))
     }
 
     public static func passes(
         bundle: ShaderBundle? = nil, on execution: MetalSurfaceExecutionPolicy, _ make: @escaping @Sendable (Frame, SurfaceDrawing<State>) throws(RenderingError) -> [Pass]
-    ) -> Self { Self(work: .passes(bundle: bundle, make), execution: execution) }
+    ) -> Self { Self(bundle: bundle, execution: execution, make: make) }
 
     @unsafe private static func free<Isolated, Free>(_ closure: Isolated) -> Free { unsafe unsafeBitCast(closure, to: Free.self) }
-
-    func isScheduled(like other: Self) -> Bool { work.makesPasses == other.work.makesPasses && execution == other.execution }
 }
 
 @MemberwiseInit(.public) public struct MetalSurfaceContent<State: Equatable & Sendable>: Sendable {
@@ -95,8 +81,9 @@ public struct MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
     public var invalidation: MetalSurfaceInvalidation = .change()
     public var device: (any MTLDevice)? = nil
 
-    func redraws(after previous: Self) -> Bool {
-        device !== previous.device || invalidation == .update || invalidation != previous.invalidation || program.work.bundle != previous.program.work.bundle || state != previous.state
+    func change(after previous: Self) -> SurfaceDemand.Change {
+        let isAnother: Bool = state != previous.state || invalidation != previous.invalidation
+        return program.bundle != previous.program.bundle ? .program : isAnother ? .value : invalidation == .update ? .look : .none
     }
 }
 
@@ -125,6 +112,10 @@ public struct MetalSurface<State: Equatable & Sendable>: View {
         onPresentation: (@MainActor @Sendable (SurfacePresentation<State>?) -> Void)? = nil, onStatusChange: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)? = nil
     ) { host = MetalSurfaceHost(content: content, configuration: configuration, colors: colors, pipelines: pipelines, onPresentation: onPresentation, statusHandler: onStatusChange) }
 
+    init(_ content: MetalSurfaceContent<State>, configuration: MetalSurfaceConfiguration, pipelines: Set<EffectLibrary.Pipeline>, in context: EffectContext, by clock: EffectClock) {
+        host = MetalSurfaceHost(content: content, configuration: configuration, colors: [], pipelines: pipelines, given: (context: context, clock: clock))
+    }
+
     public var body: some View {
         host.transformEnvironment(\.showsSurfaces) { shows in shows = shows && isInView }.onGeometryChange(for: Bool.self) { proxy in
             proxy.bounds(of: .scrollView).map { viewport in viewport.intersects(CGRect(origin: .zero, size: proxy.size)) } ?? true
@@ -144,13 +135,8 @@ public struct MetalSurface<State: Equatable & Sendable>: View {
     }
 
     public func fallback<Fallback: View>(
-        when predicate: @escaping @Sendable (MetalSurfaceStatus) -> Bool = { status in
-            switch status {
-            case .faulted, .unavailable: true
-            case .idle, .preparing, .active, .paused: false
-            }
-        }, @ContentBuilder _ content: @escaping (MetalSurfaceStatus) -> Fallback
-    ) -> some View { MetalSurfaceFallbackView(surface: self, showsFallback: predicate, fallback: content) }
+        when predicate: @escaping @Sendable (MetalSurfaceStatus) -> Bool = { status in status.error != nil }, @ContentBuilder _ content: @escaping (MetalSurfaceStatus) -> Fallback
+    ) -> some View { MetalSurfaceFallback(surface: self, isShown: predicate, content: content) }
 }
 
 extension MetalSurface where State == EmptySurfaceState {
@@ -165,26 +151,18 @@ extension MetalSurface where State == EmptySurfaceState {
     ) { self.init(MetalSurfaceContent(program: .passes(bundle: bundle, passes), cadence: cadence, invalidation: invalidation), configuration: configuration) }
 }
 
-private struct MetalSurfaceFallbackView<State: Equatable & Sendable, Fallback: View>: View {
+private struct MetalSurfaceFallback<State: Equatable & Sendable, Fallback: View>: View {
     @SwiftUI.State private var status: MetalSurfaceStatus = .idle
     let surface: MetalSurface<State>
-    let showsFallback: @Sendable (MetalSurfaceStatus) -> Bool
-    let fallback: (MetalSurfaceStatus) -> Fallback
+    let isShown: @Sendable (MetalSurfaceStatus) -> Bool
+    let content: (MetalSurfaceStatus) -> Fallback
 
     var body: some View {
         ZStack {
             surface.onStatusChange { next in status = next }
-            MetalSurfaceFallback(status: $status, isShown: showsFallback, content: fallback)
+            isShown(status) ? content(status) : nil
         }
     }
-}
-
-private struct MetalSurfaceFallback<Content: View>: View {
-    @Binding var status: MetalSurfaceStatus
-    let isShown: @Sendable (MetalSurfaceStatus) -> Bool
-    let content: (MetalSurfaceStatus) -> Content
-
-    var body: some View { isShown(status) ? content(status) : nil }
 }
 
 private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentable {
@@ -194,30 +172,26 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
     let configuration: MetalSurfaceConfiguration
     let colors: [EffectColor]
     let pipelines: Set<EffectLibrary.Pipeline>
-    let onPresentation: (@MainActor @Sendable (SurfacePresentation<State>?) -> Void)?
-    var statusHandler: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)?
+    var given: (context: EffectContext, clock: EffectClock)? = nil
+    var onPresentation: (@MainActor @Sendable (SurfacePresentation<State>?) -> Void)? = nil
+    var statusHandler: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)? = nil
 
-    func makeNSView(context: Context) -> MetalSurfaceView<State> {
-        let effectContext = EffectContext(environment: context.environment, colors: colors)
-        let surface = MetalSurfaceView(content: content, configuration: configuration, context: effectContext, budget: policy.budget, renderActivity: policy.effectiveActivity, pipelines: pipelines)
-        surface.emitCurrentStatus()
-        return surface
-    }
+    func makeNSView(context _: Context) -> MetalSurfaceView<State> { MetalSurfaceView(content: content, configuration: configuration, pipelines: pipelines) }
 
-    func updateNSView(_ nsView: MetalSurfaceView<State>, context: Context) {
+    func updateNSView(_ view: MetalSurfaceView<State>, context: Context) {
         let environment = context.environment
-        let effectContext = EffectContext(environment: environment, colors: colors)
-        nsView.isInView = showsSurfaces
-        nsView.heldTime = policy.heldTime
-        nsView.follow(environment.surfaceFrame)
-        nsView.onPresentation = onPresentation
-        nsView.onStatusChange = statusHandler
-        nsView.update(content: content, configuration: configuration, context: effectContext, budget: policy.budget, renderActivity: policy.effectiveActivity, pipelines: pipelines)
+        view.isInView = showsSurfaces
+        view.clock = policy.heldTime.map { time in EffectClock().holding(time) } ?? given?.clock
+        view.follow(environment.surfaceFrame)
+        (view.onPresentation, view.onStatusChange) = (onPresentation, statusHandler)
+        view.update(
+            content: content, configuration: configuration, context: given?.context ?? EffectContext(environment: environment, colors: colors), budget: policy.budget,
+            renderActivity: policy.effectiveActivity, pipelines: pipelines)
     }
 
-    static func dismantleNSView(_ nsView: MetalSurfaceView<State>, coordinator _: ()) {
-        nsView.follow(nil)
-        nsView.tearDown()
+    static func dismantleNSView(_ view: MetalSurfaceView<State>, coordinator _: ()) {
+        view.follow(nil)
+        view.tearDown()
     }
 }
 

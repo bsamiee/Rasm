@@ -133,11 +133,14 @@ auto fills() -> std::vector<Filled> {
         const double turn = at * 4 * std::numbers::pi / 5 + 0.3;
         return simd_double2{24.3 + 21 * std::cos(turn), 23.6 + 21 * std::sin(turn)};
     }) | std::ranges::to<std::vector>();
-    const auto starred = [&](vector_fill_rule rule) { return Filled{"star", Outline::line(std::span{star}.first(5U), true), rule, wound(star, rule)}; };
+    const auto starred = [&](vector_fill_rule rule) { return Filled{.name = "star", .outline = Outline::line(std::span{star}.first(5U), true), .rule = rule, .inside = wound(star, rule)}; };
     return {
         starred(vector_fill_rule_nonzero),
         starred(vector_fill_rule_even_odd),
-        {"one curve that ends where it starts", Outline::cubic(loop), vector_fill_rule_nonzero, wound(traced([=](double t) { return cubic_at(loop, t); }), vector_fill_rule_nonzero)}
+        {.name = "one curve that ends where it starts",
+            .outline = Outline::cubic(loop),
+            .rule = vector_fill_rule_nonzero,
+            .inside = wound(traced([=](double t) { return cubic_at(loop, t); }), vector_fill_rule_nonzero)}
     };
 }
 
@@ -161,13 +164,14 @@ auto bounded_drawings() -> std::vector<Bounded> {
             drawing.stroke({.width = 2 * static_cast<float>(half_width), .start = {.cap = vector_cap_round}, .end = {.cap = vector_cap_round}});
     };
     return {
-        {"boxes that overlap in a clip",
-            boxes,
-            [](simd_double2 at) static {
-                const simd_double2 beyond = simd_max(simd_double2{8, 10} - at, at - simd_double2{40, 30});
-                return simd_length(simd_max(beyond, simd_double2{0, 0})) + std::min(simd_reduce_max(beyond), 0.0);
-            }},
-        {"strokes that cross", cross, [=](simd_double2 at) {
+        {.name = "boxes that overlap in a clip",
+            .draw = boxes,
+            .depth =
+                [](simd_double2 at) static {
+                    const simd_double2 beyond = simd_max(simd_double2{8, 10} - at, at - simd_double2{40, 30});
+                    return simd_length(simd_max(beyond, simd_double2{0, 0})) + std::min(simd_reduce_max(beyond), 0.0);
+                }},
+        {.name = "strokes that cross", .draw = cross, .depth = [=](simd_double2 at) {
              const simd_double2 from = simd_abs(simd_double2{simd_dot(at - center, across), simd_dot(at - center, down)});
              const double along = simd_reduce_max(from);
              const double aside = simd_reduce_min(from);
@@ -311,10 +315,10 @@ TEST_CASE("Overlapping shapes give the formulas of ISO 32000 in each kind of gro
     constexpr double group_opacity = 0.75;
     constexpr simd_double3 page{0.8, 0.6, 0.4};
     const std::array<Element, 4> elements{{
-        {{2, 2, 9, 9}, {1, 0.5, 0.25}, 0.5},
-        {{5, 1, 9, 6}, {0.25, 1, 0.5}, 0.8},
-        {{1, 6, 12, 5}, {0.5, 0.25, 1}, 0.6},
-        {{7, 4, 6, 10}, {0.9, 0.9, 0.2}, 1.0},
+        {.box = {2, 2, 9, 9}, .color = {1, 0.5, 0.25}, .opacity = 0.5},
+        {.box = {5, 1, 9, 6}, .color = {0.25, 1, 0.5}, .opacity = 0.8},
+        {.box = {1, 6, 12, 5}, .color = {0.5, 0.25, 1}, .opacity = 0.6},
+        {.box = {7, 4, 6, 10}, .color = {0.9, 0.9, 0.2}, .opacity = 1.0},
     }};
     Drawing drawing{16U, 16U, simd_make_float4(simd_float(page), 1)};
     drawing
@@ -350,17 +354,17 @@ TEST_CASE("Overlapping shapes give the formulas of ISO 32000 in each kind of gro
 
 TEST_CASE("A mask of colors weighs them as PDF, as CSS or as its group says", "[gpu][vector]") {
     struct Weighed {
-        vector_mask_source source;
-        packed_float3 weights;
         simd_double3 share;
+        packed_float3 weights;
+        vector_mask_source source;
         bool light;
     };
 
-    const auto [source, weights, share, light] = GENERATE(values<Weighed>(
-        {{vector_mask_source_luminosity, {.x = 0, .y = 0, .z = 0}, {0.3, 0.59, 0.11}, false},
-            {vector_mask_source_luminance, {.x = 0, .y = 0, .z = 0}, {0.2126, 0.7152, 0.0722}, true},
-            {vector_mask_source_luminosity, {.x = 1, .y = 0, .z = 0}, {1, 0, 0}, false},
-            {vector_mask_source_luminance, {.x = 0, .y = 0.5F, .z = 0.5F}, {0, 0.5, 0.5}, true}}));
+    const auto [share, weights, source, light] = GENERATE(values<Weighed>(
+        {{{0.3, 0.59, 0.11}, {.x = 0, .y = 0, .z = 0}, vector_mask_source_luminosity, false},
+            {{0.2126, 0.7152, 0.0722}, {.x = 0, .y = 0, .z = 0}, vector_mask_source_luminance, true},
+            {{1, 0, 0}, {.x = 1, .y = 0, .z = 0}, vector_mask_source_luminosity, false},
+            {{0, 0.5, 0.5}, {.x = 0, .y = 0.5F, .z = 0.5F}, vector_mask_source_luminance, true}}));
     CAPTURE(source, weights.x, weights.y);
     constexpr simd_double3 color{0.2, 0.6, 0.9};
     const auto linear = [](double encoded) static { return encoded > 0.04045 ? std::pow((encoded + 0.055) / 1.055, 2.4) : encoded / 12.92; };
@@ -468,8 +472,8 @@ TEST_CASE("Radial gradients take the larger circle through each point, focus ins
     auto drawing = painted(40U,
         40U,
         {.frame = {.rows = {{static_cast<float>(unit), 0}, {0, static_cast<float>(unit)}, {-1.25F, -1.25F}}},
-            .focus = {static_cast<float>(focus.x), static_cast<float>(focus.y)},
-            .focus_radius = static_cast<float>(least),
+            .focal_point = {static_cast<float>(focus.x), static_cast<float>(focus.y)},
+            .focal_radius = static_cast<float>(least),
             .count = 2U,
             .across = metal_wrap_mode_code_clamp,
             .kind = vector_paint_kind_radial});
@@ -495,16 +499,16 @@ TEST_CASE("Radial gradients take the larger circle through each point, focus ins
 
 TEST_CASE("Gradients average a hard stop and the seam of a turn over the pixels they cross", "[gpu][vector]") {
     struct Edged {
-        vector_paint_kind kind;
-        metal_packed_float3x2 frame;
         std::vector<vector_stop> stops;
+        metal_packed_float3x2 frame;
         std::array<float, 3> levels;
+        vector_paint_kind kind;
     };
 
     constexpr auto grey = [](float level, float position) static { return vector_stop{.color = {level, level, level, 1}, .position = position}; };
-    const auto [kind, frame, stops, levels] = GENERATE_COPY(values<Edged>(
-        {{vector_paint_kind_linear, {.rows = {{0, 0}, {1 / 16.5F, 0}, {0, 0}}}, {grey(0, 0), grey(0, 0.5F), grey(1, 0.5F), grey(1, 1)}, {0, 0.75F, 1}},
-            {vector_paint_kind_conic, {.rows = {{1, 0}, {0, 1}, {0, -8.25F}}}, {grey(0, 0), grey(1, 1)}, {1, 0.25F, 0}}}));
+    const auto [stops, frame, levels, kind] = GENERATE_COPY(values<Edged>(
+        {{{grey(0, 0), grey(0, 0.5F), grey(1, 0.5F), grey(1, 1)}, {.rows = {{0, 0}, {1 / 16.5F, 0}, {0, 0}}}, {0, 0.75F, 1}, vector_paint_kind_linear},
+            {{grey(0, 0), grey(1, 1)}, {.rows = {{1, 0}, {0, 1}, {0, -8.25F}}}, {1, 0.25F, 0}, vector_paint_kind_conic}}));
     CAPTURE(kind);
     auto drawing = painted(64U, 16U, {.frame = frame, .sweep = 1, .count = static_cast<std::uint32_t>(stops.size()), .across = metal_wrap_mode_code_clamp, .kind = kind});
     drawing.stops = stops;

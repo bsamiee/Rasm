@@ -8,8 +8,8 @@ namespace graphics::imaging {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Matte_pictures {
-    scheduling::Resource picture;
-    scheduling::Resource matte;
+    scheduling::Resource picture{};
+    scheduling::Resource matte{};
     scheduling::Resource before{};
     scheduling::Resource motion{};
 };

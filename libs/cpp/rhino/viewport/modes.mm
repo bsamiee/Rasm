@@ -415,7 +415,8 @@ auto publish(const DisplayAttrsMgrListDesc& description, const ON_UUID& id) -> s
             return pipeline().transform([&](const ON_UUID& next) {
                 const bool updated = publication == rhino_mode_publication_host && next == prior;
                 const auto spared = borrowed<const CRhinoDoc>(updated ? RhinoApp().ActiveDoc() : nullptr);
-                std::ranges::for_each(borrowed(publication == rhino_mode_publication_unchanged ? nullptr : &spared), reset_pipelines);
+                const auto* const kept = publication == rhino_mode_publication_unchanged ? nullptr : &spared;
+                std::ranges::for_each(borrowed(kept), reset_pipelines);
                 return publication;
             });
         });
@@ -699,7 +700,7 @@ auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino
     const auto vacant = [&] { return slot->gate.run([&] { return slot->registered.expired(); }); };
     return build_from(
         [&](const ON_wString& name, rhino_pipeline_stage_flags replaced, rhino_pipeline_stage_flags observed) {
-            return displays.registrations.add([&] {
+            return displays.pipelines.add([&] {
                 const ON_ClassId& identity = identity_of(*slot, static_cast<std::size_t>(std::ranges::distance(Slot::table.begin(), slot)), id);
                 auto held = std::make_shared<Pipeline>(values::Registration{callbacks, displays.closing}, replaced, observed);
                 slot->gate.run([&] { slot->registered = held; });

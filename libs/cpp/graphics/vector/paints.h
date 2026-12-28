@@ -40,8 +40,8 @@ typedef struct vector_paint {
     metal_table_texture image MEANING("gpuResourceID of a texture of premultiplied colors in the encoding of the drawing");
     metal_packed_float3x2 frame MEANING("From the space the shape names to the unit space of a gradient, the space of a mesh, or pixels of the image");
     packed_float4 tint MEANING("Straight color in the encoding of the drawing, multiplied into every other kind");
-    packed_float2 focus MEANING("Center of the circle at position 0. The circle at position 1 is the unit circle");
-    float focus_radius PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the circle at position 0");
+    packed_float2 focal_point MEANING("Center of the circle at position 0. The circle at position 1 is the unit circle");
+    float focal_radius PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the circle at position 0");
     float sweep PARAMETER(parameter_unit_one, 0x1p-20F, 1.0F, "Share of a turn a conic gradient takes from position 0 to 1");
     float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mesh colors linear between points at 0, with continuous slopes at 1");
     uint32_t first MEANING("First stop or mesh point");
@@ -76,7 +76,7 @@ typedef struct vector_mesh_point {
 } vector_mesh_point;
 
 static_assert(sizeof(vector_paint) == 96U && alignof(vector_paint) == 8U);
-static_assert(__builtin_offsetof(vector_paint, tint) == 32U && __builtin_offsetof(vector_paint, focus) == 48U && __builtin_offsetof(vector_paint, first) == 68U);
+static_assert(__builtin_offsetof(vector_paint, tint) == 32U && __builtin_offsetof(vector_paint, focal_point) == 48U && __builtin_offsetof(vector_paint, first) == 68U);
 static_assert(__builtin_offsetof(vector_paint, across) == 80U && __builtin_offsetof(vector_paint, kind) == 88U);
 static_assert(sizeof(vector_stop) == 20U && alignof(vector_stop) == 4U);
 static_assert(sizeof(vector_ramp_stop) == 36U && alignof(vector_ramp_stop) == 4U);
@@ -486,17 +486,17 @@ struct Paint_rows {
     }
 
 private:
-    static auto radial(const float2 point, const float2 focus, const float focus_radius) -> float {
+    static auto radial(const float2 point, const float2 focal_point, const float focal_radius) -> float {
 #pragma METAL fp math_mode(safe)
         constexpr float rounding = 8.0F * FLT_EPSILON;
-        const float2 offset = point - focus;
-        const float growth = 1.0F - focus_radius;
-        const float2 squares(metal::length_squared(focus), growth * growth);
+        const float2 offset = point - focal_point;
+        const float growth = 1.0F - focal_radius;
+        const float2 squares(metal::length_squared(focal_point), growth * growth);
         const float square = metal::abs(squares.x - squares.y) > rounding * (squares.x + squares.y) ? squares.x - squares.y : 0.0F;
-        const float half_linear = metal::dot(offset, focus) - focus_radius * growth;
-        const float constant_term = metal::length_squared(offset) - focus_radius * focus_radius;
+        const float half_linear = metal::dot(offset, focal_point) - focal_radius * growth;
+        const float constant_term = metal::length_squared(offset) - focal_radius * focal_radius;
         const auto [discriminant, roots] = quadratic_roots(float3(square, half_linear, constant_term));
-        const float2 kept = metal::select(float2(-INFINITY), roots, metal::isfinite(roots) && focus_radius + roots * growth >= 0.0F);
+        const float2 kept = metal::select(float2(-INFINITY), roots, metal::isfinite(roots) && focal_radius + roots * growth >= 0.0F);
         return present(metal::max(kept.x, kept.y), discriminant >= 0.0F && metal::any(kept > -INFINITY));
     }
 
@@ -504,7 +504,7 @@ private:
         const bool turns = paint.kind == vector_paint_kind_conic;
         const auto position = [&](const float2 step) {
             const float2 point = place(pixel + step);
-            return paint.kind == vector_paint_kind_radial ? radial(point, float2(paint.focus), paint.focus_radius)
+            return paint.kind == vector_paint_kind_radial ? radial(point, float2(paint.focal_point), paint.focal_radius)
                    : turns                                ? metal::fract(metal::precise::atan2(point.y, point.x) / math_tau) / paint.sweep
                                                           : point.x;
         };

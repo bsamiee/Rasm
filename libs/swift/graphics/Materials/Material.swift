@@ -133,12 +133,16 @@ extension MaterialMember {
 
     // --- [VARYING]
 
-    public static func control(_ control: FieldControl) -> Self {
-        let path = RecordLayout(of: Record.self).place(of: control) ?? ""
-        return Self { statement, place throws(RenderingError) in [.write("\(place).\(path)", JSONValue.object(try control.following.stated(by: statement.parts, lanes: control.lanes)))] }
+    private static func followed(_ member: FieldMember<Record>) -> Self {
+        let path = RecordLayout(of: Record.self).path(of: member.part) ?? ""
+        return Self { statement, place throws(RenderingError) in [.write("\(place).\(path)", try member.part.stated(by: statement.parts) ?? JSONValue.null)] }
     }
 
-    public static func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { control(FieldControl(member, following: following)) }
+    public static func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { followed(.varying(member, following: following)) }
+
+    public static func varying<Rows: FieldRows>(_ member: KeyPath<Rows.Row, some FieldNumber>, ofRow index: Int, in rows: KeyPath<Record, Rows>, following: Following) -> Self {
+        followed(.varying(member, ofRow: index, in: rows, following: following))
+    }
 
     public static func varying(
         _ member: KeyPath<Record, some FieldNumber>, following field: Field, at knots: [FieldResponse.Knot], blend: field_blend = .smooth, measure: field_measure = .value, lane: field_lane = .x,

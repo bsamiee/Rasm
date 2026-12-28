@@ -113,7 +113,7 @@ static inline auto traveled(const metal::texture3d<float, metal::access::read> b
     const metal::texture3d<float, metal::access::read> openness [[texture(5)]],
     constant simulation_reaction_leg& leg [[buffer(0)]]) {
     const uint3 cell = grid_index();
-    const Grid grid = Grid::of(leg.domain, links);
+    const Grid grid = grid_over(leg.domain, links);
     const float3 place = float3(cell) + 0.5F;
     const auto parameters = leg.parameters;
     links.write(spread_links(grid.spacing.xy / leg.unit, pictured(grain, grid, place, float4(float2(parameters.grain), 0.0F, 0.0F)).xy, parameters.stretch), cell);
@@ -127,7 +127,7 @@ static inline auto traveled(const metal::texture3d<float, metal::access::read> b
     const metal::texture3d<float, metal::access::read> openness [[texture(3)]],
     constant simulation_reaction_leg& leg [[buffer(0)]]) {
     const uint3 cell = grid_index();
-    const Grid grid = Grid::of(leg.domain, after);
+    const Grid grid = grid_over(leg.domain, after);
     const float4 held = metal::is_null_texture(before) ? float4(resting(), leg.start, -1.0F) : before.read(cell);
     const float2 reach = start_share * leg.parameters.spacing / grid.spacing.xy;
     const uint2 taps = metal::min(uint2(reach), most_reach);
@@ -153,7 +153,7 @@ static inline auto traveled(const metal::texture3d<float, metal::access::read> b
     threadgroup float2* const amounts [[threadgroup(1)]],
     const uint2 lane [[thread_position_in_threadgroup]],
     const uint2 tile [[threadgroup_position_in_grid]]) {
-    const Grid grid = Grid::of(leg.domain, before);
+    const Grid grid = grid_over(leg.domain, before);
     const int3 cell = grid.wrapped(int3(int2(tile * tile_side + lane) - int(rings), 0));
     const uint slot = lane.y * padded + lane.x;
     const float4 even_links = spread_links(grid.spacing.xy / leg.unit, float2(0.0F), 1.0F);

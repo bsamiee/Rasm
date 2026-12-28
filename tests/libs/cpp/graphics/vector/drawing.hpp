@@ -89,7 +89,6 @@ struct Drawing {
     std::vector<vector_paint> paints{};
     std::vector<vector_stop> stops{};
     std::vector<vector_mesh_point> mesh{};
-    std::vector<id<MTLTexture>> images{};
     shading_color_encoding encoding{};
 
     Drawing(std::uint32_t width, std::uint32_t height, simd_float4 background = simd_float4{0, 0, 0, 0})
@@ -181,8 +180,6 @@ struct Drawing {
             .stop_count = stops.size(),
             .mesh_points = mesh.data(),
             .mesh_point_count = mesh.size(),
-            .images = reinterpret_cast<const __unsafe_unretained id<MTLTexture>*>(images.data()),
-            .image_count = images.size(),
             .encoding = encoding
         };
     }
