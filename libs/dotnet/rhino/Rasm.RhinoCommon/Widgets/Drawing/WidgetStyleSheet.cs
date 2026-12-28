@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Interaction;
@@ -233,10 +234,19 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
         };
 
     public WidgetStyleSheet Tinted(ColorBinding paint)
+    [Description("Handles, lines, ticks, previews, labels and measures in one color, kept readable over the ground of each viewport")]
         => Combine(new WidgetStyleSheet(toHashMap(
             Seq(WidgetRole.Handle, WidgetRole.Line, WidgetRole.Trace, WidgetRole.Guide, WidgetRole.Tick, WidgetRole.Preview)
                 .Map(role => Row(role, Stroked(paint.With(Legible(3d)))))
-            + Seq(Row(WidgetRole.TickLabel, new WidgetStyle { Ink = Some<WidgetPaint>(paint.With(Legible(4.5d))) })))));
+            + Seq(WidgetRole.TickLabel, WidgetRole.Label, WidgetRole.Measure)
+                .Map(role => Row(role, new WidgetStyle { Ink = Some<WidgetPaint>(paint.With(Legible(4.5d))) })))));
+
+    [Description("Labels and measures in one text size in points, with ticks and readouts smaller and larger in proportion")]
+    public WidgetStyleSheet Sized(Scalar points)
+        => Combine(new WidgetStyleSheet(toHashMap(toSeq(WidgetRole.Items).Choose(role =>
+            from size in role.Style.FontSize
+            from label in WidgetRole.Label.Style.FontSize
+            select Row(role, new WidgetStyle { FontSize = Some(points * size / label) })))));
 
     private static ((WidgetRole Role, Option<uint> Series) Key, WidgetStyle Style) Row(WidgetRole role, WidgetStyle style, Option<uint> series = default) => ((role, series), style);
 

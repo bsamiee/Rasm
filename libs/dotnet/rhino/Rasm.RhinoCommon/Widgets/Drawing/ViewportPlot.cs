@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -6,25 +7,17 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PlotPoint(ScalarPoint At, params Seq<(WidgetPart Target, Readout Caption)> Links);
-
-public closed record PlotPicking {
-    public sealed record Targets : PlotPicking;
-
-    public sealed record Nearby : PlotPicking {
-        public double Radius {
-            get;
-            init => field = Fault.Unless(value is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, value).Map(_ => value).ThrowIfFail();
-        } = 40d;
-
-        public bool TrackTargets { get; init; } = true;
-    }
-}
-
-public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points) {
+[Description("Chart that stands in a view. Its points light up with the parts they are linked to, and those parts with them")]
+public sealed record ViewportPlot(PartFrame Frame, params Seq<(ScalarPoint At, Seq<(WidgetPart Target, Readout Caption)> Links)> Points) {
     private readonly record struct Engagement(Scalar Active, Scalar Strength);
 
-    public PlotPicking Picking { get; init; } = new PlotPicking.Nearby();
+    [Description("How near the pointer comes to a point to light it, in points, and whether nearness to a linked part counts as well. None lights a point only while the pointer is on its part")]
+    public Option<(double Radius, bool TrackTargets)> Nearby {
+        get;
+        init => field = value.Map(static near => Fault.Unless(near.Radius is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, near.Radius).Map(_ => near).ThrowIfFail());
+    } = (40d, true);
+
+    [Description("Strength of a lit point, by the distance of the pointer from 0 to 1")]
     public Func<Scalar, Scalar> Emphasis { get; init; } = static distance => 1d - 0.5d * distance;
     public Option<WidgetStyle> Trace { get; init; }
     public Option<Func<WidgetPart, Scalar, WidgetPart>> Marker { get; init; }
@@ -49,14 +42,12 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points)
         return (Size: new Vector2d(width, height), Body: plot, Labels: labels);
     }
 
-    public Widget Draw(Func<PlotPoint, int, Scalar, Seq<WidgetPart>> marks) {
+    [Description("Draws each point from its place, its index and how strongly it is lit, from 0 to 1")]
+    public Widget Draw(Func<ScalarPoint, int, Scalar, Seq<WidgetPart>> marks) {
         Seq<(WidgetPart Target, Readout Caption)> links = toSeq(Points.Bind(static point => point.Links).DistinctBy(static link => link.Target.Identity)).Strict();
-        (Seq<Engagement> states, Seq<WidgetPart> labels) = Picking switch {
-            PlotPicking.Targets => OnTargets(links),
-            PlotPicking.Nearby nearby => InRange(links, nearby),
-        };
+        (Seq<Engagement> states, Seq<WidgetPart> labels) = Nearby.Match(Some: near => InRange(links, near.Radius, near.TrackTargets), None: () => OnTargets(links));
         HashMap<object, Scalar> strengths = toHashMap(links.Zip(states, static (link, state) => (link.Target.Identity, state.Strength)));
-        Seq<WidgetPart> drawing = Points.Map((point, index) => marks(point, index,
+        Seq<WidgetPart> drawing = Points.Map((point, index) => marks(point.At, index,
             point.Links.Fold((Scalar)0d, (best, link) => best.Max(strengths.Find(link.Target.Identity).IfNone(0d)))))
             .Flatten().Map(part => part with { Frame = Frame }).Strict();
         Seq<WidgetPart> markers = Marker.Map(mark => links.Zip(states, (link, state) => mark(link.Target, state.Strength).While(state.Active))).IfNone([]);
@@ -67,7 +58,7 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points)
     }
 
     private (Seq<Engagement> States, Seq<WidgetPart> Labels) OnTargets(Seq<(WidgetPart Target, Readout Caption)> links) {
-        Seq<Scalar> pointer = links.Map(static link => (Scalar)new Scalar.StateWeight(link.Target, WidgetStyleState.Hover, WidgetStyleState.Pressed)).Strict();
+        Seq<Scalar> pointer = links.Map(static link => link.Target.Eased(WidgetStyleState.Hover, WidgetStyleState.Pressed)).Strict();
         Seq<Scalar> keyboard = links.Map(static link => link.Target.In(WidgetStyleState.Focused)).Strict();
         Scalar full = Emphasis(0d);
         Seq<Engagement> states = pointer.Zip(keyboard, (pointed, focused) => {
@@ -83,14 +74,13 @@ public sealed record ViewportPlot(PartFrame Frame, params Seq<PlotPoint> Points)
         ]));
     }
 
-    private (Seq<Engagement> States, Seq<WidgetPart> Labels) InRange(Seq<(WidgetPart Target, Readout Caption)> links, PlotPicking.Nearby picking) {
+    private (Seq<Engagement> States, Seq<WidgetPart> Labels) InRange(Seq<(WidgetPart Target, Readout Caption)> links, double radius, bool tracked) {
         WidgetPart origin = new() { Frame = Frame };
-        double radius = picking.Radius;
         ILookup<object, Scalar> sites = Points.Bind(point => {
-            Scalar distance = new Scalar.Proximity(origin) { At = point.At };
+            Scalar distance = origin.PointerDistance(point.At);
             return point.Links.Map(link => (link.Target.Identity, Distance: distance));
         }).ToLookup(static row => row.Identity, static row => row.Distance);
-        Seq<Scalar> distances = links.Map(link => sites[link.Target.Identity].Aggregate(picking.TrackTargets ? new Scalar.Proximity(link.Target) : (Scalar)radius,
+        Seq<Scalar> distances = links.Map(link => sites[link.Target.Identity].Aggregate(tracked ? link.Target.PointerDistance() : radius,
             static (nearest, distance) => nearest.Min(distance))).Strict();
         Seq<Scalar> nearer = distances.Scan((Scalar)radius, static (best, distance) => best.Min(distance)).Strict();
         Scalar nearest = nearer[^1];

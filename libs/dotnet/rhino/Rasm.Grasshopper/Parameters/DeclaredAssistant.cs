@@ -31,8 +31,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     Func<Nomen, Access, AbstractParameter> create)
     : TypeAssistant<T>(Naming.Format<T>(casing: Prose.GrammarCasing.Lower)), ITypeAssistant, IModelParts where T : notnull {
     private readonly Seq<Conversion> _accepted = accepted;
-    private readonly Func<Type, Option<IGathering<T>>> _gathering = memoUnsafe<Type, Option<IGathering<T>>>(item =>
-        accepted.Choose(static conversion => Optional(conversion as IGathering<T>)).Find(gathering => gathering.Takes(item)));
+    private readonly Func<Type, Option<Conversion>> _gathering = memoUnsafe<Type, Option<Conversion>>(item => accepted.Find(conversion => conversion.Takes(item)));
 
     // --- [IDENTITY]
 
@@ -46,11 +45,11 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
 
     // --- [CONVERSIONS]
 
-    internal bool Gathers { get; } = accepted.Exists(static conversion => conversion is IGathering<T>);
+    internal bool Gathers { get; } = accepted.Exists(static conversion => conversion.Gathers);
 
     internal Seq<string> Accepts
         => _accepted.Map(static conversion => string.Concat(
-            Naming.Format(conversion.Source, conversion is IGathering<T> ? Prose.GrammarNumber.Plural : Prose.GrammarNumber.Singular, casing: Prose.GrammarCasing.Upper),
+            Naming.Format(conversion.Source, conversion.Gathers ? Prose.GrammarNumber.Plural : Prose.GrammarNumber.Singular, casing: Prose.GrammarCasing.Upper),
             ": ", conversion.Explanation)).Strict();
 
     internal SolutionData Collected(Solution solution, ITree[] sources) {
@@ -71,7 +70,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
 
     private Twig<T> Taken(ITwig twig, ConversionRecord record, CancellationToken token)
         => twig.ItemCount is 0 ? Garden.TwigNulls<T>(twig.LeafCount) : _gathering(twig.Constraint).Match(
-            Some: gathering => Garden.TwigFromPears<T>([gathering.Gathered(twig, record, token)]),
+            Some: gathering => Garden.TwigFromPears<T>([gathering.Gathered(twig, record, token) as Pear<T>]),
             None: () => twig.Constraint.IsSealed || !twig.NonNullPears.Any(pear => _gathering(pear.Type).IsSome) ? twig.TryConvert<T>(token, record) : Mixed(twig, record, token));
 
     private Twig<T> Mixed(ITwig twig, ConversionRecord record, CancellationToken token)
@@ -79,7 +78,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
             .GroupBy(static row => (row.Gathering, Index: row.Gathering.IsSome ? -1 : row.Index), static row => row.Pear)
             .Select(group => (Branch: Garden.ITwigFromPears(group), group.Key.Gathering))
             .Select(set => set.Gathering.Match(
-                Some: gathering => gathering.Gathered(set.Branch, record, token),
+                Some: gathering => gathering.Gathered(set.Branch, record, token) as Pear<T>,
                 None: () => set.Branch.TryConvert<T>(token, record)[0]))
             .ToArray());
 

@@ -169,7 +169,9 @@ public sealed record GrasshopperDefinition {
            let solved = new DefinitionResult(toMap(unique), archive, toSeq(wire.Warnings ?? []), toSeq(wire.Errors ?? []),
                toSeq(timing.IfNone("").Split(',')).Choose(static entry => NameValueWithParametersHeaderValue.TryParse(entry, out NameValueWithParametersHeaderValue? metric)
                    ? toSeq(metric.Parameters).Find(static held => string.Equals(held.Name, "dur", StringComparison.OrdinalIgnoreCase))
-                       .Bind(static held => double.TryParse(held.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double span) ? Some(span) : None)
+                       .Bind(static held => double.TryParse(held.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double span) && span is >= 0d and < double.PositiveInfinity
+                           ? Some(span)
+                           : None)
                        .Map(span => (metric.Name, Span: NodaTime.Duration.FromMilliseconds(span)))
                    : None).Fold(Map<string, NodaTime.Duration>(), static (held, step) => held.AddOrUpdate(step.Name, step.Span)))
            from clean in Fault.Unless(solved.Errors.IsEmpty, RhinoReason.Raised, solved)

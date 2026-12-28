@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents.Tables;
 #endif
 using Rasm.RhinoCommon.Documents.Annotation;
+using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
@@ -16,7 +17,7 @@ public sealed class AnnotationsTests {
         (Fin<Guid> result, int count) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from text in use(() => TextEntity.Create("Note", Plane.WorldXY, doc.DimStyles.Current, wrapped: false, 0d, 0d))
             from result in Annotations.Add(doc, text, Some(missing)).Try().Run().As()
-            select (result, doc.Objects.Count)));
+            select (result, doc.Objects.ObjectCount(new ObjectEnumeratorSettings()))));
 
         Assert.Equal(missing, Assert.IsType<Guid>(Expect.FailedReason(result, RhinoReason.Missing).Subject));
         Assert.Equal(0, count);
@@ -27,7 +28,7 @@ public sealed class AnnotationsTests {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]
-    public async Task AnnotationsTakeTheDimensionLayerAndOnceItIsClearedTheCurrentOne() {
+    public async Task ClearingTheDimensionLayerReturnsNewAnnotationsToTheCurrentLayer() {
         (int current, int special, int before, int after) = await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(static doc =>
             from layer in Layers.Table.Put(doc, "Measurements", [])
             from text in use(() => TextEntity.Create("Depth", Plane.WorldXY, doc.DimStyles.Current, wrapped: false, 0d, 0d))
@@ -35,7 +36,8 @@ public sealed class AnnotationsTests {
             from one in Annotations.Add(doc, text)
             from cleared in Annotations.DimensionLayer(doc, None)
             from two in Annotations.Add(doc, text)
-            select (doc.Layers.CurrentLayerIndex, layer.Index, doc.Objects.FindId(one).Attributes.LayerIndex, doc.Objects.FindId(two).Attributes.LayerIndex))));
+            select (doc.Layers.CurrentLayerIndex, layer.Index,
+                Assert.IsType<TextObject>(doc.Objects.FindId(one)).Attributes.LayerIndex, Assert.IsType<TextObject>(doc.Objects.FindId(two)).Attributes.LayerIndex))));
 
         Assert.NotEqual(current, special);
         Assert.Equal((special, current), (before, after));

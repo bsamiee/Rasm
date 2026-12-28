@@ -196,16 +196,16 @@ internal sealed class FolderInterpreter : StoreInterpreter {
 
     // --- [QUEUES]
 
-    protected internal override Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+    protected internal override Fin<Execution<WriteOutcome<Guid>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe) => _queues.Enqueue(queue, partition, data, priority, maxAttempts, delay, dedupe);
 
     protected internal override Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
         Option<string> partition, Option<int> maxActive) => _queues.Lease(queue, worker, lease, count, partition, maxActive);
 
-    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
-        => _queues.Apply(queue, id, token, action);
+    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, Guid id, DeliveryToken token, LeaseUpdate update)
+        => _queues.Apply(queue, id, token, update);
 
-    protected internal override Fin<Execution<bool>> Release(string queue, WorkId id, ReleaseAction action) => _queues.Release(queue, id, action);
+    protected internal override Fin<Execution<bool>> Release(string queue, Guid id, ReleaseAction action) => _queues.Release(queue, id, action);
 
     protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where) => _queues.Inspect(queue, where);
 

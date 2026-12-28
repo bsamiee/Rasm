@@ -98,7 +98,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             from valid in IO.lift(() => bakes.Traverse(static bake => (Conversions.Known(bake.Mode), Conversions.Known(bake.Edited))
                 .Apply(static (_, _) => unit).As()).As())
             from sources in IO.lift(() => Conversions.Unique(bakes.Choose(static bake => bake.Traced).Strict(), identity))
-            let existing = target.Found(toHashSet(sources)).ToLookup(static row => row.Key.ProcessGuid)
+            let existing = target.Found(toHashSet(sources)).ToLookup(static row => row.Object.Key.ProcessGuid)
             from results in bakes.MapM(bake => bake.Reconciled(target, bake.Traced.ToSeq().Bind(id => toSeq(existing[id])).Strict(), staging))
             from cleared in results.IterM(static row => row.Cleared)
             select results.Fold(new BakeResult([]), static (all, next) => all.With(next.Result)));
@@ -112,7 +112,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
 
     // --- [RECONCILIATION]
 
-    private IO<(BakeResult Result, IO<Unit> Cleared)> Reconciled(BakeTarget target, Seq<BakedTrace> found, EditTransaction staging)
+    private IO<(BakeResult Result, IO<Unit> Cleared)> Reconciled(BakeTarget target, Seq<(BakedObject Object, Func<Guid> Content)> found, EditTransaction staging)
         => (from record in BakeRecord.Read(target, Source)
             let standing = record.Standing(found)
             let gone = Traced.Filter(_ => Edited is StashOverwriteMode.Skip).ToSeq().Bind(source => record.Gone(new BakeKey(Process, source, -1, -1, -1), standing)).Strict()

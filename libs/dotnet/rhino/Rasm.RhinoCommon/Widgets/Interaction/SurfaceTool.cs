@@ -1,15 +1,12 @@
 using System.ComponentModel;
 using System.Drawing;
-using Eto.Forms;
 using Rasm.Editing;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rhino;
 using Rhino.ApplicationSettings;
-using Rhino.Commands;
 using Rhino.Input;
 using Rhino.UI;
 
@@ -55,12 +52,10 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
             from escaped in HeldKeys.Escaped.Within(_ => IO.lift(() => !surfaces.Abandoned() && IsIdle(doc)).Bind(ends => when(ends, ended).As()))
             select unit).OnMainThread;
 
-    private sealed class Surfaces(SurfaceTool tool, RhinoDoc doc)
-        : UserInterfaceControl(System.Drawing.Point.Empty, new Size((int)Screen.DisplayBounds.Width, (int)Screen.DisplayBounds.Height)) {
+    private sealed class Surfaces(SurfaceTool tool, RhinoDoc doc) : ViewControl<IO<Unit>> {
         private (PointF At, uint View, uint Projection) _site;
         private Option<FaceHit> _hovered;
         private Option<(FaceHit Hit, PointF At, bool Dragged)> _armed;
-        private Option<IO<Unit>> _submitted;
 
         internal bool Yields { get; set; }
 
@@ -112,20 +107,13 @@ public sealed record SurfaceTool(Func<FaceHit, bool> Accepts, Func<FaceHit, Held
             });
 
         protected override void OnMouseUp(MouseState mouse) {
-            _submitted = _armed.Bind(press => press.Dragged
+            Option<IO<Unit>> released = _armed.Bind(press => press.Dragged
                 ? Some(tool.Drag(press.Hit, Under(mouse), EditPhase.Commit).Ensuring(outcome => outcome.IsFail ? tool.Drag(press.Hit, None, EditPhase.Cancel) : unitIO))
                 : Conversions.Present(!Apart(press.At, mouse), HeldKeys.Read.Bind(keys => tool.Picked(press.Hit, keys))));
             _armed = None;
-            _ = _submitted.Iter(_ => RunCommand(mouse));
+            _ = released.Iter(work => Submit(mouse, work));
         }
 
-        protected override Result OnRunCommand(RhinoDoc document, RunMode mode, MouseState mouse) {
-            Option<IO<Unit>> submitted = _submitted;
-            _submitted = None;
-            return submitted.Match(
-                Some: static work => Session.Run(work).Match(Succ: static _ => Result.Success, Fail: static error =>
-                    error.IsCancellation || error.Only(RhinoReason.Declined) ? Result.Cancel : Result.Failure),
-                None: static () => Result.Nothing);
-        }
+        protected override IO<Unit> Ran(RhinoDoc document, IO<Unit> work) => work;
     }
 }

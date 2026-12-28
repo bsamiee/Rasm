@@ -33,8 +33,8 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     // --- [CODECS]
 
-    internal static Fin<QueuedJob> Decoded(WorkId id, JsonElement data, Option<JsonElement> checkpoint)
-        => RhinoJson.Decoded(nameof(QueuedJob), () => checkpoint.IfNone(data).Deserialize<QueuedJob>(s_options)).Map(job => job with { Id = id.To() });
+    internal static Fin<QueuedJob> Decoded(Guid id, JsonElement data, Option<JsonElement> checkpoint)
+        => RhinoJson.Decoded(nameof(QueuedJob), () => checkpoint.IfNone(data).Deserialize<QueuedJob>(s_options)).Map(job => job with { Id = id });
 
     internal static JsonElement Encoded(QueuedJob job) => JsonSerializer.SerializeToElement(job, s_options);
 
@@ -64,15 +64,15 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
            from folder in IO.lift(() => Directory.CreateDirectory(model.Folder.To()))
            from written in when(copied, doc.Write([new DocumentFile(model, ModelFormat.Default)], FileWriteMode.CreateNew).Map(unit)).As()
            from outcomes in Use(store => Enqueued(store, stated))
-               .Ensuring(result => unless(result.Exists(static rows => rows.Exists(static row => row is WriteOutcome<WorkId>.Created)), IO.lift(() => File.Delete(model.To()))).As())
-           select stated.Zip(outcomes).Map(static row => row.First with { Id = row.Second.Value.To() }).Strict();
+               .Ensuring(result => unless(result.Exists(static rows => rows.Exists(static row => row is WriteOutcome<Guid>.Created)), IO.lift(() => File.Delete(model.To()))).As())
+           select stated.Zip(outcomes).Map(static row => row.First with { Id = row.Second.Value }).Strict();
 
-    private IO<Seq<WriteOutcome<WorkId>>> Enqueued(Store store, Seq<QueuedJob> jobs)
-        => jobs.FoldM(Seq<WriteOutcome<WorkId>>(), (held, job) =>
+    private IO<Seq<WriteOutcome<Guid>>> Enqueued(Store store, Seq<QueuedJob> jobs)
+        => jobs.FoldM(Seq<WriteOutcome<Guid>>(), (held, job) =>
             store.Run(Work.Enqueue(Name, RenderProgram.Partition(job.Program, job.Version), Encoded(job), Codec, int.MaxValue, job.Priority,
                     Some(job.Delay + NodaTime.Duration.FromTicks(10L * held.Count)), job.Key.Map(static key => new Dedupe(key)))).Map(held.Add)
-            | @catch(error => held.Filter(static done => done is WriteOutcome<WorkId>.Created)
-                .IterM(done => store.Run(Work.Release(Name, done.Value, new ReleaseAction.Cancel())).Map(unit)) >> IO.fail<Seq<WriteOutcome<WorkId>>>(error))).Uninterrupted;
+            | @catch(error => held.Filter(static done => done is WriteOutcome<Guid>.Created)
+                .IterM(done => store.Run(Work.Release(Name, done.Value, new ReleaseAction.Cancel())).Map(unit)) >> IO.fail<Seq<WriteOutcome<Guid>>>(error))).Uninterrupted;
 
     // --- [READS]
 
@@ -96,7 +96,7 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
                 || job.Source.Bind(static path => Optional(RhinoDoc.FromFilePath(path.To()))),
         };
 
-    internal IO<Seq<WorkSummary>> Unfinished(Store store) => store.Run(Work.Inspect(Name, new WorkFilter(Statuses: [WorkStatus.Ready, WorkStatus.Leased])));
+    internal IO<Seq<WorkItem<Unit, Unit>>> Unfinished(Store store) => store.Run(Work.Inspect(Name, new WorkFilter(Status: [WorkStatus.Ready, WorkStatus.Leased])));
 
     public HostEvent<Unit> Changed(NodaTime.Duration interval)
         => new HostEvent<Unit>(Name, deliver => Scopes.Attached(
@@ -129,15 +129,15 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
     [Description("Puts the jobs before all others, in the order given")]
     public IO<bool> MoveToFront(params Seq<Guid> ids)
         => Use(store => Unfinished(store).Bind(open => {
-            int most = open.Filter(row => !ids.Exists(id => id == row.Id.To())).Fold(0, static (top, row) => int.Max(top, row.Priority));
-            return ids.Map((id, index) => (Row: open.Find(row => row.Id.To() == id), Priority: int.CreateSaturating((long)most + ids.Count - index)))
+            int most = open.Filter(row => !ids.Exists(id => id == row.Id)).Fold(0, static (top, row) => int.Max(top, row.Priority));
+            return ids.Map((id, index) => (Row: open.Find(row => row.Id == id), Priority: int.CreateSaturating((long)most + ids.Count - index)))
                 .MapM(next => next.Row.Match(
                     Some: row => store.Run(Work.Release(Name, row.Id, new ReleaseAction.Prioritize(next.Priority))),
                     None: static () => IO.pure(value: false)))
                 .Map(static moved => moved.ForAll(identity));
         }));
 
-    private IO<bool> Released(Guid id, ReleaseAction action) => IO.lift(WorkId.From(id)).Bind(job => Use(store => store.Run(Work.Release(Name, job, action))));
+    private IO<bool> Released(Guid id, ReleaseAction action) => Use(store => store.Run(Work.Release(Name, id, action)));
 
     public IO<Unit> Clear(NodaTime.Duration keep = default)
         => from before in Use(store => store.Run(Work.Inspect(Name, Codec, Codec)))
@@ -145,7 +145,7 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
            from after in Use(store => store.Run(Work.Inspect(Name, Codec, Codec)))
            let left = toHashSet(after.Map(static item => item.Id))
            let models = Submissions(after)
-           from tiles in before.Filter(item => !left.Contains(item.Id)).IterM(item => IO.lift(Tiles.Bind(folder => folder.Subfolder([NamePart.Create(item.Id.To().ToString("N"))]))).Bind(Removed))
+           from tiles in before.Filter(item => !left.Contains(item.Id)).IterM(item => IO.lift(Tiles.Bind(folder => folder.Subfolder([NamePart.Create(item.Id.ToString("N"))]))).Bind(Removed))
            from copies in toSeq(Submissions(before).Except(models)).IterM(submission => IO.lift(Model(submission)).Bind(static model => IO.lift(() => File.Delete(model.To()))))
            select unit;
 

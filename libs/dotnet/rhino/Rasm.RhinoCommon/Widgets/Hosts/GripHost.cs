@@ -1,10 +1,8 @@
 using Rasm.Editing;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
@@ -243,7 +241,7 @@ internal sealed class GripHost : CustomObjectGrips {
     private static IO<Candidate> Replaced<TState>(WidgetSource<TState>.State source, Store<TState> store, EditSamples edits, Func<bool> closing,
         object capture, RhinoObject owner, Seq<Sample> sampled) where TState : notnull {
         Candidate Made(GeometryBase shape, ObjectRevision origin, Option<TState> state, IO<Unit> write)
-            => new(shape, installed => source.Responses.GripPublication.Published(new GripInstallation<TState>(origin, installed, state),
+            => new(shape, installed => source.Responses.GripsMoved(new GripInstallation<TState>(origin, installed, state),
                 IO.lift(closing).Bind(closed => closed ? unitIO : write)));
 
         return (from eligible in IO.lift(Fault.Unless(!sampled.IsEmpty && Stock(owner), RhinoReason.Unsupported, owner.Id))
@@ -349,19 +347,4 @@ internal sealed class GripHost : CustomObjectGrips {
             (0, 0, var at) when at >= 0 && at < GripCount => Grip(at),
             _ => base.NeighborGrip(gripIndex, dr, ds, dt, wrap),
         };
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class SelectedGrips {
-    public static IO<Seq<Guid>> Morph(RhinoDoc doc, string name, SpaceMorph morph)
-        => IO.lift(() => Calls.Each(toSeq(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: true).OfType<GripObject>()
-                .DistinctBy(static grip => grip.RuntimeSerialNumber)), static (grip, _) => GripReference.InstalledOf(grip)
-                    .ToFin(Fault.Of(RhinoReason.Missing, grip.OwnerId))))
-            .Bind(installed => installed.IsEmpty ? IO.pure(Seq<Guid>()) : Grips.PublishMotion(doc, installed.Map<GripReference>(static row => row),
-                    morph, GripOrigin.Current, GripCommit.InPlace, name, new Redraw.AllViews(Deferred: true))
-                .Bind(static committed => IO.lift(committed.Value.Refusal.Match(
-                    Some: error => Fin.Fail<Seq<Guid>>(Fault.Of(RhinoReason.Declined, committed.Value, inner: error)),
-                    None: () => committed.Value.Updated))))
-            .OnMainThread;
 }

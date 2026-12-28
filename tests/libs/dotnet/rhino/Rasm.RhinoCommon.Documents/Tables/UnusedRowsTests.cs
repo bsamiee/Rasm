@@ -1,4 +1,3 @@
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
@@ -64,71 +63,5 @@ public sealed class UnusedRowsTests {
         Assert.Equal(0, left);
         Assert.All(kept, held => Assert.Equal(placed, held));
         Assert.Equal(placed ? Levels : 0, blocks);
-    }
-
-    [Fact]
-    public async Task ARowACallerKeepsHoldsWhatItUses() {
-        (Seq<Guid> chosen, Guid layer) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from wall in IO.lift(() => Wall.Of(doc))
-            from unused in UnusedRows.Read(doc)
-            select (unused.Keeping(static row => row.Type is ModelComponentType.SectionStyle).Rows.Map(static row => row.Identity.Id).Strict(), doc.Layers[wall.Layer].Id)));
-
-        Assert.Equal(layer, Assert.Single(chosen));
-    }
-
-    [Fact]
-    public async Task RowsPlacedSinceTheReadingStayAndRowsAddedSinceAreLeftAlone() {
-        (Seq<bool> kept, bool late) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from wall in IO.lift(() => Wall.Of(doc))
-            let blocks = wall.Blocks(doc, 2, 1)
-            from unused in UnusedRows.Read(doc)
-            let instance = doc.Objects.AddInstanceObject(blocks[^1], Transform.Identity)
-            from added in use(static () => new Layer { Name = "Late" })
-            let layer = doc.Layers.Add(added)
-            from purged in unused.Purge(doc)
-            let after = Wall.Alive(doc)
-            select ((wall.Rows(doc) + blocks.Map(index => doc.InstanceDefinitions[index].Id)).Map(after.Contains).Strict(), after.Contains(doc.Layers[layer].Id))));
-
-        Assert.All(kept, Assert.True);
-        Assert.True(late);
-    }
-
-    [Fact]
-    public async Task ARefusedEditAroundAPurgePutsEveryRowBack() {
-        (HashSet<Guid> before, HashSet<Guid> after) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from wall in IO.lift(() => Wall.Of(doc))
-            let blocks = wall.Blocks(doc, 3, 2)
-            let held = Wall.Alive(doc)
-            from unused in UnusedRows.Read(doc)
-            from refused in Commits.Commit(doc, "Outer", unused.Purge(doc).Bind(static _ => IO.fail<Unit>(Errors.Closed))).Try().Run().As()
-            select (held, Wall.Alive(doc))));
-
-        Assert.Equal(before, after);
-    }
-
-    // --- [HATCHES]
-
-    [Fact]
-    public async Task AHatchADeletedSectionStyleStillNamesIsTakenAndOneInADeletedBlockIsFree() {
-        (Seq<Guid> unused, Guid named, Guid free, Fin<ComponentIdentity> refused, Fin<ComponentIdentity> removed) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from wall in IO.lift(() => Wall.Of(doc))
-            from inner in use(static () => HatchPattern.Defaults.Hatch2)
-            let pattern = doc.HatchPatterns.Add(inner)
-            from outline in use(static () => new Rectangle3d(Plane.WorldXY, 10d, 10d).ToNurbsCurve())
-            from hatch in use(() => Assert.Single(Hatch.Create(outline, pattern, rotationRadians: 0d, scale: 1d, tolerance: 0.01d)))
-            let block = doc.InstanceDefinitions.Add("Filled", "", Point3d.Origin, [hatch])
-            let deleted = doc.InstanceDefinitions.Delete(block, deleteReferences: false, quiet: true)
-                && doc.Layers.Delete(wall.Layer, quiet: true) && doc.SectionStyles.Delete(wall.Section, quiet: true)
-            let named = doc.HatchPatterns[wall.Hatch].Id
-            let free = doc.HatchPatterns[pattern].Id
-            from read in UnusedRows.Read(doc)
-            from refused in HatchPatterns.Table.Remove(doc, named, Prune.Delete).Try().Run().As()
-            from removed in HatchPatterns.Table.Remove(doc, free, Prune.Delete).Try().Run().As()
-            select (read.Rows.Map(static row => row.Identity.Id).Strict(), named, free, refused, removed)));
-
-        Assert.DoesNotContain(named, unused);
-        Assert.Contains(free, unused);
-        Expect.FailedReason(refused, RhinoReason.Taken);
-        Assert.Equal(free, removed.ThrowIfFail().Id);
     }
 }

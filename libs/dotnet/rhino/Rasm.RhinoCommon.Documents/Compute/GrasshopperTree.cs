@@ -53,7 +53,7 @@ public sealed record GrasshopperTree {
             .Map(rows => new TreeWire(name, new OrderedDictionary<string, GrasshopperItem?[]>(rows.Map(static row => KeyValuePair.Create(row.Path, row.Items)), StringComparer.Ordinal)));
 
     internal static Fin<GrasshopperTree> Read(TreeWire wire)
-        => toSeq(wire.InnerTree).Traverse(static branch => toSeq(branch.Key.Trim('{', '}', ' ').Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        => toSeq(wire.InnerTree).Traverse(static branch => toSeq((branch.Key.Trim('{', '}', ' ') switch { [.. var ended, ';'] => ended, var open => open }).Split(';', StringSplitOptions.TrimEntries))
                 .Traverse(part => int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out int at) ? Fin.Succ(at) : Fault.Of(RhinoReason.Unqualified, branch.Key)).As()
                 .Map(path => (path.Strict(), toSeq(branch.Value).Map(static item => Optional<object>(item)))))
             .As().Map(static branches => new GrasshopperTree(branches));

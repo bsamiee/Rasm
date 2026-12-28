@@ -86,8 +86,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("How far the denoiser that draws this reads around a pixel, unset where a window cannot be cleaned on its own")]
     public Option<Func<GuidePrefilter, Fin<EffectReach>>> Denoiser { get; init; }
 
-    [Description("How far the renderer that draws this reads around a pixel of a filter it plans itself, unset where nothing tells")]
-    public Option<Func<ImageFilter, Fin<EffectReach>>> Reads { get; init; }
+    [Description("How far the renderer that draws this reads around a pixel in a step it plans itself, unset where nothing tells")]
+    public Option<Func<PictureStep, Fin<EffectReach>>> Reads { get; init; }
 
     [Description("Stream every seed of this drawing takes, which each kind of effect has for itself")]
     public uint Stream { get; init; }

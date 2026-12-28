@@ -161,7 +161,7 @@ internal sealed class Desktop : IDisposable {
                 _ = CommandReceipt(report);
                 return new FolderAddress(FolderPath.From(queue).ThrowIfFail())
                     .Use(IO.lift(TimeProvider.System.GetCurrentInstant),
-                        static store => store.Run(Work.Inspect("renders", s_record, s_record, new WorkFilter(Status: Some(WorkStatus.Completed)))))
+                        static store => store.Run(Work.Inspect("renders", s_record, s_record, new WorkFilter(Status: [WorkStatus.Completed]))))
                     .RunSafe()
                     .ToOption()
                     .Bind(static items => items.Head)

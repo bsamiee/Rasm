@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -9,57 +10,31 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("A number the viewport works out again in every frame from values, places on screen, the pointer and held keys")]
 public closed record Scalar {
-    public sealed record Constant(double Amount) : Scalar;
-
-    public sealed record Read(Bound Of, int Component) : Scalar {
+    internal sealed record Constant(double Amount) : Scalar;
+    internal sealed record Read(Bound Of, int Component) : Scalar {
         internal rhino_operation_kind Kind { get; init; } = rhino_operation_kind.component;
     }
-
-    public sealed record Placed(WidgetPart Of, int Axis) : Scalar;
-
-    public sealed record Projected(WidgetPart Of, int Axis) : Scalar;
-
-    public sealed record Pane(Key Owner, Key Control, UnitPoint At, int Axis) : Scalar;
-
-    public sealed record ViewportPoint(UnitPoint At, int Axis) : Scalar;
-
-    public sealed record PointAt(WidgetPart Of) : Scalar;
-
-    public sealed record Proximity(WidgetPart Of) : Scalar {
-        public Option<ScalarPoint> At { get; init; }
+    internal sealed record Placed(WidgetPart Of, int Axis) : Scalar;
+    internal sealed record Projected(WidgetPart Of, int Axis) : Scalar;
+    internal sealed record Pane(Key Owner, Key Control, UnitPoint At, int Axis) : Scalar;
+    internal sealed record ViewportPoint(UnitPoint At, int Axis) : Scalar;
+    internal sealed record PointAt(WidgetPart Of) : Scalar;
+    internal sealed record Proximity(WidgetPart Of) : Scalar {
+        internal Option<ScalarPoint> At { get; init; }
     }
+    internal sealed record State(WidgetPart Of, WidgetStyleState Test) : Scalar;
+    internal sealed record StateWeight(WidgetPart Of, params Seq<WidgetStyleState> States) : Scalar;
+    internal sealed record Seen(WidgetPart Of) : Scalar;
+    internal sealed record Taken(WidgetPart First, WidgetPart Second) : Scalar;
+    internal sealed record Applied(rhino_operation_kind Operation, Scalar Left, Scalar Right) : Scalar;
+    internal sealed record Uniform(rhino_operation_kind Kind, KeyModifiers Modifiers) : Scalar;
 
-    public sealed record State(WidgetPart Of) : Scalar {
-        internal Option<WidgetStyleState> Test { get; init; }
-    }
-
-    public sealed record StateWeight(WidgetPart Of, params Seq<WidgetStyleState> States) : Scalar;
-
-    public sealed record Seen(WidgetPart Of) : Scalar;
-
-    public sealed record Taken(WidgetPart First, WidgetPart Second) : Scalar;
-
-    public sealed record Applied : Scalar {
-        internal Applied(rhino_operation_kind operation, Scalar left, Scalar right) => (Operation, Left, Right) = (operation, left, right);
-
-        internal rhino_operation_kind Operation { get; }
-
-        internal Scalar Left { get; }
-
-        internal Scalar Right { get; }
-    }
-
-    public sealed record Uniform : Scalar {
-        internal Uniform(rhino_operation_kind kind, KeyModifiers modifiers) => (Kind, Modifiers) = (kind, modifiers);
-
-        internal rhino_operation_kind Kind { get; }
-
-        internal KeyModifiers Modifiers { get; }
-    }
-
+    [Description("Size at which the display mode of the viewport draws a point")]
     public static Scalar PointSize { get; } = new Uniform(rhino_operation_kind.point_size, KeyModifiers.None);
 
+    [Description("1 while every one of the keys is held, 0 otherwise")]
     public static Scalar Held(KeyModifiers modifiers) => new Uniform(rhino_operation_kind.modifier, modifiers);
 
     // --- [CONVERSIONS]
@@ -174,7 +149,7 @@ public closed record Scalar {
                 or rhino_operation_kind.state_weight => double.NaN,
         };
 
-    public double Value(ScalarScope scope) {
+    internal double Value(ScalarScope scope) {
         return Evaluate(this);
 
         double Evaluate(Scalar scalar, (Scalar? Source, double Value) known = default) => scalar switch {
@@ -189,9 +164,8 @@ public closed record Scalar {
                 Some: point => scope.ProximityAt(part, point.Value(scope)),
                 None: () => scope.Proximity(part)),
             PointAt { Of: var part } => scope.PointAt(part),
-            State { Of: var part, Test: var test } => test.Match(
-                Some: state => (state == WidgetStyleState.Hover || state == WidgetStyleState.Focused ? scope.In(part, state) : scope.Resolved(part) == test) ? 1d : 0d,
-                None: () => (double)scope.Resolved(part).Map(static state => state.Lowered).IfNone(rhino_style_state.idle)),
+            State { Of: var part, Test: var state } => (state == WidgetStyleState.Hover || state == WidgetStyleState.Focused
+                ? scope.In(part, state) : scope.Resolved(part) == Some(state)) ? 1d : 0d,
             StateWeight { Of: var part, States: var states } => states.Exists(state => state == WidgetStyleState.Focused
                 ? scope.In(part, state) : scope.Resolved(part) == Some(state)) ? 1d : 0d,
             Seen { Of: var part } => scope.Seen(part),
@@ -209,9 +183,8 @@ public closed record Scalar {
 }
 
 public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
+    [Description("A place over a control of the panel beside the widget, as far from the eye as the part that reads it")]
     public static ScalarPoint AtPane(Key pane, Key control, UnitPoint at) => new(new Scalar.Pane(pane, control, at, 0), new Scalar.Pane(pane, control, at, 1), new Scalar.Pane(pane, control, at, 2));
-
-    public static ScalarPoint AtViewport(UnitPoint at) => new(new Scalar.ViewportPoint(at, 0), new Scalar.ViewportPoint(at, 1), 0d);
 
     public static ScalarPoint Origin { get; } = Point3d.Origin;
 
@@ -227,9 +200,14 @@ public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
 
     public static ScalarPoint Polar(Plane plane, Scalar radius, Scalar angle) => ((ScalarPoint)plane.Origin).Around(plane, radius, angle);
 
+    [Description("Where a part stands, in the frame of the part that reads it")]
     public static ScalarPoint Of(WidgetPart part) => new(new Scalar.Placed(part, 0), new Scalar.Placed(part, 1), new Scalar.Placed(part, 2));
 
+    [Description("Where a part stands on screen, in points from the top left of the viewport")]
     public static ScalarPoint OnScreen(WidgetPart part) => new(new Scalar.Projected(part, 0), new Scalar.Projected(part, 1), 0d);
+
+    [Description("Where a share of the viewport lies on screen, in points from its top left. The last corner gives its size")]
+    public static ScalarPoint OnScreen(UnitPoint at) => new(new Scalar.ViewportPoint(at, 0), new Scalar.ViewportPoint(at, 1), 0d);
 
     public ScalarPoint Offset(Plane axes, Scalar x, Scalar y) => Offset(axes, x, y, 0d);
 
@@ -245,33 +223,28 @@ public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
 
     public Scalar Distance(ScalarPoint other) => ((other.X - X).Power(2d) + (other.Y - Y).Power(2d) + (other.Z - Z).Power(2d)).Power(0.5d);
 
-    public Point3d Value(ScalarScope scope) => new(X.Value(scope), Y.Value(scope), Z.Value(scope));
+    internal Point3d Value(ScalarScope scope) => new(X.Value(scope), Y.Value(scope), Z.Value(scope));
 }
 
-public sealed record ScalarScope(Func<Bound, int, double> Component, Func<ScalarScope, WidgetPart, int, double> Placed,
+internal sealed record ScalarScope(Func<Bound, int, double> Component, Func<ScalarScope, WidgetPart, int, double> Placed,
     Func<WidgetPart, WidgetStyleState, bool> In, Func<KeyModifiers> Held, double PointSize) {
     private static readonly Seq<WidgetStyleState> s_precedence = [
         WidgetStyleState.Disabled, WidgetStyleState.Faulted, WidgetStyleState.Pressed, WidgetStyleState.Selected, WidgetStyleState.Hover,
     ];
 
-    public Func<Bound, int, double> InitialComponent { get => field ?? Component; init; }
-    public Func<Bound, int, double> RequestedComponent { get => field ?? Component; init; }
-    public Option<(double Value, ReadoutFormat Format)> Displacement { get; init; }
-    public Func<Key, Key, UnitPoint, Point3d> Control { get; init; } = static (_, _, _) => Point3d.Unset;
-    public Func<UnitPoint, Point2d> Viewport { get; init; } = static _ => Point2d.Unset;
-    public Func<WidgetPart, double> Proximity { get; init; } = static _ => double.MaxValue;
+    internal Func<Bound, int, double> InitialComponent { get => field ?? Component; init; }
+    internal Func<Bound, int, double> RequestedComponent { get => field ?? Component; init; }
+    internal Option<(double Value, ReadoutFormat Format)> Displacement { get; init; }
+    internal Func<Key, Key, UnitPoint, Point3d> Control { get; init; } = static (_, _, _) => Point3d.Unset;
+    internal Func<UnitPoint, Point2d> Viewport { get; init; } = static _ => Point2d.Unset;
+    internal Func<WidgetPart, double> Proximity { get; init; } = static _ => double.MaxValue;
+    internal Func<WidgetPart, Point3d, double> ProximityAt { get; init; } = static (_, _) => double.MaxValue;
+    internal Func<WidgetPart, double> PointAt { get; init; } = static _ => 0d;
+    internal Func<WidgetPart, int, double> Projected { get; init; } = static (_, _) => 0d;
+    internal Func<WidgetPart, double> Seen { get; init; } = static _ => 1d;
+    internal Func<WidgetPart, WidgetPart, double> Taken { get; init; } = static (_, _) => 0d;
 
-    public Func<WidgetPart, Point3d, double> ProximityAt { get; init; } = static (_, _) => double.MaxValue;
-
-    public Func<WidgetPart, double> PointAt { get; init; } = static _ => 0d;
-
-    public Func<WidgetPart, int, double> Projected { get; init; } = static (_, _) => 0d;
-
-    public Func<WidgetPart, double> Seen { get; init; } = static _ => 1d;
-
-    public Func<WidgetPart, WidgetPart, double> Taken { get; init; } = static (_, _) => 0d;
-
-    public static ScalarScope Still { get; } = Resting(static (_, _) => false, static () => KeyModifiers.None, 1d);
+    internal static ScalarScope Still { get; } = Resting(static (_, _) => false, static () => KeyModifiers.None, 1d);
 
     internal double Read(Scalar.Read read)
         => (read switch {

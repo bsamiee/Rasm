@@ -30,10 +30,6 @@ namespace Rasm.Grasshopper.Solutions;
 
 internal enum BakeFate { Kept, Written, LeftAlone, Detached }
 
-internal sealed record BakedTrace(BakeDataState State, BakeKey Key, Guid Id, Func<Guid> Content) {
-    internal Option<BakedTrace> Known => Conversions.Present(State is BakeDataState.Valid or BakeDataState.Expired, this);
-}
-
 internal sealed record BakePiece(ModelPart Part, GeometryBase Geometry, ObjectAttributes Attributes, Guid Shape, Guid Dress, ObjectMode Mode) {
     public Seq<(ComponentIndex Face, Guid Material)> Faces { get; init; }
     public Seq<MaterialPlacement> Layouts { get; init; }
@@ -75,11 +71,11 @@ internal sealed record BakeRecord {
 
     // --- [OBJECTS]
 
-    internal Seq<BakedObject> Standing(Seq<BakedTrace> found) {
+    internal Seq<BakedObject> Standing(Seq<(BakedObject Object, Func<Guid> Content)> found) {
         HashMap<Guid, Row> rows = toHashMap(Objects.Map(static row => (row.Id, row)));
-        return found.Map(trace => rows.Find(trace.Id).Match(
-            Some: row => row.At(trace.Key, row.Content.Stored == trace.Content() ? BakeDataState.Valid : BakeDataState.Expired),
-            None: () => new BakedObject(trace.Key, trace.Id, trace.State, None, None))).Strict();
+        return found.Map(held => rows.Find(held.Object.Id).Match(
+            Some: row => row.At(held.Object.Key, row.Content.Stored == held.Content() ? BakeDataState.Valid : BakeDataState.Expired),
+            None: () => held.Object)).Strict();
     }
 
     internal Seq<BakedObject> Gone(BakeKey process, Seq<BakedObject> standing) {

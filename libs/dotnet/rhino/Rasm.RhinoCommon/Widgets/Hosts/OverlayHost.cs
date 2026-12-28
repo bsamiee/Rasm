@@ -1,7 +1,6 @@
 using System.Drawing;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
-using Eto.Forms;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Display.Drawing;
@@ -19,7 +18,6 @@ using Rasm.Skia.Input;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;
-using Rhino.Commands;
 using Rhino.Display;
 using Rhino.UI;
 using Wacton.Unicolour;
@@ -227,13 +225,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             from installed in _current.SwapIO(_ => frame)
             from accepted in IO.lift(() => _adopted(defined.Widget, defined.State))
             from published in _cameras.Unserved(painted.Pictures)
-            let images = toHashSet(painted.Widget.Parts.Bind(static part => part.Primitives.Choose(static primitive => primitive switch {
-                Primitive.Image { Of: var image } => Some(image),
-                Primitive.Inset.Pixels { Picture: var image } => Some<DisplayImage>(image),
-                Primitive.Geometry or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Samples or Primitive.Ruler
-                    or Primitive.Shape or Primitive.Label or Primitive.Field or Primitive.Burst or Primitive.Inset.Model
-                    or Primitive.Inset.Texture or Primitive.Painting or Primitive.Object or Primitive.Grip or CameraPicture => None,
-            })))
+            let images = toHashSet(painted.Widget.Parts.Bind(static part => part.Primitives.Bind(static primitive => primitive.Images)))
             from retired in IO.lift(() => toSeq(_bitmaps.Keys).Filter(asset => asset.Asset.Source is { } image && !images.Contains(image))
                 .Strict().Iter(asset => ignore(_bitmaps.TryRemove(asset))))
             from reconciled in Reconciled
@@ -404,10 +396,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     // --- [OBJECTS]
 
-    private sealed class PartControl(OverlayHost<TState> host)
-        : UserInterfaceControl(System.Drawing.Point.Empty, new Size((int)Screen.DisplayBounds.Width, (int)Screen.DisplayBounds.Height)) {
+    private sealed class PartControl(OverlayHost<TState> host) : ViewControl<(Contact Contact, Activation Activation)> {
         private Option<(Contact Contact, Activation Activation)> _armed;
-        private Option<(Contact Contact, Activation Activation)> _submitted;
         private Option<(uint View, PointF At)> _sampled;
 
         private static bool Takes(WidgetPart part, MouseButton button) => button switch {
@@ -428,8 +418,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         }
 
         internal bool Disarm(Func<Contact, bool> matches) {
-            (bool armed, bool submitted) = (_armed.Exists(press => matches(press.Contact)), _submitted.Exists(press => matches(press.Contact)));
-            (_armed, _submitted) = (armed ? None : _armed, submitted ? None : _submitted);
+            (bool armed, bool submitted) = (_armed.Exists(press => matches(press.Contact)), Submitted.Exists(press => matches(press.Contact)));
+            (_armed, Submitted) = (armed ? None : _armed, submitted ? None : Submitted);
             return armed || submitted;
         }
 
@@ -474,19 +464,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             down.Bind(press => Over(mouse, press)).Iter(press => Submit(mouse, press));
         }
 
-        private Unit Submit(MouseState mouse, (Contact Contact, Activation Activation) ticket) {
-            _submitted = Some(ticket);
-            RunCommand(mouse);
-            return unit;
-        }
-
-        protected override Result OnRunCommand(RhinoDoc doc, RunMode mode, MouseState mouse) {
-            Option<(Contact Contact, Activation Activation)> submitted = _submitted;
-            _submitted = None;
-            return submitted.Filter(ticket => host.Eligible(doc, ticket.Contact)).Match(
-                Some: ticket => Session.Run(host.RunAccepted(doc, ticket.Contact, ticket.Activation)).Match(Succ: static _ => Result.Success,
-                    Fail: static error => error.IsCancellation || error.Only(RhinoReason.Declined) ? Result.Cancel : Result.Failure),
-                None: static () => Result.Nothing);
-        }
+        protected override IO<Unit> Ran(RhinoDoc doc, (Contact Contact, Activation Activation) work)
+            => IO.lift(() => Fault.Unless(host.Eligible(doc, work.Contact), RhinoReason.Declined, work.Contact.Site.Id))
+                .Bind(_ => host.RunAccepted(doc, work.Contact, work.Activation));
     }
 }

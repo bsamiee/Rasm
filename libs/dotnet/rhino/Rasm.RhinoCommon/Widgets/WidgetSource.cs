@@ -92,7 +92,7 @@ public static class WidgetSource {
                     Responses = new() {
                         Replaced = Some<Func<TState, Fidelity, IO<RhinoObject>>>((state, fidelity) =>
                             objects.Construct(doc, state, Some(fidelity)).Bind(made => pending.SwapIO(_ => Some(made.RuntimeSerialNumber)).Map(_ => made))),
-                        GripPublication = new GripStatePublication<TState>.Installed(edit => IO.lift(() => ignore(Installed(edit.Installed.RuntimeSerialNumber)))),
+                        GripsMoved = (moved, _) => IO.lift(() => ignore(Installed(moved.Installed.RuntimeSerialNumber))),
                     },
                 };
 

@@ -1,11 +1,7 @@
-using System.ComponentModel;
 using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using CoreGraphics;
 using ObjCRuntime;
-using Rasm.Imaging.Color;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using SkiaSharp;
 
@@ -14,13 +10,6 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class BitmapImages {
-    [Description("A picture as a screen shows it. What is brighter than white keeps its value")]
-    public static Fin<SKImage> Of(PixelFrame picture)
-        => picture.Straight.Converted(ColorEncoding.Srgb).Bind(static shown => {
-            SKImageInfo info = new(shown.Size.Width, shown.Size.Height, SKColorType.RgbaF32, SKAlphaType.Unpremul, SKColorSpace.CreateSrgb());
-            return Optional(SKImage.FromPixelCopy(info, MemoryMarshal.AsBytes(shown.Block), info.RowBytes)).ToFin(Fault.Of(RhinoReason.Unreadable, shown.Size));
-        });
-
     public static IO<SKImage> Of(System.Drawing.Bitmap bitmap)
         => OperatingSystem.IsMacOS() ? OnMac(bitmap)
             : (from rows in use(IO.lift(() => bitmap.LockBits(new System.Drawing.Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.ReadOnly,
