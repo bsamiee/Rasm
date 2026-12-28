@@ -437,7 +437,7 @@ auto listed_tiles(const shading_ornament_design& design) -> std::expected<std::v
     const auto corners = borrowed(design.corners.first, design.corners.count);
     const auto tiles = borrowed(design.tiles.first, design.tiles.count);
     std::vector<std::size_t> past(tiles.size());
-    std::transform_inclusive_scan(tiles.begin(), tiles.end(), past.begin(), std::plus{}, [](const shading_ornament_tile& tile) static { return std::size_t{tile.corners}; });
+    std::transform_inclusive_scan(tiles.begin(), tiles.end(), past.begin(), std::plus{}, [](const shading_ornament_tile& tile) static { return std::size_t{tile.corners}; }, 0UZ);
     const auto numbers = std::views::indices(tiles.size());
     const auto broken = std::ranges::find_if(numbers, [&](std::size_t index) { return tiles[index].corners < 3U || past[index] > corners.size(); });
     const auto listed = [&] {
