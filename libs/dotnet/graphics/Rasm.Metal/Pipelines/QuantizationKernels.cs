@@ -108,7 +108,7 @@ internal static class QuantizationKernels {
             DitherPattern.Noise { Tile: var tile } => tile.Map(static held => new Dither_parameters { source = Threshold_code.masks, frames = (uint)held.Mask.Frames })
                 .IfNone(new Dither_parameters { source = Threshold_code.white }),
             DitherPattern.Diffusion => default,
-        }) with { period = period, cell = 1f, first_column = first.X, first_row = first.Y };
+        }) with { period = period, cell = 1f, origin = first.Parameters() };
 
     private static Fin<PixelFrame> Screen(DitherPattern.Ordered pattern)
         => s_screens.GetValue(pattern, static held => PixelFrame.Row([.. held.Thresholds.ToArray().Cast<float>().Select(Vector4.CreateScalar)], new PixelContent.Values(), held.Thresholds.Width));
