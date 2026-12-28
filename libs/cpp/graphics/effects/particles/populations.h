@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/camera/aperture.h"
-#include "graphics/imaging/patterns/shapes.h"
+#include "graphics/imaging/patterns/shape_layers.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"

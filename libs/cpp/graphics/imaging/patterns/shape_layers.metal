@@ -4,7 +4,7 @@
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
-#include "shapes.h"
+#include "shape_layers.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
