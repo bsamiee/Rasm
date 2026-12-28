@@ -602,7 +602,6 @@ Eleven measures of `appearance` together agree with a blind eye ranking in 72 pe
 What each tool gives today:
 - `scene.py`: values not finite, outside limits, black or flat, mean color at 0.25, 1 and 4 mm a texel (limit 0.03) and flicker (limit 0.01)
 - `analysis/texture.py` of `rasm-rasters`: twelve measures, each over what tells two crops of the reference apart
-- `close/measure.py`: sharpness, tone, hue spread and roughness spread of the sets, in `close/measured.json`
 
 What is missing: macro photographs with a known width for `loupe` and `microscope`.
 

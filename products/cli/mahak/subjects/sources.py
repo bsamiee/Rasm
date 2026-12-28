@@ -12,7 +12,7 @@ import msgspec
 
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.views.frames import Frame
+from rasm.mahak.views.frames import Frame, spanned
 from rasm.mahak.views.shots import Scale
 from rasm.rasters.files.clips import Clip
 from rasm.records.faults import Outcome
@@ -150,11 +150,10 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
         known = {Scale.STATED: "", Scale.ESTIMATED: "estimated from the focus distance", Scale.ASSUMED: "assumed"}
         filmed = first.suffix.lower() in Clip.suffixes
         kind = "clip" if self.provenance.route is Route.PICTURE and filmed else self.provenance.route
-        widths = sorted(frame.width for frame in held if frame.width is not None)
         grounds = Counter(filter(None, (known[frame.scale] if frame.width is not None else unknown if medium is None or medium.scaled else "" for frame in held)))
         return ", ".join((
             f"clip of {len(files)} pictures from {first.name}" if held[0].index is not None and not filmed else f"{kind} {first.name}{f' and {len(files) - 1} more' if len(files) > 1 else ''}",
-            *(f"{' to '.join(dict.fromkeys(f'{width:.3g}' for width in (widths[0], widths[-1])))} m across" for _ in widths[:1]),
+            *filter(None, (spanned(held),)),
             *(ground if count == len(files) else f"{count} {ground}" for ground, count in grounds.items()),
             *(f"showing {', '.join(views)}" for views in (dict.fromkeys("/".join(frame.names) for frame in held if frame.view is not None),) if views),
             *filter(None, (settings.get("exposures"),)),
