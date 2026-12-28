@@ -6,5 +6,57 @@
         "source": "Jute-backed sheet with wood flour and cork in oxidized linseed oil and resin. Light household dust after about eleven days.",
         "formed": [{ "chain": "linoleum_sheet" }, { "stage": "material_dust", "base": "household", "years": 0.031, "up": [0, 0, 1] }]
     },
-    { "name": "polyhaven-old-linoleum-flooring-01", "reference": "Old Linoleum Flooring 01_Poly Haven", "width": 1.9900001287460327, "source": "Pressed ochre octagons with worn traffic lanes and darker sheltered areas.", "formed": [{ "chain": "linoleum_tiles" }] }
+    {
+        "name": "polyhaven-old-linoleum-flooring-01",
+        "reference": "Old Linoleum Flooring 01_Poly Haven",
+        "width": 1.9900001287460327,
+        "source": "Pressed ochre octagons with worn traffic lanes and darker sheltered areas.",
+        "formed": [
+            { "stage": "material_units", "base": "wall_tile", "size": [0.166, 0.166], "joint": [0.0015, 0.0015], "depth": 0.0002, "bond": "octagon", "tolerance": { "thickness": 0 } },
+            { "stage": "material_weave", "base": "hessian" },
+            {
+                "stage": "material_layer",
+                "base": "calendered",
+                "with": [
+                    { "stage": "material_mix", "base": "ochre_linoleum" },
+                    { "stage": "material_marks", "base": "vdi_18" }
+                ]
+            },
+            {
+                "stage": "material_fading",
+                "base": "drying_oil",
+                "years": 15,
+                "hidden": {
+                    "field": "covered",
+                    "knots": [
+                        [0, 0.46],
+                        [0.52, 0.07],
+                        [1.36, 0.01],
+                        [1.99, 0.41]
+                    ],
+                    "blend": "smooth"
+                }
+            },
+            {
+                "stage": "material_abrasion",
+                "base": "trodden",
+                "years": 15,
+                "passes": [{ "base": "foot_traffic", "tool": { "removal": 0.000018 }, "roughness": 0.28 }],
+                "load": {
+                    "field": "covered",
+                    "knots": [
+                        [0, 0.41],
+                        [0.53, 0.87],
+                        [1.36, 0.97],
+                        [1.99, 0.36]
+                    ],
+                    "blend": "smooth"
+                }
+            },
+            { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.28, "length": 0.085, "depth": 0.0013, "aperture": 0.00014, "segment": 0.016, "seed": 9 } },
+            { "stage": "material_scratches", "base": "nicks" },
+            { "stage": "material_scratches", "base": "hairlines" }
+        ],
+        "fields": { "covered": { "stage": "field_ramp", "start": [0, 0, 0], "end": [1.99, 0, 0], "past": "held" } }
+    }
 ]

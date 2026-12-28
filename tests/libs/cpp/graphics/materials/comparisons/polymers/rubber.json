@@ -4,34 +4,33 @@
         "reference": "Industrial Rubber Studded Flooring_12993_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_compound", "base": "natural_rubber", "body": { "color": [0.062, 0.06, 0.059], "roughness": 0.6 } },
+            { "stage": "material_compound", "base": "natural_rubber", "body": { "color": [0.062, 0.06, 0.059], "roughness": 0.84 } },
             { "stage": "material_marks", "base": "vdi_36" },
-            { "stage": "material_stamping", "base": "studs" },
-            { "stage": "material_bloom", "base": "wax", "name": "wax" },
-            { "stage": "material_dust", "base": "household", "years": 0.146, "up": [0.0, 0.0, 1.0] }
+            { "stage": "material_stamping", "base": "studs", "gauge": 0.0032 },
+            { "stage": "material_bloom", "base": "wax", "name": "wax", "cover": 0.002 },
+            { "stage": "material_dust", "base": "household", "years": 0.016, "up": [0, 0, 1] }
         ]
     },
     {
         "name": "epdm-poured",
         "reference": "Poured EPDM Rubber Sports Surface, Brick Red_8561_Poliigon",
-        "width": 2.5,
+        "width": 1.2,
         "formed": [
-            { "stage": "material_compound", "base": "epdm_red", "body": { "color": [0.124, 0.041, 0.027] } },
-            { "stage": "material_mix", "base": "sports_floor" },
-            { "stage": "material_marks", "base": "vdi_36" }
+            { "stage": "material_compound", "base": "epdm_red", "body": { "color": [0.124, 0.041, 0.027], "roughness": 0.92 } },
+            { "stage": "material_mix", "base": "sports_floor", "exposure": { "recess": 0.001 } },
+            { "stage": "material_marks", "base": "vdi_45", "size": 0.0025 }
         ]
     },
     {
         "name": "polyhaven-rubber-tiles",
         "reference": "Rubber Tiles_Poly Haven",
-        "width": 2.0,
+        "width": 2,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "size": [0.498, 0.498], "joint": [0.002, 0.002], "depth": 0.004, "angle": 1.5708, "bond": "running", "tolerance": { "shift": [0.0008, 0.0008], "thickness": 0.0004 }, "edge": { "width": 0.002, "depth": 0.0008 } },
-            { "stage": "material_compound", "base": "natural_rubber", "body": { "color": [0.014, 0.015, 0.018], "roughness": 0.55 } },
-            { "stage": "material_marks", "base": "vdi_24" },
-            { "stage": "material_scratches", "base": "nicks", "filling": 0.6 },
-            { "stage": "material_scratches", "base": "hairlines" },
-            { "stage": "material_bloom", "base": "wax", "cover": 0.12 }
+            { "stage": "material_units", "base": "wall_tile", "size": [0.498, 0.498], "joint": [0.002, 0.002], "depth": 0.007, "angle": 1.5708, "bond": "running", "tolerance": { "shift": [0.0008, 0.0008], "thickness": 0.0004 }, "edge": { "width": 0.0029, "depth": 0.0026 } },
+            { "stage": "material_compound", "base": "natural_rubber", "body": { "color": [0.014, 0.015, 0.018], "roughness": 0.69 } },
+            { "stage": "material_marks", "base": "vdi_45" },
+            { "stage": "material_scratches", "base": "nicks", "filling": 0.6, "strokes": { "density": 0.001 } },
+            { "stage": "material_scratches", "base": "hairlines", "strokes": { "density": 0.002 } }
         ]
     },
     {
@@ -39,17 +38,21 @@
         "reference": "Rubber 004_ambientCG#procedural",
         "width": 0.75,
         "formed": [
-            { "stage": "material_compound", "base": "epdm_red", "body": { "color": [0.022, 0.024, 0.031], "roughness": 0.45 } },
+            { "stage": "material_compound", "base": "epdm_red", "body": { "color": [0.022, 0.024, 0.031], "roughness": 0.63 } },
             {
                 "stage": "material_mix",
                 "base": "sports_floor",
                 "aggregate": {
-                    "packing": { "grading": { "sieves": [{ "opening": 0.0018 }, { "opening": 0.0005 }] } },
-                    "parts": [{ "share": 0.4 }, { "name": "black", "kind": { "body": { "color": [0.012, 0.012, 0.014] } }, "share": 0.35 }, { "name": "slate", "kind": { "body": { "color": [0.034, 0.038, 0.055] } }, "share": 0.2 }, { "name": "gray", "kind": { "body": { "color": [0.05, 0.055, 0.07] } }, "share": 0.05 }]
+                    "parts": [
+                        { "name": "charcoal", "kind": { "body": { "base": "epdm_red", "color": [0.018, 0.02, 0.024], "roughness": 0.67 } }, "share": 0.4 },
+                        { "name": "black", "kind": { "body": { "color": [0.012, 0.012, 0.014], "roughness": 0.67, "base": "epdm_red" } }, "share": 0.35 },
+                        { "name": "slate", "kind": { "body": { "color": [0.034, 0.038, 0.055], "roughness": 0.67, "base": "epdm_red" } }, "share": 0.2 },
+                        { "name": "gray", "kind": { "body": { "color": [0.05, 0.055, 0.07], "roughness": 0.67, "base": "epdm_red" } }, "share": 0.05 }
+                    ]
                 },
-                "exposure": { "recess": 0.0003 }
+                "exposure": { "recess": 0.00052 }
             },
-            { "stage": "material_marks", "base": "vdi_36" }
+            { "stage": "material_marks", "base": "vdi_45", "size": 0.0027, "depth": -0.26 }
         ]
     },
     {
@@ -57,12 +60,11 @@
         "reference": "Zigzag Tread Rubber Tire_12034_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_compound", "base": "styrene_butadiene", "body": { "color": [0.0105, 0.012, 0.013] } },
+            { "stage": "material_compound", "base": "styrene_butadiene", "body": { "color": [0.0105, 0.012, 0.013], "roughness": 0.84 } },
             { "stage": "material_marks", "base": "vdi_30" },
             { "stage": "material_stamping", "base": "vent_hairs" },
-            { "stage": "material_tread_face", "base": "road" },
-            { "stage": "material_tread_face", "base": "sipes", "name": "sipes" },
-            { "stage": "material_bloom", "base": "wax", "name": "wax" }
+            { "stage": "material_tread_face", "base": "road", "tread": { "spacing": 0.1, "depth": 0.0038, "draft": 0.002, "period": 0.102, "width": [0.004, 0.01], "notch": 0.003 } },
+            { "stage": "material_bloom", "base": "wax", "name": "wax", "cover": 0.04 }
         ]
     }
 ]

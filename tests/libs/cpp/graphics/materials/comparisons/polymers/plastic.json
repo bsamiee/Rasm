@@ -4,9 +4,9 @@
         "reference": "Dimpled Plastic_8469_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_compound", "base": "polyethylene_black", "body": { "color": [0.016, 0.016, 0.016], "roughness": 0.3 } },
+            { "stage": "material_compound", "base": "polyethylene_black", "body": { "color": [0.016, 0.016, 0.016], "roughness": 0.5 } },
             { "stage": "material_marks", "base": "vdi_18" },
-            { "stage": "material_stamping", "base": "dimples" }
+            { "stage": "material_stamping", "base": "dimples", "gauge": 0.00059, "shapes": { "rows": { "spacing": [0.0025, 0.0025] } } }
         ]
     },
     {
@@ -14,8 +14,8 @@
         "reference": "Dry Blast Mold Plastic, Black_7495_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_compound", "base": "abs_black", "body": { "color": [0.057, 0.057, 0.056] } },
-            { "stage": "material_marks", "base": "vdi_24" }
+            { "stage": "material_compound", "base": "abs_black", "body": { "color": [0.057, 0.057, 0.056], "roughness": 0.6 } },
+            { "stage": "material_marks", "base": "vdi_45" }
         ]
     },
     {
@@ -25,19 +25,19 @@
         "formed": [
             { "stage": "material_compound", "base": "abs_white", "body": { "color": [0.366, 0.385, 0.407], "roughness": 0.33 } },
             { "stage": "material_marks", "base": "vdi_12" },
-            { "stage": "material_scratches", "strokes": { "length": 0.03, "length_spread": 1.5, "width": 5e-5, "density": 0.03, "density_spread": 4.0, "curvature_spread": 18.0, "orientation_spread": 0.9 } },
-            { "stage": "material_scratches", "lay": { "direction": 1.1 }, "strokes": { "length": 0.03, "density": 0.02, "density_spread": 5.0, "curvature_spread": 14.0, "orientation_spread": 0.5 } },
+            { "stage": "material_scratches", "strokes": { "length": 0.03, "length_spread": 1.5, "width": 0.000185, "density": 0.03, "density_spread": 4, "curvature_spread": 18, "orientation_spread": 0.9, "depth": -0.000035 } },
+            { "stage": "material_scratches", "lay": { "direction": 1.1 }, "strokes": { "length": 0.03, "density": 0.02, "density_spread": 5, "curvature_spread": 14, "orientation_spread": 0.5, "width": 0.000112, "depth": -0.000035 } },
             { "stage": "material_bloom", "base": "rubbed", "name": "rubbed" }
         ]
     },
     {
         "name": "ambientcg-sponge-001",
         "reference": "Sponge 001_ambientCG#procedural",
-        "width": 0.1,
+        "width": 0.19,
         "formed": [
-            { "stage": "material_compound", "base": "cellulose", "body": { "color": [0.459, 0.268, 0.018] } },
-            { "stage": "material_foaming", "base": "cellulose_sponge" },
-            { "stage": "material_marks", "base": "vdi_45" }
+            { "stage": "material_compound", "base": "cellulose", "body": { "color": [0.52, 0.317, 0.025] } },
+            { "stage": "material_foaming", "base": "cellulose_sponge", "size": 0.00052, "depth": 0.82, "stretch": 1.23, "turn": 0.6, "wall": 0.31, "glow": 0.69 },
+            { "stage": "material_marks", "base": "vdi_45", "size": 0.0011, "depth": -0.31 }
         ]
     },
     {
@@ -47,8 +47,8 @@
         "formed": [
             { "stage": "material_compound", "base": "abs_white", "body": { "color": [0.387, 0.387, 0.387], "roughness": 0.2 } },
             { "stage": "material_marks", "base": "vdi_12" },
-            { "stage": "material_scratches", "base": "nicks", "name": "nicks" },
-            { "stage": "material_scratches", "base": "hairlines", "name": "hairlines" },
+            { "stage": "material_scratches", "base": "nicks", "name": "nicks", "strokes": { "width": 0.000185, "depth": -0.000035 } },
+            { "stage": "material_scratches", "base": "hairlines", "name": "hairlines", "strokes": { "width": 0.000112, "depth": -0.000035 } },
             { "stage": "material_bloom", "base": "rubbed", "name": "rubbed" }
         ]
     },
@@ -58,8 +58,17 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_compound", "base": "polyethylene", "body": { "color": [0.537, 0.513, 0.526] } },
-            { "stage": "material_stamping", "base": "bubbles" },
-            { "stage": "material_tread_face", "base": "film_seals" }
+            { "stage": "material_tread_face", "base": "film_seals", "tread": { "depth": 0.00026, "spacing": 0.02757 } },
+            {
+                "stage": "material_stamping",
+                "base": "bubbles",
+                "section": { "corners": [{ "place": -4.4, "height": 0.48, "radius": 1.9 }, { "place": -2.85, "height": 1, "radius": 2 }, { "radius": 0.66 }] },
+                "gauge": 0.00104,
+                "facets": 0,
+                "failing": 0.6,
+                "slump": 0.46,
+                "shapes": { "rows": { "spacing": [0.0107, 0.00919], "stray": 0.00028 }, "extent": [0.0107, 0.0107], "corner": 0.00535, "raggedness": 0.000085 }
+            }
         ]
     },
     {
@@ -70,14 +79,24 @@
             {
                 "stage": "material_solid",
                 "base": "resin",
-                "matrix": { "absorption": [9000, 2200, 420], "scattering": [2600, 2600, 2600], "ior": 1.49 },
-                "zoning": { "second": { "absorption": [1500, 700, 260], "scattering": [6000, 6000, 6000], "ior": 1.49 }, "share": 0.35, "content": { "clouds": { "size": 0.012, "stretch": 1.0, "contrast": 2.6, "hurst": 0.25 } } },
-                "inclusions": [{ "bodies": { "volume": 0.0 } }, { "bodies": { "volume": 0.0 } }],
-                "cords": { "amplitude": 0.0 },
-                "faces": [{ "swell": { "amplitude": 0.0 }, "roughness": 0.48 }, { "swell": { "amplitude": 0.0 } }],
+                "matrix": { "absorption": [10400, 1310, 142], "scattering": [1900, 2200, 3800], "ior": 1.49 },
+                "zoning": { "second": { "absorption": [1500, 700, 260], "scattering": [6000, 6000, 6000], "ior": 1.49 }, "share": 0.25, "content": { "clouds": { "size": 0.035, "stretch": 1, "contrast": 1.6, "hurst": 0.25 } } },
+                "inclusions": [{ "bodies": { "volume": 0 } }, { "bodies": { "volume": 0 } }],
+                "cords": { "amplitude": 0 },
+                "faces": [{ "swell": { "amplitude": 0 }, "roughness": 0.48 }, { "swell": { "amplitude": 0 } }],
                 "thickness": 0.012
             }
         ]
     },
-    { "name": "polyhaven-polystyrene", "reference": "Polystyrene_Poly Haven", "width": 1.5, "formed": [{ "chain": "expanded_polystyrene" }] }
+    {
+        "name": "polyhaven-polystyrene",
+        "reference": "Polystyrene_Poly Haven",
+        "width": 0.72,
+        "formed": [
+            { "stage": "material_compound", "base": "polystyrene" },
+            { "stage": "material_mix", "base": "expanded_beads", "aggregate": { "parts": { "bead": { "kind": { "body": { "color": [0.74, 0.764, 0.78], "free_path": [0.00023, 0.00023, 0.00023] }, "variety": 0.03 } } } }, "exposure": { "recess": 0.00036 } },
+            { "stage": "material_marks", "base": "vdi_24" },
+            { "stage": "material_stress_whitening", "base": "handling" }
+        ]
+    }
 ]
