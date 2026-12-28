@@ -159,7 +159,7 @@ internal static class MaterialFiles {
         => from designs in IO.lift(() => toSeq(doc.RenderMaterials).Filter(static material => material is DesignMaterial { Finish.IsSucc: true } or FormedMaterial { Finish.IsSucc: true }).Strict()).OnMainThread
            from replaced in (from baked in designs.MapM(material => Contents.Pending(Contents.Create(doc, new ContentSource.Physical(material))).Map(surface => (Material: material, Surface: surface)))
                              from committed in Commits.Commit(doc, "Make This Model Portable",
-                                 baked.IterM(static row => Contents.Replace(row.Material, new ContentReplacement.With(row.Surface)).Map(static _ => unit)))
+                                 baked.IterM(static row => Contents.Replace(row.Material, row.Surface).Map(static _ => unit)))
                              select unit).Bracket().OnMainThread
            from told in Notice.Tell($"{designs.Count} materials are now Physically Based.")
            select unit;

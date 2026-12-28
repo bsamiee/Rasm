@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
@@ -8,6 +7,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Render.Materials;
@@ -22,8 +22,6 @@ using SuperLinq;
 namespace Rasm.RhinoCommon.Render.Content;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public enum UngroupReach { Content, Descendants, Unused }
 
 public readonly union ContentRef(Guid, int, string);
 
@@ -41,11 +39,6 @@ public closed record ContentSource {
     public sealed record Panorama(
         FilePath File, SimulatedEnvironment.BackgroundProjections Projection = SimulatedEnvironment.BackgroundProjections.Spherical) : ContentSource;
     public sealed record Sky(bool DocumentSun, double Intensity) : ContentSource;
-}
-
-public closed record ContentReplacement {
-    public sealed record With(RenderContent Content) : ContentReplacement;
-    public sealed record OfType(Guid TypeId, bool KeepParameters = true) : ContentReplacement;
 }
 
 public sealed record ContentBrowser(RenderContentKind Kinds) {
@@ -66,16 +59,6 @@ public sealed record ContentBrowser(RenderContentKind Kinds) {
 
 public sealed record ContentChange(uint Document, RenderContentKind Kind, Option<Guid> Content) {
     public bool Covers(Guid id) => Content.ForAll(content => content == id);
-}
-
-public sealed record ContentRows<TRow> where TRow : notnull {
-    internal ContentRows(Seq<(Guid Id, TRow Row)> held) => (Held, Rows) = (held, held.Map(static entry => entry.Row).Strict());
-
-    internal Seq<(Guid Id, TRow Row)> Held { get; }
-
-    public Seq<TRow> Rows { get; }
-
-    public Option<TRow> Find(Guid id) => Held.Find(entry => entry.Id == id).Map(static entry => entry.Row);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -102,9 +85,7 @@ public static class Contents {
             static (doc, content) => doc.RenderTextures.Add(content), static (doc, content) => doc.RenderTextures.Remove(content)),
     ];
 
-    private static readonly ConditionalWeakTable<RenderContent, Action> s_pending = [];
-
-    private static readonly Seq<string> s_gains = ["intensity", "multiplier", "rdk-texture-adjust-multiplier"];
+    private static readonly ConditionalWeakTable<RenderContent, RenderContent> s_pending = [];
 
     internal static bool Covers(RenderContentKind kinds, RenderContent content) => s_tables.Exists(table => kinds.HasFlag(table.Kind) && table.Holds(content));
 
@@ -115,15 +96,10 @@ public static class Contents {
     public static Seq<T> Listed<T>(RhinoDoc doc) where T : RenderContent
         => Listed(doc, static table => table.Serves(typeof(T))).Choose(static content => Optional(content as T)).Strict();
 
-    internal static bool Lists<T>(RenderContentKind kind) where T : RenderContent => s_tables.Exists(table => table.Kind == kind && table.Serves(typeof(T)));
-
     public static Option<T> Live<T>(RhinoDoc doc, Guid id) where T : RenderContent
         => Optional(RenderContent.FromId(doc, id) as T).Filter(content => Conversions.Serial(Top(content).DocumentOwner) == Some(doc.RuntimeSerialNumber));
 
     private static RenderContent Top(RenderContent content) => content.TopLevelParent ?? content;
-
-    private static Seq<string> Slots(RenderContent content)
-        => toSeq(LanguageExt.List.unfold(content, static held => Optional(held.Parent).Map(parent => (held.ChildSlotName, parent)))).Rev().Strict();
 
     public static Seq<RenderContent> Children(RenderContent content)
         => toSeq(LanguageExt.List.unfold(Optional(content.FirstChild), static child => child.Map(static held => (held, Optional(held.NextSibling))))).Strict();
@@ -146,37 +122,25 @@ public static class Contents {
     [Description("How many objects and layers wear a material, or one that takes its look from it. It is right as soon as an edit is made, where Rhino counts the uses of a content later. A face painted on its own is not counted")]
     public static IO<int> Uses(RhinoDoc doc, Guid material) => IO.lift(() => Assigned(doc, [material]).Sum(static row => row.UseCount)).OnMainThread;
 
-    private static IO<T> Changing<T>(RhinoDoc doc, IO<T> body)
-        => (Scopes.Acquired(IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(doc.RenderMaterials.EndChange)) >> body).Bracket();
-
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AutoDelete")]
     internal static extern void SetOwnership(RenderContent content, bool owned);
 
     // --- [CHANGES]
 
-    private static readonly HostEvent<ContentChange> s_removed = new(nameof(RenderContent.ContentDeleted), static deliver => Scopes.Attached(
-        from leaving in IO.lift(static () => new ConcurrentDictionary<Guid, ContentChange>())
-        from before in HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentDeleting += h, static h => RenderContent.ContentDeleting -= h)
-            .Choose(static args => Touched(args.Content).Map(change => (args.Content.Id, Change: change)))
-            .Subscribe(row => leaving[row.Id] = row.Change)
-        from after in HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentDeleted += h, static h => RenderContent.ContentDeleted -= h)
-            .Choose(args => Optional(args.Content).Bind(content => leaving.TryRemove(content.Id, out ContentChange? change) ? Some(change) : None))
-            .Subscribe(deliver)
-        select unit));
-
     private static readonly HostEvent<ContentChange> s_described =
-        RenderEvents.ContentTextChanged.WithHeadless().Choose(static text => text.Document.Bind(doc => Live<RenderContent>(doc, text.Content)).Bind(Touched))
-        + RenderEvents.ContentAutoDeletion.WithHeadless().Choose(static change => change.Document.Bind(doc => Live<RenderContent>(doc, change.Content)).Bind(Touched))
+        RenderEvents.ContentTextChanged.WithHeadless().Choose(static text => text.Document.Bind(doc => Touched(doc, Live<RenderContent>(doc, text.Content))))
+        + RenderEvents.ContentAutoDeletion.WithHeadless().Choose(static change => change.Document.Bind(doc => Touched(doc, Live<RenderContent>(doc, change.Content))))
         | HostEvent.Empty<ContentChange>();
 
     public static DocumentEvent<ContentChange> Changes { get; } = new(
         nameof(Changes),
-        (HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentAdded += h, static h => RenderContent.ContentAdded -= h).Choose(static args => Touched(args.Content))
-            + HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentRenamed += h, static h => RenderContent.ContentRenamed -= h).Choose(static args => Touched(args.Content))
-            + HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentReplaced += h, static h => RenderContent.ContentReplaced -= h).Choose(static args => Touched(args.Content))
+        ((HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentAdded += h, static h => RenderContent.ContentAdded -= h)
+                + HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentRenamed += h, static h => RenderContent.ContentRenamed -= h)
+                + HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentReplaced += h, static h => RenderContent.ContentReplaced -= h)
+                + HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentDeleted += h, static h => RenderContent.ContentDeleted -= h))
+                .Choose(static args => Touched(args.Document, Optional(args.Content)))
             + HostEvent.Of<RenderContentChangedEventArgs>(static h => RenderContent.ContentChanged += h, static h => RenderContent.ContentChanged -= h)
-                .Choose(static args => Touched(args.Content))
-            + s_removed
+                .Choose(static args => Touched(args.Document, Optional(args.Content)))
             + s_described
             + DocumentEvents.ContentsChanged.Choose(static table => Conversions.Serial(table.Change.Document).ToSeq().Bind(document => table.Change switch {
                 RhinoDoc.RenderMaterialAssignmentChangedEventArgs assigned => Seq(assigned.OldRenderMaterial, assigned.NewRenderMaterial)
@@ -186,9 +150,9 @@ public static class Contents {
             }))).Subscribe,
         static change => Some(change.Document));
 
-    private static Option<ContentChange> Touched(RenderContent? content)
-        => from top in Optional(content).Map(Top)
-           from document in Conversions.Serial(top.DocumentOwner)
+    private static Option<ContentChange> Touched(RhinoDoc? doc, Option<RenderContent> content)
+        => from top in content.Map(Top)
+           from document in Conversions.Serial(doc ?? top.DocumentOwner)
            from table in s_tables.Find(held => held.Holds(top))
            select new ContentChange(document, table.Kind, Some(top.Id));
 
@@ -197,17 +161,17 @@ public static class Contents {
     public static IO<Seq<T>> Rows<T>(RhinoDoc doc) where T : RenderContent => IO.lift(() => Listed<T>(doc)).OnMainThread;
 
     [Description("A row for each content of a document. A content that changes has its own row read again, and the others stay as they were read")]
-    public static ReadModel<ContentRows<TRow>> Rows<T, TRow>(Func<T, TRow> read) where T : RenderContent where TRow : notnull {
+    public static ReadModel<Seq<(Guid Id, TRow Row)>> Rows<T, TRow>(Func<T, TRow> read) where T : RenderContent where TRow : notnull {
         return new(HostEvent.Empty<uint>(), All) {
-            Updates = doc => Changes.In(doc).Choose(change => Conversions.Present(Lists<T>(change.Kind), change.Content))
-                .Choose(named => Some((ContentRows<TRow> rows) => named.Match(Some: id => IO.lift(() => Reread(doc, rows, id)), None: () => All(doc)))),
+            Updates = doc => Changes.In(doc).Choose(change => Conversions.Present(s_tables.Exists(table => table.Kind == change.Kind && table.Serves(typeof(T))), change.Content))
+                .Choose(named => Some((Seq<(Guid Id, TRow Row)> rows) => named.Match(Some: id => IO.lift(() => Reread(doc, rows, id)), None: () => All(doc)))),
         };
 
-        IO<ContentRows<TRow>> All(RhinoDoc doc) => Rows<T>(doc).Map(contents => new ContentRows<TRow>(contents.Map(content => (content.Id, Row: read(content))).Strict()));
+        IO<Seq<(Guid Id, TRow Row)>> All(RhinoDoc doc) => Rows<T>(doc).Map(contents => contents.Map(content => (content.Id, Row: read(content))).Strict());
 
-        ContentRows<TRow> Reread(RhinoDoc doc, ContentRows<TRow> rows, Guid id) {
+        Seq<(Guid Id, TRow Row)> Reread(RhinoDoc doc, Seq<(Guid Id, TRow Row)> rows, Guid id) {
             Seq<(Guid Id, TRow Row)> live = Live<T>(doc, id).Map(content => (Id: id, Row: read(content))).ToSeq();
-            return new(rows.Find(id).IsSome ? rows.Held.Bind(entry => entry.Id == id ? live : Seq(entry)).Strict() : rows.Held + live);
+            return rows.Exists(entry => entry.Id == id) ? rows.Bind(entry => entry.Id == id ? live : Seq(entry)).Strict() : rows + live;
         }
     }
 
@@ -270,8 +234,8 @@ public static class Contents {
                 let slot = environment.TextureChildSlotName
                 from childed in Edit(basic, Child(new ContentSource.Type(ContentUuids.PhysicalSkyTextureType), slot))
                 from sky in IO.lift(() => ChildAt(basic, slot))
-                from gain in Gain(sky)
-                from lit in Write(sky, ("use-document-sun", sun), (gain.Parameter, intensity))
+                from placed in Write(sky, ("use-document-sun", sun))
+                from lit in RenderEnvironments.Intensity(environment).Write(intensity)
                 select basic),
         }, created =>
             from associated in IO.lift(() => created.DocumentAssoc ??= doc)
@@ -279,29 +243,19 @@ public static class Contents {
                 .Traverse(title => IO.lift(() => created.SetName(title, renameEvents: false, ensureNameUnique: false))).As()
             select created).OnMainThread;
 
-    internal static IO<(string Parameter, double Value)> Gain(RenderContent texture, Option<Seq<string>> named = default) {
-        Seq<string> parameters = named.IfNone(s_gains);
-        return parameters.FoldM(Option<(string Parameter, double Value)>.None, (found, parameter) => found.IsSome
-                ? IO.pure(found)
-                : texture.ReadParameter<double>(parameter).Map(value => value.Map(held => (Parameter: parameter, Value: held))))
-            .Bind(found => IO.lift(() => Conversions.Required(found, subject: (texture.Id, parameters))));
-    }
-
     // --- [DOCUMENT]
 
+    [Description("Holds a content no document has yet, and disposes it at the end of the scope unless a document or another content took it in by then")]
     public static IO<T> Pending<T>(IO<T> create) where T : RenderContent
-        => Scopes.Acquired(create.Bind(static content => IO.lift(() =>
-            (Content: content, Pending: content.DocumentOwner is null && s_pending.TryAdd(content, content.Dispose))).OnMainThread),
-            static held => when(held.Pending, IO.lift(() => {
-                _ = s_pending.Remove(held.Content, out Action? release);
-                release?.Invoke();
-            }).OnMainThread).As()).Map(static held => held.Content);
+        => Scopes.Acquired(create.Bind(static content => IO.lift(() => (Content: content, Pending: content.DocumentOwner is null && s_pending.TryAdd(content, content))).OnMainThread),
+            static held => when(IO.lift(() => held.Pending && s_pending.Remove(held.Content)), IO.lift(held.Content.Dispose)).As().OnMainThread).Map(static held => held.Content);
 
     private static bool Adopted(RenderContent content, bool accepted) {
         _ = accepted && s_pending.Remove(content);
         return accepted;
     }
 
+    [Description("Prepares the contents of a type before any plug-in renders them. It is told in types all plug-ins share, so the renderer needs no copy of this library")]
     public static IO<Unit> BeforeRender<T>(Func<T, IO<Unit>> prepare) where T : RenderContent
         => DocumentEvents.Each(doc => {
             Rhino.DocObjects.Tables.RuntimeDocumentDataTable data = doc.RuntimeData;
@@ -342,27 +296,27 @@ public static class Contents {
         }).Traverse(identity).As())
             .Bind(rows => rows.Somes() switch {
                 [] => unitIO,
-                var floating => Commits.Commit(doc, floating[0].Content.Name, Added(floating)).Map(static _ => unit),
+                var floating => Commits.Commit(doc, floating[0].Content.Name, Batch(doc, floating.IterM(Added), floating.Count)),
             }).OnMainThread;
 
-        IO<Unit> Added(Seq<(RenderContent Content, ContentTable Table)> floating) {
-            IO<Unit> added = Changing(doc, floating.IterM(row => EditTransaction.Created(
-                Calls.Accepted(() => Adopted(row.Content, row.Table.Add(doc, row.Content))).Map(_ => row.Content.Id),
-                id => IO.lift(() => Live<RenderContent>(doc, id)).Bind(live => live.Traverse(held =>
-                    Calls.Accepted(() => row.Table.Remove(doc, held)) >> IO.lift(held.Dispose)).As().Map(static _ => unit))).Map(static _ => unit)));
-            return floating.Count switch {
-                1 => added,
-                _ => Batch(added, floating.Count),
-            };
-        }
+        IO<Unit> Added((RenderContent Content, ContentTable Table) row) => EditTransaction.Created(
+            Calls.Accepted(() => Adopted(row.Content, row.Table.Add(doc, row.Content))).Map(_ => row.Content.Id),
+            id => IO.lift(() => Live<RenderContent>(doc, id)).Bind(live => live.Traverse(held =>
+                Calls.Accepted(() => row.Table.Remove(doc, held)) >> IO.lift(held.Dispose)).As().Map(static _ => unit))).Map(static _ => unit);
     }
 
-    public static IO<Unit> Remove(RhinoDoc doc, params Seq<RenderContent> contents)
-        => contents.Distinct().Strict() switch {
+    public static IO<Unit> Remove(RhinoDoc doc, params Seq<RenderContent> contents) {
+        return toSeq(contents.DistinctBy(static content => content.Id)).Strict() switch {
             [] => unitIO,
-            [var first, ..] and var leaving => Commits.Commit(doc, first.Name,
-                Released(doc, leaving.Map(static content => content.Id).ToFrozenSet()) >> Changing(doc, leaving.IterM(content => Removed(doc, content)))).Map(static _ => unit).OnMainThread,
+            [var first, ..] and var leaving => Commits.Commit(doc, first.Name, Released(doc, leaving.Map(static content => content.Id).ToFrozenSet())
+                >> Undoable(doc, undo => leaving.ForAll(undo.ModifyContent), Batch(doc, leaving.IterM(Removed), leaving.Count))).OnMainThread,
         };
+
+        IO<Unit> Removed(RenderContent content) => IO.lift(Table(content)).Bind(table => EditTransaction.Recorded(
+            Scopes.Acquired(IO.pure(content), static held => when(IO.lift(() => held.DocumentOwner is null), IO.lift(held.Dispose)).As()),
+            Calls.Accepted(() => table.Remove(doc, content)),
+            (held, _) => Calls.Accepted(() => table.Add(doc, held))));
+    }
 
     private static IO<Unit> Released(RhinoDoc doc, FrozenSet<Guid> leaving)
         => from layers in IO.lift(() => Conversions.Rows(doc.Layers).Filter(layer => !layer.IsDeleted && !layer.IsReference
@@ -376,30 +330,36 @@ public static class Contents {
                Step.Set(static (GroundPlane ground) => ground.MaterialInstanceId, Guid.Empty)))).As()
            select unit;
 
-    private static IO<Unit> Removed(RhinoDoc doc, RenderContent content)
-        => IO.lift(Table(content)).Bind(table => Undoable(doc, undo => undo.ModifyContent(content), EditTransaction.Recorded(
-            Scopes.Acquired(IO.pure(content), static held => when(IO.lift(() => held.DocumentOwner is null), IO.lift(held.Dispose)).As()),
-            Calls.Accepted(() => table.Remove(doc, content)).Map(static _ => unit),
-            (held, _) => Calls.Accepted(() => table.Add(doc, held)).Map(static _ => unit))));
-
-    [Description("Takes out what nothing in the model shows, of the contents named or of all, and answers which contents went. One that is named goes as soon as the edit that let go of it is made, where Rhino counts uses later. RhinoDoc.Purge also clears the wallpaper of every named view, whatever it is asked for")]
+    [Description("""
+        Takes out what nothing in the model shows, of the contents named or of all, in one undo step, and answers which went.
+        Objects, members of blocks, layers, decals, the ground and the environments show a content, and a saved snapshot can bring one back. What another content takes its look from stays with that one.
+        A content that is named goes as soon as the edit that let go of it is made, where Rhino counts uses later. RhinoDoc.Purge overlooks snapshots, and clears the wallpaper of every named view
+        """)]
     public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds, Option<Seq<Guid>> among = default)
-        => (from used in Used(doc)
-            from unused in IO.lift(() => Listed(doc, table => kinds.HasFlag(table.Kind)).Filter(content => !content.IsReference() && !used.Contains(content.Id)
-                && among.Match(Some: named => named.Exists(id => id == content.Id), None: () => content.UseCount() is 0)).Strict())
-            let ids = unused.Map(static content => content.Id).Strict()
-            from removed in Remove(doc, unused)
-            select ids).OnMainThread;
+        => (from shown in Shown(doc, kinds)
+            let named = among.Map(static ids => ids.ToFrozenSet())
+            from idle in IO.lift(() => Listed(doc, table => kinds.HasFlag(table.Kind)).Filter(content => !content.IsReference() && !shown.Contains(content.Id)
+                && named.Match(Some: ids => ids.Contains(content.Id), None: () => content.UseCount() is 0)).Strict())
+            from stored in SnapshotState.Holding(doc, idle.Map(static content => content.Id).Strict())
+            from unused in IO.lift(() => {
+                FrozenSet<Guid> going = idle.Map(static content => content.Id).Except(stored).ToFrozenSet();
+                FrozenSet<Guid> followed = Listed<RenderMaterial>(doc).Filter(material => !going.Contains(material.Id))
+                    .Choose(static material => Optional(material as IAppearanceContent)).Choose(static held => held.Follows).ToFrozenSet();
+                return idle.Filter(content => going.Contains(content.Id) && !followed.Contains(content.Id)).Strict();
+            })
+            let gone = unused.Map(static content => content.Id).Strict()
+            from removed in unless(gone.IsEmpty, Commits.Commit(doc, nameof(Purge), Remove(doc, unused))).As()
+            select gone).OnMainThread;
 
-    [Description("What objects, layers, the ground and the environments show, with what those take their look from, as Rhino counts uses later than the edit that changed them")]
-    public static IO<FrozenSet<Guid>> Used(RhinoDoc doc)
+    private static IO<FrozenSet<Guid>> Shown(RhinoDoc doc, RenderContentKind kinds)
         => from grounded in RenderSettingsSource.Read(doc, static settings => settings.GroundPlane, static ground => Fin.Succ(ground.MaterialInstanceId))
            from lit in RenderEnvironments.Read(doc)
            from standing in ObjectTarget.All.Every(ObjectType.AnyObject).In(doc)
-           from worn in IO.lift(() => (standing.Bind(static owner => Materials(owner))
-               + Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Choose(static layer => Optional(layer.RenderMaterial))).Strict())
-           select (worn.Map(static material => material.Id) + worn.Choose(static material => Optional(material as IAppearanceContent)).Choose(static held => held.Follows)
-               + lit.Choose(static row => row.Content)).Add(grounded).ToFrozenSet();
+           from pictured in Scopes.Acquired(IO.lift(() => standing.Filter(_ => kinds.HasFlag(RenderContentKind.Texture)).Bind(static owner => toSeq(owner.Attributes.Decals)).Strict()))
+               .Map(static decals => decals.Map(static decal => decal.TextureInstanceId).Strict()).Bracket()
+           from worn in IO.lift(() => (standing.Bind(static owner => Materials(owner)).Map(static material => material.Id) + pictured
+               + Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Choose(static layer => Optional(layer.RenderMaterial)).Map(static material => material.Id)).Strict())
+           select (worn + lit.Choose(static row => row.Content)).Add(grounded).ToFrozenSet();
 
     // --- [EDITS]
 
@@ -424,20 +384,18 @@ public static class Contents {
     private static IO<RenderContent> Recorded(RhinoDoc doc, RenderContent content, IO<RenderContent> edit)
         => Recorded(doc, content, undo => undo.ModifyContent(content), Pending(Calls.Of(() => Top(content).MakeCopy())), edit, (target, prior) => IO.lift(() => Swapped(doc, Top(target), prior)));
 
-    private static IO<RenderContent> Recorded<TPrior>(
+    internal static IO<RenderContent> Recorded<TPrior>(
         RhinoDoc doc, RenderContent content, Func<ContentUndoHelper, bool> record, IO<TPrior> prior, IO<RenderContent> edit, Func<RenderContent, TPrior, IO<RenderContent>> restore)
-        => Commits.Commit(doc, content.Name, Undoable(doc, record,
-            Restorable(doc, content, prior, Changing(doc, edit), (target, held) => Changing(doc, restore(target, held)).Map(static _ => unit))));
+        => IO.lift(() => (Top: Top(content).Id, Slots: toSeq(LanguageExt.List.unfold(content, static held => Optional(held.Parent).Map(parent => (held.ChildSlotName, parent)))).Rev().Strict()))
+            .Bind(place => Commits.Commit(doc, content.Name, Undoable(doc, record, EditTransaction.Recorded(prior, Batch(doc, edit, 1), (held, _) =>
+                IO.lift(() => Live<RenderContent>(doc, place.Top)).Bind(live => live.Traverse(top =>
+                    IO.lift(() => ChildAt(top, place.Slots)).Bind(target => Batch(doc, restore(target, held), 1))).As().Map(static _ => unit))))));
 
     private static IO<T> Undoable<T>(RhinoDoc doc, Func<ContentUndoHelper, bool> record, IO<T> edit)
         => (from undo in use(() => new ContentUndoHelper(doc))
             from recorded in Calls.Accepted(() => !doc.UndoRecordingIsActive || record(undo))
             from edited in edit
             select edited).Bracket();
-
-    internal static IO<T> Restorable<TPrior, T>(RhinoDoc doc, RenderContent content, IO<TPrior> prior, IO<T> write, Func<RenderContent, TPrior, IO<Unit>> restore)
-        => IO.lift(() => (Top: Top(content).Id, Slots: Slots(content))).Bind(place => EditTransaction.Recorded(prior, write, (held, _) => IO.lift(() => Live<RenderContent>(doc, place.Top))
-            .Bind(live => live.Traverse(top => IO.lift(() => ChildAt(top, place.Slots)).Bind(target => restore(target, held))).As().Map(static _ => unit))));
 
     private static Fin<RenderContent> Swapped(RhinoDoc doc, RenderContent content, RenderContent by) {
         Guid id = content.Id;
@@ -453,22 +411,18 @@ public static class Contents {
     internal static IO<RenderContent> Changed(RenderContent content, RenderContent.ChangeContexts context, Seq<Step<RenderContent>> steps)
         => (Scopes.Acquired(IO.lift(() => content.BeginChange(context)), _ => IO.lift(content.EndChange)) >> EditStage.InPlace<RenderContent>().Apply(content, steps)).Bracket();
 
-    public static IO<RenderContent> Replace(RenderContent content, ContentReplacement by)
-        => Calls.Of(() => content.DocumentOwner).Bind(doc => Recorded(doc, content, by switch {
-            ContentReplacement.With { Content: var replacement } => IO.lift(() => Swapped(doc, content, replacement)),
-            ContentReplacement.OfType { TypeId: var type, KeepParameters: var keep } => Calls.Of(() => Utilities.ChangeContentType(content, type, keep)),
-        })).OnMainThread;
+    public static IO<RenderContent> Replace(RenderContent content, RenderContent by)
+        => Calls.Of(() => content.DocumentOwner).Bind(doc => Recorded(doc, content, IO.lift(() => Swapped(doc, content, by)))).OnMainThread;
+
+    [Description("Makes a content of a document one of another type. It keeps the parameters both types have, unless told otherwise")]
+    public static IO<RenderContent> ChangeType(RenderContent content, Guid type, bool keepParameters = true)
+        => Calls.Of(() => content.DocumentOwner).Bind(doc => Recorded(doc, content, Calls.Of(() => Utilities.ChangeContentType(content, type, keepParameters)))).OnMainThread;
 
     public static IO<Unit> Save(RenderContent content, FilePath file, RenderContent.EmbedFilesChoice embed = RenderContent.EmbedFilesChoice.AlwaysEmbed)
         => Calls.Accepted(() => content.SaveToFile(file.To(), embed)).OnMainThread;
 
     public static unsafe IO<Unit> Refresh(RenderContent content)
         => IO.lift(() => Native.Value<byte>(content, _ => HostNative.rhino_content_refresh((CRhRdkContent*)content.CppPointer), content)).Map(static _ => unit).OnMainThread;
-
-    public static uint Hash(RenderContent content, CrcRenderHashFlags flags = CrcRenderHashFlags.Normal, Seq<string> excluded = default, Option<LinearWorkflow> workflow = default)
-        => workflow.Match(
-            Some: held => content.RenderHashExclude(flags | CrcRenderHashFlags.ExcludeLinearWorkflow, string.Join(';', excluded), held),
-            None: () => content.RenderHashExclude(flags, string.Join(';', excluded)));
 
     public static Step<RenderContent> Child(ContentSource source, string slot, params Seq<Step<RenderContent>> edits)
         => new(target => (from doc in IO.lift(() => Conversions.Required(target.DocumentAssoc, subject: (target.Id, slot)))
@@ -479,13 +433,6 @@ public static class Contents {
                           }
                           from set in Calls.Accepted(() => Adopted(ready, target.SetChild(ready, slot)))
                           select target).Bracket().OnMainThread, (Source: source, Slot: slot));
-
-    public static Step<RenderContent> Ungrouped(UngroupReach reach = UngroupReach.Content)
-        => new(content => Calls.Accepted(() => reach switch {
-            UngroupReach.Content => content.Ungroup(),
-            UngroupReach.Descendants => content.UngroupRecursive(),
-            UngroupReach.Unused => content.SmartUngroupRecursive(),
-        }).Map(_ => content), reach);
 
     // --- [EDITOR]
 
@@ -503,10 +450,9 @@ public static class Contents {
                 return HostNative.rhino_content_selection_set(doc.RuntimeSerialNumber, (rhino_content_kind)kind, ids, (nuint)contents.Count);
         })).Map(static _ => unit).OnMainThread;
 
-    public static unsafe IO<T> Batch<T>(IO<T> work, Option<int> expectedChanges = default, bool waitCursor = false)
-        => iff(
-            IO.lift(static () => Native.Available),
-            Native.Acquire((expectedChanges, waitCursor), (session, handle) => HostNative.rhino_content_hold_add(session, Conversions.Unset(expectedChanges), waitCursor, handle))
-                .Bind(_ => work).Bracket(),
-            work).As();
+    [Description("Content editors and views follow the edits of a body once, at its end")]
+    public static unsafe IO<T> Batch<T>(RhinoDoc doc, IO<T> edits, Option<int> expectedChanges = default, bool waitCursor = false)
+        => (when(IO.lift(() => Native.Available && expectedChanges != Some(1)), Native.Acquire((expectedChanges, waitCursor), (session, handle) =>
+                HostNative.rhino_content_hold_add(session, Conversions.Unset(expectedChanges), waitCursor, handle)).Map(static _ => unit)).As()
+            >> (Scopes.Acquired(IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(doc.RenderMaterials.EndChange)) >> edits).Bracket()).Bracket();
 }
