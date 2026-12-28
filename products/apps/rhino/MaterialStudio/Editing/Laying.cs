@@ -182,11 +182,11 @@ internal sealed record Laying {
             Help = "Walls you have seen so far.",
         },
         Row.Of<StudioState, bool>("Pick bricks", static state => Some(state.Bench.Laying.Picks), static (state, picks) => With(state, state.Bench.Laying.Rested() with { Picks = picks })) with {
-            Shown = static state => DesignMaterial.Forming.IsSucc && state.Laid.Exists(held => IsFormed(state, held)),
+            Shown = static state => FormedMaterial.Forming.IsSucc && state.Laid.Exists(held => IsFormed(state, held)),
             Help = "Click bricks you like on the wall, or drag over them. Drag an outlined brick onto another to swap the two.",
         },
         Row.Show<StudioState>("Bricks", static state => new View.Text(
-            (DesignMaterial.Forming.IsSucc, state.Laid.Exists(held => IsFormed(state, held)),
+            (FormedMaterial.Forming.IsSucc, state.Laid.Exists(held => IsFormed(state, held)),
                 state.Bench.Laying.Refusal, state.Bench.Laying.Picked.Count, state.Laid.Sum(static wall => wall.Units.Rows.Count)) switch {
                     (false, _, _, _, _) => "Saved. The wall shows it once a Mac opens this model.",
                     (_, false, _, _, _) => "Saved. This still shows the bricks it shares with other walls.",
