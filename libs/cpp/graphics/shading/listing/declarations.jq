@@ -69,7 +69,7 @@ def kinds($enumerations): ($enumerations | map_values([.cases[] | select(.notes.
 
 def functions: INDEX(declared("FunctionDecl")[] | select(.storageClass != "static"); .name) | map_values({result: held, parameters: [.inner[]? | select(.kind == "ParmVarDecl") | {name} + held], roles: annotations.record[0]} | present);
 
-def constants: declared("VarDecl") | map((.type.qualType | sub("^const "; "")) as $type | {type: $type, symbol: .name, source: annotations.source[0]})
+def constants: declared("VarDecl") | map(select(annotations.look == null) | (.type.qualType | sub("^const "; "")) as $type | {type: $type, symbol: .name, source: annotations.source[0]})
     | group_by(.type) | map({key: .[0].type, value: (map({key: .symbol, value: {symbol, source}}) | from_entries)}) | from_entries;
 
 def scalars($records; $enumerations): ($enumerations.parameter_scalar.cases | map({key: .notes.scalar[0], value: {scalar: .name, lane: .notes.scalar[0], lanes: 1}}) | from_entries) as $types
