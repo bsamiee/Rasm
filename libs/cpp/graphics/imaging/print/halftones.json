@@ -12,9 +12,10 @@
         "thermal": { "source": "One mark for each dot of the head", "base": "grain_touch", "ruling": 203 },
         "dot_matrix": { "source": "One mark for each pin", "base": "grain_touch", "ruling": 72 },
         "inkjet": { "source": "Dots of 40 um in chance order, for a print without the head", "ruling": 168.0, "lattice": { "columns": 42, "aspect": 1.0 }, "grain": "stochastic" },
-        "mezzotint": { "source": "Grains of 89 um, within a third, fitted to Cleveland Museum of Art 2014.244, 1925.1223 and 2005.282", "ruling": 83, "lattice": { "columns": 30, "aspect": 1.0 }, "grain": "clumped" },
-        "aquatint": { "source": "Grains of 80 um, within a fifth, fitted to Cleveland Museum of Art 1998.369 and 2008.456", "base": "mezzotint", "ruling": 92 },
-        "crayon": { "source": "Grains of 86 um, fitted to Cleveland Museum of Art 2024.57 and 1964.27", "base": "mezzotint", "ruling": 86.0 },
+        "mezzotint": { "source": "Grains of 89 um, within a third, fitted to Cleveland Museum of Art 2014.244, 1925.1223 and 2005.282, in the rows of a rocker as on 2005.282", "ruling": 83, "lattice": { "columns": 30, "aspect": 1.0 }, "grain": "rocked" },
+        "mezzotint_even": { "source": "The same grain without a row, as on Frank Short's plate, Cleveland Museum of Art 2014.244, which fits a rocker passed more often", "base": "mezzotint", "grain": "clumped" },
+        "aquatint": { "source": "Grains of 80 um, within a fifth, fitted to Cleveland Museum of Art 1998.369 and 2008.456", "base": "mezzotint_even", "ruling": 92 },
+        "crayon": { "source": "Grains of 86 um, fitted to Cleveland Museum of Art 2024.57 and 1964.27", "base": "mezzotint_even", "ruling": 86.0 },
         "photogravure": { "source": "Ruling gives the grain the length of edge its fitted size has", "ruling": 277.0, "lattice": { "columns": 44, "aspect": 1.0 }, "grain": "resin_dust" },
         "engraving": { "source": "Estimated", "ruling": 60, "angle": 0.4363323, "least_dot": 0.04, "relief": 0.0022, "tool": 0.0006, "lattice": "square", "mark": "line" },
         "dots_along_form": { "source": "Estimated", "base": "newsprint", "ruling": 65, "layout": "form" },
@@ -43,6 +44,15 @@
         "reticulation": { "source": "Chosen by eye", "dot": 8.0, "spacing": 1.3, "elongation": 1.0, "rounds": 6, "seed": 4 },
         "fibers": { "source": "Chosen by eye", "dot": 2.0, "spacing": 1.8, "elongation": 8.0, "rounds": 6, "seed": 5 },
         "clumped": { "title": "Clumped by chance", "source": "Fitted to the spectra of even patches on seven sheets of the Cleveland Museum of Art. Pushed apart, no size fits as well", "synonyms": ["crayon", "mezzotint", "aquatint"], "dot": 2.5, "spacing": 5.0, "elongation": 1.0, "rounds": 1, "seed": 6 },
+        "rocked": {
+            "title": "Rows of a rocker",
+            "source": "Rows 146 to 207 um apart at 30, 85 and 175 degrees, above chance in 249 of 294 patches of Cleveland Museum of Art 2005.282, CC0, on a tile with 36 um to a texel. Their strength against the grain estimated",
+            "synonyms": ["mezzotint"],
+            "base": "clumped",
+            "rocking": 0.8,
+            "row": 1.95,
+            "headings": [0.5235988, 1.4835299, 3.0543262]
+        },
         "resin_dust": { "source": "Fitted to the spectra of five patches of Cleveland Museum of Art 1989.405 and 2025.17: grains of 22 to 27 um, at the limit of scans of 21 um a pixel", "dot": 1.6, "spacing": 2.7, "elongation": 1.0, "rounds": 1, "seed": 7 }
     },
     "Print_raster": {
@@ -50,6 +60,31 @@
         "thermal": { "source": "Heads of 8 dots a millimeter. Dot, edges and dead elements estimated", "resolution": [203.0, 203.0], "dot": 0.000125, "roundness": 0.35, "coalescence": 1e-5, "dropout": 0.004, "seed": 4 },
         "facsimile": { "source": "ITU-T T.4, standard resolution. Dot and dead elements estimated", "resolution": [204.0, 98.0], "dot": 0.00024, "roundness": 0.2, "dropout": 0.002, "seed": 5 },
         "dot_matrix": { "source": "Pins 1/72 of an inch apart, 120 strikes an inch. Dot, ribbon and advance estimated", "resolution": [120.0, 72.0], "dot": 0.00032, "roundness": 1.0, "coalescence": 2e-5, "wander": 1.2e-5, "band": 8, "banding": 5e-5, "seed": 6 },
-        "inkjet": { "source": "Epson PrecisionCore white paper: dots about 40 um across. SureColor P5000 brochure: up to 2880 x 1440 dpi, here half of each. No source found for placement error or banding, left at 0", "resolution": [1440.0, 720.0], "dot": 4e-5, "roundness": 1.0, "seed": 7 }
+        "inkjet": {
+            "source": "Epson PrecisionCore white paper: dots about 40 um across. SureColor P5000 brochure: up to 2880 x 1440 dpi, here half of each. No source found for placement error, left at 0. A failed nozzle is in inkjet_one_pass and inkjet_three_passes",
+            "resolution": [1440.0, 720.0],
+            "dot": 4e-5,
+            "roundness": 1.0,
+            "seed": 7
+        },
+        "inkjet_one_pass": {
+            "title": "Inkjet, one pass, a nozzle gone",
+            "source": "White lines 8.82 mm apart, 20 to 25% reflectance in a black of 70%, PICS 2000, which is one nozzle in 250 at 720 to an inch. Dots as in inkjet",
+            "synonyms": ["banding", "draft"],
+            "base": "inkjet",
+            "dropout": 0.004,
+            "band": 250,
+            "seed": 3
+        },
+        "inkjet_three_passes": {
+            "title": "Inkjet, three passes, a nozzle gone",
+            "source": "Lines 2.72 mm apart under 5% reflectance in the same black, PICS 2000, as two other nozzles print in each row the first one leaves out. Dots as in inkjet",
+            "synonyms": ["banding"],
+            "base": "inkjet_one_pass",
+            "dropout": 0.0043,
+            "band": 231,
+            "passes": 3,
+            "seed": 2
+        }
     }
 }

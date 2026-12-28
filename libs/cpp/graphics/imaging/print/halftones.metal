@@ -67,6 +67,23 @@ inline auto filter_grain_axis(const Source source, const uint2 position, const f
     return sums.xy / sums.zw;
 }
 
+inline auto rocked(const Screen_grain grain, const uint2 position) -> float {
+    constexpr uint headings = 3U;
+    constexpr uint waves = 3U;
+    constexpr float straying = 0.17F;
+    constexpr float turning = 0.07F;
+    const float narrow = 0.5F * grain.dot;
+    const float deviation = metal::sqrt((1.0F + 1.0F / (grain.spacing * grain.spacing)) / (12.0F * 4.0F * M_PI_F * grain.elongation)) / narrow;
+    const float level = fold(Steps<headings * waves>(), 0.0F, [&](const uint index, const float held) {
+        const float beside = float(index % waves) - 1.0F;
+        const float2 along = bearing(grain.headings[index / waves] + turning * beside);
+        const float2 turns = metal::rint(float2(-along.y, along.x) * (float(screen_tile_side) / (grain.row * grain.dot * (1.0F + straying * beside))));
+        const float2 place = shading::sample_position(position) / float(screen_tile_side);
+        return held + metal::cospi(2.0F * (metal::dot(turns, place) + unit_draws(int4(int(index), 0, 1, 0), grain.seed).x));
+    });
+    return grain.rocking * deviation * metal::sqrt(2.0F / float(headings * waves)) * level;
+}
+
 template <typename Source>
 inline auto wrapped(const Source source, const int2 at) -> float4 {
     const int2 extent = int2(texture_extent(source));
@@ -104,13 +121,15 @@ inline auto share_under(const metal::texture2d<float, metal::access::read> sorte
 [[kernel]] void imaging_grain_spread(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> held [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Grain_filter_axes passes = grain_filter_axes(screen.grain);
-    const auto filtered = [&] {
-        return filter_grain_axis(
-            [&](const int2 at) { return wrapped(held, at).xy; }, position, grain_upright ? float2(passes.shear, 1.0F) : float2(1.0F, 0.0F), grain_upright ? passes.column : passes.row);
+    const Screen_grain grain = screen.grain;
+    const Grain_filter_axes passes = grain_filter_axes(grain);
+    const auto level = [&](const int2 at) {
+        constexpr int side = int(screen_tile_side);
+        return metal::is_null_texture(held) ? unit_draws(int4((at + side) % side, 0, 0), grain.seed).xy : wrapped(held, at).xy;
     };
-    const float2 spread = metal::is_null_texture(held) ? unit_draws(int4(int2(position), 0, 0), screen.grain.seed).xy : filtered();
-    output.write(grain_upright ? float4(spread.x - spread.y) : float4(spread, 0.0F, 1.0F), position);
+    const float2 spread = filter_grain_axis(level, position, grain_upright ? float2(passes.shear, 1.0F) : float2(1.0F, 0.0F), grain_upright ? passes.column : passes.row);
+    const float rows = grain_upright && grain.rocking > 0.0F && grain.row > 0.0F ? rocked(grain, position) : 0.0F;
+    output.write(grain_upright ? float4(spread.x - spread.y + rows) : float4(spread, 0.0F, 1.0F), position);
 }
 
 [[kernel]] void imaging_screen_thresholds(metal::texture2d<float, metal::access::write> output [[texture(0)]],

@@ -146,6 +146,10 @@ typedef struct SUBJECT(variation) Screen_grain {
     float elongation PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Length of a grain over its width");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of long grains") USUAL(-3.1415927F, 3.1415927F);
     uint32_t rounds PARAMETER(parameter_unit_one, 1.0F, 32.0F, "Times the grains push each other apart, 1 for grains that clump by chance as those of a crayon do");
+    float rocking PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Strength of the rows a rocker leaves against that of the grains, 0 for none") USUAL(0.0F, 1.5F);
+    float row PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Distance between those rows in grain diameters") USUAL(1.0F, 4.0F);
+    packed_float3 headings LANES("first", "second", "third") PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Directions the rocker went over the plate in, one after the other")
+        USUAL(-3.1415927F, 3.1415927F);
     uint32_t seed SEED("Set of grains");
 } Screen_grain;
 
@@ -214,18 +218,19 @@ typedef struct SUBJECT(pattern) Print_raster {
     float dot PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the mark one dot leaves");
     float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "0 for the square elements of a thermal head, 1 for pins, drops and beams");
     float coalescence PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Distance over which touching marks run together");
-    float dropout PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of elements across the head that no longer print");
+    float dropout PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the elements of the head that no longer print. Each leaves a line down the sheet, or across every pass of a head that travels");
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Standard deviation of a mark from its place");
-    uint32_t band PARAMETER(parameter_unit_one, 0.0F, 512.0F, "Rows one pass of the head prints");
+    uint32_t band PARAMETER(parameter_unit_one, 0.0F, 512.0F, "Rows one pass of a head that travels across the sheet prints, 0 for a head as wide as the sheet");
+    uint32_t passes PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Passes that print each row in turns, which hide a dead element behind the others. 0 or 1 for one") USUAL(1.0F, 8.0F);
     float banding PARAMETER(parameter_unit_meter, -0.001F, 0.001F, "Error of the sheet's advance between passes");
     uint32_t seed SEED("Dead elements and the way each mark strays");
     metal_grid_origin origin SUPPLIED("Dot of the whole print at the first one of the raster handed in, which covers what a view shows");
 } Print_raster;
 
-static_assert(sizeof(Screen_mark) == 52U && sizeof(Screen_lattice) == 12U && sizeof(Screen_sequence) == 16U && sizeof(Screen_grain) == 24U);
-static_assert(sizeof(Print_screen) == 192U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 148U);
-static_assert(sizeof(Print_raster) == 48U && alignof(Print_raster) == 4U);
-static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 36U);
+static_assert(sizeof(Screen_mark) == 52U && sizeof(Screen_lattice) == 12U && sizeof(Screen_sequence) == 16U && sizeof(Screen_grain) == 44U);
+static_assert(sizeof(Print_screen) == 212U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 148U);
+static_assert(sizeof(Print_raster) == 52U && alignof(Print_raster) == 4U);
+static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 40U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -574,8 +579,11 @@ static inline auto marks_edge(const Print_raster raster, const float2 point, con
         const int2 at = home + int2(int(index) % side.x, int(index) / side.x) - reach;
         const auto marked = [&] {
             const float2 drawn = raster.wander > 0.0F ? raster.wander * normal_draws(int4(at, 0, 0), raster.seed).xy : float2(0.0F);
-            const float pass = raster.band > 0U ? raster.banding * 2.0F * metal::fract(0.5F * metal::floor(float(at.y) / float(raster.band))) : 0.0F;
-            const bool works = raster.dropout == 0.0F || unit_draws(int4(at.x, 0, 1, 0), raster.seed).x >= raster.dropout;
+            const uint passes = metal::max(raster.passes, 1U);
+            const uint row = uint(at.y) + uint(at.x) % passes * (raster.band / passes);
+            const float pass = raster.band > 0U ? raster.banding * float(row / raster.band & 1U) : 0.0F;
+            const uint element = raster.band > 0U ? row % raster.band : uint(at.x);
+            const bool works = raster.dropout == 0.0F || unit_draws(int4(int(element), 0, 1, 0), raster.seed).x >= raster.dropout;
             const float2 center = (float2(at) + 0.5F) * pitch + drawn + float2(0.0F, pass);
             const float2 offset = point - center;
             const float4 on = printed(uint2(at - first));
