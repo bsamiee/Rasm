@@ -2,8 +2,9 @@
 
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack
-from functools import cache, partial
-from typing import Final, Literal, Self
+from dataclasses import dataclass, field
+from functools import cache, partial, reduce
+from typing import Annotated, Final, Literal, Self
 
 import bpy
 from expression import Error, fst, identity, Ok
@@ -18,7 +19,11 @@ from rasm.datablocks.rna.descriptors import member_values
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.materials.surfaces.fields import primaries
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.nodes.expressions.values import Component, Expr, Input, math, vector_math
+from rasm.nodes.geometry.evaluation import attach_modifier
+from rasm.nodes.geometry.fields import capture_attribute, EdgeFaces, POSITION
+from rasm.nodes.groups.definitions import node_group
+from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.transactions import unwrap
 from rasm.textures.geometry import EVERY, MeshAtlas, MeshBody, MeshPlacement, MeshScene, MeshShape, Openness, Space
@@ -30,6 +35,9 @@ from rasm.textures.materials.programs import Atlas, Raster, Supply
 
 _BAND: Final = 2**22
 _SURFACES: Final = frozenset(("CURVE", "FONT", "MESH", "META", "SURFACE"))
+_SIDES: Final[tuple[tuple[Component, float], ...]] = (("X", 1.0), ("Y", 0.99), ("Z", 0.98))
+"""Axes a face can turn to, each ahead of the next, so faces that stand between two agree."""
+_CHARTS: Final = "object_charts"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -187,7 +195,8 @@ class _Unwrapped(MeshBody, frozen=True, kw_only=True, eq=False):
         return {int(tile): frozenset(pairs[pairs[:, 0] == tile, 1].tolist()) for tile in numpy.unique(pairs[:, 0])}
 
 
-class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+@dataclass(slots=True, kw_only=True, eq=False)
+class UnwrappedObject:
     """An object read once as it renders, to be measured on any of its UDIM tiles at any size.
 
     - `uv_map`: UV layer the tiles lie on
@@ -210,7 +219,8 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     _pairs: NDArray[numpy.uint32]
     _scene: MeshScene
     _sheltered: tuple[Openness, ContentHash] | None
-    _identities: dict[int, ContentHash] = msgspec.field(default_factory=dict)
+    _identities: dict[int, ContentHash] = field(default_factory=dict)
+    _domains: dict[tuple[int, tuple[int, int], int], SurfaceDomain] = field(default_factory=dict)
 
     @classmethod
     def read(
@@ -241,17 +251,20 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def measured() -> Outcome[Self]:
             with ExitStack() as scope:
-                evaluate_as_rendered(scope, scene, receiver)
+                beside = () if reach is None else _held_objects(layer.layer_collection, lambda held: held.collection.hide_render)
+                shown = frozenset(item for item in beside if not item.hide_render)
+                evaluate_as_rendered(scope, context, receiver, *shown)
+                unfold(scope, context, receiver, receiver)
                 graph = context.evaluated_depsgraph_get()
                 evaluated = receiver.evaluated_get(graph)
                 matrix = evaluated.matrix_world.copy()
-                around = () if reach is None else _neighbors(graph, frozenset(_rendered(layer.layer_collection)), receiver, left, matrix.translation, unit)
+                around = () if reach is None else _neighbors(graph, shown, receiver, left, matrix.translation, unit)
                 mesh = scope.enter_context(evaluated_mesh(receiver, graph, preserve_all_data_layers=True))
                 return mesh.bind(lambda held: described(held, _slot_materials(evaluated, held), matrix, around))
 
         def described(mesh: bpy.types.Mesh, materials: tuple[bpy.types.Material | None, ...], matrix: Matrix, around: tuple[tuple[MeshBody, NDArray[numpy.float64]], ...], /) -> Outcome[Self]:
-            held = mesh.uv_layers.get(uv_map) if uv_map else mesh.uv_layers.active
-            if not isinstance(held, bpy.types.MeshUVLoopLayer):
+            held = _uv_layer(mesh, uv_map)
+            if held is None:
                 return Error(Fault.of(Reason.ABSENT, receiver, member=uv_map or "active UV map"))
             rows = _corner_rows(mesh)
             stretch, placed = _split(matrix, matrix.translation, unit)
@@ -288,6 +301,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Finds where every texel of one UDIM tile lies, its chart, its slot and, for an object read among others, how far it is sheltered.
 
         Texels past the border of a chart, `reach` of them, show the surface where it goes on across the seam.
+        Tiles measured before are kept while all of them together are small.
 
         Returns:
             Planes of `shape` rows and columns, or a fault for a tile without faces.
@@ -295,8 +309,9 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Yields:
             Share done.
         """
-        rows, columns = shape
-        corner = _corner(tile)
+        key, (rows, columns), corner = (tile, shape, reach), shape, _corner(tile)
+        if key in self._domains:
+            return Ok(self._domains[key])
         charts, slots = numpy.zeros((2, rows, columns), numpy.uint32)
         positions, sky = numpy.zeros((rows, columns, 4), numpy.float32), None if self._sheltered is None else numpy.tile(numpy.array((0.0, 0.0, 1.0, 1.0), numpy.float32), (rows, columns, 1))
 
@@ -323,21 +338,22 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 return Error(Fault.of(Reason.ABSENT, self.receiver, member=f"faces on UDIM tile {tile}"))
             for plane in (charts, slots, positions, *(() if sky is None else (sky,))):
                 plane.setflags(write=False)
-            return Ok(
-                SurfaceDomain(
-                    receiver=self.receiver,
-                    uv_map=self.uv_map,
-                    corner=corner,
-                    pitch=atlas.pitch,
-                    positions=positions,
-                    charts=charts,
-                    slots=slots,
-                    materials=self.materials,
-                    sky=None if sky is None else Supply(sky, ("sky", "visibility"), basis="object"),
-                    curvature=None if sky is None else partial(_curvature, atlas),
-                    painted=cache(partial(self._painted, atlas)),
-                )
+            made = SurfaceDomain(
+                receiver=self.receiver,
+                uv_map=self.uv_map,
+                corner=corner,
+                pitch=atlas.pitch,
+                positions=positions,
+                charts=charts,
+                slots=slots,
+                materials=self.materials,
+                sky=None if sky is None else Supply(sky, ("sky", "visibility"), basis="object"),
+                curvature=None if sky is None else partial(_curvature, atlas),
+                painted=cache(partial(self._painted, atlas)),
             )
+            if len(self.tiles) * rows * columns <= 2**24:
+                self._domains[key] = made
+            return Ok(made)
 
         return (yield from in_bands(shape, self._shape.atlas(shape, corner=corner, reach=reach), measured, texels=_BAND)).bind(described)
 
@@ -393,13 +409,29 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def evaluate_as_rendered(scope: ExitStack, scene: bpy.types.Scene, receiver: bpy.types.Object, /) -> None:
-    """Evaluates the modifiers of an object at the settings a render takes until the scope closes, apart from subdivision the render engine dices itself."""
+def evaluate_as_rendered(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types.Object, /, *others: bpy.types.Object) -> None:
+    """Evaluates an object as a render takes it until the scope closes, apart from subdivision the render engine dices itself.
+
+    What an open edit changed counts, and so do the object and `others` where a viewport hides them, by themselves or with their collection.
+    """
+    scene, layer = unwrap(present(context, "scene", context.scene)), unwrap(present(context, "view layer", context.view_layer))
+    if receiver.data is not None and receiver.update_from_editmode():
+        receiver.data.update_tag()
     unwrap(write(scene.render, {"simplify_subdivision": scene.render.simplify_subdivision_render}, scope=scope))
     for modifier in receiver.modifiers:
         unwrap(write(modifier, {"show_viewport": modifier.show_render}, scope=scope))
         if isinstance(modifier, bpy.types.MultiresModifier) or (isinstance(modifier, bpy.types.SubsurfModifier) and not modifier.use_adaptive_subdivision):
             unwrap(write(modifier, {"levels": modifier.render_levels}, scope=scope))
+    drawn = frozenset(_held_objects(layer.layer_collection, lambda held: held.hide_viewport or held.collection.hide_viewport))
+    for item in dict.fromkeys((receiver, *others)):
+        if item.hide_viewport:
+            unwrap(write(item, {"hide_viewport": False}, scope=scope))
+        if item not in drawn:
+            scene.collection.objects.link(item)
+            scope.callback(scene.collection.objects.unlink, item)
+        if item.hide_get(view_layer=layer):
+            item.hide_set(state=False, view_layer=layer)
+            scope.callback(item.hide_set, state=True, view_layer=layer)
 
 
 def _curvature(atlas: MeshAtlas, radii: tuple[float, ...], /) -> Generator[float, None, Outcome[tuple[Plane, ...]]]:
@@ -414,6 +446,52 @@ def _curvature(atlas: MeshAtlas, radii: tuple[float, ...], /) -> Generator[float
     return whole.map(tuple)
 
 
+# --- [CHARTS]
+
+
+def unfold(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types.Object, wearer: bpy.types.Object, /) -> None:
+    """Gives `wearer`, the receiver or a copy of it, a UV map until the scope closes where the receiver has none a bake can fill.
+
+    That is a mesh without one or with one nobody laid out, and a curve or a text, where Blender puts every
+    span on the same square and the face of a letter on a line. A modifier behind the others makes it, so it
+    follows whatever changes the object.
+    """
+
+    def laid(mesh: bpy.types.Mesh, /) -> str | None:
+        """Layer to fill, `None` where an artist filled one or nothing lies on it."""
+        spread = sum(bool(numpy.ptp(member_values(layer, "uv", "vector", numpy.float32), axis=0).all()) for layer in mesh.uv_layers) if mesh.polygons else 2
+        layer = _uv_layer(mesh)
+        return None if spread > (not isinstance(receiver.data, bpy.types.Mesh)) else "UVMap" if layer is None else layer.name
+
+    trees = (modifier.node_group for modifier in wearer.modifiers if isinstance(modifier, bpy.types.NodesModifier))
+    if any(tree is not None and _unfolded.group.ownership.tag(_CHARTS, tree).is_some() for tree in trees):
+        return
+    with evaluated_mesh(receiver, context.evaluated_depsgraph_get()) as held:
+        name = held.map(laid).default_value(None)
+    if name is not None:
+        unwrap(attach_modifier(_unfolded.group, wearer, _CHARTS, {"uv_map": name}, scope=scope))
+
+
+@node_group(bpy.types.GeometryNodeTree, members={"is_modifier": True})
+def _unfolded(geometry: Annotated[Expr, bpy.types.NodeSocketGeometry], uv_map: Annotated[Expr, bpy.types.NodeSocketString]) -> Annotated[Expr, bpy.types.NodeSocketGeometry]:
+    """Cuts a surface where it turns from one of its six sides to another, and lays the pieces beside each other in the proportions the object gives them."""
+    scale = vector_math("ABSOLUTE", Expr.of(bpy.types.GeometryNodeObjectInfo, Expr.of(bpy.types.GeometryNodeSelfObject), socket="Scale"))
+    normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
+    held, (place,) = capture_attribute(geometry, "POINT", (POSITION,))
+    sized = Expr.of(bpy.types.GeometryNodeSetPosition, held, None, vector_math("MULTIPLY", POSITION, scale))
+    toward = tuple((normal[axis], abs(normal[axis]) * lead) for axis, lead in _SIDES)
+    most = reduce(partial(math, "MAXIMUM"), (reach for _, reach in toward))
+    side = reduce(Expr.__add__, ((reach >= most) * (2.0 * order + (way < 0.0)) for order, (way, reach) in enumerate(toward, 1)))
+    chart = Expr.of(bpy.types.GeometryNodeUVUnwrap, None, ~EdgeFaces.of(side).shared, 0.01, None, "Conformal")
+    return Expr.of(bpy.types.GeometryNodeSetPosition, store_chart(sized, uv_map, chart), None, place)
+
+
+def store_chart(geometry: Input, name: Input, chart: Input, /) -> Expr:
+    """Writes the UV map of a mesh in Geometry Nodes."""
+    inputs = (("Geometry", geometry), ("Name", name), ("Value", chart))
+    return Expr(kind=bpy.types.GeometryNodeStoreNamedAttribute, inputs=inputs, members={"data_type": "FLOAT2", "domain": "CORNER"}, socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
+
+
 def uv_density(context: bpy.types.Context, receiver: bpy.types.Object, uv_map: str = "", /) -> Outcome[float | None]:
     """Measures the repeats of a UV map along one meter of an object as it stands in the scene.
 
@@ -422,11 +500,10 @@ def uv_density(context: bpy.types.Context, receiver: bpy.types.Object, uv_map: s
     """
 
     def read(mesh: bpy.types.Mesh, /) -> Outcome[float | None]:
-        active = mesh.uv_layers.active
-        name = uv_map or ("" if active is None else active.name)
-        unit = length_scale(context.scene)
-        densities = uv_densities(mesh, stretch=numpy.asarray(receiver.matrix_world.to_3x3(), numpy.float64) * unit)
-        return Ok(densities.get(name)) if name in densities or not uv_map else Error(Fault.of(Reason.ABSENT, receiver, member=uv_map))
+        layer, unit = _uv_layer(mesh, uv_map), length_scale(context.scene)
+        if layer is None:
+            return Error(Fault.of(Reason.ABSENT, receiver, member=uv_map)) if uv_map else Ok(None)
+        return Ok(uv_densities(mesh, stretch=numpy.asarray(receiver.matrix_world.to_3x3(), numpy.float64) * unit)[layer.name])
 
     with evaluated_mesh(receiver, context.evaluated_depsgraph_get()) as held:
         return held.bind(read)
@@ -448,6 +525,11 @@ def uv_densities(mesh: bpy.types.Mesh, /, *, stretch: NDArray[numpy.float64] | N
 # --- [MESHES]
 
 
+def _uv_layer(mesh: bpy.types.Mesh, name: str = "", /) -> bpy.types.MeshUVLoopLayer | None:
+    """A UV map by name, else the active one, or the first where none is active, as on a mesh whose only one a modifier made."""
+    return mesh.uv_layers.get(name) if name else mesh.uv_layers.active or next(iter(mesh.uv_layers), None)
+
+
 def _corner_rows(mesh: bpy.types.Mesh, /) -> Mapping[str, NDArray[numpy.int32]]:
     """Row of the element behind each corner of each triangle, by the domain of that element, and the material slot of each triangle."""
     mesh.calc_loop_triangles()
@@ -457,6 +539,18 @@ def _corner_rows(mesh: bpy.types.Mesh, /) -> Mapping[str, NDArray[numpy.int32]]:
 
 def _body(mesh: bpy.types.Mesh, rows: Mapping[str, NDArray[numpy.int32]], stretch: NDArray[numpy.float64], /) -> MeshBody:
     return MeshBody(positions=member_values(mesh, "vertices", "co", numpy.float32), triangles=rows["POINT"].astype(numpy.uint32), frame=stretch)
+
+
+def rendered_materials(context: bpy.types.Context, receiver: bpy.types.Object, /) -> Outcome[tuple[bpy.types.Material | None, ...]]:
+    """Material of each slot of an object as it renders, those a modifier adds behind its own included."""
+
+    def read() -> Outcome[tuple[bpy.types.Material | None, ...]]:
+        with ExitStack() as scope:
+            evaluate_as_rendered(scope, context, receiver)
+            graph = context.evaluated_depsgraph_get()
+            return scope.enter_context(evaluated_mesh(receiver, graph)).map(partial(_slot_materials, receiver.evaluated_get(graph)))
+
+    return bpy_call(receiver, read).bind(identity)
 
 
 def _slot_materials(evaluated: bpy.types.Object, mesh: bpy.types.Mesh, /) -> tuple[bpy.types.Material | None, ...]:
@@ -501,12 +595,12 @@ def _surroundings(bodies: tuple[tuple[MeshBody, NDArray[numpy.float64]], ...], /
     return content_hash(MeshScene, order, arrays=(*arrays, numpy.stack([frame for _, frame in bodies])))
 
 
-def _rendered(layer: bpy.types.LayerCollection, /) -> Iterator[bpy.types.Object]:
-    """Objects a render of a view layer shows, by the collections that hold them."""
-    if not layer.exclude and not layer.collection.hide_render:
-        yield from (item for item in layer.collection.objects if not item.hide_render)
+def _held_objects(layer: bpy.types.LayerCollection, hides: Callable[[bpy.types.LayerCollection], bool], /) -> Iterator[bpy.types.Object]:
+    """Objects of a view layer in the collections that nothing hides."""
+    if not hides(layer):
+        yield from () if layer.exclude else layer.collection.objects
         for child in layer.children:
-            yield from _rendered(child)
+            yield from _held_objects(child, hides)
 
 
 def _neighbors(

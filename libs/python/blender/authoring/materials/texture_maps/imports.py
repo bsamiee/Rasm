@@ -198,7 +198,7 @@ def make_repeating_material(call: Call[RepeatingTile]) -> Generator[float, None,
             plan = Synthesis(size=size, whole=whole, pitch=pitch, effort=effort, seed=seed).solve(exemplars)
             return (yield from chained(chained(plan, partial(formed, folder), share=0.8), shown, share=0.95))
 
-        return (yield from continued(Ok(None) if math.prod(size) <= PACKED_TEXELS * pitch**2 else texture_folder(packed=True), laid))
+        return (yield from continued(Ok(None) if math.prod(size) <= PACKED_TEXELS * pitch**2 else texture_folder(), laid))
 
     def made(item: bpy.types.Object, /) -> Generator[float, None, Outcome[OperatorResult]]:
         unit = length_scale(call.context.scene)
