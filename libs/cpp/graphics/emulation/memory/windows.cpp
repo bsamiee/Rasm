@@ -1,5 +1,5 @@
 #define NOMINMAX 1
-#include <Windows.h>
+#include <windows.h>
 
 #include <cstdint>
 #include <limits>
