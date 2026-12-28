@@ -586,7 +586,7 @@ static inline auto redyed(const Surface_state held, const Absorption absorption)
 
 [[gnu::always_inline]] static inline auto immersed(const Surface_state held, const metal_surface_properties body, const Clear_matter matter, const float depth, const Dual<2> share, const uint kind)
     -> Surface_state {
-    const auto seen = depth > 0.0F ? overlaid(body, matter.medium.transmitted(2.0F * depth).rgb, matter.medium.ior, matter.roughness, depth) : body;
+    const auto seen = depth > 0.0F ? matter.medium.over(body, depth, matter.roughness) : body;
     return held.replaced(seen, share, kind).with<&Surface_state::height>(select(held.height, held.coat - depth, share.value > 0.5F));
 }
 
@@ -609,9 +609,7 @@ static inline auto redyed(const Surface_state held, const Absorption absorption)
         return held.with<&Surface_state::surface>(medium.filling(held.surface, host.thickness));
     };
     const auto submerged = [&](const Embedded_body bodies, const Surface_state body) {
-        const Clear_matter around = Clear_matter::of(body.surface);
-        const float below = bodies.depth / bodies.light.a;
-        return immersed(body, bodies.light.rgb / bodies.light.a, around, below, bodies.light.a * around.medium.transmitted(2.0F * below).a, kind);
+        return immersed(body, bodies.light.rgb / bodies.light.a, Clear_matter::of(body.surface), bodies.depth / bodies.light.a, bodies.light.a, kind);
     };
     const Embedded_body bodies = !crossed && stopped > 0.0F ? behind(safe_div(turned, turned + absorbed), 1.0F - metal::exp(-stopped), hung / stopped) : *this;
     const Surface_state body = crossed && stopped + hollow > 0.0F ? filled() : held;
