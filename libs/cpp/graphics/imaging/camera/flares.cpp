@@ -41,6 +41,8 @@ using scheduling::whole_of;
 using scheduling::within;
 using scheduling::within_limits;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 constexpr auto widest_lamp = 16.0;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -58,18 +60,18 @@ auto rows_of(const auto& rows) { return borrowed(rows.first, rows.count); }
 
 auto casts(const imaging_shafts& shafts) -> bool { return std::max({shafts.light.x, shafts.light.y, shafts.light.z, shafts.shade}) > 0.0F; }
 
-auto focal_length(const imaging_lens_prescription& glass) -> float {
+auto focal_length(const imaging_lens_prescription& glass, float stated) -> float {
     struct Ray {
         double height;
         double slope;
         double index;
     };
 
-    return static_cast<float>(
-        -1.0 / std::ranges::fold_left(std::span{glass.faces}.first(glass.count), Ray{.height = 1.0, .slope = 0.0, .index = 1.0}, [](const Ray& held, const imaging_lens_face& face) static {
-            const auto slope = held.slope - held.height * (double{face.index} - held.index) * double{face.curvature};
-            return Ray{.height = held.height + double{face.thickness} * slope / double{face.index}, .slope = slope, .index = double{face.index}};
-        }).slope);
+    const auto ray = std::ranges::fold_left(std::span{glass.faces}.first(glass.count), Ray{.height = 1.0, .slope = 0.0, .index = 1.0}, [](const Ray& held, const imaging_lens_face& face) static {
+        const auto slope = held.slope - held.height * (double{face.index} - held.index) * double{face.curvature};
+        return Ray{.height = held.height + double{face.thickness} * slope / double{face.index}, .slope = slope, .index = double{face.index}};
+    });
+    return ray.slope == 0.0 ? stated : static_cast<float>(-1.0 / ray.slope);
 }
 
 auto is_cylindrical(const imaging_lens_prescription& glass) -> bool {
@@ -144,7 +146,7 @@ auto shaded(Plan& plan, const imaging_shafts& shafts, const Seen& seen, Resource
                             ? plan.run({.function = "imaging_shafts_select"}, seen.picture, {.resources = {seen.source, seen.depth}, .records = {Record{shafts}}, .reach = {Reach{}}})
                             : seen.source;
     const auto widest = 0.5F * shafts.lamp.radius * static_cast<float>(std::min(seen.picture.extent[0], seen.picture.extent[1]));
-    const auto levels = 1U + static_cast<std::uint32_t>(std::ceil(imaging_downsample_level(widest)));
+    const auto levels = 1U + static_cast<std::uint32_t>(std::min(std::ceil(imaging_downsample_level(widest)), static_cast<float>(most_levels(seen.picture) - 1U)));
     return plan.run({.function = "imaging_shafts_gather", .weight = static_cast<float>(shafts.samples)},
         output,
         {.resources = {before, levels > 1U ? downsampled(plan, behind, seen.picture, levels) : behind}, .records = {Record{shafts}, Record{seen.part}}, .reach = {Reach{}}});
@@ -171,7 +173,7 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
             rows_of(scene.elements) | std::views::transform([size = scene.size](const imaging_flare_element& element) { return sized_by(element, size); }) | std::ranges::to<std::vector>();
         auto flare = scene.flare;
         flare.elements = static_cast<std::uint32_t>(drawn.size());
-        flare.lens.focus.focal_length = scene.glass.count > 0U ? focal_length(scene.glass) : flare.lens.focus.focal_length;
+        flare.lens.focus.focal_length = focal_length(scene.glass, flare.lens.focus.focal_length);
         flare.lens = imaging_lens_stopped(flare.lens, whole.x, whole.y);
         const auto lit = drawn.empty() && scene.glass.count == 0U && cast + imaged > 0U ? 0U : scene.lamps.count;
         const auto strip = as_role(imaging_flare_role_lamps, plane(scheduling_format_rgba32_float, std::max(scene.lamps.count, 1U), 1U));

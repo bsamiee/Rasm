@@ -191,8 +191,6 @@ static_assert(__builtin_offsetof(imaging_flare, dust) == sizeof(imaging_lens) &&
 static_assert(__builtin_offsetof(imaging_flare_element, first) == 20U && __builtin_offsetof(imaging_flare_element, answer) == 112U && __builtin_offsetof(imaging_flare_element, colors) == 152U);
 static_assert(__builtin_offsetof(imaging_shafts, reach) == 196U && __builtin_offsetof(imaging_shafts, seed) == 220U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
@@ -233,6 +231,8 @@ typedef struct SUBJECT(light) imaging_flare_scene {
     shading_kernel_origin whole SUPPLIED("Pixels of the whole picture. 0 where all of it is drawn");
 } imaging_flare_scene;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 [[gnu::nothrow]] MEANING("Passes that draw the light a lens and the air add to a picture. Each part left out costs nothing") size_t imaging_flare_plan(
     const imaging_flare_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
@@ -244,6 +244,8 @@ typedef struct SUBJECT(light) imaging_flare_scene {
 #endif
 
 #ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SOURCES]
 

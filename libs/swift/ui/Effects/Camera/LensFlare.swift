@@ -52,7 +52,7 @@ public import SwiftUI
                 row.seed &+= seed
                 return row
             }
-            let seen = look.elements.isEmpty && !look.glass.isEmpty ? imaging_lamp.sun : .disc
+            let seen = look.elements.isEmpty && look.glass.count >= 2 ? imaging_lamp.sun : .disc
             drawn.lamps = lamps.map { lamp in
                 let (place, color) = (lamp.position.point(in: size, following: frame.context.interaction), lamp.tint.sRGB(in: frame.context))
                 let light = lamp.intensity * color.w * SIMD3(color.x * seen.light.x, color.y * seen.light.y, color.z * seen.light.z)
@@ -128,15 +128,6 @@ extension SurfaceEffect where Self == LensFlare {
         (star.spikes, star.sharpness, star.falloff) = (UInt32(clamping: arms), 18, 2)
         look.elements = [imaging_flare_element(.glow, size: 1 / 6)] + (arms > 0 ? [star] : [])
         return Self(lamps: [LensFlare.Lamp(position: .pointer(), intensity: 0.6, radius: 1 / 24)], look: look, scale: radius)
-    }
-}
-
-extension imaging_flare_element {
-    fileprivate func scaled(by unit: Float) -> Self {
-        var scaled = self
-        (scaled.size, scaled.width, scaled.softness, scaled.pitch) = (unit * size, unit * width, unit * softness, unit * pitch)
-        scaled.offset *= unit
-        return scaled
     }
 }
 

@@ -20,10 +20,15 @@ public import ShadingLayout
     public init(_ flare: imaging_flare = .init()) { self.flare = flare }
 
     @safe public init(_ look: imaging_flare_scene) {
+        @unsafe func rows<Row>(_ first: UnsafePointer<Row>?, _ count: UInt32) -> [Row] { unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : Int(count))) }
         unsafe self.init(look.flare)
-        unsafe elements = Array(UnsafeBufferPointer(start: look.elements.first, count: Int(look.elements.count)))
+        unsafe lamps = rows(look.lamps.first, look.lamps.count)
+        let scale = unsafe look.size
+        unsafe elements = rows(look.elements.first, look.elements.count).map { element in element.scaled(by: scale) }
         unsafe (glass, ghosts, shafts, threshold, knee) = (look.glass, look.ghosts, look.shafts, look.threshold, look.knee)
     }
+
+    public var readsTextures: Bool { max(glass.count, ghosts.count) > 0 || max(shafts.light.x, shafts.light.y, shafts.light.z, shafts.shade) > 0 }
 
     public mutating func hold(in holder: inout RecordHolder) {
         holder.hold(&flare)
@@ -33,8 +38,6 @@ public import ShadingLayout
         holder.hold(&ghosts)
         holder.hold(&shafts)
     }
-
-    public var readsTextures: Bool { !glass.isEmpty || !ghosts.isEmpty || max(shafts.light.x, shafts.light.y, shafts.light.z, shafts.shade) > 0 }
 
     public static func == (left: Self, right: Self) -> Bool {
         let rows = left.lamps.elementsEqual(right.lamps, by: identical) && left.elements.elementsEqual(right.elements, by: identical)
@@ -68,8 +71,6 @@ public import ShadingLayout
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ImageFlare {
     public static let classic = unsafe Self(.classic)
     public static let anamorphic = unsafe Self(.anamorphic)
@@ -85,6 +86,8 @@ extension ImageFlare {
     public static let images = unsafe Self(.images)
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension imaging_flare_element {
     public init(_ shape: imaging_flare_shape, size: Float, light: SIMD3<Float> = .one, colors: [SIMD3<Float>] = []) {
         self.init()
@@ -94,5 +97,12 @@ extension imaging_flare_element {
         withUnsafeMutableBytes(of: &self.colors) { held in
             colors.map { color in packed_float3(color) }.withUnsafeBytes { stated in unsafe held.copyMemory(from: UnsafeRawBufferPointer(rebasing: stated.prefix(held.count))) }
         }
+    }
+
+    package func scaled(by unit: Float) -> Self {
+        var scaled = self
+        (scaled.size, scaled.width, scaled.softness, scaled.pitch) = (unit * size, unit * width, unit * softness, unit * pitch)
+        scaled.offset *= unit
+        return scaled
     }
 }
