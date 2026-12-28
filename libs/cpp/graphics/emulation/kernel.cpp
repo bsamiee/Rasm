@@ -2,7 +2,7 @@
 
 #ifdef _WIN32
 #define NOMINMAX 1
-#include <windows.h>
+#include <Windows.h>
 #else
 #include <dlfcn.h>
 #endif
