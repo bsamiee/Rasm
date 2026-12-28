@@ -33,12 +33,10 @@ public sealed record SurfaceEdges : IOperation<GeometryBase, EdgeLines> {
             Mesh mesh => MeshFacets.Of(conditions.Tolerances, mesh).Bind(facets => Drawn(conditions, Placed(conditions.Tolerances, up, facets.Normals.Length, facets.Edges),
                 static (first, _) => Calls.Of<Curve>(() => new LineCurve(first.Chord)))),
             var solid => BrepConversion.Scoped(solid).Bind(brep => IO.lift(() => Divided(conditions.Tolerances, brep))
-                .Bind(pieces => Drawn(conditions, Placed(conditions.Tolerances, up, brep.Faces.Count, pieces), (first, last) => Calls.Of(() => {
-                    BrepEdge edge = brep.Edges[first.Edge];
-                    Interval span = new(first.Span.T0, last.Span.T1);
-                    return span == edge.Domain ? edge.DuplicateCurve() : edge.Trim(span);
-                })))).Bracket(),
+                .Bind(pieces => Drawn(conditions, Placed(conditions.Tolerances, up, brep.Faces.Count, pieces), (first, last) => Between(brep.Edges[first.Edge], new Interval(first.Span.T0, last.Span.T1))))).Bracket(),
         }));
+
+    private static IO<Curve> Between(BrepEdge edge, Interval span) => Calls.Of(() => span == edge.Domain ? edge.DuplicateCurve() : edge.Trim(span));
 
     private IO<EdgeLines> Drawn(Conditions conditions, Seq<(EdgePiece Piece, Option<EdgePlace> Place)> placed, Func<EdgePiece, EdgePiece, IO<Curve>> curve) {
         Seq<(EdgePiece First, EdgePiece Last, EdgePlace Place, double Turn)> runs = toSeq(placed.Index()

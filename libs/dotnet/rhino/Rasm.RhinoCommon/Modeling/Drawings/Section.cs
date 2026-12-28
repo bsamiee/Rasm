@@ -188,16 +188,21 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
              from pieces in placed.Pieces.MapM(piece => Prepared(piece, tolerances.Absolute, cache, token))
              let clips = ClipCuts ? placed.Subject.Clips.Distinct().Strict() : []
              from rows in stations.Map(static (station, at) => (station.Frame, Index: at)).MapM(row => {
-                 IO<(Seq<Curve> Curves, Seq<Point3d> Points)> cut = pieces.MapM(intersect => from raw in Scopes.Captured(() => intersect(row.Frame), static result => result.Curves ?? [])
-                                                                                             from accepted in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(raw.Accepted, RhinoReason.Declined, (index, row.Frame), row.Index))
-                                                                                             from curves in Calls.Many(() => raw.Curves, minimum: 0)
-                                                                                             select (Curves: curves, Points: Conversions.Rows(raw.Points))).Map(static made => (made.Bind(static piece => piece.Curves).Strict(), made.Bind(static piece => piece.Points).Strict()));
+                 IO<(Seq<Curve> Curves, Seq<Point3d> Points)> cut = pieces.MapM(intersect => Cut(intersect, row, index, token))
+                     .Map(static made => (made.Bind(static piece => piece.Curves).Strict(), made.Bind(static piece => piece.Points).Strict()));
                  return (clips.IsEmpty ? cut : Clipped(cut, clips, tolerances.Absolute)).Bind(visible => visible.Curves.IsEmpty && visible.Points.IsEmpty
                      ? IO.pure(Option<SectionProfile>.None)
                      : Filled(row.Frame, new SectionProfile(index, placed.Subject.Name, visible.Curves, visible.Points), placed.Subject.Hatch, tolerances.Absolute, token)
                          .Map(static profile => Some(profile)));
              }).BracketFail()
              select rows).Bracket(), static rows => rows.Somes().Bind(static profile => profile.Geometry).AsEnumerable());
+
+    private static IO<(Seq<Curve> Curves, Seq<Point3d> Points)> Cut(
+        Func<Plane, (bool Accepted, Curve[] Curves, Point3d[] Points)> intersect, (Plane Frame, int Index) station, int index, CancellationToken token)
+        => from raw in Scopes.Captured(() => intersect(station.Frame), static result => result.Curves ?? [])
+           from accepted in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(raw.Accepted, RhinoReason.Declined, (index, station.Frame), station.Index))
+           from curves in Calls.Many(() => raw.Curves, minimum: 0)
+           select (curves, Conversions.Rows(raw.Points));
 
     private IO<Func<Plane, (bool Accepted, Curve[] Curves, Point3d[] Points)>> Prepared(
         (GeometryBase Shape, Transform Xform) piece, double tolerance, PlaneIntersectionCache cache, CancellationToken token)
