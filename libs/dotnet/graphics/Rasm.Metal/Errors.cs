@@ -18,7 +18,6 @@ public sealed partial class MetalReason : IFaultReason {
     public static readonly MetalReason Timeout = new("over GPU watchdog budget");
     public static readonly MetalReason Interrupted = new("interrupted by other work on the GPU, and can run again");
     public static readonly MetalReason Stalled = new("still holding the GPU, which the end of this process may not free");
-    public static readonly MetalReason Interrupted = new("interrupted by other work on the GPU, and can run again");
 
     public string Message { get; }
 }
