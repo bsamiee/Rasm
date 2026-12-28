@@ -73,7 +73,6 @@ internal sealed class FigureScene : IDisposable {
     private IO<Unit> Prepare(Seq<Figure> figures, Frame? prior) {
         static Seq<DisplayImage> Pictures(Seq<Figure> nodes) => nodes.Bind(static node => node switch {
             Figure.Picture picture => Seq(picture.Image),
-            Figure.Placed placed => Pictures(placed.Figures),
             Figure.Held held => Pictures(held.Figures),
             Figure.Shaded or Figure.Wires or Figure.Points or Figure.Arrows or Figure.Annotation or Figure.Words or Figure.Dot or Figure.Panel
                 or Figure.Sprites or Figure.Object or Figure.Block or Figure.Analyzed or Figure.Outlined or Figure.Directions or Figure.Custom => Seq<DisplayImage>(),

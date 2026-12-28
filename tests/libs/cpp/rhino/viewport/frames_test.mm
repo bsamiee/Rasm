@@ -207,18 +207,12 @@ struct Frame {
         return viewport;
     }()};
     Frame_state& state = pipeline.driver.state();
-    rhino_frame_scope scope{
-        .kind = rhino_frame_scope_kind_projection,
-        .reserved = 0U,
-        .data = {
-            .projection = {
-                .projection = nullptr,
-                .lights = nullptr,
-                .clipping = nullptr,
-                .flags = static_cast<rhino_frame_push_flags>(rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write),
-                .reserved = 0U
-            }
-        }
+    rhino_frame_projection change{
+        .projection = nullptr,
+        .lights = nullptr,
+        .clipping = nullptr,
+        .flags = static_cast<rhino_frame_push_flags>(rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write),
+        .reserved = 0U
     };
 
     Frame() {
@@ -236,14 +230,14 @@ struct Frame {
 
     auto push() & [[clang::lifetimebound]] {
         auto prior = prior_frame();
-        REQUIRE(rhino_frame_push(&pipeline, &scope, std::out_ptr(prior)) == rhino_status_done);
+        REQUIRE(rhino_frame_push(&pipeline, &change, std::out_ptr(prior)) == rhino_status_done);
         REQUIRE(prior != nullptr);
         return prior;
     }
 
     auto check_refusal(rhino_status reason) -> void {
         auto prior = prior_frame();
-        CHECK(rhino_frame_push(&pipeline, &scope, std::out_ptr(prior)) == reason);
+        CHECK(rhino_frame_push(&pipeline, &change, std::out_ptr(prior)) == reason);
         CHECK(prior == nullptr);
     }
 };
@@ -350,7 +344,7 @@ TEST_CASE_METHOD(Frame, "Invalid frame flags are refused before touching the dri
     const auto raw = GENERATE(std::to_underlying(rhino_frame_push_flags_clears_depth_in_place) << 1U,
         std::to_underlying(rhino_frame_push_flags_clears_depth) | std::to_underlying(rhino_frame_push_flags_clears_depth_in_place));
     CAPTURE(raw);
-    scope.data.projection.flags = static_cast<rhino_frame_push_flags>(raw);
+    change.flags = static_cast<rhino_frame_push_flags>(raw);
     check_refusal(rhino_status_invalid);
     CHECK(state.driver_calls == 0U);
 }
@@ -368,8 +362,8 @@ TEST_CASE_METHOD(Frame, "Failure after the depth buffer was cleared restores the
     lights.Append(&replacement);
     const auto initial = state.buffers;
     const auto& failure = state.failure.emplace();
-    scope.data.projection.projection = &changed;
-    scope.data.projection.lights = &lights;
+    change.projection = &changed;
+    change.lights = &lights;
     check_refusal(rhino_status_failed);
     REQUIRE(failure.clears == 1U);
     CHECK_THAT(failure.camera.DistanceTo(changed.CameraLocation()), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
@@ -429,22 +423,20 @@ TEST_CASE_METHOD(Frame, "Frame metadata and explicit display modes cannot access
     const auto mode = test::new_uuid();
     rhino_frame frame{};
     frame.serial = 1U;
-    CHECK(test::off_main_thread(rhino_frame_inspect, &pipeline, ON_ZERO_TOLERANCE, &frame, nullptr) == rhino_status_declined);
+    CHECK(test::off_main_thread(rhino_frame_read, &pipeline, ON_ZERO_TOLERANCE, &frame, nullptr) == rhino_status_declined);
     CHECK(frame.serial == 0U);
 
     rhino_frame_image image{};
     image.mode = &mode;
-    image.kind = rhino_frame_image_kind_wires;
+    image.kind = rhino_frame_image_kind_mask;
+    image.mask.kind = rhino_frame_mask_kind_wires;
+    image.mask.scale = 1;
     image.width = Buffers::width;
     image.height = Buffers::height;
-    image.scale = 1;
     unsigned deliveries{};
     CHECK(test::worker_then_caller(rhino_frame_image_read, &pipeline, &image, test::counting_rows(deliveries)) == std::array{rhino_status_declined, rhino_status_missing});
     CHECK(deliveries == 0U);
 
-    scope = {.kind = rhino_frame_scope_kind_nested, .reserved = 0U, .data = {.nested = {.mode = &mode, .channels = 0U, .level = 0, .active = false, .reserved = {}}}};
-    auto prior = prior_frame();
-    CHECK(test::off_main_thread(rhino_frame_push, &pipeline, &scope, std::out_ptr(prior)) == rhino_status_declined);
-    CHECK(prior == nullptr);
-    check_refusal(rhino_status_missing);
+    const rhino_frame_nested nested{.mode = &mode, .channels = 0U, .level = 0, .active = false, .reserved = {}};
+    CHECK(test::worker_then_caller(rhino_frame_draw_nested, &pipeline, &nested) == std::array{rhino_status_declined, rhino_status_missing});
 }

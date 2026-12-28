@@ -33,7 +33,10 @@ public sealed class LightingTests(Fixtures fixtures) {
                 new ConduitChannel.Bounds(_ => Some(bounds)),
                 new ConduitChannel.Drawn(FrameStage.AfterObjects, args => {
                     args.Display.DrawMeshShaded(first, material);
-                    DrawState.Around([new DrawState.Lighting(Enabled: false)], unlit => unlit.DrawMeshShaded(middle, material))(args.Display);
+                    ignore(new DrawState { Lights = Seq<Light>() }.Around(unlit => {
+                        unlit.DrawMeshShaded(middle, material);
+                        return unit;
+                    })(args.Display).ThrowIfFail());
                     args.Display.DrawMeshShaded(last, material);
                 })) {
                 Binding = new ConduitBinding.Bound(doc, [new ViewportSet.One(new ViewportTarget.Serial(view.RuntimeSerialNumber))]),

@@ -190,8 +190,7 @@ internal sealed class CameraPresentation(
                     >> (metal && active.IsEmpty ? Status(Some((view.RuntimeSerialNumber, viewport.Id, stage, pipeline))) : unitIO));
         _ = Session.Run(active switch {
             [] => absent,
-            _ => IO.lift(environment => DrawState.Within(
-                    stage == FrameStage.AfterObjects ? [new DrawState.Depth(DepthMode.Neutral)] : [],
+            _ => IO.lift(environment => new DrawState { DepthMode = Conversions.Present(stage == FrameStage.AfterObjects, DepthMode.Neutral) }.Around(
                     _ => MetalFrame.Draw(args, tolerances.Absolute,
                         frame => Paint(pipeline, viewport, frame, view, unit, active, stage).Bracket().RunSafe(environment)))(pipeline))
                 | @catch(static error => error.Only(RhinoReason.Unsupported) || error.Only(RhinoReason.Missing), _ => absent),

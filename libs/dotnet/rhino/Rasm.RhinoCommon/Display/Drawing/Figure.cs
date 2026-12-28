@@ -92,9 +92,8 @@ public closed record Figure {
     }
     public sealed record Outlined(RhinoObject Subject, ObjectOutline Outline, Color Color) : Figure;
     public sealed record Directions(SurfaceDirectionIndicators Value) : Figure;
-    public sealed record Placed(Transform Motion, Seq<Figure> Figures) : Figure;
-    public sealed record Held(Seq<DrawState> States, Seq<Figure> Figures) : Figure;
-    public sealed record Custom(BoundingBox Area, Action<DisplayPipeline> Draw) : Figure;
+    public sealed record Held(DrawState State, Seq<Figure> Figures) : Figure;
+    public sealed record Custom(BoundingBox Area, Func<DisplayPipeline, Fin<Unit>> Draw) : Figure;
 
     // --- [BOUNDS]
 
@@ -129,9 +128,8 @@ public closed record Figure {
             Object obj => obj.Value.Geometry.GetBoundingBox(pose),
             Outlined outlined => outlined.Subject.Geometry.GetBoundingBox(pose),
             Block block => Spanned(toSeq(block.Value.GetObjects()).Map(static member => member.Geometry)),
-            Placed placed => Joined(placed.Figures, pose * placed.Motion),
-            Held held when held.States.Exists(static state => state is DrawState.Screen or DrawState.Projection) => BoundingBox.Empty,
-            Held held => Joined(held.Figures, held.States.Fold(pose, static (outer, state) => state is DrawState.Model model ? outer * model.Motion : outer)),
+            Held { State: { Projection2d: true } or { Projection.IsSome: true } } => BoundingBox.Empty,
+            Held held => Joined(held.Figures, held.State.ModelTransform.Map(motion => pose * motion).IfNone(pose)),
             Custom custom => Moved(custom.Area),
         };
     }

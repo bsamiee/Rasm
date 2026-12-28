@@ -428,7 +428,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             Primitive.Inset.Pixels inset => Inset(pipeline, pipeline.ModelTransform * moved, inset, appearance, evaluated),
             Primitive.Built or Primitive.Painting or Primitive.Burst or Primitive.Field or Primitive.Inset or CameraPicture => unit,
             Primitive.Geometry { Display: rhino_geometry_display.faces, Value: Mesh mesh, Pattern: { IsSome: true } pattern } =>
-                focused ? unit : pattern.Iter(material => ignore(DrawState.Within([new DrawState.Testing(style.Depth != Some(WidgetDepth.Overlay)), new DrawState.Model(moved)],
+                focused ? unit : pattern.Iter(material => ignore(new DrawState { DepthTesting = style.Depth != Some(WidgetDepth.Overlay), ModelTransform = moved }.Around(
                     FigureDrawing.Shade(Seq(mesh), material, Some(appearance.Fill.IfNone(() => WidgetAppearance.Faded(material.Diffuse, appearance.Opacity)))))
                     (pipeline).ThrowIfFail())),
             Primitive.Geometry { Display: rhino_geometry_display.faces } geometry => appearance.Fill
@@ -484,7 +484,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             Surface surface => surface.ToBrep(),
             _ => null,
         };
-        return DrawState.Within([new DrawState.Testing(tested), new DrawState.Writing(tested && opacity >= 1d), new DrawState.Model(moved)], active => shape.Value switch {
+        return new DrawState { DepthTesting = tested, DepthWriting = tested && opacity >= 1d, ModelTransform = moved }.Around(active => shape.Value switch {
             Mesh mesh => fun(() => active.DrawMeshShaded(mesh, display))(),
             SubD subd => fun(() => active.DrawSubDShaded(subd, display))(),
             Brep brep => fun(() => active.DrawBrepShaded(brep, display))(),
@@ -493,7 +493,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         })(pipeline).ThrowIfFail();
     }
 
-    private static Unit Modeled(DisplayPipeline pipeline, Transform model, Func<DisplayPipeline, Fin<Unit>> draw) => DrawState.Within([new DrawState.Model(model)], draw)(pipeline).ThrowIfFail();
+    private static Unit Modeled(DisplayPipeline pipeline, Transform model, Func<DisplayPipeline, Fin<Unit>> draw) => new DrawState { ModelTransform = model }.Around(draw)(pipeline).ThrowIfFail();
 
     private static Unit Plated(DisplayPipeline pipeline, Transform moved, Primitive.Path plate, WidgetStyle style, WidgetAppearance appearance, ScalarScope scope, bool focused) {
         Transform placed = pipeline.ModelTransform * moved;

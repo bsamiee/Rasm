@@ -76,9 +76,8 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
                 document = Conversions.Unset(Conversions.Serial(outline.Subject.Document)), id = outline.Subject.Id,
             }, outline.Color, outline.Outline.Row),
             Figure.Directions directions => Paint(pipeline => pipeline.DrawSurfaceDirectionIndicators(directions.Value)),
-            Figure.Placed placed => Compile(placed.Figures).Map(draw => DrawState.Within([new DrawState.Model(placed.Motion)], draw)),
-            Figure.Held held => Compile(held.Figures).Map(draw => DrawState.Within(held.States, draw)),
-            Figure.Custom custom => Paint(custom.Draw),
+            Figure.Held held => Compile(held.Figures).Map(held.State.Around),
+            Figure.Custom custom => IO.pure(custom.Draw),
         };
 
     // --- [FACES]
@@ -109,7 +108,7 @@ internal sealed class FigureDrawing(Func<DisplayImage, IO<Func<DisplayPipeline, 
             ShadeFalseColor = material.ShadeFalseColor,
         };
         return diffuse.A is 0 ? static _ => unit
-            : DrawState.Within(diffuse.A < byte.MaxValue ? [new DrawState.Writing(Enabled: false)] : [], pipeline => {
+            : new DrawState { DepthWriting = Conversions.Present(diffuse.A < byte.MaxValue, value: false) }.Around(pipeline => {
                 pipeline.DrawMeshesShaded(meshes, shaded);
                 return unit;
             });

@@ -89,7 +89,7 @@ public sealed class MaterialPreview {
            from shading in use(() => new DisplayMaterial(surface))
            let whole = reached.Filter(row => mapping.IsNone && row.Faces.IsEmpty && row.Within.IsNone).Map(static row => row.Object.Id).Distinct().Strict()
            from figures in reached.Filter(row => mapping.IsSome || !row.Faces.IsEmpty || row.Within.IsSome).MapM(row => Shaded(row, shading, mapping))
-           let raised = new Figure.Held([new DrawState.Bias(ZBiasMode.TowardsCamera)], figures.Strict())
+           let raised = new Figure.Held(new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }, figures.Strict())
            let overlays = new ConduitChannel.Figures(Atom(Seq<Figure>(raised)), FrameStage.AfterObjects) { IncludeInCapture = false }
            from drawn in when(!reached.IsEmpty, new ViewConduit(Conversions.Present<ConduitChannel>(!figures.IsEmpty, overlays).ToSeq()) {
                Binding = new ConduitBinding.Bound(_document, [new ViewportSet.Every(ViewTypeFilter.All, Details: true)]),
@@ -106,7 +106,7 @@ public sealed class MaterialPreview {
            let figure = new Figure.Shaded(geometry, new Finish.Material(shading) {
                Faces = Conversions.Present(shape is Mesh && !reached.Faces.IsEmpty, reached.Faces.Map(static face => face.Index).Strict()),
            })
-           select reached.Within.Map<Figure>(held => new Figure.Placed(held.Motion, [figure])).IfNone(figure);
+           select reached.Within.Map<Figure>(held => new Figure.Held(new DrawState { ModelTransform = held.Motion }, [figure])).IfNone(figure);
 
     private static IO<GeometryBase> Patch(GeometryBase geometry, Seq<ComponentIndex> faces) {
         return geometry switch {

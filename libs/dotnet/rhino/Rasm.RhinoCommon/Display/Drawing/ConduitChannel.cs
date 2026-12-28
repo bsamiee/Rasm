@@ -29,7 +29,7 @@ public sealed partial class FrameStage {
     internal static unsafe bool Completes(DisplayPipeline pipeline) {
         if (Native.Available) {
             rhino_frame frame = default;
-            rhino_status status = HostNative.rhino_frame_inspect((void*)Interop.NativeNonConstPointer(pipeline), RhinoMath.ZeroTolerance, &frame, pass: null);
+            rhino_status status = HostNative.rhino_frame_read((void*)Interop.NativeNonConstPointer(pipeline), RhinoMath.ZeroTolerance, &frame, pass: null);
             GC.KeepAlive(pipeline);
             if (status is rhino_status.done)
                 return (frame.flags & (rhino_frame_flags.requires_complete_draw | rhino_frame_flags.printing | rhino_frame_flags.view_capture)) is not rhino_frame_flags.none;
