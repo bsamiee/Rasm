@@ -125,7 +125,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                serialize((host.Refreshed(request) >> unless(host._pressed.ValueIO.Map(static held => held.IsSome), retire).As()).Scoped(Some(scope))))
            from watched in HeldKeys.Changed.Within(host.Modified)
            from keys in HeldKeys.Read
-           from modified in host._modifiers.Exchange(_ => HeldKeys.Modifiers(keys))
+           from modified in host._modifiers.Exchange(_ => keys.Modifiers)
            from published in host.Pictures(host._current.Value, painted.Pictures)
            from bound in source.Host is WidgetHost.Overlay overlay ? host.Bind(overlay) : unitIO
            from accepted in IO.lift(() => adopted(first.Widget, first.State))
@@ -204,7 +204,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             >> Cancelled(contact => !Accepted(contact)).Map(unit);
 
     private IO<Unit> Modified(HeldKey keys) {
-        KeyModifiers next = HeldKeys.Modifiers(keys);
+        KeyModifiers next = keys.Modifiers;
         return _modifiers.Exchange(_ => next).Bind(previous => when(next != previous, Repainted).As());
     }
 
@@ -420,7 +420,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 PartInput.Enclose { Members: var members } => Prompt.Of(prompt, new WindowRequest(WindowShape.Rectangle), IO<Unit> (WindowPick pick) =>
                     Commit(capture, () => pick.At.Match(
                         Left: static IO<Unit> (System.Drawing.Point _) => unitIO,
-                        Right: IO<Unit> (Rectangle area) => pick.View.Filter(view => view.Parent == Some(contact.Site.View))
+                        Right: IO<Unit> (Rectangle area) => pick.View.Filter(view => view.ParentView == Some(contact.Site.View))
                         .Map(_ => Viewports.With(doc, new ViewportTarget.Id(contact.Site.Id), held => _source.Together(members
                             .Map(member => (Member: member, Client: held.Viewport.WorldToClient(member.At.Value(contact.Scope))))
                             .Filter(row => area.Contains(System.Drawing.Point.Round(new PointF((float)row.Client.X, (float)row.Client.Y))))

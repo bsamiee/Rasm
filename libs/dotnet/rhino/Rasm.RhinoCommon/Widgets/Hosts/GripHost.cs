@@ -229,7 +229,7 @@ internal sealed class GripHost : CustomObjectGrips {
 
     private IO<Unit> Preview(Attachment held, Seq<Sample> sampled)
         => (from keys in HeldKeys.Read
-            let modifiers = HeldKeys.Modifiers(keys)
+            let modifiers = keys.Modifiers
             let begun = sampled.Filter(row => !_moved.ContainsKey(row.Index)).Strict()
             from holding in when(_moved.IsEmpty, Holds.Began(this, OwnerObject?.Document?.RuntimeSerialNumber ?? 0u)).As()
             from installed in IO.lift(() => _moved = sampled.Fold(_moved, static (prior, sample) => prior.AddOrUpdate(sample.Index, sample.Binding)))
@@ -255,7 +255,7 @@ internal sealed class GripHost : CustomObjectGrips {
         return (from eligible in IO.lift(Fault.Unless(!sampled.IsEmpty && Stock(owner), RhinoReason.Unsupported, owner.Id))
                 from keys in HeldKeys.Read
                 let origin = new ObjectRevision(owner.Id, owner.RuntimeSerialNumber)
-                from prepared in Prepared(store, edits, capture, sampled, HeldKeys.Modifiers(keys))
+                from prepared in Prepared(store, edits, capture, sampled, keys.Modifiers)
                 from candidate in source.Responses.Replaced.Match(
                     Some: make => make(prepared.Candidate, Fidelity.Final).Using(shell => Stock(shell)
                         ? Calls.Of(shell.DuplicateGeometry).Map(shape => Made(shape, origin, Some(prepared.Candidate), prepared.Publish))

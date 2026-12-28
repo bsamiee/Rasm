@@ -56,13 +56,13 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
     public bool IgnoresHistoryDependents { get; init; }
     public bool TimesOutAtOnce { get; init; }
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<Seq<ObjRef>, IO<T>> answered)
-        => IO.env.Bind(scope => Selected(doc, asked, getter =>
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<Seq<ObjRef>, IO<T>> answered)
+        => IO.env.Bind(scope => Selected(doc, prompt, getter =>
             Scopes.Acquired(Calls.Many(getter.Objects, minimum: Minimum.IfNone(0))).Scoped(Some(scope)).Bind(answered)));
 
-    internal IO<T> Selected<T>(RhinoDoc doc, Asked<T> asked, Func<GetObject, IO<T>> selected)
-        => IO.lift(Counts).Bind(range => asked.Run(doc, static () => new GetObject(),
-            (getter, _) => Read(getter, range), getter => [new Route<T>(GetResult.Object, selected(getter))]));
+    internal IO<T> Selected<T>(RhinoDoc doc, Prompt<T> prompt, Func<GetObject, IO<T>> selected)
+        => IO.lift(Counts).Bind(range => prompt.Run(doc, static () => new GetObject(),
+            (getter, _) => Read(getter, range), getter => [(GetResult.Object, selected(getter))]));
 
     private Fin<(int Minimum, int Maximum)> Counts {
         get {
@@ -126,11 +126,11 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
 public sealed record GripRequest : Request<Seq<GripObject>> {
     public bool Several { get; init; }
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<Seq<GripObject>, IO<T>> answered)
-        => asked.Closed(doc,
-            Several
-                ? IO.lift(() => (RhinoGet.GetGrips(out GripObject[] grips, asked.Shown), Conversions.Rows(grips)))
-                : IO.lift(() => (RhinoGet.GetGrip(out GripObject grip, asked.Shown), Optional(grip).ToSeq())),
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<Seq<GripObject>, IO<T>> answered)
+        => prompt.Run(doc,
+            text => Several
+                ? IO.lift(() => (RhinoGet.GetGrips(out GripObject[] grips, text), Conversions.Rows(grips)))
+                : IO.lift(() => (RhinoGet.GetGrip(out GripObject grip, text), Optional(grip).ToSeq())),
             answered);
 }
 
@@ -153,8 +153,8 @@ public sealed record MovedObjectsRequest(ObjectRequest Objects) : Request<Transf
     public bool Grips { get; init; }
     public bool Feedback { get; init; } = true;
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TransformObjectList, IO<T>> answered)
-        => IO.env.Bind(scope => Objects.Selected(doc, asked, getter => Filled(getter, scope).Bind(answered)));
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<TransformObjectList, IO<T>> answered)
+        => IO.env.Bind(scope => Objects.Selected(doc, prompt, getter => Filled(getter, scope).Bind(answered)));
 
     private IO<TransformObjectList> Filled(GetObject getter, EnvIO scope)
         => from list in Scopes.Acquired(IO.lift(() => new TransformObjectList { DisplayFeedbackEnabled = Feedback })).Scoped(Some(scope))

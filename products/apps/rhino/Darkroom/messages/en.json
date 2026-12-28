@@ -1019,7 +1019,6 @@
     "Command.Materials": "Select objects wearing those materials",
     "Command.Objects": "Select objects",
     "Command.NoSettings": "{name} has no editable settings",
-    "Command.Select": "Item {position} for {name}",
     "Compare.Normal": "Normal",
     "Compare.Channels": "Channels",
     "Frame.Paper": "Paper",

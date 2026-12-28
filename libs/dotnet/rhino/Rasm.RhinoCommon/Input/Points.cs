@@ -25,11 +25,11 @@ public enum MouseEventKind { Move, EndMove, Down, EndDown, Up, EndUp, DoubleClic
 public sealed record ViewFrame(ViewportTarget Viewport, Plane ConstructionPlane) {
     public Vector3d Direction { get; init; }
     public Space Space { get; init; } = Space.Model;
-    internal Option<uint> Parent { get; init; }
+    public Option<uint> ParentView { get; init; }
 
     public static ViewFrame Of(RhinoViewport viewport) => new(new ViewportTarget.Id(viewport.Id), viewport.ConstructionPlane()) {
         Direction = -viewport.CameraZ, Space = Viewports.SpaceIn(Some(viewport)),
-        Parent = Optional(viewport.ParentView).Map(static view => view.RuntimeSerialNumber),
+        ParentView = Optional(viewport.ParentView).Map(static view => view.RuntimeSerialNumber),
     };
 }
 
@@ -123,7 +123,7 @@ public sealed record PointMove(Point3d At, Option<PointSnap> Snap, ViewFrame Vie
     public Option<Plane> Frame { get; init; }
 
     internal static IO<PointMove> Of(GetPointMouseEventArgs args, Option<PointSnap> snap)
-        => from held in HeldKeys.Current
+        => from held in HeldKeys.Read
            from typed in IO.lift(() => args.Source.NumberPreview(out double number) ? Some(number) : Option<double>.None)
            select new PointMove(
                args.Point,
@@ -165,7 +165,7 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
 
     internal static IO<T> AtResult<T>(RhinoDoc doc, Option<RhinoView> parent, Option<PointMove> last, Option<System.Drawing.Point> window,
         Func<Option<RhinoViewport>, IO<T>> use)
-        => last.Filter(move => window == Some(move.WindowPoint) && move.View.Parent == parent.Map(static view => view.RuntimeSerialNumber) && parent.IsSome)
+        => last.Filter(move => window == Some(move.WindowPoint) && move.View.ParentView == parent.Map(static view => view.RuntimeSerialNumber) && parent.IsSome)
             .Match(Some: move => Viewports.With(doc, move.View.Viewport, live => use(Some(live.Viewport))),
                 None: () => use(Main(parent)));
 
@@ -242,15 +242,15 @@ public sealed record PointRequest : Request<PointPick> {
 
     public PointRequest OnFaces(Func<FaceHit, bool> accepts) => this with { Faces = Some(accepts) };
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<PointPick, IO<T>> answered)
-        => IO.env.Bind(scope => Asked(doc, asked, static _ => new GetPoint(), static (getter, release) => IO.lift(() => getter.Get(release)),
-            (getter, hovered) => new Route<T>(GetResult.Point, Picked(getter, doc, hovered, scope).Bind(answered))));
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<PointPick, IO<T>> answered)
+        => IO.env.Bind(scope => Pointed(doc, prompt, static _ => new GetPoint(), static (getter, release) => IO.lift(() => getter.Get(release)),
+            (getter, hovered) => (GetResult.Point, Picked(getter, doc, hovered, scope).Bind(answered))));
 
-    internal IO<T> Asked<TGetter, T>(
-        RhinoDoc doc, Asked<T> asked, Func<Atom<Option<PointMove>>, TGetter> create, Func<TGetter, bool, IO<GetResult>> get,
-        Func<TGetter, Atom<Option<PointMove>>, Route<T>> answered, bool needsSamples = false)
+    internal IO<T> Pointed<TGetter, T>(
+        RhinoDoc doc, Prompt<T> prompt, Func<Atom<Option<PointMove>>, TGetter> create, Func<TGetter, bool, IO<GetResult>> get,
+        Func<TGetter, Atom<Option<PointMove>>, (GetResult Result, IO<T> Then)> answered, bool needsSamples = false)
         where TGetter : GetPoint
-        => atomIO(Option<PointMove>.None).Bind(hovered => asked.Run(doc, () => create(hovered), (getter, wake) =>
+        => atomIO(Option<PointMove>.None).Bind(hovered => prompt.Run(doc, () => create(hovered), (getter, fail) =>
                     from handlers in PointHandler.Ready(doc, Handlers)
                     let samples = needsSamples || Faces.IsSome || handlers.Exists(static handler => handler.Hovers)
                     let release = On is PickMoment.Release || handlers.Exists(static handler => handler.Releases)
@@ -267,7 +267,7 @@ public sealed record PointRequest : Request<PointPick> {
                         getter.FullFrameRedrawDuringGet |= RedrawsWholeFrame || handlers.Exists(static handler => handler.Redraws);
                         DrawColor.Iter(color => getter.DynamicDrawColor = color);
                     })
-                    from attached in listening.Choose(static handler => handler.Attach).IterM(attach => attach(getter, hovered, wake))
+                    from attached in listening.Choose(static handler => handler.Attach).IterM(attach => attach(getter, hovered, fail))
                     from result in get(getter, release)
                     select result,
                 getter => [answered(getter, hovered)]));
@@ -298,16 +298,16 @@ public sealed record PointRequest : Request<PointPick> {
 public sealed record WindowRequest(WindowShape Shape) : Request<WindowPick> {
     public PointRequest Point { get; init; } = new();
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<WindowPick, IO<T>> answered)
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<WindowPick, IO<T>> answered)
         => Shape switch {
-            WindowShape.Point => Point.Asked(doc, asked, static _ => new GetPoint(), static (getter, release) => IO.lift(() => getter.Get(release, get2DPoint: true)),
-                (getter, sampled) => new Route<T>(GetResult.Point2d, sampled.ValueIO.Bind(last => {
+            WindowShape.Point => Point.Pointed(doc, prompt, static _ => new GetPoint(), static (getter, release) => IO.lift(() => getter.Get(release, get2DPoint: true)),
+                (getter, sampled) => (GetResult.Point2d, sampled.ValueIO.Bind(last => {
                     System.Drawing.Point at = getter.Point2d();
                     return PointPick.AtResult(doc, Optional(getter.View()), last, PointPick.Client(at),
                         viewport => answered(new WindowPick(at, viewport.Map(ViewFrame.Of))));
                 }))),
-            WindowShape.Rectangle or WindowShape.SolidRectangle => asked.Closed(doc,
-                IO.lift(() => (RhinoGet.Get2dRectangle(Shape is WindowShape.SolidRectangle, out System.Drawing.Rectangle rectangle, out RhinoView view),
+            WindowShape.Rectangle or WindowShape.SolidRectangle => prompt.Run(doc,
+                _ => IO.lift(() => (RhinoGet.Get2dRectangle(Shape is WindowShape.SolidRectangle, out System.Drawing.Rectangle rectangle, out RhinoView view),
                     (Rectangle: rectangle, View: view))),
                 framed => answered(new WindowPick(
                     framed.Rectangle,
@@ -318,11 +318,11 @@ public sealed record WindowRequest(WindowShape Shape) : Request<WindowPick> {
 public sealed record TransformRequest(Func<RhinoViewport, PointPick, Transform> Transform, MovedObjects Objects) : Request<TransformPick> {
     public PointRequest Point { get; init; } = new();
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TransformPick, IO<T>> answered)
-        => IO.env.Bind(scope => Objects.Filled.Bind(listed => Point.Asked(doc, asked,
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<TransformPick, IO<T>> answered)
+        => IO.env.Bind(scope => Objects.Filled.Bind(listed => Point.Pointed(doc, prompt,
                 hovered => new TransformGetter(doc, Point.Guide, Transform, hovered),
                 (getter, release) => Got(getter, listed, release),
-                (getter, hovered) => new Route<T>(GetResult.Point, Picked(getter, doc, hovered, scope).Bind(answered)),
+                (getter, hovered) => (GetResult.Point, Picked(getter, doc, hovered, scope).Bind(answered)),
                 needsSamples: true))
             .Bracket());
 
@@ -340,7 +340,7 @@ public sealed record TransformRequest(Func<RhinoViewport, PointPick, Transform> 
 }
 
 public sealed record PointHandler {
-    internal Option<Func<GetPoint, Atom<Option<PointMove>>, PromptWake, IO<Unit>>> Attach { get; private init; }
+    internal Option<Func<GetPoint, Atom<Option<PointMove>>, Func<Error, IO<Unit>>, IO<Unit>>> Attach { get; private init; }
 
     internal Option<Func<PointMove, IO<Unit>>> Follows { get; private init; }
 
@@ -398,8 +398,8 @@ public sealed record PointHandler {
 
     private static PointHandler On<TArgs>(Func<GetPoint, HostEvent<TArgs>> source, Func<GetPoint, Atom<Option<PointMove>>, TArgs, IO<Unit>> handle)
         => new() {
-            Attach = Some<Func<GetPoint, Atom<Option<PointMove>>, PromptWake, IO<Unit>>>(
-                (getter, hovered, wake) => source(getter).Within(args => IO.lift(() => handle(getter, hovered, args)).Flatten().Catch(wake.Fail).As())),
+            Attach = Some<Func<GetPoint, Atom<Option<PointMove>>, Func<Error, IO<Unit>>, IO<Unit>>>(
+                (getter, hovered, fail) => source(getter).Within(args => IO.lift(() => handle(getter, hovered, args)).Flatten().Catch(fail).As())),
         };
 }
 

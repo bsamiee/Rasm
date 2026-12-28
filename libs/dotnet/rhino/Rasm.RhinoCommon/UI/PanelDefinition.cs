@@ -103,8 +103,8 @@ public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> In
 
     private IO<Option<TState>> Asked(RhinoDoc doc, StateSource<TState> held, TState initial)
         => (use(ShownInterface<TState>.Opened(this, doc, held, None))
-                .Bind(_ => new WidgetRequest<TState>(new WidgetDefinition<TState>(static _ => Widget.Empty) { Clock = Clock },
-                    initial) { Source = held }.Asked(doc).Map(static answer => Some(answer)))
+                .Bind(_ => Prompt.Of("Press Enter when done", new WidgetRequest<TState>(
+                    new WidgetDefinition<TState>(static _ => Widget.Empty) { Clock = Clock }, held)).Ask(doc).Map(static answer => Some(answer)))
             | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<TState>.None)))
             .Bracket();
 }

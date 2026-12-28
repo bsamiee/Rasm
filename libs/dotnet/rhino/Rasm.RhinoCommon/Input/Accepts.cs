@@ -4,7 +4,9 @@ using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
@@ -24,6 +26,18 @@ public sealed record Accepts<T> {
     public Option<Func<object, IO<T>>> Message { get; init; }
     public Option<Func<Error, IO<T>>> Refused { get; init; }
 
+    internal Seq<AcceptedValue<T>> Rows
+        => Seq(
+                Nothing.Map(entry => new AcceptedValue<T>(GetResult.Nothing, (getter, _) => IO.lift(() => {
+                    getter.AcceptNothing(enable: true);
+                    entry.Shown.Iter(shown => getter.SetCommandPromptDefault(LocalText.Of(shown).Local));
+                }), (_, _) => entry.Then)),
+                Undo.Map(then => new AcceptedValue<T>(GetResult.Undo, static (getter, _) => IO.lift(() => getter.AcceptUndo(enable: true)), (_, _) => then)),
+                Timeout.Map(entry => new AcceptedValue<T>(GetResult.Timeout,
+                    (getter, _) => IO.lift(Conversions.Whole(entry.Wait, NodaTime.Duration.FromMilliseconds(1))).Bind(milliseconds => IO.lift(() => getter.SetWaitDuration(milliseconds))),
+                    (_, _) => entry.Then)))
+            .Somes() + Values;
+
     internal Accepts<TOut> Bind<TOut>(Func<T, IO<TOut>> next)
         => new() {
             Nothing = Nothing.Map(entry => new NothingEntry<TOut>(entry.Shown, entry.Then.Bind(next))),
@@ -37,7 +51,7 @@ public sealed record Accepts<T> {
 }
 
 public sealed record AcceptedValue<T> {
-    internal GetResult Result { get; }
+    public GetResult Result { get; }
     internal Func<GetBaseClass, RhinoDoc, IO<Unit>> Enable { get; }
     internal Func<GetBaseClass, RhinoDoc, IO<T>> Read { get; }
 

@@ -121,7 +121,7 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
             let routing = s_routing.Value
             select OperatingSystem.IsMacOS() ? Pressed(document, viewport, input, routing)
                 : Enum.IsDefined((ConsoleKey)key) && (ConsoleKey)key is not ConsoleKey.Escape
-                    ? HeldKeys.Read.Bind(keys => Dispatched(document, new Stroke(viewport, (ConsoleKey)key, HeldKeys.Modifiers(keys)), routing))
+                    ? HeldKeys.Read.Bind(keys => Dispatched(document, new Stroke(viewport, (ConsoleKey)key, keys.Modifiers), routing))
                     : unitIO)
             .Match(Some: work => ignore(Session.Run(work.OnMainThread, nameof(WidgetShortcuts))), None: Clear);
 

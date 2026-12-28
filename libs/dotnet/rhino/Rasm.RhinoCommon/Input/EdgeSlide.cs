@@ -41,27 +41,27 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
             from result in useSlider(slider)
             select result).Bracket().OnMainThread;
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
         => Within(doc, slider => IO.lift(() => Conversions.Present(Geometry.GetBoundingBox(accurate: true)))
-            .Bind(bounds => new Stages<EdgeSlide, T>(Slide, slide => Staged(asked.Bind(static value => Done(value)), slider, bounds, slide, answered)) {
+            .Bind(bounds => new Stages<EdgeSlide, T>(Slide, slide => Staged(prompt.Bind(static value => Done(value)), slider, bounds, slide, answered)) {
                 Properties = Property.Derived<EdgeSlide>(),
             }.Ask(doc)));
 
     private Prompt<StageStep<EdgeSlide, T>> Staged<T>(
-        Asked<StageStep<EdgeSlide, T>> asked, EdgeSlider<TGeometry> slider, Option<BoundingBox> bounds, EdgeSlide slide, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
-        => Prompt.Of(asked.Text, new PointRequest {
+        Prompt<StageStep<EdgeSlide, T>> prompt, EdgeSlider<TGeometry> slider, Option<BoundingBox> bounds, EdgeSlide slide, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
+        => Prompt.Of(prompt.Text, new PointRequest {
             Guide = new Guide { Constraint = new GuideConstraint.OnGeometry(Geometry) { PicksOffGeometry = true }, DrawBounds = bounds },
         }.Previewed(move => new Widget(new WidgetPart(new Primitive.Built((move.At, slide), _ =>
             slider.Track(slide, move.At).Map(static tracked => tracked.Map<GeometryBase>(static sample => sample.Geometry).ToSeq()))))), pick => slider.Track(slide, pick.Point)
             .Bind(tracked => IO.lift(tracked.ToFin(Fault.Of(RhinoReason.Declined, pick.Point))))
             .Bind(tracked => answered((tracked.Geometry, tracked.Slide))).Bind(static value => Done(value))) with {
-            Options = asked.Options,
-            Accepts = asked.Accepts with {
-                Nothing = asked.Accepts.Nothing
+            Options = prompt.Options,
+            Accepts = prompt.Accepts with {
+                Nothing = prompt.Accepts.Nothing
                     || Some(new NothingEntry<StageStep<EdgeSlide, T>>(Some(string.Create(LocalText.Culture, $"{slide.Amount}")), Applied(slider, slide, answered))),
-                Values = asked.Accepts.Values.Add(AcceptedValue.Of(new Domain<double>.Measured(Scale.Free), amount => Applied(slider, slide with { Amount = amount }, answered))),
+                Values = prompt.Accepts.Values.Add(AcceptedValue.Of(new Domain<double>.Measured(Scale.Free), amount => Applied(slider, slide with { Amount = amount }, answered))),
             },
-            TransparentCommands = asked.TransparentCommands,
+            TransparentCommands = prompt.TransparentCommands,
         };
 
     private static IO<StageStep<EdgeSlide, T>> Applied<T>(EdgeSlider<TGeometry> slider, EdgeSlide slide, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)

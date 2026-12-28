@@ -1,7 +1,6 @@
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Input;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Input;
@@ -24,24 +23,18 @@ public enum HeldKey {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class HeldKeys {
-    private static readonly Seq<(Keys Key, HeldKey Held, KeyModifiers Shortcut)> s_modifiers = [
-        (Keys.Shift, HeldKey.Shift, KeyModifiers.Shift), (Keys.Application, HeldKey.Command, KeyModifiers.Primary),
-        (Keys.Alt, HeldKey.Option, KeyModifiers.Option), (Keys.Control, HeldKey.Control, KeyModifiers.Control),
+    private static readonly Seq<(Keys Key, HeldKey Held)> s_modifiers = [
+        (Keys.Shift, HeldKey.Shift), (Keys.Application, HeldKey.Command), (Keys.Alt, HeldKey.Option), (Keys.Control, HeldKey.Control),
     ];
 
     private static readonly Seq<(MouseButtons Button, HeldKey Held)> s_buttons = [
         (MouseButtons.Primary, HeldKey.LeftButton), (MouseButtons.Alternate, HeldKey.RightButton), (MouseButtons.Middle, HeldKey.MiddleButton),
     ];
 
-    public static IO<HeldKey> Read => Current.OnMainThread;
-
-    internal static KeyModifiers Modifiers(HeldKey held)
-        => s_modifiers.Filter(row => held.HasFlag(row.Held)).Fold(KeyModifiers.None, static (keys, row) => keys | row.Shortcut);
-
-    internal static unsafe IO<HeldKey> Current
+    public static unsafe IO<HeldKey> Read
         => IO.lift(static () => Native.Available
             ? Native.Value<rhino_key_flags>(nameof(Read), static keys => HostNative.rhino_held_keys_read(keys)).Map(static keys => (HeldKey)keys)
-            : PressedAt(Keyboard.Modifiers, Mouse.Buttons));
+            : PressedAt(Keyboard.Modifiers, Mouse.Buttons)).OnMainThread;
 
     private static HeldKey PressedAt(Keys keys, MouseButtons buttons)
         => s_modifiers.Fold(HeldKey.None, (held, row) => keys.HasFlag(row.Key) ? held | row.Held : held)

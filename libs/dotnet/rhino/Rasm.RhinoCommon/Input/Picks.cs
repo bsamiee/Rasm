@@ -92,7 +92,7 @@ public static class Picks {
         => Viewports.With(doc, request.Viewport, row =>
             InViewport(row.View, row.Viewport, row.Pending, Framed(row.View, row.Viewport, request, body))).OnMainThread;
 
-    internal static IO<T> Within<T>(RhinoViewport viewport, PickRequest request, Func<PickContext, IO<T>> body)
+    public static IO<T> Within<T>(RhinoViewport viewport, PickRequest request, Func<PickContext, IO<T>> body)
         => (from view in IO.lift(() => Conversions.Required(viewport.ParentView))
             from detail in IO.lift(() => Detail(view, viewport))
             from value in InViewport(view, viewport, detail, Framed(view, viewport, request, body))

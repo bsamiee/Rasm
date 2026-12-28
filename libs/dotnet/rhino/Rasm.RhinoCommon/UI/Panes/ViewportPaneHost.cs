@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
@@ -50,9 +51,6 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
             return this with { Entering = next, Docked = next.IsNone ? Docked.Add(change) + leaving : (Docked + leaving + opening).Add(change) };
         }
     }
-
-    private static readonly Seq<(HeldKey Held, KeyModifiers Modifiers)> s_modifiers =
-        [(HeldKey.Control, KeyModifiers.Primary), (HeldKey.Option, KeyModifiers.Option), (HeldKey.Shift, KeyModifiers.Shift)];
 
     private readonly ConditionalWeakTable<object, Task<Fin<Unit>>> _pending = [];
     private EnvIO? _scope = EnvIO.New(token: CancellationToken.None);
@@ -126,9 +124,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
            let routed = _routed.Value
            from sent in (routed.Focused || toSeq(routed.Panes.Keys).Head)
                .Filter(_ => docked is not PaneHost.Raster { Host.Docked.HasFocus: true })
-               .Traverse(pane => Sent(new HostSignal.Received(pane, new InputEvent.Pressed(key) {
-                   Modifiers = s_modifiers.Filter(row => keys.HasFlag(row.Held)).Fold(KeyModifiers.None, static (held, row) => held | row.Modifiers),
-               }))).As()
+               .Traverse(pane => Sent(new HostSignal.Received(pane, new InputEvent.Pressed(key) { Modifiers = keys.Modifiers }))).As()
            select unit;
 
     private IO<bool> Rewritten(HostSignal signal)

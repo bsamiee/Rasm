@@ -59,9 +59,9 @@ public abstract record RadialRequest<TShape> : Request<(TShape Shape, Option<(in
 
     private protected abstract TShape Shape(rhino_shape_answer answer);
 
-    internal sealed override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<(TShape Shape, Option<(int Degree, int PointCount)> Deformation), IO<T>> answered)
-        => asked.Closed(doc, IO.lift(() => Native.Available
-            ? WithRadial(doc, asked.Shown).Map(answer => (Status: (Result)answer.result, Shape: Shape(answer), Deformable: answer.deformable, Degree: answer.degree, Count: answer.point_count))
+    public sealed override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<(TShape Shape, Option<(int Degree, int PointCount)> Deformation), IO<T>> answered)
+        => prompt.Run(doc, text => IO.lift(() => Native.Available
+            ? WithRadial(doc, text).Map(answer => (Status: (Result)answer.result, Shape: Shape(answer), Deformable: answer.deformable, Degree: answer.degree, Count: answer.point_count))
             : First.IsNone && Second.IsNone && Third.IsNone && RadiusPrompt.IsNone ? Managed() : Native.Unavailable)
             .Map(static answer => (answer.Status, (answer.Shape, Conversions.Present(answer.Deformable, (answer.Degree, answer.Count))))), answered);
 
@@ -211,22 +211,22 @@ public sealed record CircleRequest : RadialRequest<Circle> {
 public sealed record FrameRequest(ObjectRequest Objects) : Request<Plane> {
     public Option<string> ObjectPrompt { get; init; }
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<Plane, IO<T>> answered)
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<Plane, IO<T>> answered)
         => IO.lift(() => Conversions.Present(Native.Available, unit).ToFin(Native.Unavailable))
-            .Bind(_ => Objects.Ask(doc, asked with { Text = ObjectPrompt.IfNone(asked.Text) }, picked => picked switch {
-                [var reference] => asked.Closed(doc, Acquired(doc, asked, reference), answered),
+            .Bind(_ => Objects.Ask(doc, prompt with { Text = ObjectPrompt.IfNone(prompt.Text) }, picked => picked switch {
+                [var reference] => prompt.Run(doc, text => Acquired(doc, text, prompt, reference), answered),
                 _ => IO.fail<T>(Fault.Of(RhinoReason.Mismatched, picked.Count)),
             }));
 
-    private static unsafe IO<(Result Result, Plane Shape)> Acquired<T>(RhinoDoc doc, Asked<T> asked, ObjRef reference)
+    private static unsafe IO<(Result Result, Plane Shape)> Acquired<T>(RhinoDoc doc, string text, Prompt<T> prompt, ObjRef reference)
         => from geometry in Scopes.Acquired(Calls.Of(() => (GeometryBase?)reference.Face() ?? reference.Geometry()))
-           from answer in IO.lift(() => NativeShape.Acquire(doc, asked.Shown, new rhino_shape_request {
+           from answer in IO.lift(() => NativeShape.Acquire(doc, text, new rhino_shape_request {
                kind = rhino_shape_getter_kind.frame,
                data = new() {
                    frame = new() {
                        geometry = (void*)Interop.NativeGeometryConstPointer(geometry),
-                       accept_nothing = asked.Accepts.Nothing.IsSome,
-                       transparent_commands = asked.TransparentCommands,
+                       accept_nothing = prompt.Accepts.Nothing.IsSome,
+                       transparent_commands = prompt.TransparentCommands,
                    },
                },
            }, reference, geometry))
@@ -237,23 +237,23 @@ public sealed record DirectionRequest(Option<Point3d> Base = default) : Request<
     public Option<Vector3d> Default { get; init; }
     public Option<string> SecondPrompt { get; init; }
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<Vector3d, IO<T>> answered)
-        => asked.Closed(doc, IO.lift(() => Acquired(doc, asked)).Map(static answer => ((Result)answer.result, answer.data.direction)), answered);
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<Vector3d, IO<T>> answered)
+        => prompt.Run(doc, text => IO.lift(() => Acquired(doc, text, prompt)).Map(static answer => ((Result)answer.result, answer.data.direction)), answered);
 
-    private unsafe Fin<rhino_shape_answer> Acquired<T>(RhinoDoc doc, Asked<T> asked) {
+    private unsafe Fin<rhino_shape_answer> Acquired<T>(RhinoDoc doc, string shown, Prompt<T> prompt) {
         Point3d start;
         Vector3d initial;
         string? second = NativeShape.Text(SecondPrompt);
         fixed (char* text = second) {
-            return NativeShape.Acquire(doc, asked.Shown, new rhino_shape_request {
+            return NativeShape.Acquire(doc, shown, new rhino_shape_request {
                 kind = rhino_shape_getter_kind.direction,
                 data = new() {
                     direction = new() {
                         @base = NativeShape.Stored(Base, &start),
                         initial = NativeShape.Stored(Default, &initial),
                         second_prompt = NativeShape.Pinned(text, second),
-                        accept_nothing = asked.Accepts.Nothing.IsSome,
-                        transparent_commands = asked.TransparentCommands,
+                        accept_nothing = prompt.Accepts.Nothing.IsSome,
+                        transparent_commands = prompt.TransparentCommands,
                     },
                 },
             });

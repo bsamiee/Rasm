@@ -36,7 +36,7 @@ internal static class GradeCommands {
             return controls.IsEmpty
                 ? IO.fail<(Effect Effect, string Said)>(Error.New(Wording.Write(LocalText.Culture, "Command.NoSettings", ("name", effect.Kind.Name))))
                 : new Stages<Effect<T>, (Effect Effect, string Said)>(effect, _ =>
-                    Menu<StageStep<Effect<T>, (Effect, string)>>(Wording.Write(LocalText.Culture, "Command.Set"))) {
+                    Prompt.Choose(Wording.Write(LocalText.Culture, "Command.Set"), IO.fail<StageStep<Effect<T>, (Effect, string)>>(Errors.Cancelled)) with { TransparentCommands = false }) {
                     Properties = controls,
                     Changed = static (current, commit) => IO.lift(commit.Change(current))
                         .Map<StageStep<Effect<T>, (Effect Effect, string Said)>>(next => new StageStep<Effect<T>, (Effect Effect, string Said)>.Done((next, commit.Name))),
@@ -194,7 +194,7 @@ internal static class GradeCommands {
     // --- [PROMPTS]
 
     private static IO<Unit> Worked(CommandRun run, string prompt, params Seq<(string Verb, IO<Unit> Work)> commands)
-        => (Selected(run.Document, Wording.Write(LocalText.Culture, prompt), commands).Flatten()
+        => (Chosen(run.Document, prompt, commands, static command => command.Verb).Bind(static command => command.Work)
             | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
                 error => IO.lift(() => Wording.Refusal(error, RhinoQuantities.Of(run.Document), LocalText.Culture)).OnMainThread
                     .Bind(CommandRun.Tell) >> IO.fail<Unit>(error)))
@@ -203,24 +203,5 @@ internal static class GradeCommands {
     private static IO<T> Chosen<T>(RhinoDoc doc, string prompt, Seq<T> items, Func<T, string> named) where T : notnull
         => items.IsEmpty
             ? IO.fail<T>(Error.New(Wording.Write(LocalText.Culture, "Command.Empty")))
-            : IO.lift(() => Choices(items, named)).Bind(commands => Selected(doc, Wording.Write(LocalText.Culture, prompt), commands));
-
-    private static Seq<(string Name, T Item)> Choices<T>(Seq<T> items, Func<T, string> named) where T : notnull {
-        Seq<(T Item, string Name, Option<string> Word)> labels = items.Map(item => {
-            string name = named(item);
-            return (item, name, ScriptWord.OptionName(name).ToOption().Map(static word => word.English));
-        }).Strict();
-        bool distinct = labels.Choose(static label => label.Word).ToImmutableHashSet(StringComparer.OrdinalIgnoreCase).Count == labels.Count;
-        return labels.Map((label, index) => (
-            label.Word.Filter(_ => distinct).IfNone(() => Wording.Write(LocalText.Culture, "Command.Select", ("name", label.Name), ("position", index + 1))),
-            label.Item));
-    }
-
-    private static IO<T> Selected<T>(RhinoDoc doc, string prompt, Seq<(string Name, T Item)> choices) where T : notnull
-        => (Menu<T>(prompt) with {
-            Options = Some(PromptOptions.Choose(choices.Map(static row => (row.Name, (Func<RhinoDoc, IO<T>>)(_ => IO.pure(row.Item)))))),
-        }).Ask(doc);
-
-    private static Prompt<T> Menu<T>(string prompt)
-        => Prompt.Choose(prompt, IO.fail<T>(Errors.Cancelled)) with { TransparentCommands = false };
+            : (Prompt.Choose(Wording.Write(LocalText.Culture, prompt), items, named) with { TransparentCommands = false }).Ask(doc);
 }

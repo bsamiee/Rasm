@@ -11,9 +11,10 @@ using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rhino;
 using Rhino.ApplicationSettings;
+using Rhino.Collections;
+using Rhino.Commands;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino.Input;
 using Rhino.Input.Custom;
 using Rhino.UI.Gumball;
 using Riok.Mapperly.Abstractions;
@@ -179,13 +180,13 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
     private Seq<GumballSubject> Targets => Subjects + Objects.Distinct().Filter(id => !Subjects.Exists(subject => subject.ObjectId == id && subject.Component.IsNone))
         .Map(static id => new GumballSubject(id));
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<GumballMove, IO<T>> answered)
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<GumballMove, IO<T>> answered)
         => (from steps in IO.lift(Snap.Checked)
             let stepped = Directions.IsSome || Snap.IsConfigured || Style is not GumballDragStyle.Host || Menu is not GumballMenu.None
             let targets = Targets
             let requiresNative = Whole || stepped || Appearance.RequiresNative || GeometryActions || targets.Exists(static subject => subject.Component.IsSome)
             from paired in IO.lift(Fault.Unless(!Whole || !stepped, RhinoReason.Invalid, (nameof(Whole), Directions, Snap, Menu)))
-            from accepted in IO.lift(Fault.Unless(!requiresNative || asked.Bare, RhinoReason.Unsupported, asked.Text))
+            from accepted in IO.lift(Fault.Unless(!requiresNative || prompt.Bare, RhinoReason.Unsupported, prompt.Text))
             from framed in IO.lift(Fault.Unless(Frame.Plane.IsValid && Frame.ScaleGripDistance.IsValid && Enum.IsDefined(Frame.ScaleMode), RhinoReason.Invalid, Frame))
             from placed in IO.lift(Fault.Unless(PreTransform.ForAll(static transform => transform.IsValid), RhinoReason.Invalid, PreTransform))
             from interactive in IO.lift(() => Fault.Unless(!doc.IsHeadless, RhinoReason.Unsupported, doc.RuntimeSerialNumber))
@@ -197,9 +198,9 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
                 let port = viewport.Filter(_ => Viewport.IsSome || space is ActiveSpace.PageSpace || objects.Exists(static held => held.Attributes.ViewportId != Guid.Empty))
                     .Map(static held => held.Id)
                 let subjects = found.Map(static held => held.Subject)
-                from dragged in requiresNative || (asked.Bare && Native.Available)
-                    ? asked.Refused(Holds.While(doc, PromptWake.Wait(doc, _ => Dragged(doc, asked.Shown, space, port, subjects))).Bind(answered))
-                    : Holds.While(doc, Conducted(doc, asked, answered, space, port, objects, subjects))
+                from dragged in requiresNative || (prompt.Bare && Native.Available)
+                    ? prompt.Run(doc, text => Holds.While(doc, Dragged(doc, text, space, port, subjects)).Map(static move => (Result.Success, move)), answered)
+                    : Holds.While(doc, Conducted(doc, prompt, answered, space, port, objects, subjects))
                 select dragged)
             select answer).OnMainThread;
 
@@ -277,7 +278,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
 
     // --- [MANAGED]
 
-    private IO<T> Conducted<T>(RhinoDoc doc, Asked<T> asked, Func<GumballMove, IO<T>> answered, ActiveSpace space, Option<Guid> port,
+    private IO<T> Conducted<T>(RhinoDoc doc, Prompt<T> prompt, Func<GumballMove, IO<T>> answered, ActiveSpace space, Option<Guid> port,
         Seq<RhinoObject> objects, Seq<GumballSubject> subjects)
         => (from redraw in Scopes.Released(IO.lift(doc.Views.Redraw))
             from placed in IO.lift(() => !MeasureScale || Scaling is 0u || objects.IsEmpty ? Frame : GumballFrames.Sized(Frame, objects, Scaling))
@@ -288,10 +289,10 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             from pre in IO.lift(() => PreTransform.Iter(transform => conduit.PreTransform = transform))
             from enabled in Scopes.Changed(() => conduit.Enabled, enabled => conduit.Enabled = enabled, value: true)
             from pressed in atomIO(Option<Press>.None)
-            from answer in Moved(doc, asked, answered, conduit, port, objects, subjects, pressed)
+            from answer in Moved(doc, prompt, answered, conduit, port, objects, subjects, pressed)
             select answer).Bracket();
 
-    private IO<T> Moved<T>(RhinoDoc doc, Asked<T> asked, Func<GumballMove, IO<T>> answered, GumballDisplayConduit conduit, Option<Guid> port,
+    private IO<T> Moved<T>(RhinoDoc doc, Prompt<T> prompt, Func<GumballMove, IO<T>> answered, GumballDisplayConduit conduit, Option<Guid> port,
         Seq<RhinoObject> objects, Seq<GumballSubject> subjects, Atom<Option<Press>> pressed) {
         IO<Unit> Begin(GetPointMouseEventArgs args)
             => from held in pressed.ValueIO
@@ -316,29 +317,30 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
                from updated in pressed.SwapMaybeIO(current => Conversions.Present(accepted.IsSome && accepted != held && current == held, accepted))
                select unit;
 
-        IO<T> Finished(GetPoint getter) => IO.lift(() =>
-            pressed.Value.Bind(sample => Finish(conduit, getter, sample)).ToFin(Fault.Of(RhinoReason.Declined, asked.Text))).Bind(answered);
+        IO<T> Finished(PointPick pick)
+            => from held in pressed.ValueIO
+               from sample in IO.lift(held.Filter(_ => !pick.GotDefault).ToFin(Fault.Of(RhinoReason.Declined, prompt.Text)))
+               from view in IO.lift(pick.View.ToFin(Fault.Of(RhinoReason.Declined, prompt.Text)))
+               from ended in Viewports.With(doc, view.Viewport, live => IO.lift(() => (sample.In(live.Viewport)
+                   ? Apply(conduit, live.Viewport, pick.Resolved, pick.WindowPoint.IfNone(new System.Drawing.Point(RhinoMath.UnsetIntIndex, RhinoMath.UnsetIntIndex)), sample)
+                   : None).ToFin(Fault.Of(RhinoReason.Declined, prompt.Text))))
+               from answer in answered(ended.Move)
+               select answer;
 
         PointRequest request = new() {
             On = PickMoment.Release,
             Handlers = [PointHandler.MouseDown(Begin), PointHandler.MouseMove(Update)],
         };
         PointRequest shown = Preview.Map(show => request.Previewed(pointer => pressed.Value
-            .Filter(sample => pointer.View.Parent == Some(sample.Site.View) && pointer.View.Viewport is ViewportTarget.Id view && sample.Site.Id == view.ViewportId)
+            .Filter(sample => pointer.View.ParentView == Some(sample.Site.View) && pointer.View.Viewport is ViewportTarget.Id view && sample.Site.Id == view.ViewportId)
             .Map(sample => show(sample.Move)).IfNone(Widget.Empty))).IfNone(request);
-        return shown.Asked(doc, asked,
-            hovered => objects.IsEmpty ? new GetPoint() : new TransformGetter(doc, request.Guide, (viewport, _) => pressed.Value
-                .Filter(sample => sample.In(viewport)).Map(static sample => sample.Move.Moved).IfNone(Transform.Identity), hovered),
-            (getter, release) => getter is TransformGetter transform
-                ? Scopes.Changed(() => transform.ObjectList.DisplayFeedbackEnabled, enabled => transform.ObjectList.DisplayFeedbackEnabled = enabled, value: true)
-                    .Bind(_ => IO.lift(() => objects.Iter(transform.ObjectList.Add))).Bind(_ => IO.lift(() => transform.Get(release))).Bracket()
-                : IO.lift(() => getter.Get(release)),
-            (getter, _) => new Route<T>(GetResult.Point, Finished(getter)));
-    }
-
-    private Option<GumballMove> Finish(GumballDisplayConduit conduit, GetPoint getter, Press sample) {
-        using RhinoViewport? viewport = getter.View() is { } parent && ViewportIdentity.Of(parent, parent.ActiveViewportID) == Some(sample.Site) ? parent.ActiveViewport : null;
-        return viewport is null || getter.GotDefault() ? None : Apply(conduit, viewport, getter.Point(), getter.Point2d(), sample).Map(static held => held.Move);
+        return objects.IsEmpty ? shown.Ask(doc, prompt, Finished)
+            : from list in use(static () => new TransformObjectList { DisplayFeedbackEnabled = true })
+              from added in IO.lift(() => objects.Iter(list.Add))
+              from answer in new TransformRequest((viewport, _) => pressed.Value.Filter(sample => sample.In(viewport))
+                  .Map(static sample => sample.Move.Moved).IfNone(Transform.Identity), new MovedObjects.Listed(list)) { Point = shown }
+                  .Ask(doc, prompt, moved => Finished(moved.Pick))
+              select answer;
     }
 
     private static Option<Point2d> Client(RhinoViewport viewport, Point3d point, System.Drawing.Point window)
