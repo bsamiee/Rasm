@@ -55,32 +55,6 @@ extension RenderedTransition {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension shading_color_pixel {
-    fileprivate static func stated(_ encoding: Self?, in format: MTLPixelFormat) -> Self {
-        switch (encoding, format) {
-        case (let value?, _): value.stored(in: format)
-        case (nil, _) where format.appliesSRGBTransfer: .init(encoding: .init(), alpha: .premultiplied)
-        case (nil, .r8Unorm), (nil, .rg8Unorm), (nil, .rgba8Unorm), (nil, .bgra8Unorm): .init(space: .sRGB)
-        case (nil, .bgr10a2Unorm): .init(space: .displayP3)
-        default: .init(space: .extendedLinearDisplayP3)
-        }
-    }
-
-    fileprivate var filtersLinearly: Bool { encoding.transfer == .linear && alpha != .straight }
-}
-
-extension EffectFrame {
-    fileprivate var window: SIMD4<Float>? {
-        canvas.flatMap { canvas in
-            canvas == bounds
-                ? nil
-                : SIMD4(Float((bounds.minX - canvas.minX) / canvas.width), Float((bounds.minY - canvas.minY) / canvas.height), Float(bounds.width / canvas.width), Float(bounds.height / canvas.height))
-        }
-    }
-}
-
 extension TransitionExposure {
     fileprivate func shown(over pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) -> (effect_transition_role, any MTLTexture) {
         let pixels = shading_color_pixel(encoding: .init(), alpha: .premultiplied)
@@ -120,6 +94,32 @@ extension TransitionExposure {
                 unsafe imaging_video_plan, video, size: SIMD2(first.width, first.height), reading: [imaging_video_role.picture: .texture(signal)], writing: [.seen: .texture(played)], library: .imaging)
             _ = try graph.encode(plan)
             return (.played, played)
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension shading_color_pixel {
+    fileprivate static func stated(_ encoding: Self?, in format: MTLPixelFormat) -> Self {
+        switch (encoding, format) {
+        case (let value?, _): value.stored(in: format)
+        case (nil, _) where format.appliesSRGBTransfer: .init(encoding: .init(), alpha: .premultiplied)
+        case (nil, .r8Unorm), (nil, .rg8Unorm), (nil, .rgba8Unorm), (nil, .bgra8Unorm): .init(space: .sRGB)
+        case (nil, .bgr10a2Unorm): .init(space: .displayP3)
+        default: .init(space: .extendedLinearDisplayP3)
+        }
+    }
+
+    fileprivate var filtersLinearly: Bool { encoding.transfer == .linear && alpha != .straight }
+}
+
+extension EffectFrame {
+    fileprivate var window: SIMD4<Float>? {
+        canvas.flatMap { canvas in
+            canvas == bounds
+                ? nil
+                : SIMD4(Float((bounds.minX - canvas.minX) / canvas.width), Float((bounds.minY - canvas.minY) / canvas.height), Float(bounds.width / canvas.width), Float(bounds.height / canvas.height))
         }
     }
 }

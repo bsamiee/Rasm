@@ -59,22 +59,6 @@ private struct MarkPosition: Sendable {
     }
 }
 
-extension ChartRows {
-    fileprivate func marks(on pointer: ChartPointer) async throws(RenderingError) -> @Sendable (Int) -> MarkPosition? {
-        let (geometry, origin, renderer) = (pointer.geometry, pointer.frame.origin, pointer.renderer)
-        let (place, size, ink) = (try await reader(on: renderer), try await radius.reader(on: renderer), try await opacity.reader(on: renderer))
-        let (angle, index) = (try await turn.reader(on: renderer), try await shape.reader(on: renderer))
-        return { [count] row in
-            row < (count ?? 0) ? place(row).map { values, _ in
-                let at = SIMD2<Float>(values - origin)
-                let shares = SIMD2(Double(geometry.across.share(of: at.x)), Double(geometry.up.share(of: at.y)))
-                let figure = Int(exactly: max(index(row) ?? 0, 0).rounded(.towardZero)) ?? 0
-                return MarkPosition(shares: shares, radius: size(row), turn: angle(row), opacity: ink(row), shape: figure)
-            } : nil
-        }
-    }
-}
-
 // --- [MARKS]
 
 extension MarkLayer {
@@ -164,6 +148,22 @@ extension BarLayer {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ChartRows {
+    fileprivate func marks(on pointer: ChartPointer) async throws(RenderingError) -> @Sendable (Int) -> MarkPosition? {
+        let (geometry, origin, renderer) = (pointer.geometry, pointer.frame.origin, pointer.renderer)
+        let (place, size, ink) = (try await reader(on: renderer), try await radius.reader(on: renderer), try await opacity.reader(on: renderer))
+        let (angle, index) = (try await turn.reader(on: renderer), try await shape.reader(on: renderer))
+        return { [count] row in
+            row < (count ?? 0) ? place(row).map { values, _ in
+                let at = SIMD2<Float>(values - origin)
+                let shares = SIMD2(Double(geometry.across.share(of: at.x)), Double(geometry.up.share(of: at.y)))
+                let figure = Int(exactly: max(index(row) ?? 0, 0).rounded(.towardZero)) ?? 0
+                return MarkPosition(shares: shares, radius: size(row), turn: angle(row), opacity: ink(row), shape: figure)
+            } : nil
+        }
+    }
+}
 
 extension chart_shape {
     public static let disk = polygon(0)
