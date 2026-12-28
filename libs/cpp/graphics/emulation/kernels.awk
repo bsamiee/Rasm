@@ -81,6 +81,77 @@ function read_as_lanes(member, name) {
     return member
 }
 
+function after_head(line, at, open_angles, letter) {
+    if (line !~ /^ *template *</) {
+        return 1
+    }
+    for (at = index(line, "<"); at <= length(line); ++at) {
+        letter = substr(line, at, 1)
+        open_angles += (letter == "<") - (letter == ">")
+        if (!open_angles) {
+            return at + 1
+        }
+    }
+    return at
+}
+
+function told_apart(line, called, at, repeats) {
+    match(called, /\)[^()]*[{;]/)
+    called = substr(called, 1, RSTART + RLENGTH - 2)
+    sub(/ *->[^()]*$/, "", called)
+    gsub(/constant_space/, "const", called)
+    gsub(/ +/, " ", called)
+    gsub(/const const/, "const", called)
+    for (repeats = defined[place[nested], head, called]++; repeats > 0; --repeats) {
+        at = after_head(line)
+        while (match(substr(line, at), /^ *\[\[[^]]*\]\] *|^ +/)) {
+            at += RLENGTH
+        }
+        line = substr(line, 1, at - 1) "__attribute__((enable_if(true, \"another address space\"))) " substr(line, at)
+    }
+    return line
+}
+
+function release(at, opened, kind) {
+    for (at = 1; at <= size; ++at) {
+        print pieces[at]
+    }
+    opened = gsub(/\{/, "&", unit) - gsub(/\}/, "&", unit)
+    gsub(/alignas\([^()]*\)|__attribute__\(\([^{]*\)\)/, "", unit)
+    kind = unit ~ /(^|> ) *(typedef )?(struct|union|class) [^()]*\{ *$/ ? "record" : unit ~ /^ *((inline )?namespace|extern "C") *[^()]*\{ *$/ ? "namespace" : ""
+    for (; opened > 0; --opened) {
+        scope[++nested] = kind
+        place[nested] = ++places
+    }
+    nested += opened
+    size = 0
+    unit = ""
+}
+
+function scan(line, core, plain_text) {
+    core = substr(line, after_head(line))
+    if (!size && (scope[nested] == "" || core !~ /^ *[A-Za-z_~\[][^=;{]*\(/ || core ~ /^ *(static_assert|requires|else|return)\y/ || open || core ~ /\[\[[^]]*kernel/)) {
+        head = core ~ /^ *(requires.*)?$/ ? head line : ""
+        pieces[size = 1] = scope[nested] == "record" ? read_as_lanes(line) : line
+        unit = line
+        release()
+        return
+    }
+    pieces[++size] = line
+    unit = unit " " line
+    plain_text = unit
+    while (gsub(/\([^()]*\)/, "", plain_text)) {
+    }
+    if (size < 64 && (plain_text ~ /[()]/ || !match(plain_text, /[{;]/))) {
+        return
+    }
+    if (scope[nested] == "record" || substr(plain_text, RSTART, 1) == "{") {
+        pieces[1] = told_apart(pieces[1], unit)
+    }
+    head = ""
+    release()
+}
+
 function follows_pass(text, words, count_of, at) {
     count_of = split(text, words, /[^A-Za-z0-9_]+/)
     for (at = 1; at <= count_of; ++at) {
@@ -118,21 +189,22 @@ declaring {
     next
 }
 
-# --- [MEMBERS] --------------------------------------------------------------------------
+# --- [DECLARATIONS] ---------------------------------------------------------------------
 
-{
-    opened = gsub(/\{/, "&") - gsub(/\}/, "&")
-    print record[nested] && opened == 0 ? read_as_lanes($0) : $0
-    nested += opened
-    if (opened > 0) {
-        opening = $0
-        gsub(/alignas\([^()]*\)|__attribute__\(\([^{]*\)\)/, "", opening)
-        record[nested] = opening ~ /^ *(typedef |template <[^>]*> *)?(struct|union|class) [^()]*\{$/
+BEGIN { scope[0] = "namespace" }
+
+/^#/ {
+    if (size) {
+        release()
     }
+    system_header = / 3( 4)?$/
 }
 
-# --- [KERNELS] --------------------------------------------------------------------------
+/^#/ || system_header { print }
 
+!/^#/ && !system_header { scan($0) }
+
+# --- [KERNELS] --------------------------------------------------------------------------
 
 /^#/ {
     marked = 1

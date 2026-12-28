@@ -176,7 +176,7 @@ static inline auto groove_turns(const thread effect_foil_relief& relief, const f
         const float2 seen = metal::mix(float2(visible_light.shortest), float2(visible_light.longest), float2(hues.x, metal::max(hues.x, hues.y)));
         const metal_spectral_quadrature range{seen.x, metal::max(seen.y, metal::nextafter(seen.x, INFINITY)), visible_light.count, visible_light.offset, visible_light.averaging};
         const float3 received = observed(Diffraction{foil.grating, range, across.x, spread, path.z, effect_layer_foil_orders}, illuminant_d65).received;
-        const float aligned = gaussian_weight(across.y * across.y, spread) / (metal::sqrt(math_tau) * spread);
+        const float aligned = normal_density(across.y / spread) / spread;
         return metal::max(transform(rec709_gamut.from_xyz) * received, 0.0F) * (aligned / observed(visible_light, illuminant_d65).received.y) * ray.irradiance;
     };
     return metal::abs(across.y) < faintest * spread ? split() : float3(0.0F);

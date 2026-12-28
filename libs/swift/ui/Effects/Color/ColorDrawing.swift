@@ -125,9 +125,9 @@ extension ColorDrawing {
             default:
                 let format: MTLPixelFormat = output.pixelFormat == .rgba32Float ? .rgba32Float : .rgba16Float
                 let picture = try graph.effectTexture(like: output, format: format, label: "Effects.Grade")
-                let frame = shader_effect_frame(pixel: Float(context.pixelLength), encoding: stored.linear.displayEncoding, size: 0)
-                let mask = EffectLimit.Prepared(record: EffectLimit(mix: Double(view.share)).record(at: context.time), texture: nil)
-                return try program.passes(from: input, into: picture) + [mask.composite(picture, over: input, into: output, frame: frame, presented: frame.encoding)]
+                let frame = EffectFrame(covering: output, context: context.withTime(context.time, destination: stored.linear))
+                let laid = EffectDraw(PictureFunction.picture, effect_image(encoding: stored.linear.displayEncoding)).limited(by: EffectLimit(mix: Double(view.share)))
+                return try program.passes(from: input, into: picture) + [laid.pass(source: input, destination: output, in: frame, image: .texture(picture))]
             }
         }
     }

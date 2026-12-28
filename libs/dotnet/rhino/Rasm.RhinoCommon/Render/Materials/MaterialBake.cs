@@ -10,6 +10,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
+using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -63,19 +64,20 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
 
     internal static UInt128 Stated(MaterialFinish finish) => new XxHash128().Text(finish.Design.To()).Number(finish.Formed.Meters.ToDouble()).GetCurrentHashAsUInt128();
 
-    internal static UInt128 Key(FinishMaps maps, int texels) => Digest().Digest(maps.Identity).Integer(texels).GetCurrentHashAsUInt128();
+    internal static UInt128 Key(FinishMaps maps, PixelExtent extent) => Digest().Digest(maps.Identity).ExtentValue(extent).GetCurrentHashAsUInt128();
 
     internal static Seq<int> Stages(MaterialFinish finish) => Seq(int.Min(Coarse, finish.Texels), finish.Texels).Distinct().Strict();
 
     public static IO<MaterialBake> Of(MaterialFinish finish, Option<RhinoDoc> document = default)
         => from gamma in Decoding(document)
            from maps in finish.Maps(document)
-           from bake in Of(maps, finish, finish.Texels, gamma)
+           from extent in IO.lift(PixelExtent.Validated(finish.Texels, finish.Texels))
+           from bake in Of(maps, finish, extent, gamma)
            select bake;
 
-    internal static IO<MaterialBake> Of(FinishMaps maps, MaterialFinish finish, int texels, float gamma)
-        => Kept(new MaterialBake([], 0d) { Identity = Key(maps, texels), Design = Stated(finish), Width = finish.Formed.Meters.ToDouble(), Gamma = gamma },
-            maps.Read(texels, MaterialSampling.Properties));
+    internal static IO<MaterialBake> Of(FinishMaps maps, MaterialFinish finish, PixelExtent extent, float gamma)
+        => Kept(new MaterialBake([], 0d) { Identity = Key(maps, extent), Design = Stated(finish), Width = finish.Formed.Meters.ToDouble(), Gamma = gamma },
+            maps.Read(extent, MaterialSampling.Properties));
 
     public static IO<PhysicalMaterial> Import(MaterialMaps maps, Option<RhinoDoc> document = default)
         => from gamma in Decoding(document)
@@ -126,6 +128,16 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
                from written in FilePublication.Write(manifest, stream => IO.lift(() => JsonSerializer.Serialize(stream, formed)), durability: Durability.Atomic)
                select formed)
            select bake;
+
+    [Description("Maps formed under this key before, else formed now and kept beside the pictures")]
+    internal static IO<MaterialMaps> Reused(UInt128 key, IO<MaterialMaps> maps)
+        => from folder in IO.lift(Store)
+           let file = Path.Join(folder, $"{key.ToString("x32", CultureInfo.InvariantCulture)}{ImageFormat.Exr.Extension}")
+           from held in File.Exists(file)
+               ? +(new MaterialExr().Read(file).Map(static read => read.Head.Map(static import => import.Maps)) | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Option<MaterialMaps>.None)))
+               : IO.pure(Option<MaterialMaps>.None)
+           from found in held.Match(Some: IO.pure, None: () => maps.Bind(made => new MaterialExr().Write(made, file).Map(_ => made)))
+           select found;
 
     private bool IsPictured(MaterialSlot slot) => slot.Textured && File.Exists(Path.Join(Folder, slot.Picture));
 

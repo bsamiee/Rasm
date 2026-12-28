@@ -168,14 +168,15 @@ public sealed record MaterialMaps {
         }
     }
 
-    [Description("Finished maps side by side on a larger raster, each at its corner. Where none lies a property takes the mean of the parts, as a far view averages it in, and an identity names nothing")]
-    public static Fin<MaterialMaps> Laid(PixelExtent extent, MapPlacement placement, Seq<(Point Corner, MaterialMaps Part)> parts) {
-        Seq<(Rectangle Window, MaterialMaps Part)> laid = parts.Map(static row => (new Rectangle(row.Corner, row.Part.Window.Size), row.Part)).Strict();
+    [Description("Finished maps side by side on a larger raster, each in its window, which maps without a plane fill evenly. Where none lies a property takes the mean of the parts, as a far view averages it in, and an identity names nothing")]
+    public static Fin<MaterialMaps> Laid(PixelExtent extent, MapPlacement placement, Seq<(Rectangle Window, MaterialMaps Part)> parts) {
+        Seq<(Rectangle Window, MaterialMaps Part)> laid = parts.Strict();
         Rectangle whole = new(0, 0, extent.Width, extent.Height);
         Seq<material_property> varying = laid.Bind(static row => toSeq(row.Part.Planes).Map(static plane => plane.Channel.Property)).Distinct().Strict();
         Seq<material_property> missing = varying.Filter(property => laid.Exists(row => !row.Part.Holds(property))).Strict();
         return from first in laid.Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(parts)))
-               from within in Fault.Unless(laid.ForAll(row => whole.Contains(row.Window)), ImagingReason.Range, (extent, laid.Map(static row => row.Window)))
+               from within in Fault.Unless(laid.ForAll(row => row.Window is { Width: > 0, Height: > 0 } && whole.Contains(row.Window)), ImagingReason.Range, (extent, laid.Map(static row => row.Window)))
+               from sized in Fault.Unless(laid.ForAll(static row => row.Part.Planes.IsEmpty || row.Part.Window.Size == row.Window.Size), ImagingReason.Mismatch, laid.Map(static row => (row.Window, row.Part.Window)))
                from apart in Fault.Unless(laid.Map(static (row, index) => (row.Window, Index: index)).ForAll(row => !laid.Skip(row.Index + 1).Exists(other => row.Window.IntersectsWith(other.Window))),
                    ImagingReason.Repeated, laid.Map(static row => row.Window))
                from known in Fault.Unless(missing.IsEmpty, ImagingReason.Missing, missing)
@@ -183,13 +184,14 @@ public sealed record MaterialMaps {
                select Assembled(extent, whole, laid.Tail.Fold(first.Part.Values, static (held, row) => held.Shared(row.Part.Values)), shared.Map(Merged).Strict(), placement);
 
         PropertyPlane Merged(material_property property) {
-            LaneRange range = laid.Tail.Fold(laid[0].Part.Range(property), (held, row) => held.Joined(row.Part.Range(property)));
+            Seq<PropertyPlane> faces = laid.Map(row => row.Part.Plane(property).Map(plane => plane.At(extent, row.Window.Location))
+                .IfNone(() => PropertyPlane.Of(property.Channel, extent, row.Window, row.Part.Range(property)))).Strict();
+            LaneRange range = faces.Tail.Fold(faces[0].Range, static (held, face) => held.Joined(face.Range));
             Vector4 between = property.Channel.Transform is material_transform.identity ? Vector4.Zero
-                : laid.Fold(Vector4.Zero, (sum, row) => sum + ((float)row.Window.Width * row.Window.Height * row.Part.Covering(property).Mean))
-                    / laid.Sum(static row => (float)row.Window.Width * row.Window.Height);
+                : faces.Fold(Vector4.Zero, static (sum, face) => sum + ((float)face.Window.Width * face.Window.Height * face.Mean)) / faces.Sum(static face => (float)face.Window.Width * face.Window.Height);
             PropertyPlane merged = PropertyPlane.Of(property.Channel, extent, whole, range.IsConstant ? range : range.Joined(new LaneRange(between, between)));
             merged.Fill(between);
-            _ = laid.Iter(row => row.Part.Covering(property).At(extent, row.Window.Location).CopyTo(merged, row.Window));
+            _ = faces.Iter(face => face.CopyTo(merged, face.Window));
             return merged;
         }
     }

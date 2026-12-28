@@ -32,6 +32,7 @@ public struct FieldPicture: Hashable, Sendable {
 
     public var source: Source
     public var holds: field_picture_content
+    public var region: CGRect? = nil
 
     public init(_ source: Source, holds: field_picture_content) { (self.source, self.holds) = (source, holds) }
 

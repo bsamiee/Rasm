@@ -74,9 +74,9 @@ extension viewport_marks: CameraRecord {
     public static let function = "viewport_marked"
 
     public static let drawn = Self(
-        camera: .init(), frame: viewport_plane(origin: .init(), across: packed_float3(x: 1, y: 0, z: 0), up: packed_float3(x: 0, y: 1, z: 0)), paper: .model, unit: 1e-6, least: 6, growth: 2,
-        steps: .infinity, aspect: 0.2, sharpness: 0, softness: 0, weights: packed_float3(x: 0.2126, y: 0.7152, z: 0.0722), tone: SIMD2(1, 0), gamma: 1, ground: SIMD4(0.96, 0.94, 0.9, 1), outline: .zero,
-        outline_width: 0, reach: .infinity, count: 0, seed: 0)
+        camera: .init(), frame: viewport_plane(origin: .init(), across: packed_float3(x: 1, y: 0, z: 0), up: packed_float3(x: 0, y: 1, z: 0)), paper: .model, pixel: 1, unit: 1e-6, least: 6,
+        growth: 2, steps: .infinity, aspect: 0.2, sharpness: 0, softness: 0, weights: packed_float3(x: 0.2126, y: 0.7152, z: 0.0722), tone: SIMD2(1, 0), gamma: 1,
+        ground: SIMD4(0.96, 0.94, 0.9, 1), outline: .zero, outline_width: 0, reach: .infinity, count: 0, seed: 0)
 
     public static let hidden = Self.drawn.with { marks in
         marks.weights = packed_float3(x: 1, y: 0, z: 0)
@@ -86,7 +86,7 @@ extension viewport_marks: CameraRecord {
     }
 
     public static let grid = Self.drawn.with { marks in
-        marks.paper = .plane
+        marks.paper = .ground
         marks.unit = 1
         marks.least = 4
         marks.growth = 10
@@ -96,21 +96,17 @@ extension viewport_marks: CameraRecord {
 
     private func laying(_ rows: [viewport_mark], from camera: Camera, in target: any MTLTexture) throws(RenderingError) -> Self {
         try RenderingError.require(1...Int(viewport_most_marks) ~= rows.count, .capacity(rows.count, limit: Int(viewport_most_marks)))
-        try RenderingError.require(unit > 0 && growth >= 2 && gamma > 0 && sharpness.isFinite, .parameters)
+        try RenderingError.require(pixel > 0 && unit > 0 && growth >= 2 && gamma > 0 && sharpness.isFinite, .parameters)
         return try seen(from: camera, in: target).with { $0.count = UInt32(rows.count) }
     }
 
     public func pass(
-        _ rows: [viewport_mark], over surface: ViewportSurfaces, tone: (any MTLTexture)? = nil, cuts: [ViewportPlane] = [], camera: Camera, into target: any MTLTexture
+        _ rows: [viewport_mark], over surface: ViewportSurfaces, on plane: ViewportPlane? = nil, tone: (any MTLTexture)? = nil, cuts: [ViewportPlane] = [], camera: Camera,
+        into target: any MTLTexture
     ) throws(RenderingError) -> Pass {
         try RenderingError.require(paper != .cut || !cuts.isEmpty, .parameters)
-        let planes = cuts.isEmpty ? [frame] : cuts.map(\.uniforms)
-        return try laying(rows, from: camera, in: target).pass(
-            into: target, reading: [surface.places.position], tables: [tone, surface.worldNormal, surface.identity, surface.places.depth], arguments: [.array(rows), .array(planes)])
-    }
-
-    public func pass(_ rows: [viewport_mark], on plane: ViewportPlane, behind positions: any MTLTexture, camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try laying(rows, from: camera, in: target).with { $0.frame = plane.uniforms }.pass("viewport_plane_marked", into: target, reading: [positions], arguments: [.array(rows)])
+        let record = try laying(rows, from: camera, in: target).with { marks in marks.frame = plane?.uniforms ?? marks.frame }
+        return try record.pass(into: target, reading: surface.textures, tables: [tone], arguments: [.array(rows), .array(cuts.isEmpty ? [record.frame] : cuts.map(\.uniforms))])
     }
 }
 
@@ -123,30 +119,24 @@ extension viewport_normal_fit: CameraRecord {
 
     public func pass(_ surface: ViewportSurfaces, camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try RenderingError.require(1...UInt32(viewport_normal_most_samples) ~= samples, .capacity(Int(samples), limit: Int(viewport_normal_most_samples)))
-        return try seen(from: camera, in: target).pass(into: target, reading: surface.textures + [surface.places.depth, surface.identity])
+        return try seen(from: camera, in: target).pass(into: target, reading: surface.textures)
     }
 }
 
 extension viewport_measure: CameraRecord {
     public static let function = "viewport_measured"
 
-    public static let standard = Self(camera: .init(), reading: .angle, axis: packed_float3(x: 0, y: 0, z: 1), north: packed_float3(x: 0, y: 1, z: 0), origin: .init(), tolerance: 0.005, reach: 0.01)
+    public static let standard = Self(
+        camera: .init(), reading: .angle, axis: packed_float3(x: 0, y: 0, z: 1), north: packed_float3(x: 0, y: 1, z: 0), origin: .init(), tolerance: 0.005, reach: 0.01, ambient: 0, aspect: 1,
+        lamps: 0)
 
-    public func pass(_ surface: ViewportSurfaces, behind scene: (any MTLTexture)? = nil, camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        let direction = try viewportDirection(axis)
-        return try seen(from: camera, in: target).with { $0.axis = direction }.pass(into: target, reading: surface.textures + [scene, surface.places.depth, surface.identity])
-    }
-}
-
-extension viewport_light: CameraRecord {
-    public static let function = "viewport_lit"
-
-    public static let standard = Self(camera: .init(), ground: packed_float3(x: 0, y: 0, z: 1), ambient: 0, aspect: 1, lamps: 0)
-
-    public func pass(_ surface: ViewportSurfaces, lamps lights: [metal_light], camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try RenderingError.require(1...Int(metal_most_lamps) ~= lights.count, .capacity(lights.count, limit: Int(metal_most_lamps)))
-        return try seen(from: camera, in: target).with { $0.lamps = UInt32(lights.count) }.pass(
-            into: target, reading: surface.textures + [surface.places.depth, surface.identity], arguments: [.array(lights)])
+    public func pass(
+        _ surface: ViewportSurfaces, behind scene: (any MTLTexture)? = nil, lamps lights: [metal_light] = [], camera: Camera, into target: any MTLTexture
+    ) throws(RenderingError) -> Pass {
+        try RenderingError.require(lights.count <= Int(metal_most_lamps), .capacity(lights.count, limit: Int(metal_most_lamps)))
+        let direction = reading == .light && SIMD3(axis.x, axis.y, axis.z) == .zero ? axis : try viewportDirection(axis)
+        return try seen(from: camera, in: target).with { measure in (measure.axis, measure.lamps) = (direction, UInt32(lights.count)) }.pass(
+            into: target, reading: surface.textures, tables: [scene], arguments: [.array(lights.isEmpty ? [metal_light()] : lights)])
     }
 }
 
@@ -211,18 +201,18 @@ extension viewport_tone_table: CameraRecord {
             table.light = direction
             table.colors = UInt32(colors.count)
         }
-        return try record.pass(into: target, reading: surface.textures, tables: [table, object, measure, surface.identity, surface.places.depth], arguments: [.array(colors.isEmpty ? [.one] : colors)])
+        return try record.pass(into: target, reading: surface.textures, tables: [table, object, measure], arguments: [.array(colors.isEmpty ? [.one] : colors)])
     }
 }
 
 extension viewport_relief: CameraRecord {
     public static let function = "viewport_relieved"
 
-    public static let creased = Self(camera: .init(), ridge: 0.6, valley: 0.8, edge: 0, reach: 0.5, near_radius: 1, far_radius: 1, far_share: 0)
-    public static let edged = Self(camera: .init(), ridge: 0, valley: 0, edge: 1.4, reach: .infinity, near_radius: 2, far_radius: 8, far_share: 0.45)
+    public static let creased = Self(camera: .init(), pixel: 1, ridge: 0.6, valley: 0.8, edge: 0, reach: 0.5, near_radius: 1, far_radius: 1, far_share: 0)
+    public static let edged = Self(camera: .init(), pixel: 1, ridge: 0, valley: 0, edge: 1.4, reach: .infinity, near_radius: 2, far_radius: 8, far_share: 0.45)
 
     public func pass(_ surface: ViewportSurfaces, color: any MTLTexture, camera: Camera, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try seen(from: camera, in: target).pass(into: target, reading: [color] + surface.textures + [surface.places.depth])
+        try seen(from: camera, in: target).pass(into: target, reading: surface.textures + [color])
     }
 }
 

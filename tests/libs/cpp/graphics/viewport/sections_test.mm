@@ -21,8 +21,8 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/viewport/bodies.h"
-#include "graphics/viewport/sections.h"
+#include "graphics/viewport/model.h"
+#include "graphics/viewport/view.h"
 }
 
 namespace imaging {

@@ -43,7 +43,7 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_choosi
 } shading_ornament_choosing;
 
 typedef struct shading_ornament_corner {
-    packed_float2 place MEANING("Corner of a tile, in lengths of its side, counterclockwise with y up");
+    packed_float2 place PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Corner of a tile, in lengths of its side, counterclockwise with y up");
 } shading_ornament_corner;
 
 typedef struct shading_ornament_tile {
@@ -61,10 +61,10 @@ typedef struct shading_ornament_join {
 } shading_ornament_join;
 
 typedef struct shading_ornament_arc {
-    packed_float2 from;
-    packed_float2 to;
+    packed_float2 from PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Where the band begins, in lengths of a side");
+    packed_float2 to PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Where it ends");
     float bulge PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bend of the band: tangent of a quarter of its arc, above 0 to the right of its way");
-    packed_float2 widths MEANING("Width at both ends, over that of the strap. 0 at both for the strap's own");
+    packed_float2 widths PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Width at both ends, over that of the strap. 0 at both for the strap's own");
 } shading_ornament_arc;
 
 typedef struct shading_ornament_choice {
@@ -84,9 +84,9 @@ typedef struct shading_ornament_design {
     shading_ornament_arc_rows arcs;
     shading_ornament_choice_rows choices MEANING("Drawing of the panel, for listed choices: 0 leaves a tile out, and a strap turns back at its side. 1 and up take the choice of joins one lower");
     shading_symmetry symmetry MEANING("Turns and mirrors that make one repeat out of what is listed");
-    packed_float2 along MEANING("First step after which it repeats, 0 for a single figure");
-    packed_float2 up MEANING("Second step, 0 for a single figure or a border");
-    packed_float2 give MEANING("Most the contact angle, in radians, and the half width of a strap depart from the look's own where a field drives them");
+    packed_float2 along PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "First step after which it repeats, 0 for a single figure");
+    packed_float2 up PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Second step, 0 for a single figure or a border");
+    packed_float2 give PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Most the contact angle, in radians, and the half width of a strap depart from the look's own where a field drives them");
     shading_ornament_form form;
     shading_ornament_choosing choosing;
     uint32_t columns MEANING("Tiles in a row of that drawing");
@@ -201,7 +201,7 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_readin
 
 typedef struct field_ornament {
     shading_ornament_design design;
-    shading_ornament_rows_rows made;
+    shading_ornament_rows_rows made SUPPLIED("Bands and pieces worked out from the design");
     shading_ornament_strap strap;
     field_placement place SUBJECT(pattern);
     float size PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Length of the side of a tile, in the lengths of its basis") SUBJECT(pattern);

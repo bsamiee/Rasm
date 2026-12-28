@@ -52,7 +52,9 @@ auto shading_lamp_rendering(lamp_emitter lamp) noexcept -> lamp_rendering {
         return shading_transformed(rec709_gamut.from_xyz, packed_float3{.x = light.x, .y = light.y, .z = light.z});
     };
     const auto colored = [&](float packed_float3::* primary) { return shown([primary](std::size_t band) { return std::span{band_colors}[band].*primary; }); };
-    const auto black = [&](std::size_t index) { return shown([index](std::size_t band) { return std::span{band_blacks}[band][index]; }); };
+#pragma clang unsafe_buffer_usage begin
+    const auto black = [&](std::size_t index) { return shown([index](std::size_t band) { return band_blacks[band][index]; }); };
+#pragma clang unsafe_buffer_usage end
     return {.color = {.c0 = colored(&packed_float3::x), .c1 = colored(&packed_float3::y), .c2 = colored(&packed_float3::z)}, .black = {black(0UZ), black(1UZ), black(2UZ), black(3UZ)}};
 }
 

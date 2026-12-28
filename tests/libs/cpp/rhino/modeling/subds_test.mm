@@ -45,17 +45,13 @@ TEST_CASE("A creased SubD box preserves its face identities through patch conver
         struct Patch {
             unsigned face;
             std::unique_ptr<ON_Geometry> surface;
+
+            Patch(const rhino_subd_patch_region& region, std::unique_ptr<ON_Geometry> made)
+                : face{region.face.component}, surface{std::move(made)} {}
         };
 
         std::vector<Patch> patches;
-        const rhino_rows receiver{.context = &patches, .receive = [](void* context, const void* rows, std::size_t count, ON_Geometry** geometry) static {
-                                      const std::span regions{static_cast<const rhino_subd_patch_region*>(rows), count};
-                                      static_cast<std::vector<Patch>*>(context)->append_range(std::views::indices(count) | std::views::transform([&](std::size_t index) {
-                                          return Patch{.face = regions[index].face.component, .surface = std::unique_ptr<ON_Geometry>{std::exchange(geometry[index], nullptr)}};
-                                      }));
-                                      return rhino_status_done;
-                                  }};
-        REQUIRE(rhino_subd_patches_read(&subd, static_cast<std::uint8_t>(ON_SubD::NurbsSurfaceType::Large), receiver) == rhino_status_done);
+        REQUIRE(rhino_subd_patches_read(&subd, static_cast<std::uint8_t>(ON_SubD::NurbsSurfaceType::Large), test::taking_pieces<rhino_subd_patch_region>(patches)) == rhino_status_done);
         const auto faces = patches | std::views::transform(&Patch::face) | std::ranges::to<std::set>();
         CHECK(faces.size() == subd.FaceCount());
         std::ranges::for_each(faces, [&subd](unsigned id) {

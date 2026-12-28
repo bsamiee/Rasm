@@ -17,6 +17,7 @@
     "eigen3",
     "embree",
     "glaze",
+    "libwebp",
     "magic-enum",
     "oidn",
     "sqlite-vec",
@@ -101,6 +102,12 @@
       "description": "Reflection-based C++ serialization in structured text and binary formats",
       "dependencies": [
         "glaze"
+      ]
+    },
+    "libwebp": {
+      "description": "Lossy and lossless WebP pictures written from pixels in memory",
+      "dependencies": [
+        "libwebp"
       ]
     },
     "magic-enum": {

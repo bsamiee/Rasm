@@ -13,7 +13,10 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { viewport_surface_roles MEANING("Roles every operation on a surface starts with, those of viewport_surface_role") = 4U };
+enum : uint32_t {
+    viewport_surface_roles
+    MEANING("Roles every operation on a surface starts with, those of viewport_surface_role. Its kernels bind them in that order after the pictures they write, and their own after them") = 4U
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,9 +52,7 @@ static_assert(sizeof(viewport_identity) == 12U && alignof(viewport_identity) == 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Two channels of an integer picture that hold an identity")
-
-static inline simd_uint2 viewport_identity_packed(const viewport_identity identity) {
+MEANING("Two channels of an integer picture that hold an identity") static inline simd_uint2 viewport_identity_packed(const viewport_identity identity) {
     const simd_uint2 packed = {identity.object, (identity.cut << 28U) | (identity.material & 0xFFFFFFFU)};
     return packed;
 }
@@ -104,6 +105,8 @@ struct View {
         const float reach = distance(stored.xyz);
         return stored.w > 0.0F && metal::isfinite(reach) ? metal::max(reach, FLT_MIN) : INFINITY;
     }
+
+    auto pixels(const float points, const float pixel) const thread -> int { return int(metal::clamp(metal::rint(points / pixel), 1.0F, extent.x + extent.y)); }
 
     auto texel(const float3 point) const thread -> float { return metal::length(screen[0]) * metal::mix(1.0F, distance(point), spread); }
 
@@ -195,10 +198,6 @@ struct Surfaces {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto depth_delta(const shading_camera_depth coding, const float delta) -> float { return coding.empty == 0.0F ? -delta : delta; }
-
-static inline auto brought_forward(const float4 clip, const shading_camera_depth coding, const float bias) -> float4 {
-    return float4(clip.xy, metal::fma(-depth_delta(coding, bias), clip.w, clip.z), clip.w);
-}
 
 }
 #endif

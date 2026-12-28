@@ -12,28 +12,9 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { shader_comparison_most_reach = 8U, shader_most_extrusion_steps = 256U, shader_most_tube_breaks = 64U, shader_most_bevel_heights = 256U };
+enum : uint32_t { shader_most_extrusion_steps = 256U, shader_most_tube_breaks = 64U, shader_most_bevel_heights = 256U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [RASTERS]
-
-typedef enum __attribute__((enum_extensibility(closed))) shader_comparison_mode : uint32_t {
-    shader_comparison_mode_split,
-    shader_comparison_mode_perceptual,
-    shader_comparison_mode_signed_lightness
-} shader_comparison_mode;
-
-typedef struct shader_image_comparison {
-    metal_packed_float3x2 alignment MEANING("Place in the first picture to place in the second, both from 0 to 1");
-    shader_comparison_mode mode;
-    uint32_t vertical MEANING("Whether the divider runs down the picture in place of across");
-    float divider MEANING("Place of the divider, the first picture before it and the second behind it");
-    float tolerance MEANING("Distance in Oklab still shown as equal");
-    float gain MEANING("Share of the ramp a unit of distance beyond that covers");
-    uint32_t reach PARAMETER(parameter_unit_one, 0U, shader_comparison_most_reach, "Texels around a pixel searched for the match of a shifted edge");
-    uint32_t colors;
-} shader_image_comparison;
 
 // --- [GLYPHS]
 
@@ -237,7 +218,6 @@ typedef struct shader_trail_style {
     uint32_t reserved;
 } shader_trail_style;
 
-static_assert(sizeof(shader_image_comparison) == 52U && alignof(shader_image_comparison) == 4U);
 static_assert(sizeof(shader_glyph_tile) == 20U && alignof(shader_glyph_tile) == 4U);
 static_assert(sizeof(shader_glyph_halo) == 12U && alignof(shader_glyph_halo) == 4U);
 static_assert(sizeof(shader_glyph_solid) == 256U && alignof(shader_glyph_solid) == 16U);

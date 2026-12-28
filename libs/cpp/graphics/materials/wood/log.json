@@ -12,6 +12,7 @@
         "blue_pine": { "base": "pine", "defects": { "stain": "blue_stain" } },
         "striped_sapele": { "wood": "sapele", "stem": "tropical", "grain": "broken_stripe", "trees": 12 },
         "pommele_sapele": { "wood": "sapele", "stem": "tropical", "grain": "pommele", "trees": 12 },
+        "blister_maple": { "wood": "maple", "stem": "broadleaf", "grain": "blister", "trees": 12 },
         "mottled_mahogany": { "wood": "mahogany", "stem": "tropical", "grain": "bees_wing", "trees": 12 },
         "one_limb_oak": { "base": "oak", "stem": "one_limb" },
         "oak_in_bark": { "base": "knotty_oak", "bark_thickness": 0.014 },
@@ -48,7 +49,7 @@
             "affinity": -0.7,
             "vessel_run": 0.004,
             "plugged": 0.35,
-            "ray_tone": -0.4,
+            "ray_tone": -0.1,
             "chatoyance": 0.86,
             "pith": [0.35, 0.22, 0.13],
             "pith_width": 0.002
@@ -620,7 +621,9 @@
             "sweep_span": 0.9
         }
     },
-    "material_fibers": { "clean": { "bundle": 0.0003, "length": 0.03, "hurst": 0.51, "contrast": 0.09, "fray": 0.00016, "swelling": 1e-5, "roughness": 0.4, "diffuse_roughness": 0.4, "slope": 0.3, "luster": 0.35, "variety": 0.1, "soaking": 0.4, "clouding": 0.06, "cloud": 0.05, "cloud_length": 4.0 } },
+    "material_fibers": {
+        "clean": { "bundle": 0.0003, "length": 0.03, "hurst": 0.51, "contrast": 0.09, "fray": 0.00016, "swelling": 1e-5, "roughness": 0.4, "diffuse_roughness": 0.4, "slope": 0.3, "light_depth": 8e-5, "luster": 0.35, "variety": 0.1, "soaking": 0.4, "clouding": 0.06, "cloud": 0.05, "cloud_length": 4.0 }
+    },
     "material_log_grain": {
         "straight": { "waves": { "amplitude": 0.0008, "wavelength": 0.1, "hinge": 0.08, "persistence": 0.08, "bearing": 1.5708, "octaves": 1 }, "fibers": "clean" },
         "curly": { "waves": { "amplitude": 0.0011, "wavelength": 0.013, "hinge": 0.05, "persistence": 0.12, "bearing": 1.5708, "roughness": 0.35, "octaves": 2 }, "fibers": "clean" },
@@ -629,9 +632,16 @@
         "broken_stripe": { "waves": { "amplitude": 0.0012, "wavelength": 0.018, "hinge": 0.07, "persistence": 0.1, "bearing": 1.2, "roughness": 0.35, "octaves": 2 }, "fibers": "clean", "breaking": 1.0 },
         "bees_wing": { "waves": { "amplitude": 0.0009, "wavelength": 0.011, "hinge": 0.016, "persistence": 0.04, "bearing": 1.5708, "roughness": 0.4, "octaves": 2 }, "fibers": "clean", "breaking": 0.7 },
         "pommele": { "waves": { "amplitude": 0.0008, "wavelength": 0.1, "hinge": 0.08, "persistence": 0.08, "bearing": 1.5708, "octaves": 1 }, "buds": { "spacing": 0.026, "share": 0.85, "size": 0.021, "depth": 0.0022, "spread": 0.5, "cluster": 0.2, "clustering": 0.5, "stretch": 2.4 }, "fibers": "clean" },
+        "blister": {
+            "source": "Domes of 6 to 13 mm on Hough, The American Woods, sugar maple with blister figure, scan of NC State University Libraries",
+            "waves": { "amplitude": 0.0009, "wavelength": 0.03, "hinge": 0.05, "persistence": 0.08, "bearing": 1.5708, "roughness": 0.4, "octaves": 2 },
+            "buds": { "spacing": 0.0105, "share": 0.85, "size": 0.009, "depth": 0.002, "spread": 0.55, "cluster": 0.04, "clustering": 0.4, "stretch": 1.3 },
+            "fibers": "clean"
+        },
         "birdseye": {
+            "source": "Eyes and rings on plate 7b of Hough, The American Woods, scan of NC State University Libraries",
             "waves": { "amplitude": 0.0016, "wavelength": 0.05, "hinge": 0.06, "persistence": 0.12, "bearing": 1.5708, "roughness": 0.4, "octaves": 2 },
-            "buds": { "spacing": 0.011, "share": 0.42, "size": 0.0042, "depth": 0.003, "spread": 0.5, "core": 0.1, "cluster": 0.06, "clustering": 0.6, "stretch": 1.0 },
+            "buds": { "spacing": 0.0055, "share": 0.6, "size": 0.0019, "depth": 0.00095, "spread": 0.6, "cluster": 0.02, "clustering": 1.2, "stretch": 1.4, "rim": 6.0 },
             "fibers": "clean"
         },
         "burl": {

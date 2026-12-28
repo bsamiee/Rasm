@@ -154,9 +154,9 @@ public enum MediaEffect: Sendable {
                 let codes = metal_pixel_encoding(encoding: encoded, alpha: .premultiplied)
                 let prepare = try stages[0].map { target throws(RenderingError) in try ImagePresentation.copy(source, into: target, color: .init(from: authored, to: codes)) } ?? []
                 let finish = try stages[1].map { decoded throws(RenderingError) in try ImagePresentation.copy(decoded, into: textures.destination, color: .init(from: codes, to: authored)) } ?? []
-                let passes = try Jpeg_parameters(quality: percent, color: color).passes(
-                    from: stages[0] ?? source, into: stages[1] ?? textures.destination, generations: generations, codedSize: codedSize)
-                try EffectLibrary.encode(prepare + passes + finish, into: &graph, label: "JPEG")
+                let saved = Jpeg_parameters(quality: percent, color: color).plan(
+                    of: stages[0] ?? source, generations: generations, codedSize: codedSize, into: stages[1] ?? textures.destination)
+                try EffectLibrary.encode(prepare + [.plan(saved)] + finish, into: &graph, label: "JPEG")
             }
         }
     }

@@ -67,18 +67,12 @@ package enum ImageGPU {
         try RenderingError.requireDisjoint(inputs + tables, from: target)
     }
 
-    static func requireCompatible(_ inputs: [any MTLTexture], _ target: any MTLTexture) throws(RenderingError) { try RenderingError.requireCompatible(inputs, target) }
-
-    static func requireDisjoint(_ inputs: [any MTLTexture], from target: any MTLTexture) throws(RenderingError) { try RenderingError.requireDisjoint(inputs, from: target) }
-
     static func requireWork(_ samples: Int, into target: any MTLTexture, limit: Int = dispatchWorkLimit) throws(RenderingError) {
         let work = samples.multipliedReportingOverflow(by: target.width * target.height * target.arrayLength)
         try RenderingError.require(!work.overflow && work.partialValue <= limit, .capacity(work.partialValue, limit: limit))
     }
 
     // --- [KERNELS]
-
-    static func attach<T>(_ parameters: T, _ resources: [(WritableKeyPath<T, metal_table_texture>, (any MTLTexture)?)]) -> T { Pass.attach(parameters, resources) }
 
     static func pass<Record: ShaderRecord & BitwiseCopyable>(
         _ record: Record, function: String = Record.function, into target: any MTLTexture, matching inputs: [any MTLTexture] = [], sampling tables: [any MTLTexture] = [],

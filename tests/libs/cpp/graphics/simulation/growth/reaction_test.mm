@@ -22,15 +22,9 @@ using Catch::Matchers::WithinRel;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 auto maze(float spacing) -> simulation_reaction_step {
-    return {
-        .domain = {.size = {.x = 1, .y = 1, .z = 0.01F}, .lower = {}, .upper = {}},
-        .cells = {256, 256, 1},
-        .parameters =
-            {.model = simulation_reaction_model_gray_scott, .spacing = spacing, .speed = 0.05F, .rates = {0.033F, 0.0588F}, .ratio = 0.35F, .grain = {0, 0}, .stretch = 1, .height = 0, .period = 0},
-        .time = 0,
-        .interval = 0,
-        .begins = 0U
-    };
+    simulation_reaction_step frame{.domain = {.size = {.x = 1, .y = 1, .z = 0.01F}, .lower = {}, .upper = {}}, .cells = {256, 256, 1}, .parameters = simulation_reaction_parameters_maze};
+    frame.parameters.spacing = spacing;
+    return frame;
 }
 
 auto legs(const simulation_reaction_step& frame) -> std::vector<simulation_reaction_leg> {

@@ -12,22 +12,26 @@ public import ShadingLayout
     public struct Plane: Sendable {
         public var texture: any MTLTexture
         public var lanes: [material_lane]
+        public var light: Viewing_lamp?
         private let isWhole: Bool
 
-        public init(_ property: material_property, into texture: any MTLTexture, range: ClosedRange<Float> = 0...0) {
-            (self.texture, isWhole) = (texture, true)
+        public init(_ property: material_property, into texture: any MTLTexture, range: ClosedRange<Float> = 0...0, under light: Viewing_lamp? = nil) {
+            (self.texture, self.light, isWhole) = (texture, light, true)
             lanes = [material_lane(property: property, lane: 0, least: range.lowerBound, most: range.upperBound)]
         }
 
-        public init(_ lanes: [material_lane], into texture: any MTLTexture) { (self.texture, self.lanes, isWhole) = (texture, lanes, false) }
+        public init(_ lanes: [material_lane], into texture: any MTLTexture, under light: Viewing_lamp? = nil) {
+            (self.texture, self.lanes, self.light, isWhole) = (texture, lanes, light, false)
+        }
 
-        @unsafe func record(in library: MaterialLibrary) throws(RenderingError) -> material_plane {
+        @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_plane {
             var plane = unsafe material_plane()
             let limit = MemoryLayout.size(ofValue: unsafe plane.lanes) / MemoryLayout<material_lane>.stride
             try RenderingError.require((1...limit).contains(lanes.count), .capacity(lanes.count, limit: limit))
             unsafe withUnsafeMutableBytes(of: &plane.lanes) { held in lanes.withUnsafeBytes { stated in unsafe held.copyMemory(from: stated) } }
             unsafe plane.texture = try library.opaque(texture)
             unsafe plane.lane_count = isWhole ? 0 : UInt32(lanes.count)
+            unsafe plane.light = arena.stored(light)
             return unsafe plane
         }
     }
@@ -40,7 +44,7 @@ public import ShadingLayout
         public var reduction: UInt32 = 1
 
         @unsafe fileprivate func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_window> {
-            let stated = try unsafe planes.map { plane throws(RenderingError) in try unsafe plane.record(in: library) }
+            let stated = try unsafe planes.map { plane throws(RenderingError) in try unsafe plane.record(in: library, arena: arena) }
             var window = unsafe material_window()
             unsafe window.planes = arena.buffer(stated)
             unsafe window.plane_count = stated.count

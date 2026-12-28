@@ -13,9 +13,7 @@ internal import simd
     public var down: SIMD3<Float>
     public var inward: SIMD3<Float> = .zero
 
-    public init(_ size: SIMD3<Float>, at corner: SIMD3<Float> = .zero) {
-        self.init(corner: corner, across: SIMD3(size.x, 0, 0), down: SIMD3(0, size.y, 0), inward: SIMD3(0, 0, size.z))
-    }
+    public init(_ size: SIMD3<Float>, at corner: SIMD3<Float> = .zero) { self.init(corner: corner, across: SIMD3(size.x, 0, 0), down: SIMD3(0, size.y, 0), inward: SIMD3(0, 0, size.z)) }
 
     public init(_ size: SIMD2<Float>, at corner: SIMD2<Float> = .zero) { self.init(SIMD3(size, 0), at: SIMD3(corner, 0)) }
 
@@ -24,8 +22,7 @@ internal import simd
     fileprivate func grid(of cells: SIMD3<Int>, extent: SIMD2<Float>, time: Double, shutter: Double) -> field_grid {
         let steps = (across / Float(cells.x), down / Float(cells.y), inward / Float(cells.z))
         let middle = corner + 0.5 * (steps.0 + steps.1 + steps.2)
-        return field_grid(
-            origin: packed(middle), across: packed(steps.0), down: packed(steps.1), inward: packed(steps.2), extent: extent, time: Float(time), shutter: Float(max(0, shutter)), block: 0)
+        return field_grid(origin: packed(middle), across: packed(steps.0), down: packed(steps.1), inward: packed(steps.2), extent: extent, time: Float(time), shutter: Float(max(0, shutter)), block: 0)
     }
 
     private func packed(_ vector: SIMD3<Float>) -> packed_float3 { packed_float3(x: vector.x, y: vector.y, z: vector.z) }
@@ -58,12 +55,12 @@ public struct FieldTarget: Sendable {
 
 extension Pass {
     public static func fields(
-        _ targets: [FieldTarget], over box: FieldBox, extent: SIMD2<Float>? = nil, time: Double = 0, shutter: Double = 0,
+        _ targets: [FieldTarget], over box: FieldBox, extent: SIMD2<Float>? = nil, time: Double = 0, shutter: Double = 0, content: FieldPicture? = nil,
         made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> (passes: [Self], isMoving: Bool) {
         let shaped = try targets.indices.map { index throws(RenderingError) in (shape: try targets[index].shape(after: targets[..<index]), target: targets[index]) }
         let prepared = try OrderedDictionary(grouping: shaped, by: \.shape).elements.map { shape, members throws(RenderingError) in
-            try writing(members.map(\.target), as: shape, over: box, under: FieldConditions(extent: extent ?? box.extent, time: time, shutter: shutter), made: made)
+            try writing(members.map(\.target), as: shape, over: box, under: FieldConditions(extent: extent ?? box.extent, time: time, shutter: shutter, content: content), made: made)
         }
         return (prepared.map(\.pass), prepared.contains { $0.isMoving })
     }

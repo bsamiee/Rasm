@@ -67,7 +67,8 @@ public enum ImageEdges: Sendable {
         let record = imaging_outlines(
             pixels: .init(coverage: .init(), value: width, least: least), alignment: 0, near: 0, meters: 0, camera: .init(), wobble: 0, breaks: 0, spacing: 0, seed: 0, narrowing: widthByStrength,
             faded: 1 - minimumOpacity, reserved: 0)
-        return try imaging_distance_transform(threshold: threshold, first: 0b0111).passes(from: edges, sites: sites) + [
+        return [
+            .plan(imaging_distance_transform(threshold: threshold, first: 0b0111).plan(of: edges, sites: sites)),
             ImageGPU.kernel(
                 "imaging_outlines", into: target, reading: [sites, nil, colors[0], nil, nil, strength ?? edges, colors[1]], buffers: [.value(Pass.attach(record, [(\.pixels.coverage, coverage)]))],
                 indirectReads: reads)
@@ -143,9 +144,9 @@ public enum ImageContours: Sendable {
             try RenderingError.requireDisjoint(reads, from: result)
             let previous = index == 0 ? nil : layers[(index - 1) % 2]
             let claimed = ImageGPU.kernel("imaging_outline_claim", into: claim, reading: [mask, index == 0 ? nil : claims[(index - 1) % 2]])
-            let nearest = try imaging_distance_transform(first: 0b0001, second: 0b0010).passes(from: claim, sites: sites)
+            let nearest = Pass.plan(imaging_distance_transform(first: 0b0001, second: 0b0010).plan(of: claim, sites: sites))
             let paint = ImageGPU.kernel("imaging_outlines", into: result, reading: [sites, claim, light, stroke.taper?.texture, previous], buffers: [.value(width)], indirectReads: reads)
-            return markPasses + [claimed] + nearest + [paint]
+            return markPasses + [claimed, nearest, paint]
         }
         return passes.flatMap(\.self)
     }

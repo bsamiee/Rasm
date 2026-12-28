@@ -3,6 +3,7 @@ internal import Effects
 internal import Fixtures
 internal import Foundation
 internal import Imaging
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
@@ -174,14 +175,13 @@ internal func registerColor() {
         }
     }
 
-    [16, 32].forEach { lattice in
-        let fit = ColorMatch.Fit(rounds: 8, size: lattice)
-        registerMetalWorkload("ColorMatch.fit", tags: ["rounds": "\(fit.rounds)", "lattice": "\(fit.size)"]) { resolution async throws(RenderingError) in
+    ([16, 32] as [UInt32]).forEach { lattice in
+        let fit = imaging_match_fit(rounds: 8, side: lattice, smoothing: 2, seed: 0, adaptation: 0.75, span: 1.25, clipping: 0.98, peak: 1)
+        registerMetalWorkload("ColorMatch.fit", tags: ["rounds": "\(fit.rounds)", "lattice": "\(fit.side)"]) { resolution async throws(RenderingError) in
             let surfaces = try sharedSurfaces(resolution)
             return Workload(into: surfaces.output) { step, graph throws(RenderingError) in
-                let source = surfaces.natural[cycling: step]
-                let (match, passes) = try ColorMatch.fit(source: source, references: [surfaces.natural[cycling: step + 1]], by: fit)
-                try graph.encode(passes + match.passes(from: source, into: surfaces.output))
+                let match = ColorMatch(regions: [.init(references: [.init(picture: surfaces.natural[cycling: step + 1])])], fit: fit)
+                try graph.encode(match.plan(of: surfaces.natural[cycling: step], into: surfaces.output))
             } answer: { step, picture in
                 let (source, reference) = (try Picture(surfaces.natural[cycling: step]).mean(), try Picture(surfaces.natural[cycling: step + 1]).mean())
                 return [Claim("distance from the reference's mean color left of the source's", simd_distance(picture.mean(), reference) / simd_distance(source, reference), in: 0...0.6)]

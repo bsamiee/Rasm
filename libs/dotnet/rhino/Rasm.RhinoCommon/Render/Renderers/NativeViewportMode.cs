@@ -92,7 +92,7 @@ internal sealed unsafe class NativeViewportMode<TEngine> where TEngine : IDefine
         => (from mesh in use(static () => new Mesh())
             from material in use(static () => new Material())
             from shaped in IO.lift(() => NativeViewportHost.Copied(raised.instance, raised.mesh, Interop.NativeGeometryNonConstPointer(mesh), mesh))
-            from painted in IO.lift(() => NativeViewportHost.Copied(raised.instance, raised.material, NativeViewportHost.NonConstPointer(material), material))
+            from painted in IO.lift(() => NativeViewportHost.Copied(raised.instance, raised.material, Native.NonConstPointer(material), material))
             from stored in _state.Exchange(state => (state.Mode, state.Instances.SetItem(raised.instance,
                 held => (held.Renderer, Some(held.Batch.IfNone(Seq<(Mesh, Material)>()).Add((mesh, material)))))))
             select unit).BracketFail().Uninterrupted;
@@ -140,9 +140,6 @@ internal static unsafe class NativeViewportHost {
 
     internal static Fin<Unit> Copied(uint instance, void* source, nint copy, object owner)
         => Native.Value<byte>(instance, _ => HostNative.rhino_realtime_copy(source, (void*)copy), owner).Map(static _ => unit);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    internal static extern nint NonConstPointer(CommonObject value);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static rhino_status Raised(void* context, rhino_realtime_event* raised)

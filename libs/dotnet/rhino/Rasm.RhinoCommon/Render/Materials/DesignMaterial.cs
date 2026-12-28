@@ -9,6 +9,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging;
+using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Metal;
 using Rasm.RhinoCommon.Display;
@@ -296,11 +297,12 @@ public sealed class DesignMaterial : DefinedMaterial<DesignMaterial, MaterialFin
            select unit;
 
     private IO<Unit> Formed(Request request, Option<RhinoDoc> document, Option<MaterialBake> held, float gamma)
-        => request.Finish.Maps(document).Bind(maps => held.Exists(bake => bake.IsAvailable && bake.Identity == MaterialBake.Key(maps, request.Finish.Texels)) switch {
-            true => unitIO,
-            false => MaterialBake.Stages(request.Finish).IterM(texels => when(IO.lift(() => Current(request) && _settled.Value != Some(request.Finish.Formation)),
-                MaterialBake.Of(maps, request.Finish, texels, gamma).Bind(bake => Placed(request, bake))).As()),
-        });
+        => from maps in request.Finish.Maps(document)
+           from stages in IO.lift(MaterialBake.Stages(request.Finish).Traverse(static side => PixelExtent.Validated(side, side)).As())
+           from formed in unless(held.Exists(bake => bake.IsAvailable && stages.Last.Exists(finest => bake.Identity == MaterialBake.Key(maps, finest))),
+               stages.IterM(extent => when(IO.lift(() => Current(request) && _settled.Value != Some(request.Finish.Formation)),
+                   MaterialBake.Of(maps, request.Finish, extent, gamma).Bind(bake => Placed(request, bake))).As())).As()
+           select formed;
 
     private IO<Unit> Completed(Request request)
         => _requested.SwapIO(active => active.Filter(held => !ReferenceEquals(held, request))).Map(unit);

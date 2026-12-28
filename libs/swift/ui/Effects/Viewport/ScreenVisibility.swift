@@ -24,8 +24,8 @@ extension viewport_occlusion: CameraRecord {
         try RenderingError.require(searched && [occlusion.radius, occlusion.thickness, occlusion.power].allSatisfy { $0.isFinite && $0 >= 0 }, .parameters)
         let record = try seen(from: camera, in: target)
         return [
-            try record.pass(into: intermediate, reading: surface.textures, tables: [light?.picture, surface.places.depth, open, light?.bounced, surface.identity]),
-            try record.pass("viewport_occlusion_filtered", into: target, reading: [intermediate, surface.places.position, picture, surface.places.depth])
+            try record.pass(into: intermediate, reading: [open, light?.bounced] + surface.textures + [light?.picture]),
+            try record.pass("viewport_occlusion_filtered", into: target, reading: surface.textures + [intermediate, picture])
         ]
     }
 }
@@ -42,7 +42,7 @@ extension viewport_shadow: CameraRecord {
         try RenderingError.require(1...UInt32(viewport_shadow_most_samples) ~= samples, .capacity(Int(samples), limit: Int(viewport_shadow_most_samples)))
         try RenderingError.require(1...UInt32(metal_shadow_most_steps) ~= contact.steps, .capacity(Int(contact.steps), limit: Int(metal_shadow_most_steps)))
         try RenderingError.require(reach.isFinite && reach >= 0 && strength.isFinite, .parameters)
-        return try seen(from: camera, in: target).with { $0.sun = direction }.pass(into: target, reading: [surface.places.position, picture, surface.worldNormal, surface.places.depth, surface.identity])
+        return try seen(from: camera, in: target).with { $0.sun = direction }.pass(into: target, reading: surface.textures + [picture])
     }
 }
 
@@ -63,7 +63,7 @@ extension viewport_reflection: CameraRecord {
             mirror.tolerance = plane == nil ? .infinity : mirror.tolerance
             mirror.alignment = plane == nil ? 0 : mirror.alignment
         }
-        return try record.pass(into: target, reading: surface.textures + [depth], tables: [color, surface.places.depth, surface.identity])
+        return try record.pass(into: target, reading: surface.textures + [depth], tables: [color])
     }
 }
 
@@ -90,8 +90,7 @@ extension Camera {
         let (width, height) = (surface.worldPosition.width, surface.worldPosition.height)
         let distances = try graph.effectTexture(like: surface.worldPosition, format: .r32Float, label: "Viewport.Distances")
         let pyramid = try session.pyramid(of: DepthPyramid.self, width: width, height: height, pixelFormat: .r32Float, in: graph)
-        let measured = EffectLibrary.pass(
-            "viewport_distances", textures: [distances, surface.places.position, surface.places.depth], buffers: [.value(try view(width: width, height: height))])
+        let measured = EffectLibrary.pass("viewport_distances", textures: [distances] + surface.textures, buffers: [.value(try view(width: width, height: height))])
         try graph.encode([measured] + ImagePyramid.passes(of: distances, into: pyramid.levels, reduction: .minimum), label: "Viewport.DepthPyramid")
         return pyramid.texture
     }

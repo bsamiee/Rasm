@@ -14,10 +14,11 @@ public import SwiftUI
 // --- [PASSES]
 
 public enum InlinePass: Sendable {
-    public enum Requirement: Sendable {
+    public enum Requirement: Error, Equatable {
         case samplingExtent
         case distinctImages
         case textureInputs
+        case refused(RenderingError)
     }
 
     case color(Shader)
@@ -286,7 +287,7 @@ public struct ImageEffectChain: ComputeEffect, MaskedEffect {
             let count = min(active.count + (prepare ? 1 : 0) + (finish ? 1 : 0) - 1, 2)
             let width = textures.destination.width
             let height = textures.destination.height
-            let format: MTLPixelFormat = textures.destination.pixelFormat == .rgba32Float && textures.destination.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
+            let format = textures.destination.device.supports32BitFloatFiltering ? textures.destination.pixelFormat.working : .rgba16Float
             let links: [any MTLTexture] =
                 switch count {
                 case 0: []
@@ -591,7 +592,7 @@ private struct InlinePassModifier: ViewModifier {
 extension VisualEffect {
     func applying(_ pass: InlinePass, isEnabled: Bool) -> some VisualEffect {
         let configuration = pass.configuration
-        let (shader, reach, usage) = configuration ?? (EffectDraw.unchanged.shader(), .zero, .colorEffect)
+        let (shader, reach, usage) = configuration ?? (EffectDraw.plain, .zero, .colorEffect)
         let radius: CGFloat =
             switch pass {
             case .gaussianBlur(let radius) where isEnabled: radius

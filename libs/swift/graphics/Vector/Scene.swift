@@ -139,7 +139,10 @@ public final class VectorScene: Sendable {
         return MTLClearColorMake(color.x * color.w, color.y * color.w, color.z * color.w, color.w)
     }
 
-    private func fills(_ target: any MTLTexture) -> Bool { views.count == 1 && views[0].place == .zero && SIMD2<Int>(truncatingIfNeeded: views[0].extent) == SIMD2(target.width, target.height) }
+    private func fills(_ target: any MTLTexture) -> Bool {
+        let extent = SIMD2<UInt32>(UInt32(target.width), UInt32(target.height))
+        return views.count == 1 && views[0].place == .zero && views[0].extent == extent
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

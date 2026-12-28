@@ -10,11 +10,11 @@
 
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/textures.h"
-#else
-#include <stddef.h>
-
-#include "graphics/scheduling/plan.h"
 #endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t { viewport_normal_most_samples = 256U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,10 +23,6 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_measure_role :
     viewport_measure_role_picture MEANING("Number in red and coverage in green")
 } viewport_measure_role;
 
-typedef enum __attribute__((enum_extensibility(closed))) viewport_light_role : uint32_t {
-    viewport_light_role_picture MEANING("Light in red and coverage in green") = viewport_surface_roles
-} viewport_light_role;
-
 typedef enum __attribute__((enum_extensibility(closed))) viewport_reading : uint32_t {
     viewport_reading_angle MEANING("Radians between the normal and the axis. Without a picture of normals each flat face reads its own"),
     viewport_reading_heading MEANING("Radians the normal turns about the axis from north by the right hand, missing where it lies along the axis"),
@@ -34,55 +30,47 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_reading : uint
     viewport_reading_height MEANING("Meters along the axis from the origin"),
     viewport_reading_depth MEANING("Meters from the eye along the view"),
     viewport_reading_hidden MEANING("Meters a part lies behind the scene, missing where it is seen"),
-    viewport_reading_curvature MEANING("Bend of the strongest direction in one over meters, above 0 where the surface stands out. Missing where nothing of the same surface lies beside it")
+    viewport_reading_curvature MEANING("Bend of the strongest direction in one over meters, above 0 where the surface stands out. Missing where nothing of the same surface lies beside it"),
+    viewport_reading_light MEANING("Light from the lamps over what flat ground that faces the axis receives, or in W/m² where the axis is zero")
 } viewport_reading;
 
 typedef struct viewport_measure {
     shading_camera_view camera;
     viewport_reading reading;
-    packed_float3 axis MEANING("Unit direction an angle, a heading or a height is taken against");
+    packed_float3 axis MEANING("Unit direction an angle, a heading, a height or the light of a slope is taken against");
     packed_float3 north MEANING("Unit direction across the axis headings start from");
     packed_float3 origin MEANING("Point heights start from");
     float tolerance PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Way a part lies behind the scene before it counts as hidden") USUAL(0.0F, 0.05F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which a surface bends, so a wide one passes over fine relief") USUAL(0.001F, 1.0F);
-} viewport_measure;
-
-typedef struct viewport_light {
-    shading_camera_view camera;
-    packed_float3 ground MEANING("Unit direction flat ground faces, whose light then reads 1. Zero reads the light itself, in W/m²");
     float ambient PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, INFINITY, "Light that reaches every side alike");
     float aspect PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight a lamp keeps on a slope that runs across it. 1 lights every slope alike") USUAL(0.0F, 1.0F);
     uint32_t lamps PARAMETER(parameter_unit_one, 0U, metal_most_lamps, "Lamps bound");
-} viewport_light;
+} viewport_measure;
+
+typedef enum __attribute__((enum_extensibility(closed))) viewport_normal_role : uint32_t { viewport_normal_role_picture = viewport_surface_roles } viewport_normal_role;
+
+typedef struct viewport_normal_fit {
+    shading_camera_view camera;
+    float reach PARAMETER(
+        parameter_unit_meter, 0.0F, INFINITY, "Distance around a point whose positions its normal is fitted to. It spans the gaps and the noise of a scan, and rounds a corner by as much")
+        USUAL(0.005F, 0.5F);
+    uint32_t samples PARAMETER(parameter_unit_one, 1U, viewport_normal_most_samples, "Positions read around the point") USUAL(16U, 64U);
+} viewport_normal_fit;
 
 #ifndef __METAL_VERSION__
-typedef struct viewport_lighting {
-    viewport_light light;
+typedef struct viewport_measuring {
+    viewport_measure measure;
     const metal_light* _Nullable lamps;
-} viewport_lighting;
+} viewport_measuring;
 #endif
 
-static_assert(sizeof(viewport_measure) == 208U && alignof(viewport_measure) == 4U);
+static_assert(sizeof(viewport_measure) == 220U && alignof(viewport_measure) == 4U);
 static_assert(__builtin_offsetof(viewport_measure, axis) == 164U && __builtin_offsetof(viewport_measure, tolerance) == 200U);
-static_assert(sizeof(viewport_light) == 184U && alignof(viewport_light) == 4U);
+static_assert(sizeof(viewport_normal_fit) == 168U && alignof(viewport_normal_fit) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-[[gnu::nothrow]] MEANING("Passes that read one number from each pixel of a surface, with its coverage") size_t
-    viewport_measure_plan(const viewport_measure* _Nonnull measure, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] MEANING("Passes that read the light a surface receives from lamps, with its coverage") size_t
-    viewport_light_plan(const viewport_lighting* _Nonnull lighting, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-#ifdef __cplusplus
-}
-#endif
-#else
+#ifdef __METAL_VERSION__
 namespace viewport {
 
 // --- [DIRECTIONS]

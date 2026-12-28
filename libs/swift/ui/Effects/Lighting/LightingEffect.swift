@@ -117,7 +117,7 @@ public enum LightingEffect: Sendable {
             let color = EffectContext.convertLinearDisplayP3(frame.context.resolveColor(tint, fallback: \.primaryInk), to: .extendedLinearSRGB)
             try RenderingError.require(!from.readsPicture || textures.picture != nil, .requiredInput)
             switch (levels, intensity, color.w) {
-            case (...0, _, _), (_, ...0, _), (_, _, ...0): try EffectDraw.unchanged.encode(source: source, destination: textures.destination, context: frame.context, into: &graph)
+            case (...0, _, _), (_, ...0, _), (_, _, ...0): try EffectDraw.unchanged.encode(source: source, destination: textures.destination, in: frame, into: &graph)
             default:
                 try LightingEffect.spread(
                     source: source, mask: textures.picture, selection: emission(in: frame.context), destination: textures.destination, intensity: Float(Double(intensity) * min(1, octaves)), core: 1,
@@ -182,7 +182,7 @@ public enum LightingEffect: Sendable {
                     }
                     let plane = Dictionary(uniqueKeysWithValues: layers)
                     return (plane[shares.x] ?? input, plane[shares.y] ?? input, plane[shares.z] ?? input)
-                } : EffectDraw.unchanged.encode(source: source, destination: textures.destination, context: frame.context, into: &graph)
+                } : EffectDraw.unchanged.encode(source: source, destination: textures.destination, in: frame, into: &graph)
         }
 
         private func blur(
@@ -327,7 +327,7 @@ public enum LightingEffect: Sendable {
 
         private var limit: EffectLimit { EffectLimit(mix: Double(min(max(intensity, 0), 1)), space: .sceneLinear()) }
 
-        public func draw(in frame: EffectFrame) -> EffectDraw { field(in: frame.context).draw(in: frame).limited(by: limit, at: frame.context.time, in: frame.bounds.size) }
+        public func draw(in frame: EffectFrame) -> EffectDraw { field(in: frame.context).draw(in: frame).limited(by: limit) }
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             try Limited(base: field(in: frame.context), limit: limit).encode(textures, in: frame, into: &graph)
@@ -449,7 +449,8 @@ public enum LightingEffect: Sendable {
         try coverage.map { baked throws(RenderingError) in
             let picture = try shader_varying(coverage: shape, value: 1, least: 0).picture(mask, session: session, into: &graph)
             try EffectDraw(CoverageFunction.coverage, shape).encode(
-                source: shape.kind == .light ? source : nil, destination: baked, context: context.withTime(context.time, destination: color), into: &graph, image: picture)
+                source: shape.kind == .light ? source : nil, destination: baked, in: EffectFrame(covering: baked, context: context.withTime(context.time, destination: color)),
+                into: &graph, image: picture.map { picture in .texture(picture) })
         }
         let settings = Glare_source(bright: selection.bright, opacity: opacity, encoding: color.displayEncoding)
         try EffectLibrary.encode(ImageOptics.glareSource(source, into: selected, settings: settings, coverage: coverage), into: &graph)

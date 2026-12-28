@@ -50,7 +50,7 @@ extension FinishingEffect {
                     sites: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Unorm, label: "Finishing.StippleSites")
                 )
             }
-            let nearest = try imaging_distance_transform(first: 0b0001).passes(from: storage.sites, sites: storage.sites)
+            let nearest = [Pass.plan(imaging_distance_transform(first: 0b0001).plan(of: storage.sites, sites: storage.sites))]
             let maximum = Float(max(width, height))
             let space = frame.context.destination.stored(in: source.pixelFormat).linear
             let light = { (color: Color) in

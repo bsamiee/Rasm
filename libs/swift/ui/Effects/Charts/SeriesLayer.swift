@@ -108,9 +108,10 @@ extension SeriesLayer {
         _ ribbons: any MTLBuffer, runs: Int, of plan: chart_buckets, counts: any MTLBuffer, joints: any MTLBuffer, distances: any MTLBuffer, on page: ChartPage, graph: borrowing PassGraph
     ) throws(RenderingError) -> Pass {
         let firsts = zip(lines.map(\.style.dashes.count).reductions(0, +), lines.map(\.style.widths.count).reductions(0, +))
-        let strokes = [Float(0), 2].flatMap { sides in
-            zip(lines, firsts).map { line, first in line.style.record(width: line.width + sides * (line.halo?.width ?? 0), firstDash: first.0, firstWidth: first.1) }
+        func stroked(across width: (Line) -> Float) -> [vector_stroke] {
+            zip(lines, firsts).map { line, first in line.style.record(width: width(line), firstDash: first.0, firstWidth: first.1) }
         }
+        let strokes = stroked(across: \.width) + stroked { line in line.width + 2 * (line.halo?.width ?? 0) }
         let paints = (lines.map(\.color) + lines.map { line in line.halo?.color ?? .zero }).map { color in
             var paint = vector_paint()
             paint.tint = page.encoded(color)
