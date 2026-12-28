@@ -1,9 +1,12 @@
 {
-    "Press Enter when done": "پس از پایان، Enter را بزنید",
+    "Press Enter when done": "پس از پایان، کلید \u2066Enter\u2069 را فشار دهید",
     "Do not show again": "دیگر نشان داده نشود",
     "Undo": "واگرد",
     "Redo": "انجام دوباره",
     "Clear": "پاک کردن",
+    "Back": "قبلی",
+    "Next": "بعدی",
+    "Presets": "پیش‌تنظیم‌ها",
     "Move": "جابه‌جایی",
     "Limit": "حد",
     "  all {0}": "  همهٔ {0}",
