@@ -28,8 +28,6 @@
         <RecordHeader Include="$(NativeSources)imaging/painting/glyphs.h;$(NativeSources)imaging/painting/mosaics.h;$(NativeSources)imaging/print/sheet_light.h" Namespace="Rasm.Imaging.Painting" />
         <RecordHeader Include="$(NativeSources)imaging/film/burn.h;$(NativeSources)imaging/film/emulsions.h;$(NativeSources)imaging/film/frame.h;$(NativeSources)imaging/film/stocks.h" Namespace="Rasm.Imaging.Film" />
         <RecordHeader Include="$(NativeSources)imaging/video/codecs.h" Namespace="Rasm.Imaging.Video" />
-        <RecordHeader Include="$(NativeSources)effects/sky/air.h;$(NativeSources)effects/sky/clouds.h;$(NativeSources)effects/sky/stars.h;$(NativeSources)imaging/patterns/density.h;$(NativeSources)shading/light/media.h" Namespace="Rasm.Imaging.Skies" />
-        <RecordType Include="Rasm.Imaging.Patterns.NoiseSource" Declaration="metal_noise_source_parameters" />
     </ItemGroup>
 
     <ItemGroup Label="Material Interface">
