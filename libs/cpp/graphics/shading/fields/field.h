@@ -6,6 +6,8 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
+#else
+#include <stddef.h>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -68,7 +70,19 @@ typedef enum __attribute__((enum_extensibility(closed))) field_lane : uint32_t {
     field_lane_luminance MEANING("Rec.709 luminance of the first three")
 } field_lane;
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+
+// --- [ROWS]
+
+typedef struct field_made {
+    size_t bytes MEANING("Length of the rows");
+    uint32_t reason MEANING("Why they cannot be made, by the enum its package states, 0 where they can");
+    uint32_t entry MEANING("Entry of the author's list the reason concerns");
+    uint32_t part MEANING("Side, corner or member of that entry");
+    uint32_t reserved;
+} field_made;
+
+#else
 
 struct Field_sample {
     float4 value = 0.0F;

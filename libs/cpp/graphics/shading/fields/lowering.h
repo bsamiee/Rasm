@@ -36,14 +36,6 @@ typedef struct field_member {
     uint32_t size MEANING("Bytes of one row of a list");
 } field_member;
 
-typedef struct field_made {
-    size_t bytes MEANING("Length of the rows");
-    uint32_t reason MEANING("Why they cannot be made, by the enum its package states, 0 where they can");
-    uint32_t entry MEANING("Entry of the author's list the reason concerns");
-    uint32_t part MEANING("Side, corner or member of that entry");
-    uint32_t reserved;
-} field_made;
-
 typedef struct field_type {
     const char* name;
     uint32_t size MEANING("Bytes of its record");
