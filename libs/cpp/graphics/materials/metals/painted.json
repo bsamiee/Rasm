@@ -78,7 +78,7 @@
                 "undercoat": 0.97
             },
             "corrosion": { "system": "underfilm_steel" },
-            "leaks": { "matter": { "fresh": { "color": [0.34, 0.11, 0.024] }, "aged": { "color": [0.21, 0.054, 0.009] }, "turning": 4.0 }, "run": { "length": 0.105, "width": 0.0028, "spreading": 0.018, "filling": 2.0 }, "retention": 0.0008, "thickness": 7e-6 }
+            "leaks": { "matter": { "fresh": { "color": [0.34, 0.11, 0.024] }, "aged": { "color": [0.21, 0.054, 0.009] }, "turning": 4.0 }, "run": { "length": 0.2, "width": 0.0028, "spreading": 0.018, "filling": 2.0 }, "retention": 0.0008, "thickness": 7e-6 }
         },
         "chipped_enamel": {
             "source": "Glass over a black ground coat, as on a street sign. It holds tight up to each chip, so nothing lifts before it breaks. Rates and waits are estimates",
@@ -96,7 +96,7 @@
                 "undercoat": 0.8
             },
             "corrosion": { "system": "steel", "climate": "urban" },
-            "leaks": { "base": "rust", "age": 0.0, "run": { "length": 0.09, "width": 0.003 }, "retention": 0.0015 }
+            "leaks": { "base": "rust", "age": 0.0, "run": { "length": 0.18, "width": 0.003 }, "retention": 0.0015 }
         },
         "distressed_black": {
             "source": "A handled piece in a heated room, worn through at its edges, where the rubbing keeps rust off the steel. Rates are estimates",
@@ -224,7 +224,7 @@
                 "undercoat": 1.0
             },
             "corrosion": { "system": "marine_steel", "climate": "marine" },
-            "leaks": { "run": { "length": 0.07, "width": 0.0025 }, "retention": 0.0008 },
+            "leaks": { "run": { "length": 0.14, "width": 0.0025 }, "retention": 0.0008 },
             "supply": 0.45
         },
         "stone_chipped": {
@@ -265,7 +265,7 @@
                 "undercoat": 0.9
             },
             "corrosion": { "climate": { "base": "urban", "chloride": 60.0 } },
-            "leaks": { "run": { "length": 0.03, "width": 0.001 }, "retention": 0.0004, "thickness": 5e-6 },
+            "leaks": { "run": { "length": 0.06, "width": 0.001 }, "retention": 0.0004, "thickness": 5e-6 },
             "supply": 0.3
         },
         "peeling_galvanized": {
