@@ -10,6 +10,7 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
+using Rasm.Skia.Text;
 using Rasm.Typography;
 
 namespace Rasm.Skia.Controls.Fields;

@@ -3,17 +3,10 @@ using System.Globalization;
 using System.Text;
 using HarfBuzzSharp;
 using Meziantou.Framework;
+using Rasm.Traversals;
 using SkiaSharp;
 
-namespace Rasm.Skia.Typography;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-internal enum RunKind {
-    Normal,
-    TrailingWhitespace,
-    Ellipsis,
-}
+namespace Rasm.Typography;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,10 +23,10 @@ internal static class TextRuns {
     // --- [ITEMIZATION]
 
     internal static Seq<(int Start, int Length, TextStyle Style, SKTypeface Typeface, byte Level)> Itemize(
-        Shaping shaping, string fullText, Seq<(int Start, int Length, TextStyle Style)> styleRuns, Bidi bidi, CultureInfo culture)
+        FontCollection fonts, string fullText, Seq<(int Start, int Length, TextStyle Style)> styleRuns, Bidi bidi, CultureInfo culture)
         => (from run in styleRuns
-            from face in FaceSegments(shaping, fullText.AsSpan(run.Start, run.Length), run.Style, culture)
-            let instance = shaping.Instance(face.Typeface, run.Style)
+            from face in FaceSegments(fonts, fullText.AsSpan(run.Start, run.Length), run.Style, culture)
+            let instance = fonts.Instance(face.Typeface, run.Style)
             let start = run.Start + face.Start
             from piece in Bidi.Segments(bidi.Levels.Span.Slice(start, face.Length), start)
             from script in ScriptSegments(fullText, piece.Start, piece.End - piece.Start, run.Style)
@@ -56,12 +49,12 @@ internal static class TextRuns {
         return toSeq(scripts).Strict();
     }
 
-    private static Seq<(int Start, int Length, SKTypeface Typeface)> FaceSegments(Shaping shaping, ReadOnlySpan<char> text, TextStyle style, CultureInfo culture) {
-        SKTypeface face = shaping.Typeface(style);
-        Font primary = shaping.HarfBuzzFont(face);
+    private static Seq<(int Start, int Length, SKTypeface Typeface)> FaceSegments(FontCollection fonts, ReadOnlySpan<char> text, TextStyle style, CultureInfo culture) {
+        SKTypeface face = fonts.Typeface(style);
+        Font primary = fonts.HarfBuzzFont(face);
         if (style.ReplacementCharacter is not '\0' and var replacement) {
             Span<char> single = [replacement];
-            return [(0, text.Length, Fallback(shaping, single, style, primary, culture).IfNone(face))];
+            return [(0, text.Length, Fallback(fonts, single, style, primary, culture).IfNone(face))];
         }
 
         if (!text.ContainsAnyExceptInRange('\0', (char)(EnclosingKeycap - 1)) && Covers(primary, text))
@@ -69,7 +62,7 @@ internal static class TextRuns {
         List<(int Start, int Length, SKTypeface Typeface)> clusters = [];
         foreach (System.Range cluster in Unicode.EnumerateGraphemeClusters(text)) {
             (int start, int length) = cluster.GetOffsetAndLength(text.Length);
-            SKTypeface fallback = Fallback(shaping, text.Slice(start, length), style, primary, culture).IfNone(face);
+            SKTypeface fallback = Fallback(fonts, text.Slice(start, length), style, primary, culture).IfNone(face);
             if (clusters.Count > 0 && ReferenceEquals(clusters[^1].Typeface, fallback))
                 clusters[^1] = clusters[^1] with { Length = clusters[^1].Length + length };
             else
@@ -89,7 +82,7 @@ internal static class TextRuns {
     private static bool Covers(Font font, ReadOnlySpan<char> text)
         => !Holds(text, rune => !Rune.IsControl(rune) && !UnicodeProperties.IsDefaultIgnorable(rune.Value) && !font.TryGetGlyph(rune.Value, out uint _));
 
-    private static Option<SKTypeface> Fallback(Shaping shaping, ReadOnlySpan<char> grapheme, TextStyle style, Font primary, CultureInfo culture) {
+    private static Option<SKTypeface> Fallback(FontCollection fonts, ReadOnlySpan<char> grapheme, TextStyle style, Font primary, CultureInfo culture) {
         bool nominal = Covers(primary, grapheme);
         List<int> points = [];
         foreach (Rune rune in grapheme.EnumerateRunes())
@@ -102,21 +95,21 @@ internal static class TextRuns {
             : toSeq(points).Find(static point => UnicodeEmoji.HasEmojiPresentation(point) && !UnicodeEmoji.IsEmojiComponent(point))
                 | toSeq(pairs).Find(static pair => pair.Mark is EmojiPresentation or EnclosingKeycap || (Regional(pair.Base) && Regional(pair.Mark))).Map(static pair => pair.Base)
                 | toSeq(points).Find(static point => UnicodeEmoji.IsEmojiModifier(point))
-                | toSeq(points).Find(static point => UnicodeEmoji.HasEmojiPresentation(point))).Bind(point => shaping.Covering(style, EmojiScript, point));
+                | toSeq(points).Find(static point => UnicodeEmoji.HasEmojiPresentation(point))).Bind(point => fonts.Covering(style, EmojiScript, point));
         if (nominal && variations.Length is 0 && presentation.IsNone)
             return None;
 
         Seq<SKTypeface> candidates = presentation.ToSeq() + style.FallbackFamilies.Choose(family =>
-            shaping.Matching(family, (SKFontStyleWeight)style.FontWeight, style.FontWidth, style.Slant));
+            fonts.Match(family, (SKFontStyleWeight)style.FontWeight, style.FontWidth, style.Slant));
         if (!nominal || variations.Length > 0) {
             string language = style.Language.IfNone(culture).IetfLanguageTag;
             candidates += toSeq(points).Filter(static point => !Rune.IsControl(new Rune(point)) && !UnicodeProperties.IsDefaultIgnorable(point))
-                .Choose(point => shaping.Covering(style, language, point));
+                .Choose(point => fonts.Covering(style, language, point));
         }
 
         Option<SKTypeface> covering = None;
         foreach (SKTypeface face in candidates.AsEnumerable().Distinct()) {
-            Font font = shaping.HarfBuzzFont(face);
+            Font font = fonts.HarfBuzzFont(face);
             if (!Covers(font, grapheme))
                 continue;
             if (variations.Length is 0 || Exact(font))
@@ -132,7 +125,7 @@ internal static class TextRuns {
 
     // --- [MEASUREMENT]
 
-    internal static float Width(Seq<Typeset.Run> runs) => runs.Sum(static run => run.Kind is RunKind.TrailingWhitespace ? 0f : run.Width);
+    internal static float Width(Seq<GlyphRun> runs) => runs.Sum(static run => run.Kind is RunKind.TrailingWhitespace ? 0f : run.Width);
 
     internal static float Alignment(TextAlignment alignment, TextDirection direction)
         => (alignment, direction) switch {
@@ -143,14 +136,14 @@ internal static class TextRuns {
 
     // --- [SHAPING]
 
-    internal static Typeset.Run Shaped(Shaping shaping, string context, int contextOffset, int start, int length, TextStyle style,
+    internal static GlyphRun Shaped(FontCollection fonts, string context, int contextOffset, int start, int length, TextStyle style,
         SKTypeface typeface, byte bidiLevel, CultureInfo culture, RunKind kind = RunKind.Normal) {
-        using Shaping.Scope scope = shaping.Borrow();
-        Font font = shaping.HarfBuzzFont(typeface);
+        using FontCollection.Scope scope = fonts.Borrow();
+        Font font = fonts.HarfBuzzFont(typeface);
         bool rtl = Bidi.Direction(bidiLevel) is TextDirection.RightToLeft;
         bool masked = style.ReplacementCharacter is not '\0';
         Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Variant.Filter(_ => !masked).Bind(Variant);
-        int[] graphemes = [.. Shaping.GraphemeBreaks(context.AsSpan(contextOffset, length)).Map(offset => offset + start)];
+        int[] graphemes = [.. TextBoundaries.Graphemes(context.AsSpan(contextOffset, length)).Map(offset => offset + start)];
         float spacing = style.LetterSpacing is 0f || (!masked && Holds(context.AsSpan(contextOffset, length), static rune => UnicodeProperties.GetJoiningType(rune.Value)
             is UnicodeJoiningType.DualJoining or UnicodeJoiningType.LeftJoining or UnicodeJoiningType.RightJoining)) ? 0f : style.LetterSpacing;
         bool continues = rtl ? contextOffset > 0 : contextOffset + length < context.Length;
@@ -214,9 +207,23 @@ internal static class TextRuns {
         else
             carets[length] = pen;
         using SKFont sized = FontAt(typeface, style.FontSize * em);
-        return new Typeset.Run(start, length, style, typeface, bidiLevel,
-            glyphIds, positions, advances, clusters, carets, unsafeClusters.ToArray(), joins.ToArray(),
-            sized.Metrics, em, raised, kind, shaping.HasColorBitmaps(typeface));
+        return new GlyphRun(style, typeface) {
+            Start = start,
+            Length = length,
+            BidiLevel = bidiLevel,
+            Glyphs = glyphIds,
+            Positions = positions,
+            Advances = advances,
+            Clusters = clusters,
+            Carets = carets,
+            Unsafe = unsafeClusters.ToArray(),
+            Joins = joins.ToArray(),
+            Metrics = sized.Metrics,
+            Em = em,
+            Rise = raised,
+            Kind = kind,
+            HasColorBitmaps = fonts.HasColorBitmaps(typeface),
+        };
 
         void WriteCarets(int lo, int hi, float lead, float trail) {
             (int first, int last) = (graphemes.UpperBound(lo - 1), graphemes.UpperBound(hi - 1));
@@ -234,8 +241,8 @@ internal static class TextRuns {
         }
 
         Glyph[] Shape(Feature[] features) {
-            Language language = shaping.LanguageOf(style.Language.IfNone(culture));
-            HarfBuzzSharp.Buffer buffer = shaping.Buffer;
+            Language language = fonts.LanguageOf(style.Language.IfNone(culture));
+            HarfBuzzSharp.Buffer buffer = fonts.Buffer;
             buffer.Reset();
             buffer.ClusterLevel = ClusterLevel.MonotoneGraphemes;
             buffer.Flags = BufferFlags.ProduceSafeToInsertTatweel | (contextOffset is 0 ? BufferFlags.BeginningOfText : BufferFlags.Default)

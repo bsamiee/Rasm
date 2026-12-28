@@ -4,17 +4,17 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
 using Rasm.Testing;
+using Rasm.Typography;
 using SkiaSharp;
 using Wacton.Unicolour.Datasets;
 using Xunit;
 
-namespace Rasm.Skia.Tests.Typography;
+namespace Rasm.Skia.Tests.Text;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -52,7 +52,7 @@ public sealed class TypesettingTests(RasterFixture raster) {
         Theme basis = Theme.Of(host);
         Theme declared = basis with { TypeScale = basis.TypeScale with { Face = basis.TypeScale.Face with { Size = 16f } } };
         SolvedTheme theme = (declared with {
-            TypeScale = declared.TypeScale.Styled(TypeRole.Body, static style => style with { Case = TextCase.Upper }),
+            TypeScale = declared.TypeScale.Styled(TypeRole.Body, static style => style with { Face = style.Face with { Case = TextCase.Upper } }),
         }).Solved(host).ThrowIfFail();
         View.Text input = new(["i"]) { Role = Some(TypeRole.Body), VerticalAlignment = Fraction.Half };
         SolvedTheme plain = declared.Solved(host).ThrowIfFail();
@@ -69,40 +69,6 @@ public sealed class TypesettingTests(RasterFixture raster) {
         Assert.Equal(18f, theme.Typed(TypeRole.Heading).Size);
         Assert.Equal(expectedPixels.GetPixelSpan().ToArray(), actualPixels.GetPixelSpan().ToArray());
         Assert.False(expectedPixels.GetPixelSpan().SequenceEqual(undottedPixels.GetPixelSpan()));
-    }
-
-    [Theory]
-    [InlineData("آجرهای نسوز در کوره‌های سنتی با رنگ‌های سرخ و قهوه‌ای پخته می‌شوند و هر یک چهرهٔ خود را دارند")]
-    [InlineData("Bricks fired in an old kiln come out red and brown and every one of them keeps a face of its own")]
-    public void AJustifiedLineFillsItsWidthAndTheLastLineKeepsItsOwn(string words) {
-        Mount mount = raster.Open(new View.Text(words) { Alignment = TextAlignment.Justified }, new SKSize(180f, 400f));
-        Typeset set = Assert.Single(mount.Laid.Trees[RasterFixture.Pane].Layout.Preorder.Choose(static node => node.TextNode)).Typeset;
-
-        Assert.True(set.Lines.Count > 2);
-        Assert.All(set.Lines.Init, line => Assert.Equal(set.Width, line.Width, 0.05f));
-        Assert.True(set.Lines.Last.Exists(line => line.Width < set.Width));
-    }
-
-    [Fact]
-    public void CommittingARevisedCompositionReplacesOnlyTheMarkedTextOfABackwardSelection() {
-        TextSelection original = new("🌙old!", 5, 2);
-
-        TextSelection committed = original.Composed("ni", 1).Composed("nihon", 3).Inserted("日本");
-
-        Assert.Equal("🌙日本!", committed.Text);
-        Assert.Equal(Some("🌙日本".Length), committed.Caret);
-        Assert.True(committed.Marked.IsNone);
-    }
-
-    [Fact]
-    public void AnEmptyCompositionClearsItsMarksAndClampsTheCaretAtTheInsertionPoint() {
-        TextSelection selected = new("a🌙b", 3, 1);
-
-        TextSelection cleared = selected.Composed("新", 1).Composed("", int.MaxValue);
-
-        Assert.Equal("ab", cleared.Text);
-        Assert.Equal(Some(1), cleared.Caret);
-        Assert.True(cleared.Marked.IsNone);
     }
 
     [Fact]

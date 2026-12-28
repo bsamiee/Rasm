@@ -36,7 +36,7 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Rendering;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Grasshopper.Canvases;
@@ -57,7 +57,7 @@ public sealed record Solved<TInput, TOutput>(TInput Input, Option<TOutput> Outpu
 public static class InterfaceBody {
     private sealed class BodyPaneHost<TState>(TimeProvider clock, IDocumentObject owner, Func<Fin<StateSource<TState>>> source, Interface<TState> declaration)
         : Responses, IPaneHost, IResponsive where TState : notnull {
-        private readonly Shaping _shaping = CanvasAppearance.Typography();
+        private readonly FontCollection _fonts = CanvasAppearance.Typography();
         private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
         private Stage _stage = new(SKRect.Create(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight), 1f);
         private RectangleF _box;
@@ -86,7 +86,7 @@ public static class InterfaceBody {
         public IO<HostAppearance> Appearance => Canvas.Bind(canvas => Styled(canvas, ShadeState.Of(owner, canvas)));
 
         private IO<HostAppearance> Styled(Canvas canvas, ShadeState state)
-            => EtoAppearance.Read(canvas, _shaping).Map(platform => CanvasAppearance.Of(platform, canvas.Skin, state));
+            => EtoAppearance.Read(canvas, _fonts).Map(platform => CanvasAppearance.Of(platform, canvas.Skin, state));
 
         public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => { _answer = answer; });
 
@@ -120,7 +120,7 @@ public static class InterfaceBody {
                 _ = Close();
             } finally {
                 _disposed = true;
-                _shaping.Dispose();
+                _fonts.Dispose();
             }
         }
 

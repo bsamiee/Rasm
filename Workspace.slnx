@@ -46,6 +46,9 @@
     <Folder Name="/libs/dotnet/system/">
         <Project Path="libs/dotnet/system/Rasm.Processes/Rasm.Processes.csproj" />
     </Folder>
+    <Folder Name="/libs/dotnet/typography/">
+        <Project Path="libs/dotnet/typography/Rasm.Typography/Rasm.Typography.csproj" />
+    </Folder>
     <Folder Name="/libs/dotnet/ui/">
         <Project Path="libs/dotnet/ui/Rasm.Eto/Rasm.Eto.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.csproj" />
@@ -126,6 +129,9 @@
     </Folder>
     <Folder Name="/tests/libs/dotnet/system/">
         <Project Path="tests/libs/dotnet/system/Rasm.Processes/Rasm.Processes.Tests.csproj" />
+    </Folder>
+    <Folder Name="/tests/libs/dotnet/typography/">
+        <Project Path="tests/libs/dotnet/typography/Rasm.Typography/Rasm.Typography.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/ui/">
         <Project Path="tests/libs/dotnet/ui/Rasm.Eto/Rasm.Eto.Tests.csproj" />

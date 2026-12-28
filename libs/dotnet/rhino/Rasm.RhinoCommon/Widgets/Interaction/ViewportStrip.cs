@@ -8,7 +8,7 @@ using Rasm.RhinoCommon.Widgets.Details;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;
@@ -196,7 +196,7 @@ public static class ViewportStrip {
 
     private static Readout Fitted(Readout text, SolvedTheme theme, WidgetStyle style, double width) {
         bool Fits(Readout candidate) => Readout.ContentBounds(candidate.Measure(theme, style)).Width <= width;
-        return text.Runs is [ReadoutRun.Text plain] && !Fits(text) ? Shortened(plain, Shaping.GraphemeBreaks(plain.Content)) : text;
+        return text.Runs is [ReadoutRun.Text plain] && !Fits(text) ? Shortened(plain, TextBoundaries.Graphemes(plain.Content)) : text;
 
         Readout Shortened(ReadoutRun.Text run, Seq<int> ends) {
             int middle = ends.Count / 2;

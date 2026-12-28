@@ -16,7 +16,7 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using Rhino;
 using Rhino.Display;
 using Rhino.UI;
@@ -90,11 +90,11 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             from readiness in atomIO(HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>())
             from history in IO.lift(static () => new WidgetHistory())
             from drawing in atomIO(s_empty)
-            from shaping in Scopes.Acquired(IO.lift(static () => new Shaping()))
+            from fonts in Scopes.Acquired(IO.lift(static () => new FontCollection()))
             from hosting in atomIO(Option<SolvedTheme>.None)
             from window in IO.lift(() => Optional(RhinoEtoApp.MainWindowForDocument(document))).OnMainThread
             let appearance = live.ValueIO.Bind(active => when(active,
-                HostTheme.Solved(document, shaping).Bind(theme => hosting.SwapIO(_ => theme)).Map(unit)).As())
+                HostTheme.Solved(document, fonts).Bind(theme => hosting.SwapIO(_ => theme)).Map(unit)).As())
             from themed in HostTheme.Applied(window.Map<Control>(static control => control), appearance)
             from tracked in history.Watch(document)
             from refreshed in WidgetHost.Refresh(live.ValueIO.Bind(active => active ? refresh.ValueIO.Bind(static held => held) : unitIO))
@@ -113,7 +113,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                           from playback in source.Playback
                           let now = playback || started.Map(static held => NodaTime.Duration.FromTimeSpan(held.Clock.GetElapsedTime(held.Stamp)))
                           let animation = new WidgetMotion(playback.IsSome ? default : prior.Channels, now, playback.IsSome)
-                          from held in Defined(source, document, store, history, shaping, hosting, animation, preparation, refreshed, motion.Value, transient.Value, live)
+                          from held in Defined(source, document, store, history, fonts, hosting, animation, preparation, refreshed, motion.Value, transient.Value, live)
                           select held
             let adopted = new Action<Widget, WidgetState<TState>>((widget, state) => ignore(live.ValueIO.Bind(active => when(active,
                 drawing.SwapIO(prior => prior.Next(widget, state)).Map(unit)
@@ -171,7 +171,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
         RhinoDoc document,
         Store<TState> store,
         WidgetHistory history,
-        Shaping shaping,
+        FontCollection fonts,
         Atom<Option<SolvedTheme>> hosting,
         WidgetMotion transitions,
         WidgetPreparation preparation,
@@ -189,7 +189,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from presence in source.Presence
            from state in IO.lift(() => new WidgetState<TState>(snapshot,
                commit => live.ValueIO.Bind(active => when(active, source.Source.Apply(commit, snapshot.Selection)).As()),
-               document, units, source.Theme.Value | hosting.Value, source.Hovered.Value, source.Session.Value, history, shaping) {
+               document, units, source.Theme.Value | hosting.Value, source.Hovered.Value, source.Session.Value, history, fonts) {
                Inspecting = source.Inspecting.Value, Pointer = source.Pointer.Value, Captured = snapshot.Held.Bind(_ => source.Captured.Value), Transitions = transitions,
                Focus = source.Focus.Value, Field = source.Field.Value,
                Presence = presence, Echo = presence.Visible && (source.Host is not WidgetHost.Overlay || motion.IsNone || Transforming.IsNone) ? echo : Widget.Empty,

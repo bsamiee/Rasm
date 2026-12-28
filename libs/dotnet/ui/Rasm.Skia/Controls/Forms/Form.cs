@@ -18,6 +18,7 @@ using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
+using Rasm.Typography;
 
 namespace Rasm.Skia.Controls.Forms;
 
@@ -261,7 +262,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         ElementStyle style = ElementStyle.Styled(StyleRole.Sentence, new ViewStyle { Type = sentence.Role, Lengths = [(LengthProperty.Gap, new StyleLength(0f))] });
         Seq<string> slices = (clauses.IsEmpty ? Option<string>.None : end.Fold(string.Join(separator, clauses), static (text, suffix) => text + suffix)).Match(
             Some: text => {
-                Seq<int> boundaries = context.Theme.Host.Shaping.LineBreaks(text, culture).Filter(at => at is 0 || at == text.Length
+                Seq<int> boundaries = TextBoundaries.Lines(text, culture).Filter(at => at is 0 || at == text.Length
                     || (text[at - 1] != '\uFFFC' && text[at] != '\uFFFC' && !char.IsPunctuation(text, at))
                     || char.IsWhiteSpace(text, at - 1)).Strict();
                 return boundaries.Zip(boundaries.Tail, (start, finish) => text[start..finish]);

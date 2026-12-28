@@ -1,6 +1,4 @@
-using Rasm.Editing.Values;
-
-namespace Rasm.Skia.Typography;
+namespace Rasm.Typography;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,5 +20,5 @@ public sealed record ParagraphStyle {
     public TextAlignment Alignment { get; init; }
     public Option<int> MaxLines { get; init; }
     public Option<float> MaxHeight { get; init; }
-    public Fraction Truncation { get; init; } = Fraction.MaxValue;
+    public float Truncation { get; init => field = float.MinNumber(1f, float.MaxNumber(0f, value)); } = 1f;
 }

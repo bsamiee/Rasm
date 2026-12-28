@@ -8,7 +8,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -46,16 +46,16 @@ public static class EtoAppearance {
         return unit;
     }
 
-    public static IO<HostAppearance> Read(Control control, Shaping shaping)
+    public static IO<HostAppearance> Read(Control control, FontCollection fonts)
         => IO.lift(() => PaneHost.OnUi(() => OperatingSystem.IsMacOS() && control.ControlObject is AppKit.NSView view
-            ? AppKitAppearance.Read(view, shaping).RunSafe()
-            : ReadEto(control, shaping)));
+            ? AppKitAppearance.Read(view, fonts).RunSafe()
+            : ReadEto(control, fonts)));
 
-    private static Fin<HostAppearance> ReadEto(Control control, Shaping shaping) {
+    private static Fin<HostAppearance> ReadEto(Control control, FontCollection fonts) {
         CultureInfo culture = CultureInfo.CurrentUICulture;
         MeasuredMetrics metrics = Metrics(culture.Name, s_version.Value);
         Skia.Styling.ColorScheme scheme = new(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight));
-        return new HostAppearance(scheme, metrics.Face, metrics.Size, metrics.ControlHeight, Rounding.Standard.Share, metrics.Repeat, new QuantityFormat(culture), shaping) {
+        return new HostAppearance(scheme, metrics.Face, metrics.Size, metrics.ControlHeight, Rounding.Standard.Share, metrics.Repeat, new QuantityFormat(culture), fonts) {
             CodeFace = metrics.Code,
             Choices = Wpf(control) ? Choices : OperatingSystem.IsMacOS() ? AppKitAppearance.Choices : [],
             Modifiers = Application.Instance.CommonModifier is Keys.Application ? ModifierConvention.Apple : ModifierConvention.Standard,

@@ -17,8 +17,8 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
 using Rasm.Traversals;
+using Rasm.Typography;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -177,17 +177,17 @@ public sealed record WidgetState<TState> where TState : notnull {
     private readonly Atom<(bool State, PointerObservation Pointer)> _seen;
 
     private readonly WidgetHistory _history;
-    private readonly Shaping _shaping;
+    private readonly FontCollection _fonts;
 
     private WidgetState(Snapshot<TState> snapshot, Func<Commit<TState>, IO<Unit>> write, Func<Key, Key> keyed,
         RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme, Option<Key> hovered, Option<SessionView> session,
-        WidgetHistory history, Shaping shaping, Atom<(bool State, PointerObservation Pointer)> seen)
-        => (_snapshot, _write, _keyed, Document, Units, Theme, Hovered, Session, _history, _shaping, _seen)
-            = (snapshot, write, keyed, document, units, theme, hovered, session, history, shaping, seen);
+        WidgetHistory history, FontCollection fonts, Atom<(bool State, PointerObservation Pointer)> seen)
+        => (_snapshot, _write, _keyed, Document, Units, Theme, Hovered, Session, _history, _fonts, _seen)
+            = (snapshot, write, keyed, document, units, theme, hovered, session, history, fonts, seen);
 
     internal WidgetState(Snapshot<TState> snapshot, Func<Commit<TState>, IO<Unit>> write, RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme,
-        Option<Key> hovered, Option<SessionView> session, WidgetHistory history, Shaping shaping)
-        : this(snapshot, write, identity, document, units, theme, hovered, session, history, shaping, Atom((State: false, Pointer: PointerObservation.None))) { }
+        Option<Key> hovered, Option<SessionView> session, WidgetHistory history, FontCollection fonts)
+        : this(snapshot, write, identity, document, units, theme, hovered, session, history, fonts, Atom((State: false, Pointer: PointerObservation.None))) { }
 
     internal WidgetMotion Transitions { get; init; } = new(default);
     internal Widget Echo { get; init; } = Widget.Empty;
@@ -230,7 +230,7 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public WidgetPresence Presence { get; internal init; } = WidgetPresence.Shown;
 
-    public Shaping Shaping => Theme.Map(static theme => theme.Host.Shaping).IfNone(_shaping);
+    public FontCollection Fonts => Theme.Map(static theme => theme.Host.Fonts).IfNone(_fonts);
 
     internal WidgetState<TState> InViewport(Guid viewport, Option<Guid> hoveredIn)
         => this with {
@@ -246,7 +246,7 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public double Width(string text, double size, WidgetStyle style) {
         CultureInfo culture = Theme.Map(static theme => theme.Host.Format.Culture).IfNone(LocalText.Culture);
-        return Shaping.Width(style.Uppercase.IfNone(noneValue: false) ? text.ToUpper(culture) : text, style.Typeface(WidgetStyle.DefaultFace(Theme)), (float)size, culture);
+        return Fonts.Layout([style.Uppercase.IfNone(noneValue: false) ? text.ToUpper(culture) : text], style.Typeface(WidgetStyle.DefaultFace(Theme)) with { Size = (float)size }, culture).Size.Width;
     }
 
     // --- [TRANSITIONS]
@@ -378,7 +378,7 @@ public sealed record WidgetState<TState> where TState : notnull {
             commit => _write(new Commit<TState>(commit.Name, outer =>
                 read(outer).ToFin(Fault.Of(RhinoReason.Missing, typeof(TInner))).Bind(commit.Change).Bind(next => write(outer, next)))),
             key => _keyed(prefix.Map(key.Under).IfNone(key)),
-            Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) {
+            Document, Units, Theme, Hovered, Session, _history, _fonts, _seen) {
             Inspecting = Inspecting, Pointer = Pointer, Captured = Captured, Focus = Focus, Field = Field,
             Presence = Presence, Transitions = Transitions, TransitionScope = TransitionScope,
         };

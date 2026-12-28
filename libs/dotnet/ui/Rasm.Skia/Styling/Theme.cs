@@ -3,7 +3,7 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -66,7 +66,7 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
             Fault.Unless((Metrics.First, Metrics.Icon, Metrics.Label, Metrics.Compact) is ( >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity,
                     >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity)
                 && Metrics.Stated.Values.All(static points => points is >= 0f and < float.PositiveInfinity), SkiaReason.Range, Metrics))
-            .Apply(static (_, _, _, _, _) => unit).As().Bind(_ => types[TypeRole.Label].Stem(host.Shaping).Map(stem => new SolvedTheme(this, host, floors, types, stem)));
+            .Apply(static (_, _, _, _, _) => unit).As().Bind(_ => types[TypeRole.Label].Stem(host.Fonts).Map(stem => new SolvedTheme(this, host, floors, types, stem)));
     }
 
     private static bool FiniteColor(Unicolour color) => double.IsFinite(color.RelativeLuminance);
@@ -223,13 +223,12 @@ public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d)
             .Combine(Face)
             .Combine(new TextFace { Weight = style.Weight.Map(static weight => (SKFontStyleWeight)weight) })
             .Combine(style.Face);
-        return new(face with { Size = size }, size, style.Ink, style.Tracking + (float)(Tightening * ((double)body / size - 1d)), style.Case);
+        return new(face with { Size = size }, size, style.Ink, style.Tracking + (float)(Tightening * ((double)body / size - 1d)));
     }
 }
 
 public sealed record TypeStyle(int Step, Option<int> Weight, Ink Ink) {
     public float Tracking { get; init; }
-    public TextCase Case { get; init; } = TextCase.Written;
     public bool Tabular { get; init; }
     public TextFace Face { get; init; } = TextFace.Empty;
 }
@@ -248,13 +247,6 @@ public sealed partial class TypeRole {
     public static readonly TypeRole Code = new(new TypeStyle(0, None, Ink.Strong) { Tabular = true });
 
     public TypeStyle Default { get; }
-}
-
-[SmartEnum]
-public sealed partial class TextCase {
-    public static readonly TextCase Written = new();
-    public static readonly TextCase Upper = new();
-    public static readonly TextCase Lower = new();
 }
 
 [SmartEnum]

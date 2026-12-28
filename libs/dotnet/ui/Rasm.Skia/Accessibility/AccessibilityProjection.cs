@@ -5,7 +5,7 @@ using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 using SuperLinq;
 
@@ -183,7 +183,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
     }
 
     private Seq<AccessibilityNode> Inline(LayoutNode layout, bool secret)
-        => layout.TextNode.Map(text => toSeq(text.Typeset.Parts.Keys.Order()).Choose(head =>
+        => layout.TextNode.Map(text => toSeq(text.Typeset.Groups.Keys.Order()).Choose(head =>
             from owner in tree.PartAt(layout.Path.Add(new Key.Position((uint)head)))
             let span = text.Written.Spans[head]
             let role = span.Role.Exists(static held => held.Is(StyleRole.Link)) ? AccessRole.Link : AccessRole.Button
@@ -302,8 +302,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
     }
 
     private static bool Masked(LayoutNode layout, Option<int> part = default)
-        => layout is LayoutNode.Text text && text.Typeset.Paragraph.Passage.Faces
-            .Exists(face => face.Style.ReplacementCharacter is not '\0' && (part.IsNone || face.Style.Part == part));
+        => layout is LayoutNode.Text text && text.Typeset.Paragraph.Passage.Runs.Exists(run => run.Face.Masks && (part.IsNone || run.Group == part));
 
     private static bool DeclaredSecret(LayoutNode layout)
         => layout.View.Spoken.Text.Exists(static text => text.Secret)
@@ -313,7 +312,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         Seq<LayoutNode> visible = DeclaredSecret(layout) ? [] : toSeq(SuperEnumerable.TraverseDepthFirst(layout, static parent =>
             parent.Children.Filter(static child => child.Visible && !DeclaredSecret(child) && child.View.Behavior.Part.IsNone))).Strict();
         return Accessible.Joined(visible.Choose(static node => node.TextNode).Map(static text => Masked(text)
-                ? string.Concat(text.Typeset.Paragraph.Passage.Faces.Filter(static span => span.Style.ReplacementCharacter is '\0').Map(static span => span.Text))
+                ? string.Concat(text.Typeset.Paragraph.Passage.Runs.Filter(static run => !run.Face.Masks).Map(static run => run.Text))
                 : text.Written.Content))
             || Accessible.Joined(visible.Filter(static node => node.View is View.Glyph or View.Image)
                 .Choose(static node => node.View.Spoken.Label));

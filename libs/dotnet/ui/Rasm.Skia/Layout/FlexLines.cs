@@ -1,6 +1,6 @@
 using Rasm.Editing.Values;
 using Rasm.Skia.Plotting;
-using Rasm.Skia.Typography;
+using Rasm.Traversals;
 using SkiaSharp;
 using SuperLinq;
 
@@ -104,8 +104,8 @@ internal static class FlexLines {
         Seq<float> lines = toSeq(SuperEnumerable.TraverseDepthFirst((Layout: layout, Offset: 0f),
                 held => Children(held.Layout, held.Offset)))
             .Choose(held => from text in held.Layout.TextNode
-                            from at in text.Typeset.At(baseline)
-                            select held.Offset + (arranged ? text.Origin.Y : NaturalOrigin(text)) + at);
+                            from line in text.Typeset.Lines.At(baseline.Line.GetOffset(text.Typeset.Lines.Count))
+                            select held.Offset + (arranged ? text.Origin.Y : NaturalOrigin(text)) + line.Baseline - text.Typeset.Paragraph.CapHeight * (float)baseline.Rise);
         return baseline.Line.IsFromEnd ? lines.Last : lines.Head;
 
         Seq<(LayoutNode Layout, float Offset)> Children(LayoutNode node, float offset)

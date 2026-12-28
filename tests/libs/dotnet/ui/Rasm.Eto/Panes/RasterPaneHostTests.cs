@@ -47,7 +47,7 @@ public sealed class RasterPaneHostTests {
             SKRect frame = measured.Bounds;
             Stage stage = measured with { Panel = Some((UnitPoint.Start, frame)) };
             HostAppearance appearance = page.Host.Appearance.Run();
-            Mount mount = Mount.Over(stage, Skia.Styling.Theme.Of(appearance).Solved(appearance).ThrowIfFail(), page.Host.Shaping);
+            Mount mount = Mount.Over(stage, Skia.Styling.Theme.Of(appearance).Solved(appearance).ThrowIfFail(), page.Host.Fonts);
             Drawable.ICallback callbacks = Assert.IsType<Drawable.ICallback>(((ICallbackSource)surface).Callback, exactMatch: false);
             using Bitmap destination = new(surface.Size, PixelFormat.Format32bppRgba);
             using SKSurface source = Snapshots.Raster(new SKImageInfo(surface.Width, surface.Height));

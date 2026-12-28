@@ -12,7 +12,7 @@ using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -46,14 +46,14 @@ internal sealed class MountedPanel : IDisposable {
     internal static SKSize Viewport { get; } = new(960f, 640f);
     internal static SKImageInfo RasterFormat { get; } = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, SKColorSpace.CreateSrgb());
 
-    private MountedPanel(Shaping shaping, SolvedTheme theme, Mount mount) => (Shaping, SolvedTheme, Mount) = (shaping, theme, mount);
+    private MountedPanel(FontCollection fonts, SolvedTheme theme, Mount mount) => (Fonts, SolvedTheme, Mount) = (fonts, theme, mount);
 
-    internal Shaping Shaping { get; }
+    internal FontCollection Fonts { get; }
     internal SolvedTheme SolvedTheme { get; }
     internal Mount Mount { get; }
 
     internal static MountedPanel Open(TextScript script, SKSize size) {
-        Shaping shaping = new([s_typeface]);
+        FontCollection fonts = new([s_typeface]);
         try {
             HostAppearance appearance = new(
                 new ColorScheme(new Unicolour("#FFFFFF"), new Unicolour("#111111"), new Unicolour("#005FCC")),
@@ -61,13 +61,13 @@ internal sealed class MountedPanel : IDisposable {
                 new QuantityFormat(CultureInfo.GetCultureInfo(script switch {
                     TextScript.Latin => "en-US",
                     TextScript.MixedBidi => "fa-IR",
-                })), shaping);
+                })), fonts);
             SKRect bounds = SKRect.Create(size);
             Stage stage = new(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) };
             SolvedTheme theme = Theme.Of(appearance).Solved(appearance).ThrowIfFail();
-            return new(shaping, theme, Mount.Over(stage, theme, shaping));
+            return new(fonts, theme, Mount.Over(stage, theme, fonts));
         } catch {
-            shaping.Dispose();
+            fonts.Dispose();
             throw;
         }
     }
@@ -117,5 +117,5 @@ internal sealed class MountedPanel : IDisposable {
 
     // --- [CLEANUP]
 
-    public void Dispose() => Shaping.Dispose();
+    public void Dispose() => Fonts.Dispose();
 }

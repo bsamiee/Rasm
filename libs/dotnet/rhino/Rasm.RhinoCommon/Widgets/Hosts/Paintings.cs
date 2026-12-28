@@ -140,7 +140,7 @@ internal sealed class Paintings {
 
         IO<Raster> Drawn()
             => from valid in IO.lift(Fault.Unless(width > 0f && float.IsFinite(width), RhinoReason.OutOfRange, width))
-               from opened in IO.lift(Mount.Over(StageAt(width), theme, theme.Host.Shaping)
+               from opened in IO.lift(Mount.Over(StageAt(width), theme, theme.Host.Fonts)
                    .Show([new PaneContent(s_pane, new Place.Panel(), Tier.Body, painting.View) { Width = Sizing.Fill }], NodaTime.Duration.Zero))
                let height = opened.Next.Preferred(s_pane, new SKSize(width, 0f)).Map(static size => size.Height).Filter(static high => high > 0f).IfNone(width)
                let mounted = opened.Next.Measured(StageAt(height), theme, NodaTime.Duration.Zero)

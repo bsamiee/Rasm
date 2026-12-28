@@ -1,9 +1,10 @@
 using System.Collections.Generic;
 using System.Globalization;
 using Meziantou.Framework;
+using Rasm.Traversals;
 using SuperLinq;
 
-namespace Rasm.Skia.Typography;
+namespace Rasm.Typography;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,7 +25,7 @@ internal sealed class Bidi {
         (_text, _levels) = (text, new byte[text.Length]);
         Seq<(int Start, int End, TextDirection Direction)> isolates = toSeq(styles
             .Filter(run => run.Style.TextDirection is not TextDirection.Auto && run.Style.TextDirection != requested).AsEnumerable()
-            .Segment(static (run, before, _) => run.Start != before.Start + before.Length || run.Style.TextDirection != before.Style.TextDirection || run.Style.Part != before.Style.Part)
+            .Segment(static (run, before, _) => run.Start != before.Start + before.Length || run.Style.TextDirection != before.Style.TextDirection || run.Style.Group != before.Style.Group)
             .Select(static joined => (joined[0].Start, joined[^1].Start + joined[^1].Length, joined[0].Style.TextDirection))).Strict();
         _ends = [.. Enumerable.Range(1, int.Max(0, text.Length - 1))
             .Where(end => IsSeparator(text[end - 1]) && (text[end - 1] is not '\r' || text[end] is not '\n')), text.Length];

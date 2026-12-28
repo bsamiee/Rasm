@@ -51,7 +51,7 @@ public class LayoutsBenchmarks : IDisposable {
             });
             Seq<Key> listPath = [MountedPanel.Pane, s_listKey];
             SKSize viewport = MountedPanel.Viewport;
-            LayoutPass openPass = new([], [], panel.Shaping, theme.Host.Format, Tier.Panel, viewport.Width) {
+            LayoutPass openPass = new([], [], panel.Fonts, theme.Host.Format, Tier.Panel, viewport.Width) {
                 Shown = [(listPath, SKRect.Create(viewport))],
             };
             (_prior, _pass) = Step switch {

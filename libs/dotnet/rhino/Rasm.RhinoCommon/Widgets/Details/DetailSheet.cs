@@ -8,7 +8,8 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
+using Rasm.Typography;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -37,8 +38,8 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
     private static readonly StyleRole s_traced = new();
     private static readonly StyleRole s_lettered = new();
 
-    internal static SKSize LetterSize(TextMetrics text) {
-        SKSize advance = text.Advance;
+    internal static SKSize LetterSize(TextLayout text) {
+        SKSize advance = text.Size;
         SKRect ink = text.InkBounds;
         return ink.IsEmpty ? SKSize.Empty : new SKSize(advance.Width + 2f * float.Max(0f, float.Max(-ink.Left, ink.Right - advance.Width)),
             advance.Height + 2f * float.Max(0f, float.Max(-ink.Top, ink.Bottom - advance.Height)));
@@ -119,7 +120,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
             float stem = Theme.Stem;
             float halo = float.Max(0f, lettering.Halo.Map(static halo => halo.Width + halo.Blur).IfNone(stem));
             TextFace measured = face with { Size = size, LetterSpacing = face.LetterSpacing.IfNone(0f) + type.Tracking * size };
-            SKSize extent = LetterSize(Theme.Host.Shaping.Measure(text, measured, size, Format.Culture));
+            SKSize extent = LetterSize(Theme.Host.Fonts.Layout([text], measured, Format.Culture));
             double width = extent.Width / 2d + halo;
             double height = extent.Height / 2d + halo;
             double corner = double.Hypot(width, height);

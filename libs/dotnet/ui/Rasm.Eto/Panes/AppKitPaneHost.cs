@@ -16,8 +16,8 @@ using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Rendering;
-using Rasm.Skia.Typography;
 using Rasm.Traversals;
+using Rasm.Typography;
 using SkiaSharp;
 using UniformTypeIdentifiers;
 
@@ -111,7 +111,7 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     public Control Docked { get; }
 
-    public Shaping Shaping { get; } = new();
+    public FontCollection Fonts { get; } = new();
 
     internal AppKitTransfer Transfer { get; } = new();
 
@@ -199,7 +199,7 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     public IO<Stage> Stage => IO.lift(() => PaneHost.OnMain(Measured));
 
-    public IO<HostAppearance> Appearance => IO.lift(() => PaneHost.OnMain(() => Staging)).Bind(seat => AppKitAppearance.Read(seat, Shaping));
+    public IO<HostAppearance> Appearance => IO.lift(() => PaneHost.OnMain(() => Staging)).Bind(seat => AppKitAppearance.Read(seat, Fonts));
 
     public IO<Unit> Cover(Option<NSWindow> origin, HashMap<Key, NSView> views)
         => IO.lift(() => PaneHost.OnMain(() => {
@@ -334,7 +334,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         }
 
         _ = Restyled(static (_, _) => true);
-        Unit result = PaneHost.Observed(AppKitAppearance.Read(Staging, Shaping).Bind(read => IO.lift(() => ignore(Sent(new HostSignal.Appeared(read))))).RunSafe(),
+        Unit result = PaneHost.Observed(AppKitAppearance.Read(Staging, Fonts).Bind(read => IO.lift(() => ignore(Sent(new HostSignal.Appeared(read))))).RunSafe(),
             nameof(Appeared), Some(ReportFailure));
         _ = SyncPacing();
         return result;
@@ -901,7 +901,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 + windows.Map(Retired)
                 + overlays.Bind(static held => Seq(IO.lift(held.Watched.Dispose), IO.lift(held.View.RemoveFromSuperview), IO.lift(held.View.Dispose)))
                 + painters.Map(static painter => IO.lift(painter.Dispose))
-                + Seq(IO.lift(Transfer.Dispose), IO.lift(Shaping.Dispose), IO.lift(Docked.Dispose), IO.lift(_docked.Dispose)))
+                + Seq(IO.lift(Transfer.Dispose), IO.lift(Fonts.Dispose), IO.lift(Docked.Dispose), IO.lift(_docked.Dispose)))
                 .RunSafe(), nameof(Dispose), Some(ReportFailure));
         }));
 }

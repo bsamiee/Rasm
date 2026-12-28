@@ -4,7 +4,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 
 namespace Rasm.Skia.Hosting;
 
@@ -47,7 +47,7 @@ public sealed partial class DisplayChoice {
     public static readonly DisplayChoice WithoutColor = new();
 }
 
-public sealed record HostAppearance(ColorScheme ColorScheme, TextFace Face, float TextSize, float ControlHeight, float CornerShare, NodaTime.Duration Repeat, QuantityFormat Format, Shaping Shaping) {
+public sealed record HostAppearance(ColorScheme ColorScheme, TextFace Face, float TextSize, float ControlHeight, float CornerShare, NodaTime.Duration Repeat, QuantityFormat Format, FontCollection Fonts) {
     public HashSet<DisplayChoice> Choices { get; init; }
     public float Headroom { get; init; } = 1f;
     public TextFace CodeFace { get; init; } = TextFace.Tabular;

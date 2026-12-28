@@ -6,7 +6,6 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
-using Rasm.Skia.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Rendering;
@@ -129,7 +128,7 @@ internal static class Marks {
         => context.Plot.Iter(frame => {
             MarkKey geometry = MarkKey.Of(label.Along, frame, context.Pen(layout.Style)).Geometry();
             Outline.Traced along = geometry.Contour(pass);
-            pass.Cache.Labels.GetOrAdd(pass.Resources, (layout.Typeset, geometry, Samples.Canonical(label.Offset)), () => GlyphGeometry.Along(layout.Typeset, along.Path, label.Offset))
+            pass.Cache.Labels.GetOrAdd(pass.Resources, (layout.Typeset, geometry, Samples.Canonical(label.Offset)), () => layout.Typeset.Along(along.Path, label.Offset))
                 .Iter(blob => canvas.DrawText(blob, 0f, 0f, pass.Cache.Solid(pass.Resources, color, None)));
         });
 

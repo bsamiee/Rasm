@@ -90,7 +90,7 @@ internal sealed record PaintPass(PaintCache Cache, ResourceLease Resources, Pain
     internal Option<(ArtKey Key, LoadedArtwork Media)> Art(LayoutNode layout, Icon.Art icon) => Assets.Art.Find((layout, icon));
 
     internal Option<SKPicture> ArtFrame(LayoutNode layout, Icon.Art icon)
-        => Art(layout, icon).Bind(entry => Cache.ArtFrame(Resources, Painting.Shaping, entry.Key, entry.Media, Time(layout)));
+        => Art(layout, icon).Bind(entry => Cache.ArtFrame(Resources, Painting.Fonts, entry.Key, entry.Media, Time(layout)));
 
     internal Option<SKPoint> PointerAt(LayoutNode layout) => Painting.Pointer.Filter(held => held.Path == layout.Path).Map(static held => held.At);
 

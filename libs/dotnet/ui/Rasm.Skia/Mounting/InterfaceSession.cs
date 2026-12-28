@@ -125,7 +125,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             from kept in layout.Read
             select new InterfaceSession<TState>(host, store.Now, layout, declared, clock,
                 context.Map(static held => (held.Context, new JoinableTaskContext(held.Thread, held.Context))), new Held(
-                    Mount.Over(stage, theme, appearance.Shaping),
+                    Mount.Over(stage, theme, appearance.Fonts),
                     new SessionState(kept.Head.IfNone(() => declared.InitialLayout)),
                     snapshot,
                     0L)))
@@ -554,7 +554,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         Seq<PaneChange> Restored(HashSet<Key> opened) {
             HashSet<Key> reopened = opened.Union(toHashSet(dispatch.Changes.Choose(static change => change is PaneChange.Closed entry ? Some(entry.Pane) : None)));
             Mount held = prior.Mount;
-            (Seq<PaneChange> spoken, Seq<PaneChange> shown) = Dispatch.Empty.Emitted(Mount.Over(held.Stage, held.Theme, held.Laid.Shaping), held, prior.Schedule).Changes
+            (Seq<PaneChange> spoken, Seq<PaneChange> shown) = Dispatch.Empty.Emitted(Mount.Over(held.Stage, held.Theme, held.Laid.Fonts), held, prior.Schedule).Changes
                 .Filter(change => change switch {
                     PaneChange.Opened entry => reopened.Contains(entry.Pane),
                     PaneChange.Moved or PaneChange.Backed or PaneChange.Touchable or PaneChange.Painted or PaneChange.Placed or PaneChange.Spoken => true,

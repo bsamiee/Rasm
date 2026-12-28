@@ -5,7 +5,7 @@ using MathNet.Numerics.RootFinding;
 using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 using SuperLinq;
 using UnitsNet;
@@ -140,11 +140,10 @@ public sealed record SolvedTheme {
     }
 }
 
-public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracking, TextCase Case) {
-    internal Fin<float> Stem(Shaping shaping)
+public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracking) {
+    internal Fin<float> Stem(FontCollection fonts)
         => Face.Family.ToFin(Fault.Of(SkiaReason.Missing, Face)).Bind(family => {
-            TextStyle style = Typesetting.Face(shaping, Face, Size, Tracking);
-            using SKFont font = new(shaping.Instance(shaping.Typeface(style), style), style.FontSize);
+            using SKFont font = fonts.Font(Face with { Size = Size });
             using SKPath? outline = font.GetGlyph('l') is > 0 and var stem ? font.GetGlyphPath(stem) : null;
             return (Optional(outline).Map(static path => path.TightBounds.Width).Filter(Positive)
                     || Optional(font.Metrics.UnderlineThickness).Filter(Positive))

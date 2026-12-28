@@ -1,10 +1,10 @@
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Rendering;
@@ -35,7 +35,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     private static readonly SKImageFilter s_source = SKImageFilter.CreateOffset(0f, 0f);
 
     private readonly PaintDevice _device = device;
-    private readonly ConditionalWeakTable<Shaping, Decoding> _media = [];
+    private readonly ConditionalWeakTable<FontCollection, Decoding> _media = [];
     private readonly CancellationTokenSource _shutdown = new();
     private readonly CancellationToken _stopping;
     private bool _disposed;
@@ -52,21 +52,21 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
 
     // --- [SCALE_INDEPENDENT_SLOTS]
 
-    internal ResourceCache<Typeset, SKPath> TextOutlines { get; } = new(Release, pool);
+    internal ResourceCache<TextLayout, SKPath> TextOutlines { get; } = new(Release, pool);
     internal ResourceCache<OutlineKey, Outline> Outlines { get; } = new(Release, pool);
     internal ResourceCache<MarkKey, Outline.Traced> Interiors { get; } = new(Release, pool);
     internal ResourceCache<MarkKey, Outline.Traced> Contours { get; } = new(Release, pool);
     internal ResourceCache<MarkKey, Seq<(int Step, Outline.Traced Cells)>> Levels { get; } = new(
         static value => Disposables.DisposeAll(value.Map<Action>(static level => level.Cells.Dispose)), pool);
-    private ResourceCache<(Shaping Shaping, ArtKey Key), LoadedArtwork> Arts { get; } = new(Release, pool);
+    private ResourceCache<(FontCollection Fonts, ArtKey Key), LoadedArtwork> Arts { get; } = new(Release, pool);
     private ResourceCache<DecodedKey, Decoded> Decoded { get; } = new(Release, pool);
     internal ResourceCache<SubtreePictureKey, SKPicture> SubtreePictures { get; } = new(Release, pool);
 
     // --- [DEVICE_SPECIFIC_SLOTS]
 
-    private ResourceCache<Typeset.Run, Option<SKTextBlob>> TextBlobs { get; } = new(Release, pool);
+    private ResourceCache<GlyphRun, Option<SKTextBlob>> TextBlobs { get; } = new(Release, pool);
     internal ResourceCache<(LayoutNode Layout, Option<Marker> Marker, float Diameter, float Density, double Sample), Option<SKImage>> Sprites { get; } = new(Release, pool);
-    internal ResourceCache<(Typeset Set, MarkKey Mark, float Offset), Option<SKTextBlob>> Labels { get; } = new(Release, pool);
+    internal ResourceCache<(TextLayout Set, MarkKey Mark, float Offset), Option<SKTextBlob>> Labels { get; } = new(Release, pool);
     internal ResourceCache<(OutlineKey Outline, float Density, float Sigma), Option<Paint.Image>> Slopes { get; } = new(
         static value => value.Iter(static map => map.Source.Dispose()), pool);
     private ResourceCache<ImageSource.Backed, SKImage> Pictures { get; } = new(Release, pool);
@@ -81,7 +81,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     internal ResourceCache<(LayoutNode Layout, MarkKey Mark, Option<SKColorF> Lead, HashMap<StyleState, float> Tones, bool Extended), Option<SKPicture>> Fields { get; } = new(
         Release, pool);
     private ResourceCache<(OutlineKey Key, SKColorF Color), SKPicture> Glyphs { get; } = new(Release, pool);
-    private ResourceCache<(Shaping Shaping, ArtKey Key, double Sample), Option<SKPicture>> ArtFrames { get; } = new(Release, pool);
+    private ResourceCache<(FontCollection Fonts, ArtKey Key, double Sample), Option<SKPicture>> ArtFrames { get; } = new(Release, pool);
     private ResourceCache<Seq<(Shadow Shadow, SKColorF Color)>, SKPaint> Casts { get; } = new(Release, pool);
     private ResourceCache<(SKStrokeCap Cap, SKStrokeJoin Join, float Miter, Seq<PathEffect> Pattern, SKColorF Color, float Width, float Clock, Option<SKBlender> Blend),
         SKPaint> Strokes { get; } = new(Release, pool);
@@ -89,10 +89,9 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     private ResourceCache<(float Alpha, Option<FillKey> Filter, Option<SKBlender> Blend), SKPaint> LayerPaints { get; } = new(Release, pool);
     private ResourceCache<SKColorF, SKPaint> Tints { get; } = new(Release, pool);
     private ResourceCache<(SKColorF Color, Option<SKBlender> Blend), SKPaint> Solids { get; } = new(Release, pool);
-    private ResourceCache<(LayoutNode.Text Layout, TextSelection Selection), (Typeset Set, Inking Ink, Typeset CaretSet)> Drafts { get; } = new(release: null, pool);
-    private ResourceCache<(SKColorF Color, float Width, float Blur, float Dash), SKPaint> GlyphPaints { get; } = new(Release, pool);
-    internal ResourceCache<(Typeset Set, int Run, UnderlineStyle Underline, StrikeThroughStyle Strike),
-        Seq<(float Position, float Weight, bool Dashed, bool Underline, Seq<(float Start, float End)> Segments)>> TextRules { get; } = new(release: null, pool);
+    private ResourceCache<(LayoutNode.Text Layout, TextSelection Selection), (TextLayout Set, Inking Ink, TextLayout CaretSet)> Drafts { get; } = new(release: null, pool);
+    private ResourceCache<(SKColorF Color, float Width, float Blur), SKPaint> GlyphPaints { get; } = new(Release, pool);
+    internal ResourceCache<(TextLayout Set, int Run, UnderlineStyle Underline, StrikeThroughStyle Strike), Seq<TextRule>> TextRules { get; } = new(release: null, pool);
     internal ResourceCache<(FillKey Fill, Backdrop Backdrop, Option<uint> SlopeId), Option<SKImageFilter>> BackdropFilters { get; } = new(Release, pool);
     internal ResourceCache<(GlassStyle Style, bool Dark, uint SlopeId, SKRect Frame), Option<SKPaint>> GlassRims { get; } = new(Release, pool);
 
@@ -174,32 +173,30 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     internal SKPaint Solid(ResourceLease resources, SKColorF color, Option<SKBlender> blend)
         => Solids.GetOrAdd(resources, (color, blend), () => SkiaColors.Tagged(new SKPaint { IsAntialias = true, Blender = blend.ValueUnsafe() }, color));
 
-    internal (Typeset Set, Inking Ink, Typeset CaretSet) Draft(ResourceLease resources, LayoutNode.Text layout, TextSelection selection)
+    internal (TextLayout Set, Inking Ink, TextLayout CaretSet) Draft(ResourceLease resources, LayoutNode.Text layout, TextSelection selection)
         => Drafts.GetOrAdd(resources, (layout, selection), () => {
             Passage laid = layout.Typeset.Paragraph.Passage;
             View.Text written = layout.Written with { Spans = [selection.Text] };
-            (Passage passage, Inking ink) = Typesetting.Composed(laid.Shaping, layout.Inner, written, Some(selection), laid.Culture);
-            Typeset set = Sized(passage);
-            Typeset caret = selection.Text.Length is 0 && written.Placeholder.IsSome
-                ? Sized(Typesetting.Composed(laid.Shaping, layout.Inner, written with { Placeholder = None }, Some(selection), laid.Culture).Passage)
+            (Passage passage, Inking ink) = Typesetting.Composed(laid.Fonts, layout.Inner, written, Some(selection), laid.Culture);
+            TextLayout set = Sized(passage);
+            TextLayout caret = selection.Text.Length is 0 && written.Placeholder.IsSome
+                ? Sized(Typesetting.Composed(laid.Fonts, layout.Inner, written with { Placeholder = None }, Some(selection), laid.Culture).Passage)
                 : set;
             return (set, ink, caret);
 
-            Typeset Sized(Passage draft) => laid == draft ? layout.Typeset : new Paragraph(draft).At(layout.Typeset.Width);
+            TextLayout Sized(Passage draft) => laid == draft ? layout.Typeset : new Paragraph(draft).At(layout.Typeset.Width);
         });
 
-    internal SKPaint GlyphPaint(ResourceLease resources, SKColorF color, float width = 0f, float sigma = 0f, float dashLength = 0f)
+    internal SKPaint GlyphPaint(ResourceLease resources, SKColorF color, float width = 0f, float sigma = 0f)
         => (width is > 0f and < float.PositiveInfinity ? width : 0f,
-            sigma is > 0f and < float.PositiveInfinity ? sigma : 0f,
-            dashLength is > 0f and < float.PositiveInfinity ? dashLength : 0f) switch {
-                (0f, 0f, 0f) => Solid(resources, color, None),
-                (var w, var s, var d) => GlyphPaints.GetOrAdd(resources, (color, w, s, d), () => {
+            sigma is > 0f and < float.PositiveInfinity ? sigma : 0f) switch {
+                (0f, 0f) => Solid(resources, color, None),
+                (var w, var s) => GlyphPaints.GetOrAdd(resources, (color, w, s), () => {
                     using SKMaskFilter? blur = s > 0f ? SKMaskFilter.CreateBlur(SKBlurStyle.Normal, s) : null;
-                    using SKPathEffect? dash = d > 0f ? SKPathEffect.CreateDash([d, d], d) : null;
                     return SkiaColors.Tagged(new SKPaint {
                         IsAntialias = true,
                         Style = w > 0f ? SKPaintStyle.Stroke : SKPaintStyle.Fill,
-                        StrokeWidth = w, StrokeCap = SKStrokeCap.Square, StrokeJoin = SKStrokeJoin.Round, MaskFilter = blur, PathEffect = dash,
+                        StrokeWidth = w, StrokeCap = SKStrokeCap.Square, StrokeJoin = SKStrokeJoin.Round, MaskFilter = blur,
                     }, color);
                 }),
             };
@@ -208,12 +205,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
         => Outline.Keyed(this, resources, key).Map(outline => Glyphs.GetOrAdd(resources, (key, color),
             () => Recorded(key.Frame, canvas => outline.Draw(canvas, Solid(resources, color, None)))));
 
-    internal Option<SKTextBlob> Blob(ResourceLease resources, Typeset.Run run) => TextBlobs.GetOrAdd(resources, run, () => Optional(Positioned(run)));
-
-    private SKTextBlob? Positioned(Typeset.Run run) {
-        using SKFont font = TextRuns.FontAt(run.Typeface, run.FontSize, properties, embeddedBitmaps: run.HasColorBitmaps);
-        return SKTextBlob.CreatePositioned(MemoryMarshal.AsBytes(run.Glyphs.Span), SKTextEncoding.GlyphId, font, run.Positions.Span);
-    }
+    internal Option<SKTextBlob> Blob(ResourceLease resources, GlyphRun run) => TextBlobs.GetOrAdd(resources, run, () => run.Blob(properties));
 
     // --- [IMAGES]
 
@@ -346,10 +338,10 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
         Seq<LayoutNode> roots = painting.Roots;
         SceneAssets scene = _retained.Filter(held => held.Roots == roots).IfNone(() => Scene(roots));
         _retained = Some(scene);
-        Decoding media = _media.GetOrAdd(painting.Shaping, static (shaping, format) => new Decoding(format, shaping), target);
+        Decoding media = _media.GetOrAdd(painting.Fonts, static (fonts, format) => new Decoding(format, fonts), target);
         HashMap<LayoutNode, DecodedKey> requests = toHashMap(scene.Images.Choose(held =>
             Requested(painting, held.Layout, held.Image, device).Map(key => (held.Layout, key))));
-        return (scene.Art.Values.ToSeq().Distinct().Traverse(key => Arts.GetOrAdd(resources, (painting.Shaping, key), () => media.Load(key)).Map(art => (key, art))).As(),
+        return (scene.Art.Values.ToSeq().Distinct().Traverse(key => Arts.GetOrAdd(resources, (painting.Fonts, key), () => media.Load(key)).Map(art => (key, art))).As(),
                 requests.Values.ToSeq().Distinct().Traverse(key => Decoded.GetOrAdd(resources, key, () => Decoding.Decode(key)).Map(frames => (key, frames))).As(),
                 scene.Images.Choose(static held => held.Image.Source is ImageSource.Backed backed ? Some(backed) : None).Distinct()
                     .Traverse(source => Pictures.GetOrAdd(resources, source, static backed => backed.Retain().ToFin(Fault.Of(SkiaReason.Unreadable, backed.Info)),
@@ -416,9 +408,9 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
                           select (keyword, (SKColor)color)));
     }
 
-    internal Option<SKPicture> ArtFrame(ResourceLease resources, Shaping shaping, ArtKey key, LoadedArtwork art, NodaTime.Duration now)
+    internal Option<SKPicture> ArtFrame(ResourceLease resources, FontCollection fonts, ArtKey key, LoadedArtwork art, NodaTime.Duration now)
         => art.Sample(now).Match(
-            Some: frame => ArtFrames.GetOrAdd(resources, (shaping, key, frame), () => art.Frame(frame)),
+            Some: frame => ArtFrames.GetOrAdd(resources, (fonts, key, frame), () => art.Frame(frame)),
             None: () => art.Frame(0d));
 
     internal void RequireLive() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);

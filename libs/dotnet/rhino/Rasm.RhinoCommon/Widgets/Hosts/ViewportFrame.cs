@@ -13,7 +13,7 @@ using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -28,7 +28,7 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 
 internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPresence presence, Func<ThemeKey, Fin<Unicolour>> palette,
     ScalarScope scope, Atom<Option<(Guid Viewport, Point2d Client)>> pointer, Func<Guid, WidgetPart, WidgetStyleState, bool> stated,
-    Option<SolvedTheme> theme, Shaping shaping,
+    Option<SolvedTheme> theme, FontCollection fonts,
     Func<Paintings.Asset, DisplayPipeline, Rectangle, Unit> present, object request) {
     private readonly record struct Placement(WidgetPart Part, WidgetAppearance Appearance, Option<WidgetAppearance> Focused, double Reveal, Transform Model);
 
@@ -665,7 +665,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
            let format = RhinoQuantities.Of(viewport.ParentView?.Document ?? _document, Viewports.SpaceIn(Some(viewport)), coordinates: true)
            let angle = along.Bind(direction => screen.Project(at + direction)).Map(end => end - anchor)
                .Filter(static axis => !axis.IsTiny()).Map(static axis => (float)double.Ieee754Remainder(double.Atan2(axis.Y, axis.X), double.Pi)).IfNone(0f)
-           let placeAt = readout.Placer(shaping, theme, appearance, format, anchor, radians: angle, focused: focused)
+           let placeAt = readout.Placer(fonts, theme, appearance, format, anchor, radians: angle, focused: focused)
            from shown in toSeq(toSeq(places.OrderBy(static place => place.Cost)).Choose(placeAt)
                .Map(placed => (Placed: placed, Visible: RectangleF.Intersect(clip, placed.Bounds)))
                .Filter(static candidate => candidate.Visible is { Width: > 0f, Height: > 0f })

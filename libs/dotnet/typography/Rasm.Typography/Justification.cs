@@ -1,7 +1,7 @@
 using System.Globalization;
 using Meziantou.Framework;
 
-namespace Rasm.Skia.Typography;
+namespace Rasm.Typography;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -9,8 +9,8 @@ internal static class Justification {
     private const float SpaceGrowth = 0.5f;
     private const float ShortestJoin = 0.25f;
 
-    internal static Seq<Typeset.Run> Widened(Seq<Typeset.Run> runs, string text, float extra) {
-        Seq<(Typeset.Run Run, int Index)> written = runs.Map(static (run, index) => (Run: run, Index: index))
+    internal static Seq<GlyphRun> Widened(Seq<GlyphRun> runs, string text, float extra) {
+        Seq<(GlyphRun Run, int Index)> written = runs.Map(static (run, index) => (Run: run, Index: index))
             .Filter(static held => held.Run is { Kind: RunKind.Normal, IsTab: false }).Strict();
         Seq<(int Run, int At, float Width)> spaces = written.Bind(held => toSeq(Range(held.Run.Start, held.Run.Length))
             .Filter(at => char.GetUnicodeCategory(text[at]) is UnicodeCategory.SpaceSeparator)
@@ -19,7 +19,7 @@ internal static class Justification {
             .Where(at => at > held.Run.Start && at < held.Run.End)
             .GroupBy(at => text.AsSpan(held.Run.Start..at).LastIndexOf(' '))
             .Select(word => word.Select(at => (held.Index, at, Rank(text, at))).OrderBy(static join => join.Item3).ThenByDescending(static join => join.at).First()))).Strict();
-        float size = runs.Map(static run => run.FontSize).Max(0f);
+        float size = runs.Map(static run => run.Size).Max(0f);
         float elongation = joins.IsEmpty ? 0f : spaces.IsEmpty ? extra
             : float.Clamp(extra - spaces.Sum(static space => space.Width) * SpaceGrowth, 0f, joins.Count * size);
         Seq<(int Run, int At, int Rank)> elongated = toSeq(joins.OrderBy(static join => join.Rank)).Take((int)float.Ceiling(elongation / (size * ShortestJoin))).Strict();

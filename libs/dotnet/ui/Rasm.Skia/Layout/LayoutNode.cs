@@ -8,7 +8,8 @@ using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
+using Rasm.Typography;
 using SkiaSharp;
 using SuperLinq;
 
@@ -44,7 +45,7 @@ internal sealed partial class NodeTrait {
 }
 
 internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior,
-    HashMap<Seq<Key>, HashSet<StyleState>> Live, Shaping Shaping, QuantityFormat Format, Tier Tier, float Width) {
+    HashMap<Seq<Key>, HashSet<StyleState>> Live, FontCollection Fonts, QuantityFormat Format, Tier Tier, float Width) {
     internal HashMap<Seq<Key>, SKRect> Shown { get; init; }
     internal HashSet<Seq<Key>> Changed { get; init; }
     internal Option<Seq<Key>> Hovered { get; init; }
@@ -66,7 +67,7 @@ internal sealed record AvailableSpace(LayoutPass Pass, LayoutNode Layout, Physic
 internal closed record LayoutNode {
     internal sealed record Box : LayoutNode;
 
-    internal sealed record Text(View.Text Written, Typeset Typeset, Inking Inking) : LayoutNode {
+    internal sealed record Text(View.Text Written, TextLayout Typeset, Inking Inking) : LayoutNode {
         internal SKPoint Origin { get; init; }
 
         private protected override SKRect Ink(Option<PlotFrame> plot) {

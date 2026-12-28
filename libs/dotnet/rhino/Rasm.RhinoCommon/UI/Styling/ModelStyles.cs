@@ -8,7 +8,7 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.RhinoCommon.UI.Styling;
@@ -32,12 +32,12 @@ public static class ModelStyles {
             .Combine(new WidgetStyleSheet(toHashMap(Seq(WidgetRole.Readout, WidgetRole.Tooltip, WidgetRole.TickLabel).Map(role => ((role, Option<uint>.None), lettered)))));
     }
 
-    public static IO<DisplayImage.Pixels> Picture(SolvedTheme theme, Shaping shaping, View view, SKSize size, Option<float> scale = default, Option<SKPath> clip = default)
+    public static IO<DisplayImage.Pixels> Picture(SolvedTheme theme, FontCollection fonts, View view, SKSize size, Option<float> scale = default, Option<SKPath> clip = default)
         => (from density in scale.Match(Some: IO.pure, None: static () => RhinoAppearance.Scale())
             from valid in IO.lift(Fault.Unless(density is > 0f and < float.PositiveInfinity
                 && size is { Width: > 0f and < float.PositiveInfinity, Height: > 0f and < float.PositiveInfinity }, RhinoReason.OutOfRange, (size, density)))
             let bounds = SKRect.Create(size)
-            let painting = Mount.Over(new Stage(bounds, density), theme, shaping).Painted(new Key.Named(nameof(Picture)), view, NodaTime.Duration.Zero)
+            let painting = Mount.Over(new Stage(bounds, density), theme, fonts).Painted(new Key.Named(nameof(Picture)), view, NodaTime.Duration.Zero)
             from image in use(new Composition(size, (painting, bounds, 1f)).Image(new SKImageInfo(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul), density, clip))
             from pixels in IO.lift(() => DisplayImage.Pixels.Of(image))
             select pixels).Bracket();

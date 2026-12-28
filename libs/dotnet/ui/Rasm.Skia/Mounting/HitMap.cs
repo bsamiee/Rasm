@@ -137,7 +137,7 @@ internal sealed record HitMap {
         bool pinned = tree.Index.Find(layout.Path.Init).Exists(static parent => parent.View is View.Plotted);
         float reach = layout.Style[LengthProperty.Reach];
         return place.Clip.Contains(local) switch {
-            true => layout.TextNode.Bind(text => text.Typeset.PartAt(local - NodePlace.Absolute(layout.Frame, place.Origin).Location - text.Origin))
+            true => layout.TextNode.Bind(text => text.Typeset.GroupAt(local - NodePlace.Absolute(layout.Frame, place.Origin).Location - text.Origin))
                 .Map(head => layout.Path.Add(new Key.Position((uint)head)))
                 || Some(layout.Path).Filter(_ => answers && view.Traced.Match(
                     Some: figure => place.Plot.Exists(plot => figure.Hits(plot, local, reach, halfStroke: layout.Style.HalfStroke, icon: layout.Style[LengthProperty.Icon])),

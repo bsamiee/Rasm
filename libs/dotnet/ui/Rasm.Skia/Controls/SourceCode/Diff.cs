@@ -7,7 +7,8 @@ using Rasm.Editing.Properties;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Traversals;
+using Rasm.Typography;
 using SuperLinq;
 
 namespace Rasm.Skia.Controls.SourceCode;
@@ -27,7 +28,7 @@ public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Rang
     private static readonly FastConcurrentLru<(string Original, string Modified, Func<Context, string, Seq<int>> Breaks, CultureInfo Culture),
         (Seq<System.Range> Original, Seq<System.Range> Modified)> s_refined = new(capacity: 1024);
 
-    public Func<Context, string, Seq<int>> Breaks { get; init; } = static (context, text) => context.Theme.Host.Shaping.WordBreaks(text, context.Format.Culture);
+    public Func<Context, string, Seq<int>> Breaks { get; init; } = static (context, text) => TextBoundaries.Words(text, context.Format.Culture);
     public bool Unified { get; init; }
     public Option<(int Context, Bound<HashSet<Key>> Opened)> Collapsed { get; init; }
 

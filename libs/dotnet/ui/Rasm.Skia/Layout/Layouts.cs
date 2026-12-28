@@ -3,7 +3,8 @@ using Rasm.Editing;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
+using Rasm.Typography;
 using SkiaSharp;
 using SuperLinq;
 
@@ -102,7 +103,7 @@ internal static class Layouts {
             Cascade inner = cascade.Entered(node with { Style = node.Style with { States = node.Style.States.Union(live) } });
             LayoutNode shell = node.Written.Match(
                 Some: text => {
-                    (Passage passage, Inking inking) = Typesetting.Composed(pass.Shaping, inner, text,
+                    (Passage passage, Inking inking) = Typesetting.Composed(pass.Fonts, inner, text,
                         node.Behavior.Part.Bind(Option<TextSelection> (part) => part switch {
                             Part.Select select => select.Share(text.Content),
                             Part.Enter { Selection: var selection } => selection.Bind(static bound => bound.Value),

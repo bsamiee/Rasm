@@ -5,7 +5,7 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;

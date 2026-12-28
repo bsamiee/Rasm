@@ -17,7 +17,7 @@ using Rasm.Eto.Styling;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Grasshopper.Styling;
@@ -131,7 +131,7 @@ public static class CanvasAppearance {
             : [];
     });
 
-    public static Shaping Typography() => new(s_fonts.Value);
+    public static FontCollection Typography() => new(s_fonts.Value);
 
     public static HostAppearance Of(HostAppearance platform, Skin skin, Shade shade)
         => Build(platform, skin, shade, skin.Shades[ShadeKind.NormalSelected].Apex);

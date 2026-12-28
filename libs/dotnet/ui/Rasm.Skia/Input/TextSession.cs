@@ -1,6 +1,7 @@
 using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Input;
@@ -38,8 +39,8 @@ internal closed record TextEditCommand {
     internal sealed record Selection(InputEvent.SelectText Input) : TextEditCommand {
         internal bool Matches(int revision) => Input.Revision.ForAll(expected => expected == revision);
 
-        internal TextSelection Within(TextSelection text, Option<Typeset> typeset = default)
-            => text.WithGraphemeRange(Input.Start, Input.End, Input.Affinity, typeset);
+        internal TextSelection Within(TextSelection text, Option<TextLayout> layout = default)
+            => text.WithGraphemeRange(Input.Start, Input.End, Input.Affinity, layout);
     }
 
     internal sealed record Delete(bool Forward, bool ByWord, bool ToLineEnd) : TextEditCommand;

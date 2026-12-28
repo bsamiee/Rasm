@@ -12,7 +12,7 @@ using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Mounting;
@@ -25,7 +25,7 @@ internal sealed record LaidPane(PaneFrame Frame, PaneContent Content, PaneTree T
 
 internal sealed record PaneFade(Seq<Seq<Key>> Kept, Morph<Fraction> Opacity);
 
-internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shaping) {
+internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollection Fonts) {
     internal object Identity { get; init; } = new();
     internal HashMap<Seq<Key>, Fin<ImageSource>> Pictures { get; init; }
     internal Seq<PaneContent> Contents { get; init; }
@@ -281,7 +281,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 live.Filter(state => state.Path.Head == Some(content.Pane))
                     .Fold(HashMap<Seq<Key>, HashSet<StyleState>>(), static (held, state) =>
                         held.AddOrUpdate(state.Path, tones => tones.TryAdd(state.Tone), () => HashSet(state.Tone))),
-                Shaping,
+                Fonts,
                 Theme.Host.Format,
                 content.Tier,
                 width) { Hovered = hovered.Filter(path => path.Head == Some(content.Pane)) },
@@ -586,9 +586,9 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
 
     internal Painting Painted(Key pane, View view, NodaTime.Duration now) {
         SKSize offered = Stage.Bounds.Size;
-        LayoutPass pass = new([], [], Shaping, Theme.Host.Format, Tier.Tag, offered.Width) { Height = offered.Height };
+        LayoutPass pass = new([], [], Fonts, Theme.Host.Format, Tier.Tag, offered.Width) { Height = offered.Height };
         Cascade root = Cascade.Root(Theme, Trees.Find(pane).Map(static tree => tree.Colors).IfNone(() => Theme.Over(Tier.Tag, None)), Tier.Tag);
-        return new(Layouts.Arrange(pass, root, pane, view, Layouts.Preferred(pass, Layouts.Built(pass, root, Seq(pane), view, None, Some(offered)), offered)), Shaping, now);
+        return new(Layouts.Arrange(pass, root, pane, view, Layouts.Preferred(pass, Layouts.Built(pass, root, Seq(pane), view, None, Some(offered)), offered)), Fonts, now);
     }
 
     internal Seq<MountedPane> Mounted(HashSet<LiveState> active, Option<Focus> focus, Pointers pointers, Option<TextSession> entering, NodaTime.Duration now)
@@ -604,7 +604,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
         Seq<PlacedNode> held = kept.Choose(shown.At).Strict();
         return new MountedPane(frame.Pane, frame.Plane, SKRect.Create(tween.Frame.Location, frame.Frame.Size), tween.Frame,
             (float)tween.Alpha * (held.IsEmpty ? rest : 1f),
-            new Painting(shown.Layout, Shaping, now) {
+            new Painting(shown.Layout, Fonts, now) {
                 PlacementIndex = shown.Places,
                 Shifts = shown.Shifts,
                 Scrollers = shown.Scrollers,

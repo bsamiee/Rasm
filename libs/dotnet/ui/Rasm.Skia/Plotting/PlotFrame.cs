@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Rasm.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Text;
 using SkiaSharp;
 using SuperLinq;
 

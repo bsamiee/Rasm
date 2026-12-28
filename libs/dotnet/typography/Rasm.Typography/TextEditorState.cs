@@ -1,12 +1,10 @@
 using System.Buffers;
 using System.Globalization;
 using System.Text;
-using ICU4N.Text;
 using Meziantou.Framework;
-using Rasm.Editing.Properties;
 using SkiaSharp;
 
-namespace Rasm.Skia.Typography;
+namespace Rasm.Typography;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,6 +25,33 @@ public enum TextMove {
     DocumentEnd,
 }
 
+public sealed record TextLimits {
+    public int Lines { get; init; } = 1;
+    public Option<int> Length { get; init; }
+
+    public string Normalized(string text) {
+        (string source, string separator) = Input(text);
+        return source.ReplaceLineEndings(separator);
+    }
+
+    public bool Fits(string text) => !Length.Exists(most => text.Length > most);
+
+    internal TextSelection Normalized(TextSelection selection) {
+        (string source, string separator) = Input(selection.Text);
+        return selection with {
+            Text = source.ReplaceLineEndings(separator),
+            Anchor = At(selection.Anchor),
+            Focus = At(selection.Focus),
+            Marked = None,
+            Clauses = selection.Clauses.Map(clause => clause with { Start = At(clause.Start), End = At(clause.End) }).Strict(),
+        };
+
+        int At(int offset) => source[..int.Clamp(offset, 0, source.Length)].ReplaceLineEndings(separator).Length;
+    }
+
+    private (string Source, string Separator) Input(string text) => Lines <= 1 ? (text.TrimEnd('\r', '\n'), " ") : (text, "\n");
+}
+
 public sealed record TextEditorState(TextSelection Selection, string BaselineText) {
     private enum Change {
         None,
@@ -37,6 +62,7 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
 
     private const int MaxUndoDepth = 128;
 
+    public TextLimits Limits { get; init; } = new();
     private Option<TextSelection> BeforeComposition { get; init; }
     public Seq<TextSelection> UndoHistory { get; init; }
     public Seq<TextSelection> RedoHistory { get; init; }
@@ -65,61 +91,41 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
 
     // --- [EDITING]
 
-    public static string Normalize(string text, TextRules rules) {
-        (string source, string separator) = LineInput(text, rules);
-        return source.ReplaceLineEndings(separator);
-    }
-
-    private static (string Source, string Separator) LineInput(string text, TextRules rules)
-        => rules.Lines <= 1 ? (text.TrimEnd('\r', '\n'), " ") : (text, "\n");
-
-    public static bool FitsLength(string text, TextRules rules) => !rules.Length.Exists(most => text.Length > most);
-
     public TextEditorState Synced(TextSelection external)
         => string.Equals(external.Text, Selection.Text, StringComparison.Ordinal)
             ? external == Selection ? this : this with { Selection = external, Revision = Revision + 1 }
-            : From(external, revision: Revision + 1);
+            : From(external, revision: Revision + 1) with { Limits = Limits };
 
     public (TextEditorState State, bool Changed) Compose(TextSelection marked, Option<(int Start, int End)> replaced,
-        Seq<ImeClause> clauses, Option<CaretAffinity> affinity, Option<int> expectedRevision, TextRules rules)
+        Seq<ImeClause> clauses, Option<CaretAffinity> affinity, Option<int> expectedRevision)
         => expectedRevision.Exists(revision => revision != Revision)
             ? (this, false)
-            : (Advanced(Selection.Replaced(NormalizedSelection(marked, clauses, affinity, rules), replaced, marking: true), composing: true), true);
-
-    private static TextSelection NormalizedSelection(TextSelection selection, Seq<ImeClause> clauses, Option<CaretAffinity> affinity, TextRules rules) {
-        (string source, string separator) = LineInput(selection.Text, rules);
-        return new(source.ReplaceLineEndings(separator), Offset(selection.Anchor), Offset(selection.Focus)) {
-            Affinity = affinity.IfNone(selection.Affinity),
-            Clauses = (clauses.IsEmpty ? selection.Clauses : clauses).Map(clause => clause with {
-                Start = Offset(clause.Start),
-                End = Offset(clause.End),
-            }),
-        };
-
-        int Offset(int at) => source[..int.Clamp(at, 0, source.Length)].ReplaceLineEndings(separator).Length;
-    }
+            : (Advanced(Selection.Replaced(Limits.Normalized(marked with {
+                Affinity = affinity.IfNone(marked.Affinity),
+                Clauses = clauses.IsEmpty ? marked.Clauses : clauses,
+            }), replaced, marking: true), composing: true), true);
 
     public (TextEditorState State, bool Accepted) Commit(string text, Option<(int Start, int End)> replaced,
-        Option<int> expectedRevision, TextRules rules, bool unmark = false) {
-        string normalized = Normalize(text, rules);
+        Option<int> expectedRevision, bool unmark = false) {
+        string normalized = Limits.Normalized(text);
         return (expectedRevision.Exists(revision => revision != Revision), unmark) switch {
             (true, _) => (this, false),
             (false, true) when text.Length is 0 || (replaced.IsNone && Selection.Marked.Exists(held =>
-                Selection.Text.AsSpan(held.Start..held.End).SequenceEqual(normalized))) => (Settle(commit: true, rules), true),
+                Selection.Text.AsSpan(held.Start..held.End).SequenceEqual(normalized))) => (Settle(commit: true), true),
             (false, _) => Accepted(Selection.Replaced(new TextSelection(normalized), replaced, marking: false),
-                rules, !IsComposing && replaced.IsNone && !Selection.HasSelection && normalized is [var glyph] && !char.IsWhiteSpace(glyph)
+                !IsComposing && replaced.IsNone && !Selection.HasSelection && normalized is [var glyph] && !char.IsWhiteSpace(glyph)
                     ? Change.Typing : Change.None),
         };
     }
 
-    public (TextEditorState State, bool Accepted) ApplySuggestion(string suggestion, TextRules rules)
-        => Accepted(new TextSelection(Normalize(suggestion, rules)) { Affinity = CaretAffinity.Trailing }, rules, Change.None);
+    public (TextEditorState State, bool Accepted) ApplySuggestion(string suggestion)
+        => Accepted(new TextSelection(Limits.Normalized(suggestion)) { Affinity = CaretAffinity.Trailing }, Change.None);
 
     public TextEditorState CancelComposition()
         => IsComposing ? Advanced(BeforeComposition.IfNone(Selection.Unmarked)) : this;
 
-    public TextEditorState Settle(bool commit, TextRules rules)
-        => (IsComposing, commit && FitsLength(Selection.Text, rules)) switch {
+    public TextEditorState Settle(bool commit)
+        => (IsComposing, commit && Limits.Fits(Selection.Text)) switch {
             (false, _) => this,
             (true, true) when BeforeComposition.Exists(held => !string.Equals(held.Text, Selection.Text, StringComparison.Ordinal))
                 => Saved(Selection.Unmarked(), Change.None),
@@ -127,13 +133,13 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
             (true, _) => CancelComposition(),
         };
 
-    internal TextEditorState Delete(bool forward, bool byWord, bool toLineEnd, Option<Typeset> typeset) {
+    public TextEditorState Delete(bool forward, bool byWord = false, bool toLineEnd = false, Option<TextLayout> layout = default) {
         (int start, int end) = Selection.Range;
         int target = (start == end, toLineEnd, byWord) switch {
             (false, _, _) => end,
-            (true, true, _) => LineEdge(start, forward, typeset),
-            (true, false, true) => WordStep(Selection.Text, start, forward, typeset),
-            (true, false, false) => forward ? GraphemeStep(Selection.Text, start, forward: true, typeset) : ErasedFrom(Selection.Text, start, typeset),
+            (true, true, _) => LineEdge(start, forward, layout),
+            (true, false, true) => WordStep(Selection.Text, start, forward, layout),
+            (true, false, false) => forward ? GraphemeStep(Selection.Text, start, forward: true, layout) : ErasedFrom(Selection.Text, start, layout),
         };
         Change kind = (start == end && !byWord && !toLineEnd, forward) switch {
             (true, true) => Change.ForwardDelete,
@@ -145,17 +151,17 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
 
     // --- [NAVIGATION]
 
-    internal TextEditorState Move(TextMove move, bool extend, Option<Typeset> typeset, float pageHeight) {
+    public TextEditorState Move(TextMove move, bool extend, Option<TextLayout> layout = default, float pageHeight = 0f) {
         (int start, int end) = Selection.Range;
-        int focus = TextSelection.ClampUtf16(Selection.Text, Selection.Focus);
-        Option<Typeset> matched = TextSource.Matching(Selection.Text, typeset);
-        Option<TextCaret> caret = matched.Map(set => set.CaretAt(focus, Selection.Affinity));
+        int focus = TextSelection.Clamp(Selection.Text, Selection.Focus);
+        Option<TextLayout> matched = TextSource.Matching(Selection.Text, layout);
+        Option<TextCaret> caret = matched.Map(set => set.Caret(focus, Selection.Affinity));
         bool forward = (move is TextMove.Right or TextMove.WordRight) != caret.Exists(static held => held.IsRtl);
         bool ending = move is TextMove.LineEnd || (move is TextMove.LineLeft or TextMove.LineRight
             && (move is TextMove.LineRight) != matched.Exists(set => set.DirectionAt(focus) is TextDirection.RightToLeft));
         ((int Offset, CaretAffinity Affinity) Stop, Option<float> PreferredX) step = move switch {
             TextMove.Left or TextMove.Right when !extend && start < end => ((forward ? end : start, CaretAffinity.Leading), None),
-            TextMove.Left or TextMove.Right => (matched.Map(set => set.StepVisual(focus, Selection.Affinity, move is TextMove.Right))
+            TextMove.Left or TextMove.Right => (matched.Map(set => set.Stepped(focus, Selection.Affinity, move is TextMove.Right))
                 .IfNone(() => (GraphemeStep(Selection.Text, focus, move is TextMove.Right, None), CaretAffinity.Leading)), None),
             TextMove.WordLeft or TextMove.WordRight => ((WordStep(Selection.Text, focus, forward, matched), CaretAffinity.Leading), None),
             TextMove.LineLeft or TextMove.LineRight or TextMove.LineStart or TextMove.LineEnd
@@ -168,10 +174,10 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
         return Navigated(Selection.WithRange(extend ? Selection.Anchor : step.Stop.Offset, step.Stop.Offset, step.Stop.Affinity), step.PreferredX);
     }
 
-    public TextEditorState SelectAll(TextRules rules) => SelectRange(0, int.MaxValue, CaretAffinity.Trailing, rules);
+    public TextEditorState SelectAll() => SelectRange(0, int.MaxValue, CaretAffinity.Trailing);
 
-    public TextEditorState SelectRange(int anchor, int focus, CaretAffinity affinity, TextRules rules) {
-        TextEditorState settled = Settle(commit: true, rules);
+    public TextEditorState SelectRange(int anchor, int focus, CaretAffinity affinity = CaretAffinity.Leading) {
+        TextEditorState settled = Settle(commit: true);
         return settled.Navigated(settled.Selection.WithRange(anchor, focus, affinity));
     }
 
@@ -194,7 +200,7 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
 
     // --- [TRANSITIONS]
 
-    internal TextEditorState Navigated(TextSelection selection, Option<float> preferredX = default)
+    public TextEditorState Navigated(TextSelection selection, Option<float> preferredX = default)
         => this with {
             Selection = selection,
             PreferredX = preferredX,
@@ -212,8 +218,8 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
             LastKind = Change.None,
         };
 
-    private (TextEditorState State, bool Accepted) Accepted(TextSelection next, TextRules rules, Change kind)
-        => FitsLength(next.Text, rules) ? (Saved(next, kind), true) : (this, false);
+    private (TextEditorState State, bool Accepted) Accepted(TextSelection next, Change kind)
+        => Limits.Fits(next.Text) ? (Saved(next, kind), true) : (this, false);
 
     private TextEditorState Saved(TextSelection next, Change kind)
         => Advanced(next) with {
@@ -230,30 +236,30 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
     // --- [BOUNDARIES]
 
     private static ((int Offset, CaretAffinity Affinity) Stop, Option<float> PreferredX) VerticalStep(
-        string text, bool up, float distance, Option<float> preferredX, Option<Typeset> typeset, Option<TextCaret> caret) {
+        string text, bool up, float distance, Option<float> preferredX, Option<TextLayout> layout, Option<TextCaret> caret) {
         Option<float> x = preferredX || caret.Map(static held => held.Primary.Left);
-        return (from set in typeset
+        return (from set in layout
                 from current in caret
                 let adjacent = current.Line + (up ? -1 : 1)
                 where adjacent >= 0 && adjacent < set.Lines.Count
                 from column in x
-                let origin = set.Lines[current.Line].Y
-                let neighbor = set.Lines[adjacent].Y
+                let origin = set.Lines[current.Line].Top
+                let neighbor = set.Lines[adjacent].Top
                 let y = up ? float.Min(neighbor, origin - distance) : float.Max(neighbor, origin + distance)
                 where y >= 0f && y < set.Size.Height
-                let hit = set.HitTest(new SKPoint(column, y))
+                let hit = set.Hit(new SKPoint(column, y))
                 select ((hit.Offset, hit.Affinity), x))
             .IfNone(up ? ((0, CaretAffinity.Leading), x) : ((text.Length, CaretAffinity.Trailing), x));
     }
 
-    private static int GraphemeStep(string text, int offset, bool forward, Option<Typeset> typeset) {
-        ReadOnlySpan<int> edges = TextSource.Graphemes(text, typeset).AsSpan();
-        return edges[int.Clamp(forward ? edges.UpperBound(offset) : edges.UpperBound(offset - 1) - 1, 0, edges.Length - 1)];
+    private static int GraphemeStep(string text, int offset, bool forward, Option<TextLayout> layout) {
+        Seq<int> boundaries = TextSource.Graphemes(text, layout);
+        return forward ? TextBoundaries.Around(boundaries, offset).End : TextBoundaries.Nearest(boundaries, offset - 1);
     }
 
-    private static int ErasedFrom(string text, int offset, Option<Typeset> typeset) {
+    private static int ErasedFrom(string text, int offset, Option<TextLayout> layout) {
         const int ZeroWidthNonJoiner = 0x200C;
-        int first = GraphemeStep(text, offset, forward: false, typeset);
+        int first = GraphemeStep(text, offset, forward: false, layout);
         return Rune.DecodeFromUtf16(text.AsSpan(first..offset), out Rune letter, out _) is OperationStatus.Done
             && Rune.DecodeLastFromUtf16(text.AsSpan(first..offset), out Rune last, out int length) is OperationStatus.Done
             && (last.Value is ZeroWidthNonJoiner || (Rune.GetUnicodeCategory(letter) is UnicodeCategory.OtherLetter
@@ -262,33 +268,19 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
             ? offset - length : first;
     }
 
-    private static int WordStep(string text, int offset, bool forward, Option<Typeset> typeset) {
-        Seq<int> breaks = WordBreaks(text, typeset);
+    private static int WordStep(string text, int offset, bool forward, Option<TextLayout> layout) {
+        Seq<int> breaks = WordBreaks(text, layout);
         return forward
             ? breaks.Find(stop => stop > offset && !text.AsSpan(offset..stop).IsWhiteSpace()).IfNone(text.Length)
             : breaks.TakeWhile(stop => stop < offset).Rev().Find(stop => !text.AsSpan(stop..offset).IsWhiteSpace()).IfNone(0);
     }
 
-    internal static (int Start, int End) WordBounds(string text, int offset, Option<Typeset> typeset) {
-        ReadOnlySpan<int> breaks = WordBreaks(text, typeset).AsSpan();
-        int next = breaks.UpperBound(TextSelection.ClampUtf16(text, offset));
-        return (next > 0 ? breaks[next - 1] : 0, next < breaks.Length ? breaks[next] : text.Length);
-    }
-
-    private int LineEdge(int offset, bool forward, Option<Typeset> typeset) {
-        (int start, int end) = LineBounds(Selection.Text, offset, Selection.Affinity, typeset);
+    private int LineEdge(int offset, bool forward, Option<TextLayout> layout) {
+        (int start, int end) = TextSource.Matching(Selection.Text, layout).Map(set => set.LineRange(offset, Selection.Affinity))
+            .IfNone(() => TextBoundaries.LineAt(Selection.Text, offset));
         return forward ? end : start;
     }
 
-    internal static (int Start, int End) LineBounds(string text, int offset, CaretAffinity affinity, Option<Typeset> typeset)
-        => TextSource.Matching(text, typeset).Filter(static set => !set.Lines.IsEmpty).Match(
-            Some: set => set.LineRange(offset, affinity),
-            None: () => {
-                int clamped = TextSelection.ClampUtf16(text, offset);
-                return (text.AsSpan(0, clamped).LastIndexOf('\n') + 1, text.IndexOf('\n', clamped) switch { < 0 => text.Length, var newline => newline });
-            });
-
-    private static Seq<int> WordBreaks(string text, Option<Typeset> typeset)
-        => TextSource.Matching(text, typeset).Map(static set => set.Source.WordBoundaries)
-            .IfNone(() => Shaping.Breaks(BreakIterator.GetWordInstance(CultureInfo.InvariantCulture), text));
+    private static Seq<int> WordBreaks(string text, Option<TextLayout> layout)
+        => TextSource.Matching(text, layout).Map(static set => set.Source.WordBoundaries).IfNone(() => TextBoundaries.Words(text, CultureInfo.InvariantCulture));
 }

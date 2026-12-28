@@ -76,7 +76,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private ViewportFrame Frame(Widget widget, WidgetState<TState> state, Func<ThemeKey, Fin<Unicolour>> palette, object request)
         => new(_document, widget, state.Presence, palette, Scope, _source.Pointer,
-            (viewport, part, style) => Stated(Some(viewport), part, style), state.Theme, state.Shaping, Presented, request);
+            (viewport, part, style) => Stated(Some(viewport), part, style), state.Theme, state.Fonts, Presented, request);
 
     private Widget Shown => _current.Value.Shown;
 

@@ -258,8 +258,8 @@ internal sealed record PaneTree {
             || (from span in path.Last.Bind(static key => key.Place)
                 from held in At(path.Init)
                 from text in held.Layout.TextNode
-                from runs in text.Typeset.Parts.Find(span)
-                let lines = runs.Map(static run => run.Bounds)
+                from runs in text.Typeset.Groups.Find(span)
+                let lines = runs.Map(static run => run.Box)
                 from laid in lines.Head.Map(first => lines.Tail.Fold(first, SKRect.Union))
                 select held with { Frame = SKRect.Create(held.Frame.Location + text.Origin + laid.Location, laid.Size) });
 

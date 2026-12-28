@@ -7,26 +7,15 @@ using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 using Xunit;
 
-namespace Rasm.Skia.Tests.Typography;
+namespace Rasm.Skia.Tests.Input;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class TextEditorStateTests(RasterFixture raster) {
-    [Theory]
-    [InlineData("می\u200C", "می")]
-    [InlineData("۳\u200C", "۳")]
-    [InlineData("مُ", "م")]
-    [InlineData("שׁ", "ש")]
-    [InlineData("e\u0301", "")]
-    [InlineData("👩\u200D🚀", "")]
-    [InlineData("葛\U000E0100", "")]
-    public void BackspaceUndoesOneKeystrokeOfAJoinedScriptAndAWholeSymbolElsewhere(string text, string expected)
-        => Assert.Equal(expected, Edited(text, text.Length, new InputEvent.Pressed(ConsoleKey.Backspace)).Text);
-
+public sealed class TextMoveTests(RasterFixture raster) {
     [Theory]
     [InlineData("سلام دنیا", ConsoleKey.LeftArrow, 9)]
     [InlineData("سلام دنیا", ConsoleKey.RightArrow, 0)]

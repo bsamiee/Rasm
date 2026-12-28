@@ -10,7 +10,7 @@ using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Mounting;
@@ -74,7 +74,7 @@ public sealed record Mount {
 
     // --- [TRANSITIONS]
 
-    public static Mount Over(Stage stage, SolvedTheme theme, Shaping shaping) => new(new StageLayout(stage, theme, shaping));
+    public static Mount Over(Stage stage, SolvedTheme theme, FontCollection fonts) => new(new StageLayout(stage, theme, fonts));
 
     public Fin<(Mount Next, Dispatch Dispatch)> Show(Seq<PaneContent> panes, NodaTime.Duration now)
         => from _ in guard<Error>(toHashSet(panes.Map(static content => content.Pane)).Count == panes.Count,
@@ -94,7 +94,7 @@ public sealed record Mount {
         (Mount Next, Dispatch Dispatch) Rearranged() {
             bool reduced = theme.Motion == MotionLevel.None;
             bool resumed = Stage.Activity == Activity.Hidden && stage.Activity != Activity.Hidden;
-            StageLayout laid = Laid with { Stage = stage, Theme = theme, Shaping = ReferenceEquals(theme.Host, Theme.Host) ? Laid.Shaping : theme.Host.Shaping };
+            StageLayout laid = Laid with { Stage = stage, Theme = theme, Fonts = ReferenceEquals(theme.Host, Theme.Host) ? Laid.Fonts : theme.Host.Fonts };
             Mount staged = Begun with {
                 Laid = reduced || resumed ? laid.Revealed : laid,
                 Pointers = Pointers with {

@@ -9,7 +9,7 @@ using Rasm.Skia;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using Wacton.Unicolour;
 
 namespace Rasm.Eto.Styling;
@@ -67,7 +67,7 @@ internal static class AppKitAppearance {
         return unit;
     }
 
-    internal static IO<HostAppearance> Read(NSView view, Shaping shaping)
+    internal static IO<HostAppearance> Read(NSView view, FontCollection fonts)
         => IO.lift(() => PaneHost.OnMain(() => {
             NSAppearance appearance = view.EffectiveAppearance;
             Option<string> name = Optional(appearance.Name);
@@ -80,15 +80,15 @@ internal static class AppKitAppearance {
             Atom<Option<CachedAppearance>> slot = s_views.GetValue(view, static _ => Atom(Option<CachedAppearance>.None));
             return slot.Value
                 .Filter(cached => cached.Name == name && cached.Metrics == metrics && cached.Value.Headroom == headroom && cached.Value.Choices == choices)
-                .Map(cached => Fin.Succ(cached.Value with { Shaping = shaping }))
-                .IfNone(() => Measured(appearance, metrics, headroom, culture, choices, shaping).Map(read => {
+                .Map(cached => Fin.Succ(cached.Value with { Fonts = fonts }))
+                .IfNone(() => Measured(appearance, metrics, headroom, culture, choices, fonts).Map(read => {
                     _ = slot.Swap(_ => Some(new CachedAppearance(name, metrics, read)));
                     return read;
                 }));
         }));
 
     private static Fin<HostAppearance> Measured(
-        NSAppearance appearance, MeasuredMetrics metrics, float headroom, CultureInfo culture, HashSet<DisplayChoice> choices, Shaping shaping) {
+        NSAppearance appearance, MeasuredMetrics metrics, float headroom, CultureInfo culture, HashSet<DisplayChoice> choices, FontCollection fonts) {
         StrongBox<Option<ColorScheme>> scheme = new();
         appearance.PerformAsCurrentDrawingAppearance(() => scheme.Value = (Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent))
             .Apply(static (ground, ink, accent) => new ColorScheme(ground, ink, accent)).As());
@@ -100,7 +100,7 @@ internal static class AppKitAppearance {
             Rounding.Standard.Share,
             Repeat,
             new QuantityFormat(culture),
-            shaping) {
+            fonts) {
             CodeFace = metrics.Code,
             Headroom = headroom,
             Choices = choices,

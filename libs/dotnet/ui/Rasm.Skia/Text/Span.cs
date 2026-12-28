@@ -1,9 +1,10 @@
 using System.Globalization;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using SuperLinq;
 
-namespace Rasm.Skia.Typography;
+namespace Rasm.Skia.Text;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,13 +24,5 @@ public sealed record Span(string Text) {
             var length => toSeq(cuts.FindRange(start + 1, start + length - 1).Cons(start).Add(start + length)
                 .Window(2, edges => run with { Text = run.Text[(edges[0] - start)..(edges[1] - start)] })),
         }).Flatten().Strict();
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class SeqOffsets {
-    extension<T>(Seq<T> items) {
-        internal Seq<TResult> Offsets<TAt, TResult>(TAt seed, Func<TAt, T, TAt> step, Func<T, TAt, TResult> join) => items.Zip(items.Scan(seed, step), join);
     }
 }

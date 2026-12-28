@@ -15,24 +15,18 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="DiffPlex" />
         <PackageReference Include="GraphShape" />
-        <PackageReference Include="HarfBuzzSharp" />
-        <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" />
         <PackageReference Include="IconPacks.Lucide" />
-        <PackageReference Include="ICU4N" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="Markdig" />
         <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="Meziantou.Framework.Unicode" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="NetTopologySuite" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="ProjNET" />
         <PackageReference Include="QuikGraph" />
-        <PackageReference Include="Singulink.Collections.Weak" />
         <PackageReference Include="SkiaSharp" />
-        <PackageReference Include="SkiaSharp.HarfBuzz" />
         <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
         <PackageReference Include="SkiaSharp.Resources" />
         <PackageReference Include="SkiaSharp.Skottie" />
@@ -54,5 +48,6 @@
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
     </ItemGroup>
 </Project>

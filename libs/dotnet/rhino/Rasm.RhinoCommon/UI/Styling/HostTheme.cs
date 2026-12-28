@@ -8,7 +8,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Runtime;
@@ -48,7 +48,7 @@ public sealed record AppearanceInputs(
     bool DarkMode,
     Option<Skin> Skin,
     QuantityFormat Format) {
-    public HostAppearance ToHostAppearance(Shaping shaping, Option<HostAppearance> platform = default)
+    public HostAppearance ToHostAppearance(FontCollection fonts, Option<HostAppearance> platform = default)
         => platform.Match(
             Some: host => host with {
                 ColorScheme = host.ColorScheme with {
@@ -67,7 +67,7 @@ public sealed record AppearanceInputs(
                 Rounding.Standard.Share,
                 NodaTime.Duration.FromSeconds(1d / 30d),
                 Format,
-                shaping));
+                fonts));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -88,20 +88,20 @@ public static class HostTheme {
                 doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture))))
             select snapshot).OnMainThread;
 
-    public static IO<HostAppearance> Read(Shaping shaping, Option<RhinoDoc> doc = default) => Inputs(None, doc).Map(inputs => inputs.ToHostAppearance(shaping));
+    public static IO<HostAppearance> Read(FontCollection fonts, Option<RhinoDoc> doc = default) => Inputs(None, doc).Map(inputs => inputs.ToHostAppearance(fonts));
 
     public static IO<HostAppearance> Over(HostAppearance platform, Option<RhinoDoc> doc = default)
-        => Inputs(None, doc).Map(inputs => inputs.ToHostAppearance(platform.Shaping, Some(platform)));
+        => Inputs(None, doc).Map(inputs => inputs.ToHostAppearance(platform.Fonts, Some(platform)));
 
-    public static IO<SolvedTheme> Solved(Shaping shaping, Option<RhinoDoc> doc = default)
-        => Read(shaping, doc).Bind(static host => IO.lift(Skia.Styling.Theme.Of(host).Solved(host)));
+    public static IO<SolvedTheme> Solved(FontCollection fonts, Option<RhinoDoc> doc = default)
+        => Read(fonts, doc).Bind(static host => IO.lift(Skia.Styling.Theme.Of(host).Solved(host)));
 
-    public static IO<Option<SolvedTheme>> Solved(RhinoDoc doc, Shaping shaping)
+    public static IO<Option<SolvedTheme>> Solved(RhinoDoc doc, FontCollection fonts)
         => IO.lift(() => Application.Instance is null ? None : Optional(RhinoEtoApp.MainWindowForDocument(doc)))
             .Bind(window => window.Traverse(main =>
-                from platform in EtoAppearance.Read(main, shaping)
+                from platform in EtoAppearance.Read(main, fonts)
                 from inputs in Inputs(Some<Control>(main), Some(doc))
-                let host = inputs.ToHostAppearance(shaping, Some(platform))
+                let host = inputs.ToHostAppearance(fonts, Some(platform))
                 from solved in IO.lift(Skia.Styling.Theme.Of(host).Solved(host))
                 select solved).As())
             .OnMainThread;

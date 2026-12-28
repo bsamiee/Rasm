@@ -17,8 +17,8 @@ using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Rendering;
-using Rasm.Skia.Typography;
 using Rasm.Traversals;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Eto.Panes;
@@ -99,7 +99,7 @@ public sealed class RasterPaneHost : IPaneHost {
 
     public Drawable Docked { get; }
 
-    public Shaping Shaping { get; } = new();
+    public FontCollection Fonts { get; } = new();
 
     public RasterPaneHost(TimeProvider clock) {
         _clock = clock;
@@ -178,7 +178,7 @@ public sealed class RasterPaneHost : IPaneHost {
 
     public IO<Stage> Stage => IO.lift(() => PaneHost.OnUi(Measured));
 
-    public IO<HostAppearance> Appearance => EtoAppearance.Read(Docked, Shaping);
+    public IO<HostAppearance> Appearance => EtoAppearance.Read(Docked, Fonts);
 
     public IO<Unit> Cover(Window main, HashMap<Key, (Window Owner, RectangleF Frame)> regions)
         => IO.lift(() => PaneHost.OnUi(() => {
@@ -1024,7 +1024,7 @@ public sealed class RasterPaneHost : IPaneHost {
                     IO.lift(_scope.Dispose),
                     IO.lift(_backing.Dispose),
                     IO.lift(_painter.Dispose),
-                    IO.lift(Shaping.Dispose),
+                    IO.lift(Fonts.Dispose),
                     IO.lift(() => ignore(Docked.Content = null)),
                     IO.lift(_layout.Dispose),
                     IO.lift(Docked.Dispose))).RunSafe(), nameof(Dispose), Some(ReportFailure));

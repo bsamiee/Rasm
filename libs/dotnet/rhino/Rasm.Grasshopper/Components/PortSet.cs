@@ -9,7 +9,7 @@ using PolyType.Abstractions;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 
 namespace Rasm.Grasshopper.Components;
 
@@ -226,7 +226,7 @@ public sealed record PortSet {
     private static Seq<Port> Coded(Seq<Port> ports) {
         Seq<(Port Port, Seq<string> Prefixes)> rows = ports.Map(static port => (port, port.SuppliedCode.Match(
             Some: static code => Seq(code),
-            None: () => Shaping.GraphemeBreaks(port.Nomen.Name).Skip(1).Map(end => port.Nomen.Name[..end]).Strict()))).Strict();
+            None: () => TextBoundaries.Graphemes(port.Nomen.Name).Skip(1).Map(end => port.Nomen.Name[..end]).Strict()))).Strict();
         Dictionary<string, int> counts = rows.Bind(static row => row.Prefixes).CountBy(static text => text.Normalize(), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(StringComparer.OrdinalIgnoreCase);
         return rows.Map(row => row.Port.SuppliedCode.IsSome ? row.Port : row.Port with {

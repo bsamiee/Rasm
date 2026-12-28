@@ -13,7 +13,7 @@ using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using Rhino.Display;
 using Rhino.DocObjects;
 using SkiaSharp;
@@ -194,7 +194,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
             .Bind(drawing => {
                 (View Drawing, SolvedTheme Theme, float Side, float Dpi) key = (drawing, layout.Theme, (float)(2d * Radius), (float)layout.Screen.Dpi);
                 return s_pictures.TryGet(key, out DisplayImage.Pixels? cached) ? cached
-                    : ModelStyles.Picture(layout.Theme, layout.Theme.Host.Shaping, drawing, new SKSize(key.Side, key.Side), Some(key.Dpi)).RunSafe()
+                    : ModelStyles.Picture(layout.Theme, layout.Theme.Host.Fonts, drawing, new SKSize(key.Side, key.Side), Some(key.Dpi)).RunSafe()
                         .Map(pixels => {
                             s_pictures.AddOrUpdate(key, pixels);
                             return pixels;
@@ -303,7 +303,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
         WidgetPart Label(Readout text, Box2d ink, double x, double y)
             => new(new Primitive.Label(text, new Point3d(x - ink.X.Mid, y - ink.Y.Mid, 0d)) { Priority = int.MaxValue }) { Role = WidgetRole.Measure, Style = letters };
 
-        Box2d Measured(Readout readout) => readout.Place(theme.Host.Shaping, Some(theme), appearance, layout.Format, Point2d.Origin, LabelPlace.On[0])
+        Box2d Measured(Readout readout) => readout.Place(theme.Host.Fonts, Some(theme), appearance, layout.Format, Point2d.Origin, LabelPlace.On[0])
             .Map(placed => new Box2d(new Interval(placed.Raster.Left / dpi, placed.Raster.Right / dpi),
                 new Interval(-placed.Raster.Bottom / dpi, -placed.Raster.Top / dpi))).IfNone(default(Box2d));
     }

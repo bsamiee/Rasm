@@ -19,7 +19,7 @@ using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Grasshopper.Canvases;
@@ -35,8 +35,8 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
 
     private IO<Unit> Opened(Canvas canvas, Document document)
         => from control in Scopes.Acquired(IO.lift(() => new InterfaceControl(Clock)))
-           from shaping in Scopes.Acquired(IO.lift(CanvasAppearance.Typography))
-           from host in Scopes.Acquired(IO.lift(() => new CanvasPaneHost(control.Host, canvas, document, Targets, shaping)))
+           from fonts in Scopes.Acquired(IO.lift(CanvasAppearance.Typography))
+           from host in Scopes.Acquired(IO.lift(() => new CanvasPaneHost(control.Host, canvas, document, Targets, fonts)))
            from covered in host.Cover
            from appearance in host.Appearance
            from source in IO.lift(() => Bound(canvas, document, State(canvas, document)))
@@ -67,7 +67,7 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
     }
 }
 
-internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document document, Func<Document, HashMap<Key, Guid>> targets, Shaping shaping) : IPaneHost {
+internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document document, Func<Document, HashMap<Key, Guid>> targets, FontCollection fonts) : IPaneHost {
     private static readonly Key s_region = new Key.Named(nameof(Canvas));
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Ref<Option<Owned<Unit>>> _motion = Ref(Option<Owned<Unit>>.None);
@@ -81,7 +81,7 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
 
     public IO<HostAppearance> Appearance => docked.Hosted.Appearance.Map(Appeared);
 
-    private HostAppearance Appeared(HostAppearance platform) => CanvasAppearance.Of(platform with { Shaping = shaping }, canvas.Skin);
+    private HostAppearance Appeared(HostAppearance platform) => CanvasAppearance.Of(platform with { Fonts = fonts }, canvas.Skin);
 
     private Stage Staged(Stage measured) {
         IMatrix projection = canvas.ContentToControl;
