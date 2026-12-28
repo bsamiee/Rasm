@@ -68,10 +68,6 @@ typedef struct vector_piece {
 
 // --- [STROKES]
 
-typedef enum __attribute__((enum_extensibility(closed))) vector_cap : uint32_t { vector_cap_butt, vector_cap_square, vector_cap_round, vector_cap_brushed } vector_cap;
-
-typedef enum __attribute__((enum_extensibility(closed))) vector_join : uint16_t { vector_join_miter, vector_join_round, vector_join_bevel } vector_join;
-
 typedef enum __attribute__((enum_extensibility(closed))) vector_width_space : uint16_t { vector_width_space_path, vector_width_space_pixels } vector_width_space;
 
 typedef struct SUBJECT(form) vector_width {

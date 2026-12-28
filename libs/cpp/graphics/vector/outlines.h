@@ -16,6 +16,10 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_fill_rule : uint
     vector_fill_rule_nonoverlapping MEANING("The outlines never overlap, so coverage is the winding itself and no sample is taken")
 } vector_fill_rule;
 
+typedef enum __attribute__((enum_extensibility(closed))) vector_cap : uint32_t { vector_cap_butt, vector_cap_square, vector_cap_round, vector_cap_brushed } vector_cap;
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_join : uint16_t { vector_join_miter, vector_join_round, vector_join_bevel } vector_join;
+
 typedef enum __attribute__((enum_extensibility(closed))) vector_verb : uint8_t {
     vector_verb_move MEANING("A point, where a contour starts"),
     vector_verb_line MEANING("A point"),
