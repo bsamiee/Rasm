@@ -608,19 +608,18 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto ornament_rings(const int2 from, const int2 to) -> int {
-    const int2 apart = metal::abs(to - from);
-    return metal::max3(apart.x, apart.y, metal::abs(to.x - from.x + to.y - from.y));
+[[gnu::noinline]] static inline auto ornament_answer(const thread field_ornament& ornament, const thread Dual_vector<2, 2>& at, const device void* const rows) -> Field_sample {
+    const Ornament_sample found = Ornament::in(rows)(ornament.strap, at);
+    const auto strapped = [&] { return Field_sample(found.band, found.height, found.inlay, Dual<2>(found.along)); };
+    const auto pieced = [&] { return Field_sample(found.edge * ornament.size, Dual<2>(float(found.kind)), Dual<2>(found.draws(ornament.strap.seed).x), Dual<2>(float(found.over))); };
+    return ornament.reading == shading_ornament_reading_strap ? strapped() : pieced();
 }
 
 template <typename Read>
 [[gnu::always_inline]] inline auto field_ornament::operator()(const Field_site at, const Read read) const -> Field_sample {
     const auto offset = place_duals(place(read.placed(at, place.basis)));
     const float scale = safe_div(1.0F, size);
-    const Ornament_sample found = Ornament::in(read.rows(made))(strap, Dual_vector<2, 2>{{{offset[0] * scale, offset[1] * scale}}});
-    const auto strapped = [&] { return Field_sample(found.band, found.height, found.inlay, Dual<2>(found.along)); };
-    const auto pieced = [&] { return Field_sample(found.edge * size, Dual<2>(float(found.kind)), Dual<2>(found.draws(strap.seed).x), Dual<2>(float(found.over))); };
-    return reading == shading_ornament_reading_strap ? strapped() : pieced();
+    return ornament_answer(*this, Dual_vector<2, 2>{{{offset[0] * scale, offset[1] * scale}}}, read.rows(made));
 }
 
 #endif
