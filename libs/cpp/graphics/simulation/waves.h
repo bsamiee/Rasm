@@ -5,8 +5,8 @@
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
-#include "fluids/flow.h"
 #include "graphics/scheduling/plan.h"
+#include "graphics/simulation/fluids/flow.h"
 #include "library.h"
 #endif
 
