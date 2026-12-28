@@ -30,26 +30,19 @@ internal closed record MaterialTile {
         internal Lazy<Fin<MaterialDesign>> Read { get; } = new(() => SavedDesigns.Read(Preset));
     }
 
-    internal sealed record Stock(MaterialCandidate Material, string Shelf, Seq<string> Words, Func<Fin<MaterialDesign>> Made) : MaterialTile {
-        internal static Seq<MaterialTile> All { get; } = MaterialCandidate.Of(MaterialListing.Current).Choose(Of).Strict();
+    internal sealed record Stock(MaterialStage Stage, MaterialPreset Preset, Guid Id) : MaterialTile {
+        private static readonly FrozenDictionary<string, Seq<string>> s_controls = toSeq(MaterialListing.Current.Stages).ToFrozenDictionary(
+            static stage => stage.Name,
+            static stage => toSeq(stage.Parameters).Bind(static parameter => Seq(MaterialForm.Titled(parameter.Path.Replace('.', '_')), parameter.Meaning)).Distinct().Strict(),
+            StringComparer.Ordinal);
 
-        internal Guid Id { get; } = Guid.NewGuid();
-        internal Lazy<Fin<MaterialDesign>> Read { get; } = new(Made);
+        internal static Seq<MaterialTile> All { get; } = toSeq(MaterialListing.Current.Stages).Filter(static stage => stage.Role is material_role.substance)
+            .Bind(static stage => toSeq(stage.Presets).Map(MaterialTile (preset) => new Stock(stage, preset, Guid.NewGuid()))).Strict();
 
-        private static Option<MaterialTile> Of(MaterialCandidate material)
-            => material switch {
-                MaterialCandidate.Preset { Record: var record, Look: var look } when record.Role == Some(material_role.substance) =>
-                    Some<MaterialTile>(new Stock(material, record.Title, record.Title.Cons(look.Synonyms + look.Source.ToSeq()), () => MaterialDesign.Of(record, look))),
-                MaterialCandidate.Chain { Name: var chain, Stages: { Role: material_role.substance } stages } =>
-                    Some<MaterialTile>(new Stock(material, "Several Layers", stages.Synonyms + stages.Source.ToSeq(), () => MaterialDesign.Empty().Bind(design => design.Edit(MaterialEdit.Chain(chain))))),
-                MaterialCandidate.Preset or MaterialCandidate.Chain or MaterialCandidate.Own => None,
-            };
-    }
+        internal Lazy<Fin<MaterialDesign>> Read { get; } = new(() => MaterialDesign.From(Stage, Preset));
 
-    internal sealed record Layered(MaterialTile Under, string Text, Seq<string> Layers) : MaterialTile {
-        internal Guid Id { get; } = Guid.NewGuid();
-        internal Lazy<Fin<MaterialDesign>> Read { get; } = new(() => MaterialDesign.From(Text)
-            .Map(design => Under.Design.Bind(static held => held.ToOption()).Bind(static held => held.Origin).Map(design.At).IfNone(design)));
+        internal Seq<string> Known { get; } = [MaterialForm.Titled(Preset.Name), MaterialForm.Titled(Stage.Name), .. s_controls[Stage.Name],
+            .. Preset.Source.ToSeq(), .. Preset.Names.Values.Select(MaterialForm.Titled)];
     }
 
     private const int LookPixels = 512;
@@ -59,49 +52,35 @@ internal closed record MaterialTile {
         => this switch {
             Stored { Entry: var entry } => entry.Key,
             Saved { Preset.Id: var id } => new Key.Named(id.ToString("D", CultureInfo.InvariantCulture)),
-            Stock { Material: var material } => KeyOf(material),
-            Layered { Under.Key: var under, Layers: var layers } => layers.Fold(under, static (key, layer) => new Key.Named(layer).Under(key)),
-        };
-
-    internal static Key KeyOf(MaterialCandidate material)
-        => material switch {
-            MaterialCandidate.Own { Id: var id } => new Key.Named(id),
-            MaterialCandidate.Preset { Record.Name: var record, Look.Name: var look } => new Key.Named(look).Under(new Key.Named(record)),
-            MaterialCandidate.Chain { Name: var chain } => new Key.Named(chain),
+            Stock { Stage.Name: var stage, Preset.Name: var name } => new Key.Named(name).Under(new Key.Named(stage)),
         };
 
     internal string Name
         => this switch {
             Stored { Entry.Name: var name } => name,
             Saved { Preset.Name: var name } => (string)name,
-            Stock { Material.Title: var title } => title,
-            Layered { Under.Name: var name, Layers: var layers } => string.Join(", ", name.Cons(layers)),
+            Stock { Preset.Name: var name } => MaterialForm.Titled(name),
         };
 
     internal string Source
         => this switch {
             Stored => "In this model",
             Saved { Preset: var preset } => SavedDesigns.Source(preset),
-            Stock { Shelf: var shelf } => $"Library: {shelf}",
-            Layered { Under.Source: var source } => source,
+            Stock { Stage.Name: var stage } => $"Library: {MaterialForm.Titled(stage)}",
         };
 
     internal Seq<string> Terms
         => this switch {
-            Stored { Entry: { Kind: var kind, Tags: var tags } } => [kind, tags],
-            Saved => [Source],
-            Stock { Words: var words } => words,
-            Layered { Under.Terms: var terms, Layers: var layers } => layers + terms,
+            Stored { Entry: var entry } => [entry.Name, entry.Kind, entry.Tags, .. entry.Finish.Map(static finish => Told(finish.Design)).IfNone([])],
+            Saved { Read.Value: var read } => [Name, Source, .. read.Map(Told).IfFail(static _ => [])],
+            Stock { Known: var known } => known,
         };
-
-    internal Option<Appearance> Given => this is Stock { Material.Appearance: var look } ? look : None;
 
     internal Option<Fin<MaterialDesign>> Design
         => this switch {
             Stored { Entry.Finish: var finish } => finish.Map(static held => Fin.Succ(held.Design)),
             Saved { Read.Value: var read } => Some(read),
             Stock { Read.Value: var read } => Some(read),
-            Layered { Read.Value: var read } => Some(read),
         };
 
     internal bool IsDesign => this is not Stored { Entry.Finish.IsNone: true };
@@ -111,7 +90,6 @@ internal closed record MaterialTile {
             Stored { Entry: var entry } => entry.Finish.Match<object>(Some: static finish => finish.Design, None: () => (entry.Id, entry.Hash)),
             Saved { Preset: var preset } => (preset.Id, preset.Value.Map(static saved => saved.Text).IfFail(static error => error.Message)),
             Stock => Key,
-            Layered { Under.Content: var content, Text: var text } => (content, text),
         };
 
     internal Fin<Subject> Offered
@@ -119,7 +97,6 @@ internal closed record MaterialTile {
             Stored { Entry.Id: var id } => new Subject.Stored(id),
             Saved { Preset.Id: var id } => Drafted(id),
             Stock { Id: var id } => Drafted(id),
-            Layered { Id: var id } => Drafted(id),
         };
 
     private Fin<Subject> Drafted(Guid id)
@@ -128,9 +105,12 @@ internal closed record MaterialTile {
     internal Fin<Candidate> Candidate
         => this switch {
             Stored { Entry: var entry } => new Candidate(Some(entry), None, Some(entry.Name)),
-            Saved or Stock or Layered => Design.ToFin(Fault.Of(RhinoReason.Missing, Name)).Bind(identity)
+            Saved or Stock => Design.ToFin(Fault.Of(RhinoReason.Missing, Name)).Bind(identity)
                 .Map(design => new Candidate(None, Some<MaterialAppearance>(new MaterialFinish(design)), Some(Name))),
         };
+
+    private static Seq<string> Told(MaterialDesign design)
+        => [.. design.Steps.Bind(static step => step.Stage.Name.Cons(step.Base.Map(MaterialForm.Titled).ToSeq() + step.Name.ToSeq())), .. design.Images, .. design.Origin.ToSeq()];
 
     // --- [LOOKS]
 
@@ -163,7 +143,7 @@ internal closed record MaterialTile {
         => this switch {
             Stored { Entry: var entry } => Picture(state, new Candidate(Some(entry), entry.Finish.Map<MaterialAppearance>(static finish => finish), Some(entry.Name)))
                 .IfNone(() => Thumbnail(state.Document, entry)),
-            Saved or Stock or Layered => new ItemPicture.Live((Content, state.Bench.Gallery.Width, state.Bench.Revision), size =>
+            Saved or Stock => new ItemPicture.Live((Content, state.Bench.Gallery.Width, state.Bench.Revision), size =>
                 IO.lift(Design.ToFin(Fault.Of(RhinoReason.Missing, Name)).Bind(identity)).Bind(design => Drawn(state, design, size))),
         };
 
