@@ -2,7 +2,8 @@ internal import Algorithms
 internal import Dispatch
 internal import Foundation
 internal import MemberwiseInit
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
+public import Rendering
 public import ShadingLayout
 internal import Synchronization
 public import VectorLayout
@@ -56,6 +57,7 @@ final class VectorArrangement: Sendable {
     let storage: vector_storage
     let mostPieces: UInt32
     let deepest: UInt32
+    let outlines = LatestResult<VectorOutlines.Key, VectorOutlines>()
 
     init(view: vector_view, records: VectorRecords) {
         let (curves, contours) = (UInt32(records.curves.count), UInt32(records.contours.count))
@@ -165,6 +167,8 @@ private struct PreparedPath: Sendable {
 }
 
 public final class VectorScene: Sendable {
+    public static let shaders = ShaderBundle(.module, digest: shaderInterfaceDigest)
+
     @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
         public static let standard = Self()
 
@@ -178,6 +182,7 @@ public final class VectorScene: Sendable {
     public let deduplicatedGeometryCount: Int
     let records: VectorRecords
     let arrangement: VectorArrangement
+    private let buffers = LatestResult<ObjectIdentifier, VectorSceneBuffers>()
 
     public var shapes: [vector_shape] { records.shapes }
     public var curves: [vector_curve] { records.curves }
@@ -296,11 +301,25 @@ public final class VectorScene: Sendable {
 
     func prefersRaster(_ target: any MTLTexture) -> Bool { target.usage.contains(.renderTarget) && !target.usage.contains(.shaderWrite) }
 
-    public func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary) async throws(RenderingError) -> VectorSceneBuffers {
-        try await frameRing.vectors.prepared(for: self, library: pipelineLibrary, ring: frameRing)
+    public func prepared(on ring: FrameRing, using library: PipelineLibrary) async throws(RenderingError) -> Prepared {
+        let made = try await buffers.value(for: ObjectIdentifier(library)) { [self] () async throws(RenderingError) in
+            let outlines = try await arrangement.outlines.value(for: VectorOutlines.Key(library: ObjectIdentifier(library), tolerance: view.tolerance)) { () async throws(RenderingError) in
+                try await VectorOutlines(of: self, on: ring, using: library)
+            }
+            return try await VectorSceneBuffers(of: self, over: outlines, on: ring)
+        }
+        return Prepared(scene: self, buffers: made)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension vector_shape { static let absent = UInt32(absentIndex) }
+
+extension Pass {
+    public static func vector(_ scene: VectorScene, into target: any MTLTexture) -> Self {
+        .awaiting { renderer, ring async throws(RenderingError) in
+            try await scene.prepared(on: ring, using: renderer.pipelineLibrary(bundle: VectorScene.shaders)).passes(into: target)
+        }
+    }
+}

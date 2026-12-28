@@ -99,7 +99,6 @@ public final class FrameRing: Sendable {
     public let residency: ResidencyLedger
     public let depth: RingDepth
     let history = FrameHistory()
-    let vectors: VectorPreparation
     let transients: TransientLease.Pools
     private let passLimit: Int
     private let logState: (any MTLLogState)?
@@ -133,7 +132,6 @@ public final class FrameRing: Sendable {
         }
         recorder = Mutex(Recorder(slots: slots))
         self.device = device
-        vectors = VectorPreparation(device: device)
         transients = TransientLease.Pools(device: device, idleFrames: configuration.scratch.idleFrameRetention)
         depth = configuration.depth
         passLimit = configuration.passLimit

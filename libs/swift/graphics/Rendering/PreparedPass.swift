@@ -177,7 +177,7 @@ struct PreparedPass: Sendable {
             }
         case .effect(let label, let encode): self.init(label, encode)
         case .native(let label, let usages, let body): self.init(label) { graph throws(RenderingError) in try graph.computePass(label: label, usages: usages, body) }
-        case .model, .vector, .awaited, .fillTransient: return nil
+        case .model, .awaited, .fillTransient: return nil
         }
     }
 }

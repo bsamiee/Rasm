@@ -4,7 +4,6 @@ public import Foundation
 @unsafe @preconcurrency public import Metal
 public import QuartzCore
 internal import Synchronization
-internal import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -235,13 +234,6 @@ public final class Renderer: Sendable {
         case .awaited(let passes): return try await prepared(try await passes(self, ring), on: ring, bundle: bundle, transients: transients)
         case .model(let name, let arguments, let dimensions, let source):
             return [try await prepareModel(name, arguments: arguments, dimensions: dimensions, library: pipelineLibrary(for: source, bundle: bundle))]
-        case .vector(let scene, let target):
-            try RenderingError.require(target.device === device, .sameDevice)
-            switch target.usage {
-            case _ where scene.prefersRaster(target): return [try await prepareRaster(scene, into: target, on: ring)]
-            case let usage where usage.contains(.shaderWrite): return [try await prepareResolve(scene, into: target, on: ring)]
-            default: throw .unmet(.textureUsage(.shaderWrite))
-            }
         default: throw .unmet(.parameters)
         }
     }
@@ -270,54 +262,6 @@ public final class Renderer: Sendable {
                 scope.setPipelineState(pipeline)
                 scope.setArgumentTable(table)
                 scope.dispatchNetwork(intermediatesHeap: heap)
-            }
-        }
-    }
-
-    private func prepareResolve(_ scene: VectorScene, into target: any MTLTexture, on ring: FrameRing) async throws(RenderingError) -> PreparedPass {
-        let library = try pipelineLibrary()
-        let label = "Vector resolve"
-        async let resolve = Result { () async throws(RenderingError) in try await library.pipeline(for: .vector(scene.resolveKind)) }
-        let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
-        let pipeline = try await resolve.get()
-        let threads = MTLSize(width: target.width, height: target.height, depth: 1)
-        let group = try Self.threadgroupSize(for: .threads(threads), pipeline: pipeline)
-        return PreparedPass(label, filling: target) { graph throws(RenderingError) in
-            let bound = try buffers.bindResolve(output: target, into: &graph)
-            try graph.computePass(label: label, usages: bound.usages) { scope in
-                scope.setComputePipelineState(pipeline)
-                bound.tables.enumerated().forEach { index, table in
-                    (index == 0 ? nil : scope.encoder)?.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch, visibilityOptions: .device)
-                    scope.setArgumentTable(table)
-                    scope.encoder.dispatchThreads(threadsPerGrid: threads, threadsPerThreadgroup: group)
-                }
-            }
-        }
-    }
-
-    private func prepareRaster(_ scene: VectorScene, into target: any MTLTexture, on ring: FrameRing) async throws(RenderingError) -> PreparedPass {
-        try scene.match(target)
-        let library = try pipelineLibrary()
-        let background = scene.view.background
-        let color = SIMD4<Double>(background) * SIMD4(SIMD3(repeating: Double(background.w)), 1)
-        let descriptor = MTL4RenderPassDescriptor.color(target, load: .clear, clear: MTLClearColorMake(color.x, color.y, color.z, color.w))
-        let render = Pass.Render(descriptor: descriptor, label: "Vector raster")
-        let attachments = try render.attachments(on: device)
-        let request = RenderRequest.vector(into: attachments.colorFormats.map { .init($0) }, sampleCount: attachments.sampleCount)
-        async let resolve = Result { () async throws(RenderingError) in try await library.pipeline(for: request) }
-        let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
-        let pipeline = try await resolve.get()
-        return PreparedPass(render.label, filling: target) { graph throws(RenderingError) in
-            let resources = buffers.resolveBuffers
-            let table = try graph.argumentTable(buffers: resources.map { .buffer($0) })
-            let usages =
-                resources.map { PassResourceUsage(resource: $0, access: .read(stages: [.vertex, .fragment])) } + scene.images.map { PassResourceUsage(resource: $0, access: .read(stages: .fragment)) }
-            try render.descriptor.withLock { descriptor throws(RenderingError) in
-                try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages, usages: usages) { scope in
-                    scope.setArgumentTable(table, atStages: [.vertex, .fragment])
-                    scope.setRenderPipelineState(pipeline)
-                    scope.encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: buffers.scene.shapes.count)
-                }
             }
         }
     }

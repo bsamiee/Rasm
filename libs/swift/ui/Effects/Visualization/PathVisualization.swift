@@ -5,6 +5,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import SwiftUI
+public import Vector
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------

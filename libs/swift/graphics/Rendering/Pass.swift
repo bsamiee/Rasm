@@ -323,7 +323,6 @@ public struct Pass: Sendable {
         case spatial(source: any MTLTexture, target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode)
         case effect(label: String, encode: @Sendable (inout PassGraph) throws(RenderingError) -> Void)
         case model(name: String, arguments: [Binding: Argument], dimensions: [Int: [Int]], library: Library?)
-        case vector(VectorScene, target: any MTLTexture)
         case awaited(@Sendable (Renderer, FrameRing) async throws(RenderingError) -> [Pass])
         case native(label: String, usages: [PassResourceUsage], body: @Sendable (inout ComputePassScope) throws(RenderingError) -> Void)
     }
@@ -379,8 +378,6 @@ public struct Pass: Sendable {
     public static func model(_ tensors: [Binding: any MTLTensor], function: String = "main", library: Library? = nil, inputDimensions: [Int: [Int]] = [:]) -> Self {
         Self(.model(name: function, arguments: tensors.mapValues(Argument.tensor), dimensions: inputDimensions, library: library))
     }
-
-    public static func vector(_ scene: VectorScene, into target: any MTLTexture) -> Self { Self(.vector(scene, target: target)) }
 
     public static func awaiting(_ passes: @escaping @Sendable (Renderer, FrameRing) async throws(RenderingError) -> [Pass]) -> Self { Self(.awaited(passes)) }
 

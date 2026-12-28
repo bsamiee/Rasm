@@ -2,7 +2,7 @@ internal import CustomDump
 internal import Testing
 internal import VectorLayout
 
-@testable internal import Rendering
+@testable internal import Vector
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
