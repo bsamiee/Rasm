@@ -316,22 +316,19 @@ class UnwrappedObject:
         positions, sky = numpy.zeros((rows, columns, 4), numpy.float32), None if self._sheltered is None else numpy.tile(numpy.array((0.0, 0.0, 1.0, 1.0), numpy.float32), (rows, columns, 1))
 
         def measured(atlas: MeshAtlas, window: Window, /) -> Generator[float, None, Outcome[MeshAtlas]]:
-            band, part = window.texels(), msgspec.structs.astuple(window)
+            band, texels = window.texels(), atlas.texels(msgspec.structs.astuple(window), scene=self._scene)
 
-            def written(sites: NDArray[numpy.void], numbers: NDArray[numpy.uint32], points: Plane, seen: Plane | None, /) -> MeshAtlas:
+            def written(found: tuple[Plane, NDArray[numpy.void], NDArray[numpy.uint32]], seen: Plane | None, /) -> MeshAtlas:
+                points, sites, numbers = found
                 there = sites["coverage"] != 0.0
-                charts[band], slots[band][there], positions[band][there] = numbers, self._mesh.slots[sites["triangle"][there]] + 1, points + self._origin
+                charts[band], slots[band][there], positions[band][there] = numbers, self._mesh.slots[sites["triangle"][there]] + 1, points[there] + self._origin
                 if sky is not None and seen is not None:
                     sky[band] = seen
                 return atlas
 
-            def placed(sites: NDArray[numpy.void], numbers: NDArray[numpy.uint32], /) -> Outcome[MeshAtlas]:
-                points = self._scene.at(sites[sites["coverage"] != 0.0]).positions(space=self._space)
-                seen = Ok(None) if self._sheltered is None else atlas.texels(part, scene=self._scene).openness(self._sheltered[0]).map(fst)
-                return combined(points, seen).map(partial(written, sites, numbers))
-
             yield 1.0
-            return atlas.sites(part).bind(lambda found: placed(*found))
+            seen = Ok(None) if self._sheltered is None else texels.openness(self._sheltered[0]).map(fst)
+            return combined(texels.position_sites(space=self._space), seen).map(written)
 
         def described(atlas: MeshAtlas, /) -> Outcome[SurfaceDomain]:
             if not (positions[..., 3] > 0.0).any():
@@ -364,7 +361,7 @@ class UnwrappedObject:
         (rows, columns), (values, corners) = atlas.shape, found
         plane = numpy.zeros((rows, columns, values.shape[-1]), numpy.float32)
         for window in Window.cut(atlas.shape, (max(1, _BAND // columns), columns)):
-            sites, _ = unwrap(atlas.sites(msgspec.structs.astuple(window)))
+            sites, _ = unwrap(atlas.texels(msgspec.structs.astuple(window)).sites())
             there = sites["coverage"] != 0.0
             inner = sites[there]
             shares = numpy.column_stack((1.0 - inner["weights"].sum(axis=1), inner["weights"]))[..., None]
@@ -438,9 +435,12 @@ def _curvature(atlas: MeshAtlas, radii: tuple[float, ...], /) -> Generator[float
     """Measures the curvature of a tile within each radius, which holds whatever stands around the object."""
 
     def measured(planes: NDArray[numpy.float32], window: Window, /) -> Generator[float, None, Outcome[NDArray[numpy.float32]]]:
+        def filled(bent: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
+            planes[:, *window.texels()] = bent
+            return planes
+
         yield 1.0
-        found = atlas.texels(msgspec.structs.astuple(window)).curvature(radii)
-        return found.map(lambda bent: numpy.copyto(planes[:, *window.texels()], bent)).map(lambda _: planes)
+        return atlas.texels(msgspec.structs.astuple(window)).curvature(radii).map(filled)
 
     whole = yield from in_bands(atlas.shape, Ok(numpy.zeros((len(radii), *atlas.shape, 2), numpy.float32)), measured, texels=_BAND)
     return whole.map(tuple)

@@ -5,12 +5,12 @@ from functools import cache
 from types import MappingProxyType
 from typing import Final
 
-from MaterialX.PyMaterialXCore import createDocument, DISPLACEMENT_SHADER_TYPE_STRING, Document, Input, Node, SURFACE_SHADER_TYPE_STRING
+from MaterialX.PyMaterialXCore import createDocument, DISPLACEMENT_SHADER_TYPE_STRING, Document, Node, SURFACE_SHADER_TYPE_STRING
 import msgspec
 
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import data_library, length_units
-from rasm.textures.materialx.networks import component_count, Network, Operand
+from rasm.textures.materialx.networks import Network, Operand, Stated
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -69,71 +69,59 @@ def surface_document(
     document.setColorSpace("lin_rec709")
     material = document.addMaterialNode(document.createValidChildName(name))
     network = Network(document)
-    definition = network.definition(OPENPBR, SURFACE_SHADER_TYPE_STRING)
+    ports = {port.getName(): port for port in network.definition(OPENPBR, SURFACE_SHADER_TYPE_STRING).getActiveInputs()}
+    if unknown := terms.keys() - ports:
+        raise MaterialXError(OPENPBR, "holds no input", tuple(sorted(unknown)))
 
     @cache
-    def coordinates() -> Node:
-        return network.node("geompropvalue", "vector2", "chart", geomprop=uv_map or "")
+    def placement() -> tuple[str, Mapping[str, Operand]]:
+        """Says where the images lie: on a chart, by the size of a repeat, or wherever they are drawn."""
+        match uv_map, size:
+            case None, None:
+                return "image", {}
+            case None, (across, down):
+                return "tiledimage", dict.fromkeys(("realworldimagesize", "realworldtilesize"), Stated((across, down), unit="meter"))
+            case _:
+                chart = network.node("geompropvalue", "vector2", "chart", geomprop=uv_map or "")
+                return "image", {"texcoord": chart, "uaddressmode": "clamp", "vaddressmode": "clamp"}
 
     @cache
     def image(texture: Texture, /) -> Node:
-        name, file = texture.path.rpartition(".")[0], {"file": texture.path}
-        match uv_map, size:
-            case None, None:
-                node = network.node("image", texture.kind, name, **file)
-            case None, (across, down):
-                node = network.node("tiledimage", texture.kind, name, **file, realworldimagesize=(across, down), realworldtilesize=(across, down))
-                for key in ("realworldimagesize", "realworldtilesize"):
-                    Network.measure(network.stated(node, key), "meter")
-            case _:
-                node = network.node("image", texture.kind, name, **file, texcoord=coordinates(), uaddressmode="clamp", vaddressmode="clamp")
-        network.stated(node, "file").setColorSpace("srgb_texture" if texture.color else "raw")
-        return node
+        category, placed = placement()
+        return network.node(category, texture.kind, texture.path.rpartition(".")[0], file=Stated(texture.path, space="srgb_texture" if texture.color else "raw"), **placed)
 
     @cache
-    def channel(lane: SurfaceLane, /) -> Node:
+    def channel(lane: float | SurfaceLane, /) -> Node | float:
+        if not isinstance(lane, SurfaceLane):
+            return lane
         source = image(lane.texture)
         held = source if lane.texture.channels == 1 else network.node("extract", "float", f"{source.getName()}_{lane.index}", **{"in": source}, index=lane.index)
         return held if (lane.low, lane.high) == (0.0, 1.0) else network.node("remap", "float", f"{held.getName()}_value", **{"in": held}, outlow=lane.low, outhigh=lane.high)
 
-    def operand(components: tuple[float | SurfaceLane, ...], kind: str, term: str, /) -> Operand:
-        """Reads whole images as they are, and joins components that lie apart."""
-        if component_count(kind) != len(components):
-            raise MaterialXError(term, kind, "component count", len(components))
-        values = tuple(component for component in components if not isinstance(component, SurfaceLane))
-        if len(values) == len(components):
-            return values if len(values) > 1 else values[0]
+    def joined(components: tuple[float | SurfaceLane, ...], kind: str, label: str, /) -> Operand:
+        """Reads a whole image as it is, and joins components that lie apart."""
         match components:
-            case (SurfaceLane() as lane,):
-                return channel(lane)
+            case (single,):
+                return channel(single)
             case (SurfaceLane(texture=texture), *_) if components == tuple(SurfaceLane(texture, index) for index in range(len(components))):
                 source = image(texture)
-                return source if texture.kind == kind else network.node("convert", kind, term, **{"in": source})
+                return source if texture.kind == kind else network.node("convert", kind, label, **{"in": source})
+            case _ if len(values := tuple(component for component in components if not isinstance(component, SurfaceLane))) == len(components):
+                return values
             case _:
-                parts = {f"in{index}": channel(component) if isinstance(component, SurfaceLane) else component for index, component in enumerate(components, 1)}
-                return network.node(f"combine{len(components)}", kind, term, **parts)
+                return network.node(f"combine{len(components)}", kind, label, **{f"in{index}": channel(component) for index, component in enumerate(components, 1)})
 
-    def bound(owner: Node, port: Input, components: tuple[float | SurfaceLane, ...], /) -> None:
-        term, kind = port.getName(), port.getType()
-        unit = OPENPBR_LENGTHS.get(term)
-        match unit, port.getDefaultGeomPropString():
-            case str(), _:
-                Network.measure(network.connect(owner, port, operand(tuple(_scaled(component, 1.0 / length_units()[unit]) for component in components), kind, term)), unit)
-            case _, "Nworld" | "Tworld":
-                encoded = operand(tuple(_scaled(component, 0.5, 0.5) for component in components), kind, f"{term}_encoded")
-                network.connect(owner, port, network.node("normalmap", kind, term, **{"in": encoded}))
-            case _:
-                network.connect(owner, port, operand(components, kind, term))
+    def operand(term: str, components: tuple[float | SurfaceLane, ...], /) -> Operand:
+        """States a length in the unit OpenPBR reads, and a direction as a map encodes it."""
+        port, unit = ports[term], OPENPBR_LENGTHS.get(term, "meter")
+        kind, encoded = port.getType(), port.hasDefaultGeomPropString()
+        gain, offset = (0.5, 0.5) if encoded else (1.0 / length_units()[unit], 0.0)
+        held = joined(tuple(_scaled(component, gain, offset) for component in components), kind, f"{term}_encoded" if encoded else term)
+        return network.node("normalmap", kind, term, **{"in": held}) if encoded else Stated(held, unit=OPENPBR_LENGTHS.get(term, ""))
 
     def surface(label: str, /, **fixed: bool) -> Node:
-        node = network.node(OPENPBR, SURFACE_SHADER_TYPE_STRING, label, **fixed)
-        for port in definition.getActiveInputs():
-            if (components := terms.get(port.getName())) is not None and port.getName() not in fixed:
-                bound(node, port, components)
-        return node
+        return network.node(OPENPBR, SURFACE_SHADER_TYPE_STRING, label, **{term: operand(term, components) for term, components in terms.items() if term not in fixed}, **fixed)
 
-    if unknown := terms.keys() - {port.getName() for port in definition.getActiveInputs()}:
-        raise MaterialXError(OPENPBR, "holds no input", tuple(sorted(unknown)))
     match terms.get("geometry_thin_walled"):
         case (SurfaceLane() as wall,):
             sheet, solid = surface("sheet", geometry_thin_walled=True), surface("solid", geometry_thin_walled=False)
@@ -144,13 +132,11 @@ def surface_document(
             shader = surface("surface")
     material.setConnectedNode(SURFACE_SHADER_TYPE_STRING, shader)
     if height is not None:
-        relief = network.node("displacement", DISPLACEMENT_SHADER_TYPE_STRING, "relief", displacement=channel(height) if isinstance(height, SurfaceLane) else height)
-        Network.measure(network.stated(relief, "displacement"), "meter")
-        material.setConnectedNode(DISPLACEMENT_SHADER_TYPE_STRING, relief)
+        material.setConnectedNode(DISPLACEMENT_SHADER_TYPE_STRING, network.node("displacement", DISPLACEMENT_SHADER_TYPE_STRING, "relief", displacement=Stated(channel(height), unit="meter")))
     return document
 
 
-def _scaled(component: float | SurfaceLane, gain: float, offset: float = 0.0, /) -> float | SurfaceLane:
+def _scaled(component: float | SurfaceLane, gain: float, offset: float, /) -> float | SurfaceLane:
     match component:
         case SurfaceLane():
             return msgspec.structs.replace(component, low=component.low * gain + offset, high=component.high * gain + offset)

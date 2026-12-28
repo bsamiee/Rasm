@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from enum import auto, Enum, StrEnum
 import inspect
 from types import MappingProxyType
-from typing import Final, final, override, TYPE_CHECKING, TypeGuard
+from typing import Final, final, override, Self, TYPE_CHECKING, TypeGuard
 
 import bpy
 from expression import Error, Ok, Option
@@ -125,6 +125,10 @@ class CompositorRecord(Case, frozen=True, kw_only=True):
     def operation_space(self) -> Name | None:
         """Colorspace the graph works in, `None` for the scene's working space."""
         return None
+
+    def duplicated(self) -> Self:
+        """Returns the record a copy beside this effect takes, this one unless two effects cannot share one of its values."""
+        return self
 
     @abstractmethod
     def graph(self, inputs: "GraphInputs", /) -> Outcome[Expr | ResultOverBase]:

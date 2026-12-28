@@ -364,7 +364,7 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
         def brought(origin: PlacedEffect, entry: Entry) -> Outcome[PlacedEffect]:
             with ExitStack() as rollback:
                 leads = {key: key for key in origin.effect.controls(entry)}
-                made = self.place(entry, scope=rollback).bind(lambda held: held.copy_keyframes(origin, leads).map(lambda _: held))
+                made = self.place(msgspec.structs.replace(entry, record=entry.record.duplicated()), scope=rollback).bind(lambda held: held.copy_keyframes(origin, leads).map(lambda _: held))
                 return commit(made, rollback, scope)
 
         def copied(held: PlacedEffect) -> Outcome[PlacedEffect]:
@@ -372,7 +372,8 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
                 return Error(Fault.of(BlenderReason.TAKEN, held.effect.title, member="one effect at a time"))
             with ExitStack() as rollback:
                 made = self._copied(held, rollback).map(lambda owner: msgspec.structs.replace(held, owner=owner))
-                return commit(made.bind(lambda copy: copy.isolate(scope=rollback).map(lambda _: copy)), rollback, scope)
+                apart = made.bind(lambda copy: copy.isolate(scope=rollback).bind(lambda _: copy.change(lambda record: Ok(record.duplicated()), scope=rollback)).map(lambda _: copy))
+                return commit(apart, rollback, scope)
 
         return self._slot(source).bind(copied) if isinstance(source, str) else source.read().bind(partial(brought, source))
 

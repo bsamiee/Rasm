@@ -2,21 +2,19 @@
 
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
-from functools import partial
 import itertools
 from typing import Final, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.extra.result import catch
+from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Name
 from rasm.records.transactions import commit, remove_on_exit
 
@@ -86,30 +84,15 @@ class Freestyle(msgspec.Struct, frozen=True, kw_only=True):
         def stacked(style: bpy.types.FreestyleLineStyle, identifier: str, wanted: tuple[StyleModifier, ...]) -> Outcome[None]:
             held = getattr(style, identifier)
 
-            def dropped(modifier: bpy.types.LineStyleModifier) -> Outcome[None]:
-                return catch(held.remove, exception=RuntimeError)(modifier).map(lambda _: None).map_error(partial(Fault.of, BlenderReason.REFUSED, style))
+            def added(item: Option[bpy.types.LineStyleModifier], modifier: StyleModifier) -> Outcome[object]:
+                return Ok(None) if item.is_some() else bpy_call(f"{style!r}.{identifier}", held.new, name=modifier.name, type=modifier.kind)
 
-            def added(item: Option[bpy.types.LineStyleModifier], modifier: StyleModifier) -> Outcome[None]:
-                if item.is_some():
-                    return Ok(None)
-                try:
-                    held.new(name=modifier.name, type=modifier.kind)
-                except TypeError as error:
-                    return Error(Fault.of(Reason.OUTSIDE, f"{style!r}.{identifier}", error))
-                except RuntimeError as error:
-                    return Error(Fault.of(BlenderReason.REFUSED, f"{style!r}.{identifier}", error))
-                return Ok(None)
-
-            return _reconciled(held, wanted, lambda item, row: (item.name, item.type) == (row.name, row.kind), dropped, added).map(lambda _: None)
+            return _reconciled(held, wanted, lambda item, row: (item.name, item.type) == (row.name, row.kind), lambda modifier: bpy_call(style, held.remove, modifier), added).map(lambda _: None)
 
         with ExitStack() as rollback:
 
             def created(row: LineSet) -> Outcome[bpy.types.FreestyleLineSet]:
-                made = catch(linesets.new, exception=RuntimeError)(row.name).map_error(partial(Fault.of, BlenderReason.REFUSED, settings))
-                return remove_on_exit(rollback, linesets.remove, made)
-
-            def removed(held: bpy.types.FreestyleLineSet) -> Outcome[None]:
-                return catch(linesets.remove, exception=RuntimeError)(held).map_error(partial(Fault.of, BlenderReason.REFUSED, settings))
+                return remove_on_exit(rollback, linesets.remove, bpy_call(settings, linesets.new, row.name))
 
             def styled(held: bpy.types.FreestyleLineSet, row: LineSet, *, fresh: bool) -> Outcome[WriteReport]:
                 style = row.style
@@ -134,14 +117,12 @@ class Freestyle(msgspec.Struct, frozen=True, kw_only=True):
                     case bpy.types.FreestyleLineStyle(is_editable=True, users=1) if LINE_STYLES.tag(namespace, current).is_some():
                         return filled(current)
                     case _:
-                        return LINE_STYLES.acquire(
-                            namespace, lambda: catch(bpy.data.linestyles.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, held)), scope=rollback
-                        ).bind(filled)
+                        return LINE_STYLES.acquire(namespace, lambda: bpy_call(held, bpy.data.linestyles.new, name), scope=rollback).bind(filled)
 
             def configured(held: Option[bpy.types.FreestyleLineSet], row: LineSet) -> Outcome[WriteReport]:
                 return held.map(Ok).default_with(lambda: created(row)).bind(lambda item: styled(item, row, fresh=held.is_none()))
 
-            result = first.outcome.bind(lambda _: _reconciled(linesets, self.linesets, lambda held, row: held.name == row.name, removed, configured))
+            result = first.outcome.bind(lambda _: _reconciled(linesets, self.linesets, lambda held, row: held.name == row.name, lambda held: bpy_call(settings, linesets.remove, held), configured))
             return commit(result.map(lambda parts: WriteReport.join((first, *parts))), rollback)
 
 
@@ -149,7 +130,7 @@ class Freestyle(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _reconciled[H, W, T](
-    held: Iterable[H], wanted: tuple[W, ...], same: Callable[[H, W], bool], remove: Callable[[H], Outcome[None]], apply: Callable[[Option[H], W], Outcome[T]]
+    held: Iterable[H], wanted: tuple[W, ...], same: Callable[[H, W], bool], remove: Callable[[H], Outcome[object]], apply: Callable[[Option[H], W], Outcome[T]]
 ) -> Outcome[tuple[T, ...]]:
     live = tuple(held)
     count = sum(1 for _ in itertools.takewhile(lambda pair: same(*pair), zip(live, wanted)))

@@ -38,7 +38,7 @@ from rasm.rasters.frames import slope
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason, typed
 from rasm.records.transactions import unwrap
 from rasm.textures.errors import TextureReason
-from rasm.textures.materials.listing import Channel, Listing, packaged_listing, Plane
+from rasm.textures.materials.listing import Channel, listed, Listing, Plane
 from rasm.textures.materials.maps import beside, COVERAGE, MaterialMaps, Window
 from rasm.textures.materials.mixtures import Part, TEXELS
 from rasm.textures.materials.programs import Raster
@@ -215,7 +215,7 @@ def node_surface(
         return bpy_call(domain.receiver, _figure, scope, context, domain, lambda slot: worn[slot].material if slot in worn else blank[0]).bind(identity).map(read)
 
     copies = accumulated(_flat(scope, material).bind(partial(_lit, scope, domain.uv_map)) for material in dict.fromkeys(materials.values()))
-    return combined(packaged_listing() if listing is None else Ok(listing), copies, _targeted(scope, _WINDOW)).bind(laid)
+    return combined(listed(listing), copies, _targeted(scope, _WINDOW)).bind(laid)
 
 
 def node_losses(materials: Iterable[bpy.types.Material], /) -> tuple[Fault, ...]:
