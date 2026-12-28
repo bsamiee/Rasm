@@ -77,7 +77,7 @@ class OpenPBR(msgspec.Struct, frozen=True, eq=False):
     - `terms`: `(rows, columns, lanes)` by input name, `(1, 1, lanes)` where one value holds everywhere. Lobes of zero weight are left out
     - `axes`: Stretch of the `specular`, `coat` and `haze` highlights as a vector at twice its angle, x right and y up, its length the anisotropy
     - `haze`: Share of the reflection in each band that a second highlight takes, and its roughness, which OpenPBR has no input for
-    - `flash`: Color of the light that fibers or layers inside the body send back along themselves, the share of the body's light it is, and the way out of them x right and y up,
+    - `flash`: Color of the light that fibers or layers inside the body send back along themselves, the share of the body's light that leaves so, and the way out of them x right and y up,
         bent as light leaves the body. `base_color` holds its mean. Its highlight is that of the haze, and one value of no share stands for a body without it
     - `omitted`: Properties the bake holds that no term carries
     """
@@ -547,10 +547,20 @@ def _faced(bands: Plane, maps: MaterialMaps, /) -> Plane:
 
 
 def _flash(maps: MaterialMaps, /) -> Plane:
-    """Color, share and facing of the light from inside the body, whose fibers or layers seem to lean by the index of the body as much as they do."""
-    body, haze = maps["base_color"], maps["haze"]
-    leaned = maps["geometry_normal"] + beside(maps["haze_lean"] * maps["specular_ior"] * numpy.array((1.0, -1.0), numpy.float32), numpy.zeros((1, 1, 1), numpy.float32))
-    return beside(body[..., :3] * body[..., 3:] * haze[..., :3], haze[..., 3:] * maps["haze_within"], leaned / numpy.linalg.norm(leaned, axis=-1, keepdims=True))
+    """Color, share and facing of the light that fibers or layers inside the body send out through its face.
+
+    The face turns back what meets it aslant, so a wide flash sends out less of itself than a narrow one. A rough face scatters
+    a part of the rest, less of it under a coat of like index. Whatever stays leaves with the matte light. Fibers seem to lean by
+    the index of the body as much as they do.
+    """
+    body, haze, index, coated = maps["base_color"], maps["haze"], maps["specular_ior"], maps["coat_color"][..., 3:]
+    width, moment = _HIGHLIGHTS["haze_resolved_"](maps)
+    spread = 2.0 * index**3 * width**4
+    leaving = 1.0 / numpy.sqrt((1.0 + spread) ** 2 - (numpy.linalg.norm(moment, axis=-1, keepdims=True) * spread) ** 2)
+    bare, covered = (numpy.exp(-7.5 * maps["specular_roughness"] ** 2 * numpy.abs(index / outside - 1.0)) for outside in (1.0, maps["coat_ior"]))
+    share = haze[..., 3:] * maps["haze_within"] * leaving * (bare + coated * (covered - bare))
+    leaned = maps["geometry_normal"] + beside(maps["haze_lean"] * index * numpy.array((1.0, -1.0), numpy.float32), numpy.zeros((1, 1, 1), numpy.float32))
+    return beside(body[..., :3] * body[..., 3:] * haze[..., :3], share, leaned / numpy.linalg.norm(leaned, axis=-1, keepdims=True))
 
 
 def _slope(layer: str, maps: MaterialMaps, /) -> Plane:
