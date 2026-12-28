@@ -348,7 +348,7 @@ auto prepare_light(Plan& plan, const Lit_scene& lit) -> Prepared {
 auto averaged(Plan& plan, const effect_volume_scene& scene, const effect_froxels& froxels, Resource drawn, const Slices& slices) -> void {
     const auto& [roles, content] = slices;
     const auto& settings = scene.accumulation;
-    const auto left = std::exp2(-double{settings.interval} / std::max(settings.half_life, settings.response));
+    const auto left = std::exp2(-double{settings.interval} / double{std::max(settings.half_life, settings.response)});
     const Froxel_history history{.accumulation = settings, .current = {.camera = scene.view.camera.camera, .reach = froxels.reach, .growth = froxels.growth}, .previous = scene.previous};
     const auto kept = [&](std::uint32_t role, scheduling_format format) {
         constexpr auto half_digits = 11.0;

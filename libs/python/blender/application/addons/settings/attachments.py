@@ -6,7 +6,7 @@ import datetime
 from functools import partial
 import inspect
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, Never, TYPE_CHECKING, TypeIs
+from typing import Annotated, ClassVar, Final, Never, TYPE_CHECKING
 
 import bpy
 from expression import Error, fst, NOTHING, Ok, Option, Some
@@ -17,7 +17,7 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Startup, Timer
 from rasm.addons.registration.declarations import Declarations, declared_by
-from rasm.addons.settings.definitions import hosted, property_definitions, PropertyCallbacks, scoped_form, Update
+from rasm.addons.settings.definitions import hosted, is_stated, property_definitions, PropertyCallbacks, scoped_form, Update
 from rasm.addons.settings.presets import skipped_paths
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -248,13 +248,13 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
     def scoped(self, addon: Addon, stack: ExitStack, notify: Update | None = None, /) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
         """Derive the form and its nested groups for one registration, their callbacks held until the stack closes. `notify` runs after `update`."""
-        callbacks = self._callbacks(addon) if callable(self._callbacks) else self._callbacks
+        callbacks = self._callbacks if is_stated(self._callbacks) else self._callbacks(addon)
         updates = tuple(update for update in (stack.enter_context(self.update(addon)) if self.update is not None else None, notify) if update is not None)
 
         def updated(owner: BpyStruct, context: bpy.types.Context) -> None:
             seq.iter(lambda update: update(owner, context))(updates)
 
-        return scoped_form(addon, self.form, stack.enter_context(callbacks) if _is_scope(callbacks) else callbacks, updated if updates else None, scope=f"{self.owner.__name__}_{self.key}")
+        return scoped_form(addon, self.form, callbacks if is_stated(callbacks) else stack.enter_context(callbacks), updated if updates else None, scope=f"{self.owner.__name__}_{self.key}")
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Declarations]:
@@ -313,12 +313,6 @@ class RetentionSettings(bpy.types.PropertyGroup):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _is_scope(
-    answer: Mapping[str, PropertyCallbacks[Never]] | AbstractContextManager[Mapping[str, PropertyCallbacks[Never]]], /
-) -> TypeIs[AbstractContextManager[Mapping[str, PropertyCallbacks[Never]]]]:
-    return isinstance(answer, AbstractContextManager)
 
 
 @contextmanager

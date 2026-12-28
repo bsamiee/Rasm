@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <concepts>
 #include <cstddef>
 #include <functional>
 #include <numbers>
@@ -56,11 +55,23 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <std::same_as<Sums> Record>
-auto operator+(const Record& one, const Record& other) -> Record {
-    const auto [... held] = one;
-    const auto [... more] = other;
-    return {(held + more)...};
+auto operator+(const Sums& one, const Sums& other) -> Sums {
+    return {
+        .beam = one.beam + other.beam,
+        .north = one.north + other.north,
+        .up = one.up + other.up,
+        .north_north = one.north_north + other.north_north,
+        .north_up = one.north_up + other.north_up,
+        .up_up = one.up_up + other.up_up,
+        .sky = one.sky + other.sky,
+        .level = one.level + other.level,
+        .drying = one.drying + other.drying,
+        .warming = one.warming + other.warming,
+        .cooling = one.cooling + other.cooling,
+        .frosts = one.frosts + other.frosts,
+        .frosts_wet = one.frosts_wet + other.frosts_wet,
+        .wet = one.wet + other.wet
+    };
 }
 
 auto below(double level) -> double { return 0.5 * std::erfc(-level / std::numbers::sqrt2); }

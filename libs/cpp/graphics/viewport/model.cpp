@@ -85,7 +85,7 @@ auto accepted(const viewport_model& model) -> std::expected<void, scheduling_ref
         .and_then([&] {
             return each_row(borrowed(model.batches, model.batch_count), [=](const viewport_batch& batch, std::uint32_t row) {
                 return every(within("batches.first", batch.first, 0.0, rows - 1.0, row),
-                    within("batches.count", batch.count, 1.0, double{rows} - batch.first, row),
+                    within("batches.count", batch.count, 1.0, static_cast<double>(rows) - batch.first, row),
                     entry_within_limits<&viewport_model::batches>(batch, row));
             });
         });

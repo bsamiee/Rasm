@@ -2,7 +2,7 @@
 
 from abc import abstractmethod
 from bisect import bisect_right
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
 from enum import auto
 from functools import cache, partial
 from itertools import pairwise
@@ -160,16 +160,25 @@ class _Moment(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             That of the frame before, nothing for a first frame, or where the stored ones back to the first no longer follow each other.
         """
 
-        def unbroken(frames: tuple[_Stored | None, ...]) -> _Source | None:
-            sources = tuple(None if held is None else held.source for held in frames)
-            count = next((index for index, source in enumerate(sources, 1) if source is None or source.after is None), 0)
-            links = pairwise(sources[:count])
-            return sources[0] if count and all(later is not None and earlier is not None and later.after == content_hash(_Source, earlier) for later, earlier in links) else None
+        def stored(path: Path, /) -> Generator[Outcome[_Source | None]]:
+            for number in range(self.before, -1, -self.stage.scene.frame_step):
+                found = _Stored.find(path.with_stem(f"{number:04}")).map(lambda held: None if held is None else held.source)
+                yield found
+                match found:
+                    case Ok(_Source() as source) if source.after is not None:
+                        pass
+                    case _:
+                        return
 
-        path, step = self.path, self.stage.scene.frame_step
+        def unbroken(sources: tuple[_Source | None, ...], /) -> _Source | None:
+            whole = bool(sources) and sources[-1] is not None and sources[-1].after is None
+            linked = (later is not None and earlier is not None and later.after == content_hash(_Source, earlier) for later, earlier in pairwise(sources))
+            return sources[0] if whole and all(linked) else None
+
+        path = self.path
         if self.first or self.past is not None or path is None:
             return Ok(None if self.past is None else self.past.source)
-        return completed(_Stored.find(path.with_stem(f"{number:04}")) for number in range(self.before, -1, -step)).map(unbroken)
+        return completed(stored(path)).map(unbroken)
 
 
 class DrawnEffect(StagedEffect, frozen=True, kw_only=True):

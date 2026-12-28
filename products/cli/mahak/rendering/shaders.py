@@ -29,7 +29,6 @@ from rasm.records.iterables import reachable
 # --- [VALUES] ---------------------------------------------------------------------------
 
 HERE: Final = Path(__file__).parent
-FOLDERS: Final = ("data", "graphics")
 EMULATION: Final = Path("graphics/emulation")
 SYSTEMS: Final = ("darwin", "linux", "windows")
 
@@ -137,10 +136,9 @@ def shaders(source: Path, revision: str = "", /) -> Generator[Shaders]:
     with tempfile.TemporaryDirectory() as scratch:
         match revision:
             case "":
-                for folder in FOLDERS:
-                    shutil.copytree(source / folder, Path(scratch, folder))
+                shutil.copytree(source, scratch, dirs_exist_ok=True)
             case _:
-                with tarfile.open(fileobj=io.BytesIO(git("archive", revision, *FOLDERS, check=True))) as archive:
+                with tarfile.open(fileobj=io.BytesIO(git("archive", revision, check=True))) as archive:
                     archive.extractall(scratch, filter="data")
         described = git("describe", "--always", "--exclude=*", *((revision,) if revision else ("--dirty",)), check=False)
         yield Shaders(revision=described.decode().strip(), folder=Path(scratch).resolve(), source=source)

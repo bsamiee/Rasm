@@ -11,8 +11,9 @@ from rasm.addons.settings.preferences import PreferencesPage
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.windows import Window
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.render.dependencies import content_fingerprint
 from rasm.render.previews.feeds import PictureFeed, PREVIEW_QUEUE, PreviewFeed, PreviewJob, PreviewPriority
-from rasm.render.previews.fingerprints import content_fingerprint, REVISIONS
+from rasm.render.previews.fingerprints import REVISIONS
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

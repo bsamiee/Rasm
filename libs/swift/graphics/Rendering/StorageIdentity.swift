@@ -107,7 +107,7 @@ package enum StorageIdentity: Hashable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTLAllocation {
-    fileprivate var storageRoot: any MTLAllocation {
+    package var storageRoot: any MTLAllocation {
         switch self {
         case let texture as any MTLTexture: texture.parent?.storageRoot ?? texture.buffer ?? texture
         case let tensor as any MTLTensor: tensor.buffer ?? tensor

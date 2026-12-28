@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from itertools import accumulate, count
 from threading import current_thread, Event, Lock, main_thread
-from typing import ClassVar, Final, override, Self, TYPE_CHECKING
+from typing import ClassVar, Final, override, Self
 
 import bpy
 from expression import Error, identity, NOTHING, Ok, Option, Some
@@ -15,14 +15,10 @@ from rasm.addons.registration.lifetimes import EventListeners, FILE_CHANGED, FIL
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.records.faults import Fault, Faults, Outcome, Reason
 
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
-
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _INTERVAL: Final = 1 / 60
 _PAUSE: Final = 0.05
-_JOBS: "Final[tuple[rna_enums.WmJobTypeItems, ...]]" = ("RENDER", "RENDER_PREVIEW")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -300,7 +296,7 @@ def _interface_locked() -> bool:
 
 
 def _blocked() -> bool:
-    return _interface_locked() or any(map(bpy.app.is_job_running, _JOBS))
+    return _interface_locked() or bpy.app.is_job_running("RENDER") or bpy.app.is_job_running("RENDER_PREVIEW")
 
 
 def _discarded(requests: Iterable[_Work], /) -> tuple[Fault, ...]:

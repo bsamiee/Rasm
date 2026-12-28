@@ -67,8 +67,8 @@ auto accepted(const imaging_padding& asked, const scheduling_request& request) -
     };
     return every(within("width", whole.extent[0], std::max(request.width, 1U), longest),
         within("height", whole.extent[1], std::max(request.height, 1U), longest),
-        within("first.x", asked.first.x, 0.0, double{whole.extent[0]} - request.width),
-        within("first.y", asked.first.y, 0.0, double{whole.extent[1]} - request.height),
+        within("first.x", asked.first.x, 0.0, static_cast<double>(whole.extent[0]) - request.width),
+        within("first.y", asked.first.y, 0.0, static_cast<double>(whole.extent[1]) - request.height),
         within_limits(asked, asked.channel, asked.reach),
         each_row(asked.lanes, scaled));
 }

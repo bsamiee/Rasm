@@ -95,13 +95,20 @@ extension imaging_padding {
 // --- [WEAR]
 
 extension imaging_erosion {
-    public init(of ground: imaging_erosion_ground, in storm: imaging_erosion_storm, over domain: Relief_domain) { self.init(domain: domain, process: .init(storm: storm, ground: ground)) }
+    public init(of ground: imaging_erosion_ground, in storm: imaging_erosion_storm, over domain: Relief_domain) {
+        self.init(domain: domain, process: .init(storm: storm, ground: ground), continuations: 0)
+    }
 
     public func plan(
-        of levels: any MTLTexture, reading measures: [imaging_erosion_role: any MTLTexture] = [:], into results: [imaging_erosion_role: any MTLTexture] = [:], making: Set<imaging_erosion_role> = []
+        of levels: any MTLTexture, reading measures: [imaging_erosion_role: any MTLTexture] = [:], continuing rows: [imaging_continuation] = [],
+        into results: [imaging_erosion_role: any MTLTexture] = [:], making: Set<imaging_erosion_role> = []
     ) -> Pass.Plan {
-        Pass.Plan(
-            unsafe imaging_erosion_plan, self, size: SIMD2(levels.width, levels.height), reading: measures.merging([.levels: levels]) { _, levels in levels }.mapValues { .texture($0) },
+        let stated: [imaging_erosion_role: Pass.Plan.Resource?] = [.levels: .texture(levels), .continuations: rows.isEmpty ? nil : .array(rows)]
+        let read = measures.mapValues { measure in Pass.Plan.Resource?.some(.texture(measure)) }
+        var record = self
+        record.continuations = UInt32(rows.count)
+        return Pass.Plan(
+            unsafe imaging_erosion_plan, record, size: SIMD2(levels.width, levels.height), reading: read.merging(stated) { _, stated in stated },
             writing: results.mapValues { .texture($0) }, making: making, library: .imaging)
     }
 }

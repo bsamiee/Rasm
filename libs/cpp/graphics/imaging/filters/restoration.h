@@ -73,6 +73,9 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_defects_role : 
     imaging_defects_role_picture MEANING("Picture in linear light, premultiplied"),
     imaging_defects_role_before MEANING("The same place in the frame before. Without both frames the picture with its small spots taken away bounds it"),
     imaging_defects_role_after,
+    imaging_defects_role_before_motion MEANING("Pixels from each place to where the frame before shows it, with confidence in the third lane, as optical flow writes them. Where that is low the "
+                                               "picture without its small spots stands in, and without them the frame lies as this one does"),
+    imaging_defects_role_after_motion,
     imaging_defects_role_marks MEANING("Dark defects in red, bright ones in green and either in alpha, as the holes of a repair")
 } imaging_defects_role;
 

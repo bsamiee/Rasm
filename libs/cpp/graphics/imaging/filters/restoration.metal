@@ -1,6 +1,7 @@
 #include "graphics/imaging/color/grading.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/motion.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
@@ -207,6 +208,19 @@ auto curvature(const Light light) {
 }
 
 // --- [DEFECTS]
+
+[[kernel]] void imaging_defects_moved(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float> frame [[texture(1)]],
+    metal::texture2d<float> motion [[texture(2)]],
+    metal::texture2d<float, metal::access::read> still [[texture(3)]]) {
+    const uint2 position = grid_position();
+    const float2 at = shading::sample_position(position);
+    const shading::Motion moved = shading::Motion_reader::over(motion, motion_field_displacement(1.0F), float2(texture_extent(still)))(at, 1.0F);
+    const float4 seen = frame.sample(edge_linear, at + moved.offset);
+    const bool shows = shading::inside_extent(at + moved.offset, texture_extent(frame)) && present(seen);
+    const float4 alone = still.read(position);
+    output.write(shows ? metal::mix(alone, seen, moved.confidence) : alone, position);
+}
 
 [[kernel]] void imaging_defects_found(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],

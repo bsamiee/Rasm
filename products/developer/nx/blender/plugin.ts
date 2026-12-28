@@ -84,7 +84,10 @@ const plugin = Plugin({
             const splitPack = runningPlatforms.length < supportedPlatforms.length;
             const releasePack = !isProbe && splitPack;
             const wheels = releasePack && closure.length > 0 ? yield* UvWorkspace.wheelPlatforms(context, closure, file) : [];
-            const releasePlatforms = systems(Array.intersection(supportedPlatforms, Array.getSomes(wheels.map(BlenderManifest.platform))));
+            const native = Array.intersection(Array.getSomes(wheels.map(BlenderManifest.platform)), supportedPlatforms);
+            const releasePlatforms = systems(native);
+            const running = Option.getOrUndefined(BlenderManifest.runningPlatform);
+            const delivered = supportedPlatforms.filter((each) => (native.includes(each) ? each : (native[0] ?? running)) === running);
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             const archives = (selected: readonly string[]) => ['', ...Array.match(selected, { onEmpty: () => ['-*'], onNonEmpty: Array.map((each) => `-${each.replaceAll('-', '_')}`) })].map((suffix) => globIn(outputPath, `${escapeGlob(`${declared.id}-${declared.version}`)}${suffix}.zip`));
             const wheelStore = UndefinedOr.map(options.wheelStore, (path) => resolveOutput(path, root, projectName));
@@ -128,7 +131,7 @@ const plugin = Plugin({
                                     ...(closure.length > 0 && { dependsOn: [{ projects: closure.map(NxWorkspace.projectSelector), target: targetName('build') }] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl' }, '{projectRoot}/**/*', ...Array.fromNullishOr(owner).flatMap(lockInputs), { runtime: 'uv --color never --project . self version --short' }, NxWorkspace.fileset('LICENSE')],
                                     options: { outputPath, outputs: archives(runningPlatforms), ...(wheelStore !== undefined && { wheelStore }), ...(owner !== undefined && { workspace: owner }), ...(splitPack && { platforms: runningPlatforms }), ...(builderIdentity !== undefined && { builderIdentity }) },
-                                    ...(releasePack && { configurations: { release: { platforms: supportedPlatforms, outputs: archives(supportedPlatforms) } } }),
+                                    ...(releasePack && { configurations: { release: { platforms: delivered, outputs: archives(delivered) } } }),
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: Plugin.help('blender_ext.py build --help') },
                                 } satisfies TargetConfiguration,
                             },

@@ -3,6 +3,7 @@
 from contextlib import nullcontext
 import datetime
 from email.utils import parsedate_to_datetime
+from itertools import chain
 from typing import ClassVar
 
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -125,8 +126,8 @@ def due_notice(queue: RenderQueue, before: Progress, after: Progress, now: datet
         case Status.CANCELLED if before.ending is None:
             return Some(Cancelled(frames=after.frames(queue)))
         case Status.FAILED if before.ending is None:
-            jobs = dict.fromkeys(queue.keyed[task.job].title for task in after.remaining(queue))
-            return Some(Failed(job=", ".join(jobs), reason="; ".join(dict.fromkeys(f"{failure.machine}: {failure.reason}" for failure in after.failures))))
+            keys = dict.fromkeys(task.job for task in after.remaining(queue))
+            return Some(Failed(job=", ".join(queue.keyed[key].title for key in keys), reason="; ".join(dict.fromkeys(chain.from_iterable(after.job(queue, key).reasons for key in keys)))))
         case _:
             return NOTHING
 
