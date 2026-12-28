@@ -1,6 +1,8 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.Testing;
@@ -10,7 +12,7 @@ namespace Rasm.Materials.Tests.Designs;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class MaterialDesignTests : IDisposable {
+public sealed class MaterialDesignTests(Fixtures fixtures) : IDisposable {
     private static readonly material_texture s_authored = new() { color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), roughness = 0.25f, ior = 1.75f, film_ior = 1.375f };
 
     private readonly MaterialLibrary _library = MaterialLibrary.Open().Run();
@@ -46,5 +48,20 @@ public sealed class MaterialDesignTests : IDisposable {
             _library).ThrowIfFail();
 
         Assert.Equal(["stone", "wet", "joined"], design.Steps.Choose(static step => step.Name));
+    }
+
+    [Fact]
+    public async Task ADesignKeepsItsNumberWhereverItsPicturesLieAndANamedStateHasItsOwn() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        MaterialDesign held = MaterialDesign.Of("sheet", s_authored, _library).Bind(static sheet => sheet.Edit(
+            MaterialEdit.Field("halves", new field_picture { sampling = field_sampling.nearest }),
+            MaterialEdit.Set($"halves.{nameof(field_picture.picture)}", PixelFrame.Row([new Vector4(0.25f), new Vector4(0.75f)], new PixelContent.Values()).ThrowIfFail()),
+            MaterialEdit.Set("sheet.roughness", 0.75d).In("worn"))).ThrowIfFail();
+
+        MaterialDesign saved = await held.Save(await fixtures.PathAsync("sheet.json")).RunAsync(token);
+        UInt128 number = await held.Identity.RunAsync(token);
+
+        Assert.Equal(number, await saved.Identity.RunAsync(token));
+        Assert.NotEqual(number, await held.In("worn").ThrowIfFail().Identity.RunAsync(token));
     }
 }

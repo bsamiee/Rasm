@@ -4,15 +4,22 @@ using CommunityToolkit.HighPerformance;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
+using Rasm.Materials.Forming;
+using Rasm.Materials.Maps;
+using Rasm.Traversals;
 
 namespace Rasm.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("One property measured on an object, a texel for each of its atlas")]
 public sealed record MeasuredPlane(material_property Property, PixelFrame Values) {
+    [Description("Radius in meters a convexity was measured within, 0 for anything else")]
     public float Radius { get; init; }
 }
 
+[Description("What was measured on an object laid flat, with the share of each texel it covers")]
 public sealed record MeasuredSurface(PixelFrame Coverage, UnitsNet.Length Texel, Seq<MeasuredPlane> Planes) {
     public Option<PixelFrame> Plane(material_property property, float radius = 0f)
         => Planes.Find(plane => plane.Property == property && plane.Radius == radius).Map(static plane => plane.Values);
@@ -42,6 +49,37 @@ public sealed record MeasuredSurface(PixelFrame Coverage, UnitsNet.Length Texel,
             return x >= 0 && x < part.Size.Width && y >= 0 && y < part.Size.Height ? part[(y * part.Size.Width) + x] : held[index];
         });
     }
+
+    // --- [READING]
+
+    [Description("""
+        What was measured, as a design that forms on the object reads it: gone on with past each border, and in meters of a material that lies so many times its size there.
+        A distance to something past the reach of the measuring counts as that reach
+        """)]
+    public Seq<MeasuredPlane> Given(double scale = 1d, float reach = float.MaxValue)
+        => Planes.Map(plane => {
+            MaterialChannel channel = plane.Property.Channel;
+            ReadOnlyMemory2D<float>[] lanes = [.. toSeq(Enumerable.Range(0, channel.Lanes)).Map(lane => Lane(plane.Property, lane, plane.Radius, margin: 2)).Somes()];
+            (float unit, float most) = channel.Unit switch {
+                parameter_unit.meter => ((float)(1d / scale), reach),
+                parameter_unit.per_meter => ((float)scale, float.MaxValue),
+                _ => (1f, float.MaxValue),
+            };
+            return plane with {
+                Radius = (float)(plane.Radius / scale),
+                Values = Coverage.Sampled(Coverage.Content, index => {
+                    (int row, int column) = int.DivRem(index, Coverage.Size.Width);
+                    Vector4 value = default;
+                    for (int lane = 0; lane < lanes.Length; lane++)
+                        value[lane] = unit * (lanes[lane].Span[row, column] is var held && float.IsNaN(held) ? float.Clamp(channel.Unformed[lane], -most, most) : held);
+                    return value;
+                }),
+            };
+        }).Strict();
+
+    [Description("The same in textures of a library, which last as long as the scope that asks. A raster planned from them keeps them for itself")]
+    public IO<Seq<MaterialSupply>> Supplies(MaterialLibrary library, double scale = 1d, float reach = float.MaxValue)
+        => Given(scale, reach).MapM(plane => use(library.Texture(plane.Values)).Map(texture => new MaterialSupply(texture, plane)));
 
     public Option<ReadOnlyMemory2D<float>> Lane(material_property property, int lane = 0, float radius = 0f, int margin = 4)
         => Plane(property, radius).Filter(_ => lane is >= 0 and < 4).Map(plane => {

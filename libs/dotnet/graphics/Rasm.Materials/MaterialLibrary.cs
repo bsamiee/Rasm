@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -12,10 +11,28 @@ using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Forming;
 using Rasm.Storage.Digests;
+using Rasm.Traversals;
 
 namespace Rasm.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("Shader libraries with their listings, as a library is opened from them. The pins keep them in place until it is")]
+internal sealed unsafe record ShaderSources(Seq<material_shaders> Shaders, MaterialListing Listing, Seq<string> Files, UInt128 Digest) {
+    internal static material_shaders Of(byte* code, int size, PinnedMemory pins, ReadOnlyMemory<byte> listing)
+        => new() { bytes = code, size = (nuint)size, listing = (sbyte*)pins.Of(listing), listing_size = (nuint)listing.Length };
+
+    [Description("Those of a caller after the shipped ones, whose code and listing one build of this package holds for every system")]
+    internal static IO<ShaderSources> Read(PinnedMemory pins, Seq<string> files, params Seq<material_shaders> shipped)
+        => files.FoldM(new ShaderSources(shipped, MaterialListing.Current, [], ContentKeys.Of(nameof(ShaderSources), static hash => hash.Id(typeof(MaterialLibrary).Assembly.ManifestModule.ModuleVersionId))),
+            (held, file) =>
+                from path in IO.lift(() => Path.GetFullPath(file))
+                from code in MaterialReason.Found(path, IO.liftAsync(environment => File.ReadAllBytesAsync(path, environment.Token)))
+                from listing in IO.liftAsync(environment => File.ReadAllBytesAsync(Path.ChangeExtension(path, ".json"), environment.Token))
+                    .Catch(static error => MaterialReason.IsAbsent(error), static _ => IO.pure("{}"u8.ToArray()))
+                select new ShaderSources(held.Shaders.Add(Of(pins.Of<byte>(code), code.Length, pins, listing)), held.Listing + MaterialListing.Read(listing), held.Files.Add(path),
+                    ContentKeys.Of(nameof(ShaderSources), hash => hash.Integer(held.Digest).Bytes(code).Bytes(listing))));
+}
 
 [Description("Stages and their listing, with the code that forms them. Every design belongs to one. This one forms on the processor of any system")]
 public unsafe class MaterialLibrary : IDisposable {
@@ -33,12 +50,16 @@ public unsafe class MaterialLibrary : IDisposable {
     [Description("Records of every library that was opened, a later one taking the place of an earlier of the same name")]
     public MaterialListing Listing { get; }
 
-    [Description("Changes with whatever decides how its designs form, which tells apart a result kept from another build")]
+    [Description("Files of a caller's own stages, presets and chains, beside those every design can use")]
+    public Seq<string> ShaderLibraries { get; }
+
+    [Description("Changes with the version of this package and the shader libraries of a caller, and so with how designs form. Equal on every system, on the processor and on a GPU")]
     public UInt128 Digest { get; }
 
     public bool IsClosed => Native.IsClosed;
 
-    internal MaterialLibrary(material_interface* table, NativeResource native, MaterialListing listing, UInt128 digest) => (Table, Native, Listing, Digest) = (table, native, listing, digest);
+    internal MaterialLibrary(material_interface* table, NativeResource native, ShaderSources sources)
+        => (Table, Native, Listing, ShaderLibraries, Digest) = (table, native, sources.Listing, sources.Files, sources.Digest);
 
     public void Dispose() => Release();
 
@@ -49,20 +70,27 @@ public unsafe class MaterialLibrary : IDisposable {
     [Description("The one that designs read without a library belong to")]
     public static IO<MaterialLibrary> Default => IO.lift(static () => s_default.Value);
 
-    public static IO<MaterialLibrary> Open()
-        => Located(Apart(static _ => {
-            material_interface* table = (material_interface*)s_table.Value;
-            return Opened(table, null, null, 0, null).Map(native => new MaterialLibrary(table, native, MaterialListing.Current,
-                new XxHash128().Id(typeof(MaterialLibrary).Assembly.ManifestModule.ModuleVersionId).GetCurrentHashAsUInt128()));
-        }));
+    [Description("The one a design belongs to, else the default")]
+    public static IO<MaterialLibrary> For(MaterialDesign design) => design.Library.Match(Succ: IO.pure, Fail: static _ => Default);
+
+    [Description("With presets and chains of a caller's own, each from a listing or from a shader library that has one beside it. A stage of their own forms where the library of this system was built with it")]
+    public static IO<MaterialLibrary> Open(Seq<string> shaderLibraries = default)
+        => Located((from pins in use(static () => new PinnedMemory())
+                    from sources in ShaderSources.Read(pins, shaderLibraries)
+                    from library in Apart(_ => {
+                        material_interface* table = (material_interface*)s_table.Value;
+                        return Opened(table, null, pins, sources, null).Map(native => new MaterialLibrary(table, native, sources));
+                    })
+                    select library).Bracket());
 
     internal static nint Matched(material_interface* table)
         => table is null ? throw new InvalidOperationException($"{nameof(material_interface)} rejected headers 0x{NativeMethods.InterfaceDigest:X16}") : (nint)table;
 
-    internal static Fin<NativeResource> Opened(material_interface* table, void* queue, material_shaders* sources, int count, scheduling_opening* opening)
+    internal static Fin<NativeResource> Opened(material_interface* table, void* queue, PinnedMemory pins, ShaderSources sources, scheduling_opening* opening)
         => Answered(table, null, (_, error) => {
             material_library* made = null;
-            material_status status = table->library_open(NativeMethods.InterfaceDigest, queue, sources, (nuint)count, opening, &made, error);
+            material_status status = table->library_open(
+                NativeMethods.InterfaceDigest, queue, pins.Of<material_shaders>(sources.Shaders.ToArray()), (nuint)sources.Shaders.Count, opening, &made, error);
             return (status, (nint)made);
         }, nameof(MaterialLibrary)).Map(made => new NativeResource(made, address => table->library_destroy((material_library*)address)));
 
