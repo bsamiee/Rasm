@@ -51,6 +51,9 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
 
     // --- [REPEAT]
 
+    public MaterialPlacement Closing(UnitsNet.Length around, Option<UnitsNet.Length> repeat = default)
+        => (Width || repeat).Map(width => this with { Width = Some(around / double.Max(1d, double.Round((around.Meters / width.Meters).ToDouble()))) }).IfNone(this);
+
     protected Vector2d Size(Option<UnitsNet.Length> repeat, LengthUnit units) {
         double width = Quantities.As((Width || repeat).IfNone(static () => UnitsNet.Length.FromMeters(1d)), units);
         return new Vector2d(width, Height.Map(height => Quantities.As(height, units)).IfNone(width));
