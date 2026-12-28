@@ -10,7 +10,7 @@ from expression import Ok
 import msgspec
 
 from rasm.mahak.subjects.captures import Provenance
-from rasm.mahak.subjects.maps import Maps
+from rasm.mahak.subjects.surfaces import Maps
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.shots import Scale
 from rasm.mahak.views.windows import Window

@@ -15,8 +15,7 @@ import msgspec
 
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor, Capture, Captures, described, INCH, metered, Reading, Ruler, STILLS
-from rasm.mahak.subjects.designs import Design, Document
-from rasm.mahak.subjects.maps import Maps, shelved, titled
+from rasm.mahak.subjects.surfaces import Design, Document, Maps, shelved, titled
 from rasm.mahak.views.shots import Conditions
 from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.photos import SUFFIXES

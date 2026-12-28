@@ -21,7 +21,7 @@ from rasm.mahak.rendering.shaders import Shaders
 from rasm.mahak.rendering.surfaces import surfaced
 from rasm.mahak.subjects.captures import Evidence
 from rasm.mahak.subjects.catalog import Subject
-from rasm.mahak.subjects.designs import Design
+from rasm.mahak.subjects.surfaces import Design
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Frame, requested, Side
 from rasm.mahak.views.lights import Light

@@ -19,8 +19,7 @@ from rasm.mahak.rendering.workers import drawing_code
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Captures, Evidence
 from rasm.mahak.subjects.catalog import Catalog, Subject
-from rasm.mahak.subjects.designs import Design
-from rasm.mahak.subjects.maps import Maps
+from rasm.mahak.subjects.surfaces import Design, Maps
 from rasm.mahak.views.frames import Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import View
