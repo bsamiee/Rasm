@@ -315,6 +315,10 @@ public static class Handles {
             Guide = new Guide { Constraint = on.Map(static plane => (GuideConstraint)new GuideConstraint.OnPlane(plane)) },
         });
 
+    public static Handle Moving(Bound<Plane> placement, params Seq<Guid> objects)
+        => Of(new Drag(new Motion.Translate(placement, Plane.WorldXY, Axes.XYZ)) { Previews = objects })
+            .Gripped(static grip => grip with { Readout = Some(new Readout(new ReadoutRun.Displacement())) });
+
     public static Handle Along(Bound value, Either<Ray3d, Curve> path, double share = 1d)
         => Of(path.Match(
             Left: ray => new Motion.Translate(value, new Plane(ray.Position, ray.Direction), Axes.Z).Times(share),

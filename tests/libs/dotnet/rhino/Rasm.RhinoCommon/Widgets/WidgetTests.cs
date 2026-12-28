@@ -71,7 +71,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
     private static IO<(WidgetState<T> Initial, HostEvent<WidgetState<T>> Changed)> States<T>(RhinoDoc doc, StateSource<T> source) where T : notnull
         => from current in atomIO(Option<WidgetState<T>>.None)
            from shown in new WidgetDefinition<T>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty))
-               .Show(new WidgetSource<T>.State(source, new WidgetHost.Overlay { Document = Some(doc) }))
+               .Show(doc, source)
            select (Assert.Single(current.Value.ToSeq()), HostEvent.Of(current).Choose(static state => state));
 
     [Fact(Timeout = 30_000)]
@@ -113,7 +113,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         IO<BoundingBox> measured = new WidgetDefinition<Unit>(static _ => new Widget(new WidgetPart(new Primitive.Sector(Plane.WorldXY, 2d, 0d, Math.PI) {
             Origin = Some<ScalarPoint>(new Point3d(5d, 0d, 0d)),
-        }))).Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) })).Bind(static shown => shown.Bounds);
+        }))).Show(doc, StateSource.Held(unit)).Bind(static shown => shown.Bounds);
         BoundingBox bounds = await RhinoHost.RunAsync(native ? RhinoHost.Native(measured) : RhinoHost.Bound(measured));
 
         RhinoHost.PointsClose(new Point3d(3d, 0d, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
@@ -130,7 +130,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from shown in new WidgetDefinition<Unit>(_ => new WidgetPart(new Primitive.Geometry(box)) {
                 Frame = new PartFrame.Model(plane),
                 Motions = [new Motion.Scale(factor, Plane.WorldXY, Axes.XY)],
-            }).Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
+            }).Show(doc, StateSource.Held(unit))
             from measured in shown.Bounds
             select measured));
         RhinoHost.PointsClose(new Point3d(-1.6d, 0d, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
@@ -149,7 +149,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from seen in atomIO(Seq<NodaTime.Duration>())
             from shown in new WidgetDefinition<Unit>(state => ignore(seen.Swap(held => held.Add(state.Transitions.Now))).Return(Widget.Empty)) {
                 Clock = new SteppedClock(step.ToTimeSpan()),
-            }.Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
+            }.Show(doc, StateSource.Held(unit))
             select seen.Value));
         Assert.NotEmpty(times);
         Assert.All(times, now => Assert.True(now >= step && now.ToInt128Nanoseconds() % step.ToInt128Nanoseconds() == 0, string.Create(CultureInfo.InvariantCulture, $"{now} is no whole count of {step}")));
@@ -185,7 +185,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
                 Role = WidgetRole.Line,
                 Style = new WidgetStyle { Stroke = Some<WidgetPaint>(marker), Width = Some<Scalar>(12d), Halo = None },
             }) { Output = output })
-                .Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
+                .Show(doc, StateSource.Held(unit))
             from redrawn in IO.lift(view.Redraw)
             from settings in use(() => new ViewCaptureSettings(view, view.ActiveViewport.Size, 72d))
             from captures in IO.lift(() => Seq(
