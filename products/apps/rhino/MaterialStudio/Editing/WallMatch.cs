@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Numerics;
+using System.Runtime.Intrinsics;
 using MaterialStudio.Library;
 using MaterialStudio.Repairs;
 using Rasm.Editing.Fields;
@@ -62,9 +63,9 @@ internal sealed record WallMatch(double Length, double Height, double Upright, d
                 double longSide = all[3 * all.Length / 4];
                 bool mixed = all[all.Length / 4] < 0.7d * longSide;
                 bool headers = longSide < 2d * rise;
-                bool alternating = spans.Count(row => row.Any(span => span < 0.7d * longSide) && row.Any(span => span >= 0.7d * longSide)) > spans.Length / 2;
-                bool aligned = courses.Zip(courses.Skip(1), (a, b) => a.Count(joint => b.Any(next => double.Abs(next.Middle - joint.Middle) < longSide / 4d)) > a.Length / 2)
-                    .Count(static same => same) > (courses.Length - 1) / 2;
+                bool alternating = spans.Where(row => row.Any(span => span < 0.7d * longSide) && row.Any(span => span >= 0.7d * longSide)).Skip(spans.Length / 2).Any();
+                bool aligned = courses.Zip(courses.Skip(1), (a, b) => a.Where(joint => b.Any(next => double.Abs(next.Middle - joint.Middle) < longSide / 4d)).Skip(a.Length / 2).Any())
+                    .Where(static same => same).Skip((courses.Length - 1) / 2).Any();
                 MaterialPreset pattern = (mixed, alternating, headers, aligned) switch {
                     (true, true, _, _) => MaterialPresets.material_bond_flemish,
                     (true, false, _, _) => MaterialPresets.material_bond_english,
@@ -110,8 +111,8 @@ internal sealed record WallMatch(double Length, double Height, double Upright, d
                        + matrix.Control(static (ref material_matrix held) => ref held.speckle).Set((float)Contrast);
                })
                from laid in design.Edit(textured + units.Control(static (ref material_units held) => ref held.bond).Set(Bond)
-                   + units.Control(static (ref material_units held) => ref held.size).Set(new Vector2((float)Length, (float)Height))
-                   + units.Control(static (ref material_units held) => ref held.joint).Set(new Vector2((float)Upright, (float)Bed))
+                   + units.Control(static (ref material_units held) => ref held.size).Set(Vector64.Create((float)Length, (float)Height))
+                   + units.Control(static (ref material_units held) => ref held.joint).Set(Vector64.Create((float)Upright, (float)Bed))
                    + (design.Controls<material_pointing>().IsEmpty ? MaterialEdit.Add(pointing, MaterialPresets.material_pointing_lime) : MaterialEdit.Empty))
                from mortar in laid.Controls<material_pointing>().Last.ToFin(Fault.Of(RhinoReason.Missing, nameof(material_pointing)))
                from dated in laid.Edit(mortar.Control(static (ref material_pointing held) => ref held.mortar.matrix.body.color).Set(Gamut.StandardRgb.Linear(Mortar).AsVector3())

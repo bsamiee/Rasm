@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using MaterialStudio.Editing;
@@ -101,7 +102,7 @@ internal static class BrickSolids {
         (double length, double height, double joint, _) = layout.Numbers;
         double breadth = layout.Units.Read(finish.Design).Map(static row => (double)row.breadth).Filter(static side => side > 0d).IfNone((length - joint) / 2d);
         bool divided = double.IsFinite(thickness) && layout.Units.Control(static (ref material_units row) => ref row.bond)
-            .Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(finish.Design).Exists(static entry => entry.Row.axis == material_axis.through);
+            .Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(finish.Design).Exists(static entry => entry.Row.axis == MaterialAxis.Through);
         Option<uint> header = MaterialPresets.material_unit_kind_header.Read(static (ref material_unit_kind kind) => ref kind.name);
         Seq<ArcPolygon> regions = openings.Map(opening => Lining(laid.Onto * placement * opening.ToModel, opening.Value.Outline).Inflated(joint))
             .Fold(Seq(laid.Outline), (held, ring) => held.Bind(region => region.Difference(ring, laid.Slack)).Strict());
@@ -113,7 +114,7 @@ internal static class BrickSolids {
             .Map(piece => Shaped(piece, parts))).Strict());
 
         Brick Shaped(MaterialPiece piece, Seq<MaterialPiece> parts) {
-            Seq<ArcVertex> section = piece.Kind.Bind(kind => Optional(sections.GetValueOrDefault(kind.Number))).IfNone([]);
+            Seq<ArcVertex> section = piece.Kind.Map(kind => sections.GetValueOrDefault(kind.Number)).IfNone([]);
             (Complex Middle, Complex Way, double Tall) up = section.IsEmpty ? default : Upward(piece, parts);
             Func<Conditions, IO<Brep>> solid = section.IsEmpty ? Plain(piece, piece.Projection) : Molded(piece, section, up);
             Complex along = Complex.FromPolarCoordinates(1d, piece.Along.Phase);
@@ -226,7 +227,7 @@ internal static class BrickSolids {
     private static Seq<WallPart> Placed(Seq<(string Wall, Brick Brick)> group, Brep body, Func<string, Option<Unicolour>> colors)
         => toSeq(group.GroupBy(static row => (row.Wall, row.Brick.Piece.Kind, row.Brick.Piece.Lot))).Map(batch => new WallPart(batch.Key.Wall, body) {
             Drawn = Some(Drawn(batch.First().Brick.Piece, colors)),
-            Block = group.Count is 1 ? None : Some((string.Create(CultureInfo.InvariantCulture, $"Brick {group[0].Brick.Body:x32}"),
+            Block = group.Count is 1 ? None : Some(($"Brick {group[0].Brick.Body:x32}",
                 toSeq(batch).Map(static row => Transform.PlaneToPlane(Rhino.Geometry.Plane.WorldXY, row.Brick.Frame)).Strict())),
         }).Strict();
 
