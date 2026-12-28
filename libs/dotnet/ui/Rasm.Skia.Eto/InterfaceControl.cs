@@ -73,11 +73,7 @@ public sealed class InterfaceControl : Panel {
             using EnvIO scope = EnvIO.New(environment.Resources, stopping.Token, stopping, environment.SyncContext);
             await _turn.WaitAsync(stopping.Token).ConfigureAwait(false);
             try {
-                return await EtoPaneHost.Main.RunAsync(() => IO.lift(Closed).Bind(_ => open.Transferring(
-                    session => IO.lift(() => EtoPaneHost.Main.Run(() => Opening().Map(_ => {
-                        _shown = Some<IDisposable>(session);
-                        return session;
-                    }))),
+                return await EtoPaneHost.Main.RunAsync(() => IO.lift(Closed).Bind(_ => open.Transferring(Show,
                     static session => IO.lift(() => EtoPaneHost.Main.Run(session.Dispose)))).RunAsync(scope)).ConfigureAwait(false);
             } finally {
                 _turn.Release();
@@ -85,6 +81,12 @@ public sealed class InterfaceControl : Panel {
         });
 
         Fin<Unit> Opening() => Fault.Unless(!_closing.IsCancellationRequested, SkiaReason.Refused, nameof(InterfaceControl));
+
+        IO<InterfaceSession<TState>> Show(InterfaceSession<TState> session)
+            => IO.lift(() => EtoPaneHost.Main.Run(() => Opening().Map(_ => {
+                _shown = Some<IDisposable>(session);
+                return session;
+            })));
     }
 
     private Unit Closed() {
