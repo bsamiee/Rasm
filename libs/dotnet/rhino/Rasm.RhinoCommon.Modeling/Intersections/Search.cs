@@ -86,7 +86,7 @@ public sealed record Duplicates(Plane Plane) : IOperation<Seq<GeometryBase>, Dup
                     locked_alone = LockedExclusive,
                     cancellation = cancellation,
                 };
-                return ModelingNative.rhino_overlaps_read_owned((void*)geometries.ConstPointer(), &options, *fates);
+                return ModelingNative.rhino_overlaps_read((void*)geometries.ConstPointer(), &options, *fates);
             }, objects, Locked, geometries, locked), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error);
     }
 }

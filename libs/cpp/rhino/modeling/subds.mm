@@ -13,7 +13,6 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -614,38 +613,6 @@ extern "C" rhino_status rhino_subd_symmetry_sets_read(const void* subd, const rh
 
 namespace {
 
-auto read_patches(const ON_SubD& subd, ON_SubD::NurbsSurfaceType kind, auto publish) -> std::expected<void, values::Rhino_error> {
-    ON_SimpleArray<ON_SubDFaceRegionAndNurbs> patches;
-    const auto discard = boost::scope::scope_exit{[&patches] { std::ranges::for_each(patches, std::default_delete<ON_NurbsSurface>{}, &ON_SubDFaceRegionAndNurbs::m_nurbs_surface); }};
-    std::invoke([&] {
-        const std::scoped_lock serialized{subd_lock_for(subd)};
-        subd.GetSurfaceNurbs(kind, patches);
-    });
-    return values::require(std::ranges::all_of(patches, &ON_SubDFaceRegionAndNurbs::m_nurbs_surface), values::Rhino_error::failed).and_then([&] { return publish(patches); });
-}
-
-auto publish_patches(ON_SimpleArray<ON_SubDFaceRegionAndNurbs>& patches, ON_SimpleArray<int>& regions, ON_SimpleArray<ON_Geometry*>& surfaces) -> std::expected<void, values::Rhino_error> {
-    const auto count = patches.UnsignedCount();
-    constexpr auto stride = 2U + ON_SubDComponentRegionIndex::IndexCapacity;
-    const auto valid_patch = [](const ON_SubDFaceRegionAndNurbs& patch) { return patch.m_face_region.m_face_region.SubdivisionCount() <= ON_SubDComponentRegionIndex::IndexCapacity; };
-    ON_SimpleArray<int> addresses;
-    ON_SimpleArray<ON_Geometry*> geometry;
-    return values::require(std::ranges::all_of(patches, valid_patch), values::Rhino_error::failed)
-        .and_then([&] { return values::require(count <= std::numeric_limits<int>::max() / stride, values::Rhino_error::out_of_range); })
-        .and_then([&] { return values::require(count == 0 || (addresses.Reserve(std::size_t{count} * stride) && geometry.Reserve(count)), values::Rhino_error::out_of_memory); })
-        .transform([&] {
-            std::ranges::for_each(patches, [&](ON_SubDFaceRegionAndNurbs& patch) {
-                const auto& face = patch.m_face_region.m_face_region;
-                addresses.Append(std::bit_cast<int>(face.m_level0_component_id));
-                addresses.Append(face.m_region_index.m_subdivision_count);
-                std::ranges::for_each(face.m_region_index.m_index, [&](unsigned short index) { addresses.Append(index); });
-                geometry.Append(std::exchange(patch.m_nurbs_surface, nullptr));
-            });
-            regions = std::move(addresses);
-            surfaces = std::move(geometry);
-        });
-}
-
 auto patch_regions(ON_SimpleArray<ON_SubDFaceRegionAndNurbs>& patches, const rhino_owned_rows& receiver) -> std::expected<void, values::Rhino_error> {
     const auto region = [](const ON_SubDComponentRegion& source) static {
         const auto depth = source.SubdivisionCount();
@@ -680,30 +647,21 @@ auto patch_kind_of(std::uint8_t kind) -> std::expected<ON_SubD::NurbsSurfaceType
     });
 }
 
+auto read_patches(const ON_SubD& subd, ON_SubD::NurbsSurfaceType kind, const rhino_owned_rows& receiver) -> std::expected<void, values::Rhino_error> {
+    ON_SimpleArray<ON_SubDFaceRegionAndNurbs> patches;
+    const auto discard = boost::scope::scope_exit{[&patches] { std::ranges::for_each(patches, std::default_delete<ON_NurbsSurface>{}, &ON_SubDFaceRegionAndNurbs::m_nurbs_surface); }};
+    std::invoke([&] {
+        const std::scoped_lock serialized{subd_lock_for(subd)};
+        subd.GetSurfaceNurbs(kind, patches);
+    });
+    return values::require(std::ranges::all_of(patches, &ON_SubDFaceRegionAndNurbs::m_nurbs_surface), values::Rhino_error::failed).and_then([&] { return patch_regions(patches, receiver); });
 }
 
-extern "C" rhino_status rhino_subd_patches_read(const void* subd, uint8_t size, void* regions, void* surfaces) noexcept {
-    return values::boundary(
-        [=](ON_SimpleArray<int>& addresses, ON_SimpleArray<ON_Geometry*>& geometry) {
-            return values::build_from(
-                [&](const ON_SubD& source, ON_SubD::NurbsSurfaceType patch_kind) {
-                    return read_patches(source, patch_kind, [&](ON_SimpleArray<ON_SubDFaceRegionAndNurbs>& patches) { return publish_patches(patches, addresses, geometry); });
-                },
-                values::as<ON_SubD>(subd),
-                patch_kind_of(size));
-        },
-        values::borrowed(static_cast<ON_SimpleArray<int>*>(regions)),
-        values::borrowed(static_cast<ON_SimpleArray<ON_Geometry*>*>(surfaces)));
 }
 
-extern "C" rhino_status rhino_subd_patches_read_owned(const void* subd, uint8_t size, rhino_owned_rows patches) noexcept {
+extern "C" rhino_status rhino_subd_patches_read(const void* subd, uint8_t size, rhino_owned_rows patches) noexcept {
     return values::boundary(
-        [=](const rhino_owned_rows& out) {
-            return values::build_from([&](const ON_SubD& source, ON_SubD::NurbsSurfaceType kind) { return read_patches(source, kind, std::bind_back(patch_regions, std::cref(out))); },
-                values::as<ON_SubD>(subd),
-                patch_kind_of(size));
-        },
-        values::receiver_of(patches));
+        [=](const rhino_owned_rows& out) { return values::build_from(std::bind_back(read_patches, std::cref(out)), values::as<ON_SubD>(subd), patch_kind_of(size)); }, values::receiver_of(patches));
 }
 
 }

@@ -154,9 +154,7 @@ typedef struct rhino_surface_anchor {
 
 [[gnu::nothrow]] rhino_status rhino_curve_symmetry_read(const void* curve, double tolerance, double angle_tolerance, rhino_rows planes);
 
-[[gnu::nothrow]] rhino_status rhino_overlaps_read(const void* geometries, const rhino_overlap* options, rhino_rows fates);
-
-[[gnu::nothrow]] rhino_status rhino_overlaps_read_owned(const void* geometries, const rhino_overlap* options, rhino_owned_rows fates);
+[[gnu::nothrow]] rhino_status rhino_overlaps_read(const void* geometries, const rhino_overlap* options, rhino_owned_rows fates);
 
 [[gnu::nothrow]] int32_t rhino_hidden_line_perspective_clip_count();
 
