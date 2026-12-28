@@ -95,8 +95,7 @@
     metal::texture2d<float, metal::access::read> behind [[texture(5)]],
     metal::texture2d<float, metal::access::read> exposed [[texture(6)]],
     constant imaging_motion_blur& record [[buffer(0)]],
-    constant imaging_motion_tiles& stated [[buffer(1)]],
-    constant metal_packed_float4x4* const poses [[buffer(2)]]) {
+    constant imaging_motion_tiles& stated [[buffer(1)]]) {
     struct Exposure {
         float4 light;
         float open;
@@ -105,6 +104,7 @@
     const uint2 position = grid_position();
     const imaging_motion_blur blur = record;
     const imaging_motion_tiles tiles = stated;
+    const constant auto* const poses = reinterpret_cast<const constant metal_packed_float4x4*>(&stated + 1U);
     const float2 extent = float2(texture_extent(output));
     const float2 at = shading::sample_position(position);
     const Moving_picture<Stored_depth> moving{source, shading::Motion_reader::over(motion, blur.motion, extent), choices, {depth, blur.depth}, tiles, blur.discontinuity};
