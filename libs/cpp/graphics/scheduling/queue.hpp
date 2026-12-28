@@ -177,8 +177,8 @@ struct Copy {
 
 struct Command {
     std::vector<Access> touched;
-    std::function<void(id<MTL4ComputeCommandEncoder>)> encode;
     std::size_t bytes{};
+    std::function<void(id<MTL4ComputeCommandEncoder>)> encode;
 };
 
 struct Framework {

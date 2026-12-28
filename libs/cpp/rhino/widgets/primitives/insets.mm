@@ -30,6 +30,7 @@
 #include "data/outcomes/traversal.hpp"
 #include "paints.hpp"
 #include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/events/changes.hpp"
 #include "rhino/identities.h"
@@ -154,9 +155,12 @@ public:
     }
 
     auto Draw(CRhinoDisplayPipeline& pipeline) const -> void override {
-        Overloaded{
-            [&](ON_Annotation& label) { pipeline.DrawAnnotation(label, pipeline.ObjectColor(), nullptr, nullptr); }, [&](const ON_Light& light) { pipeline.DrawLight(light, pipeline.ObjectColor()); }
-        }(*Shape::Cast(m_geometry));
+        const ON_Color ink = pipeline.ObjectColor();
+        const auto label = [&](ON_Annotation& stated) {
+            const int points = borrowed(pipeline.DisplayAttrs()).transform([](const CDisplayPipelineAttributes& mode) static { return std::max(mode.m_nCurveThickness, 1); }).value_or(1);
+            return values::contain([&] { return viewport::draw_annotation(pipeline, stated, {.argb = values::argb_of(ink)}, static_cast<float>(points * dpi_of(pipeline))); });
+        };
+        Overloaded{label, [&](const ON_Light& light) { pipeline.DrawLight(light, ink); }}(*Shape::Cast(m_geometry));
     }
 };
 

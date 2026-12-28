@@ -1,7 +1,13 @@
 #pragma once
 
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "stripes.h"
+#ifndef __METAL_VERSION__
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <ranges>
@@ -14,24 +20,90 @@
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/textures.h"
 #include "pyramids.hpp"
-#include "stripes.h"
 #include "structure_tensor.h"
 #include "structure_tensor.hpp"
+#endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+CONSTANT uint32_t stripes_constant_stage = 0U;
+CONSTANT uint32_t stripes_rounds = 2U;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum Stripes_stage : uint32_t {
+    stripes_stage_descent MEANING("Phases of one level from the level above, or the first texel of all where none is bound"),
+    stripes_stage_round MEANING("Each phase moved to what its neighbors expect of it"),
+    stripes_stage_finish MEANING("Turns the phases one way up, adds what each corner holds and starts the mean of the row wave along x"),
+    stripes_stage_waves MEANING("Turns the waves the same way up"),
+    stripes_stage_mean MEANING("Ends the mean of the row wave along y, from the finished phases and the turned waves")
+};
+
+struct Rectilinear_axes {
+    packed_float2 whole MEANING("Pixels of the whole picture");
+    packed_float2 corner MEANING("Its pixel at which the grid begins");
+    packed_float2 coarse MEANING("Pixels a texel of the grid spans");
+    packed_float2 fine MEANING("Pixels it spans in the columns and in the rows that cross the part with detail");
+    packed_float2 start MEANING("Texels before that part");
+    packed_float2 length MEANING("Texels of it");
+
+#ifdef __METAL_VERSION__
+    static auto stretched(const float2 at, const float2 first, const float2 count, const float2 outside, const float2 inside) -> float2 {
+        const float2 within = metal::clamp(at - first, float2(0.0F), count);
+        return outside * (at - within) + inside * within;
+    }
+
+    auto place(const float2 texels) const -> float2 { return float2(corner) + stretched(texels, float2(start), float2(length), float2(coarse), float2(fine)); }
+
+    auto texel(const float2 point) const -> float2 {
+        return stretched(point - float2(corner), float2(start) * float2(coarse), float2(length) * float2(fine), 1.0F / float2(coarse), 1.0F / float2(fine));
+    }
+
+    auto scale(const float2 texels) const -> float2 { return metal::select(float2(coarse), float2(fine), texels >= float2(start) && texels < float2(start) + float2(length)); }
+
+    auto aspect(const float2 texels) const -> float { return scale(texels).x / scale(texels).y; }
+#endif
+};
+
+struct Stripe_pass {
+    Stripes rows;
+    Rectilinear_axes axes;
+    uint32_t level MEANING("Halvings of the grid this pass solves");
+};
+
+static_assert(sizeof(Rectilinear_axes) == 48U && sizeof(Stripe_pass) == 168U && alignof(Stripe_pass) == 4U);
+
+#ifndef __METAL_VERSION__
 #pragma clang assume_nonnull begin
 
 namespace graphics::imaging {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 struct Stripe_grid {
     std::uint32_t width;
     std::uint32_t height;
-    float spacing;
+    Rectilinear_axes axes;
 
     static auto over(std::uint32_t width, std::uint32_t height, float spacing, float closest = 1.0F) -> Stripe_grid {
+        const packed_float2 whole{static_cast<float>(width), static_cast<float>(height)};
         const auto columns = imaging_stripes_side(width, spacing, closest);
-        return {.width = columns, .height = imaging_stripes_side(height, spacing, closest), .spacing = spacing * static_cast<float>(columns) / static_cast<float>(width)};
+        const auto rows = imaging_stripes_side(height, spacing, closest);
+        const packed_float2 texel{whole.x / static_cast<float>(columns), whole.y / static_cast<float>(rows)};
+        return {.width = columns, .height = rows, .axes = {.whole = whole, .corner = {0.0F, 0.0F}, .coarse = texel, .fine = texel, .start = {0.0F, 0.0F}, .length = {0.0F, 0.0F}}};
+    }
+
+    auto refined(float texel, const packed_float4& part) const -> Stripe_grid {
+        const auto side = [texel](float whole, float coarse, float first, float last) {
+            const auto before = std::floor(first * whole / coarse);
+            const auto within = std::ceil((last * whole - before * coarse) / texel);
+            return std::array{before, within, before + within + std::ceil(std::max(whole - before * coarse - within * texel, 0.0F) / coarse)};
+        };
+        const auto [left, columns, across] = side(axes.whole.x, axes.coarse.x, part.x, part.z);
+        const auto [above, rows, down] = side(axes.whole.y, axes.coarse.y, part.y, part.w);
+        return {
+            .width = static_cast<std::uint32_t>(across),
+            .height = static_cast<std::uint32_t>(down),
+            .axes = {.whole = axes.whole, .corner = axes.corner, .coarse = axes.coarse, .fine = {texel, texel}, .start = {left, above}, .length = {columns, rows}}
+        };
     }
 
     static auto over(std::uint32_t width, std::uint32_t height, const Stripes& rows) -> Stripe_grid { return over(width, height, rows.spacing, imaging_stripes_crowded(rows)); }
@@ -57,6 +129,18 @@ struct Stripe_pairs {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+inline auto traced(scheduling::Plan& plan,
+    scheduling::Resource outlines,
+    std::uint32_t width,
+    std::uint32_t height,
+    metal_wrap_mode_code across = metal_wrap_mode_code_clamp,
+    metal_wrap_mode_code down = metal_wrap_mode_code_clamp) -> scheduling::Resource {
+    const auto nearest = Nearest_sites::of(plan, {.threshold = 0.5F, .first = 1U, .second = 2U, .complement = 0U, .across = across, .down = down, .texel_size = {1.0F, 1.0F}}, outlines, width, height);
+    return plan.run({.function = "imaging_stripe_contours"},
+        scheduling::standing_whole(scheduling::plane(scheduling_format_rgba32_float, width, height)),
+        {.resources = {outlines, nearest.storage}, .records = {scheduling::Record{nearest.transform}}});
+}
+
 inline auto led(scheduling::Plan& plan, const Stripes& rows, std::uint32_t guides, scheduling::Resource picture, std::uint32_t width, std::uint32_t height) -> Rows_lead {
     const auto& course = rows.course;
     const auto content = scheduling::plane(scheduling_format_rgba16_float, width, height);
@@ -70,17 +154,7 @@ inline auto led(scheduling::Plan& plan, const Stripes& rows, std::uint32_t guide
         return plan.run({.function = "imaging_stripe_outlines"}, content, {.resources = {drawn, smooth}, .records = {scheduling::Record{rows}}});
     };
     const auto lines = finds || drawn != scheduling::Resource::none ? lined() : scheduling::Resource::none;
-    const auto traced = [&] {
-        const auto nearest = Nearest_sites::of(plan,
-            {.threshold = 0.5F, .first = 1U, .second = 2U, .complement = 0U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}},
-            lines,
-            width,
-            height);
-        return plan.run({.function = "imaging_stripe_contours"},
-            scheduling::plane(scheduling_format_rgba32_float, width, height),
-            {.resources = {lines, nearest.storage}, .records = {scheduling::Record{nearest.transform}}});
-    };
-    const auto contours = lines != scheduling::Resource::none ? traced() : scheduling::Resource::none;
+    const auto contours = lines != scheduling::Resource::none ? traced(plan, lines, width, height) : scheduling::Resource::none;
     const auto outlines = finds ? lines : drawn;
     const auto stated = supplied(imaging_guide_form);
     const auto measured = [&] {
@@ -96,10 +170,13 @@ inline auto led(scheduling::Plan& plan, const Stripes& rows, std::uint32_t guide
     return {.directions = course.following > 0.0F ? directed() : scheduling::Resource::none, .outlines = outlines, .contours = contours, .motion = supplied(imaging_guide_motion)};
 }
 
-inline auto stripes(
-    scheduling::Plan& plan, Stripes rows, const Stripe_grid& grid, const Rows_lead& lead, scheduling::Resource tone = scheduling::Resource::none, const std::optional<Stripe_pairs>& pairs = {})
-    -> Solved_stripes {
-    rows.spacing = grid.spacing;
+inline auto stripes(scheduling::Plan& plan,
+    const Stripes& stated,
+    const Stripe_grid& grid,
+    const Rows_lead& lead,
+    scheduling::Resource tone = scheduling::Resource::none,
+    const std::optional<Stripe_pairs>& pairs = {}) -> Solved_stripes {
+    Stripe_pass pass{.rows = stated, .axes = grid.axes, .level = 0U};
     const auto content = scheduling::plane(scheduling_format_rgba32_float, grid.width, grid.height);
     const auto levels = halvings(content);
     const auto kept = [&](std::uint32_t number, std::uint32_t Stripe_pairs::* role) {
@@ -108,21 +185,21 @@ inline auto stripes(
     const auto counted = kept(0U, &Stripe_pairs::stripes);
     const auto turned = kept(1U, &Stripe_pairs::waves);
     const auto staged = [&](Stripes_stage stage, std::uint32_t level, scheduling::Resource target, std::vector<scheduling::Resource> bound) {
-        rows.level = level;
+        pass.level = level;
         const auto written = target != scheduling::Resource::none ? target : plan.scratch(levels[level]);
         plan.update({.function = "imaging_stripes", .grid = {levels[level].extent[0], levels[level].extent[1], 1U}, .cut = scheduling_axis_flags_all},
             written,
-            {.resources = std::move(bound), .records = {scheduling::Record{rows}}, .constants = {scheduling::constant(stripes_constant_stage, stage)}},
+            {.resources = std::move(bound), .records = {scheduling::Record{pass}}, .constants = {scheduling::constant(stripes_constant_stage, stage)}},
             scheduling_access_written);
         return written;
     };
-    const auto waves = plan.run({.function = "imaging_stripe_waves"}, content, {.resources = {lead.directions, tone, lead.outlines}, .records = {scheduling::Record{rows}}});
-    const auto carried = rows.course.slack > 0.0F && counted.previous != scheduling::Resource::none && turned.previous != scheduling::Resource::none
-                             ? plan.run({.function = "imaging_stripe_history"}, content, {.resources = {waves, lead.motion, counted.previous, turned.previous}, .records = {scheduling::Record{rows}}})
+    const auto waves = plan.run({.function = "imaging_stripe_waves"}, content, {.resources = {lead.directions, tone, lead.outlines}, .records = {scheduling::Record{pass}}});
+    const auto carried = stated.course.slack > 0.0F && counted.previous != scheduling::Resource::none && turned.previous != scheduling::Resource::none
+                             ? plan.run({.function = "imaging_stripe_history"}, content, {.resources = {waves, lead.motion, counted.previous, turned.previous}, .records = {scheduling::Record{pass}}})
                              : scheduling::Resource::none;
     const auto settled =
         std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(levels.size())) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource above, std::uint32_t level) {
-            return std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(stripes_rounds)),
+            return std::ranges::fold_left(std::views::indices(stripes_rounds),
                 staged(stripes_stage_descent, level, scheduling::Resource::none, {waves, above, carried}),
                 [&](scheduling::Resource held, std::uint32_t) { return staged(stripes_stage_round, level, scheduling::Resource::none, {waves, held, carried}); });
         });
@@ -134,3 +211,4 @@ inline auto stripes(
 }
 
 #pragma clang assume_nonnull end
+#endif

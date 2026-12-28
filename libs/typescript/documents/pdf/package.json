@@ -71,6 +71,7 @@
         "@mssio/qpdf-wasm": "catalog:",
         "@rasm/errors": "workspace:*",
         "@rasm/intl": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/typesetting": "workspace:*",
         "@rasm/vector": "workspace:*",

@@ -7,27 +7,6 @@
 #include "inks.h"
 #include "processes.h"
 
-namespace {
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Spectrum>
-inline auto spectral_power(const Spectrum& spectrum, const Wavelengths at) -> float4 {
-    constexpr uint samples = sizeof(spectrum.values) / sizeof(float);
-    const bool4 within = at.length >= spectrum.shortest && at.length <= spectrum.shortest + float(samples - 1U) * spectrum.interval;
-    return spectrum.interval > 0.0F ? metal::select(float4(0.0F), metal::max(spectrum(at), 0.0F), within) : float4(0.0F);
-}
-
-inline auto band_share(const uint band, const float4 wave) -> float4 {
-    const auto center = [](const uint index) { return band_centers[index / 4U][index % 4U]; };
-    const float middle = center(band);
-    const float4 lower = band == 0U ? float4(1.0F) : metal::saturate((wave - center(band - 1U)) / (middle - center(band - 1U)));
-    const float4 upper = band + 1U == uint(metal_spectral_bands) ? float4(1.0F) : metal::saturate((center(band + 1U) - wave) / (center(band + 1U) - middle));
-    return lower * upper;
-}
-
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void imaging_ink_table(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device Print_process& process [[buffer(0)]]) {
@@ -65,12 +44,13 @@ inline auto band_share(const uint band, const float4 wave) -> float4 {
         const Light total = fold(Steps<metal_spectral_most_wavelengths / 4U>(range.bundles()), Light{}, [&](const uint bundle, const Light held) {
             const Spectral_sample sample = range(bundle);
             const float4 wave = sample.at.length;
-            const float4 band = band_share(at.x, wave);
+            const float4 band = each_wavelength(sample.at, [&](const float length) { return shading_band_share(int(at.x), length); });
+            const auto power = [&](const metal_sampled_spectrum spectrum) { return each_wavelength(sample.at, [&](const float length) { return shading_spectrum_power(spectrum, length); }); };
             const float4 visible = float4(wave >= start);
             const float4 hung = sample.width * lamp.emitter(sample.at);
             const float4 measured = sample.width * visible * measuring(sample.at);
-            const float4 emission = ink != nullptr ? sample.width * spectral_power(ink->fluorescence.emission, sample.at) : hung;
-            const float4 excited = ink != nullptr ? band * metal::saturate(spectral_power(ink->fluorescence.excitation, sample.at)) : float4(0.0F);
+            const float4 emission = ink != nullptr ? sample.width * power(ink->fluorescence.emission) : hung;
+            const float4 excited = ink != nullptr ? band * metal::saturate(power(ink->fluorescence.excitation)) : float4(0.0F);
             const auto matching = cie_1931_observer(sample.at);
             const float3 white = matching * (visible * hung);
             return Light{

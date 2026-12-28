@@ -100,8 +100,8 @@ public sealed record LaidObject {
 
     // --- [LAYING]
 
-    [Description("The reach is that of the measuring, in meters. A distance to something farther away counts as that far")]
-    public static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, float reach)
+    [Description("The reach is that of the measuring. A distance to something farther away counts as that far")]
+    public static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, UnitsNet.Length reach)
         => from units in DocumentUnits.Read(doc)
            from design in DesignMaterial.Resolve(finish.Design, doc)
            from stated in new ObjectTarget.At(Seq(measured.Path)).Placed(doc).Bind(MaterialOverrides.Read)
@@ -112,7 +112,7 @@ public sealed record LaidObject {
            let triangles = measured.Mesh.Faces.ToIntArray(asTriangles: true)
            from shares in finish.Repeats(doc, standing, toSeq(triangles).Map(corner => points[corner]).Strict())
            let repeat = finish.Formed.Meters.ToDouble()
-           select new LaidObject(measured, finish with { Design = design }, held.Overrides, placement, reach, Quantities.From(1d, units.Length).Meters.ToDouble(),
+           select new LaidObject(measured, finish with { Design = design }, held.Overrides, placement, (float)reach.Meters, Quantities.From(1d, units.Length).Meters.ToDouble(),
                [.. shares.Map(share => new Vector2((float)(share.X * repeat), (float)((1d - share.Y) * repeat)))]);
 
     // --- [CHARTS]
@@ -138,8 +138,8 @@ public sealed record LaidObject {
         int finer = extent.Width / measured.Width;
         return (from whole in IO.lift(Fault.Unless(finer > 0 && (extent.Width, extent.Height) == (finer * measured.Width, finer * measured.Height), RhinoReason.Mismatched, (extent, measured)))
                 from shapes in Scopes.Acquired(MeshShape.Prepared([_body]), static made => IO.lift(() => made.Iter(static shape => shape.Dispose())))
-                from coarse in Scopes.Acquired(shapes[0].Atlas(new() { slot = uint.MaxValue, width = (uint)measured.Width, height = (uint)measured.Height, reach = Margin }))
-                from fine in Scopes.Acquired(shapes[0].Atlas(new() { slot = uint.MaxValue, width = (uint)extent.Width, height = (uint)extent.Height, reach = (uint)(finer * Margin) }))
+                from coarse in Scopes.Acquired(shapes[0].Atlas(new Size(measured.Width, measured.Height), Margin))
+                from fine in Scopes.Acquired(shapes[0].Atlas(new Size(extent.Width, extent.Height), finer * Margin))
                 from read in new MeshPlaces.Texels(coarse).Surface(MeshRows.Charts)
                 from known in IO.lift(Given)
                 from stated in IO.lift(() => Parts(Windows(read.Charts, measured), measured))
@@ -258,9 +258,7 @@ public sealed record LaidObject {
     private IO<ReadOnlyMemory<imaging_continuation>> Written(MeshAtlas atlas, int finer, Rectangle area, Func<Span2D<Vector4>> points, Func<Span2D<uint>> charts) {
         const int Band = 1 << 22;
         int width = finer * area.Width;
-        return toSeq(Enumerable.Range(0, finer * area.Height).Chunk(int.Max(1, Band / width))).Map(band => (Rows: band, Window: new mesh_window {
-            x = (uint)(finer * area.X), y = (uint)((finer * area.Y) + band[0]), width = (uint)width, height = (uint)band.Length,
-        })).MapM(band =>
+        return toSeq(Enumerable.Range(0, finer * area.Height).Chunk(int.Max(1, Band / width))).Map(band => (Rows: band, Window: new Rectangle(finer * area.X, (finer * area.Y) + band[0], width, band.Length))).MapM(band =>
             from read in new MeshPlaces.Texels(atlas) { Window = band.Window }.Surface(MeshRows.Sites | MeshRows.Charts)
             from written in IO.lift(environment => ignore(Parallel.ForEach(band.Rows, new ParallelOptions { CancellationToken = environment.Token }, row => {
                 int first = (row - band.Rows[0]) * width;

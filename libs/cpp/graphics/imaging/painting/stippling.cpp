@@ -62,7 +62,7 @@ auto divided(Plan& plan, Resource darkness, Resource sites, const scheduling_res
     const auto mask = plan.run({.function = "imaging_stipple_mask"}, plan.picture(scheduling_format_r8_unorm), {.resources = {owners}});
     const auto nearest = Nearest_sites::of(plan, marked, mask, width, height).labels(plan, plan.picture(scheduling_format_rgba16_unorm));
     const auto numbers = plan.run({.function = "imaging_stipple_ground"}, plan.picture(scheduling_format_r32_uint), {.resources = {nearest, owners}});
-    return {.numbers = numbers, .mask = mask, .sums = numbered_sums(plan, darkness, numbers, plan.picture(scheduling_format_r32_uint), placed.extent[0] * placed.extent[1], true)};
+    return {.numbers = numbers, .mask = mask, .sums = numbered_sums(plan, darkness, numbers, pixels_of(plan.picture(scheduling_format_r32_uint), placed.extent[0] * placed.extent[1]), true)};
 }
 
 auto carried(const imaging_stipple& stipple, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {

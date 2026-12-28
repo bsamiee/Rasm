@@ -7,6 +7,7 @@
     },
     "material_pattern_weld": {
         "random": {
+            "synonyms": ["Damascus steel"],
             "billet": {
                 "attitude": "along_face",
                 "folds": [{ "name": "major", "amplitude": 0.004, "wavelength": 0.03, "hinge": 0.035, "persistence": 0.02, "roughness": 0.45, "octaves": 3 }],
@@ -30,14 +31,11 @@
                 "seed": 3
             }
         },
-        "straight": {
-            "base": "random",
-            "billet": { "folds": [{ "name": "major", "amplitude": 0.0004, "wavelength": 0.045, "hinge": 0.12, "persistence": 0.02, "roughness": 0.4, "octaves": 3 }], "beds": { "thickness": 0.0003, "variation": 0.25, "correlation": 0.2, "extent": 200.0, "pinching": 0.3, "doublings": 5, "seed": 2 }, "seed": 2 }
-        },
-        "twist": { "source": "No measured turns per meter found, set by eye", "base": "straight", "billet": { "beds": { "thickness": 0.0011, "seed": 5 }, "seed": 5 }, "forging": "twist" },
-        "opposed_twist": { "base": "twist", "billet": { "beds": { "thickness": 0.0006 } }, "forging": "opposed_twist" },
+        "straight": { "base": "random", "billet": { "folds": { "major": { "amplitude": 0.0004, "wavelength": 0.045, "hinge": 0.12, "roughness": 0.4 } }, "beds": { "thickness": 0.0003, "variation": 0.25, "extent": 200.0, "pinching": 0.3, "doublings": 5, "seed": 2 }, "seed": 2 } },
+        "twist": { "source": "No measured turns per meter found, set by eye", "synonyms": ["star pattern"], "base": "straight", "billet": { "beds": { "thickness": 0.0011, "seed": 5 }, "seed": 5 }, "forging": "twist" },
+        "opposed_twist": { "synonyms": ["herringbone"], "base": "twist", "billet": { "beds": { "thickness": 0.0006 } }, "forging": "opposed_twist" },
         "mosaic": { "base": "straight", "billet": { "folds": [{ "name": "major", "amplitude": 0.0045, "wavelength": 0.018, "hinge": 0.3, "persistence": 0.03, "roughness": 0.35, "octaves": 2 }], "beds": { "thickness": 0.0009, "variation": 0.3, "seed": 7 }, "seed": 7 }, "forging": "mosaic" },
-        "mirrored_mosaic": { "base": "mosaic", "forging": "mirrored_mosaic" },
+        "mirrored_mosaic": { "synonyms": ["explosion pattern"], "base": "mosaic", "forging": "mirrored_mosaic" },
         "twisted_mosaic": { "base": "mosaic", "forging": { "base": "mosaic", "twist": 25.0 } }
     }
 }

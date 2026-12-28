@@ -1,4 +1,4 @@
-#include "followed_rows.hpp"
+#include "fields.hpp"
 
 #include <iterator>
 
@@ -28,14 +28,8 @@ auto place_of(std::span<const field_picture_slot> known, const field_picture_slo
 
 // --- [FIELDS]
 
-Kept_fields::Kept_fields(const simulation_fields& stated) {
-    const auto nodes = held_.fields(borrowed(stated.fields, stated.field_count));
-    const auto controls = held_.controls(stated.controls, stated.control_count);
-    stated_ = {.fields = nodes.data(), .field_count = nodes.size(), .controls = controls.data(), .control_count = controls.size()};
-}
-
-auto Kept_fields::of(const simulation_fields& stated) -> std::expected<std::shared_ptr<const Kept_fields>, Failure> {
-    const auto fields = borrowed(stated.fields, stated.field_count);
+auto Held_lists::followed(const simulation_fields& stated) -> std::expected<simulation_fields, Failure> {
+    const auto stated_fields = borrowed(stated.fields, stated.field_count);
     const auto known = [](const field_node& node) static { return node.type != field_kind_none && node.type < field_kind_added; };
     const auto pictured = [](const field_node& node) static {
         const auto& type = *field_kind_type(static_cast<field_kind>(node.type));
@@ -47,13 +41,18 @@ auto Kept_fields::of(const simulation_fields& stated) -> std::expected<std::shar
         return type.pictured != nullptr || std::ranges::all_of(borrowed(type.members, type.member_count), given);
     };
     return valid({
-                     {.holds = std::ranges::all_of(fields, known), .reason = "name kinds field_kind lists", .control = "follows.fields"},
-                     {.holds = std::ranges::all_of(borrowed(stated.controls, stated.control_count), [&](const field_control& control) { return control.field - 1U < fields.size(); }),
+                     {.holds = std::ranges::all_of(stated_fields, known), .reason = "name kinds field_kind lists", .control = "follows.fields"},
+                     {.holds = std::ranges::all_of(borrowed(stated.controls, stated.control_count), [&](const field_control& control) { return control.field - 1U < stated_fields.size(); }),
                          .reason = "name fields of the scene, counted from 1",
                          .control = "follows.controls"},
                  })
-        .and_then([&] { return valid({{.holds = std::ranges::all_of(fields, pictured), .reason = "name the texture of every picture, as a flow lies over none", .control = "follows.fields"}}); })
-        .transform([&] { return std::make_shared<const Kept_fields>(stated); });
+        .and_then(
+            [&] { return valid({{.holds = std::ranges::all_of(stated_fields, pictured), .reason = "name the texture of every picture, as a flow lies over none", .control = "follows.fields"}}); })
+        .transform([&] {
+            const auto held = fields(stated_fields);
+            const auto own = controls(stated.controls, stated.control_count);
+            return simulation_fields{.fields = held.data(), .field_count = held.size(), .controls = own.data(), .control_count = own.size()};
+        });
 }
 
 auto controls_of(const simulation_fields& follows, std::size_t list, std::size_t row) -> std::vector<field_control> {

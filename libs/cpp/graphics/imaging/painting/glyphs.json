@@ -12,7 +12,8 @@
             "evenness": 1.0,
             "size": 0.0345,
             "aspect": 1.0,
-            "areas": 1
+            "areas": 1,
+            "rows": { "finest": 1.0 }
         },
         "typeset": {
             "title": "Typeset",
@@ -28,6 +29,15 @@
             "size": 0.012,
             "aspect": 0.6,
             "areas": 4
+        },
+        "along_the_form": {
+            "title": "Lines along the form",
+            "source": "Chosen, for a text in several weights of one face. Lines run along the form, stop at a contour and close up to a third of their size over detail",
+            "base": "typeset",
+            "shaping": 0.0,
+            "size": 0.02,
+            "course": { "following": 1.0, "smoothing": 0.008, "faint": 0.01, "contrast": 0.1, "slack": 0.5 },
+            "rows": { "finest": 3.0, "crowding": [1.0, 1.0], "weights": [1.0, 0.0, 0.0, 0.0] }
         }
     }
 }

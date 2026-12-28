@@ -12,12 +12,13 @@
         "aged_brass": { "dulling": 0.22, "matter": "brass_oxide", "age": 6.0, "thickness": 0.026, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 4 },
         "passive_titanium": { "matter": "titania", "thickness": 0.005, "spread": 0.05, "size": 0.08, "seed": 6 },
         "anodic_purple": { "source": "Pure titanium in 1 M sulfuric acid, thickness and color by volt: Sul and others 2001, Med. Eng. Phys. 23:329, table 1. 22 V", "synonyms": ["violet titanium"], "base": "passive_titanium", "thickness": 0.05 },
-        "anodic_blue": { "source": "Pure titanium in 1 M sulfuric acid, thickness and color by volt: Sul and others 2001, Med. Eng. Phys. 23:329, table 1. 36 to 40 V", "base": "passive_titanium", "thickness": 0.066 },
+        "anodic_blue": { "source": "Pure titanium in 1 M sulfuric acid, thickness and color by volt: Sul and others 2001, Med. Eng. Phys. 23:329, table 1. 36 to 40 V", "synonyms": ["blue titanium"], "base": "passive_titanium", "thickness": 0.066 },
         "anodic_yellow": { "source": "Pure titanium in 1 M sulfuric acid, thickness and color by volt: Sul and others 2001, Med. Eng. Phys. 23:329, table 1. 70 V", "synonyms": ["gold titanium"], "base": "passive_titanium", "thickness": 0.124, "spread": 0.08 },
         "anodic_magenta": { "source": "Pure titanium in 1 M sulfuric acid, thickness and color by volt: Sul and others 2001, Med. Eng. Phys. 23:329, table 1. 90 V, where the film pales", "synonyms": ["pink titanium"], "base": "passive_titanium", "thickness": 0.174, "spread": 0.14 },
-        "silver": { "dulling": 0.22, "matter": "acanthite", "age": 2.0, "thickness": 0.014, "spread": 0.7, "size": 0.07, "rubbed": 0.00015, "seed": 5 },
+        "silver": { "synonyms": ["oxidized silver"], "dulling": 0.22, "matter": "acanthite", "age": 2.0, "thickness": 0.014, "spread": 0.7, "size": 0.07, "rubbed": 0.00015, "seed": 5 },
         "temper": {
             "source": "Fujimura, J. Japan Soc. Precision Eng. 38 (1972) 902: straw 26 nm, purple 38 nm, blue 54 nm. Shop colors at 493, 538 and 568 K. Time law of McAdam and Geil, NBS RP1221 (1939)",
+            "synonyms": ["heat tint"],
             "matter": "magnetite",
             "thickness": 0.054,
             "growth": { "heat": { "temperature": 600.0, "ambient": 450.0, "reach": 0.09, "beyond": { "field": { "stage": "field_ramp", "start": [0.02, 0.0, 0.0], "end": [1.02, 0.0, 0.0] } } }, "hold": 2400.0, "period": 2400.0, "reference": 568.0, "order": 0.16, "activation": 2730.0 },
@@ -25,7 +26,7 @@
             "size": 0.05,
             "seed": 96
         },
-        "blued": { "base": "temper", "growth": { "heat": { "temperature": 568.0, "beyond": 0.0 } }, "size": 0.12, "seed": 7 },
+        "blued": { "synonyms": ["gun blue"], "base": "temper", "growth": { "heat": { "temperature": 568.0, "beyond": 0.0 } }, "size": 0.12, "seed": 7 },
         "straw": { "base": "blued", "thickness": 0.026, "spread": 0.4, "size": 0.06, "seed": 8 },
         "stainless": {
             "source": "BSSA, Heat tint colours on 1.4301 after an hour in air: pale yellow 563 K, dark purple 723 K, blue 813 K, dark blue 873 K. Thickness strays by 0.3 from grain to grain, as bright annealed 304 grays by the minute at 923 K (Higginson 2015, Mater. High Temp. 32:113)",
@@ -53,31 +54,40 @@
         },
         "shakudo": {
             "source": "Patinated copper with gold, CIELAB 24.70, 2.95, 1.67 under D65 and 10 degrees, taken as D65 and 2 (PLOS ONE 10.1371/journal.pone.0289728, table S4). Thickness estimated",
+            "synonyms": ["black patinated copper"],
             "matter": { "fresh": { "color": [0.05165, 0.04102, 0.03984], "roughness": 0.1 }, "aged": { "color": [0.05165, 0.04102, 0.03984], "roughness": 0.1 }, "scattering": 300000.0, "ior": 2.7 },
             "thickness": 1.0,
             "spread": 0.1,
             "size": 0.03,
             "seed": 11
         },
-        "shibuichi": { "source": "Assumed: the gray of copper with a quarter silver", "matter": { "fresh": { "color": [0.2, 0.2, 0.19], "roughness": 0.14 }, "aged": { "color": [0.2, 0.2, 0.19], "roughness": 0.14 }, "scattering": 300000.0, "ior": 2.7 }, "thickness": 1.0, "spread": 0.12, "size": 0.03, "seed": 12 }
+        "shibuichi": {
+            "source": "Assumed: the gray of copper with a quarter silver",
+            "synonyms": ["gray patinated copper"],
+            "matter": { "fresh": { "color": [0.2, 0.2, 0.19], "roughness": 0.14 }, "aged": { "color": [0.2, 0.2, 0.19], "roughness": 0.14 }, "scattering": 300000.0, "ior": 2.7 },
+            "thickness": 1.0,
+            "spread": 0.12,
+            "size": 0.03,
+            "seed": 12
+        }
     },
     "material_alloy": {
         "aluminum": { "metal": "conductor_aluminium", "hardness": 0.28 },
         "brass": { "metal": "conductor_brass_70_30", "hardness": 0.35 },
-        "bronze": { "metal": "conductor_brass_90_10", "hardness": 0.35 },
-        "carbon_steel": { "metal": "conductor_iron", "hardness": 0.5 },
-        "chromium": { "metal": "conductor_chromium", "hardness": 0.85 },
+        "bronze": { "synonyms": ["gunmetal"], "metal": "conductor_brass_90_10", "hardness": 0.35 },
+        "carbon_steel": { "synonyms": ["mild steel", "plate steel"], "metal": "conductor_iron", "hardness": 0.5 },
+        "chromium": { "synonyms": ["chrome plate"], "metal": "conductor_chromium", "hardness": 0.85 },
         "copper": { "metal": "conductor_copper", "hardness": 0.28 },
         "electrum": { "metal": "conductor_gold_silver_50_50", "hardness": 0.28, "synonyms": ["white gold"] },
         "ferritic_steel": { "metal": "conductor_ferritic_steel", "hardness": 0.55 },
         "gold": { "metal": "conductor_gold", "hardness": 0.28 },
-        "iron": { "metal": "conductor_iron", "hardness": 0.45 },
+        "iron": { "synonyms": ["cast iron", "wrought iron"], "metal": "conductor_iron", "hardness": 0.45 },
         "lead": { "metal": "conductor_lead", "hardness": 0.15 },
         "magnesium": { "metal": "conductor_magnesium", "hardness": 0.2 },
         "nickel": { "metal": "conductor_nickel", "hardness": 0.4 },
         "platinum": { "metal": "conductor_platinum", "hardness": 0.43 },
         "red_brass": { "metal": "conductor_brass_85_15", "hardness": 0.33, "synonyms": ["gilding metal", "tombac"] },
-        "rhodium": { "metal": "conductor_rhodium", "hardness": 0.6 },
+        "rhodium": { "synonyms": ["rhodium plate"], "metal": "conductor_rhodium", "hardness": 0.6 },
         "silver": { "metal": "conductor_silver", "hardness": 0.28 },
         "stainless_steel": { "metal": "conductor_austenitic_steel", "hardness": 0.55 },
         "titanium": { "metal": "conductor_titanium_evaporated", "hardness": 0.6 },
@@ -94,6 +104,6 @@
             "chill": 170.0
         },
         "pouring": { "heat": { "temperature": 1830.0 }, "chill": 380.0 },
-        "cherry": { "heat": { "temperature": 1050.0, "ambient": 293.0, "reach": 0.25, "beyond": { "field": { "stage": "field_ramp", "start": [0.1, 0.0, 0.0], "end": [1.1, 0.0, 0.0] } } }, "chill": 60.0 }
+        "cherry": { "synonyms": ["red-hot"], "heat": { "temperature": 1050.0, "ambient": 293.0, "reach": 0.25, "beyond": { "field": { "stage": "field_ramp", "start": [0.1, 0.0, 0.0], "end": [1.1, 0.0, 0.0] } } }, "chill": 60.0 }
     }
 }

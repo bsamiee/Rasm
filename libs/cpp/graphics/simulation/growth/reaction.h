@@ -8,7 +8,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/simulation/followed_rows.h"
+#include "graphics/simulation/fields.h"
 #include "graphics/simulation/world.h"
 #endif
 
@@ -111,8 +111,7 @@ enum { simulation_reaction_quantity_count = simulation_reaction_quantity_distanc
 typedef struct SUBJECT(pattern) simulation_reaction_scene {
     simulation_reaction_parameters parameters;
     uint32_t passing MEANING("1 where a texture named here is written again after the frame it served. Its frames are then solved once, and a time that needs them again is refused");
-    const simulation_body* _Nullable bodies MEANING("What the pattern cannot enter");
-    size_t body_count PARAMETER(parameter_unit_one, 0, simulation_most_bodies, "Bodies given");
+    simulation_body_rows bodies MEANING("What the pattern cannot enter, simulation_most_bodies at most");
     simulation_fields follows MEANING("Fields that shapes and numbers of the bodies follow");
     METAL_OBJECT(MTLTexture) _Nullable raised MEANING("Volume texture of where it starts, once it is first named and again after each period. It adds to what has grown");
     METAL_OBJECT(MTLTexture) _Nullable rates MEANING("Volume texture of the two rates, in place of those of the parameters");

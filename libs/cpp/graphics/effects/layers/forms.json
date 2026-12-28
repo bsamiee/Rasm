@@ -1,1 +1,6 @@
-{ "effect_layer_section": { "smooth": { "edge": 2.5, "roundness": 0.5 }, "round": { "edge": 2.0, "roundness": 0.5 }, "chamfer": { "edge": 1.0, "roundness": 1.0 }, "ogee": { "edge": 2.0, "fillet": 0.5, "roundness": 1.0 } } }
+{
+    "effect_layer_section": { "smooth": { "edge": 2.5, "roundness": 0.5 }, "round": { "edge": 2.0, "roundness": 0.5 }, "chamfer": { "edge": 1.0, "roundness": 1.0 }, "ogee": { "edge": 2.0, "fillet": 0.5, "roundness": 1.0 } },
+    "effect_layer_swell": { "jelly": { "pitch": [78.5, 78.5], "depth": 1.9 } },
+    "effect_layer_brushing": { "satin": { "synonyms": ["brushed metal"], "pitch": [1.7, 25.0], "depth": 0.05, "octaves": { "detail": 1.0, "roughness": 0.5, "lacunarity": 2.0 } } },
+    "effect_layer_beading": { "dew": { "synonyms": ["standing drops"], "size": 18.0, "share": 0.3, "grades": 3, "contact": 1.2217305, "evenness": 0.25 }, "droplets": { "base": "dew", "synonyms": ["condensation"], "share": 0.2, "grades": 4, "contact": 1.3089969, "flow": 1.5, "bare": 1.0, "passing": [0.25, 0.1] } }
+}

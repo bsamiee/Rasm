@@ -20,10 +20,7 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void effect_cloud_placing(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const device uchar* const chain [[buffer(0)]],
-    const device Cloud_row& row [[buffer(1)]],
-    const device Texture_picture* const pictures [[buffer(2)]]) {
+[[kernel]] void effect_cloud_placing(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const chain [[buffer(0)]], const device Cloud_row& row [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const float cells = float(output.get_height());
     const Cloud_grid grid = Cloud_grid::of(row);
@@ -31,7 +28,7 @@
     const float2 pitch = metal::max(grid.pitch(beside, cells), 0.5F * row.spacing);
     const Field_site at(Surface_location{float3(beside + float2(row.placed), 0.0F), float3(pitch.x, 0.0F, 0.0F), float3(0.0F, pitch.y, 0.0F)}, row.time, 0.0F);
     const effect_cloud_deck stated = row.deck;
-    const effect_cloud_deck found = fields_followed(chain, shared_fields(), at, Field_textures{pictures, float2(2.0F * grid.place(float2(1.0F)))}, stated);
+    const effect_cloud_deck found = fields_followed(chain, shared_fields(), at, Field_textures::behind(chain, 2.0F * grid.place(float2(1.0F))), stated);
     output.write(float4(metal::saturate(found.coverage), metal::max(found.base_height, 0.0F), metal::max(found.depth, 1.0F), metal::max(found.matter.water, 0.0F)), pixel);
     output.write(float4(metal::max(found.edge.refinement, 0.0F)), pixel + uint2(output.get_height(), 0U));
 }
@@ -92,6 +89,10 @@
             const shading::Medium<> matter = cloud_medium(rows[here.deck].deck.matter, here.ice);
             const float2 upright = shades.upright(here.deck, level);
             const float beside = shades.pitch(here.deck, level);
+            const auto taken = [&](const float3 from, const float3 toward, const shading::Ray_path path) {
+                const auto between = [&](const float along, const float width) { return clouds(from + toward * along, metal::max(width, clouds.footprint(segment.place))); };
+                return shading::optical_depth(path, Steps<effect_cloud_most_near_steps>(march.near_steps), growth, segment.draw, between);
+            };
             const auto shone = [&](const uint body) {
                 const float3 toward(sight.bodies[body].direction);
                 const Cloud_phase phase = phase_of(here, body);
@@ -100,9 +101,7 @@
                 const metal::float2x4 halves = 2.0F * atmosphere.from_above_and_below(point, sight.bodies[body]);
                 const float4 towns = body == 0U ? 2.0F * atmosphere.shone(point, sight) : float4(0.0F);
                 const auto direct = [&] {
-                    const auto near = [&](const float along, const float width) { return clouds(point + toward * along, metal::max(width, clouds.footprint(segment.place))); };
-                    const float3 beginning = shading::optical_depth({{0.0F, beside}}, Steps<effect_cloud_most_near_steps>(march.near_steps), growth, segment.draw, near);
-                    const float3 through = beginning + shades.before(here.deck, body, point + toward * beside, toward);
+                    const float3 through = taken(point, toward, {{0.0F, beside}}) + shades.before(here.deck, body, point + toward * beside, toward);
                     const float3 beyond(shades.stored(here.deck, body, level).y);
                     const auto beam = [&] {
                         constexpr float grazing = 0.2F;
@@ -122,9 +121,7 @@
             };
             const auto struck = [&](const uint index) {
                 const auto buried = [&](const float3 from, const float3 toward, const float distance) {
-                    const auto between = [&](const float along, const float width) { return clouds(from + toward * along, metal::max(width, clouds.footprint(segment.place))); };
-                    const Steps<effect_cloud_most_near_steps> steps(march.near_steps);
-                    return shading::Optical_depths<>{shading::optical_depth(clouds.path(from, toward, distance), steps, growth, segment.draw, between), float3(metal::min(upright.x, upright.y))};
+                    return shading::Optical_depths<>{taken(from, toward, clouds.path(from, toward, distance)), float3(metal::min(upright.x, upright.y))};
                 };
                 const float2 drawn(golden_sequence(index, draws.x), golden_sequence(index, draws.y));
                 return shading::in_scattering(shading::Light{metal_light(lamps[index])}, phase_of(here, 1U), march.octaves, view, drawn, buried)(here.medium, segment);

@@ -116,8 +116,9 @@ test('reads as dependencies the members uv export lists, and none project.json a
 
 test.for([
     { index: 'serving a release candidate', releases: ['1.2.3rc1'], current: '1.2.3-rc.1' },
+    { index: 'serving the wheel of another system alone', releases: ['1.2.3rc1'], file: 'dist/my_lib-1.2.3rc1-py3-none-manylinux_2_34_x86_64.whl', current: null },
     { index: 'serving nothing', releases: [], current: null },
-])('reads the registry version from the index the lock folder configures, $index', async ({ releases, current }, { workspace, write, lock, member }) => {
+])('reads the registry version from the index the lock folder configures, $index', async ({ releases, file, current }, { workspace, write, lock, member }) => {
     write({ 'nested/proj/wheels/.keep': '' });
     releases.forEach((version) => {
         execFileSync(...write(member('released', { project: { name: 'my-lib', version } })).spawned('uv', ['build', '--wheel', '--quiet', '--out-dir', join(workspace.root, 'nested/proj/wheels')], { cwd: join(workspace.root, 'released') }));
@@ -126,7 +127,7 @@ test.for([
     const tree = new FsTree(workspace.root, false);
     const actions = await Workspace.versionActions(PythonVersionActions, { tree, graph: await workspace.graph(python), project: 'my-lib' });
 
-    await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toHaveProperty('currentVersion', current);
+    await expect(actions.readCurrentVersionFromRegistry(tree, { file })).resolves.toHaveProperty('currentVersion', current);
 });
 
 test('writes the lock of a moved version where UV_FROZEN and UV_LOCKED forbid it', async ({ workspace, write, lock, member }) => {

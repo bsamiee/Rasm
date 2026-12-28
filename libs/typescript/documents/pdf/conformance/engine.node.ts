@@ -1,5 +1,6 @@
-import { Array, Effect, FileSystem, Layer, Match, Option, Path, Predicate, Record, Schema, Stream, String } from 'effect';
-import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
+import { runProcess } from '@rasm/process/run';
+import { Array, Effect, FileSystem, Function, Layer, Match, Option, Path, Predicate, Record, Redacted, Schema, String } from 'effect';
+import { ChildProcessSpawner, CommandLine } from 'effect/process';
 import { binaryPath } from 'kura-pdf';
 import { ConformanceEngine } from '#/conformance/engine';
 import { PdfError } from '#/errors';
@@ -19,35 +20,39 @@ const NodeConformanceEngine = Layer.effect(
     Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const provide = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, yield* ChildProcessSpawner.ChildProcessSpawner);
         const program = yield* Effect.fromOption(Option.fromNullOr(binaryPath()), () => PdfError.of({ _tag: 'Unavailable' }, 'kura binary'));
+        const stagingFailure = Effect.mapError(PdfError.from(FAILED, program));
+        const writeInput = (file: string, bytes: Uint8Array) => fs.writeFile(file, bytes).pipe(Effect.as(file), stagingFailure);
         return Effect.fnUntraced(function* (input, { level, options: { native = {}, ...options }, check, profile, variables = {} }) {
-            const stagingFailure = PdfError.from(FAILED, program);
-            const folder = yield* fs.makeTempDirectoryScoped().pipe(Effect.mapError(stagingFailure));
-            const writeInput = (name: string, bytes: Uint8Array) => fs.writeFile(path.join(folder, name), bytes).pipe(Effect.as(path.join(folder, name)), Effect.mapError(stagingFailure));
+            const folder = yield* stagingFailure(fs.makeTempDirectoryScoped());
             const settings: Record.ReadonlyRecord<string, unknown> = { ...options, ...native, check, ...(profile !== undefined && { profile: new TextEncoder().encode(profile) }) };
             const switches = yield* Effect.forEach(Record.toEntries(settings), ([key, value]) => {
                 const flag = `--${String.kebabCase(key)}`;
                 return Match.value(value).pipe(
-                    Match.withReturnType<Effect.Effect<readonly string[], PdfError>>(),
+                    Match.withReturnType<Effect.Effect<readonly CommandLine.Word[], PdfError>>(),
                     Match.when(true, () => Effect.succeed([flag])),
-                    Match.when(Predicate.isUint8Array, (bytes) => Effect.map(writeInput(key, bytes), (file) => [flag, file])),
-                    Match.when(Predicate.or(Predicate.isString, Predicate.isNumber), (scalar) => Effect.succeed([flag, `${scalar}`])),
-                    Match.when(Predicate.isTupleOfAtLeast(1), (items) => Effect.succeed([flag, items.filter(Predicate.isString).join(',')])),
-                    Match.orElse(() => Effect.succeed([])),
+                    Match.when(Predicate.isUint8Array, (bytes) => Effect.map(writeInput(path.join(folder, key), bytes), (file) => [flag, file])),
+                    Match.whenOr(Predicate.isString, Predicate.isNumber, (scalar) => Effect.succeed([flag, key === 'password' ? Redacted.make(`${scalar}`) : `${scalar}`])),
+                    Match.orElse((items) => Effect.succeed(Array.isArray(items) && items.length > 0 ? [flag, items.filter(Predicate.isString).join(',')] : [])),
                 );
             });
             const output = path.join(folder, 'output.pdf');
-            const args = [...Option.match(level, { onNone: () => [], onSome: (target) => ['--level', target] }), ...switches.flat(), ...Record.collect(variables, (name, value) => ['--var', `${name}=${value}`]).flat(), yield* writeInput('input.pdf', input), ...(check ? [] : [output])];
-            const subject = CommandLine.display([program, ...args]);
-            const runFailure = Effect.mapError(PdfError.from(FAILED, subject));
-            const handle = yield* runFailure(spawner.spawn(ChildProcess.make(program, args, { cwd: folder, stdin: 'ignore' })));
-            const [stdout, stderr, code] = yield* runFailure(Effect.all([handle.stdout.pipe(Stream.decodeText, Stream.mkString), handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitCode], { concurrency: 'unbounded' }));
+            const command = [program, ...Option.toArray(level).flatMap((target) => ['--level', target]), ...switches.flat(), ...Record.collect(variables, (name, value) => ['--var', `${name}=${value}`]).flat(), yield* writeInput(path.join(folder, 'input.pdf'), input), ...(check ? [] : [output])] as const;
+            const runFailure = (cause: unknown) => PdfError.of(FAILED, CommandLine.display(command), cause);
+            const result = yield* runProcess(command, { cwd: folder, accepts: Function.constTrue }).pipe(provide, Effect.mapError(runFailure));
+            const code = result.status._tag === 'Exited' ? result.status.code : yield* runFailure(result.toError());
             const report = yield* Effect.fromOption(
-                Array.findFirst(String.split(stdout, '\n'), (line) => decodeLine(line)),
-                () => PdfError.of({ ...FAILED, code }, subject, stderr),
+                Array.findFirst(result.lines, (line) => decodeLine(line)),
+                () => PdfError.of({ ...FAILED, code }, result.subject, result.stderr),
             );
-            const pdf = yield* runFailure(Effect.when(fs.readFile(output), fs.exists(output)));
+            const pdf = check
+                ? Option.none()
+                : yield* fs.readFile(output).pipe(
+                      Effect.asSome,
+                      Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+                      Effect.mapError(runFailure),
+                  );
             return { ...report, ...Record.getSomes({ pdf }) };
         });
     }),

@@ -344,7 +344,10 @@ private:
     static constexpr constant float seat_depth MEANING("Depth over half its width a particle beds into the one that holds it") = 0.15F;
     static constexpr constant float crowding MEANING("Most of a volume particles fill") = 0.9F;
 
-    static auto corner_exponent(const float roundness) -> float { return 1.0F + metal::mix(M_SQRT2_F, 1.0F, roundness) / roundness; }
+    static constexpr constant float edge_radius
+        MEANING("Radius of the edge two neighboring faces meet in, times the exponent less one, over their distance from the middle, each turned 63.4 degrees from the next") = 3.0776835F;
+
+    static auto corner_exponent(const float roundness) -> float { return 1.0F + metal::mix(edge_radius, 1.0F, roundness) / roundness; }
 
     static auto facet_swell(const float exponent) -> float { return metal::powr(1.0F + 0.5F * float(faces) / (exponent + 1.0F), 1.0F / exponent); }
 

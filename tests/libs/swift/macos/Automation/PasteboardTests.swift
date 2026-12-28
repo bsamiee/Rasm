@@ -13,16 +13,16 @@ internal import UniformTypeIdentifiers
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private func withPasteboard<Value>(_ body: (NSPasteboard.Name) async throws -> Value) async throws -> Value {
-    let name = NSPasteboard.Name(UUID().uuidString)
-    defer { NSPasteboard(name: name).releaseGlobally() }
-    return try await body(name)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    return try await body(board.name)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct PasteboardTests {
     @Test(.temporaryFolder) func whatIsCopiedIsReadBack() async throws {
-        let folder = try TemporaryFolder.current.url
+        let folder = try TemporaryFolder.current.url.resolvingSymlinksInPath()
         let files = try ["first.txt", "second.txt"].map { name in
             let url = folder.appending(component: name, directoryHint: .notDirectory)
             try Data(name.utf8).write(to: url)

@@ -148,32 +148,6 @@ static inline packed_float4 field_time_moved(const field_time timing, const floa
     return found;
 }
 
-// --- [RAMPS]
-
-MEANING("Share of its way a ramp stands at, once what follows past its ends has brought it back") static inline float field_repeat_passed(const field_repeat past, const float share) {
-    switch (past) {
-    case field_repeat_continued:
-        return share;
-    case field_repeat_held:
-        return SCALAR(fmin)(SCALAR(fmax)(share, 0.0F), 1.0F);
-    case field_repeat_repeated:
-        return share - SCALAR(floor)(share);
-    case field_repeat_mirrored:
-        return 1.0F - SCALAR(fabs)(share - 2.0F * SCALAR(floor)(0.5F * share) - 1.0F);
-    }
-    return share;
-}
-
-MEANING("Length and share a ramp measures at a number, as along another field that is the same everywhere") static inline packed_float4 field_ramp_measured(const field_ramp ramp, const float level) {
-    const float across = ramp.end.x - ramp.start.x;
-    const float down = ramp.end.y - ramp.start.y;
-    const float outward = ramp.end.z - ramp.start.z;
-    const float whole = SCALAR(sqrt)(across * across + down * down + outward * outward);
-    const float share = field_repeat_passed(ramp.past, whole > 0.0F ? level / whole : level >= 0.0F ? 1.0F : 0.0F);
-    const packed_float4 found = {ramp.past == field_repeat_continued || whole <= 0.0F ? level : share * whole, share, 0.0F, 0.0F};
-    return found;
-}
-
 // --- [COMBINATIONS]
 
 MEANING("What two numbers make, a comparison turning and a least or a greatest rounding its corner over a width") static inline float field_combination_joined(
@@ -267,22 +241,15 @@ template <typename Read>
         const auto seen = past == field_repeat_held ? ramp_form().averaged(periods.value, blur) : wave_form(mirrored ? 0.5F : 1.0F, 0.0F, mirrored ? 0.5F : 0.0F).averaged(periods.value, blur);
         return beyond_slope(seen.applied(periods));
     };
-    const auto drawn = [&] {
-        const Dual<2> passed = past == field_repeat_continued ? share : cycled();
-        return Field_sample(past == field_repeat_continued || whole <= 0.0F ? level : passed * whole, passed);
-    };
-    const bool still = along != 0U && level.variance == 0.0F && metal::all(level.slope == 0.0F);
-    return still ? Field_sample(float4(field_ramp_measured(*this, level.value))) : drawn();
+    const Dual<2> passed = past == field_repeat_continued ? share : cycled();
+    return Field_sample(past == field_repeat_continued || whole <= 0.0F ? level : passed * whole, passed);
 }
 
 // --- [COMBINATIONS]
 
 inline auto field_combination::rates(const float4 a, const float4 b, const float4 hidden) const -> Joined_rates {
     const auto level = [&](const field_operation by, const float4 width = 0.0F) {
-        return float4(field_combination_joined(by, a.x, b.x, width.x),
-            field_combination_joined(by, a.y, b.y, width.y),
-            field_combination_joined(by, a.z, b.z, width.z),
-            field_combination_joined(by, a.w, b.w, width.w));
+        return lanes_of<4, float>([&](const int lane) { return field_combination_joined(by, a[lane], b[lane], width[lane]); });
     };
     const auto cornered = [&](const field_operation by, const float side) {
         constexpr float normal_mean = 8.0F / M_PI_F;

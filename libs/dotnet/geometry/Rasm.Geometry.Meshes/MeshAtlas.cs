@@ -1,5 +1,7 @@
 using System.ComponentModel;
+using System.Drawing;
 using Rasm.ClangSharp;
+using UnitsNet;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
 namespace Rasm.Geometry.Meshes;
@@ -10,27 +12,28 @@ namespace Rasm.Geometry.Meshes;
 public sealed unsafe class MeshAtlas : IDisposable {
     internal NativeResource Native { get; }
 
-    public mesh_raster Raster { get; }
+    public Size Size { get; }
 
-    public float Pitch { get; }
+    [Description("Width of a texel on the median of the covered area")]
+    public Length Pitch { get; }
 
-    internal MeshAtlas(nint atlas, mesh_raster raster, float pitch) {
+    internal MeshAtlas(nint atlas, Size size, Length pitch) {
         Native = new(atlas, static address => NativeMethods.mesh_atlas_destroy((mesh_atlas*)address));
-        Raster = raster;
+        Size = size;
         Pitch = pitch;
     }
 
     public void Dispose() => Native.Dispose();
 
-    public mesh_window Whole => new() { width = Raster.width, height = Raster.height };
+    public Rectangle Whole => new(Point.Empty, Size);
 
     // --- [BORDERS]
 
     [Description("Texel that holds the surface where it goes on, a row for each texel within reach past a border, with a bit for each of its 8 neighbors that the texel there leads back to")]
     public IO<(ReadOnlyMemory<mesh_continuation> Continuations, ReadOnlyMemory<uint> Mutual)> Continuations(
-        Option<mesh_window> window = default, Option<IProgress<double>> progress = default)
+        Option<Rectangle> window = default, Option<IProgress<double>> progress = default)
         => Native.Walked(progress, (atlas, cancelled, share) => {
-            mesh_window part = window.IfNone(Whole);
+            Rectangle part = window.IfNone(Whole);
             (mesh_continuation[] next, uint[] mutual, nuint[] found) = (Rows<mesh_continuation>(part.Count), Rows<uint>(part.Count), Rows<nuint>(1));
             return Checked(NativeMethods.mesh_atlas_continue((mesh_atlas*)atlas, &part, cancelled, share, First(next), First(mutual), (nuint)next.Length, First(found)), nameof(Continuations))
                 .Map(_ => ((ReadOnlyMemory<mesh_continuation>)next.AsMemory(0, (int)found[0]), (ReadOnlyMemory<uint>)mutual.AsMemory(0, (int)found[0])));
@@ -39,15 +42,15 @@ public sealed unsafe class MeshAtlas : IDisposable {
     // --- [CHANGES]
 
     [Description("Windows to measure again in the second scene, as bodies that differ between the two change nothing beyond the error elsewhere")]
-    public IO<ReadOnlyMemory<mesh_window>> Changes(MeshScene before, MeshScene after, int body, mesh_openness openness, Option<IProgress<double>> progress = default)
-        => Native.Walked(progress, (atlas, cancelled, share) => before.Native.Retained(first => after.Native.Retained(second => Listed<mesh_window>(openness, (rows, capacity, count) => {
-            mesh_openness stated = openness;
+    public IO<ReadOnlyMemory<Rectangle>> Changes(MeshScene before, MeshScene after, int body, MeshOpenness openness, Option<IProgress<double>> progress = default)
+        => Native.Walked(progress, (atlas, cancelled, share) => before.Native.Retained(first => after.Native.Retained(second => Listed<Rectangle>(openness, (rows, capacity, count) => {
+            mesh_openness stated = openness.Parameters();
             return NativeMethods.mesh_openness_changes_find(
                 (mesh_atlas*)atlas, (mesh_scene*)first, (mesh_scene*)second, (uint)body, &stated, cancelled, share, rows, capacity, count);
         }))));
 
     [Description("Windows in which the water on a body differs between two drainages by more than a thousandth")]
-    public IO<ReadOnlyMemory<mesh_window>> Changes(MeshDrainage before, MeshDrainage after, int body, Option<IProgress<double>> progress = default)
-        => Native.Walked(progress, (atlas, cancelled, share) => before.Native.Retained(first => after.Native.Retained(second => Listed<mesh_window>(nameof(MeshDrainage), (rows, capacity, count) =>
+    public IO<ReadOnlyMemory<Rectangle>> Changes(MeshDrainage before, MeshDrainage after, int body, Option<IProgress<double>> progress = default)
+        => Native.Walked(progress, (atlas, cancelled, share) => before.Native.Retained(first => after.Native.Retained(second => Listed<Rectangle>(nameof(MeshDrainage), (rows, capacity, count) =>
             NativeMethods.mesh_drainage_changes_find((mesh_atlas*)atlas, (mesh_drainage*)first, (mesh_drainage*)second, (uint)body, cancelled, share, rows, capacity, count)))));
 }

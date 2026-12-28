@@ -1,16 +1,17 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import Encoding
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct AuroraCurtains: ComputeEffect {
-    @MemberwiseInit(.public) public struct Current: Sendable {
-        @Init(label: "_") public var electrons: any MTLTexture
-        public var energy: (any MTLTexture)? = nil
+@DefaultedCodable @MemberwiseInit(.public) public struct AuroraCurtains: ComputeEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Current: Sendable {
+        @Init(label: "_") public var electrons: FieldPicture
+        public var energy: FieldPicture? = nil
         @Init(label: "over") public var ground: CGRect
     }
 
@@ -53,7 +54,8 @@ public import ShadingLayout
         let linear = shading_color_encoding()
         let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: linear, of: frame, into: &graph).picture }
         let target = try graph.effectTexture(like: textures.destination, format: .rgba16Float, label: "Effects.Aurora")
-        let given: [effect_aurora_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: scene.depth.map { .texture($0) }]
+        let seen = try scene.pictures(over: textures, in: frame, into: &graph)
+        let given: [effect_aurora_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }]
         _ = try graph.encode(plan(seen: scene.views(of: target).seen, at: frame.context.time, reading: given, writing: [.picture: .texture(target)]))
         try textures.present(target, as: metal_pixel_encoding(encoding: linear, alpha: .premultiplied), in: frame, into: &graph)
     }
@@ -61,8 +63,12 @@ public import ShadingLayout
     public func plan(
         seen view: shading_camera_view, at time: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_aurora_role: Pass.Plan.Resource?] = [:], writing: [effect_aurora_role: Pass.Plan.Resource],
         encoding: shading_color_encoding = shading_color_encoding()
-    ) -> Pass.Plan {
-        let own: [effect_aurora_role: Pass.Plan.Resource?] = [.current: current.map { .texture($0.electrons) }, .energy: current?.energy.map { .texture($0) }]
+    ) throws(RenderingError) -> Pass.Plan {
+        let device = writing.values.lazy.compactMap(\.texture).first?.device
+        let stated: [effect_aurora_role: FieldPicture?] = [.current: current?.electrons, .energy: current?.energy]
+        let own = try stated.mapValues { picture throws(RenderingError) in
+            try picture.map { picture throws(RenderingError) in Pass.Plan.Resource.texture(try picture.holding(.data).texture(on: device)) }
+        }
         let reading = own.merging(given) { own, given in given ?? own }
         return Pass.Plan(size: size, reading: reading, writing: writing, library: .bundle(EffectLibrary.bundle)) { [self] request, storage, bytes, refusal in
             way.map(\.held).withUnsafeBufferPointer { places in

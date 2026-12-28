@@ -169,7 +169,7 @@ auto unit(auto way) -> decltype(way) {
 
 auto packed(simd_float3 held) -> packed_float3 { return {held.x, held.y, held.z}; }
 
-auto placed(packed_float3 held) -> simd_float3 { return simd_make_float3(held.x, held.y, held.z); }
+auto unpacked(packed_float3 held) -> simd_float3 { return simd_make_float3(held.x, held.y, held.z); }
 
 auto within_degrees(std::span<const Knot> knots, float at) -> float {
     const auto above = std::ranges::upper_bound(knots, at, {}, &Knot::at);
@@ -255,7 +255,7 @@ auto faces_of(const Light_weights& light, std::span<const float> facings) -> std
         const auto across = simd_make_float2(along(index % side), -along(index / side));
         const auto squared = simd_length_squared(across);
         const auto color = simd_make_float3(texel[0], texel[1], texel[2]);
-        return Facing{.way = simd_make_float3(2.0F * across, 1.0F - squared) / (1.0F + squared), .color = color, .light = simd_dot(color, placed(light.rgb)), .weight = texel[3] / total};
+        return Facing{.way = simd_make_float3(2.0F * across, 1.0F - squared) / (1.0F + squared), .color = color, .light = simd_dot(color, unpacked(light.rgb)), .weight = texel[3] / total};
     }) | std::ranges::to<std::vector>();
     const auto mean = weighed(faces, &Facing::light);
     return faces | std::views::transform([mean](Facing face) {
@@ -353,7 +353,7 @@ auto joined(const Way& picture, const Shaded& shape) -> Way {
 // --- [WARMTH]
 
 auto chromaticity(const metal_packed_float3x3& to_xyz, simd_float4 color) -> simd_float2 {
-    const simd_float3 mixed = color.x * placed(to_xyz.c0) + color.y * placed(to_xyz.c1) + color.z * placed(to_xyz.c2);
+    const simd_float3 mixed = color.x * unpacked(to_xyz.c0) + color.y * unpacked(to_xyz.c1) + color.z * unpacked(to_xyz.c2);
     const auto total = simd_dot(mixed, simd_make_float3(1.0F, 15.0F, 3.0F));
     return simd_make_float2(over(4.0F * mixed.x, total), over(6.0F * mixed.y, total));
 }
@@ -526,7 +526,7 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
         };
         return kept || held == Resource::none ? held : cut();
     };
-    const auto steadied = [&](imaging_light_role role, std::uint32_t pair, const scheduling_resource& content, std::invocable<const scheduling_resource&> auto made) {
+    const auto steadied = [&](imaging_light_role role, std::uint32_t pair, const scheduling_resource& content, std::invocable<const scheduling_resource&> auto made) -> void {
         const auto finished = as_role(role, content);
         const Imaging_followed following{
             .elapsed = lighting.elapsed,
@@ -536,7 +536,7 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
             .most = std::numeric_limits<float>::max(),
             .picture = role == imaging_light_role_facings ? 1U : 0U
         };
-        return lighting.settling > 0.0F ? followed(plan, std::invoke(made, content), finished, pair, following) : std::invoke(made, finished);
+        plan.deliver(role, lighting.settling > 0.0F ? followed(plan, std::invoke(made, content), finished, pair, following) : std::invoke(made, finished));
     };
     const auto scene = small(imaging_light_role_scene, scheduling_format_rgba16_float);
     const auto subject = small(imaging_light_role_subject, scheduling_format_r16_float);
@@ -551,9 +551,12 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
         const auto ranks = ranked(plan, {.pictures = {.picture = scene, .selection = subject}, .reading = light_alone}, pixels, wanted, rank_table(wanted));
         const auto slopes = plan.run({.function = "imaging_light_slopes"}, plane(scheduling_format_rgba16_float, width, height), {.resources = {present}, .records = {record}});
         const std::span all{rows};
-        const auto table = measured_rows(plan, {.picture = scene, .ranks = ranks, .selection = subject}, all.first(imaging_light_row_present), plan.result(content));
-        measured_rows(plan, {.picture = present, .selection = subject}, all.subspan(imaging_light_row_present, 2U), table, imaging_light_row_present);
-        return measured_rows(plan, {.picture = slopes, .selection = subject}, all.last(1U), table, imaging_light_row_slopes);
+        const auto taken = [&](const Measured_pictures& pictures, Resource table, std::uint32_t first, std::uint32_t count) {
+            return measured_rows(plan, pictures, all.subspan(first, count), table, first);
+        };
+        const auto lit = taken({.picture = scene, .ranks = ranks, .selection = subject}, plan.result(content), 0U, imaging_light_row_present);
+        const auto standing = taken({.picture = present, .selection = subject}, lit, imaging_light_row_present, 2U);
+        return taken({.picture = slopes, .selection = subject}, standing, imaging_light_row_slopes, 1U);
     };
     const auto facings = [&](const scheduling_resource& content) {
         const auto shape = [&](imaging_light_role role) { return plan.supplied(role, plane(scheduling_format_any, 0U, 0U)); };

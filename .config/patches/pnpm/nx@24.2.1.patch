@@ -418,25 +418,32 @@ diff --git a/dist/src/tasks-runner/create-task-graph.js b/dist/src/tasks-runner/
      }
      processTask(task, projectUsedToDeriveDependencies, configuration, overrides) {
          const seenKey = `${task.id}-${projectUsedToDeriveDependencies}`;
-@@ -123,7 +126,7 @@
+@@ -120,10 +123,14 @@
+         }
+         return matchedTask;
+     }
++    #resolveDependencyConfiguration(project, { target, configuration }, inherited) {
++        const platforms = project.data.targets[target].metadata?.configurations?.[inherited]?.platforms;
++        return this.resolveConfiguration(project, target, configuration ?? (platforms?.length && !platforms.includes(process.platform) ? undefined : inherited));
++    }
      processTasksForSingleProject(task, projectName, dependencyConfig, configuration, taskOverrides, overrides) {
          const selfProject = this.projectGraph.nodes[projectName];
          if ((0, project_graph_utils_1.projectHasTarget)(selfProject, dependencyConfig.target)) {
 -            const resolvedConfiguration = this.resolveConfiguration(selfProject, dependencyConfig.target, configuration);
-+            const resolvedConfiguration = this.resolveConfiguration(selfProject, dependencyConfig.target, dependencyConfig.configuration ?? configuration);
++            const resolvedConfiguration = this.#resolveDependencyConfiguration(selfProject, dependencyConfig, configuration);
              const selfTaskId = (0, utils_1.createTaskId)(selfProject.name, dependencyConfig.target, resolvedConfiguration);
              if (!this.tasks[selfTaskId]) {
                  const newTask = this.createTask(selfTaskId, selfProject, dependencyConfig.target, resolvedConfiguration, taskOverrides);
-@@ -155,7 +158,7 @@
+@@ -155,7 +162,7 @@
              if (!depProject)
                  continue;
              if ((0, project_graph_utils_1.projectHasTarget)(depProject, dependencyConfig.target)) {
 -                const resolvedConfiguration = this.resolveConfiguration(depProject, dependencyConfig.target, configuration);
-+                const resolvedConfiguration = this.resolveConfiguration(depProject, dependencyConfig.target, dependencyConfig.configuration ?? configuration);
++                const resolvedConfiguration = this.#resolveDependencyConfiguration(depProject, dependencyConfig, configuration);
                  const depTargetId = (0, utils_1.createTaskId)(depProject.name, dependencyConfig.target, resolvedConfiguration);
                  const depTargetConfiguration = this.projectGraph.nodes[depProject.name].data.targets?.[dependencyConfig.target];
                  if (task.id !== depTargetId) {
-@@ -230,6 +233,7 @@
+@@ -230,6 +237,7 @@
              outputs: (0, utils_1.getOutputs)(this.projectGraph.nodes, qualifiedTarget, interpolatedOverrides),
              cache: targetConfiguration.cache ?? false,
              parallelism: targetConfiguration.parallelism ?? true,
@@ -444,7 +451,7 @@ diff --git a/dist/src/tasks-runner/create-task-graph.js b/dist/src/tasks-runner/
              continuous: targetConfiguration.continuous ?? false,
              ultracache: targetConfiguration.ultracache,
          };
-@@ -247,12 +251,15 @@
+@@ -247,12 +255,15 @@
  }
  exports.ProcessTasks = ProcessTasks;
  function createTaskGraph(projectGraph, extraTargetDependencies, projectNames, targets, configuration, overrides, excludeTaskDependencies = false) {
@@ -462,7 +469,7 @@ diff --git a/dist/src/tasks-runner/create-task-graph.js b/dist/src/tasks-runner/
 +    return { taskGraph, initiatingTaskIds, dependencyOverrides: p.dependencyOverrides };
  }
  /**
-@@ -287,13 +294,14 @@
+@@ -287,13 +298,14 @@
      return { ...pruned, tasks };
  }
  function buildTaskGraph(p, projectNames, targets, configuration, overrides, excludeTaskDependencies) {

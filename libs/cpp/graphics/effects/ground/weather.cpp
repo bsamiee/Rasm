@@ -66,27 +66,21 @@ auto settling(const shading_weather_spell& spell) -> effect_ground_spell {
     };
 }
 
-auto frame_of(const effect_ground_weather_scene& scene, std::span<const shading_weather_spell> spells, const Seen_scene& seen) -> effect_ground_weather_frame {
+auto frame_of(effect_ground_weather_scene scene, std::span<const shading_weather_spell> spells, const Seen_scene& seen) -> effect_ground_weather_frame {
     constexpr auto rings_repeat = 4096.0;
     constexpr auto ruffling = 5.0e-4F;
     const auto spell = prevailing(spells);
     const auto approach = shading_weather_slant(spell.wind, spell.fall, reference_height);
+    scene.storm.count = static_cast<std::uint32_t>(spells.size());
+    scene.view = seen.view;
+    scene.whole = seen.seen;
     return {
-        .surroundings = scene.surroundings,
-        .view = seen.view,
-        .seen = seen.seen,
-        .shelter = scene.shelter,
-        .ground = scene.ground,
-        .light = scene.light,
+        .scene = scene,
         .fall = spell.fall,
         .slant = approach.slant,
         .spread = approach.spread,
         .waves = ruffling * std::hypot(spell.wind.velocity.x, spell.wind.velocity.z),
-        .level = scene.level,
-        .moment = wrapped(scene.time, rings_repeat),
-        .spells = static_cast<std::uint32_t>(spells.size()),
-        .steps = scene.steps,
-        .encoding = scene.encoding
+        .moment = wrapped(scene.time, rings_repeat)
     };
 }
 
@@ -131,7 +125,7 @@ auto planned(const effect_ground_weather_scene& scene, const scheduling_request&
                 .records = {Record{frame_of(scene, spells, seen)}, Record{settled}},
                 .handles =
                     {{.record = 0U,
-                        .offset = offsetof(effect_ground_weather_frame, surroundings) + offsetof(metal_environment, radiance),
+                        .offset = offsetof(effect_ground_weather_scene, surroundings) + offsetof(metal_environment, radiance),
                         .texture = given_whole(plan, effect_ground_weather_role_surroundings)}},
                 .reach = {Reach{}, around(normals == Resource::none ? 1U : 0U), Reach{}, Reach{}, Reach{}, Reach{}, Reach{}, everywhere, everywhere}});
         return plan;

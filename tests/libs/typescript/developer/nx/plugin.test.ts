@@ -4,13 +4,14 @@ import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, posix, resolve } from 'node:path';
 import process, { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DependencyType, type NxPlugin, parseJson, type TargetConfiguration } from '@nx/devkit';
+import { DependencyType, type NxPlugin, parseJson, type ProjectGraph, type TargetConfiguration } from '@nx/devkit';
 import manifest from '@rasm/nx/package.json' with { type: 'json' };
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { API } from '@typescript/native/sync';
 import { Cause, Effect, Formatter, MutableRef, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect, vi } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -615,6 +616,22 @@ describe('inferred projects', () => {
         const running = await inferred(plugin, workspace.root, 'app/package.json');
 
         expect([stopped, running]).toStrictEqual([undefined, {}]);
+    });
+
+    it('inherit a configuration only where it runs, keeping any configuration the command or dependency names', () => {
+        const configurations = { native: {}, release: {}, asan: {}, debug: {} };
+        const elsewhere = NxWorkspace.Platform.literals.filter((platform) => platform !== process.platform);
+        const build = { executor: 'nx:noop', defaultConfiguration: 'native', configurations, metadata: { configurations: { release: { platforms: elsewhere }, asan: { platforms: [process.platform] } } } };
+        const pack = { executor: 'nx:noop', configurations, dependsOn: ['build', '^build'] };
+        const test = { executor: 'nx:noop', configurations, dependsOn: [{ target: 'build', projects: ['core'], configuration: 'release' }] };
+        const graph: ProjectGraph = { nodes: { app: { name: 'app', type: 'app', data: { root: 'app', targets: { build, pack, test } } }, core: { name: 'core', type: 'lib', data: { root: 'core', targets: { build } } } }, dependencies: { app: [{ type: DependencyType.static, source: 'app', target: 'core' }], core: [] } };
+        const tasks = (target: string, configuration: string) => Record.keys(createTaskGraph(graph, {}, ['app'], [target], configuration, {}).tasks).toSorted();
+
+        expect(tasks('pack', 'release')).toStrictEqual(['app:build:native', 'app:pack:release', 'core:build:native']);
+        expect(tasks('pack', 'asan')).toStrictEqual(['app:build:asan', 'app:pack:asan', 'core:build:asan']);
+        expect(tasks('pack', 'debug')).toStrictEqual(['app:build:debug', 'app:pack:debug', 'core:build:debug']);
+        expect(tasks('build', 'release')).toStrictEqual(['app:build:release']);
+        expect(tasks('test', 'asan')).toStrictEqual(['app:test:asan', 'core:build:release']);
     });
 
     it('keep the rows other systems run uncached and without inputs, and release a project where its release rows run', async ({ workspace }) => {

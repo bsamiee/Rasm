@@ -23,6 +23,7 @@
     "dependencies": {
         "@cloudflare/config": "catalog:",
         "@cloudflare/runtime-types": "catalog:",
+        "@rasm/files": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:",

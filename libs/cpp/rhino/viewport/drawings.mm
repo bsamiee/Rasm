@@ -341,6 +341,20 @@ auto make_pen(const rhino_pen& pen) -> std::expected<std::unique_ptr<CRhinoDispl
     });
 }
 
+auto draw_annotation(CRhinoDisplayPipeline& pipeline, ON_Annotation& drawn, rhino_color color, float thickness, std::optional<CRhinoCacheHandle&> cache) -> std::expected<void, values::Rhino_error> {
+    return build_from([&](const CRhinoDisplayEngine&, const auto& pen) { draw_annotation_with_pen(pipeline, &drawn, *pen, cache ? &*cache : nullptr); },
+        present(pipeline.Engine(), values::Rhino_error::declined),
+        values::positive(thickness).and_then([&](double) {
+            return make_pen(
+                {.color = color,
+                    .thickness_space = std::to_underlying(ON::coordinate_system::screen_cs),
+                    .pattern_scale = 1.0F,
+                    .thickness = thickness,
+                    .taper_thickness = -1.0F,
+                    .end_thickness = -1.0F});
+        }));
+}
+
 auto add_drawing(Displays& displays, const rhino_drawing& drawing) -> std::expected<rhino_handle, values::Rhino_error> {
     return displays.drawings.add([&] {
         return values::visit_enumerator(drawing.kind,
@@ -420,7 +434,7 @@ auto draw_preview(CRhinoDisplayPipeline& target, const rhino_preview& preview, c
     });
 }
 
-auto draw_annotation(CRhinoDisplayPipeline& target, const ON_Annotation& stated, const rhino_annotation_preview& settings, rhino_color color) -> std::expected<void, values::Rhino_error> {
+auto preview_annotation(CRhinoDisplayPipeline& target, const ON_Annotation& stated, const rhino_annotation_preview& settings, rhino_color color) -> std::expected<void, values::Rhino_error> {
     const std::unique_ptr<ON_Geometry> held{stated.Duplicate()};
     const auto size = [&](ON_Annotation& drawn) {
         const auto* const document = target.GeometrySource();
@@ -431,21 +445,9 @@ auto draw_annotation(CRhinoDisplayPipeline& target, const ON_Annotation& stated,
             });
         });
     };
-    return build_from(
-        [&](ON_Annotation& drawn, const CRhinoDisplayEngine&, const auto& pen) {
-            return (settings.height == 0.0 ? all<values::Rhino_error>() : size(drawn)).transform([&] { draw_annotation_with_pen(target, &drawn, *pen, nullptr); });
-        },
-        present(ON_Annotation::Cast(held.get()), values::Rhino_error::out_of_memory),
-        present(target.Engine(), values::Rhino_error::declined),
-        values::positive(settings.thickness).and_then([&](double) {
-            return make_pen(
-                {.color = color,
-                    .thickness_space = std::to_underlying(ON::coordinate_system::screen_cs),
-                    .pattern_scale = 1.0F,
-                    .thickness = settings.thickness,
-                    .taper_thickness = -1.0F,
-                    .end_thickness = -1.0F});
-        }));
+    return present(ON_Annotation::Cast(held.get()), values::Rhino_error::out_of_memory).and_then([&](ON_Annotation& drawn) {
+        return (settings.height == 0.0 ? all<values::Rhino_error>() : size(drawn)).and_then([&] { return draw_annotation(target, drawn, color, settings.thickness); });
+    });
 }
 
 auto outlined(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, values::Rhino_error> {
@@ -480,7 +482,7 @@ extern "C" rhino_status rhino_preview_draw(CRhinoDisplayPipeline* pipeline, cons
                 [&](magic_enum::enum_constant<rhino_preview_kind_annotation>) {
                     return present(described.geometry, values::Rhino_error::invalid)
                         .and_then([](const ON_Geometry& subject) static { return present(ON_Annotation::Cast(&subject), values::Rhino_error::unsupported); })
-                        .and_then([&](const ON_Annotation& stated) { return draw_annotation(target, stated, described.data.annotation, described.color); });
+                        .and_then([&](const ON_Annotation& stated) { return preview_annotation(target, stated, described.data.annotation, described.color); });
                 }
             });
     }),

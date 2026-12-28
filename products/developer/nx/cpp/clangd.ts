@@ -7,10 +7,11 @@ import { hashFile, hashObject } from '@nx/devkit/internal';
 import { CompilerCache } from '@rasm/compilation/compiler-cache';
 import { Includes } from '@rasm/compilation/includes';
 import { NxError } from '@rasm/nx/errors';
+import { ExecutorCommand } from '@rasm/nx/executor-command';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { inheritProcess } from '@rasm/process/inheritance';
+import { inheritProcess } from '@rasm/process/inherit';
 import { runProcess } from '@rasm/process/run';
-import { Array, type Cause, Duration, Effect, FileSystem, Match, MutableRef, Option, Pool, Predicate, Pull, Queue, Schema, ScopedCache, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, type Cause, Duration, Effect, FileSystem, MutableRef, Option, Pool, Predicate, Pull, Queue, Schema, ScopedCache, Stream, String, Struct, UndefinedOr } from 'effect';
 import { ChildProcess } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -21,8 +22,6 @@ const CONTENT_LENGTH = /^content-length:\s*(?<length>\d+)/imv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Source = Struct.Record(['directory', 'file'], Schema.String);
-const Commands = Schema.fromJsonString(Schema.Array(Schema.Union([Schema.Struct({ ...Source, arguments: Schema.NonEmptyArray(Schema.String) }), Schema.Struct({ ...Source, command: Schema.String })])));
 const Dependencies = Schema.Struct({ 'file-deps': Schema.Array(Schema.String) });
 const Scan = Schema.fromJsonString(Schema.Struct({ modules: Schema.Array(Dependencies), 'translation-units': Schema.NonEmptyArray(Schema.Struct({ commands: Schema.NonEmptyArray(Dependencies) })) }));
 const Position = Schema.Struct({ start: Schema.Struct({ line: Schema.Int, character: Schema.Int }) });
@@ -49,6 +48,7 @@ const Published = Schema.fromJsonString(
 
 const decodePublished = Schema.decodeUnknownOption(Published);
 const decodeScan = Schema.decodeEffect(Scan);
+const ambiguous = (command: string) => (process.platform === 'win32' ? /['\\]|""/v.test(command) : /[\t\n\r]|\\$|[A-Za-z]:\\/v.test(command) || (command.includes('"') && /\\[^"$\\`]/v.test(command)));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const framed = (method: string, params: object, id?: number) => {
     const body = encodeJson({ jsonrpc: '2.0', method, params, ...(id !== undefined && { id }) });
@@ -76,25 +76,34 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
     const normalized = (word: string) => word.split(workspace);
     const driver = [import.meta.url, import.meta.resolve('@rasm/compilation/includes')].map((url) => hashFile(fileURLToPath(url)));
     const identity = [driver, stdout, [...Includes.environment, 'CMAKE_SYSTEM_ENVIRONMENT_ID', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'].map((name) => UndefinedOr.map(process.env[name], normalized))];
-    const entries = yield* UndefinedOr.match(database, { onUndefined: () => Effect.succeed([]), onDefined: (path) => NxWorkspace.decodeFile(Commands, path, { root }) });
-    const commands = Map.groupBy(entries, ({ directory, file }) => located(resolve(root, directory, file)));
+    const entries = yield* UndefinedOr.match(database, {
+        onUndefined: () => Effect.succeed([]),
+        onDefined: (path) => {
+            const file = resolve(root, path);
+            const folder = dirname(file);
+            return Effect.map(NxWorkspace.decodeFile(Includes.Database, file), (rows) => rows.map((row) => ({ ...row, directory: resolve(folder, row.directory) })));
+        },
+    });
+    const commands = Map.groupBy(entries, ({ directory, file }) => located(resolve(directory, file)));
+    const parser = yield* Effect.cached(ExecutorCommand.parse);
+    const invocationOf = Effect.fnUntraced(function* (row: (typeof entries)[number]) {
+        const { command, directory } = row;
+        const parsed = () => (command === undefined || ambiguous(command) ? Effect.succeedNone : Effect.map(parser, (parse) => parse(command)));
+        const flags = row.arguments === undefined ? yield* parsed() : Option.some(row.arguments);
+        return Option.map(flags, (words) => ({ directory, flags: words }));
+    });
     const shaders = commands.keys().filter((file) => extname(file) === '.metal');
     const compiler = yield* Effect.cached(Effect.map(runProcess(['clang', '-print-prog-name=clang'], { cwd: root }), (result) => result.stdout.trim()));
     const standalone = Effect.fnUntraced(function* (file: string, config?: string) {
         const text = yield* UndefinedOr.match(config, { onUndefined: () => Effect.succeed(''), onDefined: (path) => fs.readFileString(join(root, path)) });
         const flags = Array.fromIterable(String.linesIterator(text)).map(String.trim).filter(String.isNonEmpty);
-        return { directory: dirname(join(root, config ?? file)), flags: [yield* compiler, ...flags, '-c', join(root, file)] };
+        return { directory: dirname(join(root, config ?? file)), flags: [yield* compiler, ...flags, '-c', join(root, file)] as const };
     });
     const scan = Effect.fnUntraced(function* (directory: string, flags: readonly string[]) {
         const result = yield* runProcess(['nice', 'clang-scan-deps', '-j', '1', '-format=experimental-full', '--', ...flags], { cwd: directory });
         const report = yield* decodeScan(result.stdout);
-        const inputs = [...report.modules, ...report['translation-units'].flatMap(Struct.get('commands'))];
-        return Array.dedupe(
-            inputs
-                .flatMap(Struct.get('file-deps'))
-                .filter((path) => !NxWorkspace.isStorePath(path))
-                .map((path) => located(resolve(directory, path))),
-        );
+        const inputs = [...report.modules, ...report['translation-units'].flatMap(Struct.get('commands'))].flatMap(Struct.get('file-deps'));
+        return Array.dedupe([...inputs, ...Includes.inputs(flags)].filter((path) => !NxWorkspace.isStorePath(path)).map((path) => located(resolve(directory, path))));
     }, Effect.option);
 
     const openWorker = Effect.fnUntraced(function* (directory: string | undefined) {
@@ -158,18 +167,7 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
             const config = UndefinedOr.match(rows, { onUndefined: () => configs.find((path) => basename(path) === 'compile_flags.txt'), onDefined: () => database });
             const invocation = yield* UndefinedOr.match(rows, {
                 onUndefined: () => Effect.when(standalone(file, config), Effect.succeed(config !== undefined || database === undefined)).pipe(Effect.orElseSucceed(() => Option.none())),
-                onDefined: (candidates) =>
-                    Option.liftPredicate(candidates, Predicate.isTupleOf(1)).pipe(
-                        Option.map(([row]) =>
-                            Match.value(row).pipe(
-                                Match.when({ command: Match.string }, ({ command }) => Includes.parse(command)),
-                                Match.orElse((entry) => Effect.succeed(entry.arguments)),
-                                Effect.map((flags: readonly string[]) => ({ directory: resolve(root, row.directory), flags })),
-                            ),
-                        ),
-                        Effect.transposeOption,
-                        Effect.orElseSucceed(() => Option.none()),
-                    ),
+                onDefined: (candidates) => (Predicate.isTupleOf(candidates, 1) ? invocationOf(candidates[0]) : Effect.succeedNone),
             });
             const read = diagnosed(file, config);
             const report = yield* Option.match(invocation, {

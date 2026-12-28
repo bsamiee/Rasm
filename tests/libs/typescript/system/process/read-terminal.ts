@@ -1,4 +1,4 @@
-import { inheritProcess } from '@rasm/process/inheritance';
+import { inheritProcess } from '@rasm/process/inherit';
 import { main } from '@rasm/process/main.node';
 import { runProcess } from '@rasm/process/run';
 import { Console, Effect, Stream } from 'effect';

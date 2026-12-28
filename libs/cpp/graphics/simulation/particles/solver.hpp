@@ -9,7 +9,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/simulation/followed_rows.hpp"
+#include "graphics/simulation/fields.hpp"
 #include "solver.h"
 
 #pragma clang assume_nonnull begin

@@ -23,23 +23,23 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
     public static Seq<MaterialProperty> All { get; } = toSeq(SurfaceMeasure.Items).Bind(static measure => measure.Properties).Strict();
 
     public Vector3 Up { get; init; } = Vector3.UnitZ;
-    public float Reach { get; init; } = 10f;
-    public float Gap { get; init; } = 0.002f;
-    public float Crease { get; init; } = float.Pi / 6f;
-    public Option<Seq<float>> Radii { get; init; }
-    public mesh_openness Sky { get; init; } = new() { spread = float.Pi / 2f, error = 0.02f };
-    public mesh_thickness Depth { get; init; } = new() { spread = float.Pi / 6f, reach = 1f, error = 0.05f };
-    public mesh_rain Rain { get; init; } = new() { gusts = 0.1f, spacing = 0.01f, cling = 0.35f, splash = 0.2f, rebound = 0.3f };
+    public UnitsNet.Length Reach { get; init; } = UnitsNet.Length.FromMeters(10d);
+    public UnitsNet.Length Gap { get; init; } = UnitsNet.Length.FromMillimeters(2d);
+    public UnitsNet.Angle Crease { get; init; } = UnitsNet.Angle.FromDegrees(30d);
+    public Option<Seq<UnitsNet.Length>> Radii { get; init; }
+    public MeshOpenness Sky { get; init; } = MeshOpenness.Default;
+    public MeshThickness Depth { get; init; } = MeshThickness.Default;
+    public MeshRain Rain { get; init; } = MeshRain.Default;
 
-    [Description("Width in meters of the smallest thing whose effect counts. Places are measured no farther apart, and closer where a value changes")]
-    public float Detail { get; init; }
+    [Description("Width of the smallest thing whose effect counts. Places are measured no farther apart, and closer where a value changes")]
+    public UnitsNet.Length Detail { get; init; }
 
     public UInt128 Digest => ContentKeys.Of(nameof(SurfaceMeasures), hash => hash
-        .Bytes(MemoryMarshal.AsBytes<float>([Up.X, Up.Y, Up.Z, Reach, Gap, Crease, Detail]))
-        .Bytes(MemoryMarshal.AsBytes<float>([.. Radii.IfNone([])]))
-        .Bytes(MemoryMarshal.AsBytes<mesh_openness>([Sky]))
-        .Bytes(MemoryMarshal.AsBytes<mesh_thickness>([Depth]))
-        .Bytes(MemoryMarshal.AsBytes<mesh_rain>([Rain])));
+        .Bytes(MemoryMarshal.AsBytes<float>([Up.X, Up.Y, Up.Z, (float)Reach.Meters, (float)Gap.Meters, (float)Crease.Radians, (float)Detail.Meters]))
+        .Bytes(MemoryMarshal.AsBytes<float>([.. Radii.IfNone([]).Map(static radius => (float)radius.Meters)]))
+        .Bytes(MemoryMarshal.AsBytes<mesh_openness>([Sky.Parameters()]))
+        .Bytes(MemoryMarshal.AsBytes<mesh_thickness>([Depth.Parameters()]))
+        .Bytes(MemoryMarshal.AsBytes<mesh_rain>([Rain.Parameters()])));
 
     [Description("Properties a design reads from an object: those that weather it, and whatever its controls follow. Measure at least these")]
     public static Seq<MaterialProperty> Reads(MaterialDesign design)
@@ -50,28 +50,28 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
 
     [Description("How far a measured value may be off, 0 for one that is exact")]
     public float Error(MaterialProperty property) => property switch {
-        MaterialProperty.Sky or MaterialProperty.Visibility => Sky.error,
-        MaterialProperty.Contact or MaterialProperty.ContactHeight => Gap,
+        MaterialProperty.Sky or MaterialProperty.Visibility => Sky.Error,
+        MaterialProperty.Contact or MaterialProperty.ContactHeight => (float)Gap.Meters,
         MaterialProperty.Rain or MaterialProperty.Splash or MaterialProperty.Flow => 0.0005f,
         _ => 0f,
     };
 
     [Description("Rain followed once over a scene, for Over to share between its bodies. None where no property asks for water")]
     public IO<Option<MeshDrainage>> Drained(MeshScene scene)
-        => SurfaceMeasure.Water.Properties.Exists(Asks) ? scene.Drainage(Rain with { up = Up }).Map(static found => Some(found)) : IO.pure(Option<MeshDrainage>.None);
+        => SurfaceMeasure.Water.Properties.Exists(Asks) ? scene.Drainage(Rain with { Up = Up }).Map(static found => Some(found)) : IO.pure(Option<MeshDrainage>.None);
 
     [Description("Measures one body under a window of its atlas, the whole where none is given, to be laid on what was measured of the rest. A drainage followed once over the scene serves every window and every body")]
-    public IO<MeasuredSurface> Over(MeshScene scene, int body, MeshAtlas atlas, Option<mesh_window> window = default, Option<MeshDrainage> drainage = default)
+    public IO<MeasuredSurface> Over(MeshScene scene, int body, MeshAtlas atlas, Option<Rectangle> window = default, Option<MeshDrainage> drainage = default)
         => from known in IO.lift(Fault.Unless(Properties.ForAll(static property => All.Exists(held => held == property)),
                ImagingReason.Missing, Properties))
            let part = window.IfNone(atlas.Whole)
-           from extent in IO.lift(PixelExtent.Validated((int)atlas.Raster.width, (int)atlas.Raster.height))
-           from size in IO.lift(PixelExtent.Validated((int)part.width, (int)part.height))
+           from extent in IO.lift(PixelExtent.Validated(atlas.Size.Width, atlas.Size.Height))
+           from size in IO.lift(PixelExtent.Validated(part.Width, part.Height))
            let texels = new MeshPlaces.Texels(atlas) { Among = (scene, body), Window = part, Detail = Detail }
            from ground in texels.Surface(MeshRows.Positions | (Asks(MaterialProperty.Facing) ? MeshRows.Facings : MeshRows.None), up: Up)
            let place = new MeasuredPlace(this, scene, body, atlas, texels, ground, part, extent, size, drainage)
            from planes in toSeq(SurfaceMeasure.Items).Filter(measure => measure.Properties.Exists(Asks)).MapM(measure => measure.Planes(place))
-           select new MeasuredSurface(place.Frame(ground.Positions, static at => new Vector4(at.W)), UnitsNet.Length.FromMeters(atlas.Pitch),
+           select new MeasuredSurface(place.Frame(ground.Positions, static at => new Vector4(at.W)), atlas.Pitch,
                planes.Flatten().Filter(plane => Asks(plane.Property)).Strict());
 
     // --- [FORMING]
@@ -82,16 +82,15 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
         """)]
     public IO<MaterialDomain.Object> Domain(MaterialProgram program, Seq<MeshBody> bodies, int body, PixelExtent extent, Option<PixelExtent> measured = default) {
         PixelExtent size = measured.IfNone(extent);
-        Seq<float> radii = program.Radii.Map(static radius => (float)radius.Meters).Strict();
-        SurfaceMeasures asked = this with { Properties = Reads(program.Design).Filter(property => property is not MaterialProperty.Convexity || !radii.IsEmpty).Strict(), Radii = Some(radii) };
+        SurfaceMeasures asked = this with { Properties = Reads(program.Design).Filter(property => property is not MaterialProperty.Convexity || !program.Radii.IsEmpty).Strict(), Radii = Some(program.Radii) };
         return from found in (from made in MeshShape.Prepared(bodies)
                               from shapes in made.MapM(static shape => use(() => shape))
                               from scene in use(MeshScene.Of(shapes.Map(static shape => new MeshPlacement(shape)).Strict()))
-                              from atlas in use(shapes[body].Atlas(new mesh_raster { slot = uint.MaxValue, width = (uint)size.Width, height = (uint)size.Height }))
+                              from atlas in use(shapes[body].Atlas(new Size(size.Width, size.Height)))
                               from surface in asked.Over(scene, body, atlas)
                               select surface).Bracket()
                from laid in use(MaterialAtlas.Of(program.Library, bodies[body], extent))
-               from supplies in found.Supplies(program.Library, reach: Reach)
+               from supplies in found.Supplies(program.Library, reach: (float)Reach.Meters)
                select new MaterialDomain.Object(laid) { Turn = Upright, Surroundings = new() { Supplies = supplies } };
     }
 
@@ -105,11 +104,11 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
 }
 
 internal sealed record MeasuredPlace(
-    SurfaceMeasures Asked, MeshScene Scene, int Body, MeshAtlas Atlas, MeshPlaces Texels, MeshSurface Ground, mesh_window Window, PixelExtent Extent, PixelExtent Size, Option<MeshDrainage> Drainage) {
-    internal Seq<float> Radii { get; } = Asked.Radii.IfNone(() => Range(0, 4).Map(octave => Atlas.Pitch * MathF.Pow(4f, octave)).ToSeq()).Strict();
+    SurfaceMeasures Asked, MeshScene Scene, int Body, MeshAtlas Atlas, MeshPlaces Texels, MeshSurface Ground, Rectangle Window, PixelExtent Extent, PixelExtent Size, Option<MeshDrainage> Drainage) {
+    internal Seq<UnitsNet.Length> Radii { get; } = Asked.Radii.IfNone(() => Range(0, 4).Map(octave => Atlas.Pitch * (1 << (2 * octave))).ToSeq()).Strict();
 
     internal PixelFrame Frame<T>(ReadOnlyMemory<T> rows, Func<T, Vector4> lanes)
-        => new(new Point((int)Window.x, (int)Window.y), Size, Extent, new PixelContent.Values(), block => {
+        => new(Window.Location, Size, Extent, new PixelContent.Values(), block => {
             Span<Vector4> texels = MemoryMarshal.Cast<float, Vector4>(block);
             ReadOnlySpan<T> values = rows.Span;
             for (int index = 0; index < texels.Length; index++)
@@ -118,13 +117,13 @@ internal sealed record MeasuredPlace(
 
     internal MeasuredPlane Plane<T>(MaterialProperty property, ReadOnlyMemory<T> rows, Func<T, Vector4> lanes) => new(property, Frame(rows, lanes));
 
-    internal IO<Seq<MeasuredPlane>> Lines(mesh_edge_kind kind, MaterialProperty property, Func<MeshLineReadings, ReadOnlyMemory<float>> plane, float sign = 1f)
-        => (from lines in use(Scene.Edges(new() { body = (uint)Body, kind = kind, crease = Asked.Crease, gap = Asked.Gap }))
+    internal IO<Seq<MeasuredPlane>> Lines(MeshEdgeKind kind, MaterialProperty property, Func<MeshLineReadings, ReadOnlyMemory<float>> plane, float sign = 1f)
+        => (from lines in use(Scene.Edges(Body, kind, Asked.Crease, Asked.Gap))
             from read in Texels.Nearest(lines, Asked.Reach, Asked.Up)
             select Seq(Plane(property, plane(read), value => new Vector4(sign * value)))).Bracket();
 
     internal IO<MeshWater> Water()
-        => (from drainage in Drainage.Match(Some: IO.pure, None: () => use(Scene.Drainage(Asked.Rain with { up = Asked.Up })))
+        => (from drainage in Drainage.Match(Some: IO.pure, None: () => use(Scene.Drainage(Asked.Rain with { Up = Asked.Up })))
             from water in Texels.Water(drainage)
             select water).Bracket();
 }
@@ -132,13 +131,13 @@ internal sealed record MeasuredPlace(
 [SmartEnum]
 internal sealed partial class SurfaceMeasure {
     public static readonly SurfaceMeasure Curvature = new(among: false, [MaterialProperty.Convexity], static at => at.Texels.Curvature(at.Radii)
-        .Map(planes => at.Radii.Zip(planes, (radius, rows) => at.Plane(MaterialProperty.Convexity, rows.Bends, static bend => new Vector4(bend, 0f, 0f)) with { Radius = radius }).Strict()));
+        .Map(planes => at.Radii.Zip(planes, (radius, rows) => at.Plane(MaterialProperty.Convexity, rows.Bends, static bend => new Vector4(bend, 0f, 0f)) with { Radius = (float)radius.Meters }).Strict()));
     public static readonly SurfaceMeasure Arris = new(among: false, [MaterialProperty.EdgeDistance], static at =>
-        at.Lines(mesh_edge_kind.convex, MaterialProperty.EdgeDistance, static read => read.Distances, sign: -1f));
+        at.Lines(MeshEdgeKind.Convex, MaterialProperty.EdgeDistance, static read => read.Distances, sign: -1f));
     public static readonly SurfaceMeasure Corner = new(among: false, [MaterialProperty.CornerDistance], static at =>
-        at.Lines(mesh_edge_kind.concave, MaterialProperty.CornerDistance, static read => read.Distances));
+        at.Lines(MeshEdgeKind.Concave, MaterialProperty.CornerDistance, static read => read.Distances));
     public static readonly SurfaceMeasure Boundary = new(among: false, [MaterialProperty.BoundaryDistance], static at =>
-        at.Lines(mesh_edge_kind.boundary, MaterialProperty.BoundaryDistance, static read => read.Distances));
+        at.Lines(MeshEdgeKind.Boundary, MaterialProperty.BoundaryDistance, static read => read.Distances));
     public static readonly SurfaceMeasure Thickness = new(among: false, [MaterialProperty.Thickness], static at => at.Texels.Thickness(at.Asked.Depth)
         .Map(rows => Seq(at.Plane(MaterialProperty.Thickness, rows.Depths, static depth => new Vector4(depth)))));
     public static readonly SurfaceMeasure Facing = new(among: false, [MaterialProperty.Facing], static at =>
@@ -147,9 +146,9 @@ internal sealed partial class SurfaceMeasure {
         at.Scene.Nearest(MemoryMarshal.ToEnumerable(at.Ground.Positions).Select(static place => new Vector3(place.X, place.Y, place.Z)).ToArray(), at.Asked.Reach, except: at.Body)
             .Map(nearest => Seq(at.Plane(MaterialProperty.Contact, nearest.Distances, static distance => new Vector4(distance)))));
     public static readonly SurfaceMeasure Foot = new(among: true, [MaterialProperty.ContactHeight], static at =>
-        at.Lines(mesh_edge_kind.contact, MaterialProperty.ContactHeight, static read => read.Heights));
+        at.Lines(MeshEdgeKind.Contact, MaterialProperty.ContactHeight, static read => read.Heights));
     public static readonly SurfaceMeasure Sky = new(among: true, [MaterialProperty.Sky, MaterialProperty.Visibility], static at =>
-        at.Texels.Openness(at.Asked.Sky with { toward = at.Asked.Up, reach = at.Asked.Reach, space = mesh_space.raster }).Map(found => Seq(
+        at.Texels.Openness(at.Asked.Sky with { Toward = at.Asked.Up, Reach = at.Asked.Reach, Space = MeshSpace.Raster }).Map(found => Seq(
             at.Plane(MaterialProperty.Sky, found.Open, static open => open with { W = 0f }),
             at.Plane(MaterialProperty.Visibility, found.Open, static open => new Vector4(open.W)))));
     public static readonly SurfaceMeasure Water = new(among: true, [MaterialProperty.Rain, MaterialProperty.Splash, MaterialProperty.Flow], static at =>

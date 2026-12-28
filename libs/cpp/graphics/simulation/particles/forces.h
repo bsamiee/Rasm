@@ -434,7 +434,7 @@ inline auto simulation_particle_flock::operator()(const Particle_flight held, co
         const simulation_particle other = company.particles[company.placed[index].y];
         const float3 toward = float3(other.position) - here;
         const float squared = metal::length_squared(toward);
-        const bool known = squared > 0.0F && squared < reach * reach && (others == 0U || (others >> other.source & 1U) != 0U);
+        const bool known = !other.ended() && squared > 0.0F && squared < reach * reach && (others == 0U || (others >> other.source & 1U) != 0U);
         const bool visible = metal::all(way == 0.0F) || metal::dot(way, toward) >= seen * metal::sqrt(squared);
         const float3 pull = alignment * (float3(other.velocity) - velocity) + (cohesion - separation / metal::max(squared, core * core)) * toward;
         return known && visible ? Heeded{sum.push + share * pull, sum.count + share} : sum;

@@ -87,10 +87,7 @@ static inline auto spread_links(const float2 cell, const float2 grain, const flo
 static inline auto traveled(const metal::texture3d<float, metal::access::read> before, const Grid grid, const int3 cell) -> float {
     constexpr uint3 sides(3U, 3U, 1U);
     const auto offset = [&](const uint index) { return int3(cell_of(index, sides)) - int3(1, 1, 0); };
-    const auto distances = collected<9U>([&](const uint index) {
-        const int3 at = grid.around(cell + offset(index));
-        return grid.holds(at) ? before.read(uint3(at)).w : -1.0F;
-    });
+    const auto distances = collected<9U>([&](const uint index) { return grid.beside(cell, offset(index), -1.0F, [&](const int3 at) { return before.read(uint3(at)).w; }); });
     const auto outward = [&](const uint index) { return -float2(offset(index).xy) * grid.spacing.xy; };
     const float2 way = fold(Steps<9U>(), float2(0.0F), [&](const uint index, const float2 sum) {
         const float2 step = outward(index);

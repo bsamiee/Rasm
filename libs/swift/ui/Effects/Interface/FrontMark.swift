@@ -112,7 +112,8 @@ extension WipePath {
             wipe.center = SIMD2(Float(center.x), Float(center.y))
             return SIMD2(Double(center.x), Double(center.y)) * extent
         }
-        let corners = [SIMD2(0, 0), SIMD2(1, 0), SIMD2(0, 1), SIMD2(1, 1)].map { corner in corner * extent }
+        let square: [SIMD2<Double>] = [SIMD2(0, 0), SIMD2(1, 0), SIMD2(0, 1), SIMD2(1, 1)]
+        let corners = square.map { corner in corner * extent }
         switch course {
         case .point(let position):
             let point = position.point(in: size, following: frame.context.interaction)

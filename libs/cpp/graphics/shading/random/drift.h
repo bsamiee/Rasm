@@ -22,27 +22,25 @@ drift_layered(const uint32_t field, const int64_t place, const uint32_t layers, 
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
 #endif
-    const int64_t steps = STATIC_CAST(int64_t, lacunarity * 65536.0F);
-    int64_t whole = place >> 32;
-    int64_t share = place - whole * 4294967296;
+    const uint64_t steps = STATIC_CAST(uint64_t, lacunarity * 65536.0F);
+    uint64_t phase = STATIC_CAST(uint64_t, place);
     uint32_t key = field;
     float level = 0.0F;
     float power = 0.0F;
     float weight = 1.0F;
     for (uint32_t layer = 0U; layer < 16U && layer < layers; layer++) {
-        const uint32_t knot = STATIC_CAST(uint32_t, whole & 0xFFFFFFFFU);
-        const uint32_t next = STATIC_CAST(uint32_t, (whole + 1) & 0xFFFFFFFFU);
-        const float past = STATIC_CAST(float, share) / 4294967296.0F;
+        const uint32_t knot = STATIC_CAST(uint32_t, phase >> 32U);
+        const uint32_t next = knot + 1U;
+        const float past = STATIC_CAST(float, phase & 0xFFFFFFFFU) / 4294967296.0F;
         const float after = past * past * (3.0F - 2.0F * past);
         const float before = 1.0F - after;
         level += weight * ((before * drift_draw(key, knot) + after * drift_draw(key, next)) / __builtin_sqrtf(before * before + after * after));
         power += weight * weight;
         weight *= roughness;
         key = mixed_word(key ^ 0x85EBCA77U);
-        const int64_t turned = whole * steps;
-        const int64_t carried = (turned & 0xFFFFU) * 65536 + (share * steps >> 16);
-        whole = (((turned >> 16) + (carried >> 32) + 0x80000000U) & 0xFFFFFFFFU) - 0x80000000U;
-        share = carried & 0xFFFFFFFFU;
+        const uint64_t coarse = (phase >> 16U) - ((phase >> 63U) << 48U);
+        const uint64_t fine = (phase & 0xFFFFU) * steps;
+        phase = coarse * steps + (fine >> 16U);
     }
     return layers > 0U ? level / __builtin_sqrtf(power) : 0.0F;
 }

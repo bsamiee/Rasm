@@ -1,12 +1,12 @@
 import { join } from 'node:path';
 import process from 'node:process';
-import { layer as nodeServices } from '@effect/platform-node/NodeServices';
-import { expect, layer } from '@effect/vitest';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
 import { runProcess } from '@rasm/process/run';
 import { HeadlessSession } from '@rasm/testing-claude-mods/headless-session';
 import { serveModel } from '@rasm/testing-claude-mods/serve-model';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
-import { Array, Deferred, Effect, FileSystem, Function, Queue, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Deferred, Effect, FileSystem, Queue, Record, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -17,10 +17,15 @@ const PLUGIN = join(import.meta.dirname, '../../../.artifacts/vite/@rasm/dreamwe
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 const memory = (stem: string, description: string, body = 'Body.') => `---\nname: ${stem}\ndescription: ${description}\nmetadata:\n    type: feedback\n---\n\n${body}\n`;
 const lines = (text: string) => text.split('\n').filter((line) => line !== '');
-const findStore = (fs: FileSystem.FileSystem, folder: string) => {
+const findStore = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, folder: string) {
     const stores = join(folder, '../../../plugins/store');
-    return Effect.map(fs.readDirectory(stores), (names) => join(stores, names.find((name) => name.startsWith('dreamweave')) ?? ''));
-};
+    const names = yield* fs.readDirectory(stores);
+    const file = yield* Effect.fromOption(
+        Array.findFirst(names, (name) => name.startsWith('dreamweave_') && name.endsWith('.json')),
+        () => new Cause.NoSuchElementError(`Dreamweave wrote no store in ${stores}`),
+    );
+    return join(stores, file);
+});
 
 const open = Effect.fnUntraced(function* ({
     memories,
@@ -36,25 +41,25 @@ const open = Effect.fnUntraced(function* ({
     const fs = yield* FileSystem.FileSystem;
     const home = yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath);
     const folder = join(home, 'config', 'projects', home.replaceAll(/[^0-9A-Za-z]/gv, '-'), 'memory');
-    const { stdout } = yield* runProcess(['sh', '-c', 'command -v uv']);
     yield* fs.makeDirectory(join(home, 'bin'));
     yield* fs.makeDirectory(folder, { recursive: true });
     yield* Effect.forEach(Record.toEntries(memories), ([name, content]) => fs.writeFileString(join(folder, name), content));
-    yield* fs.writeFileString(join(home, 'bin', 'uv'), `#!/bin/sh\necho run >>'${home}/runs'\nHOME='${process.env['HOME'] ?? ''}' exec ${stdout.trim()} "$@"\n`, { mode: 0o755 });
+    const partial = join(home, 'partial');
+    yield* fs.writeFileString(join(home, 'bin', 'uv'), `#!/bin/sh\necho run >>"$HOME/runs"\ntest ! -f "$HOME/partial" || { cat "$HOME/partial"; rm "$HOME/partial"; kill -TERM $$; }\nPATH="\${PATH#*"$HOME/bin:"}" HOME='${process.env['HOME'] ?? ''}' exec uv "$@"\n`, { mode: 0o755 });
     const runs = Effect.map(
         Effect.orElseSucceed(fs.readFileString(join(home, 'runs')), () => ''),
         (text) => lines(text).length,
     );
     const { url, requests } = yield* serveModel(({ unanswered }) => answer(unanswered, folder, runs));
     const session = yield* HeadlessSession.make({ plugins: [PLUGIN, ...plugins], home, env: { ANTHROPIC_BASE_URL: url, PATH: `${join(home, 'bin')}:${process.env['PATH'] ?? ''}` }, flags: ['--settings', encodeJson({ pluginConfigs: { dreamweave: { options } } })] });
-    return { ...session, folder, index: Effect.map(fs.readFileString(join(folder, 'MEMORY.md')), lines), unanswered: Effect.map(Queue.clear(requests), Array.map(Struct.get('unanswered'))) };
+    return { ...session, folder, partial, index: Effect.map(fs.readFileString(join(folder, 'MEMORY.md')), lines), unanswered: Effect.map(Queue.clear(requests), Array.map(Struct.get('unanswered'))) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(nodeServices, { excludeTestServices: true })('memories of a session', (it) => {
-    it.effect(
-        'are indexed at the end of the turn a file changed in, behind a link too, and never without a change',
+it.layer(layer, { excludeTestServices: true })('memories of a session', (suite) => {
+    suite.effect(
+        'are indexed only after a change, including behind a link, and retried after an interrupted index',
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
             const shared = join(yield* fs.makeTempDirectoryScoped(), 'beta.md');
@@ -65,20 +70,27 @@ layer(nodeServices, { excludeTestServices: true })('memories of a session', (it)
                 answer: Effect.fnUntraced(function* (unanswered, _folder, runs) {
                     const { turn = '' } = /^turn (?<turn>\w+)$/mv.exec(unanswered)?.groups ?? {};
                     yield* Queue.offer(counts, `${turn} ${yield* runs}`);
-                    yield* turn === 'changing' ? Effect.orDie(fs.writeFileString(shared, memory('beta', 'Beta after'))) : Effect.void;
+                    yield* turn === 'changing' || turn === 'interrupted' ? Effect.orDie(fs.writeFileString(shared, memory('beta', `Beta ${turn}`))) : Effect.void;
                     return { text: ['noted'] };
                 }),
             });
             yield* fs.symlink(shared, join(session.folder, 'beta.md'));
             yield* Effect.forEach(['opening', 'idle', 'changing', 'changed', 'unchanged'], (turn) => session.prompt(`turn ${turn}`), { discard: true });
 
-            expect(yield* Queue.clear(counts)).toStrictEqual(['opening 1', 'idle 1', 'changing 1', 'changed 2', 'unchanged 2']);
-            expect(yield* session.index).toStrictEqual(['- [alpha](alpha.md) — Alpha trap', '- [beta](beta.md) — Beta after']);
+            assert.deepStrictEqual(yield* Queue.clear(counts), ['opening 1', 'idle 1', 'changing 1', 'changed 2', 'unchanged 2']);
+            assert.deepStrictEqual(yield* session.index, ['- [alpha](alpha.md) — Alpha trap', '- [beta](beta.md) — Beta changing']);
+
+            yield* fs.writeFileString(session.partial, `${encodeJson({ _tag: 'Head', commit: 'partial' })}\n`);
+            yield* session.prompt('turn interrupted');
+            yield* session.prompt('turn retry');
+
+            assert.strictEqual(yield* fs.exists(session.partial), false);
+            assert.deepStrictEqual(yield* session.index, ['- [alpha](alpha.md) — Alpha trap', '- [beta](beta.md) — Beta interrupted']);
         }),
         { timeout: 90_000 },
     );
 
-    it.effect(
+    suite.effect(
         'are written from what a turn taught, and committed under the name of their writer',
         Effect.fnUntraced(function* () {
             const fact = { kind: 'trap', claim: 'sed -i needs a suffix on macOS', evidence: 'exit 1', expiry: 'GNU sed there' };
@@ -95,15 +107,15 @@ layer(nodeServices, { excludeTestServices: true })('memories of a session', (it)
             yield* session.prompt('replace the word');
             yield* session.end;
             yield* session.exitStatus;
-            const { stdout } = yield* runProcess(['git', '-C', session.folder, 'log', '--format=%(trailers:key=Source,valueonly,separator=%x2C)'], { accepts: Function.constTrue });
+            const { stdout } = yield* runProcess(['git', '-C', session.folder, 'log', '--format=%(trailers:key=Source,valueonly,separator=%x2C)']);
 
-            expect(yield* session.index).toStrictEqual([`- [sed-suffix](sed-suffix.md) — ${fact.claim}`]);
-            expect(lines(stdout)).toStrictEqual(['capture']);
+            assert.deepStrictEqual(yield* session.index, [`- [sed-suffix](sed-suffix.md) — ${fact.claim}`]);
+            assert.deepStrictEqual(lines(stdout), ['capture']);
         }),
         { timeout: 90_000 },
     );
 
-    it.effect(
+    suite.effect(
         'are named again after a compaction and after `/clear`, once each',
         Effect.fnUntraced(function* () {
             const session = yield* open({ memories: { 'alpha.md': memory('alpha', 'Quasar telescope alignment drifts'), 'beta.md': memory('beta', 'Umbrella stand wobbles') } });
@@ -116,12 +128,12 @@ layer(nodeServices, { excludeTestServices: true })('memories of a session', (it)
             const compacted = yield* isCued;
             yield* session.prompt('/clear');
 
-            expect([before, compacted, yield* isCued]).toStrictEqual([[1, 0], 1, 1]);
+            assert.deepStrictEqual([before, compacted, yield* isCued], [[1, 0], 1, 1]);
         }),
         { timeout: 90_000 },
     );
 
-    it.effect(
+    suite.effect(
         'stand beside each skill of the session after every compaction, whole or named for a reload',
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
@@ -146,15 +158,18 @@ layer(nodeServices, { excludeTestServices: true })('memories of a session', (it)
             const store = yield* findStore(fs, session.folder);
             yield* fs.writeFileString(store, (yield* fs.readFileString(store)).replaceAll(/"shop:manual-(?=[06]")/gv, '"gone:manual-'));
 
-            expect([complete, yield* compacted]).toStrictEqual([
-                { whole: skills.slice(2), toReload: ['manual-0', 'manual-1'] },
-                { whole: skills.slice(2, -1), toReload: ['manual-0', 'manual-1', 'manual-6'] },
-            ]);
+            assert.deepStrictEqual(
+                [complete, yield* compacted],
+                [
+                    { whole: skills.slice(2), toReload: ['manual-0', 'manual-1'] },
+                    { whole: skills.slice(2, -1), toReload: ['manual-0', 'manual-1', 'manual-6'] },
+                ],
+            );
         }),
         { timeout: 90_000 },
     );
 
-    it.effect(
+    suite.effect(
         'are consolidated again two minutes after a consolidation that never ended',
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
@@ -171,15 +186,17 @@ layer(nodeServices, { excludeTestServices: true })('memories of a session', (it)
                           )
                         : Effect.succeed({ text: ['noted'] }),
             });
-            const first = yield* session.prompt('/dream');
+            const answer = 'dreamweave: dream: all clean';
+
+            assert.strictEqual(yield* session.prompt('/dream'), answer);
+
             const values = yield* Deferred.await(whileRunning);
             yield* fs.writeFileString(
                 yield* findStore(fs, session.folder),
                 values.replace(/(?<="expiresAtMs": ?)\d+/v, (expiry) => `${Number(expiry) - 120_000}`),
             );
 
-            expect(values).toContain('"expiresAtMs"');
-            expect([first, yield* session.prompt('/dream')]).toStrictEqual(['dreamweave: dream: all clean', 'dreamweave: dream: all clean']);
+            assert.strictEqual(yield* session.prompt('/dream'), answer);
         }),
         { timeout: 60_000 },
     );

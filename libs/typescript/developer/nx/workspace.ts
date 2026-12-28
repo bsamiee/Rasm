@@ -146,11 +146,11 @@ const NxWorkspace = {
     filesIn: (folder: string): readonly [files: string, markdown: string] => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`],
     cacheRoot: (root: string, { pluginsConfig }: Pick<NxJsonConfiguration, 'pluginsConfig'>): string => NxWorkspace.relativize(root, resolve(root, decodeSettings(pluginsConfig?.[NxWorkspace.ownManifest.name] ?? {}).cacheDirectory ?? process.env['CACHE_DIR'] ?? '.cache')),
     availableCpus,
-    parallel: (): number =>
+    parallel: (capacity = availableCpus): number =>
         Option.fromUndefinedOr(process.env['NX_PARALLEL']).pipe(
             Option.flatMap((raw) => Option.fromNullishOr(PERCENT.exec(raw.trim())?.groups?.['value'])),
-            Option.map((value) => Number.max(1, Math.floor((availableCpus() * globalThis.Number(value)) / 100))),
-            Option.getOrElse(() => readParallelFromArgsAndEnv({}) ?? availableCpus()),
+            Option.map((value) => Number.max(1, Math.floor((capacity() * globalThis.Number(value)) / 100))),
+            Option.getOrElse(() => readParallelFromArgsAndEnv({}) ?? capacity()),
         ),
     projectSelector: (root: string): string => `directory:${escapeGlob(root)}`,
     slug: (name: string): string => name.replace(/^@/v, '').replaceAll('/', '-'),
@@ -158,6 +158,7 @@ const NxWorkspace = {
     Platform,
     platform: findName(PLATFORMS),
     architecture: findName({ arm64: /a(?:arch|rm)64/iv, x64: /(?:amd|x|x86[\-_])64/iv }),
+    system: (text: string): Option.Option<string> => Option.zipWith(NxWorkspace.architecture(text), NxWorkspace.platform(text), (processor, host) => `${{ arm64: 'aarch64', x64: 'x86_64' }[processor]}-${{ darwin: 'darwin', linux: 'linux', win32: 'windows' }[host]}`),
     platforms: (os: readonly string[]) => NxWorkspace.Platform.literals.filter((system) => !os.includes(`!${system}`) && (os.includes(system) || os.every((entry) => entry.startsWith('!')))),
     caller: (root: string) =>
         Option.map(calling(), ({ system, remote, commands }) => {

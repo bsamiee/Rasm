@@ -228,14 +228,13 @@ static_assert(sizeof(effect_cloud_deck) == sizeof(effect_cloud_noise) + 332U && 
 // --- [DRAWING]
 
 typedef struct SUBJECT(form) effect_cloud_following {
-    const void* _Nullable chain
-        MEANING("Fields that numbers of the deck follow, as field_graph_lower writes them for an effect_cloud_deck, over x to the right and z down in meters of the scene. Each number a "
+    const void* _Nullable fields
+        MEANING("Chain of what numbers of the deck follow, as field_graph_lower writes it for an effect_cloud_deck, over x to the right and z down in meters of the scene. Each number a "
                 "cloud reads once can follow one: base height, depth, coverage, water and refinement. Null for none");
-    uint64_t bytes MEANING("Length of the chain");
-    const uint32_t* _Nullable pictures MEANING("Number of each picture it reads among the textures the caller hands over for the clouds, counted from 1, in the order of its slots");
-    uint32_t picture_count;
+    uint32_t pictures MEANING("Number of the first picture they read among the textures the caller gives, counted from 1. The others follow it");
     uint32_t moving MEANING("1 where another time gives another answer, as field_lowered.moving says");
     uint32_t cells PARAMETER(parameter_unit_one, 16, 4096, "Texels along each side of the picture that holds the answers, finest near the eye") USUAL(128, 1024) SUBJECT(quality);
+    uint32_t reserved;
 } effect_cloud_following;
 
 typedef struct SUBJECT(form) effect_cloud_drawing {
@@ -260,7 +259,7 @@ typedef struct SUBJECT(form) effect_cloud_drawing {
     float deviations PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Deviations an earlier pixel may lie from its neighbors now") USUAL(1.0F, 2.0F) SUBJECT(quality);
 } effect_cloud_drawing;
 
-static_assert(sizeof(effect_cloud_drawing) == 80U && alignof(effect_cloud_drawing) == 8U && sizeof(effect_cloud_following) == 40U);
+static_assert(sizeof(effect_cloud_drawing) == 80U && alignof(effect_cloud_drawing) == 8U && sizeof(effect_cloud_following) == 24U);
 
 #endif
 

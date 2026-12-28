@@ -86,7 +86,7 @@ const testHostExecutor = benchmarkExecutor(
                         ...(testDependencies === true ? ['--test-dependencies'] : []),
                         ...flag('--artifacts', artifacts),
                         ...flag('--mode', mode),
-                        ...flag('--sessions', sessions),
+                        ...flag('--sessions', UndefinedOr.map(sessions, (stated) => Math.max(1, Math.trunc(stated * Math.min(1, context.parallel / (project.data.targets?.[targetName]?.weight ?? 1)))))),
                         ...flag('--gpu-backend', resolvedGpu),
                         ...flag('--blender-bin', blenderBin),
                         ...flag('--timeout', timeout),

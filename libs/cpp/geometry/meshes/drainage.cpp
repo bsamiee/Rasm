@@ -283,7 +283,8 @@ struct Drainage {
 
     auto channel_end(std::uint32_t body, std::uint32_t edge, bool lower) const -> std::uint32_t {
         const bool falls = shape(body).along(edge).dot(courses[body].up) < 0.0F;
-        return shape(body).edges().edges[edge].ends[falls == lower ? 1U : 0U];
+        const auto& [ends, faces] = shape(body).edges().edges[edge];
+        return falls == lower ? ends[1] : ends[0];
     }
 
     auto channel_slot(std::uint32_t body, std::uint32_t edge, const Eigen::Vector3f& place) const -> std::uint32_t {
@@ -989,8 +990,8 @@ auto drained(const std::shared_ptr<const Scene>& scene, const mesh_rain& rain, s
         made->scene = scene;
         made->rain = rain;
         made->rain.spacing = rain.spacing > 0.0F ? rain.spacing : suited();
-        made->up = vector_of(rain.up).normalized();
-        made->fall = stated.isZero() ? Eigen::Vector3f{-made->up} : Eigen::Vector3f{stated.normalized()};
+        made->up = vector_of(rain.up).stableNormalized();
+        made->fall = stated.isZero(0.0F) ? Eigen::Vector3f{-made->up} : Eigen::Vector3f{stated.stableNormalized()};
         made->ways = std::views::indices(most_ways) | std::views::transform([&](std::uint32_t index) -> Eigen::Vector3f {
             const Eigen::Vector2f share = spread_point(index);
             return -direction_about(made->fall, std::cos(rain.gusts * std::sqrt(share.x())), 2.0F * std::numbers::pi_v<float> * share.y());
@@ -1034,7 +1035,7 @@ auto changed(const Atlas& atlas, const Drainage& before, const Drainage& after, 
 }
 
 auto valid(const mesh_rain& rain) -> bool {
-    return !vector_of(rain.up).isZero() && rain.gusts >= 0.0F && rain.gusts <= 0.5F * std::numbers::pi_v<float> && rain.spacing >= 0.0F && rain.cling >= 0.0F && rain.absorption >= 0.0F
+    return !vector_of(rain.up).isZero(0.0F) && rain.gusts >= 0.0F && rain.gusts <= 0.5F * std::numbers::pi_v<float> && rain.spacing >= 0.0F && rain.cling >= 0.0F && rain.absorption >= 0.0F
            && rain.splash >= 0.0F && rain.splash <= 1.0F && rain.rebound >= 0.0F;
 }
 

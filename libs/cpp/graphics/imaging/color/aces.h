@@ -77,8 +77,6 @@ private:
     static constexpr constant float smooth_cusps = 0.12F;
     static constexpr constant float focus_gain_blend = 0.3F;
     static constexpr constant float compression_threshold = 0.75F;
-    static constexpr constant float hull_gamma_step = 0.4F;
-    static constexpr constant float hull_gamma_accuracy = 1e-5F;
 
     template <typename T>
     static auto cone_response(const T value) -> T {
@@ -248,20 +246,12 @@ private:
     }
 
     template <typename Margin>
-    static auto root_of(const Margin margin, const float2 span, const float accuracy) -> float {
-        const auto bracketed = [&] {
-            const float2 root_interval = fold(
-                Steps<uint(FLT_MANT_DIG) + 1U>(),
-                span,
-                [&](const uint, const float2 bounds) {
-                    const float middle = 0.5F * (bounds.x + bounds.y);
-                    const float residual = margin(middle);
-                    return residual > 0.0F ? float2(middle, bounds.y) : residual < 0.0F ? float2(bounds.x, middle) : float2(middle);
-                },
-                [&](const float2 bounds) { return bounds.y - bounds.x > metal::max(accuracy, FLT_EPSILON * bounds.y); });
-            return 0.5F * (root_interval.x + root_interval.y);
-        };
-        return margin(span.y) >= 0.0F ? span.y : margin(span.x) <= 0.0F ? span.x : bracketed();
+    static auto root_of(const Margin margin, const float2 span) -> float {
+        const float2 found = fold(Steps<uint(FLT_MANT_DIG)>(), span, [&](const uint, const float2 held) {
+            const float middle = 0.5F * (held.x + held.y);
+            return margin(middle) > 0.0F ? float2(middle, held.y) : float2(held.x, middle);
+        });
+        return 0.5F * (found.x + found.y);
     }
 
     auto reach_limit(const float hue) const -> float {
@@ -271,7 +261,7 @@ private:
             const float3 rgb = to_rgb(reach_from_cone, float3(achromatic, m * direction));
             return metal::min3(rgb.r, rgb.g, rgb.b);
         };
-        return root_of(least, float2(0.0F, 1300.0F), 1e-2F);
+        return root_of(least, float2(0.0F, 1300.0F));
     }
 
     auto hull_gamma_inverse(const float2 cusp, const float2 direction) const -> float {
@@ -291,8 +281,7 @@ private:
             const float lowest = fold(Steps<5U>(), float(INFINITY), peak, [&](const float held) { return held >= ceiling; });
             return 1.0F - lowest / ceiling;
         };
-        const float2 range = float2(hull_gamma_accuracy, hull_gamma_step * metal::ceil(5.0F / hull_gamma_step));
-        return 1.0F / root_of(shortfall, range, hull_gamma_accuracy);
+        return 1.0F / root_of(shortfall, float2(1e-5F, 5.2F));
     }
 
     auto cusp_at(const float hue) const -> float3 {
@@ -309,7 +298,7 @@ private:
             const float turn = hue - placed(metal::mix(low, high, share)).z;
             return turn - imaging_aces_hues * metal::rint(turn / imaging_aces_hues);
         };
-        const float share = root_of(remaining, float2(0.0F, 1.0F), 1e-7F);
+        const float share = root_of(remaining, float2(0.0F, 1.0F));
         const float2 cusp = placed(metal::mix(low, high, share)).xy * float2(1.0F, 1.0F + 0.27F * smooth_cusps);
         return float3(cusp, hull_gamma_inverse(cusp, hue_axis(hue)));
     }

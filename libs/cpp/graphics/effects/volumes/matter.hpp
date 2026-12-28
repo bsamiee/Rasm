@@ -17,8 +17,6 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { volume_most_crossed = effect_volume_most_filled + 8, volume_stored_grids = effect_volume_most_grids + effect_volume_most_filled, volume_levels = 4U, volume_level_cells = 8U };
-
 #ifdef __METAL_VERSION__
 constexpr constant float3 flame_foot(0.5F, 0.0F, 0.5F);
 constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
@@ -31,6 +29,11 @@ constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+CONSTANT uint32_t volume_most_crossed = effect_volume_most_filled + 8U;
+CONSTANT uint32_t volume_stored_grids = effect_volume_most_grids + effect_volume_most_filled;
+CONSTANT uint32_t volume_levels = 4U;
+CONSTANT uint32_t volume_level_cells = 8U;
 
 struct Volume_box {
     packed_float3 corner;
@@ -112,13 +115,8 @@ struct Volume_frame {
     packed_float3 sun;
 };
 
-struct Volume_cells {
-    uint32_t volume;
-    uint32_t cells[3];
-};
-
 static_assert(sizeof(Volume_box) == 48U && sizeof(Volume_matter) == sizeof(effect_volume) + 304U && alignof(Volume_matter) == 8U);
-static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && sizeof(Volume_frame) == 344U && sizeof(Volume_cells) == 16U);
+static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && sizeof(Volume_frame) == 344U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -199,20 +197,14 @@ struct Grid_reads {
     auto smooth(const uint slot, const float3 share) const -> float {
         const float3 extent = cells(slot);
         const float3 grid = share * extent - 0.5F;
-        const float3 whole = metal::floor(grid);
-        const metal::float3x3 taps = unrolled<0, 3>(metal::float3x3(0.0F), [&](const int axis, metal::float3x3 held) {
-            const float4 weights = Cubic_bspline{}(grid[axis] - whole[axis])[0];
-            const float2 sums = weights.xz + weights.yw;
-            held[0][axis] = whole[axis] - 0.5F + weights.y / sums.x;
-            held[1][axis] = whole[axis] + 1.5F + weights.w / sums.y;
-            held[2][axis] = sums.y;
-            return held;
-        });
-        return fold(Steps<8U>(), 0.0F, [&](const uint tap, const float held) {
-            const bool3 upper = (uint3(tap, tap >> 1U, tap >> 2U) & 1U) != 0U;
-            const float3 weight = metal::select(1.0F - taps[2], taps[2], upper);
-            return held + weight.x * weight.y * weight.z * (*this)(slot, metal::select(taps[0], taps[1], upper) / extent).x;
-        });
+        const float whole = metal::floor(grid.z);
+        const float4 weights = Cubic_bspline{}(grid.z - whole)[0];
+        const float2 sums = weights.xz + weights.yw;
+        const float2 deep = whole + float2(-0.5F, 1.5F) + weights.yw / sums;
+        const auto slab = [&](const float z) {
+            return cubic_bspline_taps([&](const float2 at, const float weight) { return weight * (*this)(slot, float3(at, z) / extent).x; }, grid.xy, bool2(true));
+        };
+        return sums.x * slab(deep.x) + sums.y * slab(deep.y);
     }
 };
 

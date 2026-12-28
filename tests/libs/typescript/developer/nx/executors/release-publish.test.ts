@@ -16,7 +16,7 @@ import { describe, expect, vi } from 'vitest';
 const target = { pack: { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/lib'] }, 'nx-release-publish': { executor: 'nx:noop', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }] } };
 const independent = { projects: ['*'], projectsRelationship: 'independent' };
 const pushed = String.raw`printf '%s|%s|%s|%s\n' {args.file} {args.version} {args.tag} {args.distTag} >> published.txt`;
-const hostile = '.artifacts/lib/lib-$(touch PWNED).tgz';
+const hostile = ".artifacts/lib/lib-'{args.file}-{args}-$(touch PWNED).tgz";
 const test = Workspace.it.extend(
     'publish',
     ({ workspace }) =>
@@ -67,11 +67,14 @@ describe('release-publish executor', () => {
             printed: ['dry-run lib: UNSET_TOKEN not set', String.raw`would run: printf '%s|%s|%s|%s\n' .artifacts/lib/lib-1.0.0.tgz '<version>' '<tag>' latest >> published.txt`],
         },
         { case: 'a prerelease tag', input: { tags: ['lib@1.0.0-beta.2'], release: { ...independent, releaseTag: { strictPreid: false } }, options: { commands: [pushed] } }, published: ['.artifacts/lib/lib-1.0.0.tgz|1.0.0-beta.2|lib@1.0.0-beta.2|beta'], printed: [] },
-        { case: 'a file name holding shell syntax in a shell command', input: { files: { [hostile]: 'archive' }, options: { commands: [String.raw`printf '%s\n' {args.file} >> published.txt`] } }, published: [hostile], printed: [] },
+        { case: 'a file name contains shell syntax and Nx placeholders', input: { files: { [hostile]: 'archive' }, options: { commands: [String.raw`printf '%s\n' {args.file} >> published.txt`] } }, published: [hostile], printed: [] },
         {
-            case: 'a file name holding shell syntax in an argument list',
-            input: { files: { [hostile]: 'archive', 'write.mjs': "import { appendFileSync } from 'node:fs';\n\nappendFileSync('published.txt', process.argv.slice(2).join('|'));\n" }, options: { commands: [[execPath, 'write.mjs', '--file={args.file}', '{args.version}']] } },
-            published: [`--file=${hostile}|1.0.0`],
+            case: 'an argument list mixes file and version tokens with empty and forwarded arguments',
+            input: {
+                files: { [hostile]: 'archive', 'write.mjs': "import { appendFileSync } from 'node:fs';\n\nappendFileSync('published.txt', process.argv.slice(2).join('|'));\n" },
+                options: { commands: [[execPath, 'write.mjs', '--file={args.file}', '', '{args.version}:{args.tag}']], __unparsed__: ['--', 'two words', '', '--verbose', '$(touch PWNED)', '--'] },
+            },
+            published: [`--file=${hostile}||1.0.0:lib@1.0.0|--|two words||--verbose|$(touch PWNED)|--`],
             printed: [],
         },
     ])('publishes $published where $case', async ({ input, published, printed }, { publish }) => {

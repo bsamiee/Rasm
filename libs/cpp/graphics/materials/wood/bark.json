@@ -723,7 +723,7 @@
             "width": 3.0,
             "source": "One old stem 11 m high, wet and green on its north side",
             "synonyms": ["silver birch trunk", "white birch"],
-            "fields": { "dry": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_ramp", "past": "mirrored", "start": [0.0, 0.0, 0.0], "end": [0.534, 0.0, 0.0] }, "second": { "stage": "field_ramp", "start": [0.0, 11.0, 0.0], "end": [0.0, -1.0, 0.0] }, "share": 4.44 } },
+            "fields": { "dry": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_ramp", "past": "mirrored", "start": [0.0, 0.0, 0.0], "end": [0.534, 0.0, 0.0] }, "second": { "stage": "field_ramp", "start": [0.0, 11.0, 0.0], "end": [0.0, 8.3, 0.0] } } },
             "stages": [
                 { "stage": "material_bark", "base": "birch_tree" },
                 {

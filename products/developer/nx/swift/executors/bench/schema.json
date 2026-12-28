@@ -4,6 +4,7 @@
     "type": "object",
     "properties": {
         "packagePath": { "type": "string", "minLength": 1, "description": "Swift package directory relative to the workspace root" },
+        "dynamicManifest": { "type": "boolean", "description": "The package or a local dependency reads files or environment variables in its manifest", "default": false },
         "mode": { "type": "string", "enum": ["bench", "stacks", "executable"], "description": "Merge-base comparison, allocation stacks, or a companion executable", "default": "bench" },
         "target": { "type": "string", "minLength": 1, "description": "Regular expression selecting benchmark targets" },
         "executable": { "type": "string", "minLength": 1, "description": "Companion executable target run in release mode when mode is executable" },

@@ -60,13 +60,28 @@ typedef struct SUBJECT(form) effect_ground_cover {
     uint32_t seed SEED("Draw of the places, sizes and headings");
 } effect_ground_cover;
 
-typedef struct effect_ground_cover_frame {
-    metal_packed_float4x4 clip;
+typedef struct SUBJECT(form) effect_ground_cover_scene {
+#ifdef __METAL_VERSION__
+    ulong time;
+    constant effect_ground_plant* plants;
+    uint comparison;
+#else
+    double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
+    const effect_ground_plant* _Nullable plants MEANING("Kinds that grow together, by share");
+    scheduling_comparison comparison MEANING("Test a plant passes against the depth buffer, less for one that grows with distance");
+#endif
+    shading_weather_storm storm;
     effect_ground_cover cover;
-    effect_storm_wind wind;
+    effect_ground_snow snow MEANING("Snow that lies on the plants as on the ground beneath them");
+    uint32_t plant_count COUNTS("plants");
+    metal_packed_float4x4 clip MEANING("World to the clip space of the picture and its depth");
+    packed_float3 eye MEANING("Place of the eye in the world, in meters");
     effect_ground_light light;
-    packed_float3 snow MEANING("Share of light the snow on a blade sends back");
-    packed_float3 eye;
+} effect_ground_cover_scene;
+
+typedef struct effect_ground_cover_frame {
+    effect_ground_cover_scene scene;
+    effect_storm_wind wind;
     float load MEANING("Kilograms of water or snow a square meter of plants carries");
     float snowed MEANING("Share of the light side of a blade that snow hides");
     float wet MEANING("Share of a blade that water covers");
@@ -76,31 +91,17 @@ typedef struct effect_ground_cover_frame {
     uint32_t down;
     uint32_t blades MEANING("Places for a plant in one patch");
     uint32_t rows MEANING("Rows those places stand in");
-    uint32_t plants;
     uint32_t first MEANING("First patch of this draw");
     uint32_t end;
 } effect_ground_cover_frame;
 
 static_assert(sizeof(effect_ground_plant) == 128U && alignof(effect_ground_plant) == 4U && __builtin_offsetof(effect_ground_plant, height) == 72U);
 static_assert(sizeof(effect_ground_cover) == 64U && alignof(effect_ground_cover) == 4U && __builtin_offsetof(effect_ground_cover, density) == 16U);
-static_assert(sizeof(effect_ground_cover_frame) == 312U && alignof(effect_ground_cover_frame) == 4U && __builtin_offsetof(effect_ground_cover_frame, light) == 204U);
+static_assert(sizeof(effect_ground_cover_scene) == 840U && __builtin_offsetof(effect_ground_cover_scene, storm) == 20U && sizeof(effect_ground_cover_frame) == 960U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-
-typedef struct SUBJECT(form) effect_ground_cover_scene {
-    double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
-    const effect_ground_plant* _Nullable plants MEANING("Kinds that grow together, by share");
-    shading_weather_storm storm;
-    effect_ground_cover cover;
-    effect_ground_snow snow MEANING("Snow that lies on the plants as on the ground beneath them");
-    uint32_t plant_count COUNTS("plants");
-    metal_packed_float4x4 clip MEANING("World to the clip space of the picture and its depth");
-    packed_float3 eye MEANING("Place of the eye in the world, in meters");
-    effect_ground_light light;
-    scheduling_comparison comparison MEANING("Test a plant passes against the depth buffer, less for one that grows with distance");
-} effect_ground_cover_scene;
 
 [[gnu::nothrow]] MEANING("Draws that plant a field over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a field it cannot plant") size_t effect_ground_cover_plan(
     const effect_ground_cover_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

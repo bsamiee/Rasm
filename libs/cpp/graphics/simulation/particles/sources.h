@@ -251,28 +251,33 @@ template <typename Inside>
 }
 
 struct Occasions {
-    simulation_particle parent;
+    simulation_particle parent MEANING("After the step, or where it ended within it");
     simulation_particle_child_source source;
     float interval;
 
-    auto heeds() const -> bool { return (source.parents >> parent.source & 1U) != 0U; }
+    auto heeds() const -> bool { return parent.life >= 0.0F && (source.parents >> parent.source & 1U) != 0U; }
 
-    auto count(const bool ended) const -> uint {
-        const float lived = metal::min(parent.age + interval, parent.life);
-        const float passed = metal::floor(lived / source.every) - metal::floor(parent.age / source.every);
-        const uint times = source.occasion == simulation_particle_occasion_death ? uint(ended) : source.every > 0.0F ? uint(metal::clamp(passed, 0.0F, 65535.0F)) : 0U;
+    auto turns(const float age) const -> float {
+        constexpr float early = 0x1p-10F;
+        return metal::floor(age / source.every + early);
+    }
+
+    auto count() const -> uint {
+        const float passed = turns(metal::min(parent.age, parent.life)) - turns(parent.began(interval));
+        const uint times = source.occasion == simulation_particle_occasion_death ? uint(parent.ended()) : source.every > 0.0F ? uint(metal::clamp(passed, 0.0F, 65535.0F)) : 0U;
         return heeds() ? times * source.count : 0U;
     }
 
     auto moment(const uint child) const -> float {
-        const float left = parent.life - parent.age;
-        const float flown = (metal::floor(parent.age / source.every) + 1.0F + float(child / metal::max(source.count, 1U))) * source.every - parent.age;
-        return metal::clamp(source.occasion == simulation_particle_occasion_death ? left : flown, 0.0F, interval);
+        const float began = parent.began(interval);
+        const float turn = (turns(began) + 1.0F + float(child / metal::max(source.count, 1U))) * source.every - began;
+        return source.occasion == simulation_particle_occasion_death ? parent.flown(interval) : metal::clamp(turn, 0.0F, parent.flown(interval));
     }
 
-    auto origin(const simulation_particle then, const float4 color) const -> Particle_origin {
-        const float3 velocity(then.velocity);
-        return {float3(then.position), safe_normalize(velocity), source.inherited * velocity, color, parent.kin};
+    auto origin(const float at, const float3 way, const float4 color) const -> Particle_origin {
+        const float3 velocity(parent.velocity);
+        const float left = 1.0F - safe_div(at, parent.flown(interval), 1.0F);
+        return {float3(parent.position) - left * way, safe_normalize(velocity), source.inherited * velocity, color, parent.kin};
     }
 };
 

@@ -1,10 +1,9 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { delimiter, dirname, extname, join, resolve } from 'node:path';
+import { delimiter, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import process from 'node:process';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Data, Effect, Predicate, Struct, UndefinedOr } from 'effect';
-import { CommandLine } from 'effect/process';
+import { Array, Data, Option, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -19,13 +18,25 @@ class Includes extends Data.Class<{ readonly root: string }> {
     static readonly extensions = [...LANGUAGES.keys()];
     static readonly language = (file: string) => LANGUAGES.get(extname(file).slice(1)) ?? 'cpp';
     static readonly environment = ['CPATH', ...new Set(Object.values(SYSTEM).flat())] as const;
-    static readonly parse = Effect.fnUntraced(function* (command: string) {
-        const raw = command.split('&&');
-        const words = yield* Effect.fromResult(CommandLine.template(Object.assign([...raw], { raw }), ...raw.slice(1).map(() => '&&')));
-        return words.filter(Predicate.isString);
-    });
-    static readonly prefix = (word: string) => SEARCH.exec(word)?.[0];
-    static readonly search = (flags: readonly string[]) => flags.flatMap((flag, index) => Array.fromNullishOr(Includes.prefix(flag)).map((option) => ({ option, path: flag.slice(option.length) || (flags[index + 1] ?? '') }))).filter(({ path }) => path !== '');
+    static readonly Database = Schema.fromJsonString(Schema.Array(Schema.Struct({ ...Struct.Record(['directory', 'file'], Schema.String), output: Schema.optionalKey(Schema.String), arguments: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)), command: Schema.optionalKey(Schema.String) })));
+    static readonly options = (flags: readonly string[], locate?: (path: string) => string) =>
+        Array.unfold(0, (index) =>
+            Option.map(Array.get(flags, index), (word) => {
+                const search = SEARCH.exec(word)?.[0];
+                const prefix = search ?? /^(?:--config(?:=|$)|@)/v.exec(word)?.[0];
+                const literal = /^-(?:[DUx]|X(?:assembler|clang(?:as)?|linker|preprocessor)|mllvm)$/v.test(word);
+                const paired = literal || (search === word && !word.endsWith('=')) || word === '--config' || word === '-o';
+                const operand = paired ? flags[index + 1] : word.slice(prefix?.length ?? 0);
+                const path = !literal && operand !== undefined && operand !== '' && (prefix !== undefined || isAbsolute(operand)) ? (locate?.(operand) ?? operand) : operand;
+                const args = paired ? [word, ...Array.fromNullishOr(path)] : [`${prefix ?? ''}${path ?? ''}`];
+                return [{ word, search, path, args }, index + (paired ? 2 : 1)] as const;
+            }),
+        );
+    static readonly search = (flags: readonly string[]) => Array.takeWhile(Includes.options(flags), ({ word }) => word !== '--').flatMap(({ search, path }) => (search === undefined || path === undefined || path === '' ? [] : [{ option: search, path }]));
+    static readonly inputs = (flags: readonly string[]) => [
+        ...flags.filter((word) => word.startsWith('@') && word.length > 1).map((word) => word.slice(1)),
+        ...Array.takeWhile(Includes.options(flags), ({ word }) => word !== '--').flatMap(({ word, path }) => ((word === '--config' || word.startsWith('--config=')) && path !== undefined && path !== '' ? [path] : [])),
+    ];
 
     readonly roots = Array.dedupe([this.root, realpathSync(this.root)]);
     readonly located = (absolute: string) => this.roots.map((folder) => NxWorkspace.relativize(folder, absolute)).find(NxWorkspace.isContained) ?? absolute;

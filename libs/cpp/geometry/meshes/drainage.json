@@ -1,0 +1,6 @@
+{
+    "mesh_rain": {
+        "steady": { "title": "Steady rain", "source": "Estimated", "up": [0.0, 0.0, 1.0], "fall": [0.0, 0.0, 0.0], "gusts": 0.1, "spacing": 0.01, "cling": 0.35, "absorption": 0.0, "splash": 0.2, "rebound": 0.3 },
+        "driving": { "base": "steady", "title": "Driving rain", "source": "Wind of 8 m/s along +x on drops that fall at 6 m/s", "fall": [0.8, 0.0, -0.6], "gusts": 0.2 }
+    }
+}

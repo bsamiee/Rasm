@@ -112,9 +112,20 @@ extension RecordLayout {
     package func offset(of name: String) -> Int? { fields.first { field in field.name == name }?.offset }
 
     package func place(of control: FieldControl) -> String? {
-        self.control(at: control.offset).map { place in
-            let count = fields.count { field in field.name == place.name }
-            return count == control.lanes ? place.name : "\(place.name)[\(place.lane)]"
+        let list = control.row.flatMap { row in fields.first { field in field.offset == row.list }.map { field in (layout: field.row.first, place: "\(field.name)[\(row.index)].") } }
+        let layout = list?.layout ?? self
+        return layout.control(at: control.offset).map { place in
+            let count = layout.fields.count { field in field.name == place.name }
+            return "\(list?.place ?? "")\(place.name)\(count == control.lanes ? "" : "[\(place.lane)]")"
+        }
+    }
+
+    package func numbers(in value: Data, at start: Int) -> [(place: String, value: JSONValue)] {
+        let record = Data(count: start) + value
+        return figures.flatMap { name, lanes -> [(place: String, value: JSONValue)] in
+            let own = lanes.enumerated().filter { _, lane in lane.offset >= start && lane.offset < record.count }
+            return own.count == lanes.count
+                ? [(place: name, value: .stated(own.map { _, lane in lane.stated(in: record) }))] : own.map { index, lane in (place: "\(name)[\(index)]", value: lane.stated(in: record)) }
         }
     }
 

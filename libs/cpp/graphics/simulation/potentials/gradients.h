@@ -7,7 +7,6 @@
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
-#include "graphics/simulation/library.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,8 +32,6 @@ static_assert(sizeof(simulation_potential_channel) == 48U && alignof(simulation_
 
 #ifndef __METAL_VERSION__
 
-#pragma clang assume_nonnull begin
-
 typedef enum __attribute__((enum_extensibility(closed))) simulation_potential_role : uint32_t {
     simulation_potential_role_result MEANING("Solved channels, the rest 0 and the fourth 1"),
     simulation_potential_role_source MEANING("Curvature asked of each channel, in 1/m2"),
@@ -44,24 +41,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_potential_ro
     simulation_potential_role_held MEANING("Picture the result meets at the rim of the mask, 0 without it")
 } simulation_potential_role;
 
-typedef struct simulation_potential {
-    simulation_potential_problem problem;
-    uint32_t reserved;
-    METAL_OBJECT(MTLTexture) result;
-    METAL_OBJECT(MTLTexture) _Nullable source MEANING("Picture of curvature asked of each channel, in 1/m2");
-    METAL_OBJECT(MTLTexture) _Nullable slopes MEANING("Picture of slopes across and down to rise from, as of a normal map");
-    METAL_OBJECT(MTLTexture) _Nullable guide MEANING("Picture whose changes from pixel to pixel the result repeats");
-    METAL_OBJECT(MTLTexture) _Nullable mask MEANING("Coverage of what is solved, in its first value. The rest keeps the held picture");
-    METAL_OBJECT(MTLTexture) _Nullable held MEANING("Picture the result meets at the rim of the mask, 0 where it is null");
-} simulation_potential;
-
-#pragma clang assume_nonnull end
-
-#endif
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifndef __METAL_VERSION__
 
 #ifdef __cplusplus
 extern "C" {
@@ -69,11 +49,9 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Solves a picture of the size the request states. Every picture bound beside it has its pixels") size_t simulation_potential_plan(
-    const simulation_potential_problem* problem, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] MEANING("Solves for the smoothest picture of a stated curvature: domes under a mask, height from slopes, seamless fills, tone from gradients") scheduling_status
-simulation_potential_solve(simulation_library* library, const simulation_potential* potential, scheduling_pace pace, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Solves for the smoothest picture of a stated curvature: domes under a mask, height from slopes, seamless fills, tone from gradients. It has the size the request states, "
+                         "and every picture bound beside it has its pixels")
+size_t simulation_potential_plan(const simulation_potential_problem* problem, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

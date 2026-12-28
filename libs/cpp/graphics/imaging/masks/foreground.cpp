@@ -44,16 +44,17 @@ auto shorter_side(const Plan& plan) -> float {
     return static_cast<float>(std::min(width, height));
 }
 
-auto kept_share(const imaging_foreground& settings) -> float { return settings.half_life > 0.0F ? std::exp2(-settings.interval / settings.half_life) : 0.0F; }
+auto kept_share(const imaging_foreground& settings) -> float { return settings.half_life > 0.0F && settings.interval > 0.0F ? std::exp2(-settings.interval / settings.half_life) : 0.0F; }
 
 auto coverage(Plan& plan, const imaging_foreground& settings, Resource picture, Resource matte) -> Resource {
     constexpr auto half_digits = 11.0;
     constexpr auto reaches = 2.4F;
     const auto role = imaging_foreground_role_coverage;
-    const bool lasts = settings.half_life > 0.0F;
+    const auto share = double{kept_share(settings)};
+    const bool lasts = share > 0.0;
     const auto found = [&] {
         const auto content = as_role(role, plan.picture(lasts || !plan.wants(role) ? scheduling_format_r16_float : scheduling_format_any));
-        const auto kept = lasts ? plan.kept(role, forgetting(content, until_faded(double{kept_share(settings)}, half_digits))) : Kept{.previous = Resource::none, .next = plan.result(role, content)};
+        const auto kept = lasts ? plan.kept(role, forgetting(content, until_faded(share, half_digits))) : Kept{.previous = Resource::none, .next = plan.result(role, content)};
         const auto motion = plan.supplied(imaging_foreground_role_motion, any_size(plan.picture(scheduling_format_any)));
         fit_coverage(plan, settings, reaches, {.picture = picture, .matte = matte, .before = kept.previous, .motion = motion}, kept.next);
         return kept.next;
@@ -93,7 +94,7 @@ auto compose(Plan& plan, const imaging_foreground& settings, Resource backdrop, 
 
 auto planned(const imaging_foreground& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto fits = [&] { return settings.reach > 0.0F ? within_limits(settings, settings.tolerance, settings.subject, settings.backdrop) : std::expected<void, scheduling_refusal>{}; };
-    return every(within_limits(settings, settings.smoothness, settings.edge_weight, settings.sweeps, settings.reach, settings.half_life, settings.interval, settings.spill, settings.spread),
+    return every(within_limits(settings, settings.smoothness, settings.edge_weight, settings.sweeps, settings.behind, settings.reach, settings.half_life, settings.spill, settings.spread),
         supplies(request, imaging_foreground_role_scene, "scene", includes(request.wanted, imaging_foreground_role_composed)))
         .and_then(fits)
         .transform([&] {

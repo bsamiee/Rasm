@@ -11,6 +11,7 @@
 
 #include "clouds.h"
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/shading/climate.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/weather.h"
 
@@ -116,14 +117,10 @@ struct Rise {
 
 // --- [THERMODYNAMICS]
 
-auto pressure_at(float height) -> float { return 101325.0F * std::exp(-height / 8400.0F); }
-
-auto saturation_pressure(float temperature) -> float { return 611.2F * std::exp(17.67F * (temperature - 273.15F) / (temperature - 29.65F)); }
-
 auto moist_cooling(float temperature, float height) -> float {
     constexpr auto molar_ratio = dry_air_constant / vapor_constant;
-    const auto vapor = saturation_pressure(temperature);
-    const auto mixed = molar_ratio * vapor / (pressure_at(height) - vapor);
+    const auto vapor = shading_climate_vapor_pressure(temperature);
+    const auto mixed = molar_ratio * vapor / (shading_climate_pressure(height) - vapor);
     const auto released = condensation_heat * mixed / (dry_air_constant * temperature);
     return standard_gravity * (1.0F + released) / (dry_air_heat + condensation_heat * released * molar_ratio / temperature);
 }
@@ -182,8 +179,8 @@ auto formed(effect_cloud_deck deck, const Sounding& air, effect_cloud_derived_fl
     const auto top = deck.base_height + deck.depth;
     const auto level = deck.base_height + (0.5F * deck.depth);
     const auto beside = air.at(level);
-    const auto density = pressure_at(level + air.elevation()) / (dry_air_constant * beside.temperature);
-    const auto lacking = (saturation_pressure(beside.temperature) - saturation_pressure(beside.dew_point)) / (vapor_constant * beside.temperature);
+    const auto density = shading_climate_pressure(level + air.elevation()) / (dry_air_constant * beside.temperature);
+    const auto lacking = (shading_climate_vapor_pressure(beside.temperature) - shading_climate_vapor_pressure(beside.dew_point)) / (vapor_constant * beside.temperature);
     const auto gained = density * dry_air_heat * (dry_cooling - moist_cooling(beside.temperature, level + air.elevation())) / condensation_heat;
     const auto freezing = air.falls_to(first_ice);
     const auto falling = shading_weather_mean_pace(shading_weather_form_rain, shading_weather_drops_of({.rate = deck.matter.rain}, shading_weather_form_rain)).speed;

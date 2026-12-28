@@ -70,15 +70,3 @@ internal import ShadingLayout
         return try coded.plan(of: picture, holding: pixels, reading: pictures, following: opens ? [] : members, on: stream, step: step.index, made: made)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension MTLTexture {
-    fileprivate func planes() throws(RenderingError) -> any MTLTexture {
-        let planes: (any MTLTexture)? = textureType == .type2DArray ? self : makeTextureView(pixelFormat: pixelFormat, textureType: .type2DArray, levels: 0..<1, slices: 0..<1)
-        switch planes {
-        case let planes?: return planes
-        case nil: throw .unmet(.textureType(.type2DArray))
-        }
-    }
-}

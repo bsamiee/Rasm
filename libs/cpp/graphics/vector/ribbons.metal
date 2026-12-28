@@ -401,9 +401,9 @@ struct Ribbon_line {
     const vector_ribbon ribbon = ribbons[payload.ribbon];
     const Ribbon_run run{ribbon, paths[ribbon.path], transform(view.transform), joints, distances};
     const uint layer = group / payload.groups;
-    const uint base = (group % payload.groups) * vector_ribbon_group_pieces;
-    const uint count = metal::min(metal::subsat(payload.pieces + payload.tips, base), uint(vector_ribbon_group_pieces));
-    const uint place = base + lane;
+    const uint opening_piece = (group % payload.groups) * vector_ribbon_group_pieces;
+    const uint count = metal::min(metal::subsat(payload.pieces + payload.tips, opening_piece), uint(vector_ribbon_group_pieces));
+    const uint place = opening_piece + lane;
     const bool gathers = is_function_constant_defined(gathers_stated) && gathers_stated;
     const bool sketched = is_function_constant_defined(sketched_stated) && sketched_stated;
     const bool inked = is_function_constant_defined(inked_stated) && inked_stated;
@@ -411,28 +411,34 @@ struct Ribbon_line {
     const bool halo = ribbon.beneath != vector_none && turn == 0U;
     const uint pass = turn - uint(ribbon.beneath != vector_none && !halo);
     const bool resolves = gathers && (layer & 1U) != 0U;
-    const auto covered_by = [&](const Ribbon_piece piece) {
-        const metal::array<uint, 6> corners{{0U, 1U, 2U, 2U, 1U, 3U}};
-        each(Steps<6U>(), [&](const uint at) { output.set_index(6U * lane + at, uchar(4U * lane + corners[at])); });
-        each(Steps<2U>(), [&](const uint at) { output.set_primitive(2U * lane + at, piece); });
-    };
     const uint number = halo ? ribbon.beneath : ribbon.stroke;
     const vector_stroke stroke = strokes[number];
-    const auto beyond = [&](const Ribbon_spot at, const Ribbon_spot other, const bool first, const thread Ribbon_hand& hand) {
+    const float2 extent(view.extent);
+    const Ribbon_hand hand = sketched ? Ribbon_hand::of(sketches, number, ribbon.path, pass << ribbon_pass) : Ribbon_hand{};
+    const uint layered = (halo ? ribbon_beneath : 0U) | (resolves ? ribbon_resolves : 0U) | pass << ribbon_pass;
+    const auto widened = [&](const Ribbon_spot at) { return stroke.space == vector_width_space_path ? view.scale / at.clip.w : 1.0F; };
+    const auto corner = [&](const bool seen, const float2 pixel, const Ribbon_spot at) {
+        return seen ? float4(shading::clip_to_ndc(pixel, extent), at.clip.z / at.clip.w, 1.0F) : float4(2.0F, 2.0F, 0.0F, 1.0F);
+    };
+    const auto covered = [&](const thread metal::array<float4, 4>& corners, const thread Ribbon_piece& piece) {
+        const metal::array<uint, 6> order{{0U, 1U, 2U, 2U, 1U, 3U}};
+        each(Steps<4U>(), [&](const uint at) { output.set_vertex(4U * lane + at, Ribbon_corner{corners[at]}); });
+        each(Steps<6U>(), [&](const uint at) { output.set_index(6U * lane + at, uchar(4U * lane + order[at])); });
+        each(Steps<2U>(), [&](const uint at) { output.set_primitive(2U * lane + at, piece); });
+    };
+    const auto beyond = [&](const Ribbon_spot at, const Ribbon_spot other, const bool first) {
         const float past = end_beyond(first ? stroke.start : stroke.end, branch(ribbon.path, uint(!first))) + (sketched ? hand.sketch.overshoot * (first ? hand.draws.z : hand.draws.w) : 0.0F);
         const float length = past * (stroke.space == vector_width_space_path ? 1.0F : at.clip.w / view.scale);
         return length > 0.0F ? at.toward(other, -safe_div(length, metal::abs(other.along - at.along))) : at;
     };
     const auto drawn = [&] {
-        const Ribbon_hand hand = sketched ? Ribbon_hand::of(sketches, number, ribbon.path, pass << ribbon_pass) : Ribbon_hand{};
-        const float2 extent(view.extent);
         const bool rings = run.rings();
         const bool opens = place == 0U && !rings;
         const bool closes = place + 1U == payload.pieces && !rings;
         const Ribbon_spot from = run.at(place, payload.pieces);
         const Ribbon_spot to = run.at(place + 1U, payload.pieces);
-        const Ribbon_spot held = opens && run.opens() ? beyond(from, to, true, hand) : from;
-        const Ribbon_spot next = closes && run.closes() ? beyond(to, from, false, hand) : to;
+        const Ribbon_spot held = opens && run.opens() ? beyond(from, to, true) : from;
+        const Ribbon_spot next = closes && run.closes() ? beyond(to, from, false) : to;
         const Ribbon_spot start = held.ahead(next, view.nearest);
         const Ribbon_spot end = next.ahead(held, view.nearest);
         const bool seen = metal::min(start.clip.w, end.clip.w) >= view.nearest;
@@ -443,82 +449,60 @@ struct Ribbon_line {
         const float2 leaving = closes ? float2(0.0F) : safe_normalize(turned(place + 1U < payload.pieces ? run.at(place + 2U, payload.pieces) : run.joint(ribbon.start.piece + 1U), end, b));
         const float2 unit = safe_normalize(b - a);
         const float2 own = metal::any(unit != 0.0F) ? unit : float2(1.0F, 0.0F);
-        const auto widened = [&](const Ribbon_spot at) { return stroke.space == vector_width_space_path ? view.scale / at.clip.w : 1.0F; };
-        const float2 half_width = 0.5F * stroke.width * float2(start.width * widened(start), end.width * widened(end));
-        const float2 reach = half_width + (metal::abs(stroke.offset) + (sketched ? farthest_stray * hand.sketch.wobble : 0.0F)) * float2(widened(start), widened(end)) + 1.0F;
+        const float2 scales(widened(start), widened(end));
+        const float2 half_width = 0.5F * stroke.width * float2(start.width, end.width) * scales;
+        const float2 reach = half_width + (metal::abs(stroke.offset) + (sketched ? farthest_stray * hand.sketch.wobble : 0.0F)) * scales + 1.0F;
         const Ribbon_section opening = Ribbon_section::of(arriving, a, own, own, -1.0F, reach.x);
         const Ribbon_section closing = Ribbon_section::of(own, b, leaving, own, 1.0F, reach.y);
-        const auto corner = [&](const float2 pixel, const Ribbon_spot at) {
-            return Ribbon_corner{seen ? float4(shading::clip_to_ndc(pixel, extent), at.clip.z / at.clip.w, 1.0F) : float4(2.0F, 2.0F, 0.0F, 1.0F)};
-        };
-        const uint base = 4U * lane;
-        output.set_vertex(base, corner(opening.left, start));
-        output.set_vertex(base + 1U, corner(opening.right, start));
-        output.set_vertex(base + 2U, corner(closing.left, end));
-        output.set_vertex(base + 3U, corner(closing.right, end));
         const auto sided = [&] {
             const float3 ahead = safe_normalize(end.position - start.position);
             const float3 beside(-ahead.y, ahead.x, 0.0F);
             const float4 moved = run.transform * float4(beside, 0.0F);
             return wedge(own, (moved.xy - start.clip.xy / start.clip.w * moved.w) * float2(extent.x, -extent.y)) < 0.0F ? -beside : beside;
         };
-        const Ribbon_piece piece{
-            float4(a, half_width.x, start.along),
-            float4(b, half_width.y, end.along),
-            1.0F / float2(start.clip.w, end.clip.w),
-            opening.owned,
-            closing.owned,
-            float2(start.depth, end.depth),
-            run.whole(),
-            start.position,
-            end.position,
-            inked ? sided() : float3(0.0F),
-            payload.ribbon,
-            (halo ? ribbon_beneath : 0U)
-                | (resolves ? ribbon_resolves : 0U)
-                | (opens ? ribbon_opens : 0U)
-                | (closes ? ribbon_closes : 0U)
-                | (run.path.closed != 0U ? ribbon_ringed : 0U)
-                | pass << ribbon_pass
-        };
-        covered_by(piece);
+        covered({{corner(seen, opening.left, start), corner(seen, opening.right, start), corner(seen, closing.left, end), corner(seen, closing.right, end)}},
+            {float4(a, half_width.x, start.along),
+                float4(b, half_width.y, end.along),
+                1.0F / float2(start.clip.w, end.clip.w),
+                opening.owned,
+                closing.owned,
+                float2(start.depth, end.depth),
+                run.whole(),
+                start.position,
+                end.position,
+                inked ? sided() : float3(0.0F),
+                payload.ribbon,
+                layered | (opens ? ribbon_opens : 0U) | (closes ? ribbon_closes : 0U) | (run.path.closed != 0U ? ribbon_ringed : 0U)});
     };
     const auto pointed = [&] {
-        const float2 extent(view.extent);
         const bool first_end = place > payload.pieces;
         const vector_end pointing = first_end ? stroke.start : stroke.end;
-        const Ribbon_hand hand = sketched ? Ribbon_hand::of(sketches, number, ribbon.path, pass << ribbon_pass) : Ribbon_hand{};
         const Ribbon_spot last = run.at(first_end ? 0U : payload.pieces, payload.pieces);
         const Ribbon_spot before = run.at(first_end ? 1U : payload.pieces - 1U, payload.pieces);
-        const Ribbon_spot at = beyond(last, before, first_end, hand);
+        const Ribbon_spot at = beyond(last, before, first_end);
         const Ribbon_spot from = before.ahead(at, view.nearest);
         const bool seen = (first_end ? run.opens() : run.closes()) && end_pointed(pointing) && at.clip.w >= view.nearest;
         const float2 tip = at.pixel(extent);
         const float2 along = safe_normalize(tip - from.pixel(extent));
-        const float2 size = float2(pointing.arrow) * (stroke.space == vector_width_space_path ? view.scale / at.clip.w : 1.0F);
+        const float2 size = float2(pointing.arrow) * widened(at);
         const float2 aside(-along.y, along.x);
         const float2 across = (size.x + 1.0F) * aside;
-        const auto corner = [&](const float2 pixel) { return Ribbon_corner{seen ? float4(shading::clip_to_ndc(pixel, extent), at.clip.z / at.clip.w, 1.0F) : float4(2.0F, 2.0F, 0.0F, 1.0F)}; };
         const float2 middle = tip - pointing.arrow_lean * size.x * aside;
-        const float2 base = middle - (2.0F * size.y + 1.0F) * along;
+        const float2 foot = middle - (2.0F * size.y + 1.0F) * along;
         const float2 front = middle + along;
-        const Ribbon_piece piece{
-            float4(tip, size.x, at.along),
-            float4(along, size.y, at.along),
-            float2(1.0F / at.clip.w),
-            float2(0.0F),
-            float2(0.0F),
-            float2(at.depth),
-            run.whole(),
-            at.position,
-            at.position,
-            float3(0.0F),
-            payload.ribbon,
-            ribbon_tip | (first_end ? ribbon_first : 0U) | (halo ? ribbon_beneath : 0U) | (resolves ? ribbon_resolves : 0U) | pass << ribbon_pass
-        };
-        const metal::array<float2, 4> places{{base + across, base - across, front + across, front - across}};
-        each(Steps<4U>(), [&](const uint index) { output.set_vertex(4U * lane + index, corner(places[index])); });
-        covered_by(piece);
+        covered({{corner(seen, foot + across, at), corner(seen, foot - across, at), corner(seen, front + across, at), corner(seen, front - across, at)}},
+            {float4(tip, size.x, at.along),
+                float4(along, size.y, at.along),
+                float2(1.0F / at.clip.w),
+                float2(0.0F),
+                float2(0.0F),
+                float2(at.depth),
+                run.whole(),
+                at.position,
+                at.position,
+                float3(0.0F),
+                payload.ribbon,
+                layered | ribbon_tip | (first_end ? ribbon_first : 0U)});
     };
     lane == 0U ? output.set_primitive_count(2U * count) : void();
     lane < count ? (place < payload.pieces ? drawn() : pointed()) : void();

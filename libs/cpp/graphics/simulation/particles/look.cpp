@@ -18,7 +18,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/lowering.h"
-#include "graphics/simulation/followed_rows.hpp"
+#include "graphics/simulation/fields.hpp"
 #include "solver.hpp"
 #include "state.h"
 

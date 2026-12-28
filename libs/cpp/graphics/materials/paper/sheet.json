@@ -34,8 +34,9 @@
         "unbleached_kraft": { "fibers": "softwood_pulp", "color": [0.5, 0.36, 0.205], "grade": { "weight": 0.08, "density": 667.0, "scattering": 25.0, "formation": 0.09, "floc": 0.012 }, "mottle": 0.12, "contrast": 0.3, "lift": 0.4 },
         "kozo": { "fibers": "kozo_fiber", "color": [0.82, 0.8, 0.74], "grade": "washi", "mottle": 0.03, "contrast": 0.05, "lift": 0.6 },
         "recycled_board": { "fibers": "softwood_pulp", "color": [0.36, 0.34, 0.3], "grade": { "weight": 1.25, "density": 625.0, "scattering": 30.0, "formation": 0.03, "floc": 0.012 }, "mottle": 0.16, "contrast": 0.3, "lift": 0.5 },
-        "creped_tissue": { "base": "bleached", "grade": { "weight": 0.018, "density": 300.0, "scattering": 38.0, "formation": 0.13, "floc": 0.01 }, "contrast": 0.04 },
+        "thin_bleached": { "base": "bleached", "grade": { "weight": 0.018, "density": 300.0, "scattering": 38.0, "formation": 0.13, "floc": 0.01 }, "contrast": 0.04 },
         "greaseproof": { "base": "bleached", "color": [0.73, 0.72, 0.66], "grade": { "weight": 0.09, "density": 1154.0, "scattering": 3.1, "formation": 0.057, "floc": 0.012 }, "mottle": 0.03, "contrast": 0.3 },
+        "glassine": { "base": "greaseproof", "grade": { "weight": 0.04, "density": 1300.0, "formation": 0.08 } },
         "bible_stock": { "base": "bleached", "color": [0.885, 0.86, 0.8], "grade": { "weight": 0.0405, "density": 736.0, "scattering": 49.0, "formation": 0.085 } },
         "soft_cotton": { "base": "cotton", "color": [0.87, 0.86, 0.83], "grade": { "weight": 0.23, "density": 407.0, "scattering": 33.0, "formation": 0.036 }, "contrast": 0.02 },
         "gampi": { "base": "kozo", "fibers": "gampi_fiber", "color": [0.78, 0.72, 0.58], "grade": { "weight": 0.012, "density": 600.0, "scattering": 14.0, "formation": 0.12, "pressed": 0.65 } },
@@ -131,8 +132,16 @@
             "seed": 2
         },
         "kraft": { "source": "Absorption near 14 m2/kg in green, as published for unbleached kraft. The rest estimated", "pulp": "unbleached_kraft", "tooth": { "base": "felted", "amplitude": 4e-6, "wavelength": 0.0005 }, "sizing": 0.5, "roughness": 0.55, "diffuse_roughness": 0.5, "seed": 3 },
-        "tissue": { "source": "Scattering in the published range of bleached chemical pulp. Weight and density estimated", "pulp": "creped_tissue", "tooth": { "base": "felted", "amplitude": 5.6e-6, "wavelength": 0.0006 }, "roughness": 0.7, "diffuse_roughness": 0.6, "seed": 4 },
+        "tissue": { "source": "Scattering in the published range of bleached chemical pulp. Weight and density estimated", "pulp": "thin_bleached", "tooth": { "base": "felted", "amplitude": 5.6e-6, "wavelength": 0.0006 }, "roughness": 0.7, "diffuse_roughness": 0.6, "seed": 4 },
+        "creped_tissue": {
+            "synonyms": ["toilet paper", "facial tissue"],
+            "source": "Waves of 0.2 to 0.33 mm across the machine direction (diva2:659283 and doi.org/10.1016/j.ijsolstr.2019.01.022). Height estimated",
+            "base": "tissue",
+            "tooth": { "amplitude": 2.8e-5, "wavelength": 0.0003, "finest": 0.0002, "hurst": 1.0, "direction": 1.5708, "stretch": 5.0 },
+            "seed": 14
+        },
         "tracing": { "source": "90 g/m2 at 78 um and opacity 25 to 40 % (PITA test guide), fitted at 30 %. Color assumed", "pulp": "greaseproof", "tooth": { "base": "felted", "amplitude": 1.5e-6, "wavelength": 0.0006 }, "sizing": 0.9, "roughness": 0.38, "diffuse_roughness": 0.1, "seed": 5 },
+        "glassine": { "source": "40 g/m2 at 27 to 36 um, a maker's listing. Pulp that of tracing paper, estimated", "base": "tracing", "pulp": "glassine", "tooth": { "amplitude": 6e-7 }, "roughness": 0.25, "seed": 15 },
         "bible": { "source": "Maker's listing: 40.5 g/m2 at 55 um and opacity 76 %, which the scattering fits. Color assumed", "pulp": "bible_stock", "mold": "forming_wire", "tooth": { "base": "felted", "amplitude": 1.6e-6, "wavelength": 0.0004 }, "sizing": 0.5, "roughness": 0.5, "diffuse_roughness": 0.35, "seed": 6 },
         "blotting": { "source": "230 g/m2 at 540 to 590 um (PITA test guide). Scattering that of bleached chemical pulp", "pulp": "soft_cotton", "tooth": { "base": "felted", "amplitude": 1.2e-5, "wavelength": 0.001 }, "roughness": 0.95, "diffuse_roughness": 0.9, "seed": 7 },
         "washi": { "source": "Kozo fiber lengths from Morikiya. Bark estimated", "pulp": "kozo", "mold": "bamboo_screen", "inclusions": [{ "name": "bark", "base": "bark" }], "tooth": { "base": "felted", "amplitude": 6e-6, "wavelength": 0.002 }, "roughness": 0.7, "diffuse_roughness": 0.5, "seed": 8 },

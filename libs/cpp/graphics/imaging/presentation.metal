@@ -101,8 +101,8 @@ auto signal_of(const float3 light, const Present_color color) -> float3 {
     const float peak = color.peak();
     const float3 finite = metal::min(light, FLT_MAX);
     const auto rolled = [&] { return color.source_peak > peak ? rolled_off(finite, color.source_peak, peak) : finite; };
-    const float3 shown =
-        peak > 0.0F ? gamut_mapped(rolled(), gamut_of(color.source.encoding), gamut_of(color.destination.encoding), peak) : gamut_converted(light, color.source.encoding, color.destination.encoding);
+    const float3 shown = peak > 0.0F ? gamut_mapped(rolled(), shading_encoding_gamut(color.source.encoding), shading_encoding_gamut(color.destination.encoding), peak)
+                                     : gamut_converted(light, color.source.encoding, color.destination.encoding);
     return transfer_encoded(shown, color.destination.encoding);
 }
 

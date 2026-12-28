@@ -79,12 +79,16 @@ struct Studio {
     scheduling_resource paint;
     scheduling_resource ground;
     scheduling_resource flat;
-    std::array<Resource, imaging_paint_role_mixtures - imaging_paint_role_picture> supplied;
+    Resource picture;
     Resource levels;
+    Resource labels;
+    Resource numbers;
+    Resource outlines;
+    Resource form;
+    Resource air;
+    Resource motion;
     Resource optics;
     Resource mixtures;
-
-    auto given(imaging_paint_role role) const -> Resource { return supplied[role - imaging_paint_role_picture]; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -152,9 +156,7 @@ auto run(Plan& plan, const Studio& studio, const imaging_paint_water& water, con
                 .stride = std::max(widest >> (index % 2U), 1U),
                 .scale = scale
             };
-            return plan.run({.function = "imaging_paint_run"},
-                level.content,
-                {.resources = {held, level.passages, studio.optics, studio.given(imaging_paint_role_air)}, .records = {Record{water}, Record{round}}});
+            return plan.run({.function = "imaging_paint_run"}, level.content, {.resources = {held, level.passages, studio.optics, studio.air}, .records = {Record{water}, Record{round}}});
         });
     };
     return std::ranges::fold_left(std::views::indices(count) | std::views::reverse, levels.back().paint, [&](Resource held, std::uint32_t scale) {
@@ -174,15 +176,7 @@ auto washed(Plan& plan, const Studio& studio, const imaging_paint_step& step, co
     const std::array outputs{studio.paint, runs ? studio.flat : scheduling_resource{}};
     const auto laid = plan.run({.function = "imaging_paint_lay"},
         outputs,
-        {.resources =
-                {held.paint,
-                    drawing.deposit,
-                    studio.given(imaging_paint_role_picture),
-                    studio.mixtures,
-                    studio.optics,
-                    studio.given(imaging_paint_role_labels),
-                    studio.given(imaging_paint_role_numbers),
-                    studio.given(imaging_paint_role_outlines)},
+        {.resources = {held.paint, drawing.deposit, studio.picture, studio.mixtures, studio.optics, studio.labels, studio.numbers, studio.outlines},
             .records = {Record{step.wash}, Record{studio.work.sheet}, Record{water}}});
     const auto left = std::max(depth - (step.seconds / water.drying * dried_film), 0.0F);
     return {.paint = runs ? run(plan, studio, water, laid[0], laid[1], depth, step.seconds) : laid[0], .ground = held.ground, .depth = left, .brushes = held.brushes, .medium = held.medium};
@@ -196,7 +190,7 @@ auto placed(Plan& plan, const Studio& studio, const imaging_paint_brush& brush, 
         const auto halvings = static_cast<std::uint32_t>(std::clamp(std::log2(brush.width / (cells * sheet.pixel)), 0.0F, static_cast<float>(most)));
         const auto content = level_of(studio.flat, halvings);
         const imaging_structure structure{.deviation = std::ldexp(brush.width / sheet.pixel, -static_cast<int>(halvings)), .faint = imaging_structure_faint};
-        return form(plan, {{.picture = reduced(plan, studio.given(imaging_paint_role_picture), studio.flat, halvings, averages)}}, content, structure, studio.given(imaging_paint_role_outlines));
+        return form(plan, {{.picture = reduced(plan, studio.picture, studio.flat, halvings, averages)}}, content, structure, studio.outlines);
     };
     const auto across = [&](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::ceil(static_cast<float>(pixels) * sheet.pixel / side)) + (2U * imaging_paint_limit_margin); };
     const auto films = (studio.paint.extent[2] - 1U) / 2U;
@@ -205,20 +199,10 @@ auto placed(Plan& plan, const Studio& studio, const imaging_paint_brush& brush, 
     const bool stays = held.brushes < imaging_paint_limit_brushes;
     const auto laid = [&] {
         const auto strokes = stays ? plan.kept(role, as_role(role, content)) : scheduling::Kept{.previous = Resource::none, .next = plan.scratch(content)};
-        const auto stated = studio.given(imaging_paint_role_form);
-        const auto directions = stated != Resource::none ? stated : measured();
+        const auto directions = studio.form != Resource::none ? studio.form : measured();
         plan.update({.function = "imaging_paint_place", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all},
             strokes.next,
-            {.resources =
-                    {studio.levels,
-                        directions,
-                        held.paint,
-                        held.ground,
-                        studio.mixtures,
-                        studio.optics,
-                        studio.given(imaging_paint_role_outlines),
-                        studio.given(imaging_paint_role_motion),
-                        strokes.previous},
+            {.resources = {studio.levels, directions, held.paint, held.ground, studio.mixtures, studio.optics, studio.outlines, studio.motion, strokes.previous},
                 .records = {Record{brush}, Record{sheet}, Record{studio.work.motion}, Record{side}, Record{studio.work.interval}}},
             scheduling_access_written);
         return strokes.next;
@@ -233,16 +217,8 @@ auto brushed(Plan& plan, const Studio& studio, const imaging_paint_step& step, c
     const std::array outputs{studio.paint, studio.ground};
     const auto marked = plan.run({.function = "imaging_paint_mark"},
         outputs,
-        {.resources =
-                {held.paint,
-                    held.ground,
-                    follows ? Resource::none : placed(plan, studio, brush, side, held),
-                    drawing.deposit,
-                    drawing.contact,
-                    studio.optics,
-                    studio.given(imaging_paint_role_labels),
-                    studio.given(imaging_paint_role_numbers)},
-            .records = {Record{brush}, Record{studio.work.sheet}, Record{side}}});
+        {.resources = {held.paint, held.ground, follows ? Resource::none : placed(plan, studio, brush, side, held), drawing.deposit, drawing.contact, studio.optics, studio.labels, studio.numbers},
+            .records = {Record{brush}, Record{studio.work.sheet}, Record{side}, Record{studio.medium.water}}});
     const Painting painted{.paint = marked[0], .ground = marked[1], .depth = std::max(held.depth, brush.film), .brushes = held.brushes + (follows ? 0U : 1U), .medium = held.medium};
     return step.seconds > 0.0F ? washed(plan, studio, {.seconds = step.seconds, .wash = {.ending = 1.0F, .seed = brush.seed}}, {}, painted) : painted;
 }
@@ -293,9 +269,9 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
     return carried(work, request).transform([&] {
         const auto flat = plan.picture(scheduling_format_rgba16_float);
         const auto bands = planes(flat.format, request.width, request.height, 2U);
-        const auto supplied = [&]<std::uint32_t... Role>(std::integer_sequence<std::uint32_t, Role...>) { return std::array{plan.supplied(imaging_paint_role_picture + Role)...}; }(
-                                  std::make_integer_sequence<std::uint32_t, imaging_paint_role_mixtures - imaging_paint_role_picture>{});
-        const auto picture = supplied.front();
+        const auto supplied = [&](auto... roles) { return std::array{plan.supplied(roles)...}; };
+        const auto [picture, labels, numbers, outlines, form, air, motion] = supplied(
+            imaging_paint_role_picture, imaging_paint_role_labels, imaging_paint_role_numbers, imaging_paint_role_outlines, imaging_paint_role_form, imaging_paint_role_air, imaging_paint_role_motion);
         const auto levels = leveled(plan, picture, flat, imaging_paint_limit_levels, averages);
         std::vector<Studio> studios{};
         std::ranges::transform(borrowed(work.media, work.medium_count), std::back_inserter(studios), [&](const imaging_paint_medium& medium) {
@@ -318,8 +294,14 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
                 .paint = planes(flat.format, request.width, request.height, (2U * films) + 1U),
                 .ground = bands,
                 .flat = flat,
-                .supplied = supplied,
+                .picture = picture,
                 .levels = levels,
+                .labels = labels,
+                .numbers = numbers,
+                .outlines = outlines,
+                .form = form,
+                .air = air,
+                .motion = motion,
                 .optics = optics_in(plan),
                 .mixtures = picture == Resource::none ? Resource::none : mixed()
             };
@@ -328,7 +310,7 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
         const auto bare = [&] {
             const std::array outputs{studios.front().paint, bands};
             const auto sheet =
-                plan.run({.function = "imaging_paint_prepare"}, outputs, {.resources = {studios.front().given(imaging_paint_role_relief), studios.front().optics}, .records = {Record{work.sheet}}});
+                plan.run({.function = "imaging_paint_prepare"}, outputs, {.resources = {plan.supplied(imaging_paint_role_relief), studios.front().optics}, .records = {Record{work.sheet}}});
             return Painting{.paint = sheet[0], .ground = sheet[1], .depth = 0.0F, .brushes = 0U, .medium = 0U};
         };
         const auto before = [&] {

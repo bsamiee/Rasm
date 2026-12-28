@@ -139,6 +139,14 @@ describe.concurrent('format project', () => {
             outcomes: { 'Clean:check--dotnet': { success: true, terminalOutput: '' }, 'Dirty:check--dotnet': { success: false, terminalOutput: finding }, 'Extra:check--dotnet': { success: true, terminalOutput: '' } },
         });
     });
+
+    it('rejects the whole batch when the formatter stops on a signal after naming one project', async ({ workspace, report }) => {
+        const graph = await workspace.write(report({ 'Clean/Clean.csproj': {}, 'Dirty/Dirty.csproj': {} })).graph(plugin);
+        const finding = `warning IDE0040: Accessibility modifiers required [${join(workspace.root, 'Dirty/Dirty.csproj')}]\n`;
+        workspace.commands({ dotnet: `[ "$1" = format ] || exit 0\nprintf '%s' '${finding}' >&2\nkill -TERM $$` });
+
+        await expect(workspace.batch(formatExecutor, { graph, projects: ['Clean', 'Dirty'], target: 'fix' })).rejects.toMatchObject({ reason: { _tag: 'Signaled', signal: 'SIGTERM' }, stderr: finding });
+    });
 });
 
 describe('test host, benchmark, and affected discovery', () => {

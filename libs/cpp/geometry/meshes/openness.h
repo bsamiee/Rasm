@@ -16,7 +16,8 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct mesh_openness {
-    packed_float3 toward MEANING("Center of the directions searched, as up for the sky or against the fall of rain. Zero for the way each site faces");
+    packed_float3 toward PARAMETER(
+        parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Center of the directions searched, of any length, as up for the sky or against the fall of rain. 0 for the way each site faces");
     float spread PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Angle searched to every side of that center") USUAL(0.0F, 1.5707964F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance past which nothing shelters, 0 for any") USUAL(0.0F, 10.0F);
     float error PARAMETER(parameter_unit_one, 0.00025F, 1.0F, "Greatest error of a share, which decides how many directions are searched and where") USUAL(0.005F, 0.05F);

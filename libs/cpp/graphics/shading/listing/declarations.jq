@@ -67,7 +67,7 @@ def kinds($enumerations): ($enumerations | map_values([.cases[] | select(.notes.
         first($enumerations | to_entries[] | select(any(.value.cases[]; .symbol == $case.after)).key) // null | if . == null then $stated else . as $extended | $stated | .[$extended][$case.notes.record[0]] = $case.value end)
     | with_entries(select(.value != {}));
 
-def functions: INDEX(declared("FunctionDecl")[] | select(.storageClass != "static"); .name) | map_values({result: held, parameters: [.inner[]? | select(.kind == "ParmVarDecl") | {name} + held]});
+def functions: INDEX(declared("FunctionDecl")[] | select(.storageClass != "static"); .name) | map_values({result: held, parameters: [.inner[]? | select(.kind == "ParmVarDecl") | {name} + held], roles: annotations.record[0]} | present);
 
 def constants: declared("VarDecl") | map((.type.qualType | sub("^const "; "")) as $type | {type: $type, symbol: .name, source: annotations.source[0]})
     | group_by(.type) | map({key: .[0].type, value: (map({key: .symbol, value: {symbol, source}}) | from_entries)}) | from_entries;
@@ -189,7 +189,7 @@ def interface($book; $prefixes; $roots): ($book.functions | with_entries(select(
       ([$functions[] | (.result, .parameters[]) | .type] + $roots + [$kinds[] | keys[]] | unique | until(reached - . == []; . + reached | unique)) as $reached
     | if $prefixes == [] then {} else {interface: {
         digest: $book.digest,
-        functions: ($functions | with_entries(.key as $name | .value += ("\($name | rtrimstr("_plan"))_role" as $role | if ($name | endswith("_plan")) and $book.enumerations[$role] != null then {roles: $role} else {} end))),
+        functions: ($functions | with_entries(.key as $name | "\($name | rtrimstr("_plan"))_role" as $role | if ($name | endswith("_plan")) and .value.roles == null then .value.roles = (if $book.enumerations[$role] != null then $role else error("\($name) has no \($role), and names no other enumeration by RECORD") end) else . end)),
         records: ($reached | map(select(vector) | {key: ., value: lanes}) + map(select(in($book.records)) | {key: ., value: layout}) | from_entries),
         scalars: (($reached | map(select(vector | not))) + ($reached | map(select(vector) | $book.scalars[.].lane)) | unique - ($book.records | keys) - ["void", "char", "bool", "size_t"] | map({key: ., value: {measured: "SCALAR_TYPE(\(.))"}}) | from_entries),
         $kinds,

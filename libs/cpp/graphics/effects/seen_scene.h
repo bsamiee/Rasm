@@ -103,34 +103,34 @@ static inline auto reflected(const thread Scene_picture& picture,
     constexpr float reach = 200.0F;
 
     struct Walk {
-        float before;
-        float at;
-        bool met;
-        bool left;
+        float before = 0.0F;
+        float at = 0.0F;
+        bool met = false;
+        bool left = false;
     };
 
     const auto placed = [&](const float travelled) { return camera_pixel(picture.seen, float4(point + heading * travelled, 1.0F)); };
+    const auto behind = [&](const float travelled) {
+        const Projected reached = placed(travelled);
+        const float2 place = picture.place(reached);
+        return Scene_picture::holds(place) ? reached.depth - picture.standing(place) : NAN;
+    };
     const float first = metal::max(2.0F * footprint, 0.01F);
     const float growth = metal::powr(reach / first, 1.0F / float(steps));
     const auto step = [&](const uint index, const Walk held) {
         const float travelled = first * metal::powr(growth, float(index));
-        const Projected reached = placed(travelled);
-        const float2 place = picture.place(reached);
-        const bool visible = Scene_picture::holds(place);
-        const float gap = visible ? reached.depth - picture.standing(place) : -INFINITY;
+        const float gap = behind(travelled);
         const bool met = gap > 0.0F && gap < metal::max(1.5F * (travelled - held.at), 0.05F);
-        return Walk{met ? held.at : travelled, travelled, met, !visible};
+        return Walk{met ? held.at : travelled, travelled, met, metal::isnan(gap)};
     };
-    const auto walked = [&] { return fold(Steps<most_steps>(steps), Walk{0.0F, 0.0F, false, false}, step, [](const Walk held) { return !held.met && !held.left; }); };
-    const Walk walk = metal::is_null_texture(picture.beyond) ? Walk{0.0F, 0.0F, false, true} : walked();
+    const Walk walk = fold(Steps<most_steps>(metal::is_null_texture(picture.beyond) ? 0U : steps), Walk{}, step, [](const Walk held) { return !held.met && !held.left; });
     const auto struck = [&] {
-        const float2 span = fold(Steps<halvings>(), float2(walk.before, walk.at), [&](const uint, const float2 held) {
+        const float met = fold(Steps<halvings>(), float2(walk.before, walk.at), [&](const uint, const float2 held) {
             const float middle = 0.5F * (held.x + held.y);
-            const Projected reached = placed(middle);
-            return reached.depth > picture.standing(picture.place(reached)) ? float2(held.x, middle) : float2(middle, held.y);
-        });
-        const Projected reached = placed(span.y);
-        return picture.shown(picture.place(reached), cone * span.y / reached.depth, pixel).rgb;
+            return behind(middle) > 0.0F ? float2(held.x, middle) : float2(middle, held.y);
+        }).y;
+        const Projected reached = placed(met);
+        return picture.shown(picture.place(reached), cone * met / reached.depth, pixel).rgb;
     };
     const auto missed = [&] {
         const float2 place = picture.place(camera_pixel(picture.seen, float4(heading, 0.0F)));

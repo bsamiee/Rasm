@@ -350,12 +350,12 @@ auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions option
     const auto made = [&](const emulation::Texel_layout& layout) -> std::expected<id<MTLTexture>, Failure> {
         const emulation::Raster_shape raster{
             .scalar = layout.scalar,
+            .volume = type == MTLTextureType3D,
             .lanes = layout.lanes,
             .width = static_cast<std::uint32_t>(shape.extent.width),
             .height = static_cast<std::uint32_t>(shape.extent.height),
             .depth = slices,
-            .levels = static_cast<std::uint32_t>(shape.levels),
-            .volume = type == MTLTextureType3D
+            .levels = static_cast<std::uint32_t>(shape.levels)
         };
         const auto bytes = raster.bytes();
         const auto stored = [&] {

@@ -20,7 +20,7 @@ class SeededFolder extends Context.Service<SeededFolder>()('@rasm/test-shell/pro
         const seed = String.raw`
 set -e
 mkdir -p d/e dist/old r/u s
-for file in a b d/g d/e/h dist/old/i r/x r/g; do echo "x $file" > "$file"; done
+for file in a b -literal d/g d/e/h dist/old/i r/x r/g; do echo "x $file" > "$file"; done
 for file in Makefile d/Makefile; do printf 'all made:\n\techo made > made # %s\n' "$file" > "$file"; done
 printf 'rule r\n  command = echo built > built\nbuild built: r\n' > d/build.ninja
 git -C r init -q && git -C r add x g && git -C r -c user.name=a -c user.email=a@b commit -qm x
@@ -265,6 +265,7 @@ it.layer(InstalledDialects.layer, { excludeTestServices: true })('signatures', (
     suite.layer(SeededFolder.layer)('in a folder', (seeded) => {
         seeded.effect.each<{ readonly source: string; readonly opaque?: boolean; readonly modifiesFiles?: boolean }>([
             { source: 'rm -r d; rm a b' },
+            { source: 'eval rm -- -literal' },
             { source: 'cp a o; cp -t d a; cp -r d dist; mv b d; mv s t' },
             { source: 'cp -a d o; cp --archive -t dist r/u d' },
             { source: '{ echo z; } > o; > p; cat a >& q 2>&1; while :; do break; done < a >> b' },

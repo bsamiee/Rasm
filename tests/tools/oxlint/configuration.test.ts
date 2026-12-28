@@ -1,25 +1,27 @@
-import { spawnSync } from 'node:child_process';
-import { mkdtempDisposableSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempDisposable, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import process from 'node:process';
+import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { Schema } from 'effect';
+import { layer } from '@effect/platform-node/NodeServices';
+import { runProcess } from '@rasm/process/run';
+import { Effect, Formatter, Schema, Struct } from 'effect';
+import manifest from 'oxlint/package.json' with { type: 'json' };
 import { expect, it } from 'vitest';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const OXLINT = fileURLToPath(new URL('bin/oxlint', import.meta.resolve('oxlint/package.json')));
+const OXLINT = fileURLToPath(new URL(manifest.bin.oxlint, import.meta.resolve('oxlint/package.json')));
 const ROOT = join(import.meta.dirname, '../../..');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it('reports native, type-aware, Effect and plugin findings of one file', () => {
-    using project = mkdtempDisposableSync(join(realpathSync(tmpdir()), 'oxlint-program-'));
+it('reports native, type-aware, Effect and plugin findings of one file', async ({ signal }) => {
+    await using project = await mkdtempDisposable(join(await realpath(tmpdir()), 'oxlint-program-'));
     const input = join(project.path, 'program.ts');
-    symlinkSync(join(import.meta.dirname, 'node_modules'), join(project.path, 'node_modules'));
-    writeFileSync(join(project.path, 'tsconfig.json'), Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({ extends: join(ROOT, '.config/typescript/base.json'), compilerOptions: { rootDir: '.' }, include: ['*.ts'] }));
-    writeFileSync(
+    await symlink(join(import.meta.dirname, 'node_modules'), join(project.path, 'node_modules'));
+    await writeFile(join(project.path, 'tsconfig.json'), Formatter.formatJson({ extends: join(ROOT, '.config/typescript/base.json'), compilerOptions: { rootDir: '.' }, include: ['*.ts'] }));
+    await writeFile(
         input,
         `import { Console, Effect } from 'effect';
 
@@ -29,9 +31,8 @@ export const missing = Effect.fail(failure);
 export const emit = Effect.forEach(['a'], Console.log);
 `,
     );
-    const { status, stdout } = spawnSync(process.execPath, [OXLINT, '--config', join(ROOT, 'oxlint.config.ts'), '--format', 'json', input], { cwd: project.path, encoding: 'utf-8' });
+    const { stdout } = await Effect.runPromise(runProcess([execPath, OXLINT, '--config', join(ROOT, 'oxlint.config.ts'), '--format', 'json', input], { cwd: project.path, accepts: (result) => result.hasExitCode(1) }).pipe(Effect.provide(layer)), { signal });
     const { diagnostics } = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ diagnostics: Schema.Array(Schema.Struct({ code: Schema.String })) })))(stdout);
 
-    expect(diagnostics.map(({ code }) => code)).toStrictEqual(expect.arrayContaining(['typescript(no-floating-promises)', 'effecttsgo(global-error-in-effect-failure)', 'taraz(no-error-alias-in-failure)', 'taraz(no-field-in-log-message)']));
-    expect(status).toBe(1);
+    expect(diagnostics.map(Struct.get('code'))).toStrictEqual(expect.arrayContaining(['typescript(no-floating-promises)', 'effecttsgo(global-error-in-effect-failure)', 'taraz(no-error-alias-in-failure)', 'taraz(no-field-in-log-message)']));
 });

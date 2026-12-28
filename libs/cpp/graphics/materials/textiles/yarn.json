@@ -19,6 +19,15 @@
         "small_green": { "base": "fleck", "shape": { "first": [0.0023, 0.0023, 0.0, 0.0] } },
         "outline": { "shape": { "operation": "banded", "first": [0.004, 0.0, 0.0, 0.0] } }
     },
+    "field_shape": {
+        "patola_yellow": {
+            "figures": ["leaf_fleck_rows", "fleck", "flower_fleck_rows", "wide_fleck", "joined", "side_fleck_rows", "wide_fleck", "joined", "green_stem_rows", "green_stem", "joined", "green_rows", "green", "joined", "small_green_rows", "small_green", "joined", "leaf_green_rows", "green", "joined"],
+            "depth": 2
+        },
+        "patola_green": { "figures": ["green_stem_rows", "green_stem", "green_rows", "green", "joined", "small_green_rows", "small_green", "joined", "leaf_green_rows", "green", "joined"], "depth": 2 },
+        "patola_outlines": { "figures": ["leaf_rows", "leaf", "flower_rows", "flower", "joined", "side_flower_rows", "flower", "joined", "outline"], "depth": 2 },
+        "patola_indigo_ties": { "figures": ["leaf_rows", "leaf", "flower_rows", "flower", "joined", "side_flower_rows", "flower", "joined", "leaf_fleck_rows", "fleck", "joined", "flower_fleck_rows", "wide_fleck", "joined", "side_fleck_rows", "wide_fleck", "joined"], "depth": 2 }
+    },
     "material_strand_break": {
         "staple": { "source": "Cotton and wool spun of short fibers thin on a crest, part there and open into a tuft no longer than a float. The figures are estimates", "strength": 0.7, "recoil": 0.0002, "fray": 0.0009, "spring": 0.0004 },
         "frayed": { "source": "Hemp, manila and cotton pull apart fiber by fiber. The figures are estimates", "strength": 0.6, "recoil": 0.004, "fray": 0.02, "spring": 0.002 },
@@ -32,7 +41,7 @@
             "color": [0.019, 0.027, 0.047],
             "melange": [{ "name": "blend", "color": [0.03, 0.042, 0.072], "share": 0.12 }],
             "core": [0.34, 0.36, 0.37],
-            "core_share": 0.03,
+            "core_share": 0.003,
             "dye_depth": 4e-5,
             "diameter": 0.0004,
             "twist": 477.0,
@@ -77,17 +86,13 @@
             "wander": 0.05,
             "dyeing": {
                 "baths": [
-                    { "name": "yellow", "color": [0.41, 0.215, 0.052], "strength": 1.0, "open": { "field": { "stage": "field_shape", "figures": ["leaf_fleck_rows", "fleck", "flower_fleck_rows", "wide_fleck", "joined", "side_fleck_rows", "wide_fleck", "joined", "green_stem_rows", "green_stem", "joined", "green_rows", "green", "joined", "small_green_rows", "small_green", "joined", "leaf_green_rows", "green", "joined"], "depth": 2 } } },
+                    { "name": "yellow", "color": [0.41, 0.215, 0.052], "strength": 1.0, "open": { "field": { "stage": "field_shape", "base": "patola_yellow" } } },
                     {
                         "name": "red",
                         "color": [0.155, 0.0097, 0.0175],
                         "strength": 1.0,
                         "open": {
-                            "field": {
-                                "stage": "field_shape",
-                                "figures": ["leaf_rows", "leaf", "flower_rows", "flower", "joined", "side_flower_rows", "flower", "joined", "outline", "leaf_fleck_rows", "fleck", "joined", "flower_fleck_rows", "wide_fleck", "joined", "side_fleck_rows", "wide_fleck", "joined", "green_stem_rows", "green_stem", "joined", "green_rows", "green", "joined", "small_green_rows", "small_green", "joined", "leaf_green_rows", "green", "joined"],
-                                "depth": 2
-                            },
+                            "field": { "stage": "field_combination", "operation": "least", "first": { "stage": "field_shape", "base": "patola_outlines" }, "second": { "stage": "field_shape", "base": "patola_yellow" } },
                             "knots": [
                                 [-0.03, 0.03],
                                 [0.03, -0.03]
@@ -100,7 +105,7 @@
                         "color": [0.02, 0.042, 0.05],
                         "strength": 0.15,
                         "open": {
-                            "field": { "stage": "field_shape", "figures": ["leaf_rows", "leaf", "flower_rows", "flower", "joined", "side_flower_rows", "flower", "joined", "leaf_fleck_rows", "fleck", "joined", "flower_fleck_rows", "wide_fleck", "joined", "side_fleck_rows", "wide_fleck", "joined"], "depth": 2 },
+                            "field": { "stage": "field_shape", "base": "patola_indigo_ties" },
                             "knots": [
                                 [-0.03, 0.032],
                                 [0.03, -0.028]
@@ -108,7 +113,7 @@
                             "blend": "linear"
                         }
                     },
-                    { "name": "second_indigo", "color": [0.02, 0.042, 0.05], "strength": 1.85, "open": { "field": { "stage": "field_shape", "figures": ["green_stem_rows", "green_stem", "green_rows", "green", "joined", "small_green_rows", "small_green", "joined", "leaf_green_rows", "green", "joined"], "depth": 2 } } }
+                    { "name": "second_indigo", "color": [0.02, 0.042, 0.05], "strength": 1.85, "open": { "field": { "stage": "field_shape", "base": "patola_green" } } }
                 ],
                 "bundle": 8,
                 "bleed": 0.0006,

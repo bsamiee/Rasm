@@ -147,6 +147,20 @@ MEANING("Gamut of a camera, a grading suite or a display by its published primar
     return gamut;
 }
 
+MEANING("Gamut of the primaries a picture is stored in") static inline metal_working_gamut shading_encoding_gamut(const shading_color_encoding encoding) {
+    switch (encoding.primaries) {
+    case shading_color_primaries_display_p3:
+        return display_p3_gamut;
+    case shading_color_primaries_rec2020:
+        return rec2020_gamut;
+    case shading_color_primaries_acescg:
+        return acescg_gamut;
+    case shading_color_primaries_rec709:
+        break;
+    }
+    return rec709_gamut;
+}
+
 // --- [OKLAB]
 
 static inline float shading_oklab_root(const float light) {
@@ -316,21 +330,8 @@ static inline auto highlights_lowered(const float4 color, const float stops) -> 
 
 static inline auto gamut_conversion(const metal_working_gamut from, const metal_working_gamut to) -> metal::float3x3 { return transform(to.from_xyz) * transform(from.to_xyz); }
 
-static inline auto gamut_of(const shading_color_encoding encoding) -> metal_working_gamut {
-    switch (encoding.primaries) {
-    case shading_color_primaries_rec709:
-        return rec709_gamut;
-    case shading_color_primaries_display_p3:
-        return display_p3_gamut;
-    case shading_color_primaries_rec2020:
-        return rec2020_gamut;
-    case shading_color_primaries_acescg:
-        return acescg_gamut;
-    }
-}
-
 static inline auto gamut_converted(const float3 rgb, const shading_color_encoding from, const shading_color_encoding to) -> float3 {
-    return from.primaries == to.primaries ? rgb : transform(gamut_of(to).from_xyz) * (transform(gamut_of(from).to_xyz) * rgb);
+    return from.primaries == to.primaries ? rgb : transform(shading_encoding_gamut(to).from_xyz) * (transform(shading_encoding_gamut(from).to_xyz) * rgb);
 }
 
 static inline auto white_conversion(const float3 from, const float3 to = float3(1.0F), const float adaptation = 1.0F, const metal_working_gamut gamut = rec709_gamut) -> metal::float3x3 {
@@ -360,10 +361,6 @@ static inline auto transfer_decoded(const float3 encoded, const shading_color_en
     return encoding.transfer == shading_color_transfer_srgb ? srgb_decoded(encoded) : encoded;
 }
 
-static inline auto transfer_encoded(const float4 color, const shading_color_encoding encoding) -> float4 {
-    return encoding.transfer == shading_color_transfer_srgb ? map_unpremultiplied(color, [](const float3 linear) { return srgb_encoded(linear); }) : color;
-}
-
 static inline auto transfer_decoded(const float4 color, const shading_color_encoding encoding) -> float4 {
     return encoding.transfer == shading_color_transfer_srgb ? map_unpremultiplied(color, [](const float3 encoded) { return srgb_decoded(encoded); }) : color;
 }
@@ -376,60 +373,42 @@ static inline auto display_encoded(const float3 rgb, const shading_color_encodin
 
 static inline auto display_decoded(const float3 rgb, const shading_color_encoding encoding) -> float3 { return gamut_converted(transfer_decoded(rgb, encoding), encoding, {}); }
 
-static inline auto display_encoded(const float4 color, const shading_color_encoding encoding) -> float4 {
-    return transfer_encoded(float4(gamut_converted(color.rgb, {}, encoding), color.a), encoding);
+template <typename Map>
+static inline auto pixel_mapped(const float4 pixel, const metal_pixel_alpha from, const metal_pixel_alpha to, const bool scales, const Map map) -> float4 {
+    const bool opaque = from == metal_pixel_alpha_opaque || to == metal_pixel_alpha_opaque;
+    const bool divides = from == metal_pixel_alpha_premultiplied && (to == metal_pixel_alpha_straight || !scales);
+    const bool multiplies = to == metal_pixel_alpha_premultiplied && (from == metal_pixel_alpha_straight || !scales);
+    const float coverage = association(pixel.a);
+    const float3 color = map(divides && !opaque ? pixel.rgb / coverage : pixel.rgb);
+    return opaque ? float4(color, 1.0F) : float4(multiplies ? color * (from == metal_pixel_alpha_straight ? pixel.a : coverage) : color, pixel.a);
 }
 
-static inline auto display_decoded(const float4 color, const shading_color_encoding encoding) -> float4 {
-    return float4(gamut_converted(transfer_decoded(color, encoding).rgb, encoding, {}), color.a);
-}
-
-static inline auto display_encoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
-    switch (stored.alpha) {
-    case metal_pixel_alpha_premultiplied:
-        return display_encoded(pixel, stored.encoding);
-    case metal_pixel_alpha_straight:
-        return float4(display_encoded(unpremultiply(pixel).rgb, stored.encoding), pixel.a);
-    case metal_pixel_alpha_opaque:
-        return float4(display_encoded(pixel.rgb, stored.encoding), 1.0F);
-    }
+static inline auto display_encoded(const float4 color, const metal_pixel_encoding stored) -> float4 {
+    const bool linear = stored.encoding.transfer == shading_color_transfer_linear;
+    return pixel_mapped(color, metal_pixel_alpha_premultiplied, stored.alpha, linear, [&](const float3 rgb) { return display_encoded(rgb, stored.encoding); });
 }
 
 static inline auto display_decoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
-    switch (stored.alpha) {
-    case metal_pixel_alpha_premultiplied:
-        return display_decoded(pixel, stored.encoding);
-    case metal_pixel_alpha_straight:
-        return premultiply(float4(display_decoded(pixel.rgb, stored.encoding), pixel.a));
-    case metal_pixel_alpha_opaque:
-        return float4(display_decoded(pixel.rgb, stored.encoding), 1.0F);
-    }
+    const bool linear = stored.encoding.transfer == shading_color_transfer_linear;
+    return pixel_mapped(pixel, stored.alpha, metal_pixel_alpha_premultiplied, linear, [&](const float3 rgb) { return display_decoded(rgb, stored.encoding); });
+}
+
+static inline auto display_encoded(const float4 color, const shading_color_encoding encoding) -> float4 {
+    return display_encoded(color, metal_pixel_encoding{encoding, metal_pixel_alpha_premultiplied});
+}
+
+static inline auto display_decoded(const float4 color, const shading_color_encoding encoding) -> float4 {
+    return display_decoded(color, metal_pixel_encoding{encoding, metal_pixel_alpha_premultiplied});
 }
 
 static inline auto display_codes(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
     const bool coded = stored.encoding.transfer == shading_color_transfer_srgb;
-    const auto codes = [&](const float3 color) { return coded ? color : srgb_encoded(color); };
-    switch (stored.alpha) {
-    case metal_pixel_alpha_premultiplied:
-        return coded ? pixel : map_unpremultiplied(pixel, codes);
-    case metal_pixel_alpha_straight:
-        return premultiply(float4(codes(pixel.rgb), pixel.a));
-    case metal_pixel_alpha_opaque:
-        return float4(codes(pixel.rgb), 1.0F);
-    }
+    return pixel_mapped(pixel, stored.alpha, metal_pixel_alpha_premultiplied, coded, [&](const float3 rgb) { return coded ? rgb : srgb_encoded(rgb); });
 }
 
 static inline auto from_display_codes(const float4 codes, const metal_pixel_encoding stored) -> float4 {
     const bool coded = stored.encoding.transfer == shading_color_transfer_srgb;
-    const auto held = [&](const float3 color) { return coded ? color : srgb_decoded(color); };
-    switch (stored.alpha) {
-    case metal_pixel_alpha_premultiplied:
-        return coded ? codes : map_unpremultiplied(codes, held);
-    case metal_pixel_alpha_straight:
-        return float4(held(unpremultiply(codes).rgb), codes.a);
-    case metal_pixel_alpha_opaque:
-        return float4(held(codes.rgb), 1.0F);
-    }
+    return pixel_mapped(codes, metal_pixel_alpha_premultiplied, stored.alpha, coded, [&](const float3 rgb) { return coded ? rgb : srgb_decoded(rgb); });
 }
 
 // --- [PERCEPTION]

@@ -8,6 +8,7 @@
     "type": "module",
     "devDependencies": {
         "@nx/devkit": "catalog:",
+        "@rasm/compilation": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-metal": "workspace:*",
         "@rasm/testing-nx": "workspace:*",

@@ -6,7 +6,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { metal_spectral_bands = 8, metal_spectral_visible_wavelengths = 16, metal_spectral_most_wavelengths = 256, metal_spectral_most_bundles = 256, metal_film_most_layers = 64 };
+enum { metal_spectral_bands = 8, metal_spectral_visible_wavelengths = 16, metal_spectral_most_wavelengths = 256 };
 
 #ifdef __METAL_VERSION__
 
@@ -19,16 +19,8 @@ enum { metal_spectral_bands = 8, metal_spectral_visible_wavelengths = 16, metal_
         const auto held = *this; \
         return held(at); \
     }
-#define SPECTRAL_TABLE \
-    auto operator()(const Wavelengths at) const->float4; \
-    auto operator()(const Wavelengths at) const constant->float4;
-#define SPECTRAL_SAMPLES \
-    auto bundles() const -> uint; \
-    auto operator()(const uint bundle) const->Spectral_sample;
 #else
 #define SPECTRUM
-#define SPECTRAL_TABLE
-#define SPECTRAL_SAMPLES
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -161,7 +153,14 @@ typedef struct SUBJECT(light) metal_spectral_quadrature {
     uint32_t count PARAMETER(parameter_unit_one, 4, metal_spectral_most_wavelengths, "Wavelengths evaluated, in fours");
     float offset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Place of each wavelength in its band, 0.5 for a still image and a draw per pixel for an accumulated one");
     float averaging PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a band over which fringes finer than the band average out");
-    SPECTRAL_SAMPLES
+#ifdef __METAL_VERSION__
+    auto bundles() const -> uint { return (count + 3U) / 4U; }
+
+    auto operator()(const uint bundle) const -> Spectral_sample {
+        const float width = (longest - shortest) / float(4U * bundles());
+        return {{shortest + width * (float4(4U * bundle + uint4(0U, 1U, 2U, 3U)) + offset), averaging * width}, width};
+    }
+#endif
 } metal_spectral_quadrature;
 
 typedef struct shading_air_light {
@@ -192,7 +191,14 @@ typedef struct SUBJECT(light) metal_line_spectrum {
     packed_float4 radiances MEANING("Radiance of each line in W/(m2 sr) from levels all equally filled")[4];
     packed_float4 energies MEANING("Energy in eV of the level each line leaves, above the lowest of them. 0 keeps the radiance as stated")[4];
     float temperature PARAMETER(parameter_unit_kelvin, 300.0F, 1.0e+5F, "Temperature that fills the levels") USUAL(1800.0F, 1.2e+4F);
-    SPECTRAL_SAMPLES
+#ifdef __METAL_VERSION__
+    auto bundles() const -> uint { return sizeof(lengths) / sizeof(packed_float4); }
+
+    auto operator()(const uint bundle) const -> Spectral_sample {
+        constexpr float boltzmann = 8.617333262e-5F;
+        return {{lengths[bundle], 0.0F}, radiances[bundle] * metal::exp(-float4(energies[bundle]) / (boltzmann * temperature))};
+    }
+#endif
 } metal_line_spectrum;
 
 // --- [SPECTRAL_MATERIALS]
@@ -201,7 +207,10 @@ typedef struct SUBJECT(light) metal_sampled_spectrum {
     float shortest PARAMETER(parameter_unit_micrometer, 0.1F, 10.0F, "Wavelength of the first value");
     float interval PARAMETER(parameter_unit_micrometer, 0.001F, 1.0F, "Step between values");
     float values PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Quantity at each wavelength, evenly spaced from the first")[16];
-    SPECTRAL_TABLE
+#ifdef __METAL_VERSION__
+    auto operator()(const Wavelengths at) const -> float4;
+    auto operator()(const Wavelengths at) const constant->float4;
+#endif
 } metal_sampled_spectrum;
 
 typedef enum __attribute__((enum_extensibility(closed))) lamp_spectrum : uint32_t {
@@ -234,7 +243,9 @@ typedef struct lamp_rendering {
     metal_packed_float3x3 color MEANING("Light a red, a green and a blue body give back under the lamp, a column each, linear Rec.709 at a luminance of 1. A white body shows the color of the lamp");
     packed_float3 black MEANING("Light each metameric black gives back under it, 0 by day")[4];
 #ifdef __METAL_VERSION__
-    auto operator()(const float3 value, const float4 metameric) const -> float3;
+    auto operator()(const float3 value, const float4 metameric) const -> float3 {
+        return transform(color) * value + metal::float4x3(float3(black[0]), float3(black[1]), float3(black[2]), float3(black[3])) * metameric;
+    }
 #endif
 } lamp_rendering;
 
@@ -248,13 +259,8 @@ typedef struct lamp_source {
     lamp_rendering rendering MEANING("What that spectrum makes of colors, from shading_lamp_rendering");
 } lamp_source;
 
-typedef struct SUBJECT(light) metal_color_spectrum {
-    packed_float3 coefficients PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Quadratic in wavelength under a sigmoid, constant first");
-    SPECTRUM
-} metal_color_spectrum;
-
 typedef struct SUBJECT(light) metal_dye {
-    metal_color_spectrum color MEANING("Light passed by one depth of the dyed matter");
+    packed_float3 color COLOR("Light passed by one depth of the dyed matter, linear Rec.709");
     float depth PARAMETER(parameter_unit_meter, 1.0e-7F, 100.0F, "Thickness that passes the color") USUAL(1.0e-5F, 0.1F);
     SPECTRUM
 } metal_dye;
@@ -279,7 +285,13 @@ typedef struct SUBJECT(light) metal_conductor {
 #ifdef __METAL_VERSION__
     auto measured() const -> bool { return index.interval > 0.0F && extinction.interval > 0.0F; }
 
-    auto absorptance(const Wavelengths at) const -> float4;
+    auto absorptance(const Wavelengths at) const -> float4 {
+#pragma METAL fp math_mode(safe)
+        const float4 n = index(at);
+        const float4 k = extinction(at);
+        const float4 scale = 4.0F / metal::max(n + 1.0F, k);
+        return (4.0F * scale) * (n * scale) / Phasor((n + 1.0F) * scale, k * scale).power();
+    }
 #endif
 } metal_conductor;
 
@@ -299,17 +311,26 @@ typedef struct SUBJECT(light) metal_grating {
     float period PARAMETER(parameter_unit_micrometer, 0.3F, 1000.0F, "Distance between grooves");
     float depth PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Height of the ridges");
     float duty PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the period that is ridge");
-
 #ifdef __METAL_VERSION__
-    auto efficiency(float4 order, float cosines, Wavelengths at, float grouped = 1.0F) const -> float4;
-    auto directed(float3 incident, float order, Wavelengths at) const -> metal::float4x3;
+    auto efficiency(const float4 order, const float cosines, const Wavelengths at, const float grouped = 1.0F) const -> float4 {
+        const float4 lift = metal::sin(M_PI_F * depth * cosines / at.length);
+        const float beat = safe_div(metal::sin(M_PI_F * duty * grouped), grouped * metal::sin(M_PI_F * duty), 1.0F);
+        const float4 share = 0.5F * (1.0F - beat * metal::cos(2.0F * M_PI_F * duty * order));
+        return metal::select(4.0F * lift * lift * share / (M_PI_F * M_PI_F * order * order), 1.0F - 4.0F * duty * (1.0F - duty) * lift * lift, order == 0.0F);
+    }
+
+    auto directed(const float3 incident, const float order, const Wavelengths at) const -> metal::float4x3 {
+        const float4 across = order * at.length / period - incident.x;
+        const float4 up = metal::sqrt(1.0F - across * across - incident.y * incident.y);
+        return {float3(across[0], -incident.y, up[0]), float3(across[1], -incident.y, up[1]), float3(across[2], -incident.y, up[2]), float3(across[3], -incident.y, up[3])};
+    }
 #endif
 } metal_grating;
 
 static_assert(sizeof(metal_spectral_observer) == 980U && alignof(metal_spectral_observer) == 4U);
 static_assert(sizeof(metal_spectral_quadrature) == 20U);
 static_assert(sizeof(metal_thermal_emitter) == 12U && sizeof(metal_daylight) == 8U && sizeof(metal_line_spectrum) == 196U);
-static_assert(sizeof(metal_sampled_spectrum) == 72U && sizeof(metal_color_spectrum) == 12U && sizeof(metal_refractive_index) == 40U);
+static_assert(sizeof(metal_sampled_spectrum) == 72U && sizeof(metal_refractive_index) == 40U);
 static_assert(sizeof(metal_dye) == 16U && sizeof(metal_dielectric) == 112U && sizeof(metal_conductor) == 168U);
 static_assert(sizeof(shading_air_light) == 140U && alignof(shading_air_light) == 4U);
 static_assert(sizeof(metal_film_layer) == 16U && sizeof(metal_grating) == 12U);
@@ -460,26 +481,26 @@ PRESET packed_float3 daylight_components[] = {
     {68.6F, -11.2F, 7.4F},
     {65.0F, -10.4F, 6.8F}
 };
-PRESET float band_edges[] = {0.44F, 0.47F, 0.5F, 0.53F, 0.56F, 0.59F, 0.62F};
+PRESET packed_float2 band_places = {0.43F, 0.03F};
 PRESET packed_float3 band_colors[metal_spectral_bands] = {
-    {0.02075F, 0.0F, 0.97925F},
-    {0.024677F, 0.0F, 0.975323F},
-    {0.0F, 0.330869F, 0.669131F},
-    {0.0F, 0.980899F, 0.019101F},
+    {0.053281F, 0.010633F, 0.936087F},
+    {0.0F, 0.00912F, 0.99088F},
+    {0.0F, 0.504579F, 0.495421F},
+    {0.0F, 0.983463F, 0.016537F},
     {0.0F, 1.0F, 0.0F},
-    {0.070863F, 0.878856F, 0.050281F},
-    {0.865028F, 0.132101F, 0.002871F},
+    {0.188526F, 0.758086F, 0.053387F},
+    {0.939055F, 0.060945F, 0.0F},
     {1.0F, 0.0F, 0.0F}
 };
 PRESET packed_float4 band_blacks[metal_spectral_bands] = {
-    {0.157101F, -0.045167F, 0.453067F, -0.712117F},
-    {0.03344F, 0.009848F, -0.02814F, 0.319803F},
-    {-0.186348F, 0.016574F, -0.446685F, 0.157884F},
-    {-0.493703F, 0.086174F, -0.269577F, -0.454245F},
-    {0.041623F, -0.051331F, 0.579475F, 0.367925F},
-    {0.629559F, -0.206152F, -0.42276F, -0.153069F},
-    {-0.2403F, 0.66955F, 0.05717F, 0.006586F},
-    {-0.489808F, -0.704792F, 0.062872F, 0.022511F}
+    {0.149986F, -0.04569F, 0.437146F, -0.664891F},
+    {-0.004348F, 0.017415F, -0.138103F, 0.455397F},
+    {-0.247887F, 0.030678F, -0.475739F, 0.030607F},
+    {-0.428858F, 0.090503F, -0.152672F, -0.400489F},
+    {0.159491F, -0.082888F, 0.551463F, 0.393141F},
+    {0.571098F, -0.14473F, -0.468844F, -0.18265F},
+    {-0.386912F, 0.588031F, 0.116862F, 0.03049F},
+    {-0.480445F, -0.784142F, 0.051106F, 0.018849F}
 };
 PRESET shading_air_light daylit_air = {
     .wavelengths = {0.45F, 0.51F, 0.57F, 0.63F},
@@ -519,7 +540,7 @@ PRESET lamp_emitter lamp_sodium_low_pressure SOURCE("NIST, the pair of sodium li
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [POWER]
+// --- [READING]
 
 #ifndef __METAL_VERSION__
 #pragma clang unsafe_buffer_usage begin
@@ -534,6 +555,30 @@ static inline packed_float3 shading_between(const packed_float3 low, const packe
     const packed_float3 row = {low.x + share * (high.x - low.x), low.y + share * (high.y - low.y), low.z + share * (high.z - low.z)};
     return row;
 }
+
+MEANING("Shares of four evenly spaced readings in the curve through them, at a place between the middle two") static inline packed_float4 shading_curve_shares(const float place) {
+    const float bend = 0.5F * place * (1.0F - place);
+    const float level = place * place * (3.0F - 2.0F * place);
+    const packed_float4 shares = {-bend * (1.0F - place), 1.0F - level + bend * place, level + bend * (1.0F - place), -bend * place};
+    return shares;
+}
+
+MEANING("Quantity of a measured spectrum at a wavelength in um, none outside its steps") static inline float shading_spectrum_power(const metal_sampled_spectrum spectrum, const float wavelength) {
+    const float place = shading_table_place(wavelength, spectrum.shortest, spectrum.interval, 15.0F);
+    const int32_t row = place < 14.0F ? STATIC_CAST(int32_t, place) : 14;
+    const packed_float4 shares = shading_curve_shares(place - STATIC_CAST(float, row));
+    const float power = shares.x * spectrum.values[row > 0 ? row - 1 : 0] + shares.y * spectrum.values[row] + shares.z * spectrum.values[row + 1] + shares.w * spectrum.values[row < 14 ? row + 2 : 15];
+    return power > 0.0F && spectrum.interval > 0.0F && wavelength >= spectrum.shortest && wavelength <= spectrum.shortest + 15.0F * spectrum.interval ? power : 0.0F;
+}
+
+MEANING("Share of one of the eight bands in a spectrum read in them, at a wavelength in um") static inline float shading_band_share(const int32_t band, const float wavelength) {
+    const float place = shading_table_place(wavelength, band_places.x, band_places.y, 7.0F);
+    const int32_t row = place < 6.0F ? STATIC_CAST(int32_t, place) : 6;
+    const packed_float4 shares = shading_curve_shares(place - STATIC_CAST(float, row));
+    return (band == (row > 0 ? row - 1 : 0) ? shares.x : 0.0F) + (band == row ? shares.y : 0.0F) + (band == row + 1 ? shares.z : 0.0F) + (band == (row < 6 ? row + 2 : 7) ? shares.w : 0.0F);
+}
+
+// --- [POWER]
 
 MEANING("Radiance a blackbody has at a wavelength in um, in W/(m2 sr um)") static inline float shading_thermal_power(const float temperature, const float wavelength) {
     const float squared = wavelength * wavelength;
@@ -552,30 +597,17 @@ MEANING("The same for a phase of daylight with a luminance of 1 cd/m2") static i
     return (shares.x * parts.x + shares.y * parts.y + shares.z * parts.z) / luminance;
 }
 
-static inline float shading_curve_between(const float before, const float low, const float high, const float after, const float share) {
-    const float chord = 0.5F * low + share * share * (3.0F - 2.0F * share) * (0.5F * high - 0.5F * low);
-    const float bend = (1.0F - share) * (0.25F * high - 0.25F * before) + share * (0.25F * low - 0.25F * after);
-    const float level = chord + share * (1.0F - share) * bend;
-    return level > 0.0F ? (level < 0.5F * __FLT_MAX__ ? 2.0F * level : __FLT_MAX__) : 0.0F;
-}
-
 MEANING("Power of a lamp at a wavelength in um. A measured one keeps its own unit and gives nothing outside its steps") static inline float shading_lamp_power(
     const lamp_emitter lamp, const float wavelength) {
     switch (lamp.spectrum) {
     case lamp_spectrum_color:
-        return shading_daylight_power(6504.0F, wavelength);
+        return shading_daylight_power(illuminant_d65.temperature, wavelength);
     case lamp_spectrum_thermal:
         return shading_thermal_power(lamp.temperature, wavelength);
     case lamp_spectrum_daylight:
         return shading_daylight_power(lamp.temperature, wavelength);
-    case lamp_spectrum_sampled: {
-        const float place = shading_table_place(wavelength, lamp.sampled.shortest, lamp.sampled.interval, 15.0F);
-        const int32_t row = place < 14.0F ? STATIC_CAST(int32_t, place) : 14;
-        const bool within = lamp.sampled.interval > 0.0F && wavelength >= lamp.sampled.shortest && wavelength <= lamp.sampled.shortest + 15.0F * lamp.sampled.interval;
-        const float power = shading_curve_between(
-            lamp.sampled.values[row > 0 ? row - 1 : 0], lamp.sampled.values[row], lamp.sampled.values[row + 1], lamp.sampled.values[row < 14 ? row + 2 : 15], place - STATIC_CAST(float, row));
-        return within ? power : 0.0F;
-    }
+    case lamp_spectrum_sampled:
+        return shading_spectrum_power(lamp.sampled, wavelength);
     }
 }
 
@@ -602,17 +634,15 @@ MEANING("What a lamp makes of colors. The columns of color together are its own,
 
 // --- [AIR]
 
-static inline float shading_air_share(const packed_float3 color, const float red, const float green, const float blue) {
-    const float share = color.x * red + color.y * green + color.z * blue;
-    return share > 0.0F ? share : 0.0F;
-}
-
 static inline packed_float4 shading_air_shares(const packed_float3 color) {
+    const packed_float4 red = daylit_air.shares[0];
+    const packed_float4 green = daylit_air.shares[1];
+    const packed_float4 blue = daylit_air.shares[2];
     const packed_float4 shares = {
-        shading_air_share(color, daylit_air.shares[0].x, daylit_air.shares[1].x, daylit_air.shares[2].x),
-        shading_air_share(color, daylit_air.shares[0].y, daylit_air.shares[1].y, daylit_air.shares[2].y),
-        shading_air_share(color, daylit_air.shares[0].z, daylit_air.shares[1].z, daylit_air.shares[2].z),
-        shading_air_share(color, daylit_air.shares[0].w, daylit_air.shares[1].w, daylit_air.shares[2].w)
+        SCALAR(fmax)(color.x * red.x + color.y * green.x + color.z * blue.x, 0.0F),
+        SCALAR(fmax)(color.x * red.y + color.y * green.y + color.z * blue.y, 0.0F),
+        SCALAR(fmax)(color.x * red.z + color.y * green.z + color.z * blue.z, 0.0F),
+        SCALAR(fmax)(color.x * red.w + color.y * green.w + color.z * blue.w, 0.0F)
     };
     return shares;
 }
@@ -620,7 +650,8 @@ static inline packed_float4 shading_air_shares(const packed_float3 color) {
 static inline packed_float4 shading_air_emitted(const packed_float3 light) {
     const packed_float3 color = {light.x / daylit_air.illuminance.x, light.y / daylit_air.illuminance.y, light.z / daylit_air.illuminance.z};
     const packed_float4 shares = shading_air_shares(color);
-    const packed_float4 emitted = {daylit_air.irradiance.x * shares.x, daylit_air.irradiance.y * shares.y, daylit_air.irradiance.z * shares.z, daylit_air.irradiance.w * shares.w};
+    const packed_float4 sun = daylit_air.irradiance;
+    const packed_float4 emitted = {sun.x * shares.x, sun.y * shares.y, sun.z * shares.z, sun.w * shares.w};
     return emitted;
 }
 
@@ -638,106 +669,46 @@ static inline packed_float3 shading_air_seen(const packed_float4 light) {
 #ifdef __METAL_VERSION__
 
 constexpr constant float photopic_wavelength = 0.55F;
-constexpr constant float4 band_centers[] = {float4(0.428F, 0.454F, 0.482F, 0.516F), float4(0.545F, 0.575F, 0.604F, 0.639F)};
 constexpr constant float3 fraunhofer_wavelengths(0.6562725F, 0.5875618F, 0.4861327F);
-constexpr constant float color_span = 0.1F;
-constexpr constant float2 primary_grid(0.43F, 0.01F);
-constexpr constant packed_float3 primary_spectra[] = {
-    packed_float3(0.0777F, 0.0F, 0.9223F),
-    packed_float3(0.01949F, 0.0F, 0.98051F),
-    packed_float3(0.0F, 0.0F, 1.0F),
-    packed_float3(0.0F, 0.01176F, 0.98824F),
-    packed_float3(0.0F, 0.10479F, 0.89521F),
-    packed_float3(0.0F, 0.2815F, 0.7185F),
-    packed_float3(0.0F, 0.50595F, 0.49405F),
-    packed_float3(0.0F, 0.72663F, 0.27337F),
-    packed_float3(0.0F, 0.8955F, 0.1045F),
-    packed_float3(0.0F, 0.98412F, 0.01588F),
-    packed_float3(0.0F, 1.0F, 0.0F),
-    packed_float3(0.0F, 1.0F, 0.0F),
-    packed_float3(0.0F, 1.0F, 0.0F),
-    packed_float3(0.0F, 0.99505F, 0.00495F),
-    packed_float3(0.03781F, 0.92651F, 0.03568F),
-    packed_float3(0.20312F, 0.74779F, 0.04909F),
-    packed_float3(0.46435F, 0.49684F, 0.03881F),
-    packed_float3(0.7328F, 0.24921F, 0.01799F),
-    packed_float3(0.92337F, 0.07384F, 0.00279F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(1.0F, 0.0F, 0.0F),
-    packed_float3(0.99999F, 0.0F, 1e-05F),
-    packed_float3(0.99997F, 1e-05F, 2e-05F),
-    packed_float3(0.99996F, 2e-05F, 2e-05F)
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [TABLES]
 
 template <typename Law>
-static inline auto each_wavelength(const Wavelengths at, const Law law) -> float4 {
-    return {law(at.length.x), law(at.length.y), law(at.length.z), law(at.length.w)};
-}
-
-template <uint Count>
-static inline auto spectral_rows(const constant packed_float3 (&table)[Count], const float2 grid, const Wavelengths at) -> metal::float4x3 {
-    const auto row = [&](const float length) {
-        const float place = shading_table_place(length, grid.x, grid.y, float(Count - 1U));
-        const int low = metal::min(int(place), int(Count) - 2);
-        return float3(shading_between(table[low], table[low + 1], place - float(low)));
-    };
-    return {row(at.length.x), row(at.length.y), row(at.length.z), row(at.length.w)};
+static inline auto each_wavelength(const Wavelengths at, const Law law) {
+    return metal::conditional_t<sizeof(law(0.0F)) == sizeof(float), float4, metal::float4x3>(law(at.length.x), law(at.length.y), law(at.length.z), law(at.length.w));
 }
 
 template <typename Values>
-static inline auto spectral_values(const Values values, const int count, const float2 grid, const Wavelengths at) -> float4 {
+static inline auto spectral_curve(const Values values, const int count, const float2 grid, const Wavelengths at) {
     return each_wavelength(at, [&](const float length) {
         const float place = shading_table_place(length, grid.x, grid.y, float(count - 1));
         const int row = metal::min(int(place), count - 2);
-        return shading_curve_between(values[metal::max(row - 1, 0)], values[row], values[row + 1], values[metal::min(row + 2, count - 1)], place - float(row));
+        const float4 shares = float4(shading_curve_shares(place - float(row)));
+        return shares.x * values[metal::max(row - 1, 0)] + shares.y * values[row] + shares.z * values[row + 1] + shares.w * values[metal::min(row + 2, count - 1)];
     });
 }
 
-inline auto metal_sampled_spectrum::operator()(const Wavelengths at) const constant -> float4 { return spectral_values(&values[0], sizeof(values) / sizeof(float), {shortest, interval}, at); }
-
-inline auto metal_sampled_spectrum::operator()(const Wavelengths at) const -> float4 { return spectral_values(&values[0], sizeof(values) / sizeof(float), {shortest, interval}, at); }
-
-inline auto metal_conductor::absorptance(const Wavelengths at) const -> float4 {
-#pragma METAL fp math_mode(safe)
-    const float4 n = index(at);
-    const float4 k = extinction(at);
-    const float4 scale = 4.0F / metal::max(n + 1.0F, k);
-    const Phasor sum((n + 1.0F) * scale, k * scale);
-    return (4.0F * scale) * (n * scale) / sum.power();
+inline auto metal_sampled_spectrum::operator()(const Wavelengths at) const constant -> float4 {
+    return metal::max(spectral_curve(&values[0], sizeof(values) / sizeof(float), {shortest, interval}, at), 0.0F);
 }
 
-inline auto metal_spectral_observer::operator()(const Wavelengths at) const constant -> metal::float4x3 { return spectral_rows(matching, {shortest, interval}, at); }
+inline auto metal_sampled_spectrum::operator()(const Wavelengths at) const -> float4 { return metal::max(spectral_curve(&values[0], sizeof(values) / sizeof(float), {shortest, interval}, at), 0.0F); }
 
-// --- [QUADRATURE]
-
-inline auto metal_spectral_quadrature::bundles() const -> uint { return (count + 3U) / 4U; }
-
-inline auto metal_spectral_quadrature::operator()(const uint bundle) const -> Spectral_sample {
-    const float width = (longest - shortest) / float(4U * bundles());
-    return {{shortest + width * (float4(4U * bundle + uint4(0U, 1U, 2U, 3U)) + offset), averaging * width}, width};
+MEANING("Light a red, a green and a blue body of 1 give back at each wavelength, linear Rec.709. A color times it is the spectrum of that color") static inline auto primary_spectra(
+    const Wavelengths at) -> metal::float4x3 {
+    return spectral_curve(&band_colors[0], metal_spectral_bands, float2(band_places), at);
 }
 
-inline auto metal_line_spectrum::bundles() const -> uint { return sizeof(lengths) / sizeof(packed_float4); }
-
-inline auto metal_line_spectrum::operator()(const uint bundle) const -> Spectral_sample {
-    constexpr float boltzmann = 8.617333262e-5F;
-    return {{lengths[bundle], 0.0F}, radiances[bundle] * metal::exp(-float4(energies[bundle]) / (boltzmann * temperature))};
+inline auto metal_spectral_observer::operator()(const Wavelengths at) const constant -> metal::float4x3 {
+    constexpr int last = sizeof(matching) / sizeof(packed_float3) - 1;
+    const constant packed_float3* const rows = &matching[0];
+    return each_wavelength(at, [rows, grid = float2(shortest, interval)](const float length) {
+        const float place = shading_table_place(length, grid.x, grid.y, float(last));
+        const int row = metal::min(int(place), last - 1);
+        return float3(shading_between(rows[row], rows[row + 1], place - float(row)));
+    });
 }
 
 // --- [COLOR_CONVERSION]
@@ -755,7 +726,7 @@ struct Tristimulus {
 
 template <typename Samples, typename Emitter, typename Response>
 static inline auto observed(const Samples samples, const Emitter emitter, const Response response, constant metal_spectral_observer& observer = cie_1931_observer) -> Tristimulus {
-    return fold(Steps<metal_spectral_most_bundles>(samples.bundles()), Tristimulus{}, [&](const uint bundle, const Tristimulus sum) {
+    return fold(Steps<metal_spectral_most_wavelengths>(samples.bundles()), Tristimulus{}, [&](const uint bundle, const Tristimulus sum) {
         const Spectral_sample sample = samples(bundle);
         const metal::float4x3 matching = observer(sample.at);
         const float4 power = sample.width * emitter(sample.at);
@@ -810,12 +781,9 @@ inline auto lamp_emitter::operator()(const Wavelengths at) const -> float4 {
 }
 
 inline auto lamp_emitter::visible() const -> metal_spectral_quadrature {
-    const float longest = sampled.shortest + sampled.interval * float(sizeof(sampled.values) / sizeof(float) - 1U);
-    const auto own = [&] {
-        return with<&metal_spectral_quadrature::shortest, &metal_spectral_quadrature::longest>(
-            metal_spectral_quadrature(visible_light), metal::max(sampled.shortest, visible_light.shortest), metal::min(longest, visible_light.longest));
-    };
-    return spectrum == lamp_spectrum_sampled ? own() : metal_spectral_quadrature(visible_light);
+    const float2 steps = spectrum == lamp_spectrum_sampled ? sampled.shortest + sampled.interval * float2(0.0F, 15.0F) : float2(visible_light.shortest, visible_light.longest);
+    return with<&metal_spectral_quadrature::shortest, &metal_spectral_quadrature::longest>(
+        metal_spectral_quadrature(visible_light), metal::max(steps.x, visible_light.shortest), metal::min(steps.y, visible_light.longest));
 }
 
 inline auto lamp_emitter::fluoresced(const fluorescence body, const float3 radiance) const -> float3 {
@@ -824,15 +792,11 @@ inline auto lamp_emitter::fluoresced(const fluorescence body, const float3 radia
     constexpr float3 photons(0.924862F, 0.524086F, 0.435111F);
     const lamp_emitter lamp = *this;
     const Wavelengths at{body.center + body.width * nodes, 0.0F};
-    const auto filtered = [&] { return luminous_efficacy * illuminant_d65(at) * (radiance * spectral_rows(primary_spectra, primary_grid, at)); };
+    const auto filtered = [&] { return luminous_efficacy * illuminant_d65(at) * (radiance * primary_spectra(at)); };
     const auto stated = [&] { return safe_div(luminance(radiance), observed(visible(), lamp).emitted.y) * lamp(at); };
     const float4 power = spectrum == lamp_spectrum_color ? filtered() : stated();
     const float absorbed = metal::sqrt(2.0F * M_PI_F) * body.width * metal::dot(shares * power, at.length);
     return float3(body.color) * (body.yield * safe_div(absorbed, metal::dot(float3(body.color), photons)));
-}
-
-inline auto lamp_rendering::operator()(const float3 value, const float4 metameric) const -> float3 {
-    return transform(color) * value + metal::float4x3(float3(black[0]), float3(black[1]), float3(black[2]), float3(black[3])) * metameric;
 }
 
 // --- [BANDS]
@@ -847,14 +811,15 @@ inline auto Band_spectrum::reflecting(const float3 color, const float4 metameris
 
 template <typename Spectrum>
 inline auto Band_spectrum::sampled(const Spectrum& spectrum) -> Band_spectrum {
-    return {spectrum(Wavelengths{band_centers[0], 0.0F}), spectrum(Wavelengths{band_centers[1], 0.0F})};
+    const auto read = [&](const float4 band) { return spectrum(Wavelengths{band_places.x + band_places.y * band, 0.0F}); };
+    return {read(float4(0.0F, 1.0F, 2.0F, 3.0F)), read(float4(4.0F, 5.0F, 6.0F, 7.0F))};
 }
 
 inline auto Band_spectrum::color(const Band_spectrum light) const -> float3 {
     constexpr metal::float4x3 blue(
-        float3(0.041344F, -0.03828F, 0.290212F), float3(0.02459F, -0.043047F, 0.580764F), float3(-0.117598F, 0.090849F, 0.225916F), float3(-0.251463F, 0.325657F, 0.006806F));
+        float3(0.05303F, -0.050277F, 0.384256F), float3(0.006044F, -0.032267F, 0.564804F), float3(-0.150413F, 0.125373F, 0.167023F), float3(-0.261892F, 0.373144F, -0.017521F));
     constexpr metal::float4x3 red(
-        float3(-0.096711F, 0.430726F, -0.046617F), float3(0.343593F, 0.246425F, -0.037313F), float3(0.60796F, 0.024263F, -0.01525F), float3(0.448285F, -0.036594F, -0.004517F));
+        float3(-0.034069F, 0.418052F, -0.04989F), float3(0.434919F, 0.201417F, -0.033848F), float3(0.610388F, -0.002435F, -0.012007F), float3(0.341993F, -0.033007F, -0.002817F));
     const float3 received = blue * (shorter * light.shorter) + red * (longer * light.longer);
     return safe_div(received, blue * light.shorter + red * light.longer);
 }
@@ -866,67 +831,9 @@ inline auto Band_spectrum::metamerism() const -> float4 {
     return safe_div(blacks(0U) * left.shorter + blacks(4U) * left.longer, float4(mean_level(seen)));
 }
 
-// --- [REFLECTANCES]
+// --- [DISPERSION]
 
-inline auto metal_color_spectrum::operator()(const Wavelengths at) const -> float4 {
-    const float4 place = (at.length - photopic_wavelength) / color_span;
-    const float4 level = coefficients[0] + place * (coefficients[1] + place * coefficients[2]);
-    return 0.5F + 0.5F * level * metal::rsqrt(1.0F + level * level);
-}
-
-inline auto metal_dye::operator()(const Wavelengths at) const -> float4 { return -metal::log(color(at)) / depth; }
-
-static inline auto reflecting(const float3 color, const metal_working_gamut gamut = rec709_gamut) -> metal_color_spectrum {
-    struct Fitted_color {
-        float3 coefficients;
-        float3 closest;
-        float error;
-    };
-
-    constexpr uint bundles = metal_spectral_visible_wavelengths / 4U;
-    constexpr uint steps = 13U;
-    constexpr uint settling = 4U;
-    constexpr float reserve = 0x1p-16F;
-    constexpr float damping = 0x1p-12F;
-    const metal::float3x3 shown = transform(gamut.from_xyz);
-    const float3 white = transform(gamut.to_xyz) * float3(1.0F);
-    const auto drawn = [samples = metal_spectral_quadrature(visible_light)](const uint bundle) { return samples(bundle); };
-    const auto weighed = [&](const uint bundle) {
-        const Spectral_sample sample = drawn(bundle);
-        const float4 power = sample.width * illuminant_d65(sample.at);
-        const metal::float4x3 matching = cie_1931_observer(sample.at);
-        return metal::float4x3(matching[0] * power[0], matching[1] * power[1], matching[2] * power[2], matching[3] * power[3]);
-    };
-    const metal::array<metal::float4x3, bundles> matched{{weighed(0U), weighed(1U), weighed(2U), weighed(3U)}};
-    const float3 balance = white / ((matched[0] + matched[1] + matched[2] + matched[3]) * float4(1.0F));
-    const metal::float3x3 weighing(shown[0] * balance.x, shown[1] * balance.y, shown[2] * balance.z);
-    const float gray = metal::dot(metal::clamp(color, reserve, 1.0F - reserve), float3(1.0F / 3.0F));
-    const float contrast = 2.0F * gray - 1.0F;
-    const auto refined = [&](const uint step, const Fitted_color held) {
-        const auto summed = [&](const uint bundle, const metal::float4x3 sum) {
-            const float4 place = (drawn(bundle).at.length - photopic_wavelength) / color_span;
-            const float4 level = held.coefficients.x + place * (held.coefficients.y + place * held.coefficients.z);
-            const float4 inverse = metal::rsqrt(1.0F + level * level);
-            const float4 rate = 0.5F * inverse * inverse * inverse;
-            const metal::float4x3 weight = matched[bundle];
-            return sum + metal::float4x3(weight * rate, weight * (rate * place), weight * (rate * place * place), weight * (0.5F + 0.5F * level * inverse));
-        };
-        const metal::float4x3 sums = weighing * fold(Steps<bundles>(), metal::float4x3(0.0F), summed);
-        const metal::float3x3 slope(sums[0], sums[1], sums[2]);
-        const float error = metal::length_squared(sums[3] - color);
-        const float3 aim = metal::mix(float3(gray), color, metal::saturate(float(step + 1U) / float(steps - settling)));
-        const metal::float3x3 normal = metal::transpose(slope) * slope;
-        const float3 raised = damping * float3(normal[0].x, normal[1].y, normal[2].z);
-        const metal::float3x3 damped(normal[0] + float3(raised.x, 0.0F, 0.0F), normal[1] + float3(0.0F, raised.y, 0.0F), normal[2] + float3(0.0F, 0.0F, raised.z));
-        const float3 first = metal::cross(damped[1], damped[2]);
-        const metal::float3x3 adjugate(first, metal::cross(damped[2], damped[0]), metal::cross(damped[0], damped[1]));
-        const float3 change = safe_div(adjugate * ((sums[3] - aim) * slope), float3(metal::dot(damped[0], first)));
-        const bool closer = error < held.error;
-        return Fitted_color{held.coefficients - change, closer ? held.coefficients : held.closest, closer ? error : held.error};
-    };
-    const float3 start(contrast * metal::rsqrt(1.0F - contrast * contrast), 0.0F, 0.0F);
-    return {packed_float3(fold(Steps<steps>(), Fitted_color{start, start, INFINITY}, refined).closest)};
-}
+inline auto metal_dye::operator()(const Wavelengths at) const -> float4 { return -metal::log(metal::clamp(float3(color) * primary_spectra(at), FLT_MIN, 1.0F)) / depth; }
 
 static inline auto weighed(const float4 light) -> metal::float2x4 { return {light, float4(1.0F)}; }
 
@@ -946,7 +853,7 @@ static inline auto dispersed(const uint count, const Tap tap, const metal_workin
     const auto [seen, color, whole, weight] = fold(Steps<(Most + 3U) / 4U>(samples.bundles()), Spread{}, [&](const uint bundle, const Spread held) {
         const Spectral_sample sample = samples(bundle);
         const metal::float4x3 matching = cie_1931_observer(sample.at);
-        const metal::float4x3 primaries = spectral_rows(primary_spectra, primary_grid, sample.at);
+        const metal::float4x3 primaries = primary_spectra(sample.at);
         const float4 power = sample.width * illuminant_d65(sample.at);
         return fold(Steps<4U>(), held, [&](const uint lane, const Spread sum) {
             const metal::float2x4 light = weighed(tap(sample.at.length[lane]));
@@ -1020,7 +927,7 @@ struct Layered_light {
     float4 transmitted;
 };
 
-template <typename Layer>
+template <uint Most = 64U, typename Layer>
 static inline auto film_light(const float cosine, const Wavelengths at, const Layer layer, const uint count, const Phasor substrate, const float ambient = 1.0F) -> Layered_light {
     struct Admittance {
         Phasor across;
@@ -1066,7 +973,7 @@ static inline auto film_light(const float cosine, const Wavelengths at, const La
     };
     const Admittance base = Admittance::of(substrate, lateral);
     const Admittance air = Admittance::of(Phasor(ambient), lateral);
-    const Reflecting_stack stack = fold(Steps<metal_film_most_layers>(count), Reflecting_stack{base, Phasor(), Phasor(), 1.0F, 1.0F}, deeper);
+    const Reflecting_stack stack = fold(Steps<Most>(count), Reflecting_stack{base, Phasor(), Phasor(), 1.0F, 1.0F}, deeper);
     const float4 cycles = 2.0F * layer(0U).thickness * stack.medium.across.real * at.spacing / (at.length * at.length);
     const auto fringed = [&](const float order) { return 1.0F - metal::smoothstep(0.5F, 1.0F, order * cycles); };
     const auto averaged = [&](const Phasor above, const Phasor below, const Phasor held, const float4 passed, const Phasor beneath) {
@@ -1129,19 +1036,6 @@ struct Repeated_layers {
 };
 
 // --- [DIFFRACTION]
-
-inline auto metal_grating::efficiency(const float4 order, const float cosines, const Wavelengths at, const float grouped) const -> float4 {
-    const float4 lift = metal::sin(M_PI_F * depth * cosines / at.length);
-    const float beat = safe_div(metal::sin(M_PI_F * duty * grouped), grouped * metal::sin(M_PI_F * duty), 1.0F);
-    const float4 share = 0.5F * (1.0F - beat * metal::cos(2.0F * M_PI_F * duty * order));
-    return metal::select(4.0F * lift * lift * share / (M_PI_F * M_PI_F * order * order), 1.0F - 4.0F * duty * (1.0F - duty) * lift * lift, order == 0.0F);
-}
-
-inline auto metal_grating::directed(const float3 incident, const float order, const Wavelengths at) const -> metal::float4x3 {
-    const float4 across = order * at.length / period - incident.x;
-    const float4 up = metal::sqrt(1.0F - across * across - incident.y * incident.y);
-    return {float3(across[0], -incident.y, up[0]), float3(across[1], -incident.y, up[1]), float3(across[2], -incident.y, up[2]), float3(across[3], -incident.y, up[3])};
-}
 
 struct Diffraction {
     metal_grating grating;

@@ -156,7 +156,7 @@ TEST_CASE("A picture edited in display space returns to the light that shows it,
 }
 
 TEST_CASE("A dimmer display without a black of its own rolls off light below zero as the same light above it", "[gpu][color]") {
-    constexpr Eetf_parameters display{.source = 1000, .peak = 400, .knee_offset = 0.5F, .signal = {.white = 203, .peak = 400}};
+    constexpr Eetf_parameters display{.source = 1000, .peak = 400, .knee_offset = 0.5F, .white = 203};
     const auto shown = transform_row("imaging_eetf", display, std::to_array<std::array<float, 4>>({{0.05F, 0.4F, 3, 1}, {-0.05F, -0.4F, -3, 1}}));
     CHECK_THAT(shown[1] | std::views::take(3), Catch::Matchers::RangeEquals(shown[0] | std::views::take(3) | std::views::transform(std::negate{}), test::Tolerance{1e-6}));
     CHECK(shown[0][0] > 0.04F);

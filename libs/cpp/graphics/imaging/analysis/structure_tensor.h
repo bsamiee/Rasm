@@ -15,17 +15,9 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { structure_constant_source };
-
 PRESET float imaging_structure_faint = 0.01F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef enum __attribute__((enum_extensibility(closed))) Structure_source : uint32_t {
-    structure_source_picture MEANING("Directions along which a picture or a normal map changes least"),
-    structure_source_positions MEANING("Directions along which a surface bends least, from its positions with coverage in alpha"),
-    structure_source_vectors MEANING("Directions of the vectors in red and green, as long as they are strong: drawn strokes, a velocity, a slope")
-} Structure_source;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_guide : uint32_t {
     imaging_guide_strokes MEANING("Drawn directions in red and green, 0 where nothing is drawn. They lead, the farther the longer the vectors are"),
@@ -55,15 +47,7 @@ typedef struct SUBJECT(pattern) imaging_structure {
         USUAL(0.003F, 0.03F);
 } imaging_structure;
 
-typedef struct imaging_structure_level {
-    imaging_structure structure;
-    uint32_t level MEANING("Halvings of the picture the written level has");
-    uint32_t width MEANING("Pixels of the picture itself");
-    uint32_t height;
-} imaging_structure_level;
-
 static_assert(sizeof(imaging_structure) == 8U && alignof(imaging_structure) == 4U);
-static_assert(sizeof(imaging_structure_level) == 20U && alignof(imaging_structure_level) == 4U);
 
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
