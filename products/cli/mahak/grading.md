@@ -344,9 +344,32 @@ Run `mahak CANDIDATE --reference OPPONENT`. Either word is a still, a clip, a fo
 - `--plan` says how each word was read, what will be drawn, what each judge will be asked, what the pictures settle and what is missing, and stops there
 - `mahak shots MEDIUM` prints every picture a complete grade needs, each as the entry a manifest takes. Pictures named as it names them (`hand-raking.jpg`) need no manifest
 - A comparison list is a JSON array of `{"candidate": WORD, "reference": WORD}`, its paths starting at the list. `list.json#name` runs one row
-- Preset chains (`material_weave/denim`) and design JSON take `--source`, the include root of the material library. Blender draws them here, or on the machine `--worker` reaches
+- Preset chains (`material_weave/denim`) and design JSON of materials and prints take `--source`, the include root of the native library. Blender draws them here, or on the machine `--worker` reaches
+- `mahak draw DESIGN --view sheet hand loupe microscope tilted` draws a design for its maker with no reference and no judge
 - `--study NAME` names a study, and the name alone resumes it from any folder. Grades go to `grades.jsonl` in the state folder or to `--record`
 - `mahak` alone lists the latest grade of each subject and what the scale of each judge is worth
+
+Print designs list what a print shop is given, in the order it is set up. Lengths are in meters, and values left out stay as their preset has them.
+
+```json
+{
+  "medium": "print",
+  "formed": [
+    {"stage": "picture", "file": "portrait.tif", "width": 0.16, "corner": [0.025, 0.03]},
+    {"stage": "print_process", "base": "newsprint", "stock": {"weight": 0.06}, "registration": {"draw": 2}},
+    {"stage": "print_plates", "base": "newsprint", "0": {"ink": "ink_prussian_blue", "screen": {"ruling": 65, "angle": 0.26}}, "1": {"offset": [0.0003, 0]}},
+    {"stage": "paper_sheet", "base": "folded", "size": [0.21, 0.297]},
+    {"stage": "paper_folds", "base": "quarter"}
+  ]
+}
+```
+
+- `picture` names a file beside the design, or `title/file` in the `--library`. `width` is its printed width and `corner` its top left on the sheet, which cover the sheet and center when left out. `"role": "artwork"` gives plates drawn by hand
+- Every other stage is a record of the print library with a `base` among its presets: `print_process`, `print_plates`, `print_head`, `viewing_lamp`, `paper_sheet` with its size, `paper_folds`, `paper_curls`, `paper_rips`, `paper_points` and `paper_fasteners`
+- Number keys name the rows of a list from 0, plates in print order with the first ink lowest. A list without a `base` holds its stated rows alone
+- Inside a record, words are full names of the library, a preset (`print_press_risograph`), a spectrum (`reflectance_cream_paper`) or a choice (`screen_layout_form`)
+- `draw` under `registration`, `press`, `paper` or `screen` gives another impression of the same plates
+- `"contact": 0` hangs the sheet free, so light behind it passes through
 
 A capture manifest describes one subject. Paths are relative to the manifest. Name the `view` of each capture, and its `light`, `channel` or `setting` as the view asks. Lengths are in meters and angles in degrees. Origins give the top-left material coordinates where known, and a drawn print looks at the same spot. A capture that names a view and leaves out `form` or `elevation` has those of the view. Pictures of one view and light without a `place` count up in their order. A missing width stays missing.
 
