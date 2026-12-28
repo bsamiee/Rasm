@@ -139,6 +139,12 @@ struct Front_entry {
     bool open = false;
 };
 
+struct Front_border {
+    float2 extent MEANING("Half the sides of the piece it borders");
+    float delay;
+    float unseen MEANING("Share of that border a texel no longer shows") = 0.0F;
+};
+
 struct Front_outline {
     Dual<2> away;
     Dual<2> offset;
@@ -237,7 +243,7 @@ struct Front_ground {
         return carried ? travelled + length(ahead_of - ahead, beside - inside) : travelled;
     }
 
-    auto front(const Dual<2> dose, const Front_entry entry) const -> Front;
+    auto front(const Dual<2> dose, const Front_entry entry, const Front_border border) const -> Front;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -293,7 +299,7 @@ struct Front_ground {
 
 // --- [PROPAGATION]
 
-[[gnu::always_inline]] inline auto Front_ground::front(const Dual<2> dose, const Front_entry entry) const -> Front {
+[[gnu::always_inline]] inline auto Front_ground::front(const Dual<2> dose, const Front_entry entry, const Front_border border) const -> Front {
     struct Nearest_arrivals {
         float2 arrival;
         int4 winner;
@@ -316,13 +322,30 @@ struct Front_ground {
     struct Mean_front {
         Dual<2> age;
         Dual<2> share;
+
+        auto beside(const Mean_front other) const -> Mean_front {
+            const Dual<2> both = share + other.share;
+            return both.value > 0.0F ? Mean_front{(age * share + other.age * other.share) / both, both - share * other.share} : Mean_front{};
+        }
     };
 
     const Dual<2> exposure = (dose * rate).without_unresolved_variance();
+    const auto closing = [&]() -> Mean_front {
+        const float sides = border.extent.x + border.extent.y;
+        const Dual<2> ran = max(exposure - border.delay, 0.0F) * sites.speed;
+        const Dual<2> met = min(ran, metal::min(border.extent.x, border.extent.y));
+        const Dual<2> mean = ran - met * (0.5F * sides - 2.0F / 3.0F * met) / (sides - met);
+        return {mean * (1.0F / sites.speed), met * (sides - met) * (border.unseen / (border.extent.x * border.extent.y))};
+    };
+    const Mean_front closed_in = border.unseen > 0.0F ? closing() : Mean_front{};
     const auto entered = [&]() -> Front {
         const Dual<2> passed = exposure - entry.arrival;
-        const Dual<2> depth = passed * sites.speed;
-        return {.age = passed / rate, .depth = depth, .seam = depth, .radius = entry.path, .covered = shape_coverage(-passed), .parent = entry.name, .since = dose.value - entry.wait / rate.value};
+        const Dual<2> reached = shape_coverage(-passed);
+        const Dual<2> spotted = (1.0F - reached) * closed_in.share;
+        const Dual<2> covered = reached + spotted;
+        const Dual<2> behind = spotted.value > 0.0F ? (passed * reached + closed_in.age * spotted) / covered : passed;
+        const Dual<2> depth = mix(passed, closed_in.age, spotted) * sites.speed;
+        return {.age = behind / rate, .depth = depth, .seam = depth, .radius = entry.path, .covered = covered, .parent = entry.name, .since = dose.value - entry.wait / rate.value};
     };
     const auto spread = [&]() -> Front {
         const Steps<nucleation_generations> sizes(metal::max(sites.generations, 1U));
@@ -409,7 +432,7 @@ struct Front_ground {
             const float variance = passing * passing * metal::max(mean.w - mean.x * mean.x, 0.0F);
             return {with<&Dual<2>::variance>(adjusted(passing * mean.x, change + float2(mean.x, 0.0F)), variance), adjusted(share.x, share.yz)};
         };
-        const Mean_front mean = metal::min(lost.value, exposure.value) > FLT_EPSILON ? averaged() : Mean_front{};
+        const Mean_front mean = (metal::min(lost.value, exposure.value) > FLT_EPSILON ? averaged() : Mean_front{}).beside(closed_in);
         const Dual<2> passed = exposure - first.arrival;
         const Dual<2> reached = shape_coverage(-passed);
         const Dual<2> spotted = (1.0F - reached) * mean.share;
@@ -494,7 +517,9 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
             const Dual<2> way = Front_outline(first.path * (1.0F / ground.span), ground.strayed(0)).distance(first.path);
             return with<&Front_entry::arrival, &Front_entry::path>(first, first.arrival + (way - first.path) * (1.0F / sites.speed), way);
         };
-        return ground.front(dose, first.open && metal::min3(first.path.value, sites.speed, ground.span) > 0.0F ? strayed() : first);
+        return ground.front(dose,
+            first.open && metal::min3(first.path.value, sites.speed, ground.span) > 0.0F ? strayed() : first,
+            {.extent = float3(held.unit.half_extent).xy, .delay = edge_delay, .unseen = bordered ? 1.0F - outline_seen(held) : 0.0F});
     };
     return metal::min(dose.value, vigor.value) > 0.0F && (bordered || active()) ? spread() : Front{};
 }
