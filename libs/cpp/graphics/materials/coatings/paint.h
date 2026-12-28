@@ -303,7 +303,7 @@ inline auto material_runs::operator()(const Surface_location at, const Pattern_p
     constexpr float bends = math_tau / 12.0F;
     const float2 down = bearing(fall);
     const float2 aside(-down.y, down.x);
-    const Repeating_lattice lattice = repeating(metal::float2x2(float2(length + 2.0F * width, 0.0F), float2(0.0F, spacing)), period, fall);
+    const Repeating_lattice lattice = repeating(metal::float2x2(float2(length + 2.0F * width, 0.0F), float2(0.0F, spacing)), period.on(at), fall);
     const float2 place = lattice.inverse * at.point.xy;
     const float reach = (0.5F * funnel + straying) * width / metal::length(lattice.cell[1]);
     const float2 first(metal::floor(place.x) - 1.0F, metal::floor(place.y - reach));
