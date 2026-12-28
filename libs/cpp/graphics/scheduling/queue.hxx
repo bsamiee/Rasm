@@ -94,6 +94,7 @@ struct Kernel {
     std::optional<Chain> chain{};
     id<MTLLibrary> _Nullable library{};
     std::optional<std::uint32_t> omitted{};
+    std::vector<Constant> general{};
     std::optional<Raster> raster{};
 
     auto specialization() const [[clang::lifetimebound]] { return std::tie(name, constants, reachable, direct, chain, raster); }

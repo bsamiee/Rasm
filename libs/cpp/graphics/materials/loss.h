@@ -91,7 +91,7 @@ typedef struct material_history {
     float sunk MEANING("Depth the first forming takes the stage at, where every texel is known to lose about that");
     float spanned MEANING("Meters of relief that surface evens out");
     uint32_t place MEANING("Which marks this forming shows, as material_stored_loss.place counts them, 0 for the face between them");
-    uint32_t reserved;
+    uint32_t inactive MEANING("A general pipeline reads this empty history for a surface formed without losses or spans");
 } material_history;
 
 typedef struct material_loss_reading {

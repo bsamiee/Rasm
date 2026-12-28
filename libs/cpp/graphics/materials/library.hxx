@@ -124,7 +124,10 @@ inline constexpr auto absent_constant = 2U;
 
 inline auto stage_kernel(std::string name, bool varied, bool losing, std::uint32_t absent = 0U) -> scheduling::Kernel {
     const auto stated = [](std::uint32_t index, bool holds) static { return scheduling::Constant{.index = index, .value = static_cast<std::uint32_t>(holds), .type = scheduling_constant_type_bool}; };
-    return {.name = std::move(name), .constants = {stated(0U, varied), stated(1U, varied), {.index = absent_constant, .value = absent}, stated(3U, losing)}, .omitted = absent_constant};
+    const auto constants = [&](bool fields, std::uint32_t mask, bool history) {
+        return std::vector<scheduling::Constant>{stated(0U, fields), stated(1U, fields), {.index = absent_constant, .value = mask}, stated(3U, history)};
+    };
+    return {.name = std::move(name), .constants = constants(varied, absent, losing), .omitted = absent_constant, .general = constants(true, 0U, true)};
 }
 
 auto absent_parts(const Library& library, const Node& node) -> std::uint32_t;

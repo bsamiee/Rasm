@@ -85,7 +85,7 @@ if(TARGET rasm-scheduling)
             list(APPEND stages "${kernel}")
         endif()
     endforeach()
-    target_metal_archive(${PROJECT_NAME} FROM pipelines.jq SOURCES ${kernels} "${CMAKE_CURRENT_SOURCE_DIR}/fields/stages.metal")
+    target_metal_archive(${PROJECT_NAME} FROM pipelines.jq TIMINGS compilation.tsv SOURCES ${kernels} "${CMAKE_CURRENT_SOURCE_DIR}/fields/stages.metal")
     target_metallib(
         ${PROJECT_NAME}
         INTERFACE interface.h ${stages}

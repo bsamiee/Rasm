@@ -157,15 +157,15 @@ endfunction()
 
 function(target_metal_archive target)
     find_program(script_shell bash REQUIRED)
-    cmake_parse_arguments(PARSE_ARGV 1 pipelines "" "FROM" "SOURCES")
+    cmake_parse_arguments(PARSE_ARGV 1 pipelines "" "FROM;TIMINGS" "SOURCES")
     if(pipelines_FROM)
         set(script "${CMAKE_CURRENT_BINARY_DIR}/${target}.mtl4-json")
         set(recipe "${CMAKE_CURRENT_SOURCE_DIR}/${pipelines_FROM}")
-        set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.json")
+        set(timings "${CMAKE_CURRENT_SOURCE_DIR}/${pipelines_TIMINGS}")
         add_custom_command(
             OUTPUT "${script}"
-            COMMAND "${script_shell}" -c [[jq -nRc --slurpfile listing "$1" -f "$2" "${@:4}" > "$3"]] pipelines "${listing}" "${recipe}" "${script}" ${pipelines_SOURCES}
-            DEPENDS "${listing}" "${recipe}" ${pipelines_SOURCES}
+            COMMAND "${script_shell}" -c [[jq -nRc --rawfile timings "$1" -f "$2" "${@:4}" > "$3"]] pipelines "${timings}" "${recipe}" "${script}" ${pipelines_SOURCES}
+            DEPENDS "${timings}" "${recipe}" ${pipelines_SOURCES}
             DEPENDS_EXPLICIT_ONLY
             VERBATIM
         )
@@ -211,8 +211,8 @@ function(compile_metal_archive target)
         COMMAND "${xcrun}" --sdk macosx metal-objcopy "@${library}.rsp" "${input}" "${library}"
         COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-strip;${strip};${library}>"
         COMMAND
-            "${CMAKE_COMMAND}" -E time "${xcrun}" --sdk macosx metal-tt -gpu-family metal4 -compress-resources -macos-version-min "${CMAKE_OSX_DEPLOYMENT_TARGET}" "${library}" "${script}" -o
-            "${archive}"
+            "${CMAKE_COMMAND}" -E time "${xcrun}" --sdk macosx metal-tt -gpu-family metal4 -time-report -compress-resources -macos-version-min "${CMAKE_OSX_DEPLOYMENT_TARGET}" "${library}" "${script}"
+            -o "${archive}"
         COMMAND wc -c "${archive}"
         DEPENDS "${output}" "${script}"
         DEPENDS_EXPLICIT_ONLY

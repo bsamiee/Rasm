@@ -333,17 +333,18 @@ template <bool Loses, typename Stage, auto... Part>
     constant material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]]) {
     const uint index = Bake_pixel{region}.index;
     const Stage_controls<Stage> controls{record, material_is_varied ? &following : nullptr, index};
+    const bool remembers = material_has_losses && history.inactive == 0U;
     const auto past = [&] { return Stage_history{history, index}; };
     const auto run = [&] {
         const Surface_location stock = state[index].stock;
         const Dual<2> ground = state[index].coat;
         const Dual<2> bed = state[index].bed;
-        const Surface_state held = material_has_losses ? past().given(state[index]) : state[index];
+        const Surface_state held = remembers ? past().given(state[index]) : state[index];
         const auto form = [&](const Stage& own) __attribute__((always_inline)) {
             if constexpr (Loses) {
                 return finished(own, held, past());
             } else if constexpr (Stage::surfaces == 2U) {
-                const bool spans = material_has_losses ? history.second_level != nullptr : false;
+                const bool spans = remembers ? history.second_level != nullptr : false;
                 const auto evened = [&]() __attribute__((always_inline)) { return broadened(own, held, second[index], history.level[index], history.second_level[index], 0); };
                 return own(held, spans ? evened() : second[index], with<&Dual<2>::variance>(Dual<2>(own.share), controls.hidden_share()));
             } else {
@@ -362,9 +363,9 @@ template <bool Loses, typename Stage, auto... Part>
         };
         region.node != 0U && Stage::surfaces == 1U ? identify() : void();
         Loses || sets_overburden ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
-        material_has_losses ? past().settle(stock, ground, held.stock, state[index]) : void();
+        remembers ? past().settle(stock, ground, held.stock, state[index]) : void();
     };
-    const bool skips = material_has_losses ? past().skipped() : false;
+    const bool skips = remembers ? past().skipped() : false;
     skips ? void() : run();
 }
 
@@ -405,16 +406,17 @@ template <typename... Type>
     constant material_supply_row* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const Bake_pixel texel{region};
     const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
+    const bool remembers = material_has_losses && history.inactive == 0U;
     const auto past = [&] { return Stage_history{history, texel.index}; };
     const auto run = [&] {
-        const Surface_state held = material_has_losses ? past().given(before[texel.index]) : before[texel.index];
+        const Surface_state held = remembers ? past().given(before[texel.index]) : before[texel.index];
         const Material_host host{held, surfaces, region, Field_textures::behind(chain, size_of(region)), texel, pages, supplies, reach};
         fields_taken(chain, Field_types<Type...>{}, Field_site(host.location().site()), host, [&](const uint index, const Field_sample found) {
             const uint samples = reach == field_reach_surface ? 1U : region.stride * region.stride;
             after[index * samples + texel.index] = host.once() ? Field_sample(found.value) : found;
         });
     };
-    const bool skips = material_has_losses ? past().skipped() : false;
+    const bool skips = remembers ? past().skipped() : false;
     skips ? void() : run();
 }
 

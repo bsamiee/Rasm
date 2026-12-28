@@ -178,8 +178,8 @@ struct Stages::Tile_run {
     // --- [HISTORY]
 
     auto remember(Pass& pass, const material_history& history) const -> void {
+        pass.arguments.push_back({.slot = material_history_slot, .value = bytes(stages.losing ? history : material_history{.inactive = 1U})});
         std::ranges::for_each(std::views::indices(stages.losing ? 1 : 0), [&](int) {
-            pass.arguments.push_back({.slot = material_history_slot, .value = bytes(history)});
             const auto reach = [](std::vector<id<MTLAllocation>>& into, id<MTLBuffer> _Nullable buffer) static {
                 std::ranges::for_each(filled(buffer), [&](id<MTLBuffer> found) { into.push_back(found); });
             };

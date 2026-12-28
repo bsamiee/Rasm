@@ -182,6 +182,8 @@ auto omissions(const Kernel& kernel, std::uint32_t index) -> int {
     return std::ranges::fold_left(steps, std::popcount(omissions(kernel.constants, index)), std::plus{});
 }
 
+auto generalizes(const Kernel& kernel) -> bool { return !kernel.general.empty() && kernel.general.size() == kernel.constants.size() && kernel.general != kernel.constants; }
+
 auto draws_as(const Kernel& held, const Kernel& wanted, std::uint32_t index) -> bool {
     const auto covers = [index](std::span<const Constant> more, std::span<const Constant> fewer) {
         const auto others = std::views::filter([index](const Constant& constant) { return constant.index != index; });
@@ -191,8 +193,9 @@ auto draws_as(const Kernel& held, const Kernel& wanted, std::uint32_t index) -> 
     const auto graph = [](const Kernel& kernel) static {
         return kernel.chain.transform([](const Chain& chain) static { return Chain{.name = chain.name, .steps = {}, .advance = chain.advance, .inputs = chain.inputs}; });
     };
-    return held.name == wanted.name && held.reachable == wanted.reachable && held.direct == wanted.direct && held.library == wanted.library && covers(held.constants, wanted.constants)
-           && graph(held) == graph(wanted) && held.raster == wanted.raster && std::ranges::equal(steps_of(held), steps_of(wanted), alike);
+    const bool constants = covers(held.constants, wanted.constants) || (generalizes(wanted) && held.constants == wanted.general);
+    return held.name == wanted.name && held.reachable == wanted.reachable && held.direct == wanted.direct && held.library == wanted.library && constants && graph(held) == graph(wanted)
+           && held.raster == wanted.raster && std::ranges::equal(steps_of(held), steps_of(wanted), alike);
 }
 
 }
@@ -554,7 +557,7 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
             const auto restore = [&](std::uint32_t index) {
                 Kernel complete = kernel;
                 const auto clear = [index](std::vector<Constant>& constants) { std::ranges::for_each(constants, [index](Constant& value) { value.value = value.index == index ? 0U : value.value; }); };
-                clear(complete.constants);
+                generalizes(kernel) ? void(complete.constants = kernel.general) : clear(complete.constants);
                 std::ranges::for_each(complete.chain, [&](Chain& chain) { std::ranges::for_each(chain.steps, [&](Function& step) { clear(step.constants); }); });
                 const auto general = describe_pipeline(complete).transform([&](MTL4PipelineDescriptor* description) { return archived(complete, description); });
                 std::ranges::for_each(general.value_or(std::nullopt), [&](Pipeline_state state) {
@@ -566,7 +569,8 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
                 });
             };
             const auto compile = [&] {
-                std::ranges::for_each(kernel.omitted | std::views::filter([&](std::uint32_t index) { return !archives_.empty() && omissions(kernel, index) > 0 && !known(kernel); }), restore);
+                std::ranges::for_each(
+                    kernel.omitted | std::views::filter([&](std::uint32_t index) { return !archives_.empty() && (generalizes(kernel) || omissions(kernel, index) > 0) && !known(kernel); }), restore);
                 kernel.raster ? void([compiler_ newRenderPipelineStateWithDescriptor:descriptor compilerTaskOptions:nil completionHandler:drawn])
                               : void([compiler_ newComputePipelineStateWithDescriptor:static_cast<MTL4ComputePipelineDescriptor*>(descriptor) compilerTaskOptions:nil completionHandler:dispatched]);
             };
