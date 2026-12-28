@@ -1,5 +1,6 @@
 using System.Globalization;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
@@ -8,7 +9,6 @@ using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
@@ -181,7 +181,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
             Some: chosen => new Tabs(projection.Keys, key => projection.ByKey.Find(key).Map(static entry => {
                 Item<T> face = entry.Row.Item.Face;
                 return new Item<Key>(face.Name) {
-                    Icon = face.Icon, Section = entry.Row.Item.Section, Note = face.Note, Picture = face.Picture, Progress = face.Progress, Pinned = entry.Row.Item.Pinned, Terms = face.Terms,
+                    Section = entry.Row.Item.Section, Note = face.Note, Appearance = new ItemAppearance { Icon = Some(face.Icon), Picture = face.Picture }, Progress = face.Progress, Pinned = entry.Row.Item.Pinned, Terms = face.Terms,
                 };
             }).IfNone(() => new Item<Key>(key.Identifier)), chosen.Focused(held => held.Lead || projection.Keys.Head,
                 static (_, key) => new Selection.One(Some(key)))) {

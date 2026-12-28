@@ -1,6 +1,7 @@
 using System.Globalization;
 using Darkroom.Grading;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -10,7 +11,6 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rhino.Display;
@@ -87,10 +87,10 @@ internal static class ViewportStyleEditor {
             };
 
         Option<(Command<Workspace>, Func<Workspace, bool>)> ResetField(Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset)
-            => Some<(Command<Workspace>, Func<Workspace, bool>)>((Row.Change<Workspace>(Wording.Write(culture, "Style.FieldReset"), state => Mutated(state, reset)) with {
+            => Some<(Command<Workspace>, Func<Workspace, bool>)>((Row.Change<Workspace>(Wording.Write(culture, "Style.FieldReset"), state => Mutated(state, reset))
+                .Styled(icon: Overlays.IconFor("Undo")) with {
                 Name = None,
                 Help = Wording.Write(culture, "Style.FieldReset"),
-                Icon = Overlays.IconFor("Undo"),
                 Shown = state => Draft(state).Exists(draft => changed(draft.Edits)),
             }, static _ => false));
 
@@ -106,41 +106,36 @@ internal static class ViewportStyleEditor {
         Field<Workspace, T> Track<T>(string key, string labelKey, Scale scale, Func<StyleEdits, Option<T>> read,
             Func<StyleEdits, T, StyleEdits> write, Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,
             Func<Workspace, bool>? visible = null) where T : notnull
-            => new(Prop(key, labelKey, read, write, () => new Domain<T>.Measured(scale))) {
-                Arrangement = new Arrangement.List(),
-                Control = new FieldForm<T>.Drawn(static bound => GradeTrack.Of(bound, proof: false)),
+            => new Field<Workspace, T>(Prop(key, labelKey, read, write, () => new Domain<T>.Measured(scale))) {
                 Action = ResetField(changed, reset),
                 Shown = visible ?? (static _ => true),
-            };
+            }.Styled(arrangement: new Arrangement.List()).Drawn(static bound => GradeTrack.Of(bound, proof: false));
 
         Field<Workspace, Unicolour> Swatch(string key, string labelKey, Func<StyleEdits, Option<Unicolour>> read,
             Func<StyleEdits, Unicolour, StyleEdits> write, Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,
             Func<Workspace, bool>? visible = null)
-            => new(Prop(key, labelKey, read, write, static () => new Domain<Unicolour>.Any())) {
-                Control = new FieldForm<Unicolour>.Drawn(static bound => new ColorPicker(bound) { Alpha = false }),
+            => new Field<Workspace, Unicolour>(Prop(key, labelKey, read, write, static () => new Domain<Unicolour>.Any())) {
                 Action = ResetField(changed, reset),
                 Shown = visible ?? (static _ => true),
-            };
+            }.Drawn(static bound => new ColorPicker(bound) { Alpha = false });
 
         Field<Workspace, bool> Flag(string key, string labelKey, Func<StyleEdits, Option<bool>> read,
             Func<StyleEdits, bool, StyleEdits> write, Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,
             Func<Workspace, bool>? visible = null)
-            => new(Prop(key, labelKey, read, write, static () => new Domain<bool>.Any())) {
-                Control = ControlForm.Lever,
+            => new Field<Workspace, bool>(Prop(key, labelKey, read, write, static () => new Domain<bool>.Any())) {
                 Action = ResetField(changed, reset),
                 Shown = visible ?? (static _ => true),
-            };
+            }.Styled(control: ControlKind.Lever);
 
         Field<Workspace, T> Choice<T>(string key, string labelKey, Seq<(T Value, string Label)> options,
             Func<StyleEdits, Option<T>> read, Func<StyleEdits, T, StyleEdits> write,
             Func<StyleEdits, bool> changed, Func<StyleEdits, StyleEdits> reset,
             Func<Workspace, bool>? visible = null) where T : notnull
-            => new(Prop(key, labelKey, read, write, () => new Domain<T>.Offered(options.Map(static option => option.Value)))) {
-                Control = ControlForm.Menu,
+            => new Field<Workspace, T>(Prop(key, labelKey, read, write, () => new Domain<T>.Offered(options.Map(static option => option.Value)))) {
                 Face = (_, item) => new Item<T>(Label(culture, options, item).IfNone(() => Wording.Write(culture, labelKey))),
                 Action = ResetField(changed, reset),
                 Shown = visible ?? (static _ => true),
-            };
+            }.Styled(control: ControlKind.Menu);
 
         StyleEdits WithPalette(StyleEdits edits, Func<StylePalette, StylePalette> change)
             => edits with { Palette = change(edits.Palette.IfNone(active.Display.Palette.IfNone(defaultPalette))) };

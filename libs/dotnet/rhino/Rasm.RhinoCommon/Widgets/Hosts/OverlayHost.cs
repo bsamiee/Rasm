@@ -3,6 +3,7 @@ using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Eto.Forms;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -14,7 +15,7 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;
@@ -220,7 +221,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private static IO<Func<ThemeKey, Fin<Unicolour>>> Paletted
         => RhinoTheme.HostPalette.Map(static palette => (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key))));
 
-    private bool ActiveView => _source.Host is WidgetHost.Overlay { In: ViewportSet.One { Target: ViewportTarget.Active } };
+    private bool ActiveView => _source.Host is WidgetHost.Overlay { In: ViewportTarget.Active };
 
     private IO<Unit> Register(UserInterfaceObjectBase item)
         => Scopes.Acquired(Calls.Accepted(() => _source.Host is WidgetHost.Overlay { Document.IsNone: true }

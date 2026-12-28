@@ -1,6 +1,7 @@
 using System.Globalization;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Materials;
@@ -8,10 +9,12 @@ using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 
 namespace MaterialStudio.Interface;
@@ -19,15 +22,14 @@ namespace MaterialStudio.Interface;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class MaterialBar {
-    internal static Rasm.Skia.Interfaces.Operation<StudioState> Apply { get; } = Row.Run<StudioState>("Apply", static state => state.Applied) with {
+    internal static Rasm.Editing.Fields.Operation<StudioState> Apply { get; } = Row.Run<StudioState>("Apply", static state => state.Applied) with {
         Shown = static state => state.Differs && !state.Selected.IsEmpty,
         Help = "Put this material on what is outlined, as one undo step.",
         Emphasis = Emphasis.Primary,
     };
 
-    internal static Field<StudioState, bool> Original { get; } = Row.Of(static (StudioState state) => state.Bench.Original) with {
-        Control = ControlForm.Momentary,
-        Keys = Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None }),
+    internal static Field<StudioState, bool> Original { get; } = Row.Of(static (StudioState state) => state.Bench.Original)
+        .Styled(control: ControlKind.Momentary, keys: Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None })) with {
         Help = "Hold to see the model as it is.",
         Shown = static state => !state.Previewed.IsEmpty || state.Bench.Original,
     };
@@ -61,7 +63,7 @@ internal static class MaterialBar {
             Shown = static state => !state.Materials.IsEmpty,
         }) { Key = new Key.Named(nameof(Subject)) };
 
-    internal static Pane<StudioState> Pane { get; } = Rasm.Skia.Interfaces.Pane.Overlay<StudioState>("Material Studio",
+    internal static Pane<StudioState> Pane { get; } = Rasm.Skia.Panels.Pane.Overlay<StudioState>("Material Studio",
         new Place.Floating(UnitPoint.Bottom) { Region = Region.Active, Movable = true }, Drawn) with {
         Tier = Tier.Strip,
         Style = StyleRole.Flex,

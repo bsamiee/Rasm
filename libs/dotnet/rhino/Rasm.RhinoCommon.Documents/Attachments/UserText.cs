@@ -189,8 +189,8 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
         return DocumentEvents.AttributesChanged.In(doc).Choose(args => args.RhinoObject.Id == id
                 ? Some(Diff(args.OldAttributes, args.NewAttributes))
                 : None)
-            + (DocumentEvents.ObjectAdded.WithHeadless().In(doc) + DocumentEvents.ObjectDeleted.WithHeadless().In(doc)
-                + DocumentEvents.ObjectUndeleted.WithHeadless().In(doc))
+            + (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc)
+                + DocumentEvents.ObjectUndeleted.In(doc))
                 .Choose(args => args.ObjectId == id ? Some(Seq((Key: "", Kind: ChangeKind.Invalidated))) : None);
 
         Seq<(string Key, ChangeKind Kind)> Diff(ObjectAttributes before, ObjectAttributes after) {
@@ -274,10 +274,15 @@ public static class UserText {
         };
 
     internal static IO<bool> Apply(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section)
-        => Hosted(owner, IO.lift(() => Opened(owner, section).Map(entries => Changed(entries.Read(), edits) switch {
-            { IsEmpty: true } => IO.pure(value: false),
-            var changes => entries.Write(changes).Map(static _ => true),
-        })).Flatten());
+        => Hosted(owner, (
+            from entries in IO.lift(() => Opened(owner, section))
+            from held in IO.lift(entries.Read)
+            let changes = Changed(held, edits)
+            let write = entries.Write(changes)
+            from written in unless(changes.IsEmpty, owner is RhinoDoc
+                ? EditTransaction.Recorded(write, _ => entries.Write(changes.Map(edit => (edit.Key, held.Find(edit.Key))).Strict()))
+                : write).As()
+            select !changes.IsEmpty));
 
     private static Seq<(string Key, Option<string> Value)> Changed(
         HashMap<EqStringOrdinalIgnoreCase, string, string> held, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)

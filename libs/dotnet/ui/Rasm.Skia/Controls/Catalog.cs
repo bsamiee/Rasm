@@ -1,5 +1,6 @@
 using System.Globalization;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
@@ -7,12 +8,11 @@ using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
 using SuperLinq;
 
 namespace Rasm.Skia.Controls;
@@ -43,7 +43,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
         bool offersMatrix = !Tiers.IsEmpty && !States.IsEmpty;
         Option<View> content = matching.IsEmpty ? None : Selected.Map(Selection) || (offersMatrix ? Some(Matrix(matching)) : None);
         return Query.Map(bound => new Flex(PhysicalAxis.Vertical, [
-            new TextField(bound) { Key = Slots.Search, Form = ControlForm.Search, Clears = true, PreserveOnBlur = true },
+            new TextField(bound) { Key = Slots.Search, Form = ControlKind.Search, Clears = true, PreserveOnBlur = true },
             .. content.ToSeq(),
         ]) { Gap = Gap.Row }.Grown()).IfNone(() => content.IfNone(Empty));
 

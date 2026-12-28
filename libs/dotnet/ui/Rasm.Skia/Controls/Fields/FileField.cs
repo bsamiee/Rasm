@@ -1,10 +1,10 @@
 using System.Globalization;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -15,7 +15,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record FileField<T>(Bound<T> Value) : View.Component where T : notnull {
-    public ControlForm Form { get; init; } = ControlForm.Entry;
+    public ControlKind Form { get; init; } = ControlKind.Entry;
     public Option<Func<SKRect, IO<Option<T>>>> Pick { get; init; }
     public Option<Func<T, string>> Named { get; init; }
 
@@ -64,10 +64,10 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
         }, Value);
 
         TextField Entry(Paths<T> path) {
-            string Shown(T value) => Form == ControlForm.Path ? path.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(path.Read(value)));
+            string Shown(T value) => Form == ControlKind.Path ? path.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(path.Read(value)));
             Fin<T> InFolder(Option<T> value, string typed) => typed switch {
                 [] => Fault.Of(SkiaReason.Missing, typed),
-                var name => Admitted(path, value.Filter(_ => Form != ControlForm.Path)
+                var name => Admitted(path, value.Filter(_ => Form != ControlKind.Path)
                     .Bind(current => Optional(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path.Read(current)))))
                     .Map(folder => Path.Combine(folder, name)).IfNone(name)),
             };

@@ -2,12 +2,14 @@ using System.Globalization;
 using NodaTime;
 using NodaTime.Text;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -17,7 +19,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DateField<T>(Bound<T> Value) : View.Component where T : notnull {
-    public ControlForm Form { get; init; } = ControlForm.Bar;
+    public ControlKind Form { get; init; } = ControlKind.Bar;
     public Option<LocalDate> Min { get; init; }
     public Option<LocalDate> Max { get; init; }
     public Option<LocalTime> MinTime { get; init; }
@@ -102,7 +104,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
                 { YearMonthPattern.Iso.WithTemplateValue(basis), static _ => false },
             }.Build(), low, high, seed, context,
                 held => Clock.InCalendar(held.OnDayOfMonth(1), calendar).Map(static day => day.ToYearMonth()));
-            return Form == ControlForm.Scrub || !month.Settable ? entry
+            return Form == ControlKind.Scrub || !month.Settable ? entry
                 : new Opening(entry, () => Months(month.Value.IfNone(seed))) { Key = new Key.Named(nameof(Months)).Under(month.Key) };
 
             View Months(YearMonth shown) {
@@ -155,7 +157,7 @@ file sealed record Clock<TDate>(
     Func<TDate, int, Gear, TDate> Shifted) where TDate : notnull, IComparable<TDate> {
     internal Option<Lens<TDate, LocalDate>> Days { get; init; }
 
-    internal View Dated(Bound<TDate> bound, ControlForm form, Option<Factor> fine, Func<TDate, IPattern<TDate>> patterns,
+    internal View Dated(Bound<TDate> bound, ControlKind form, Option<Factor> fine, Func<TDate, IPattern<TDate>> patterns,
         Option<TDate> min, Option<TDate> max, TDate seed, Context context, Func<TDate, Fin<TDate>>? normalize = null) {
         Option<LocalDate> minDay = from days in Days from low in min select days.Get(low);
         Option<LocalDate> maxDay = from days in Days from high in max select days.Get(high);
@@ -166,7 +168,7 @@ file sealed record Clock<TDate>(
                 .Bind<TDate>(value => Fits(value) ? value : Fault.Of(SkiaReason.Range, typed)),
             var failed => Fault.Of(SkiaReason.Unreadable, typed, inner: Error.New(failed.Exception)),
         });
-        return form == ControlForm.Scrub ? Scrub() : Days
+        return form == ControlKind.Scrub ? Scrub() : Days
             .Filter(_ => bound.Settable)
             .Bind(days => bound.Value.Map<View>(held => new View.Opening(entry, () => Month(bound, days, held, minDay, maxDay, Bounded, context)) {
                 Key = new Key.Named("Calendar").Under(bound.Key),

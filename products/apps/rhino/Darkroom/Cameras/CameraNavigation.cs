@@ -42,7 +42,7 @@ internal static class CameraNavigation {
         => IO.lift(() => ignore(Session.StartAsync(
             (work | @catch(static error => error.Is(Errors.Cancelled) || error.HasException<OperationCanceledException>(), static _ => unitIO)
                   | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => new Notice.Toast(doc,
-                      new ViewportSet.One(new ViewportTarget.Active()), error.Message).Show().Map(unit))).Bracket(), Wording.Write(LocalText.Culture, message))));
+                      new ViewportTarget.Active(), error.Message).Show().Map(unit))).Bracket(), Wording.Write(LocalText.Culture, message))));
 
     internal static Seq<View> Controls(Workspace workspace, QueuedRender entry, AnimationSeries series, Option<CameraPlayback> preview)
         => Frame(workspace, entry, series, preview).Cons(preview.Match(

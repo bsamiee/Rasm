@@ -4,12 +4,13 @@ using System.Net.Mime;
 using System.Text;
 using Darkroom.Queue.Planning;
 using NodaTime;
+using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Panels;
 using Rhino;
 using Rhino.Runtime.Notifications;
 
@@ -112,7 +113,7 @@ internal sealed partial class NoticeSender(HttpClient client) {
                IO.lift(() => RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber).OnMainThread
                    .Bind(static current => current ? FinishingPanel.Definition.Host.Visible(isSelectedTab: true).OnMainThread : IO.pure(value: false)),
                FinishingPanel.Interface.Show(doc).Bind(shown => shown.Session.Tell(new Toast(description) { Action = action })),
-               new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()), description).Show().Map(static _ => unit)).As()).As()
+               new Notice.Toast(doc, new ViewportTarget.Active(), description).Show().Map(static _ => unit)).As()).As()
            select unit;
 
     private IO<Unit> Sent(NoticeSettings settings, string topic, QueueNotice notice, string title, string description)

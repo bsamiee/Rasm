@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Text.Json;
 using MaterialStudio.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Materials.Interchange;
@@ -18,7 +19,6 @@ using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Skia.Interfaces;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -37,11 +37,10 @@ internal static class MaterialFiles {
 
     // --- [DESIGNS]
 
-    private static IO<MaterialAppearance> Open(FilePath file)
-        => MaterialBake.InBackground(Matches(file, SurfaceExtension)
-            ? TextureSet.Read(file.To()).Bind(MaterialBake.Import).Map<MaterialAppearance>(static material => material)
-            : IO.liftAsync(env => File.ReadAllTextAsync(file.To(), env.Token)).Bind(text => IO.lift(() =>
-                MaterialDesign.From(text).Map<MaterialAppearance>(design => new MaterialFinish(design.At(file.Folder.To()))))));
+    private static IO<MaterialAppearance> Open(RhinoDoc doc, FilePath file)
+        => Matches(file, SurfaceExtension)
+            ? MaterialBake.InBackground(TextureSet.Read(file.To())).Bind(maps => MaterialBake.Import(maps, Some(doc))).Map<MaterialAppearance>(static material => material)
+            : MaterialFinish.Open(file).Map<MaterialAppearance>(static finish => finish);
 
     private static bool IsAppearance(FilePath file) => Matches(file, DesignExtension) || Matches(file, SurfaceExtension);
 
@@ -64,9 +63,9 @@ internal static class MaterialFiles {
     private static IO<Unit> Added(RhinoDoc doc, Seq<FilePath> files)
         => files switch {
             [] => unitIO,
-            [var file] when IsAppearance(file) => Open(file).Bind(appearance => StudioState.Draft(doc, appearance, Some(Path.GetFileNameWithoutExtension(file.To())))),
+            [var file] when IsAppearance(file) => Open(doc, file).Bind(appearance => StudioState.Draft(doc, appearance, Some(Path.GetFileNameWithoutExtension(file.To())))),
             _ => (from materials in files.MapM(file => Contents.Pending(IsAppearance(file) switch {
-                true => Open(file).Bind(appearance => appearance.Create(doc, Some(Path.GetFileNameWithoutExtension(file.To())))).Map(static material => (RenderContent)material),
+                true => Open(doc, file).Bind(appearance => appearance.Create(doc, Some(Path.GetFileNameWithoutExtension(file.To())))).Map(static material => (RenderContent)material),
                 false => Contents.Create(doc, new ContentSource.Library(file)),
             }))
                   from added in Contents.Attach(doc, materials)
@@ -102,7 +101,7 @@ internal static class MaterialFiles {
     // --- [MODEL]
 
     private static IO<RenderMaterial> Physical(RhinoDoc doc, MaterialFinish finish, Option<string> name)
-        => MaterialBake.Of(finish, MaterialDetail.Resting, Some(doc)).Bind(bake => bake.Physical(doc, finish, name));
+        => MaterialBake.Of(finish, Some(doc)).Bind(bake => bake.Physical(doc, finish, name));
 
     internal static Fin<IO<Unit>> BakedCopy(StudioState state)
         => (state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))), state.Reach.Target(state).ToFin(Fault.Of(RhinoReason.Missing, nameof(SurfaceTarget))))

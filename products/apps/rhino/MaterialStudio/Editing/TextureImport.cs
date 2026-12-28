@@ -1,3 +1,4 @@
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Files;
 using Rasm.Materials.Interchange;
@@ -8,7 +9,8 @@ using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
@@ -40,7 +42,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
         => files.Distinct().MapM(file => Images(state.Document, file)).Bind(sources => sources.Bind(identity).Distinct().Strict() switch {
             [] => unitIO,
             var images => MaterialBake.InBackground(TextureSet.Read(images.Map(static file => file.To()))).Bind(packed => packed.Match(
-                Some: maps => MaterialBake.Import(maps).Bind(material => add
+                Some: maps => MaterialBake.Import(maps, Some(state.Document)).Bind(material => add
                     ? state.Mapped(current => current.WithTextures(maps, material))
                     : StudioState.Draft(state.Document, material, files.Head.Map(static file => Path.GetFileNameWithoutExtension(file.To())))),
                 None: () => StudioPanel.Interface.Ask(state.Document, Plan(images, add), chosen => chosen.Create(state, add)))),
@@ -59,7 +61,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
 
     private static Question<TextureImport> Plan(Seq<FilePath> files, bool add) {
         HashMap<TextureType, FilePath> offered = files.Fold(HashMap<TextureType, FilePath>(), static (slots, file) =>
-            MaterialTexture.Suggest(file).Fold(slots, (current, role) => current.TryAdd(role, file)));
+            MaterialSampling.Suggest(file).Fold(slots, (current, role) => current.TryAdd(role, file)));
         TextureImport initial = new((files, offered.IsEmpty) switch {
             ([var file], true) => offered.Add(TextureType.PBR_BaseColor, file),
             _ => offered,

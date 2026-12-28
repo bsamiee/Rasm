@@ -1,9 +1,12 @@
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -40,11 +43,9 @@ public sealed record GradientEditor(Bound<ColorRamp> Value) : View.Component {
             Face = (key, _) => Stopped(ramp, key, ticks, format, context),
         }.Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), Painted(ramp))).IfNone(Bound.Blank).Grown();
         return Readout.Marked(new Flex(PhysicalAxis.Horizontal, Seq(bar) + (offered.IsEmpty ? [] : Seq<View>(new ChoiceField<ColorRamp>(new Chosen<ColorRamp>.One(Value)) {
-            Form = ControlForm.Menu,
+            Form = ControlKind.Menu,
             Offered = offered.Map(static preset => preset.Value),
-            Face = ramp => new Item<ColorRamp>(names.Find(ramp).IfNone(() => Item.Named(unit, ramp).Name)) {
-                Picture = new ItemPicture.Drawn(Painted(ramp)),
-            },
+            Face = ramp => new Item<ColorRamp>(names.Find(ramp).IfNone(() => Item.Named(unit, ramp).Name)).Styled(picture: new ItemPicture.Drawn(Painted(ramp))),
         }))) {
             Gap = Gap.Row,
             Style = StyleRole.Field,

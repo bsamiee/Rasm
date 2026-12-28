@@ -30,7 +30,7 @@ public sealed class LightingTests(Fixtures fixtures) {
                 Assert.True(port.ZoomBoundingBox(bounds));
             })
             let conduit = new ViewConduit {
-                Binding = new ConduitBinding(doc, new ViewportSet.One(new ViewportTarget.Serial(view.RuntimeSerialNumber))),
+                Binding = new ConduitBinding(doc, new ViewportTarget.Serial(view.RuntimeSerialNumber)),
                 CalculateBoundingBox = [args => args.IncludeBoundingBox(bounds)],
                 PostDrawObjects = [new(args => {
                     args.Display.DrawMeshShaded(first, material);

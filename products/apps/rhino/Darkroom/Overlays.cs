@@ -10,6 +10,7 @@ using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
@@ -22,10 +23,10 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
@@ -205,8 +206,11 @@ internal static class Overlays {
     public static Pane<Workspace> Files { get; } = Veiled(nameof(Files), ProofRows.Exploded,
         static (workspace, session) => !workspace.Walled && session.Tool == PanelInterface.Files && ProofRows.HasProof(workspace, session));
 
-    public static Pane<Workspace> Wall { get; } = Veiled(nameof(Wall), QueueSession.Wall,
-        static (workspace, _) => !workspace.View.PlacingCamera && workspace.Walled);
+    public static Pane<Workspace> Wall { get; } = Veiled(nameof(Wall), new Group<Workspace>(),
+        static (workspace, _) => !workspace.View.PlacingCamera && workspace.Walled) with {
+        Groups = [],
+        Composed = Some<Func<Snapshot<Workspace>, SessionView, SolvedTheme, Seq<Group<Workspace>>>>(static (snapshot, session, theme) => [QueueSession.Wall(snapshot, session, theme)]),
+    };
 
     private static Pane<Workspace> Veiled(string name, Group<Workspace> content, Func<Workspace, SessionView, bool> visible)
         => new(name, new Place.Floating(UnitPoint.Center) { Region = Region.Active, Overlaps = true }, content) {
@@ -228,9 +232,7 @@ internal static class Overlays {
     };
 
     private static Pane<Workspace> Overlay(string name, Place place, Func<Workspace, Snapshot<Workspace>, SessionView, SolvedTheme, Option<View>> draw)
-        => new(name, place, new Group<Workspace> {
-            Content = (state, session, theme, _) => [new Display<Workspace>((workspace, _) => draw(workspace, state, session, theme)) { Key = new Key.Named(name) }],
-        });
+        => Rasm.Skia.Panels.Pane.Overlay(name, place, draw);
 
     // --- [PICTURES]
 
@@ -355,7 +357,7 @@ internal static class Overlays {
         float length = (tools.Count + 2) * theme.Control + (tools.Count - 1) * theme.Points(Gap.Inner) + 2f * separation;
         float floatingHeight = session.Stage.Active.Map(static region => region.Frame.Height).IfNone(session.Stage.Bounds.Height);
         PhysicalAxis axis = floatingHeight < length + 2f * theme.Points(Gap.Float) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
-        Rasm.Skia.Interfaces.Operation<Workspace> render = RenderRows.Primary(workspace, culture);
+        Rasm.Editing.Fields.Operation<Workspace> render = RenderRows.Primary(workspace, culture);
         Seq<Command<Unit>> renderMenu = workspace.Picture.Frame.IsSome ? [
             Row.Run<Unit>(Wording.Write(culture, "Rail.Plain"),
                 _ => Workspace.Write(workspace.Document, view => view with { Plain = !view.Plain, ModelReference = None })),
@@ -412,7 +414,7 @@ internal static class Overlays {
                 (false, true) => [
                     Said(Wording.Write(culture, "Pill.Stopped"), Wording.Write(culture, "Pill.StoppedHint")),
                     Row.Run<Workspace>(Wording.Write(culture, "Pill.Continue"), static held => QueueRun.Act(held.Document, new RunAct.Now(held.Now))),
-                    new Rasm.Skia.Interfaces.Operation<Workspace>(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
+                    new Rasm.Editing.Fields.Operation<Workspace>(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
                         .Map(frame => RenderRows.Keep(held, frame, culture))) { Name = Wording.Write(culture, "Pill.Keep") },
                 ],
                 (false, false) => workspace.View.Tool.Filter(_ => session.Tool == PanelInterface.Picture && workspace.Picture.Active.IsNone).Bind(tool => tool switch {

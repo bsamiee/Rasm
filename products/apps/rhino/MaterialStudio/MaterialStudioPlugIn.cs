@@ -13,7 +13,7 @@ internal abstract class MaterialStudioPlugIn : IDefined<PlugInDefinition> {
         LoadTime = PlugInLoadTime.AtStartup,
         Logger = PlugInTelemetry.Logger(),
         Views = [StudioPanel.Definition],
-        Registered = [DesignMaterial.Registered(TimeProvider.System)],
+        Registered = [DesignMaterial.Registered(TimeProvider.System, Some<Func<MaterialFinish, IO<FinishMaps>>>(MaterialForming.Read))],
         Commands = [StudioPanel.Command],
         Toolbars = new RuiFile { Toolbars = [new ToolbarDefinition(StudioPanel.Command.Presentation, [[StudioPanel.Command.Item]])] },
     };

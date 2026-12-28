@@ -1,6 +1,6 @@
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Skia.Interfaces;
 using Rasm.Traversals;
 using SuperLinq;
 

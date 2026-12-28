@@ -4,6 +4,7 @@ using Darkroom.Grading.Masks;
 using Darkroom.Looks;
 using Darkroom.Pictures;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
@@ -15,9 +16,11 @@ using Rasm.RhinoCommon.UI.Views;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rhino;
@@ -31,12 +34,10 @@ internal static class EffectRows {
     private sealed record Readout(Property<Effect> Property, string Name, View Caption, bool Expanded, bool Ends, Fraction Ink) : IShapeReader<Field<Effect>> {
         public Field<Effect> Read<T>() where T : notnull
             => Property is Property<Effect, T> member
-                ? new Field<Effect, T>(member) {
-                    Control = new FieldForm<T>.Drawn(bound => !Expanded && bound.Domain is Domain<T>.Measured
-                        ? GradeTrack.Of(bound with { Name = Name }, label: Caption) with { Ends = Ends }
-                        : new View.Flex(PhysicalAxis.Horizontal, Caption.Stretched(PhysicalAxis.Horizontal),
-                            new Readout<T>(bound) { Style = new(None) { Opacity = Ink } }) { Gap = Gap.Row }),
-                }
+                ? new Field<Effect, T>(member).Drawn(bound => !Expanded && bound.Domain is Domain<T>.Measured
+                    ? GradeTrack.Of(bound with { Name = Name }, label: Caption) with { Ends = Ends }
+                    : new View.Flex(PhysicalAxis.Horizontal, Caption.Stretched(PhysicalAxis.Horizontal),
+                        new Readout<T>(bound) { Style = new(None) { Opacity = Ink } }) { Gap = Gap.Row })
                 : Fault.Of(EditingReason.Unfit, Property.Key).Throw<Field<Effect>>();
     }
 
@@ -115,23 +116,18 @@ internal static class EffectRows {
         return endpoints.Read(effect).IsSome ? (endpoints, true) : (main, false);
     }
 
-    internal static Rasm.Skia.Interfaces.Operation<Effect> Variation(Workspace workspace, Key setting)
-        => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.Two"), held => VariationTool.Open(workspace, held, setting)) with {
-            Icon = Overlays.IconFor("Two"),
-        };
+    internal static Rasm.Editing.Fields.Operation<Effect> Variation(Workspace workspace, Key setting)
+        => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.Two"), held => VariationTool.Open(workspace, held, setting))
+            .Styled(icon: Overlays.IconFor("Two"));
 
     internal static Items<Workspace, Effect> Films(Snapshot<Workspace> snapshot, Arrangement.List layout, Option<Func<Effect, View>> detail = default) {
         CultureInfo culture = snapshot.Format.Culture;
         Property<Workspace, Seq<Key>> opened = Property.Of(static (Workspace workspace) => workspace.View.Open)
             .Mapped(static open => open.Map(PanelInterface.KeyOf), static keys => keys.Traverse(PanelInterface.IdOf).As());
-        return new(new Property<Workspace, Seq<Effect>>(new Key.Named(nameof(EffectChain.Effects)), Wording.Write(LocalText.Culture, "Picture.Effects"),
+        return new Items<Workspace, Effect>(new Property<Workspace, Seq<Effect>>(new Key.Named(nameof(EffectChain.Effects)), Wording.Write(LocalText.Culture, "Picture.Effects"),
             static workspace => Some(Visible(workspace.Stack))) {
             Write = Some(Written),
         }) {
-            Arrangement = layout with {
-                ExpandSelection = true,
-                RowHeight = Sizing.Content with { Limits = new(new StyleLength { Controls = 1.5f }, None) },
-            },
             Removable = false,
             Identity = Some<Func<Effect, Key>>(static effect => PanelInterface.KeyOf(effect.Id)),
             Selected = Some<Field<Workspace>>(new Field<Workspace, Seq<Key>>(opened)),
@@ -146,9 +142,9 @@ internal static class EffectRows {
                         Preview = view.Preview.Filter(preview => preview is not PicturePreview.Layer layer || layer.Id != held.Id),
                     });
                 Option<Property<Effect>> strength = effect.Kind.Strength;
-                Option<Rasm.Skia.Interfaces.Operation<Effect>> test = strength.Filter(_ => missing.IsEmpty && workspace.Picture.Frame.IsSome).Map(main => Row.Run<Effect>(Wording.Write(culture, "Picture.Test"),
-                    held => Test(workspace, held, main.Key)) with { Icon = Overlays.IconFor("Steps") });
-                Option<Rasm.Skia.Interfaces.Operation<Effect>> vary = effect.Kind.Main.Filter(main => EffectVariation.Of(effect, main.Key).Exists(static varied => varied.Applies)).Map(main => Variation(workspace, main.Key));
+                Option<Rasm.Editing.Fields.Operation<Effect>> test = strength.Filter(_ => missing.IsEmpty && workspace.Picture.Frame.IsSome).Map(main => Row.Run<Effect>(Wording.Write(culture, "Picture.Test"),
+                    held => Test(workspace, held, main.Key)).Styled(icon: Overlays.IconFor("Steps")));
+                Option<Rasm.Editing.Fields.Operation<Effect>> vary = effect.Kind.Main.Filter(main => EffectVariation.Of(effect, main.Key).Exists(static varied => varied.Applies)).Map(main => Variation(workspace, main.Key));
                 Fraction ink = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f);
                 View name = new View.Flex(PhysicalAxis.Horizontal,
                     new View.Layers { Style = new(StyleRole.Chevron) { States = open ? [StyleState.Chosen] : [] } },
@@ -162,39 +158,15 @@ internal static class EffectRows {
                 };
                 return new Item<Effect>(effect.Kind.Name) {
                     Section = Some(Wording.Stage(effect.Kind.Stage, culture)),
-                    On = Some(Row.Of(static (Effect held) => held.On) with {
-                        Control = new FieldForm<bool>.Drawn(bound => new Toggle(bound with { Name = power }) {
-                            Form = ControlForm.Button,
-                            Icon = Overlays.IconFor("Power"),
-                            Style = new(None) { Opacity = ink },
-                            Behavior = Behavior.None with { Help = new View.Text(power) },
-                        }),
-                    }),
+                    On = Some(Row.Of(static (Effect held) => held.On).Drawn(bound => new Toggle(bound with { Name = power }) {
+                        Form = ControlKind.Button,
+                        Icon = Overlays.IconFor("Power"),
+                        Style = new(None) { Opacity = ink },
+                        Behavior = Behavior.None with { Help = new View.Text(power) },
+                    })),
                     Value = strength.Map(main => {
                         (Property<Effect> shown, bool varied) = DisplayedStrength(effect, main);
                         return shown.Open(new Readout(shown, effect.Kind.Name, name, open, varied, ink));
-                    }),
-                    Presentation = Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(parts => {
-                        Seq<View> placement = MissingNote(missing, culture).Map<View>(static note => new View.Text(note) {
-                            Role = TypeRole.Note, Style = new(StyleRole.Caption) { States = [StyleState.Refused] },
-                        }).ToSeq() + EffectLayers.Formation(effect, culture).Map<View>(summary => new View.Text(summary) {
-                            Role = TypeRole.Note, MaxLines = 2,
-                            Behavior = Behavior.None with { Help = new View.Text(Wording.Write(culture, "Picture.FormationHint")) },
-                        }).ToSeq() + Some(effect).Filter(held => open && held.On && held.Kind.Mixes)
-                            .Map(held => MaskTool.Title(workspace, held.Where, brief: true)).Filter(static place => place.Length > 0)
-                            .Map<View>(static place => new View.Text(place) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq();
-                        View settings = new View.Flex(PhysicalAxis.Vertical, parts.Value.IfNone(name).Stretched(PhysicalAxis.Horizontal).Cons(placement)) {
-                            Gap = Gap.Inner,
-                        }.Stretched(PhysicalAxis.Horizontal);
-                        View caption = new View.Flex(PhysicalAxis.Horizontal, parts.Toggle.ToSeq().Add(settings)) {
-                            Gap = Gap.Inner, Align = UnitPoint.Leading,
-                        }.Stretched(PhysicalAxis.Horizontal);
-                        return open
-                            ? new View.Flex(PhysicalAxis.Vertical, caption.Cons(detail.Map(draw => draw(effect).Stretched(PhysicalAxis.Horizontal)).ToSeq())) {
-                                Gap = Gap.Inset,
-                                Style = new(s_open) { Rules = s_openStyle },
-                            }.Stretched(PhysicalAxis.Horizontal)
-                            : caption;
                     }),
                     Actions = [
                         .. test.ToSeq(), .. vary.ToSeq(),
@@ -214,21 +186,44 @@ internal static class EffectRows {
                                     })), draft => EffectGallery.Updated(workspace, new LookEdit.Saved(draft with { Name = draft.Name.Trim() }), culture))),
                         Remove(workspace),
                     ],
-                };
+                }.Styled(presentation: Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(parts => {
+                    Seq<View> placement = MissingNote(missing, culture).Map<View>(static note => new View.Text(note) {
+                        Role = TypeRole.Note, Style = new(StyleRole.Caption) { States = [StyleState.Refused] },
+                    }).ToSeq() + EffectLayers.Formation(effect, culture).Map<View>(summary => new View.Text(summary) {
+                        Role = TypeRole.Note, MaxLines = 2,
+                        Behavior = Behavior.None with { Help = new View.Text(Wording.Write(culture, "Picture.FormationHint")) },
+                    }).ToSeq() + Some(effect).Filter(held => open && held.On && held.Kind.Mixes)
+                        .Map(held => MaskTool.Title(workspace, held.Where, brief: true)).Filter(static place => place.Length > 0)
+                        .Map<View>(static place => new View.Text(place) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq();
+                    View settings = new View.Flex(PhysicalAxis.Vertical, parts.Value.IfNone(name).Stretched(PhysicalAxis.Horizontal).Cons(placement)) {
+                        Gap = Gap.Inner,
+                    }.Stretched(PhysicalAxis.Horizontal);
+                    View caption = new View.Flex(PhysicalAxis.Horizontal, parts.Toggle.ToSeq().Add(settings)) {
+                        Gap = Gap.Inner, Align = UnitPoint.Leading,
+                    }.Stretched(PhysicalAxis.Horizontal);
+                    return open
+                        ? new View.Flex(PhysicalAxis.Vertical, caption.Cons(detail.Map(draw => draw(effect).Stretched(PhysicalAxis.Horizontal)).ToSeq())) {
+                            Gap = Gap.Inset,
+                            Style = new(s_open) { Rules = s_openStyle },
+                        }.Stretched(PhysicalAxis.Horizontal)
+                        : caption;
+                }));
             },
-        };
+        }.Styled(arrangement: layout with {
+            ExpandSelection = true,
+            RowHeight = Sizing.Content with { Limits = new(new StyleLength { Controls = 1.5f }, None) },
+        });
     }
 
     internal static IO<Unit> Test(Workspace workspace, Effect effect, Key setting)
         => TestStrip.Open(workspace, new StripSource.Strengths(effect.Id, setting));
 
-    internal static Rasm.Skia.Interfaces.Operation<Effect> Remove(Workspace workspace)
+    internal static Rasm.Editing.Fields.Operation<Effect> Remove(Workspace workspace)
         => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.Remove"), held => workspace.Apply(new EffectEdit.Remove(held.Id))
             >> Workspace.Write(workspace.Document, view => view with {
                 Open = view.Open.Filter(id => id != held.Id),
                 Preview = view.Preview.Filter(current => current is not PicturePreview.Layer layer || layer.Id != held.Id),
-            })) with {
-            Icon = Overlays.IconFor("Remove"),
+            })).Styled(icon: Overlays.IconFor("Remove")) with {
             Emphasis = Emphasis.Destructive,
         };
 

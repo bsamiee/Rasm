@@ -1,12 +1,12 @@
 using System.Globalization;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
@@ -87,7 +87,7 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
         => new(PhysicalAxis.Horizontal, face.Icon.Map<View>(static icon => new Glyph(icon)).ToSeq()
             + (compact ? [] : face.Section.Map<View>(static section => new Text(section) { Role = TypeRole.Note }).ToSeq())
             + (compact && face.Icon.IsSome ? [] : Seq<View>(new Text(face.Name) { Role = TypeRole.Label, MaxLines = 1 }))
-            + face.Progress.Map<View>(static progress => new ProgressIndicator(progress) { Form = ControlForm.Gauge }).ToSeq()
+            + face.Progress.Map<View>(static progress => new ProgressIndicator(progress) { Form = ControlKind.Gauge }).ToSeq()
             + (compact ? [] : face.Note.Map<View>(static note => new Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq())) { Align = UnitPoint.Center };
 
     internal static View Overflow(Seq<Key> hidden, Part.Choose choose, Func<Key, View> row, CultureInfo culture)

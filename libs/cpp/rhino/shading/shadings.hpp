@@ -12,7 +12,6 @@
 #include <utility>
 #include <vector>
 
-#include "data/handles/slot_map.hpp"
 #include "engine.hpp"
 #include "leases.hpp"
 #include "pieces.hpp"
@@ -20,6 +19,7 @@
 #include "rhino/values/identities.h"
 #include "rhino/values/identities.hpp"
 #include "rhino/values/registrations.hpp"
+#include "rhino/values/slot_map.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/passes.hpp"
 #include "sights.hpp"
@@ -37,7 +37,7 @@ struct Surroundings {
     static auto of(const rhino_shading_environment& stated) -> std::expected<Surroundings, values::Rhino_error>;
 };
 
-class Shading final : public CRhinoDisplayConduit, public viewport::Display_registration, public std::enable_shared_from_this<Shading> {
+class Shading final : public CRhinoDisplayConduit, public values::Live_registration, public std::enable_shared_from_this<Shading> {
 public:
     Shading(std::uint32_t document, rhino_shading_flags flags, values::Registration<rhino_shading_callbacks> registration);
 
@@ -94,12 +94,12 @@ struct Shadings {
     static constexpr std::uint32_t pool_count{1U};
 
     const std::stop_token closing;
-    data::handles::Slot_map<std::shared_ptr<Shading>, rhino_handle, values::Rhino_error> shadings;
+    values::Slot_map<std::shared_ptr<Shading>> shadings;
 
     explicit Shadings(std::uint32_t first_pool, std::stop_token session = {})
         : closing{std::move(session)}, shadings{first_pool} {}
 
-    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return shadings.take(handle).transform(viewport::Display_registration::retire); }
+    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return shadings.take(handle).transform(values::Live_registration::retire); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

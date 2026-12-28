@@ -12,8 +12,8 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
 using Rasm.Traversals;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.NodeGraphs;

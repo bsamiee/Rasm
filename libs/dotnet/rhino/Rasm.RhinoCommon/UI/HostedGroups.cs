@@ -1,4 +1,5 @@
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Eto;
 using Rasm.RhinoCommon.Documents.Events;
@@ -6,8 +7,9 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Traversals;
 using static Rasm.Editing.Store;
 
@@ -46,7 +48,8 @@ public static class HostedGroups {
         IO<Unit> Applied(Preset<T> preset) => IO.lift(preset.Value).Bind(apply);
     }
 
-    private static Command<TState> Command<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull => Row.Run<TState>(name, _ => run) with { Icon = icon.Drawn.ToOption() };
+    private static Command<TState> Command<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull => Row.Run<TState>(name, _ => run)
+        .Styled(icon: icon.Drawn.ToOption());
 
     private static IO<Mounted> Mount<TState>(RowScope scope, Seq<Group<TState>> groups, TimeProvider clock, StateSource<TState> state, Seq<IO<Seq<Command<TState>>>> commands)
         where TState : notnull

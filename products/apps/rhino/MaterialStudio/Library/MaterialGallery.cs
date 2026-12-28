@@ -1,6 +1,7 @@
 using System.Globalization;
 using MaterialStudio.Interface;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Materials;
@@ -11,7 +12,8 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI.Panes;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
@@ -59,7 +61,7 @@ internal static class MaterialGallery {
 
     private static readonly Group<StudioState> s_controls = new() {
         Name = "Change in this material",
-        Content = static (_, _, _, query) => query.Value.Exists(static text => !string.IsNullOrWhiteSpace(text))
+        Content = static (_, query) => query.Value.Exists(static text => !string.IsNullOrWhiteSpace(text))
             ? Seq<Row<StudioState>>(MaterialForm.Steps.Under(StudioTools.Finish).Under(StudioTools.Finished))
             : [],
         Shown = static state => state.Finish.IsSome,
@@ -70,8 +72,7 @@ internal static class MaterialGallery {
             Name = "On the selection only",
             Shown = static state => !state.Wearing.IsEmpty && state.Wearing.Count < state.Materials.Count,
         },
-        Row.Each<StudioState, MaterialEntry>("In this model", static state => Some(state.Materials)) with {
-            Arrangement = Tiles,
+        Row.Each<StudioState, MaterialEntry>("In this model", static state => Some(state.Materials)).Styled(arrangement: Tiles) with {
             Ordered = false,
             Removable = false,
             Holds = static (state, entry) => !state.Bench.SelectionOnly || state.Wearing.IsEmpty || state.Wearing.Contains(entry.Id),
@@ -88,10 +89,9 @@ internal static class MaterialGallery {
                     Row.Run<MaterialEntry>("Select Its Uses", held => new MaterialTarget.Uses(held.Id).Select(state.Document).Map(static _ => unit)),
                     Row.Run<MaterialEntry>("Show in Rhino Materials", held => Contents.ShowMaterials(state.Document, [held.Id])),
                 ],
-                Picture = Some<ItemPicture>(entry.Finish.Match(
-                    Some: finish => Picture(state, finish.Design, Some(entry.Hash)),
-                    None: () => new ItemPicture.Live((entry.Id, entry.Hash), size => entry.Content(state.Document).Bind(content => Thumbnail(content, size)).OnMainThread))),
-            },
+            }.Styled(picture: Some<ItemPicture>(entry.Finish.Match(
+                Some: finish => Picture(state, finish.Design, Some(entry.Hash)),
+                None: () => new ItemPicture.Live((entry.Id, entry.Hash), size => entry.Content(state.Document).Bind(content => Thumbnail(content, size)).OnMainThread)))),
             Hovered = Some<Func<StudioState, Option<MaterialEntry>, IO<Unit>>>(static (state, choice) =>
                 state.Try(choice.Map<Subject>(static entry => new Subject.Stored(entry.Id)))),
             Activated = Some<Func<StudioState, MaterialEntry, IO<Unit>>>(static (state, entry) => StudioState.Open(state.Document, entry.Id)),
@@ -99,8 +99,7 @@ internal static class MaterialGallery {
                 entry.Content(state.Document).Bind(content => IO.lift(edit.From(Some(content.Name))).Bind(name => StudioState.Renamed(content, name)))).As()),
         });
 
-    private static readonly Group<StudioState> s_library = new(Row.Each<StudioState, Variety>("Library", static _ => Some(Variety.All)) with {
-        Arrangement = Tiles,
+    private static readonly Group<StudioState> s_library = new(Row.Each<StudioState, Variety>("Library", static _ => Some(Variety.All)).Styled(arrangement: Tiles) with {
         Ordered = false,
         Removable = false,
         Identity = Some<Func<Variety, Key>>(static variety => variety.Key),
@@ -108,8 +107,6 @@ internal static class MaterialGallery {
             Section = variety.Stage.Name,
             Terms = variety.Terms,
             Note = Conversions.Present(variety.Stage.Width > 0f, state.Units.Format(UnitsNet.Length.FromMeters(variety.Stage.Width))),
-            Picture = Some<ItemPicture>(new ItemPicture.Live((variety.Key, state.Bench.TileWidth), size => IO.lift(variety.Read)
-                .Bind(finish => Drawn(finish.Design, size, state.Bench.TileWidth)))),
             Actions = [
                 Row.Run<Variety>("Apply", held => held.Read().Bind(finish => Applied(state, new Candidate(None, Some<MaterialAppearance>(finish), Some(held.Name))))) with {
                     Shown = _ => !state.Selected.IsEmpty,
@@ -117,7 +114,8 @@ internal static class MaterialGallery {
                 Row.Run<Variety>("Compare with This", held => IO.lift(held.Read).Bind(finish => IO.lift(Guid.NewGuid).Bind(id =>
                     state.Bring(bench => bench with { Rival = new Subject.Draft(id, finish, Some(held.Name)) })))),
             ],
-        },
+        }.Styled(picture: Some<ItemPicture>(new ItemPicture.Live((variety.Key, state.Bench.TileWidth), size => IO.lift(variety.Read)
+            .Bind(finish => Drawn(finish.Design, size, state.Bench.TileWidth))))),
         Hovered = Some<Func<StudioState, Option<Variety>, IO<Unit>>>(static (state, choice) => choice
             .Traverse(static variety => IO.lift(variety.Read).Bind(finish => IO.lift(Guid.NewGuid).Map<Subject>(id => new Subject.Draft(id, finish, Some(variety.Name)))))
             .As().Bind(state.Try)),

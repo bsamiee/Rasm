@@ -1,10 +1,10 @@
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -36,7 +36,7 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
             Bound<bool> bound = flag.Member.In(State);
             Accessible refused = Readout.Refused(bound.Refused);
             return new(bound with { Settable = bound.Settable && bound.Refused.IsNone }) {
-                Form = flag.Form == Some(ControlForm.Momentary) ? ControlForm.Momentary : ControlForm.Button,
+                Form = flag.Kind == Some(ControlKind.Momentary) ? ControlKind.Momentary : ControlKind.Button,
                 Content = [Faced(flag, None)],
                 Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(refused.Help) },
                 Spoken = refused,

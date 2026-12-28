@@ -256,7 +256,7 @@ public sealed class NamedViews : NamedTable {
                    from clipping in request.ClippingPlanes.Apply(prior.Clipping, identity)
                    from mode in request.DisplayMode.Apply(prior.Mode, identity)
                    from unlocked in Fault.Unless(!projection || !row.ProjectionLocked, RhinoReason.Declined, row.Target)
-                   from compatible in Fault.Unless(!projection || (stored.ViewType is ViewType.PageView) == (row.Focus is ViewportFocus.Sheet),
+                   from compatible in Fault.Unless(!projection || (stored.ViewType is ViewType.PageView) == (row.Detail.IsNone && row.View is RhinoPageView),
                        RhinoReason.Mismatched, row.Target)
                    from applied in WithSettings((projection, plane, clipping, mode), () => {
                        try {

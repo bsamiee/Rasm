@@ -101,6 +101,27 @@ private:
 template <Callback_table Callbacks>
 Registration(Callbacks, std::stop_token = {}) -> Registration<Callbacks>;
 
+struct Live_registration : Protected_region::Retire_node {
+    template <std::derived_from<Live_registration> Entry>
+    static auto adopt(std::shared_ptr<Entry> registration) noexcept -> std::expected<std::shared_ptr<Entry>, Rhino_error> {
+        return require(registration->callbacks.active(), Rhino_error::missing).transform([&registration] noexcept {
+            registration->callbacks.adopt();
+            registration->registered_.store(true, std::memory_order_release);
+            return std::move(registration);
+        });
+    }
+
+    auto active(this const auto& self) noexcept -> bool { return self.registered_.load(std::memory_order_acquire) && self.callbacks.active(); }
+
+    static auto retire(std::shared_ptr<Live_registration> registration) noexcept -> void {
+        registration->registered_.store(false, std::memory_order_release);
+        Protected_region::end(std::move(registration));
+    }
+
+private:
+    std::atomic_bool registered_{};
+};
+
 template <typename Value>
 class Process_slots {
 public:

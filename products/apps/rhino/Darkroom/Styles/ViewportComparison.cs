@@ -298,7 +298,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
 
         return (from before in Ready()
                 from mode in registered.Match(Some: IO.pure, None: () => choice.Registered(Owner))
-                from selected in Viewports.Edit(doc, new ViewportSet.One(Target), row =>
+                from selected in Viewports.Edit(doc, Target, row =>
                     from stillReady in Ready()
                     from current in use(Calls.Of(() => row.Viewport.DisplayMode)).Map(static display => display.Id).Bracket()
                     from known in IO.lift(guard<Error>(current == Current.Id, () => Errors.Cancelled).ToFin())

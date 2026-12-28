@@ -1,3 +1,4 @@
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing;
 using Rasm.Editing.Quantities;
@@ -9,7 +10,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Input.Gumballs;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;

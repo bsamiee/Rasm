@@ -199,7 +199,7 @@ internal static class ArchPlacement {
             .DistinctBy(static property => property.Key)).Strict();
         IO<StageStep<PlacementSession, PlacedArch>> Reopened() => Current(review).Map(state => Revised(stage, review with { Refusals = [] }, state));
         IO<StageStep<PlacementSession, PlacedArch>> Edited(Commit<ArchState> change) => review.Source.Write(change).Bind(_ => Reopened());
-        Seq<Rasm.Skia.Interfaces.Command<ArchState>> rows = opening ? [] : ArchEditing.RowOptions(doc, review.Source, review.Source.Write);
+        Seq<Rasm.Editing.Fields.Command<ArchState>> rows = opening ? [] : ArchEditing.RowOptions(doc, review.Source, review.Source.Write);
         return Prompt.Of("Review the arch or press Enter to place it", new WidgetRequest<ArchState>(
             opening ? ArchWidget.Opening : ArchWidget.Review, review.Source),
             state => Finished(doc, stage, state.Arch, state.Arch == review.Snapshot.Arch ? review.Refusals : [])) with {

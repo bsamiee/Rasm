@@ -2,6 +2,7 @@ using System.Globalization;
 using Darkroom.Pictures;
 using Darkroom.Queue.Planning;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -18,7 +19,6 @@ using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Timelines;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
@@ -156,22 +156,20 @@ internal static class VariationTool {
         => Seq<Row<Workspace>>(new Field<Workspace, double>(Endpoint(id, setting, 0)), new Field<Workspace, double>(Endpoint(id, setting, 1)));
 
     private static Field<Workspace, int> FrameTrack(Key setting, int count, double rate, MotionCurve.Keys keys)
-        => Row.Of(static (Workspace state) => state.View.Moment) with {
-            Control = new FieldForm<int>.Drawn(bound => {
-                int last = count - 1;
-                Key key = new Key.Named(nameof(VaryBy.Frames)).Under(setting);
-                PlotPlane.Track plane = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, last).ThrowIfFail()));
-                Seq<(int Frame, int Ordinal)> marks = keys.Points.Map((point, index) =>
-                    (int.Clamp(int.CreateSaturating(double.Round(point.Time.TotalSeconds * rate, MidpointRounding.AwayFromZero)), 0, last), index));
-                return Timeline.ReadOnly(key, bound.Name, plane, marks, static mark => new Key.Ordinal((uint)mark.Ordinal),
-                    static mark => new Cue.Point(mark.Frame) { Role = StyleRole.Mark }) with {
-                    Playhead = bound.Focused(static frame => Some((float)frame), (_, moved)
-                        => int.Clamp(int.CreateSaturating(float.Round(moved, MidpointRounding.AwayFromZero)), 0, last)),
-                    TrackHeight = Some(new StyleLength(23f)),
-                    BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(168f)), Sizing.Content),
-                };
-            }),
-        };
+        => Row.Of(static (Workspace state) => state.View.Moment).Drawn(bound => {
+            int last = count - 1;
+            Key key = new Key.Named(nameof(VaryBy.Frames)).Under(setting);
+            PlotPlane.Track plane = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, last).ThrowIfFail()));
+            Seq<(int Frame, int Ordinal)> marks = keys.Points.Map((point, index) =>
+                (int.Clamp(int.CreateSaturating(double.Round(point.Time.TotalSeconds * rate, MidpointRounding.AwayFromZero)), 0, last), index));
+            return Timeline.ReadOnly(key, bound.Name, plane, marks, static mark => new Key.Ordinal((uint)mark.Ordinal),
+                static mark => new Cue.Point(mark.Frame) { Role = StyleRole.Mark }) with {
+                Playhead = bound.Focused(static frame => Some((float)frame), (_, moved)
+                    => int.Clamp(int.CreateSaturating(float.Round(moved, MidpointRounding.AwayFromZero)), 0, last)),
+                TrackHeight = Some(new StyleLength(23f)),
+                BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(168f)), Sizing.Content),
+            };
+        });
 
     private static Property<Workspace, double> Endpoint(Guid id, Key setting, int index)
         => Workspace.Control(id, setting.Under(new Key.Ordinal((uint)index)), index is 0 ? "A" : "B", Scale.Free,

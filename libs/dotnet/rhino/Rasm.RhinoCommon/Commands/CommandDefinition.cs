@@ -1,4 +1,5 @@
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
@@ -10,7 +11,6 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Skia.Interfaces;
 using Rhino;
 using Rhino.Collections;
 using Rhino.Commands;

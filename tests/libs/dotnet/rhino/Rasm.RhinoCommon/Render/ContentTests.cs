@@ -81,7 +81,7 @@ public sealed class ContentTests(Fixtures fixtures) {
                 from encoded in new Imaging.Files.ImageFile.Png(frame, OutputDepth.UInt16, Alpha: false).Write(FileMetadata.Empty, stream)
                 select path).Bracket();
 
-        Seq<MaterialTexture> textures = await MaterialTexture.Publish(maps, toSeq(expected.Keys), Write, new TextureProjection.Mapped(Channel, Wrap), UnitsNet.Length.FromMillimeters(2))
+        Seq<MaterialTexture> textures = await MaterialSampling.Publish(maps, toSeq(expected.Keys), gamma: 2.2f, Write, new TextureProjection.Mapped(Channel, Wrap), UnitsNet.Length.FromMillimeters(2))
             .RunAsync(TestContext.Current.CancellationToken);
         await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             use(MaterialTexture.Create(doc, new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType), textures))

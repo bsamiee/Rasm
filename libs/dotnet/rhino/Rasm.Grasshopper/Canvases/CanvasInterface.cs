@@ -7,6 +7,7 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Interactions;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Eto;
 using Rasm.Eto.Panes;
 using Rasm.Grasshopper.Styling;
@@ -15,9 +16,9 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Skia.Hosting;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Typography;
 using SkiaSharp;
 

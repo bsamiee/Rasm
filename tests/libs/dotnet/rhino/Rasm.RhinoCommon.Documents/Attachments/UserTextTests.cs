@@ -1,6 +1,7 @@
 using LanguageExt.ClassInstances;
 using NodaTime;
 using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage.Documents;
 using Rhino.DocObjects;
@@ -43,6 +44,18 @@ public sealed class UserTextTests(Fixtures fixtures) {
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(UserText.Write(file, edits), RhinoReason.Unqualified);
         Assert.Equal("Survey\\Depth", fault.Subject);
         Assert.Equal(("2", "3"), (file.Strings.GetValue("Height"), file.Strings.GetValue("Survey", "Depth")));
+    }
+
+    [Fact]
+    public async Task ARefusedEditInsideAnotherCommitGivesDocumentTextItsValuesBack() {
+        HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits = HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("Height", Some("7")), ("Depth", Some("3")));
+        (string? height, string? depth) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from seeded in IO.lift(() => doc.Strings.SetString("Height", "2"))
+            from outer in Commits.Commit(doc, "Outer", Commits.Write(doc, UserText.Write(doc, edits) >> IO.fail<Unit>(Errors.Closed)).Try().Run().As())
+            select (doc.Strings.GetValue("Height"), doc.Strings.GetValue("Depth"))));
+
+        Assert.Equal("2", height);
+        Assert.True(string.IsNullOrEmpty(depth));
     }
 
     // --- [KEYSPACES]

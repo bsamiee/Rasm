@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Annotation;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -209,24 +210,11 @@ public sealed class Layers : CurrentTable<Layer> {
             from removed in Table.Remove(doc, merged.Id, Prune.Delete)
             select unit);
 
-    private static IO<Unit> MigrateDefinitions(RhinoDoc doc, int fromLayer, int toLayer) {
-        return IO.lift(() => Conversions.Rows(doc.InstanceDefinitions).Filter(static idef => !idef.IsDeleted && !idef.IsReference)
-                .Map(static idef => (idef.Index, Parts: Conversions.Rows(idef.GetObjects())))
-                .Filter(row => row.Parts.Exists(part => part.Attributes.LayerIndex == fromLayer)).Strict())
-            .Bind(rows => rows.IterM(row => EditTransaction.Recorded(
-                Copied(row.Parts, fromLayer), Copied(row.Parts, toLayer).Bind(next => Written(row.Index, next)), (prior, _) => Written(row.Index, prior)).Bracket()));
-
-        IO<(Seq<GeometryBase> Shapes, Seq<ObjectAttributes> Styles)> Copied(Seq<RhinoObject> parts, int layer)
-            => from shapes in Scopes.Acquired(Scopes.Transfer(parts.Map(static part => Calls.Copied(part.Geometry))))
-               from styles in Scopes.Acquired(Scopes.Transfer(parts.Map(part => Calls.Of(part.Attributes.Duplicate).Map(copy => {
-                   if (copy.LayerIndex == fromLayer) copy.LayerIndex = layer;
-                   return copy;
-               }))))
-               select (shapes, styles);
-
-        IO<Unit> Written(int index, (Seq<GeometryBase> Shapes, Seq<ObjectAttributes> Styles) parts)
-            => Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(index, parts.Shapes, parts.Styles));
-    }
+    private static IO<Unit> MigrateDefinitions(RhinoDoc doc, int fromLayer, int toLayer)
+        => Definitions.Live(doc).Map(static rows => rows.Filter(static row => !row.IsReference).Map(static row => row.Id).Strict()).Bracket()
+            .Bind(ids => ids.IterM(id => Definitions.EditMembers(doc, id, part => part.Attributes.LayerIndex == fromLayer
+                ? [Step.Set<ObjectAttributes, int>(static attributes => attributes.LayerIndex, static (attributes, index) => attributes.LayerIndex = index, toLayer)]
+                : [])));
 
     private static IO<Unit> MigrateClippingPlanes(RhinoDoc doc, int fromLayer, int toLayer)
         => ObjectEdits.Edit<ClippingPlaneSurface>(

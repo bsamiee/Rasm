@@ -255,7 +255,7 @@ internal static partial class QueueRun {
            let text = Wording.Write(LocalText.Culture, "Queue.FileSaved", ("file", packed.File.To()))
            from logged in IO.lift(() => RhinoApp.WriteLine(text)).OnMainThread
            from panel in FinishingPanel.Interface.Show(doc)
-           from told in panel.Session.Tell(new Rasm.Skia.Interfaces.Toast(text) {
+           from told in panel.Session.Tell(new Rasm.Skia.Panels.Toast(text) {
                Action = Some((Wording.Write(LocalText.Culture, "Files.ShowInFinder"), FileViewer.Reveal([packed.File]))),
            })
            select unit;

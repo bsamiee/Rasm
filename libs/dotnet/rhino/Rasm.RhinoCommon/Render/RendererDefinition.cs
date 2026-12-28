@@ -27,6 +27,8 @@ namespace Rasm.RhinoCommon.Render;
 
 public sealed record SaveType(IterableNE<FileExtension> Extensions, string Description, Func<RenderWindow, FilePath, bool, IO<Unit>> Write);
 
+public sealed record DecalEditor(Seq<NamedValue> Defaults, Func<Seq<NamedValue>, IO<Seq<NamedValue>>> Edit);
+
 public sealed record RendererDefinition : IPlugInDefinition {
     public required PlugInDefinition PlugIn { get; init; }
     public required RenderEngine Engine { get; init; }
@@ -40,6 +42,15 @@ public sealed record RendererDefinition : IPlugInDefinition {
     public Seq<HostView.Section> SunSections { get; init; }
     public Option<HostView.Page> RenderPage { get; init; }
     public Option<PreviewProvider> Preview { get; init; }
+    public Seq<ContentSerializer> Serializers { get; init; }
+    public Option<DecalEditor> Decals { get; init; }
+    public Option<Func<RhinoDoc, Material, IO<Material>>> AssignMaterial { get; init; }
+    public Option<Func<RhinoDoc, Material, IO<Material>>> EditMaterial { get; init; }
+    public Option<Func<RhinoDoc, Material, IO<Material>>> CreateMaterial { get; init; }
+    public IO<Unit> Entered { get; init; } = IO.pure(unit);
+    public IO<Unit> Left { get; init; } = IO.pure(unit);
+    public Func<Seq<FileType>, Seq<FileType>> OutputTypes { get; init; } = identity;
+    public Func<RenderContent, bool> Choosable { get; init; } = static _ => true;
     public bool PreferBasicContent { get; init; }
 }
 
@@ -79,9 +90,9 @@ public sealed class RenderBody {
 
     public bool SupportsFeature(RenderPlugIn.RenderFeature feature) => _features.Contains(feature);
 
-    public void OnSetCurrent(bool current) => ignore(_owner.Run(current ? _definition.Engine.Entered : _definition.Engine.Left));
+    public void OnSetCurrent(bool current) => ignore(_owner.Run(current ? _definition.Entered : _definition.Left));
 
-    public Func<IEnumerable<FileType>, List<FileType>> SupportedOutputTypes => inherited => [.. _definition.Engine.OutputTypes(toSeq(inherited))];
+    public Func<IEnumerable<FileType>, List<FileType>> SupportedOutputTypes => inherited => [.. _definition.OutputTypes(toSeq(inherited))];
 
     // --- [CHANNELS]
 
@@ -93,9 +104,9 @@ public sealed class RenderBody {
 
     // --- [CONTENT]
 
-    public IEnumerable<RenderContentSerializer> RenderContentSerializers() => _definition.Engine.Serializers.Map(static serializer => serializer.Serializer);
+    public IEnumerable<RenderContentSerializer> RenderContentSerializers() => _definition.Serializers.Map(static serializer => serializer.Serializer);
 
-    public bool AllowChooseContent(RenderContent content) => _definition.Engine.Choosable(content);
+    public bool AllowChooseContent(RenderContent content) => _definition.Choosable(content);
 
     public Func<IEnumerable<Guid>, List<Guid>> UiContentTypes => inherited => {
         IO<Seq<Guid>> available =
@@ -109,30 +120,30 @@ public sealed class RenderBody {
 
     // --- [DECALS]
 
-    public bool SupportsEditProperties => _definition.Engine.Decals.IsSome;
+    public bool SupportsEditProperties => _definition.Decals.IsSome;
 
     public (bool Shown, List<NamedValue> Properties) ShowDecalProperties(IEnumerable<NamedValue> properties) {
         Seq<NamedValue> original = toSeq(properties).Strict();
-        return _owner.Run(_definition.Engine.Decals.Traverse(decals => decals.Edit(original)).As())
+        return _owner.Run(_definition.Decals.Traverse(decals => decals.Edit(original)).As())
             .IfFail(Option<Seq<NamedValue>>.None)
             .Match<(bool, List<NamedValue>)>(Some: static edited => (true, [.. edited]), None: () => (false, [.. original]));
     }
 
-    public void InitializeDecalProperties(ICollection<NamedValue> properties) => ignore(_definition.Engine.Decals.Iter(decals => decals.Defaults.Iter(properties.Add)));
+    public void InitializeDecalProperties(ICollection<NamedValue> properties) => ignore(_definition.Decals.Iter(decals => decals.Defaults.Iter(properties.Add)));
 
     // --- [MATERIALS]
 
-    public bool EnableAssignMaterialButton => _definition.Engine.AssignMaterial.IsSome;
+    public bool EnableAssignMaterialButton => _definition.AssignMaterial.IsSome;
 
-    public (bool Pressed, Material Material) OnAssignMaterial(RhinoDoc doc, Material material) => Pressed(_definition.Engine.AssignMaterial, doc, material);
+    public (bool Pressed, Material Material) OnAssignMaterial(RhinoDoc doc, Material material) => Pressed(_definition.AssignMaterial, doc, material);
 
-    public bool EnableEditMaterialButton(RhinoDoc _, Material _1) => _definition.Engine.EditMaterial.IsSome;
+    public bool EnableEditMaterialButton(RhinoDoc _, Material _1) => _definition.EditMaterial.IsSome;
 
-    public (bool Pressed, Material Material) OnEditMaterial(RhinoDoc doc, Material material) => Pressed(_definition.Engine.EditMaterial, doc, material);
+    public (bool Pressed, Material Material) OnEditMaterial(RhinoDoc doc, Material material) => Pressed(_definition.EditMaterial, doc, material);
 
-    public bool EnableCreateMaterialButton => _definition.Engine.CreateMaterial.IsSome;
+    public bool EnableCreateMaterialButton => _definition.CreateMaterial.IsSome;
 
-    public (bool Pressed, Material Material) OnCreateMaterial(RhinoDoc doc, Material material) => Pressed(_definition.Engine.CreateMaterial, doc, material);
+    public (bool Pressed, Material Material) OnCreateMaterial(RhinoDoc doc, Material material) => Pressed(_definition.CreateMaterial, doc, material);
 
     private (bool Pressed, Material Material) Pressed(Option<Func<RhinoDoc, Material, IO<Material>>> button, RhinoDoc doc, Material material)
         => _owner.Run(button.Traverse(press => press(doc, material)).As())
@@ -169,6 +180,10 @@ public sealed class RenderBody {
         => ignore(_owner.Run(_definition.Preview.Traverse(provider => render(provider).Bind(image => IO.lift(() => image.Iter(publish)))).As()));
 }
 
+file sealed class DefinedEngine<TDefinition> : IDefined<RenderEngine> where TDefinition : IDefined<RendererDefinition> {
+    public static RenderEngine Definition => TDefinition.Definition.Engine;
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static class RendererShell {
@@ -176,7 +191,8 @@ public static class RendererShell {
         where TDefinition : IDefined<RendererDefinition> {
         RendererDefinition definition = TDefinition.Definition;
         host.PerferBasicContent = definition.PreferBasicContent;
-        PlugInBody plugIn = new(host, typeof(TDefinition).Assembly, definition.PlugIn, members, registered);
+        PlugInBody plugIn = new(host, typeof(TDefinition).Assembly, definition.PlugIn, members,
+            registered + definition.Engine.Viewport.Map(static _ => RenderRegistrations.Viewport<DefinedEngine<TDefinition>>()).ToSeq());
         return (plugIn, new RenderBody(definition, plugIn.Owner));
     }
 }

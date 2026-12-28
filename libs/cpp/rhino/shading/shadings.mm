@@ -432,7 +432,7 @@ auto add_shading(Shadings& shadings, std::uint32_t document, rhino_shading_flags
         return shadings.shadings.add([&] {
             auto shading = std::make_shared<Shading>(document, flags, values::Registration{callbacks, shadings.closing});
             shading->Enable(document);
-            return values::require(shading->IsEnabled(), values::Rhino_error::declined).and_then([&] { return viewport::Display_registration::adopt(std::move(shading)); });
+            return values::require(shading->IsEnabled(), values::Rhino_error::declined).and_then([&] { return values::Live_registration::adopt(std::move(shading)); });
         });
     });
 }

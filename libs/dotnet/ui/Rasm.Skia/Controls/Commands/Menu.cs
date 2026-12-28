@@ -1,11 +1,11 @@
 using System.Globalization;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -60,7 +60,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         View body = ReferenceEquals(Preview, s_noPreview) ? list : Inspected();
         return new Flex(PhysicalAxis.Vertical, Query.Map<View>(query => new TextField(query) {
             Key = Slots.Search,
-            Form = ControlForm.Search,
+            Form = ControlKind.Search,
             Clears = true,
             PreserveOnBlur = true,
             Submitted = Some<Func<string, IO<Unit>>>(text => Submitted(Search.Of(text)).IfNone(unitIO)),
@@ -101,7 +101,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         (View, Option<IO<Unit>>, Option<IO<Unit>>) Toggled(Field<TState, bool> field, Bound<bool> bound, Option<string> badge) {
             HashSet<StyleState> states = toHashSet(Check.Of(bound.Value).State.ToSeq()).Union(bound.Marks);
             Bound<bool> availability = bound with { Settable = bound.Settable && bound.Refused.IsNone };
-            return (Action(field, AccessRole.CheckBox, states, bound.Refused, Toggle.Flipped(availability, field.Form.IfNone(ControlForm.Check)), badge,
+            return (Action(field, AccessRole.CheckBox, states, bound.Refused, Toggle.Flipped(availability, field.Kind.IfNone(ControlKind.Check)), badge,
                 [new Layers { Style = new(StyleRole.Checkmark) { States = states } }, Label(field)], context), Immediate(field, bound), None);
         }
 
@@ -162,7 +162,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
     }
 
     private static Option<IO<Unit>> Immediate(Field<TState, bool> flag, Bound<bool> bound)
-        => bound.Settable && bound.Refused.IsNone && flag.Form != Some(ControlForm.Momentary)
+        => bound.Settable && bound.Refused.IsNone && flag.Kind != Some(ControlKind.Momentary)
             ? Some(bound.Write(EditPhase.Commit, !bound.Value.IfNone(noneValue: false)))
             : None;
 

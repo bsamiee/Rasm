@@ -22,6 +22,7 @@ class Watchers;
 namespace rhino::render {
 
 class Display_updates;
+class Realtime_modes;
 
 }
 
@@ -44,6 +45,7 @@ struct Session final : values::Protected_region::Retire_node {
     const std::unique_ptr<rhino::document::Leases> document;
     const std::unique_ptr<rhino::events::Watchers> events;
     const std::unique_ptr<rhino::render::Display_updates> render;
+    const std::unique_ptr<rhino::render::Realtime_modes> realtime;
     const std::shared_ptr<rhino::viewport::Displays> viewport;
     const std::unique_ptr<rhino::widgets::State> widgets;
 

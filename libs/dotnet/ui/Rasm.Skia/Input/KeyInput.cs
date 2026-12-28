@@ -3,10 +3,10 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Quantities;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 
 namespace Rasm.Skia.Input;
 

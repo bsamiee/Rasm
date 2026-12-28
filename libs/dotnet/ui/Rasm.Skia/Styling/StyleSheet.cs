@@ -3,7 +3,7 @@ using System.Runtime.Intrinsics;
 using BitFaster.Caching.Lru;
 using Rasm.Editing.Values;
 using Rasm.Skia.Media;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 using Wacton.Unicolour;
 

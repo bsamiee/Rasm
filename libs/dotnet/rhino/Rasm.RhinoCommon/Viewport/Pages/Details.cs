@@ -117,7 +117,7 @@ public static class Details {
             from valid in IO.lift(Fault.Unless(area.IsValid && area.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, area))
             from detail in transaction.Apply(Calls.Of(() => page.AddDetailView(title, new Point2d(area.Min), new Point2d(area.Max), projection)),
                 added => Calls.Accepted(() => doc.Objects.Delete(added.Id, quiet: true)))
-            let target = new ViewportSet.One(new ViewportTarget.Detail(detail.Id, page.MainViewport.Id))
+            let target = new ViewportTarget.Detail(detail.Id, page.MainViewport.Id)
             from fitted in fit.Traverse(camera => camera.Apply(doc, target, new Redraw.Silent())).As()
             from configured in Written(doc, detail.Id, state.IfNone(static () => new DetailState()), frame.ToOption())
             select detail.Id), new Redraw.AllViews())).OnMainThread;

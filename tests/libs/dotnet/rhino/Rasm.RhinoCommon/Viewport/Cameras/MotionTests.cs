@@ -103,7 +103,7 @@ public sealed class MotionTests(Fixtures fixtures) {
             let viewport = view.ActiveViewport
             let opening = viewport.CameraLocation
             from camera in new CameraSource.Port(target).Read(doc)
-            let move = new CameraMove(new ViewportSet.One(target), Shift(camera.Pose, stride), NodaTime.Duration.FromSeconds(4), identity, new Redraw.Silent()) {
+            let move = new CameraMove(target, Shift(camera.Pose, stride), NodaTime.Duration.FromSeconds(4), identity, new Redraw.Silent()) {
                 Clock = TimeProvider.System,
                 Frames = Some<Func<Func<NodaTime.Duration, bool>, IO<Unit>>>(tick => ticks.SwapIO(held => held.Add(tick)).Map(unit)),
             }
@@ -144,7 +144,7 @@ public sealed class MotionTests(Fixtures fixtures) {
             let original = (Eye: port.CameraLocation, Target: port.CameraTarget)
             from start in new CameraSource.Port(target).Read(doc).Map(static read => read.Pose)
             let end = Shift(start, offset)
-            let move = new CameraMove(new ViewportSet.One(target), end, NodaTime.Duration.FromSeconds(span), share => {
+            let move = new CameraMove(target, end, NodaTime.Duration.FromSeconds(span), share => {
                 _ = shares.Swap(held => held.Add(share));
                 return share * share / 2d;
             }, new Redraw.Silent()) {

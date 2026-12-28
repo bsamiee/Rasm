@@ -1,9 +1,10 @@
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -185,8 +186,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
                 Key = command.Key,
                 Terms = command.Terms,
                 Help = command.Help,
-                Icon = command.Icon,
-                Keys = command.Keys,
+                Appearance = new RowAppearance { Icon = Some(command.Icon), Keys = command.Keys },
                 Emphasis = command.Emphasis,
             });
 

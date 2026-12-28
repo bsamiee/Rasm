@@ -12,7 +12,6 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
-using Rasm.Skia.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Plotting;

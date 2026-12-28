@@ -74,8 +74,9 @@ public sealed record DocumentSave(uint Document, Option<FilePath> Path) {
     internal static unsafe IO<DocumentSave> Written(RhinoDoc doc, FilePath path, FileWriteOptions options, (rhino_write_flags Stated, rhino_write_flags Values) flags)
         => IO.lift(() => Native.Sent(path, text => Native.Rows<rhino_file_write, Fin<DocumentSave>>(
                     path,
-                    row => Fact(doc.RuntimeSerialNumber, row.facts).Bind(save =>
-                        Fault.Unless(row.accepted && save.State != Some(WriteState.Failed) && save.Failure.IsNone, RhinoReason.Unwritable, save).Map(_ => save)),
+                    row => Fact(doc.RuntimeSerialNumber, row.facts).Bind(save => row.facts.canceled
+                        ? Errors.Cancelled
+                        : Fault.Unless(row.accepted && save.State != Some(WriteState.Failed) && save.Failure.IsNone, RhinoReason.Unwritable, save).Map(_ => save)),
                     rows => {
                         rhino_write_request request = new() {
                             options = (void*)Interop.FileWriteOptionsConstPointer(options),

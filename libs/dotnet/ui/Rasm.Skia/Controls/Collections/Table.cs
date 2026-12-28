@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
@@ -9,13 +10,12 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.SourceCode;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Traversals;
 using SuperLinq;
 
 namespace Rasm.Skia.Controls.Collections;
@@ -51,7 +51,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
     private sealed record Writing(Snapshot<T> Held) : FieldReader<T, Option<string>> {
         public override Option<string> Read<TValue>(Field<T, TValue> field) {
             Bound<TValue> bound = field.Member.In(Held);
-            return TextField.Masked(bound.Domain, field.Form) ? None : bound.Text;
+            return TextField.Masked(bound.Domain, field.Kind) ? None : bound.Text;
         }
 
         public override Option<string> Read<TItem>(Items<T, TItem> items) => items.Member.In(Held).Text;
@@ -327,7 +327,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                     Name = Readout.Words.Write(culture, "Table.Pin", ("column", column.Name)),
                 }) {
                     Key = new Key.Named(nameof(StyleRole.Pin)).Under(column.Key),
-                    Form = ControlForm.Button,
+                    Form = ControlKind.Button,
                     Content = [new Layers { Style = StyleRole.Pin }],
                 }).ToSeq())) {
             Key = column.Key,

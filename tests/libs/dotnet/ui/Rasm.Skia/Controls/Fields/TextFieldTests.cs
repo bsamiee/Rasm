@@ -1,10 +1,10 @@
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
@@ -28,7 +28,7 @@ public sealed class TextFieldTests(RasterFixture ui) {
         Property<Login, string> password = Property.Of<Login, string>(static model => model.Password) with {
             Domain = _ => new Domain<string>.Text(new TextRules { Secret = byRule }),
         };
-        Field<Login, string> field = new(password) { Control = byRule ? ControlForm.Entry : ControlForm.Secret };
+        Field<Login, string> field = new Field<Login, string>(password).Styled(control: byRule ? ControlKind.Entry : ControlKind.Secret);
         Snapshot<Login> state = new([new Login(Secret)], static (_, _) => unitIO);
         Search filter = Search.Of(Secret);
         Form<Login> form = new(state, new Group<Login>(field)) { Layout = new SessionLayout(Pane), Filter = filter };

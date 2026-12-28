@@ -152,14 +152,14 @@ public sealed unsafe record RenderSession {
             select camera).Bracket();
 
     public IO<RenderSessionState> State
-        => Row(new() { id = Id }).Bind(static row => IO.lift(Conversions.Known((RenderStatus)row.status).Map(status =>
-            new RenderSessionState(status, row.canceled, row.renderer, NodaTime.Duration.FromSeconds(row.elapsed_seconds), row.valuable, row.can_pause))));
+        => Rows(new() { id = Id }).Bind(rows => IO.lift(rows.Head.ToFin(Fault.Of(RhinoReason.Missing, Id)).Bind(static row => Conversions.Known((RenderStatus)row.status).Map(status =>
+            new RenderSessionState(status, row.canceled, row.renderer, NodaTime.Duration.FromSeconds(row.elapsed_seconds), row.valuable, row.can_pause)))));
 
-    public IO<Unit> SetPaused(bool paused) => Control(id => HostNative.rhino_render_session_pause(id, paused));
+    public IO<Unit> SetPaused(bool paused) => Command(paused ? rhino_render_session_command.pause : rhino_render_session_command.resume);
 
-    public IO<Unit> Stop => Control(static id => HostNative.rhino_render_session_stop(id));
+    public IO<Unit> Stop => Command(rhino_render_session_command.stop);
 
-    public IO<Unit> Close => Control(static id => HostNative.rhino_render_session_close(id));
+    public IO<Unit> Close => Command(rhino_render_session_command.close);
 
     public IO<Option<RenderSessionState>> Control(SessionControl control)
         => State.Bind(state => control switch {
@@ -175,34 +175,44 @@ public sealed unsafe record RenderSession {
 
     private IO<Option<RenderSessionState>> Apply(IO<Unit> control) => control.Bind(_ => State.Map(Some));
 
-    public static IO<Option<RenderSession>> Find(Guid session) => Read(new() { id = session });
+    private IO<Unit> Command(rhino_render_session_command command) => IO.lift(() => Native.Value<Unit>(Id, _ => HostNative.rhino_render_session_control(Id, command))).OnMainThread;
+
+    // --- [LOOKUP]
+
+    public static IO<Option<RenderSession>> Find(Guid session) => Rows(new() { id = session }).Map(static rows => rows.Head.Bind(Opened)).OnMainThread;
+
+    public static IO<Seq<RenderSession>> Of(Renderer renderer, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
+        => Listed(renderer, document, includeQuiescent, includeInitializing).Map(static rows => rows.Choose(Opened).Strict()).OnMainThread;
 
     public static IO<Option<RenderSession>> Latest(Renderer renderer, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
-        => Read(renderer, document, rhino_render_session_order.most_recent, includeQuiescent, includeInitializing);
+        => Listed(renderer, document, includeQuiescent, includeInitializing).Bind(rows => End(rows, static row => row.newest, static row => row.oldest)).OnMainThread;
 
     public static IO<Option<RenderSession>> Oldest(Renderer renderer, Option<RhinoDoc> document = default, bool includeQuiescent = true, bool includeInitializing = true)
-        => Read(renderer, document, rhino_render_session_order.oldest, includeQuiescent, includeInitializing);
+        => Listed(renderer, document, includeQuiescent, includeInitializing).Bind(rows => End(rows, static row => row.oldest, static row => row.newest)).OnMainThread;
 
-    private static IO<Option<RenderSession>> Read(Renderer renderer, Option<RhinoDoc> document, rhino_render_session_order order, bool includeQuiescent, bool includeInitializing)
-        => renderer.Id.Bind(id => IO.lift(() => new rhino_render_session_request {
-            id = id, document = document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u),
-            order = order, by_renderer = true, quiescent = includeQuiescent, initializing = includeInitializing,
-        }).OnMainThread.Bind(Read));
+    private static IO<Option<RenderSession>> End(Seq<rhino_render_session> rows, Func<rhino_render_session, bool> wanted, Func<rhino_render_session, bool> opposite)
+        => IO.lift((rows.Find(wanted), rows.Count is 1 ? rows : rows.Filter(row => !opposite(row)).Strict()) switch {
+            ( { IsSome: true } marked, _) => Fin.Succ(marked),
+            (_, { Count: <= 1 } left) => left.Head,
+            (_, var left) => Fault.Of(RhinoReason.Unsupported, left.Map(static row => row.id)),
+        }).Map(static found => found.Bind(Opened));
 
-    private static IO<Option<RenderSession>> Read(rhino_render_session_request request)
-        => (Row(request).Map(static row => Some(row))
-            | @catch(
-                static error => error.Only(RhinoReason.Declined, RhinoReason.Missing),
-                static _ => IO.pure(Option<rhino_render_session>.None)))
-            .Bind(found => IO.lift(() => found.Bind(static row => Optional(RenderWindow.FromSessionId(row.id))
-                    .Map(window => new RenderSession(row.id, row.document, RenderFrame.Of(window), new Rectangle(System.Drawing.Point.Empty, window.Size())))))).OnMainThread;
+    private static IO<Seq<rhino_render_session>> Listed(Renderer renderer, Option<RhinoDoc> document, bool includeQuiescent, bool includeInitializing)
+        => from id in renderer.Id
+           from documents in IO.lift(() => document.Match(Some: static doc => Seq(doc.RuntimeSerialNumber),
+               None: static () => toSeq(RhinoDoc.OpenDocuments(includeHeadless: true)).Map(static doc => doc.RuntimeSerialNumber).Add(0u)).Strict())
+           from rows in documents.MapM(serial => Rows(new() { renderer = id, document = serial, quiescent = includeQuiescent, initializing = includeInitializing }))
+           select toSeq(rows.Bind(identity).DistinctBy(static row => row.id)).Strict();
 
-    private static IO<rhino_render_session> Row(rhino_render_session_request request)
-        => IO.lift(() => Native.Value<rhino_render_session>(request.id, session => Called(request, session))).OnMainThread;
+    private static Option<RenderSession> Opened(rhino_render_session row)
+        => Optional(RenderWindow.FromSessionId(row.id))
+            .Map(window => new RenderSession(row.id, row.document, RenderFrame.Of(window), new Rectangle(System.Drawing.Point.Empty, window.Size())));
 
-    private static rhino_status Called(rhino_render_session_request request, rhino_render_session* session) => HostNative.rhino_render_session_read(&request, session);
+    private static IO<Seq<rhino_render_session>> Rows(rhino_render_session_request request)
+        => (IO.lift(() => Native.Rows<rhino_render_session, rhino_render_session>(request.id, identity, rows => Called(request, rows)))
+            | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<rhino_render_session>()))).As().OnMainThread;
 
-    private IO<Unit> Control(Func<Guid, rhino_status> call) => IO.lift(() => Native.Value<Unit>(Id, _ => call(Id))).OnMainThread;
+    private static rhino_status Called(rhino_render_session_request request, rhino_rows* rows) => HostNative.rhino_render_sessions_read(&request, *rows);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

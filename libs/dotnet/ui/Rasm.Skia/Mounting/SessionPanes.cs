@@ -1,13 +1,14 @@
 using System.Globalization;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
@@ -54,10 +55,12 @@ internal sealed class SessionPanes<TState>(
                 : IO.lift(() => edit.From(text)).Bind(value => relaid(next => next with { Queries = next.Queries.AddOrUpdate(key, value) }))) {
             Settable = true, Format = snapshot.Format,
         };
-        Group<TState> Composed(Group<TState> group) => group with { Rows = group.Rows + group.Content(snapshot, view, mount.Theme, query) };
+        Seq<Group<TState>> Composed(Page<TState> page)
+            => (page.Groups + page.Composed.Map(compose => compose(snapshot, view, mount.Theme)).IfNone([]))
+                .Map(group => group with { Rows = group.Rows + group.Content(snapshot, query) });
         Seq<Pane<TState>> visible = Visible(declared, state, view, snapshot);
         Seq<PaneContent> panes = visible.Filter(pane => Opened(snapshot, pane)).Map(pane => {
-            View content = new Form<TState>(snapshot, pane.Groups.Map(Composed)) {
+            View content = new Form<TState>(snapshot, Composed(pane)) {
                 Layout = layout, Relaid = relaid, Arrangement = pane.Arrangement, Style = pane.Style,
             };
             return Kept(pane.Content(state.Hidden ? content.WithState(StyleState.Inactive) : content, state.Spot), layout);
@@ -105,16 +108,16 @@ internal sealed class SessionPanes<TState>(
     }
 
     private Seq<PaneContent> Tools(Interface<TState> declared, Snapshot<TState> snapshot, Mount mount, SessionState state, SessionView view, Option<UnitPoint> dockEdge,
-        Seq<Pane<TState>> visible, Bound<string> query, Func<Group<TState>, Group<TState>> compose) {
+        Seq<Pane<TState>> visible, Bound<string> query, Func<Page<TState>, Seq<Group<TState>>> compose) {
         SessionLayout layout = state.Layout;
         ToolPanel<TState> panel = new(declared with {
-            Tools = declared.Tools.Map(tool => tool.Key == layout.Tool ? tool with { Groups = tool.Groups.Map(compose).Strict() } : tool),
+            Tools = declared.Tools.Map(tool => tool.Key == layout.Tool ? tool with { Groups = compose(tool).Strict() } : tool),
         }, snapshot, Bounded(new Key.Named(nameof(SessionLayout.Tool)), Some(layout.Tool), static (next, tool) => next with { Tool = tool })) {
             Session = view,
             Query = Some(query),
             Layout = Some(Bounded(new Key.Named(nameof(SessionState.Layout)), Some(layout), static (_, next) => next)),
         };
-        Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => open with { Name = pane.Name, Keys = pane.Keys || open.Keys }));
+        Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => (open with { Name = pane.Name }).Styled(keys: pane.Keys)));
         Seq<PaneContent> actions = switches.IsEmpty ? [] : [new PaneContent(Slots.Switches, new Place.Beside(), Tier.Strip, new Toolbar<TState>(switches, snapshot)) {
             WhileHeld = declared.WhileHeld,
         }];

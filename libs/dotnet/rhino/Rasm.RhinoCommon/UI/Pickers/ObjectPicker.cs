@@ -1,12 +1,12 @@
 using System.Linq.Expressions;
 using Eto.Forms;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Interfaces;
 using Rhino;
 using Rhino.UI;
 using SkiaSharp;
@@ -28,7 +28,7 @@ public sealed record ObjectPicker<T>(Bound<Picked<T>> Value, Func<RhinoDoc, IO<P
 
 public static class ObjectPicker {
     public static Field<TState, Picked<T>> Of<TState, T>(Expression<Func<TState, Picked<T>>> member, Func<RhinoDoc, IO<Picked<T>>> pick) where TState : notnull where T : notnull
-        => Row.Of(member) with { Control = new FieldForm<Picked<T>>.Drawn(bound => new ObjectPicker<T>(bound, pick)) };
+        => Row.Of(member).Drawn(bound => new ObjectPicker<T>(bound, pick));
 }
 
 internal static class Picker {

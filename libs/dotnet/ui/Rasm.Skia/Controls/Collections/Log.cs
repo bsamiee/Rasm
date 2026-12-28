@@ -4,13 +4,14 @@ using BitFaster.Caching.Lru;
 using NodaTime;
 using NodaTime.Text;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.SourceCode;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -116,11 +117,11 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
             };
             return (View)new Toggle(shown) {
                 Key = shown.Key,
-                Form = ControlForm.Button,
+                Form = ControlKind.Button,
                 Content = [new Layers { Style = new(StyleRole.Status) { States = Signal(level) } }, new Text(label),
                     new Text(group.Count.ToString(culture)) { Role = TypeRole.Note }],
             };
-        })).IfNone([]) + Query.Map(static query => (View)new TextField(query) { Key = Slots.Search.Under(query.Key), Form = ControlForm.Search, Clears = true }).ToSeq();
+        })).IfNone([]) + Query.Map(static query => (View)new TextField(query) { Key = Slots.Search.Under(query.Key), Form = ControlKind.Search, Clears = true }).ToSeq();
         return entries.IsEmpty ? None : Some<View>(new Flex(PhysicalAxis.Horizontal, entries) {
             Style = StyleRole.Toolbar,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },

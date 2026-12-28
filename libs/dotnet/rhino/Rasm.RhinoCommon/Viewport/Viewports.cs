@@ -93,8 +93,8 @@ public static class Viewports {
 
     public static IO<Seq<ViewportRef>> Resolve(RhinoDoc doc, ViewportSet set)
         => (set switch {
-            ViewportSet.One { Target: var target } => Resolve(doc, target).Map(static row => Seq(row)),
-            ViewportSet.Many { Targets: var targets } => targets.MapM(target => Resolve(doc, target))
+            ViewportTarget target => Resolve(doc, target).Map(static row => Seq(row)),
+            Seq<ViewportTarget> targets => targets.MapM(target => Resolve(doc, target))
                 .Map(static rows => toSeq(rows.DistinctBy(static row => row.Id)).Strict()),
             ViewportSet.Every { Filter: var filter, Details: var details } => Scopes.Acquired(IO.lift(() => Conversions.Rows(doc.Views.GetViewList(filter)))
                 .Map(views => (views.Filter(static view => view is not RhinoPageView).Map(Main) + Members(Pages(views.OfType<RhinoPageView>()), details)).Strict()),

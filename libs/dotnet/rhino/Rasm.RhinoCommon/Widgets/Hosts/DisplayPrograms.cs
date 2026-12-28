@@ -8,7 +8,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;

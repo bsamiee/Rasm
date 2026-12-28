@@ -4,7 +4,8 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
@@ -15,7 +16,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CurveEditor(Bound<ToneCurve> Value) : View.Component {
-    public ControlForm Form { get; init; } = ControlForm.Bar;
+    public ControlKind Form { get; init; } = ControlKind.Bar;
     public PlotPlane.Cartesian Plane { get; init; } = PlotPlane.Cartesian.Unit;
     public Func<ToneCurve, Func<double, double>> Fit { get; init; } = static curve => input => curve.At(Fraction.Clamped((float)input));
     public Seq<Func<double, double>> References { get; init; }
@@ -37,7 +38,7 @@ public sealed record CurveEditor(Bound<ToneCurve> Value) : View.Component {
             Placed = unit.Placed.Map<Func<ToneCurve, Vector2, Option<Key>, KeyModifiers, Option<(ToneCurve Value, Key Key)>>>(place =>
                 (curve, at, nearest, modifiers) => place(curve, Unprojected(at), nearest, modifiers)),
         };
-        View drawn = Form == ControlForm.Pad
+        View drawn = Form == ControlKind.Pad
             ? Editor()
             : new Opening(graph.Map<View>(mark => new Plotted(Plane, new Pinned(Plane.Center, mark)) {
                 Style = new(StyleRole.Field) { States = Value.Marks },

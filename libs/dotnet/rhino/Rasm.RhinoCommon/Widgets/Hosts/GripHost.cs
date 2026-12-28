@@ -11,7 +11,7 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;

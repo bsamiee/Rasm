@@ -19,7 +19,7 @@ public sealed class ConduitTests(Fixtures fixtures) {
         Atom<Seq<Guid>> drawn = Atom(Seq<Guid>());
         await RhinoHost.RunAsync(RhinoHost.Native(
             from view in RhinoHost.View(doc, nameof(ConduitTests), DefinedViewportProjection.Top, new Size(240, 180))
-            let bound = new ConduitBinding(doc, new ViewportSet.One(new ViewportTarget.Serial(view.RuntimeSerialNumber)))
+            let bound = new ConduitBinding(doc, new ViewportTarget.Serial(view.RuntimeSerialNumber))
             from placed in IO.lift(() => (Selected: doc.Objects.AddPoint(new Point3d(-2, 0, 0)), Unselected: doc.Objects.AddPoint(new Point3d(2, 0, 0))))
             from framed in IO.lift(() => {
                 Assert.True(doc.Objects.Select(placed.Selected));
