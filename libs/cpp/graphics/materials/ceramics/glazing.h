@@ -254,7 +254,7 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
     const Dual<2> raised = section(mark.edge) * thickness * kept;
     const metal_surface_properties under = glazed.surface;
     const float3 seen = metal::saturate(surface_color(under) * metal::mix(float3(1.0F), under.coat.rgb, under.coat.a));
-    const Band_spectrum ground = Band_spectrum::reflecting(seen, under.metamerism).mapped([&](const float4 shown) { return saunderson_internal(shown, ior); });
+    const Band_spectrum ground = glazed.entered(Band_spectrum::reflecting(seen, under.metamerism), ior);
     const Band_spectrum body = ((color.dissolved(reduction) + color.dispersed(ior)) * (raised.value * load)).over(ground).mapped([&](const float4 within) { return saunderson_external(within, ior); });
     const auto enamel = with<&metal_surface_properties::metamerism,
         &metal_surface_properties::ior,
@@ -269,7 +269,7 @@ inline auto material_decoration::section(const Dual<2> edge) const -> Dual<2> { 
         luster.cover,
         ior);
     const float covered = shape_coverage(mark.edge, bleeding).value * kept.value * (luster.metalness > 0.0F ? load : 1.0F);
-    return glazed.with<&Surface_state::surface>(phase_mixed(under, enamel, covered)).raised(raised);
+    return glazed.with<&Surface_state::surface, &Surface_state::color_ior>(phase_mixed(under, enamel, covered), glazed.color_ior_beside(ior, 0.0F, covered)).raised(raised);
 }
 
 // --- [GLAZING]

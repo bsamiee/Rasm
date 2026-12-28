@@ -394,10 +394,9 @@ template <typename Body>
     const float chalked = metal::saturate(pigments.chalking * ground.surroundings.visibility.value * ground.local_visibility);
 
     const Film_mixture layer = body(depth);
-    const float closed = (1.0F - fused) * (1.0F - shading::drinking_share(ground.pores.value)) * (1.0F - ground.surface.conductor.a) * (1.0F - ground.surface.transmission.a);
-    const Band_spectrum seen = ground.bands();
-    const auto entered = [&](const float4 shown) { return saunderson_internal(shown, metal::mix(film.ior, 1.0F, chalked)); };
-    const Band_spectrum met = closed > 0.0F ? mix(seen, seen.mapped(entered), closed) : seen;
+    const float index = metal::mix(film.ior, 1.0F, chalked);
+    const float closed = (1.0F - fused) * ground.closed_face();
+    const Band_spectrum met = ground.entered(ground.bands(), index, fused);
     const float ways = ground.surface.transmission.a > 0.0F ? 1.0F : 2.0F;
     const Dual<2> clear = saturate((exp(-ways * (layer.scattering + layer.upper.scattering.longer.x)) - hidden) / (1.0F - hidden));
     const float dull = 1.0F - pigments.hunger * metal::saturate(2.0F * ground.pores.value) * metal::exp(-2.0F * depth.value / film.total());
@@ -419,7 +418,8 @@ template <typename Body>
         &Surface_state::oxide,
         &Surface_state::deposit,
         &Surface_state::flakes,
-        &Surface_state::constituent>(phase_mixed(ground.surface, face, area.value),
+        &Surface_state::constituent,
+        &Surface_state::color_ior>(phase_mixed(ground.surface, face, area.value),
         mix(ground.height, bed + depth, opaque) + lifted * area,
         bed + (depth + lifted) * area,
         ground.tinted_beside(face, hollow.value > 0.0F ? cleared() : float3(1.0F), area.value),
@@ -429,7 +429,8 @@ template <typename Body>
         ground.oxide * open.value,
         ground.deposit * open.value,
         ground.flakes.thinned(1.0F - opaque.value),
-        ground.constituent + uint(area.value > 0.5F));
+        ground.constituent + uint(area.value > 0.5F),
+        ground.color_ior_beside(index, hollow.value, opaque.value));
     const auto grainless = [&] {
         return coated.with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth, &Surface_state::constituent_cleavage, &Surface_state::body_hardness>(
             Dual<2>(-FLT_MAX), INFINITY, Dual<2>(), 0.0F);
@@ -483,7 +484,14 @@ template <typename Body, typename Top>
 
     // --- [FILM]
 
-    const auto soaked = [&] { return bare.with<&Surface_state::surface>(recolored(bare.surface, body(sunk * bound).pigment.over(bare.bands()))); };
+    const auto soaked = [&] {
+        const Pigment taken = body(sunk * bound).pigment;
+        const auto through_the_face = [&] {
+            const auto left = [&](const float4 within) { return saunderson_external(within, bare.color_ior); };
+            return taken.over(bare.entered(bare.bands(), bare.color_ior)).mapped(left);
+        };
+        return bare.with<&Surface_state::surface>(recolored(bare.surface, bare.color_ior > 1.0F ? through_the_face() : taken.over(bare.bands())));
+    };
     const Surface_state ground = sunk.value > 0.0F ? soaked() : bare;
     const auto coated = [&] {
         const float shaded = metal::saturate(safe_div(bare.site.footprint(), 2.0F * crack.opening.value)) * safe_div(uncut.thickness.value, uncut.thickness.value + crack.opening.value);

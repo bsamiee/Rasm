@@ -359,7 +359,7 @@ inline auto material_rind::operator()(const Surface_state held, const Dual<2> ta
     const auto skin = recolored(held.surface, tinted(held.surface.base.rgb, float3(tint)));
     const Dual<2> stands = saturate(1.0F - taken * safe_div(1.0F, thickness));
     const Dual<2> lifted = loss.lift > 0.0F && stands.value > 0.0F ? loss.lost(held).lift * stands : Dual<2>();
-    return held.replaced(skin, stands, held.constituent, held.pores).with<&Surface_state::soaked_tint>(held.soaked_tint).raised(lifted);
+    return held.replaced(skin, stands, held.constituent, held.pores, held.color_ior).with<&Surface_state::soaked_tint>(held.soaked_tint).raised(lifted);
 }
 
 #endif

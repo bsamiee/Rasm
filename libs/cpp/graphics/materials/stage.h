@@ -310,6 +310,7 @@ struct Surface_state {
     uint element;
     uint part;
     uint constituent;
+    float color_ior MEANING("Refractive index of the face its color was worked out through, as that of a film of paint, 1 where the color is that of the body itself") = 1.0F;
     Band_spectrum conductor MEANING("Reflectance of the metal in 8 bands, 0 where only its color is known"){};
     Differential strain{};
     Surface_fold fold MEANING("Nearest fold of the sheet, which pile, hairs and broken threads part along"){};
@@ -357,6 +358,24 @@ struct Surface_state {
         return conducted > 0.0F ? body + metal_bands() * conducted : body;
     }
 
+    MEANING("Share of its face a film laid on it takes away: all of one its color was worked out through, and of any other body as much as its pores leave closed") auto closed_face() const -> float {
+        return (color_ior > 1.0F ? 1.0F : 1.0F - shading::drinking_share(pores.value)) * (1.0F - surface.conductor.a) * (1.0F - surface.transmission.a);
+    }
+
+    MEANING("Light its matter sends into a film of that index laid on it, for a color it shows bare, where the film melts into that share of its face") auto entered(
+        const Band_spectrum shown, const float film, const float fused = 0.0F) const -> Band_spectrum {
+        const float closed = (1.0F - fused) * closed_face();
+        const auto within = [&](const float4 band) { return saunderson_internal(band, color_ior > 1.0F ? color_ior : film); };
+        return closed > 0.0F ? mix(shown, shown.mapped(within), closed) : shown;
+    }
+
+    MEANING("Index of the face a texel counts where it shows this color and another over that share. A body beside a film counts by as much of its face as its pores leave closed") auto
+    color_ior_beside(const float other, const float open, const float share) const -> float {
+        const float most = metal::max(color_ior, other);
+        const auto counted = [&](const float index, const float hollow) { return index > 1.0F ? index : metal::mix(most, 1.0F, shading::drinking_share(hollow)); };
+        return share <= 0.0F ? color_ior : share >= 1.0F || most <= 1.0F ? other : metal::mix(counted(color_ior, pores.value), counted(other, open), share);
+    }
+
     MEANING("Tint of this surface soaked under a porous film, by the light the ground sends into it dry. Pores of the film and of the surface leave that share of the face open")
     [[gnu::always_inline]] auto
     soaked_under(const Band_spectrum ground, const Pigment film, const float index, const float porosity, const float open) const -> float3 {
@@ -380,11 +399,18 @@ struct Surface_state {
 
     [[gnu::always_inline]] auto dominated_by(const metal_surface_properties other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
 
-    [[gnu::always_inline]] auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F) const -> Surface_state {
+    MEANING("Another matter in view over that share, open to liquids by its own pores, whose color was worked out through a face of that index. One that is this matter changed passes both on")
+    [[gnu::always_inline]] auto
+    replaced(const metal_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F, const float index = 1.0F) const -> Surface_state {
         const Dual<2> left = mix(pores, open, share);
         const float kept = safe_div(metal::min(left.value, pores.value), pores.value, 1.0F);
-        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells, &Surface_state::soaked_tint>(
-            phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent, left, cells.field() * kept, tinted_beside(other, float3(1.0F), share.value));
+        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::color_ior, &Surface_state::pores, &Surface_state::cells, &Surface_state::soaked_tint>(
+            phase_mixed(surface, other, share.value),
+            dominated_by(other, share.value) ? kind : constituent,
+            color_ior_beside(index, open.value, share.value),
+            left,
+            cells.field() * kept,
+            tinted_beside(other, float3(1.0F), share.value));
     }
 
     [[gnu::always_inline]] auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
