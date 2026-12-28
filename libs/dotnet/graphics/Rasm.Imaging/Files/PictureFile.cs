@@ -116,10 +116,12 @@ public closed record PictureFile {
 
     [Description("One picture in a file of any format. Losses names what the format cannot keep of it")]
     public sealed record Raster(PixelReader Pixels, ImageFormat Format, OutputDepth Depth) : PictureFile {
+        private readonly Option<bool> _alpha;
+
         public new ImageFormat Format { get; init; } = Format;
 
         [Description("Keeps transparency. Without it the picture lies over black")]
-        public bool Alpha { get; init; } = Pixels.Facts.HasFlag(ImageFacts.Alpha);
+        public bool Alpha { get => _alpha.IfNone(() => Pixels.Facts.HasFlag(ImageFacts.Alpha)); init => _alpha = value; }
 
         [Description("Quality of a lossy format, one of ImageFormat.Qualities")]
         public int Quality { get; init; } = ImageFormat.Quality;
