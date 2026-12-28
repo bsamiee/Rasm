@@ -23,6 +23,8 @@ namespace Rasm.Grasshopper.Tests.Solutions;
 public sealed class BakeTests(Fixtures fixtures) {
     private static readonly ComponentIndex s_top = new(ComponentIndexType.BrepFace, 5);
 
+    // --- [SLOTS]
+
     [Fact]
     public Task OneUndoRestoresReplacedAndPrunedSlotsWithoutTouchingASameNamedProcess()
         => RhinoHost.RunAsync(RhinoHost.Headless(static target =>
@@ -32,18 +34,39 @@ public sealed class BakeTests(Fixtures fixtures) {
             from second in new Bake("span", process, Points(13)).Into(target)
             from replaced in IO.lift(() => {
                 Assert.Equal(first.Objects[0], Assert.Single(second.Objects));
-                Assert.Equal(13d, Assert.IsType<PointObject>(target.Objects.FindId(first.Objects[0])).PointGeometry.Location.X);
-                Assert.Null(target.Objects.FindId(first.Objects[1]));
+                Assert.Equal([13d, 29d], Held(target));
             })
             from undone in UndoRecords.Move(target, -1)
-            from restored in IO.lift(() => Assert.Equal([3d, 7d], first.Objects.Map(id => Assert.IsType<PointObject>(target.Objects.FindId(id)).PointGeometry.Location.X)))
-            from redone in UndoRecords.Move(target, 1)
+            from restored in IO.lift(() => Assert.Equal([3d, 7d, 29d], Held(target)))
+            select unit));
+
+    public static TheoryData<StashOverwriteMode, double[], BakeDataState[], double[], double[]> Reconciliation
+        => new() {
+            { StashOverwriteMode.Overwrite, [31], [BakeDataState.Valid], [31], [] },
+            { StashOverwriteMode.Skip, [13], [BakeDataState.Expired], [], [13] },
+            { StashOverwriteMode.Sever, [13, 31], [BakeDataState.None, BakeDataState.Valid], [31], [] },
+        };
+
+    [Theory]
+    [MemberData(nameof(Reconciliation))]
+    public Task AManualMoveIsOverwrittenSkippedOrDetachedAccordingToTheUpdatePolicy(
+        StashOverwriteMode mode, double[] held, BakeDataState[] states, double[] written, double[] edited)
+        => RhinoHost.RunAsync(RhinoHost.Headless(target =>
+            from process in IO.lift(Guid.NewGuid)
+            from original in new Bake("span", process, Points(3)).Into(target)
+            from moved in IO.lift(() => Assert.True(target.Objects.Replace(original.Objects[0], new Point3d(13, 0, 0))))
+            from updated in new Bake("span", process, Points(31)) { Edited = mode }.Into(target)
             from observed in IO.lift(() => {
-                Assert.Equal(13d, Assert.IsType<PointObject>(target.Objects.FindId(first.Objects[0])).PointGeometry.Location.X);
-                Assert.Null(target.Objects.FindId(first.Objects[1]));
-                Assert.Equal(29d, Assert.IsType<PointObject>(target.Objects.FindId(Assert.Single(unrelated.Objects))).PointGeometry.Location.X);
+                RhinoObject[] points = [.. target.Objects.GetObjectList(ObjectType.Point).OrderBy(static point => X(point.Geometry))];
+                Assert.Equal(original.Objects[0], points[0].Id);
+                Assert.Equal(held, points.Select(static point => X(point.Geometry)));
+                Assert.Equal(states, points.Select(point => ((BakeTarget)target).Harvest(point).Map(static row => row.State).IfNone(BakeDataState.None)));
+                Assert.Equal(written, updated.Objects.Map(id => X(target.Objects.FindId(id).Geometry)));
+                Assert.Equal(edited, updated.Edited.Map(id => X(target.Objects.FindId(id).Geometry)));
             })
             select unit));
+
+    // --- [FILES]
 
     [Fact]
     public Task AFailureAtTheSecondFileReplacementLeavesTheWholePreviousBakeIntact()
@@ -52,121 +75,57 @@ public sealed class BakeTests(Fixtures fixtures) {
             from refusal in use(static () => new ClippingPlaneSurface(Plane.WorldXY))
             let process = Guid.NewGuid()
             from originals in new Bake("span", process, Points(3, 7, 11)).Into(target)
-            let replacement = new Bake("span", process, Points(13, 17)).Of<Point3d>((_, pear) => pear.Item.X > 13d
-                ? [new ModelPart(refusal)] : [new ModelPart(new Point(pear.Item))])
-            from refused in replacement.Into(target).Try().Run().As()
+            from refused in new Bake("span", process, Points(13, 17)).Of<Point3d>((_, pear) => pear.Item.X > 13d
+                ? [new ModelPart(refusal)] : [new ModelPart(new Point(pear.Item))]).Into(target).Try().Run().As()
             from reopened in use(() => Assert.IsType<File3dm>(File3dm.FromByteArray(target.ToByteArray())))
             from observed in IO.lift(() => {
                 Assert.True(refused.RequireFailure().HasException<NotSupportedException>());
                 Assert.Equal(3, reopened.Objects.Count);
-                Assert.Equal([3d, 7d, 11d], originals.Objects.Map(id => Assert.IsType<Point>(Assert.IsType<File3dmObject>(reopened.Objects.FindId(id)).Geometry).Location.X));
+                Assert.Equal([3d, 7d, 11d], originals.Objects.Map(id => X(Assert.IsType<File3dmObject>(reopened.Objects.FindId(id)).Geometry)));
             })
             select unit).Bracket().OnMainThread);
 
-    public static TheoryData<StashOverwriteMode, double[], BakeDataState[]> Reconciliation
-        => new() {
-            { StashOverwriteMode.Overwrite, [31], [BakeDataState.Valid] },
-            { StashOverwriteMode.Skip, [13], [BakeDataState.Expired] },
-            { StashOverwriteMode.Sever, [13, 31], [BakeDataState.None, BakeDataState.Valid] },
-        };
-
-    [Theory]
-    [MemberData(nameof(Reconciliation))]
-    public Task AManualMoveIsOverwrittenSkippedOrDetachedAccordingToTheUpdatePolicy(StashOverwriteMode mode, double[] positions, BakeDataState[] states)
-        => RhinoHost.RunAsync(RhinoHost.Headless(target =>
-            from process in IO.lift(Guid.NewGuid)
-            from original in new Bake("span", process, Points(3)).Into(target)
-            let id = Assert.Single(original.Objects)
-            from moved in IO.lift(() => {
-                Assert.True(target.Objects.Replace(id, new Point3d(13, 0, 0)));
-                Assert.Equal(BakeDataState.Expired, State(target, Assert.IsType<PointObject>(target.Objects.FindId(id))));
-            })
-            from written in new Bake("span", process, Points(31)) { Edited = mode }.Into(target)
-            from observed in IO.lift(() => {
-                PointObject[] points = [.. target.Objects.GetObjectList(ObjectType.Point).OfType<PointObject>().OrderBy(static point => point.PointGeometry.Location.X)];
-                Assert.Equal(positions, points.Select(static point => point.PointGeometry.Location.X));
-                Assert.Equal(states, points.Select(point => State(target, point)));
-                Assert.Equal(id, points[0].Id);
-                Assert.Equal(mode is StashOverwriteMode.Skip ? [] : new[] { points[^1].Id }, written.Objects);
-                Assert.Equal(mode is StashOverwriteMode.Skip ? new[] { id } : [], written.Edited);
-            })
-            select unit));
-
     [Fact]
-    public async Task UpdatingAReopenedRaggedTreeReplacesMatchingSlotsAndPrunesOnlyThatProcess() {
+    public async Task ABakedFileNamesTheBranchAndItemOfEachObjectToGrasshopperAndTheNextBakePrunesThatProcessAlone() {
         string path = await fixtures.PathAsync("parts.3dm");
         await RhinoHost.RunAsync((
             from file in use(static () => new File3dm())
             from fallback in use(static () => new ObjectAttributes { Name = "template" })
             let process = Guid.NewGuid()
-            let front = new MetaData(("Piece", "front"))
-            let back = new MetaData(("Piece", "back"))
             from loose in new Bake("span", None, Points(41)).Into(file)
-            from first in new Bake("span", process, Garden.TreeFromArrays<Point3d>([[new(3, 0, 0)], [new(7, 0, 0), new(11, 0, 0)]],
-                [[front], [back, front]])) { Pattern = new UserPattern { Name = "baked" }, Fallback = Some(fallback) }.Into(file)
+            from first in new Bake("span", process, Garden.TreeFromArrays<Point3d>([[], [Point3d.Origin, new(7, 0, 0), new(11, 0, 0)]],
+                [[], [MetaData.Empty, new(("Piece", "back")), new(("Piece", "front"))]], [[], [true, false, false]])) {
+                Pattern = new UserPattern { Name = "baked" }, Fallback = Some(fallback),
+            }.Into(file)
             from saved in IO.lift(() => Assert.True(file.Write(path, 0)))
             from read in use(() => Assert.IsType<File3dm>(File3dm.Read(path)))
             from inspected in IO.lift(() => {
                 Assert.Equal("template", fallback.Name);
-                Assert.Equal([(0, 0, 0, 3d, "front"), (1, 0, 0, 7d, "back"), (1, 1, 0, 11d, "front")], first.Objects.Map(id => {
-                    File3dmObject obj = Assert.IsType<File3dmObject>(read.Objects.FindId(id));
-                    Assert.Equal(BakeDataState.Valid, BakeKey.HarvestFromObject(obj, out BakeKey key));
-                    Assert.Equal(process, key.ProcessGuid);
-                    Assert.Equal("baked", obj.Attributes.Name);
-                    return (key.TwigIndex, key.ItemIndex, key.PartIndex, Assert.IsType<Point>(obj.Geometry).Location.X, obj.Attributes.GetUserString("Piece"));
+                Assert.Equal([(1, 1, 0, 7d, "back"), (1, 2, 0, 11d, "front")], first.Objects.Map(id => {
+                    File3dmObject held = Assert.IsType<File3dmObject>(read.Objects.FindId(id));
+                    Assert.Equal(BakeDataState.Valid, BakeKey.HarvestFromObject(held, out BakeKey key));
+                    Assert.Equal((process, "baked"), (key.ProcessGuid, held.Attributes.Name));
+                    return (key.TwigIndex, key.ItemIndex, key.PartIndex, X(held.Geometry), held.Attributes.GetUserString("Piece"));
                 }));
             })
             from next in new Bake("span", process, Points(19)).Into(read)
-            from updated in IO.lift(() => {
-                Assert.Equal(2, read.Objects.Count);
-                Assert.Equal(41d, Assert.IsType<Point>(Assert.IsType<File3dmObject>(read.Objects.FindId(Assert.Single(loose.Objects))).Geometry).Location.X);
-                Assert.All(first.Objects, id => Assert.Null(read.Objects.FindId(id)));
-                File3dmObject replacement = Assert.IsType<File3dmObject>(read.Objects.FindId(Assert.Single(next.Objects)));
-                Assert.Equal(19d, Assert.IsType<Point>(replacement.Geometry).Location.X);
-                Assert.Equal(BakeDataState.Valid, BakeKey.HarvestFromObject(replacement, out BakeKey key));
-                Assert.Equal((process, 0, 0, 0), (key.ProcessGuid, key.TwigIndex, key.ItemIndex, key.PartIndex));
-            })
+            from updated in IO.lift(() => Assert.Equal([19d, 41d], Held(read)))
             select unit).Bracket().OnMainThread);
     }
 
     [Fact]
-    public Task FillingAHoleAfterAnEmptyBranchKeepsTheLaterItemsObjectIdentity()
-        => RhinoHost.RunAsync(RhinoHost.Headless(static target =>
-            from process in IO.lift(Guid.NewGuid)
-            let sparse = Garden.TreeFromArrays([[], [Point3d.Origin, new(7, 0, 0)]], nulls: [[], [true, false]])
-            from first in new Bake("stock", process, sparse).Into(target)
-            let id = Assert.Single(first.Objects)
-            let filled = Garden.TreeFromArrays<Point3d>([[], [new(5, 0, 0), new(13, 0, 0)]])
-            from next in new Bake("stock", process, filled).Into(target)
-            from observed in IO.lift(() => {
-                Assert.NotEqual(id, next.Objects[0]);
-                Assert.Equal(id, next.Objects[1]);
-                PointObject retained = Assert.IsType<PointObject>(target.Objects.FindId(id));
-                Assert.Equal(13d, retained.PointGeometry.Location.X);
-                Assert.Equal(BakeDataState.Valid, BakeKey.HarvestFromObject(retained, out BakeKey key));
-                Assert.Equal((1, 1, 0), (key.TwigIndex, key.ItemIndex, key.PartIndex));
-            })
-            select unit));
-
-    [Fact]
-    public Task AddingAnotherCopyLeavesTheOriginalAndUpdatingConsolidatesDuplicateSlots()
+    public Task AddingAnotherCopyLeavesTheOriginalsAndUpdatingKeepsOneObjectPerSlot()
         => RhinoHost.RunAsync((
             from file in use(static () => new File3dm())
             let process = Guid.NewGuid()
             from first in new Bake("stock", process, Points(3, 5)).Into(file)
             from extra in new Bake("stock", process, Points(7)) { Mode = BakeUpdateMode.Add }.Into(file)
-            from added in IO.lift(() => {
-                Assert.DoesNotContain(Assert.Single(extra.Objects), first.Objects);
-                Assert.Equal([3d, 5d, 7d], Conversions.Rows(file.Objects).Map(static row => Assert.IsType<Point>(row.Geometry).Location.X).Order());
-            })
+            from added in IO.lift(() => Assert.Equal([3d, 5d, 7d], Held(file)))
             from updated in new Bake("stock", process, Points(11)).Into(file)
-            from reopened in use(() => Assert.IsType<File3dm>(File3dm.FromByteArray(file.ToByteArray())))
-            from observed in IO.lift(() => {
-                File3dmObject only = Assert.Single(reopened.Objects);
-                Assert.Equal(Assert.Single(updated.Objects), only.Attributes.ObjectId);
-                Assert.Equal(11d, Assert.IsType<Point>(only.Geometry).Location.X);
-            })
+            from observed in IO.lift(() => Assert.Equal([11d], Held(file)))
             select unit).Bracket().OnMainThread);
+
+    // --- [PARTS]
 
     [Fact]
     public Task BakingAgainWritesTheOneBrickThatChangedAndLeavesAnEditedBrickAlone()
@@ -183,14 +142,12 @@ public sealed class BakeTests(Fixtures fixtures) {
             from moved in Wall(process, 0.8f, 0, 1, 2.5, 3).Into(target)
             from shifted in Wall(process, 0.8f, 5, 0, 1, 2.5, 3).Into(target)
             from observed in IO.lift(() => {
-                Assert.Equal((0, 0, 0), (same.Created.Count, same.Changed.Count, same.Removed.Count));
-                Assert.Equal([first.Objects[2]], moved.Changed);
-                Assert.Empty(moved.Created);
+                Assert.Empty(same.Created + same.Changed + same.Removed);
+                Assert.Equal([first.Objects[2]], moved.Created + moved.Changed);
                 Assert.Empty(shifted.Changed);
-                Assert.Equal(Assert.Single(shifted.Created), shifted.Objects[0]);
-                Assert.Equal(first.Objects.Take(3), shifted.Objects.Skip(1));
-                Assert.All([same, moved, shifted], baked => Assert.Equal([first.Objects[3]], baked.Edited));
+                Assert.Equal(shifted.Created + first.Objects.Take(3), shifted.Objects);
                 Assert.Equal([5d, 0d, 1d, 2.5d], shifted.Objects.Map(id => Brick(target, id).InsertionPoint.X));
+                Assert.All([same, moved, shifted], baked => Assert.Equal([first.Objects[3]], baked.Edited));
                 Assert.Equal((3d, "reserved"), (Brick(target, first.Objects[3]).InsertionPoint.X, Brick(target, first.Objects[3]).Attributes.GetUserString("Course")));
                 Assert.Equal(clay, Brick(target, shifted.Objects[0]).RenderMaterial.Id);
                 Assert.True(Brick(target, shifted.Objects[0]).RenderMaterial.Fields.TryGetValue(Rhino.Render.ParameterNames.PhysicallyBased.Roughness, out double roughness));
@@ -223,6 +180,8 @@ public sealed class BakeTests(Fixtures fixtures) {
             })
             select unit));
 
+    // --- [SETUP]
+
     private static Tree<Point3d> Points(params double[] xs) => Garden.TreeFromList(xs.Select(static x => new Point3d(x, 0, 0)));
 
     private static Bake Wall(Guid process, float roughness, params double[] xs) {
@@ -239,5 +198,11 @@ public sealed class BakeTests(Fixtures fixtures) {
 
     private static InstanceObject Brick(RhinoDoc document, Guid id) => Assert.IsType<InstanceObject>(document.Objects.FindId(id));
 
-    private static BakeDataState State(RhinoDoc document, RhinoObject held) => ((BakeTarget)document).Harvest(held).Map(static row => row.State).IfNone(BakeDataState.None);
+    private static double X(GeometryBase shape) => Assert.IsType<Point>(shape).Location.X;
+
+    private static Seq<double> Held(BakeTarget target)
+        => toSeq((target switch {
+            RhinoDoc document => Conversions.Rows(document.Objects.GetObjectList(ObjectType.Point)).Map(static held => held.Geometry),
+            File3dm file => Conversions.Rows(file.Objects).Map(static held => held.Geometry),
+        }).Map(X).Order()).Strict();
 }

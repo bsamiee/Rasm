@@ -2,7 +2,10 @@ using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
+using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Parameters;
+using Rasm.Grasshopper.Solutions;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
 
@@ -24,8 +27,22 @@ internal static class Definition {
            }).OnMainThread
            select (document, component);
 
+    internal static IO<Seq<T>> Solved<T>((Document Document, Component Component) graph) where T : notnull
+        => graph.Document.Solve(SolutionMode.Headless).Map(_ => toSeq(Output<T>(graph.Component).AllItems).Strict());
+
     internal static Tree<T> Output<T>(Component component, int index = 0) where T : notnull
         => component.Parameters.Output(index).Solved<T>(TestContext.Current.CancellationToken).ThrowIfFail();
 
+    internal static Seq<Message> Messages(SolutionReport report, MessageLevel level)
+        => report.Messages.Filter(row => row.Message.Level == level).Map(static row => row.Message).Strict();
+
     internal static bool Wired(IParameter source, IParameter target) => Assert.Single(Seq(source.Outputs.IndexOf(target.InstanceId) >= 0, target.Inputs.IndexOf(source.InstanceId) >= 0).Distinct());
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+internal sealed class Subtraction : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x6e32c3f3, 0x7f19, 0x578a, 0xbf, 0x3f, 0x12, 0xff, 0xb0, 0xed, 0x9c, 0x0b),
+        static Fin<double> (double minuend, double subtrahend) => Fault.Unless(minuend >= subtrahend, RhinoReason.Invalid, subtrahend).Map(_ => minuend - subtrahend));
 }

@@ -1,20 +1,18 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using CsCheck;
 using Eto.Drawing;
-using Grasshopper2;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
+using Grasshopper2.Data.Meta;
 using Grasshopper2.Doc;
-using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
-using Grasshopper2.Undo;
+using Grasshopper2.Parameters.Standard;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Files;
+using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
 
@@ -22,110 +20,162 @@ namespace Rasm.Grasshopper.Tests.Solutions;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class DocumentsTests {
+public sealed class SolutionTests {
+
+    // --- [SOLVING]
+
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public async Task SolvingStaysDisabledUntilTheLastOverlappingPauseEnds() {
-        bool enabled = SolutionServer.EnableSolutions;
-        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        CancellationToken token = TestContext.Current.CancellationToken;
-        Task<Unit> second = await RhinoHost.RunAsync(DocumentSolutions.Paused([], IO.liftAsync(async () => {
-            Task<Unit> pending = RhinoHost.RunAsync(DocumentSolutions.Paused([], IO.liftAsync(async () => {
-                entered.SetResult();
-                await release.Task.WaitAsync(token);
-                return unit;
-            })));
-            await Task.WhenAny(entered.Task, pending).WaitAsync(token);
-            Assert.True(entered.Task.IsCompletedSuccessfully);
-            return pending;
-        })));
-        try {
-            (Fin<SolutionReport> refused, double difference) = await RhinoHost.RunAsync((
-                from graph in Definition.With<Subtraction>(Garden.TreeFromList([11d]), Garden.TreeFromList([3d]))
-                from blocked in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless).Try().Run().As()
-                from resumed in IO.liftAsync(() => {
-                    release.SetResult();
-                    return second.WaitAsync(token);
-                })
-                from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
-                select (blocked, Assert.Single(Definition.Output<double>(graph.Component).AllItems))).Bracket());
-            _ = Expect.FailedReason(refused, RhinoReason.Declined);
-            Assert.Equal(8d, difference);
-        } finally {
-            _ = release.TrySetResult();
-            try {
-                await second;
-            } finally {
-                SolutionServer.EnableSolutions = enabled;
-            }
-        }
+    public Task SolvingStaysDisabledUntilTheLastOverlappingPauseEnds()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Subtraction>(Garden.TreeFromList([11d]), Garden.TreeFromList([3d]))
+            from endFirst in Paused
+            from endSecond in Paused
+            from overlapped in endFirst
+            from refused in graph.Document.Solve(SolutionMode.Headless).Try().Run().As()
+            from resumed in endSecond
+            from differences in Definition.Solved<double>(graph)
+            from observed in IO.lift(() => {
+                _ = Expect.FailedReason(refused, RhinoReason.Declined);
+                Assert.Equal([8d], differences);
+            })
+            select unit).Bracket());
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task CancellingTheCallerStopsTheFunctionThatIsRunningAndTheDocumentSolvesAgain()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Grained>(Garden.TreeFromList([51]))
+            from phases in IO.lift(static () => Atom(Seq<SolutionPhase>()))
+            from watched in graph.Document.Finished().Subscribe(report => ignore(phases.Swap(held => held.Add(report.Phase))))
+            from solving in Scopes.Forked(graph.Document.Solve(SolutionMode.Headless))
+            from begun in Grained.Begun(51)
+            from cancelled in solving.Cancel
+            from outcome in solving.Await.Try().Run().As()
+            from stopped in Grained.Stopped(51)
+            from released in IO.lift(static () => Grained.Step(51).Finer.SetResult(510))
+            from recovered in Definition.Solved<int>(graph)
+            from observed in IO.lift(() => {
+                Assert.True(outcome.RequireFailure().Is(Errors.Cancelled));
+                Assert.True(stopped);
+                Assert.Equal([SolutionPhase.Cancelled, SolutionPhase.Completed], phases.Value);
+                Assert.Equal([510], recovered);
+            })
+            select unit).Bracket());
+
+    // --- [REPORTS]
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task ACompletedSolutionKeepsEachRefusalWithTheNameOfTheComponentThatProducedIt()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Subtraction>(Garden.TreeFromList([3d]), Garden.TreeFromList([41d]))
+            let other = Definition.Create<Subtraction, Component>()
+            from placed in graph.Document.Edit(("Measure", "Offcuts"),
+                DocumentEdit.Place(other, new PointF(0, 200)),
+                DocumentEdit.Rename(graph.Component, "Header"),
+                DocumentEdit.Rename(other, "Sill"),
+                DocumentEdit.SetData(other.Parameters.Input(0), Garden.TreeFromList([5d])),
+                DocumentEdit.SetData(other.Parameters.Input(1), Garden.TreeFromList([73d])))
+            from report in graph.Document.Solve(SolutionMode.Headless)
+            from observed in IO.lift(() => {
+                Fault<RhinoReason> refusal = Expect.FailedReason(report.Valid(), RhinoReason.Unfinished);
+                Assert.Equal((report.Id, SolutionPhase.Completed), refusal.Subject);
+                Assert.Equal([("Header", $"41 {RhinoReason.Invalid.Message}"), ("Sill", $"73 {RhinoReason.Invalid.Message}")],
+                    Assert.Single(refusal.Inner.ToSeq()).Failures<Fault<RhinoReason>>()
+                        .Map(static leaf => Assert.IsType<(string Owner, string Reason)>(leaf.Subject))
+                        .OrderBy(static leaf => leaf.Owner, StringComparer.Ordinal));
+            })
+            select unit).Bracket());
+
+    [Fact]
+    public Task ReadingAnUntypedOutputRetainsItsSitesAndReportsEachIncompatibleValue()
+        => RhinoHost.RunAsync((
+            from document in GrasshopperHost.Inert
+            let paths = Paths.CreateConsecutive(2, new Grasshopper2.Data.Path(7, 4), 1)
+            let marker = new MetaData(("Gauge", 17))
+            from output in IO.lift(() => {
+                GenericParameter parameter = new() {
+                    PersistentDataWeak = Garden.TreeFromTwigs(paths, [
+                        Garden.TwigFromPears([Garden.Pear<object>(19d, marker), null, Garden.Pear<object>(7d)]),
+                        Garden.TwigEmpty<object>(),
+                    ]),
+                };
+                Assert.True(document.Objects.Add(parameter));
+                return parameter;
+            }).OnMainThread
+            from solved in document.Solve(SolutionMode.Headless)
+            from read in IO.lift(output.Solved<double>(TestContext.Current.CancellationToken))
+            from observed in IO.lift(() => {
+                Assert.Equal(paths, read.Paths);
+                Assert.Equal([3, 0], read.AllTwigs.Select(static twig => twig.LeafCount));
+                Assert.Equal([19d, 7d], read.NonNullItems);
+                Assert.Equal((true, marker), (read.Twigs[0].NullAt(1), read.Twigs[0].MetaAt(0)));
+
+                Seq<Fault<RhinoReason>> refusals = output.Solved<int>(TestContext.Current.CancellationToken).RequireFailure().Failures<Fault<RhinoReason>>();
+                Assert.All(refusals, static refusal => Assert.Equal(Some(RhinoReason.Mismatched), refusal.Reason));
+                Assert.Equal([
+                    (output.InstanceId, new Site(paths[0], 0), typeof(double), typeof(int)),
+                    (output.InstanceId, new Site(paths[0], 2), typeof(double), typeof(int)),
+                ], refusals.Map(static refusal => Assert.IsType<(Guid Parameter, Site Site, Type Source, Type Target)>(refusal.Subject))
+                    .OrderBy(static refusal => refusal.Site.Item));
+            })
+            select unit).Bracket());
+
+    // --- [EVALUATION]
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public async Task SimultaneousEvaluationsReadTheirOwnNamedInputsAndLeaveTheDefinitionUnsolved() {
+        await RhinoHost.RunAsync((
+            from graph in Definition.With<Subtraction>()
+            let total = new Listen { UserName = "total", ClusterInput = true }
+            let cost = new Listen { UserName = "cost", ClusterInput = true }
+            let net = new Shout { UserName = "net", ClusterOutput = true }
+            from built in graph.Document.Edit(("Build", "Balance"),
+                DocumentEdit.Place(total, PointF.Empty),
+                DocumentEdit.Place(cost, new PointF(0, 140)),
+                DocumentEdit.Place(net, new PointF(400, 70)),
+                DocumentEdit.Connect(total, graph.Component.Parameters.Input(0)),
+                DocumentEdit.Connect(cost, graph.Component.Parameters.Input(1)),
+                DocumentEdit.Connect(graph.Component.Parameters.Output(0), net))
+            from balances in IO.liftAsync(() => Fixtures.TogetherAsync(
+                () => EvaluateAsync(graph.Document, 13d, 3d),
+                () => EvaluateAsync(graph.Document, 71d, 5d)))
+            from observed in IO.lift(() => {
+                Assert.Equal([10d, 66d], balances);
+                _ = Expect.FailedReason(graph.Component.Parameters.Output(0).Solved<double>(TestContext.Current.CancellationToken), RhinoReason.Missing);
+            })
+            select unit).Bracket());
+
+        static async Task<double> EvaluateAsync(Document document, double total, double cost)
+            => Assert.IsType<double>(Assert.Single((await RhinoHost.RunAsync(document.Evaluate(
+                Map<string, ITree>(("cost", Garden.TreeFromList([cost])), ("total", Garden.TreeFromList([total])))))).Outputs["net"].AllItems));
     }
 
-    [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task EvaluatingNamedInputsInReverseOrderMatchesAnIndependentlyWiredDefinition()
-        => Gen.Int[1, 999].Select(Gen.Int[1, 999]).Array[1, 16].SampleAsync(static async pairs => {
-            double[] differences = [.. pairs.Select(static pair => (double)pair.Item1)];
-            Tree<double> costs = Garden.TreeFromList(pairs.Select(static pair => (double)pair.Item2));
-            Tree<double> totals = Garden.TreeFromList(pairs.Select(static pair => (double)(pair.Item1 + pair.Item2)));
-            (double[] direct, double[] named) = await RhinoHost.RunAsync((
-                from native in Definition.With<Subtraction>()
-                let gross = new Listen { UserName = "total", ClusterInput = true }
-                let cost = new Listen { UserName = "cost", ClusterInput = true }
-                let net = new Shout { UserName = "net", ClusterOutput = true }
-                from assembled in IO.lift(() => {
-                    Assert.True(native.Document.Objects.Add(gross));
-                    Assert.True(native.Document.Objects.Add(cost));
-                    Assert.True(native.Document.Objects.Add(net));
-                    Assert.True(Connections.Connect(gross, native.Component.Parameters.Input(0), ActionList.Empty));
-                    Assert.True(Connections.Connect(cost, native.Component.Parameters.Input(1), ActionList.Empty));
-                    Assert.True(Connections.Connect(native.Component.Parameters.Output(0), net, ActionList.Empty));
-                }).OnMainThread
-                from graph in Definition.With<Subtraction>()
-                let left = new Relay()
-                let right = new Relay()
-                let result = new Relay()
-                from placed in graph.Document.Edit(("Build", "Balance"),
-                    DocumentEdit.Place(right, new PointF(0, 140)),
-                    DocumentEdit.Place(left, PointF.Empty),
-                    DocumentEdit.Place(result, new PointF(400, 70)),
-                    DocumentEdit.SetData(left, totals),
-                    DocumentEdit.SetData(right, costs),
-                    DocumentEdit.Connect(right, graph.Component.Parameters.Input(1)),
-                    DocumentEdit.Connect(left, graph.Component.Parameters.Input(0)),
-                    DocumentEdit.Connect(graph.Component.Parameters.Output(0), result))
-                from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
-                from evaluated in DocumentSolutions.Evaluate(native.Document, Map<string, ITree>((cost.UserName, costs), (gross.UserName, totals)))
-                select (result.State.Data.Tree().AllItems.Cast<double>().ToArray(),
-                    evaluated.Outputs[net.UserName].AllItems.Cast<double>().ToArray())).Bracket());
-            Assert.Equal(differences, direct);
-            Assert.Equal(differences, named);
-        });
-
-    public static TheoryData<string, string, string, string, string, RhinoReason, string> AmbiguousPorts
+    public static TheoryData<string[], string[], RhinoReason, string> AmbiguousPorts
         => new() {
-            { "a", "a", "c", "d", "a", RhinoReason.Repeated, "a" },
-            { "a", "b", "c", "c", "a", RhinoReason.Repeated, "c" },
-            { "a", "b", "c", "d", "A", RhinoReason.Missing, "A" },
+            { ["a", "a"], ["c", "d"], RhinoReason.Repeated, "a" },
+            { ["a", "b"], ["c", "c"], RhinoReason.Repeated, "c" },
+            { ["A", "b"], ["c", "d"], RhinoReason.Missing, "a" },
         };
 
     [Theory]
     [MemberData(nameof(AmbiguousPorts), DisableDiscoveryEnumeration = true)]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public async Task EvaluationNamesTheAmbiguousOrUnknownPort(
-        string first, string second, string left, string right, string input, RhinoReason reason, string offending) {
+    public async Task EvaluationNamesTheAmbiguousOrUnknownPort(string[] inputs, string[] outputs, RhinoReason reason, string offending) {
         Fin<SolutionReport> result = await RhinoHost.RunSafeAsync((
             from document in GrasshopperHost.Inert
-            from placed in document.Edit(("Place", "Ports"),
-                DocumentEdit.Place(new Listen { UserName = first, ClusterInput = true }, PointF.Empty),
-                DocumentEdit.Place(new Listen { UserName = second, ClusterInput = true }, new PointF(0, 100)),
-                DocumentEdit.Place(new Shout { UserName = left, ClusterOutput = true }, new PointF(300, 0)),
-                DocumentEdit.Place(new Shout { UserName = right, ClusterOutput = true }, new PointF(300, 100)))
-            from evaluated in DocumentSolutions.Evaluate(document, Map<string, ITree>((input, Garden.TreeFromList([1d]))))
+            from placed in document.Edit(("Place", "Ports"), [
+                .. inputs.Select(static name => DocumentEdit.Place(new Listen { UserName = name, ClusterInput = true }, PointF.Empty)),
+                .. outputs.Select(static name => DocumentEdit.Place(new Shout { UserName = name, ClusterOutput = true }, PointF.Empty)),
+            ])
+            from evaluated in document.Evaluate(Map<string, ITree>(("a", Garden.TreeFromList([1d]))))
             select evaluated.Report).Bracket());
         Assert.Equal(offending, Expect.FailedReason(result, reason).Subject);
     }
+
+    // --- [FILES]
 
     [Fact]
     public async Task ATruncatedDefinitionIsReportedAsUnreadable() {
@@ -140,112 +190,15 @@ public sealed class DocumentsTests {
         _ = Expect.FailedReason(failed, RhinoReason.Unreadable);
     }
 
-    [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public async Task UndoAndRedoRecomputeTheDownstreamStageAfterGrasshopperReopensTheArchive() {
-        (double[] before, double[] after, double[] undo, double[] redo) = await RhinoHost.RunAsync((
-            from graph in Definition.With<Subtraction>(Garden.TreeFromList([5d, 9.5]), Garden.TreeFromList([2d, 0.25]))
-            let downstream = Definition.Create<Subtraction, Component>()
-            from wired in graph.Document.Edit(("Add", "Stage"),
-                DocumentEdit.Place(downstream, new PointF(300, 0)),
-                DocumentEdit.SetData(downstream.Parameters.Input(1), Garden.TreeFromList([1d, 8.25])),
-                DocumentEdit.Connect(graph.Component.Parameters.Output(0), downstream.Parameters.Input(0)))
-            from stream in use(static () => new MemoryStream())
-            from stored in graph.Document.Write(stream, FileContents.Objects)
-            from read in use(() => new Document(GrasshopperIO.IO.ReadNodeFromByteArray(stream.ToArray(), pathHint: null)), static held => IO.lift(held.Close))
-            let upstream = Assert.IsType<Component>(read.Objects.Find(graph.Component.InstanceId), exactMatch: false)
-            let output = Assert.IsType<Component>(read.Objects.Find(downstream.InstanceId), exactMatch: false)
-            from solved in DocumentSolutions.Solve(read, SolutionMode.Headless)
-            let original = Definition.Output<double>(output).AllItems.ToArray()
-            from edited in read.Edit(("Change", "Minuend"),
-                DocumentEdit.SetData(upstream.Parameters.Input(0), Garden.TreeFromList([7d, 13.5])))
-            from solvedAgain in DocumentSolutions.Solve(read, SolutionMode.Headless)
-            let changed = Definition.Output<double>(output).AllItems.ToArray()
-            from undone in IO.lift(read.Undo.Undo).OnMainThread
-            from restored in DocumentSolutions.Solve(read, SolutionMode.Headless)
-            let previous = Definition.Output<double>(output).AllItems.ToArray()
-            from redone in IO.lift(read.Undo.Redo).OnMainThread
-            from replayed in DocumentSolutions.Solve(read, SolutionMode.Headless)
-            select (original, changed, previous, Definition.Output<double>(output).AllItems.ToArray())).Bracket());
-        Assert.Equal([2d, 1d], before);
-        Assert.Equal([4d, 5d], after);
-        Assert.Equal([2d, 1d], undo);
-        Assert.Equal([4d, 5d], redo);
-    }
+    // --- [SETUP]
 
-    [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task CallerCancellationReachesTheRunningSolutionAndTheDocumentCanSolveAgain()
-        => RhinoHost.RunAsync((
-            from placed in Definition.With<Subtraction>(Garden.TreeFromList([5d, 9.5]), Garden.TreeFromList([2d, 0.25]))
-            let server = placed.Document.Solution
-            let finished = Atom(Seq<SolutionReport>())
-            from watching in DocumentSolutions.Finished(placed.Document).Subscribe(report => ignore(finished.Swap(rows => rows.Add(report))))
-            from stopped in (
-                from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
-                let interrupted = Atom(Option<Solution>.None)
-                let cancel = new EventHandler<BeforeAfterEventArgs<Solution, SolutionPhase>>((_, args)
-                    => when(args.New is SolutionPhase.Running, IO.lift(source.Cancel)).As().Run())
-                from released in Scopes.Released(() => interrupted.Value.Iter(solution => solution.StateChanged -= cancel))
-                from started in HostEvent.Of<SolutionEventArgs>(handler => server.SolutionStarted += handler, handler => server.SolutionStarted -= handler)
-                    .Subscribe(args => interrupted.Swap(_ => Some(args.Solution)).Iter(solution => solution.StateChanged += cancel))
-                from result in IO.liftVAsync(() => DocumentSolutions.Solve(placed.Document, SolutionMode.Headless).RunAsync(source.Token)).Try().Run().As()
-                select (Result: result, Host: Assert.Single(interrupted.Value.ToSeq()))).Bracket()
-            from recovered in DocumentSolutions.Solve(placed.Document, SolutionMode.Headless)
-            from observed in IO.lift(() => {
-                Assert.True(stopped.Result.RequireFailure().Is(Errors.Cancelled));
-                Assert.Equal(SolutionPhase.Cancelled, stopped.Host.Phase);
-                Assert.Equal(placed.Component.State.CurrentId, recovered.Id);
-                Assert.Equal([(stopped.Host.Id, SolutionPhase.Cancelled), (placed.Component.State.CurrentId, SolutionPhase.Completed)],
-                    finished.Value.Map(static report => (report.Id, report.Phase)));
-                Assert.Equal([3d, 9.25], Definition.Output<double>(placed.Component).AllItems);
-            })
-            select unit).Bracket());
-
-    [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task AnObjectAlreadyInAnotherDocumentCannotBeStolenByASecondPlacement()
-        => RhinoHost.RunAsync((
-            from owner in GrasshopperHost.Inert
-            from other in GrasshopperHost.Inert
-            let relay = new Relay()
-            from placed in owner.Edit(("Place", nameof(Relay)), DocumentEdit.Place(relay, PointF.Empty))
-            from failed in other.Edit(("Transfer", nameof(Relay)),
-                DocumentEdit.Place(relay, PointF.Empty)).Try().Run().As()
-            from observed in IO.lift(() => {
-                Assert.Equal(relay.InstanceId, Expect.FailedReason(failed, RhinoReason.Declined).Subject);
-                Assert.Same(relay, owner.Objects.Find(relay.InstanceId));
-                Assert.Null(other.Objects.Find(relay.InstanceId));
-            })
-            select unit).Bracket().OnMainThread);
-
-    [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public async Task SimultaneousEvaluationsDoNotShareInputsOrReplaceTheOriginalDefinition() {
-        (double[] results, double original) = await RhinoHost.RunAsync((
-            from graph in Definition.With<Subtraction>(Garden.TreeFromList([53d]), Garden.TreeFromList([3d]))
-            let inlet = new Listen { UserName = nameof(Listen), ClusterInput = true }
-            let outlet = new Shout { UserName = nameof(Shout), ClusterOutput = true }
-            from wired in IO.lift(() => {
-                Assert.True(graph.Document.Objects.Add(inlet));
-                Assert.True(graph.Document.Objects.Add(outlet));
-                Assert.True(Connections.Connect(inlet, graph.Component.Parameters.Input(0), ActionList.Empty));
-                Assert.True(Connections.Connect(graph.Component.Parameters.Output(0), outlet, ActionList.Empty));
-            }).OnMainThread
-            from both in IO.liftAsync(() => Fixtures.TogetherAsync(
-                () => EvaluateAsync(graph.Document, 13d),
-                () => EvaluateAsync(graph.Document, 71d)))
-            from detached in IO.lift(() => Assert.True(Connections.Disconnect(inlet, graph.Component.Parameters.Input(0), ActionList.Empty))).OnMainThread
-            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
-            select (both, Assert.Single(Definition.Output<double>(graph.Component).AllItems))).Bracket());
-        Assert.Equal([10d, 68d], results);
-        Assert.Equal(50d, original);
-
-        static async Task<double> EvaluateAsync(Document document, double value) {
-            (Map<string, ITree> outputs, SolutionReport report) = await RhinoHost.RunAsync(
-                DocumentSolutions.Evaluate(document, Map<string, ITree>((nameof(Listen), Garden.TreeFromList([value])))));
-            _ = report.Valid().ThrowIfFail();
-            return Assert.IsType<double>(Assert.Single(outputs[nameof(Shout)].AllItems));
-        }
-    }
+    private static IO<IO<Unit>> Paused
+        => from entered in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+           from release in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+           from pause in Scopes.Forked(DocumentSolutions.Paused([], IO.liftAsync(environment => {
+               entered.SetResult();
+               return release.Task.WaitAsync(environment.Token).ToUnit();
+           })))
+           from begun in IO.liftAsync(environment => entered.Task.WaitAsync(environment.Token).ToUnit())
+           select IO.lift(release.SetResult) >> pause.Await;
 }

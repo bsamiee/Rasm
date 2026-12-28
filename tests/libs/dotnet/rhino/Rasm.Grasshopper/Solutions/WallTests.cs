@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Rasm.Grasshopper.Components;
@@ -86,10 +85,10 @@ public sealed class WallTests(Fixtures fixtures) {
                 graph.Document.State = DocumentState.Active;
             })
             from first in RhinoHost.Observed(mixed.Choose(static looks => Conversions.Present(looks == Seq(0.2, 0.4), unit)),
-                DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless).Map(unit))
+                graph.Document.Solve(model, SolutionMode.Headless).Map(unit))
             from second in RhinoHost.Observed(mixed.Choose(static looks => Conversions.Present(looks == Seq(0.2, 0.6), unit)),
                 IO.lift(() => graph.Component.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList([0.2, 0.6]))
-                    >> DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless).Map(unit))
+                    >> graph.Document.Solve(model, SolutionMode.Headless).Map(unit))
             from hidden in RhinoHost.Observed(mixed.Choose(static looks => Conversions.Present(looks.IsEmpty, unit)),
                 IO.lift(() => graph.Component.Display = ObjectDisplay.Hidden).Map(unit))
             from observed in IO.lift(() => {
@@ -104,10 +103,8 @@ public sealed class WallTests(Fixtures fixtures) {
     public Task BakingAWallAgainChangesOnePanelAndOneUndoTakesThatChangeBack()
         => RhinoHost.RunAsync(RhinoHost.Headless(static model =>
             from process in IO.lift(Guid.NewGuid)
-            from graph in Definition.With<WornWall>(Garden.TreeFromList(s_panels), Garden.TreeFromList([0.2, 0.4]))
-            from first in Baked(graph, model, process)
-            from slid in IO.lift(() => graph.Component.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList([0.2, 0.6]))
-            from second in Baked(graph, model, process)
+            from first in Baked(model, process, 0.2, 0.4)
+            from second in Baked(model, process, 0.2, 0.6)
             let worn = Looks(model, second.Objects)
             from undone in UndoRecords.Move(model, -1)
             from observed in IO.lift(() => {
@@ -145,9 +142,9 @@ public sealed class WallTests(Fixtures fixtures) {
     private static Seq<TextureLayout> Layouts(Seq<ModelPart> parts)
         => MaterialSurfaces.Of(PlacedShape.Of(parts).Map(static shape => (shape, Guid.Empty, false, true)).Strict()).Bind(static shown => shown.Layouts).Distinct().Strict();
 
-    private static IO<BakeResult> Baked((Document Document, Component Component) graph, RhinoDoc model, Guid process)
-        => DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless)
-            .Bind(_ => new Bake("wall", process, Definition.Output<Panel>(graph.Component)).Into(model));
+    private static IO<BakeResult> Baked(RhinoDoc model, Guid process, params double[] wear)
+        => DocumentSolutions.Solve<WornWall>([Garden.TreeFromList(s_panels), Garden.TreeFromList(wear)], model)
+            .Bind(static solved => IO.lift(solved.Output<Panel>())).Bind(panels => new Bake("wall", process, panels).Into(model));
 
     private static Seq<(string Layer, double Roughness)> Looks(RhinoDoc model, Seq<Guid> panels)
         => panels.Map(id => Assert.IsType<BrepObject>(model.Objects.FindId(id))).Map(panel => {
