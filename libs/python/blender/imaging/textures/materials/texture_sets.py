@@ -239,8 +239,9 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def native(self) -> tuple[int, int]:
-        """Columns and rows of the least detailed file, the density every other file reaches."""
-        columns, rows = zip(*self.extents.values(), strict=True)
+        """Columns and rows of the least detailed file. One under a quarter of the finest holds next to nothing, so it follows the others."""
+        finest = max(map(max, self.extents.values()))
+        columns, rows = zip(*(extent for extent in self.extents.values() if 4 * max(extent) >= finest), strict=True)
         return min(columns), min(rows)
 
     @property
@@ -593,9 +594,15 @@ def read_plane(path: Path, /, *, color: bool, page: int = 0, layer: str = "") ->
 
 
 def _fitted(pixels: Plane, shape: tuple[int, int], /) -> Outcome[Plane]:
-    """Averages a plane down to rows and columns it has at least."""
+    """Averages a plane down to rows and columns, or blends between its pixels where it has fewer."""
     rows, columns = pixels.shape[:2]
-    return Ok(pixels) if (rows, columns) == shape else reduced(numpy.ascontiguousarray(pixels), (0.0, 0.0, columns, rows), (shape[1], shape[0]))
+    if (rows, columns) == shape:
+        return Ok(pixels)
+    held = numpy.ascontiguousarray(pixels)
+    if rows >= shape[0] and columns >= shape[1]:
+        return reduced(held, (0.0, 0.0, columns, rows), (shape[1], shape[0]))
+    larger = OpenImageIO.ImageBufAlgo.resize(OpenImageIO.ImageBuf(held), "triangle", roi=OpenImageIO.ROI(0, shape[1], 0, shape[0]))
+    return Ok(larger.get_pixels(OpenImageIO.FLOAT).reshape(*shape, -1))
 
 
 def _planes(lanes: Mapping[Lane, Plane], listing: Listing, /) -> dict[str, Plane]:

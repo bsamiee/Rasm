@@ -41,7 +41,7 @@
         "height": { "names": ["height", "height_field", "displacement", "displace", "disp", "dsp"], "final_letters": ["h"], "channels": ["height"] },
         "bump": { "names": ["bump", "bmp"], "channels": ["height"] },
         "occlusion": { "names": ["ambient_occlusion", "occlusion", "occl", "occ", "ao"], "final_letters": ["o"], "channels": ["visibility"] },
-        "opacity": { "names": ["opacity", "alpha", "alpha_mask", "mask", "cutout"], "channels": ["geometry_opacity"] },
+        "opacity": { "names": ["opacity", "alpha", "alpha_mask", "opacity_mask", "transparency_mask", "cutout"], "channels": ["geometry_opacity"] },
         "transparency": { "names": ["transparency"], "channels": ["-geometry_opacity"] },
         "emission": { "names": ["emission", "emissive", "emit", "emis", "glow", "self_illumination"], "final_letters": ["e"], "channels": ["emission_color.0", "emission_color.1", "emission_color.2"], "color": true },
         "transmission": { "names": ["transmission", "transmissive", "refraction"], "channels": ["transmission_color.3"] },
