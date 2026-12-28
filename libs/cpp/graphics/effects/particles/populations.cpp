@@ -94,13 +94,7 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
         const auto parts = emission.clearance > 0.0F || emission.contact > 0.0F;
         const auto farthest = emission.contact * metal_scatter_end(sizes.size, sizes.size_spread, sizes.variation.x, 1.0F);
         std::ranges::for_each(std::views::repeat(farthest, parts ? 1 : 0), [&](float reach) {
-            plan.add({.function = "population_part",
-                         .grid = {capacity / population_batch + 1U, 1U, 1U},
-                         .unit = scheduling_unit_groups,
-                         .group = {population_batch, 1U, 1U},
-                         .counted = std::to_underlying(draw),
-                         .counted_offset = offsetof(population_draw, groups),
-                         .weight = places(emission.population, reach, emission.clearance + reach)},
+            plan.add({.function = "population_part", .grid = {capacity, 1U, 1U}, .cut = scheduling_axis_flags_x, .weight = places(emission.population, reach, emission.clearance + reach)},
                 {argument(0U, elements, scheduling_access_updated), argument(2U, draw, scheduling_access_read)},
                 {.records = {Record{emission}}});
         });

@@ -25,7 +25,6 @@ struct Groups {
     auto over(scheduling_pass pass) const -> scheduling_pass {
         std::ranges::copy(std::array{most, 1U, 1U}, std::begin(pass.grid));
         pass.unit = scheduling_unit_groups;
-        pass.cut = scheduling_axis_flags_x;
         pass.counted = std::to_underlying(counted);
         return pass;
     }
@@ -61,18 +60,21 @@ inline auto grouped(Plan& plan, std::uint32_t capacity, std::uint32_t size, Reso
 inline auto summed(Plan& plan, Resource values, std::uint32_t capacity, Resource count = Resource::none, Resource into = Resource::none) -> Resource {
     const auto groups = grouped(plan, capacity, scheduling_sum_block, count);
     const auto carried = [&] {
-        const auto totals = plan.run(groups.over({.function = "scheduling_sum_reduce"}), counts(groups.most), counting({.resources = {values}}, capacity, count));
+        const auto totals = plan.run(groups.over({.function = "scheduling_sum_reduce", .cut = scheduling_axis_flags_x}), counts(groups.most), counting({.resources = {values}}, capacity, count));
         return summed(plan, totals, groups.most, groups.counted);
     };
     const auto carries = groups.most > 1U ? carried() : plan.scratch(buffer(sizeof(std::uint32_t), true));
     const auto sums = into == Resource::none ? values : into;
-    plan.update(groups.over({.function = "scheduling_sum_scan"}), sums, counting({.resources = {values, carries}}, capacity, count), scheduling_access_written);
+    plan.update(groups.over({.function = "scheduling_sum_scan", .cut = scheduling_axis_flags_x}), sums, counting({.resources = {values, carries}}, capacity, count), scheduling_access_written);
     return sums;
 }
 
 inline auto kept(Plan& plan, Resource sums, std::uint32_t capacity, Resource count = Resource::none, Resource into = Resource::none) -> Resource {
     const auto places = into == Resource::none ? plan.scratch(counts(capacity)) : into;
-    plan.update(grouped(plan, capacity, scheduling_group_threads, count).over({.function = "scheduling_kept"}), places, counting({.resources = {sums}}, capacity, count), scheduling_access_written);
+    plan.update(grouped(plan, capacity, scheduling_group_threads, count).over({.function = "scheduling_kept", .cut = scheduling_axis_flags_x}),
+        places,
+        counting({.resources = {sums}}, capacity, count),
+        scheduling_access_written);
     return places;
 }
 
@@ -90,10 +92,12 @@ inline auto sorted(Plan& plan, Resource unsorted, const scheduling_sort& sort, R
             const scheduling_sort_round round{.shift = shift, .mask = (1U << bits) - 1U, .descending = sort.descending};
             return counting({.resources = std::move(resources), .records = {Record{round}}}, sort.capacity, count);
         };
-        const auto offsets = plan.run(groups.over({.function = "scheduling_sort_count"}), buffer(std::uint64_t{groups.most + 1U} * scheduling_sort_digits * sizeof(std::uint32_t)), reads({held}));
+        const auto offsets = plan.run(groups.over({.function = "scheduling_sort_count", .cut = scheduling_axis_flags_x}),
+            buffer(std::uint64_t{groups.most + 1U} * scheduling_sort_digits * sizeof(std::uint32_t)),
+            reads({held}));
         plan.update({.function = "scheduling_sort_offsets", .grid = {scheduling_sort_digits, 1U, 1U}, .unit = scheduling_unit_simdgroups}, offsets, counting({}, sort.capacity, count));
         const auto next = turn == last && into != Resource::none ? into : plan.scratch(pairs(sort.capacity));
-        plan.update(groups.over({.function = "scheduling_sort_scatter"}), next, reads({held, offsets}), scheduling_access_written);
+        plan.update(groups.over({.function = "scheduling_sort_scatter", .cut = scheduling_axis_flags_x}), next, reads({held, offsets}), scheduling_access_written);
         return next;
     });
 }
