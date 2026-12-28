@@ -1,8 +1,54 @@
 {
-    "material_molten": {
-        "mercury": { "conductor": [0.781, 0.78, 0.778], "edge": [0.813, 0.852, 0.902], "depth": 0.0035, "capillary": 0.0019, "wavelength": 0.06, "steepness": 0.03, "turning": 3.1416, "waves": 6.0, "shortening": 1.5, "roughness": 0.01 },
+    "material_pool": {
+        "mercury": { "depth": 0.0035, "capillary": 0.0019, "wavelength": 0.06, "steepness": 0.03, "turning": 3.1416, "waves": 6.0, "shortening": 1.5, "roughness": 0.01 },
         "mercury_pool": { "base": "mercury", "extent": [0.024, 0.018], "corner": 0.009, "wavelength": 0.018, "time": 0.125 },
-        "iron": { "conductor": [0.52, 0.5, 0.47], "edge": [0.75, 0.77, 0.8], "depth": 0.02, "capillary": 0.005, "wavelength": 0.12, "steepness": 0.08, "turning": 3.1416, "waves": 7.0, "shortening": 1.5, "roughness": 0.06, "seed": 2 },
-        "chrome": { "conductor": [0.55, 0.556, 0.554], "edge": [0.741, 0.749, 0.814], "depth": 0.008, "capillary": 0.004, "wavelength": 0.18, "steepness": 0.16, "turning": 1.2, "waves": 8.0, "shortening": 1.4, "roughness": 0.02, "seed": 1 }
+        "iron": { "depth": 0.02, "capillary": 0.0052, "wavelength": 0.12, "steepness": 0.08, "turning": 3.1416, "waves": 7.0, "shortening": 1.5, "roughness": 0.06, "shrinkage": 0.035, "set_roughness": 0.4, "seed": 2 },
+        "chrome": { "depth": 0.008, "capillary": 0.004, "wavelength": 0.18, "steepness": 0.16, "turning": 1.2, "waves": 8.0, "shortening": 1.4, "roughness": 0.02, "seed": 1 },
+        "skinned_aluminum": {
+            "source": "Capillary length from 0.87 N/m and 2375 kg/m3. Volume lost in setting 6.6%",
+            "depth": 0.012,
+            "capillary": 0.0061,
+            "wavelength": 0.08,
+            "steepness": 0.015,
+            "turning": 3.1416,
+            "waves": 5.0,
+            "shortening": 1.5,
+            "roughness": 0.03,
+            "skin": { "share": 0.82, "size": 0.07, "hurst": 0.7, "seed": 3 },
+            "skin_roughness": 0.3,
+            "skin_tint": [0.86, 0.86, 0.87],
+            "wrinkle": 0.0002,
+            "wrinkle_pitch": 0.0045,
+            "shrinkage": 0.066,
+            "set_roughness": 0.35,
+            "seed": 3
+        },
+        "setting_zinc": {
+            "source": "Capillary length from 0.78 N/m and 6570 kg/m3. Volume lost in setting 4.5%",
+            "extent": [0.09, 0.06],
+            "corner": 0.02,
+            "depth": 0.009,
+            "capillary": 0.0035,
+            "wavelength": 0.03,
+            "steepness": 0.012,
+            "turning": 3.1416,
+            "waves": 5.0,
+            "shortening": 1.5,
+            "roughness": 0.02,
+            "skin": { "share": 0.12, "size": 0.025, "hurst": 0.6, "seed": 4 },
+            "skin_roughness": 0.4,
+            "skin_tint": [0.7, 0.71, 0.73],
+            "wrinkle": 6e-5,
+            "wrinkle_pitch": 0.0025,
+            "set": 0.55,
+            "shrinkage": 0.045,
+            "bay": 0.012,
+            "stray": 0.06,
+            "ring": 1.5e-5,
+            "ring_pitch": 0.0022,
+            "set_roughness": 0.28,
+            "seed": 4
+        },
+        "set_zinc": { "base": "setting_zinc", "steepness": 0.0, "set": 1.0 }
     }
 }

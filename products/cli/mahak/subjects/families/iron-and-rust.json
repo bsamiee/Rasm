@@ -14,8 +14,9 @@
         "title": "Rusted Corrugated Metal_11651_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_spangle", "base": "regular" },
-            { "stage": "material_profile", "base": "trapezoidal", "pitch": 0.25, "fasteners": { "radius": 0.01 } }
+            { "stage": "material_profile", "base": "trapezoidal", "pitch": 0.25, "fasteners": { "radius": 0.01 } },
+            { "stage": "material_alloy", "base": "zinc", "grains": { "slope": 0.0 } },
+            { "stage": "material_grain_structure", "base": "regular_spangle" }
         ],
         "weathered": [
             { "stage": "material_weathering", "base": "wall_rain", "weather": { "drift": [0.18, 1.0] }, "run": 0.0 },
