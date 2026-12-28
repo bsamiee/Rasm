@@ -1,12 +1,12 @@
 #include "compositing.h"
-#include "fire.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/particles/system.h"
 
@@ -63,26 +63,24 @@ struct Streak {
 };
 
 struct Grain_light {
-    Fire fire;
-    Grid_field fluence;
-    Grid_field depths;
-    picture_grains look;
+    constant picture_scene& scene;
+    Froxel_light arriving;
 
     auto sphere(const float cosine) const -> float {
         const float angle = metal::acos(metal::clamp(cosine, -1.0F, 1.0F));
         return 2.0F / 3.0F * M_1_PI_F * M_1_PI_F * (metal::sin(angle) + (M_PI_F - angle) * cosine);
     }
 
-    auto operator()(const particle grain, const float3 point, const float3 toward) const -> float3 {
-        constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        const bool smoky = !metal::is_null_texture(fluence);
-        const float3 across = fire.across(point);
-        const float3 share = safe_div(fire.extinction(), float3(shading::channel_mean(fire.extinction())));
-        const float3 sunlit = smoky ? metal::exp(-share * depths.sample(bounded, across, metal::level(0.0F)).x) : float3(1.0F);
-        const float3 flame = smoky ? shading::isotropic_phase * fluence.sample(bounded, across, metal::level(0.0F)).rgb : float3(0.0F);
-        const float3 sun = sunlit * float3(fire.layer.sun.irradiance) * sphere(metal::dot(float3(fire.layer.sun.direction), -toward));
-        const float3 sky = 0.5F * (float3(fire.layer.dome.above) + float3(fire.layer.dome.below));
-        return look.emissivity * fire.glow(grain.temperature, fire_row_blackbody) + float3(look.albedo) * (sun + sky + flame);
+    auto operator()(const particle grain, const float2 screen, const float distance, const float3 toward) const -> float3 {
+        const picture_grains look = scene.grains;
+        const auto open = [&] {
+            const float3 sun = float3(scene.sun.irradiance) * sphere(metal::dot(float3(scene.sun.direction), -toward));
+            return sun + 0.5F * (float3(scene.dome.above) + float3(scene.dome.below));
+        };
+        const float3 lit = metal::is_null_texture(arriving.fluence) ? open() : shading::isotropic_phase * arriving(screen, distance).rgb;
+        const metal_thermal_emitter hot{.temperature = grain.temperature, .optical_depth = 100.0F, .absorption_exponent = 0.0F};
+        const float3 glow = look.emissivity > 0.0F && grain.temperature > 0.0F ? look.emissivity * observed(metal_spectral_quadrature(glowing_light), hot).light() : float3(0.0F);
+        return glow + float3(look.albedo) * lit;
     }
 };
 
@@ -93,22 +91,20 @@ struct Grain_light {
 [[kernel]] void picture_grain_splat(device metal::atomic_float* const picture [[buffer(0)]],
     const device particle* const particles [[buffer(1)]],
     const device uint* const alive [[buffer(2)]],
-    constant fire_layer& layer [[buffer(3)]],
-    constant picture_grains& look [[buffer(4)]],
-    const device particle* const previous [[buffer(5)]],
-    constant particle_path& path [[buffer(6)]],
+    constant picture_scene& scene [[buffer(3)]],
+    const device particle* const previous [[buffer(4)]],
+    constant particle_path& path [[buffer(5)]],
     const metal::texture2d<float, metal::access::read> depth [[texture(0)]],
-    const Grid_field quantity [[texture(1)]],
-    const metal_table_texture spectrum [[texture(2)]],
-    const Grid_field fluence [[texture(3)]],
-    const Grid_field depths [[texture(4)]]) {
+    const metal::texture3d<float> gathered [[texture(1)]],
+    const metal::texture3d<float> passed [[texture(2)]],
+    const metal::texture3d<float> fluence [[texture(3)]]) {
     constexpr float densest = 1.0F - 0x1p-10F;
     constexpr float probe = 0x1p-10F;
     const uint2 work = grid_position();
     const uint index = alive[work.x];
     const particle grain = particles[index];
-    const float3 point = float3(layer.origin) + float3(grain.position);
-    const float shutter = metal::min(look.shutter, grain.age);
+    const metal_depth_view view = scene.view;
+    const float shutter = metal::min(scene.grains.shutter, grain.age);
     const auto travelled = [&] {
         const particle prior = previous[index];
         const float3 displacement = float3(grain.position) - float3(prior.position);
@@ -118,26 +114,25 @@ struct Grain_light {
         return metal::saturate(shutter / path.interval) * step + metal::max(shutter - path.interval, 0.0F) * float3(prior.velocity);
     };
     const float3 motion = shutter > 0.0F && path.interval > 0.0F ? travelled() : shutter * float3(grain.velocity);
-    const auto camera = transform(layer.view.camera.view_to_world);
-    const float3 relative = (float3(layer.origin) - camera[3].xyz) + float3(grain.position);
-    const Projected now = camera_pixel(layer.view, float4(relative, 0.0F));
-    const Projected then = camera_pixel(layer.view, float4(relative - motion, 0.0F));
+    const auto camera = transform(view.camera.view_to_world);
+    const float3 relative = (float3(scene.origin) - camera[3].xyz) + float3(grain.position);
+    const Projected now = camera_pixel(view, float4(relative, 0.0F));
+    const Projected then = camera_pixel(view, float4(relative - motion, 0.0F));
     const float3 aside = probe * now.depth * camera[0].xyz;
-    const float radius = 0.5F * grain.diameter / (probe * now.depth) * metal::distance(camera_pixel(layer.view, float4(relative + aside, 0.0F)).point, now.point);
-    const float2 size = extent_of(layer.view.camera.lens);
+    const float radius = 0.5F * grain.diameter / (probe * now.depth) * metal::distance(camera_pixel(view, float4(relative + aside, 0.0F)).point, now.point);
+    const float2 size = extent_of(view.camera.lens);
     const Streak streak = Streak::of(then, now, radius);
     const auto shade = [&] {
-        const Sight sight = Sight::through(layer.view, now.point);
-        const Fire fire{layer, quantity, Grid_field(), spectrum};
+        const Ray sight = world_ray(view.camera, now.point - float2(view.jitter));
+        const float2 screen = now.point / size;
         const float distance = metal::length(relative - (sight.origin - camera[3].xyz));
-        const float3 kept = metal::is_null_texture(quantity) ? float3(1.0F) : metal::exp(-fire.depth(sight.origin, sight.direction, distance, look.samples, 0.5F));
-        return kept * Grain_light{fire, fluence, depths, look}(grain, point, sight.direction);
+        const float3 kept = metal::is_null_texture(passed) ? float3(1.0F) : Froxels{gathered, passed, scene.froxels}(screen, distance).transmission;
+        return kept * Grain_light{scene, {fluence, scene.froxels}}(grain, screen, distance, sight.direction);
     };
-    const metal_depth_coding coded = layer.view.depth;
+    const metal_depth_coding coded = view.depth;
     streak.over(size, work.y, shade, [&](const uint2 at, const float3 light, const float phase, const float covered) {
         const auto visible = [&] {
-            const float meters =
-                layer.view.camera.lens.kind == metal_projection_code_orthographic ? metal::mix(then.depth, now.depth, phase) : 1.0F / metal::mix(1.0F / then.depth, 1.0F / now.depth, phase);
+            const float meters = view.camera.lens.kind == metal_projection_code_orthographic ? metal::mix(then.depth, now.depth, phase) : 1.0F / metal::mix(1.0F / then.depth, 1.0F / now.depth, phase);
             return meters <= coded(depth.read(at).r);
         };
         const bool seen = covered > 0.0F && (metal::is_null_texture(depth) || visible());
@@ -149,28 +144,16 @@ struct Grain_light {
 }
 
 [[kernel]] void picture_compose(metal::texture2d<float, metal::access::write> target [[texture(0)]],
-    const metal::texture2d<float> background [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> radiance [[texture(2)]],
+    const metal::texture2d<float, metal::access::read> background [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> light [[texture(2)]],
     const metal::texture2d<float, metal::access::read> transmission [[texture(3)]],
-    const metal::texture2d<float, metal::access::read> deflection [[texture(4)]],
-    const device float4* const grains [[buffer(0)]],
-    constant picture_layers& layers [[buffer(1)]]) {
-    constexpr metal::sampler beyond(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
+    const device float4* const grains [[buffer(0)]]) {
     const uint2 at = grid_position();
-    const float2 pixel = shading::sample_position(at);
-    const auto bent = [&] {
-        const Sight sight = Sight::through(layers.view, pixel);
-        const metal::float4x4 placed = transform(layers.view.camera.view_to_world);
-        const float2 turn = deflection.read(at).xy;
-        const Projected found = camera_pixel(layers.view, float4(sight.direction + turn.x * placed[0].xyz + turn.y * placed[1].xyz, 0.0F));
-        return metal::select(pixel, found.point, present(found.point));
-    };
-    const float4 behind = metal::is_null_texture(background) ? float4(0.0F) : background.sample(beyond, metal::is_null_texture(deflection) ? pixel : bent(), metal::level(0.0F));
-    const float3 passed = metal::is_null_texture(transmission) ? float3(1.0F) : transmission.read(at).rgb;
-    const float3 lit = metal::is_null_texture(radiance) ? float3(0.0F) : radiance.read(at).rgb;
-    const float4 marks = layers.grains != 0U ? grains[at.y * target.get_width() + at.x] : float4(0.0F);
+    const float4 behind = read_or(background, at, float4(0.0F));
+    const float3 passed = read_or(transmission, at, float4(1.0F)).rgb;
+    const float3 lit = read_or(light, at, float4(0.0F)).rgb;
+    const float4 marks = grains[at.y * target.get_width() + at.x];
     const float cleared = metal::exp(-marks.a);
     const float3 grained = marks.rgb * exprel(-marks.a, cleared);
-    const float veiled = shading::channel_mean(passed) * cleared;
-    target.write(float4((behind.rgb * passed) * cleared + lit + grained, metal::mix(1.0F, behind.a, veiled)), at);
+    target.write(float4((behind.rgb * passed) * cleared + lit + grained, metal::mix(1.0F, behind.a, shading::channel_mean(passed) * cleared)), at);
 }

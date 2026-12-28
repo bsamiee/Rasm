@@ -413,14 +413,15 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
     output[index] = packed_float4(passed.transmission.x, passed.radiance.x, passed.distance().x, shading::exponential_depth(input.extinction, 0.0F, input.slope, {0.0F, input.length}));
 }
 
-[[kernel]] void local_light_probe(device float* output [[buffer(0)]],
-    constant metal_local_light& light [[buffer(1)]],
+[[kernel]] void lamp_scattering_probe(device float* output [[buffer(0)]],
+    constant metal_light& light [[buffer(1)]],
     constant shading_segment_input& input [[buffer(2)]],
     constant uint& draws [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
     const shading::Medium medium{float3(0.0F), float3(input.extinction), float3(0.0F)};
     const auto open = [](const float3, const float3, const float) { return shading::Optical_depths{float3(0.0F), float3(0.0F), 1.0F, 1.0F}; };
-    const auto source = shading::local_scattering(light, metal_phase_parameters{{0.0F, 0.0F}, {0.0F, 0.0F}, 0.0F}, 0U, float3(0.0F), float3(0.0F, 0.0F, 1.0F), open);
+    const Ray sight{float3(0.0F), float3(0.0F, 0.0F, 1.0F)};
+    const auto source = shading::in_scattering(shading::Light{light}, metal_phase_parameters{{0.0F, 0.0F}, {0.0F, 0.0F}, 0.0F}, 0U, sight, fibonacci_point(index, draws).square, open);
     const auto media = [&](const float, const float) { return medium; };
     const float2 draw(0.5F, (float(index) + 0.5F) / float(draws));
     output[index] = shading::transported({{0.0F, input.length}, {0.0F, 0.0F}}, {input.samples, 0U, 1.0F, 0.0F}, draw, media, source).radiance.x;

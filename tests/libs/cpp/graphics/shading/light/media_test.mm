@@ -17,6 +17,7 @@
 
 extern "C" {
 #include "graphics/shading/light/media.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/light/transport.h"
 }
 
@@ -152,13 +153,17 @@ TEST_CASE_METHOD(shading::Probes, "Marched transmittance, emission and mean dept
 
 TEST_CASE_METHOD(shading::Probes, "Samples toward a lamp average to its scattered light at any step count", "[gpu][shading][medium]") {
     constexpr std::uint32_t draws = 65'536;
-    constexpr metal_local_light light{
-        .position = {.x = 0.3F, .y = 0, .z = 4}, .radius = 0, .intensity = {.x = 1, .y = 1, .z = 1}, .inner_cosine = -1, .axis = {.x = 0, .y = 0, .z = 1}, .outer_cosine = -2
-    };
+    constexpr float radius = 0.01F;
+    constexpr float radiance = 1 / (std::numbers::pi_v<float> * radius * radius);
+    metal_light light{};
+    light.shape = metal_light_shape_sphere;
+    light.center = {.x = 0.3F, .y = 0, .z = 4};
+    light.across = {.x = radius, .y = 0, .z = 0};
+    light.radiance = {.x = radiance, .y = radiance, .z = radiance};
     std::ranges::for_each(std::array{1U, 9U}, [&](std::uint32_t samples) {
         CAPTURE(samples);
         const shading_segment_input segment{.extinction = 0.4F, .slope = 0, .length = 10, .samples = samples};
-        const auto result = probe<float>("local_light_probe", draws, std::array{light}, std::array{segment}, std::array{draws});
+        const auto result = probe<float>("lamp_scattering_probe", draws, std::array{light}, std::array{segment}, std::array{draws});
         constexpr std::size_t nodes = 200'000;
         const auto lit = std::views::indices(nodes) | std::views::transform([](std::size_t at) static {
             const double distance = 10 * (static_cast<double>(at) + 0.5) / nodes;

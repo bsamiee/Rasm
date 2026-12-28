@@ -8,7 +8,7 @@ include(metallib)
 
 file(GLOB_RECURSE implementations CONFIGURE_DEPENDS "*.cpp" "*.mm")
 get_target_property(drawn rasm-effects SOURCE_SET_kernels)
-list(FILTER drawn INCLUDE REGEX "/environment/(clouds|sky|volumes)\\.metal$")
+list(FILTER drawn INCLUDE REGEX "/environment/(clouds|sky)\\.metal$")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -25,24 +24,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-namespace graphics::simulation {
-
-struct Combustion_spectrum {
-    std::vector<std::byte> parameters;
-    id<MTLTexture> lookup;
-};
-
-struct Spectrum_cache {
-    std::mutex mutex;
-    std::optional<Combustion_spectrum> spectrum;
-};
-
-}
-
 struct simulation_library {
     std::shared_ptr<graphics::scheduling::Machine> machine;
     id<MTL4CommandQueue> queue;
-    std::shared_ptr<graphics::simulation::Spectrum_cache> spectra{std::make_shared<graphics::simulation::Spectrum_cache>()};
 
     auto device() const -> id<MTLDevice> { return machine->device(); }
 
