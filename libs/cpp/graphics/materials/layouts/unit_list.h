@@ -28,11 +28,12 @@ typedef struct material_set_unit {
     uint32_t element MEANING("Identity shared by every piece and every face of one unit");
     uint32_t piece MEANING("Number of the piece where a cut parted the unit, 0 for the first");
     uint32_t kind ENTRY("kinds", "Kind of unit it is, as stretcher, header or voussoir");
-    uint32_t lot ENTRY("lots", "Lot it came from");
+    uint32_t lot WORD("Name of the lot it came from, 0 for none");
     uint32_t region MEANING("Region it was found in, counted from 0");
     int32_t address MEANING("Place along its course, course from the bed datum up, and leaf into the wall")[3];
     float projection PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Distance its face stands proud of the wall line");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance that unit reaches in from its face, 0 where nothing states it");
+    float piece_depth PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance this piece of it reaches in, less where it was split behind its face");
     packed_float3 stock PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Sides of the unit it is sawn from, as the yard sells it, 0 for one bought in its own size");
 } material_set_unit;
 
@@ -42,7 +43,7 @@ typedef struct material_unit_choice {
     int32_t address MEANING("Place the unit lies in: along its course, course, and leaf into the wall")[3];
     int32_t drawn MEANING("Place whose draw it takes, its own where the unit is kept and another where two change places")[3];
     uint32_t object MEANING("Object that draw was made for");
-    uint32_t lot ENTRY("lots", "Lot it takes, none where the draw decides");
+    uint32_t lot WORD("Name of the lot it takes, 0 where the draw decides");
 } material_unit_choice;
 
 ROWS(material_unit_choice);
@@ -94,7 +95,7 @@ typedef struct material_unit_measure {
 
 static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 36U);
 static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
-static_assert(sizeof(material_set_unit) == 84U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
+static_assert(sizeof(material_set_unit) == 88U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
 static_assert(sizeof(material_unit_object) == 64U && alignof(material_unit_object) == 8U);
 
 #ifndef __METAL_VERSION__
@@ -121,7 +122,7 @@ typedef struct material_unit_tally {
     const char* _Nullable kind_name MEANING("Name of the kind in the design, null where it has none. The design owns every name");
     const char* _Nullable lot_name;
     uint32_t kind MEANING("Entry of the layout's kinds, counted from 1, 0 for none");
-    uint32_t lot MEANING("Entry of the layout's lots, counted from 1, 0 for none");
+    uint32_t lot MEANING("Number that name stands for, 0 for none");
     uint32_t whole MEANING("Units no edge or opening cuts, those laid in a smaller size included");
     uint32_t cut MEANING("Pieces edges and openings cut");
     float area MEANING("Square meters of face on every region, joints and holes left out");
@@ -134,7 +135,7 @@ typedef struct material_unit_order {
     packed_float3 size MEANING("Sides of the whole unit, the longest first");
     uint32_t kind;
     uint32_t lot;
-    uint32_t count MEANING("Whole units to buy, without breakage. Pieces of one lot come out of them longest first, any number to a unit, with a saw cut between each two");
+    uint32_t count MEANING("Whole units to buy, without breakage. A unit is sawn into strips, the widest first, and each strip into pieces, the longest first, with a saw cut between each two");
 } material_unit_order;
 
 typedef struct material_unit_list {
@@ -147,7 +148,7 @@ typedef struct material_unit_list {
     material_unit_tally* _Nullable tallies MEANING("One for each kind and lot in use. A unit seen on several faces counts once");
     size_t tally_capacity;
     size_t tally_count MEANING("Tallies there are, whatever the capacity");
-    material_unit_order* _Nullable orders MEANING("What to buy, one for each lot and size");
+    material_unit_order* _Nullable orders MEANING("What to buy, one for each lot and size, counted from the units as set out");
     size_t order_capacity;
     size_t order_count MEANING("Orders there are, whatever the capacity");
     size_t unplaced MEANING("Kept or exchanged units whose place no region holds");

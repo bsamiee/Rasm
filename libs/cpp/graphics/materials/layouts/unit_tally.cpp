@@ -204,7 +204,8 @@ auto counted(std::span<const material_set_unit> units, std::span<const material_
     const auto extent = [&](const material_set_unit& face) { return measured(face, corners); };
     const auto counted_in = [&](const Share& held, auto&& faces) {
         const auto cut = std::ranges::any_of(faces, [&](const material_set_unit& face) {
-            return std::ranges::any_of(corners.subspan(face.first_corner, face.corner_count), [](const material_set_corner& corner) static { return corner.sawn != 0U; });
+            const auto outline = corners.subspan(face.first_corner, face.corner_count);
+            return face.piece_depth < face.depth || std::ranges::any_of(outline, [](const material_set_corner& corner) static { return corner.sawn != 0U; });
         });
         const auto fronts = faces | of_piece | std::views::transform([&](auto&& piece) { return extent(*std::ranges::begin(piece)); }) | std::ranges::to<std::vector>();
         const auto least = [&](float narrowest, float Extent::* side) { return cut ? std::ranges::fold_left(fronts | std::views::transform(side), narrowest, std::ranges::min) : narrowest; };
@@ -234,7 +235,7 @@ auto counted(std::span<const material_set_unit> units, std::span<const material_
         const auto left = extent(unit);
         const bool parted = std::ranges::any_of(faces, [&](const material_set_unit& face) { return face.piece != unit.piece; });
         const std::array whole{unit.size.x, unit.size.y, unit.depth};
-        const std::array sides{parted ? whole[0U] : left.length, parted ? whole[1U] : left.height, whole[2U]};
+        const std::array sides{parted ? whole[0U] : left.length, parted ? whole[1U] : left.height, unit.piece_depth};
         const auto stock = longest_first({unit.stock.x, unit.stock.y, unit.stock.z});
         const auto own = longest_first({nominal(whole[0U]), nominal(whole[1U]), nominal(whole[2U])});
         const auto from_stock = stock[0U] > 0.0F ? sawn(whole, stock, saw).and_then([&](const Sawing&) { return sawn(sides, stock, saw); }) : std::nullopt;
