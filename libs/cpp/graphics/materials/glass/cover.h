@@ -28,11 +28,8 @@ typedef struct ROLE(finish, 0.5F) material_cover_glass {
 
 [[gnu::always_inline]] inline auto material_cover_glass::laid(const Surface_state held, const Dual<2> level) const -> Surface_state {
     const auto covered = [&] {
-        const Figure_relief relief = face(held.site, face.seed);
-        const Dual<2> top = level + relief.height + thickness;
-        const auto finish = roughened(dielectric_surface(float3(1.0F), face.roughness), relief.spread, held.site);
-        const auto seen = with<&metal_surface_properties::coat_anisotropy>(submerged(held.surface, glass, finish.roughness, metal::max(top.value - held.coat.value, 0.0F)), finish.anisotropy);
-        return held.with<&Surface_state::surface, &Surface_state::coat>(seen, top);
+        const Dual<2> top = level + face(held.site, face.seed) + thickness;
+        return held.with<&Surface_state::surface, &Surface_state::coat>(submerged(held.surface, glass, face.roughness, metal::max(top.value - held.coat.value, 0.0F)), top);
     };
     return thickness > 0.0F ? covered() : held;
 }
