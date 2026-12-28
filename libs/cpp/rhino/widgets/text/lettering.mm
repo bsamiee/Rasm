@@ -216,7 +216,7 @@ auto write(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, cons
         const ON_Color accent = painted(style.stroke, style.opacity).value_or(ink);
         const auto plain_underline = [&](const Line& line) {
             const double below = line.box.m_min.y + style.dpi;
-            const auto at = [&](double across) { return ON_3dPoint{shifted(origin, anchor.angle, {across, below})}; };
+            const auto at = [&](double across) { return ON_3dPoint{shifted(origin, anchor.angle, ON_2dVector{across, below})}; };
             return ON_Line{at(line.box.m_min.x), at(line.box.m_max.x)};
         };
         auto underlines = run.lines | std::views::filter(&Line::refused) | std::views::transform(plain_underline);
