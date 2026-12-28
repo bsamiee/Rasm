@@ -11,7 +11,7 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.UI.TabbedPanel;
 using Rasm.Grasshopper.Canvases;
-using Rasm.Grasshopper.Workspace;
+using Rasm.Grasshopper.PlugIns;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;

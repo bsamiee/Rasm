@@ -1,0 +1,102 @@
+using Grasshopper2.Doc;
+using Grasshopper2.Framework;
+using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Files;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.PlugIns;
+using Rasm.Traversals;
+using Rhino;
+
+namespace Rasm.Grasshopper.PlugIns;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum Installation { Permanent, Fleeting }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Readiness {
+    public static HostEvent<LoadState> Changed { get; } = HostEvent
+        .Of<EventHandler, LoadState>(static handler => PluginServer.LoadStateChanged += handler, static handler => PluginServer.LoadStateChanged -= handler,
+            static deliver => (_, _) => deliver(PluginServer.LoadState));
+
+    public static IO<bool> Attainable(LoadState stage)
+        => IO.lift(() => Conversions.Known(stage).Map(static known => known <= LoadState.Plugins || !RhinoApp.IsRunningHeadless));
+
+    public static IO<Unit> Reached(LoadState stage)
+        => from requested in IO.lift(() => Conversions.Known(stage))
+           from current in IO.lift(static () => PluginServer.LoadState)
+           from reached in current >= requested
+               ? unitIO
+               : Attainable(requested).Bind(attainable => attainable
+                   ? Await(requested)
+                   : IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, (requested, current))))
+           select unit;
+
+    private static IO<Unit> Await(LoadState requested)
+        => (from signal in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+            from watched in Changed.Subscribe(state => ignore(state >= requested && signal.TrySetResult()))
+            from start in IO.lift(() => requested <= LoadState.Plugins && PluginServer.LoadState < requested && !PluginServer.IsLoading).OnMainThread
+            from loaded in when(start,
+                from unloaded in IO.lift(static () => PluginServer.LoadState is LoadState.None)
+                from booted in when(unloaded, InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId, new LoadOptions()).Map(unit)).As()
+                from result in IO.lift(PluginServer.LoadAllScopedPlugins)
+                from ready in IO.lift(() => Fault.Unless(PluginServer.LoadState >= requested, RhinoReason.Unavailable, (requested, PluginServer.LoadState, result)))
+                select unit).As().OnMainThread
+            from done in IO.lift(() => PluginServer.LoadState >= requested)
+            from reached in unless(done, Session.Waited(token => signal.Task.WaitAsync(token).ToUnit())).As()
+            select unit).Bracket();
+}
+
+public static class PluginRestore {
+    public static bool Available => PackageRestore.Available;
+
+    public static IO<PluginRequirements> Required(GrasshopperSource source)
+        => source.Stored().Bind(stored => stored.Match(
+            Some: static file => IO.lift(() => Fault.Unless(File.Exists(file.Path), RhinoReason.Missing, file.Path)
+                .Map(_ => PluginRequirements.FromFile(file.Path))),
+            None: () => source.Open(new Opening()).Bind(static document => Required(document)).Bracket()));
+
+    public static IO<PluginRequirements> Required(Document document, FileContents contents = FileContents.All)
+        => IO.lift(() => PluginRequirements.FromDocument(document, contents.HasFlag(FileContents.SelectedObjects))).OnMainThread;
+
+    public static IO<PackageOffer> Offered(PluginRequirement requirement)
+        => Session.Waited(token => Task.Run(() => PackageRestore.Offer(requirement), token));
+
+    public static IO<(Seq<Fin<RestoreReport>> Packages, int Objects)> Restore(
+        Document document,
+        Installation installation = Installation.Permanent,
+        Option<IProgress<string>> log = default)
+        => from required in Required(document)
+           from packages in Restore(required, installation, log)
+           from restored in DocumentEdit.Exclusive(document, IO.lift(() => document.Methods.RestorePlaceholders()).OnMainThread.Uninterrupted)
+           select (packages, restored);
+
+    public static IO<Seq<Fin<RestoreReport>>> Restore(
+        PluginRequirements requirements,
+        Installation installation = Installation.Permanent,
+        Option<IProgress<string>> log = default)
+        => from mode in IO.lift(() => Conversions.Known(installation))
+           from intact in IO.lift(() => Intact(requirements))
+           from reports in requirements.Restorable.MapM(requirement =>
+               Restored(requirement, mode is Installation.Fleeting, log).Map<Fin<RestoreReport>>(static report => report)
+                   | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<RestoreReport>(error))))
+           select reports;
+
+    public static Fin<Seq<RestoreReport>> Settled(Seq<Fin<RestoreReport>> reports) => reports.Traverse(identity).As();
+
+    private static Fin<Unit> Intact(PluginRequirements requirements)
+        => toSeq(requirements.Missing).Filter(static requirement => requirement.Core) switch {
+            { IsEmpty: true } => unit,
+            var damaged => Error.Many(damaged.Map<Error>(static requirement => Fault.Of(RhinoReason.Unavailable, (requirement.Id, requirement.Name, requirement.Version)))),
+        };
+
+    private static IO<RestoreReport> Restored(PluginRequirement requirement, bool fleeting, Option<IProgress<string>> log)
+        => from offer in Offered(requirement)
+           from available in IO.lift(() => Fault.Unless(offer.IsAvailable, RhinoReason.Unavailable, (requirement.Id, offer.PackageName, offer.Obstacle)))
+           from report in Session.Waited(token => Task.Run(() => PackageRestore.Restore(offer, fleeting, log.ValueUnsafe()), token))
+           from restored in IO.lift(() => Fault.Unless(report.Success, RhinoReason.Unavailable, (requirement.Id, report.Outcome, report.Detail)).Map(_ => report))
+           select restored;
+}

@@ -3,9 +3,7 @@ using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
-using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
-using Rasm.Grasshopper.Ports;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 
 namespace Rasm.Grasshopper.Components;

@@ -8,6 +8,8 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Solutions;
+using Rasm.Grasshopper.Tests.Components;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
@@ -31,7 +33,7 @@ public sealed class WireTests {
             from connected in DocumentEdit.Apply(graph.Document, ("Wire", "Stock"), new DocumentEdit.Wire(new WireEdit.Connect(stock, first)))
             from sorted in DocumentEdit.Apply(graph.Document, ("Reverse", "Inputs"),
                 new DocumentEdit.Sides(graph.Component, new SideEdit.Order(Side.Input, port => port == second ? -1 : 1)))
-            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.Same(second, ports.Input(0));
                 Assert.True(Definition.Wired(stock, ports.Input(1)));
@@ -42,7 +44,7 @@ public sealed class WireTests {
                 Assert.Same(first, ports.Input(1));
             }).OnMainThread
             from disconnected in DocumentEdit.Apply(graph.Document, ("Cut", "Stock"), new DocumentEdit.Wire(new WireEdit.Disconnect(stock, first)))
-            from fallback in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from fallback in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from restored in IO.lift(() => Assert.Equal(29d, Assert.Single(Definition.Output<double>(graph.Component).AllItems)))
             select unit).Bracket());
 
@@ -99,7 +101,7 @@ public sealed class WireTests {
                 new DocumentEdit.Wire(new WireEdit.Connect(source, relay)), new DocumentEdit.Wire(new WireEdit.Connect(relay, input)))
             from changed in DocumentEdit.Apply(graph.Document, ("Retype", "Stock"), new DocumentEdit.Wire(new WireEdit.Retype(relay)))
             let typed = Assert.IsType<IParameter<double>>(Assert.Single(changed.Placed), exactMatch: false)
-            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.Equal("stock", typed.UserName);
                 Assert.Equal(18d, Assert.Single(Definition.Output<double>(graph.Component).AllItems));
@@ -110,7 +112,7 @@ public sealed class WireTests {
                 Assert.True(Definition.Wired(original, input));
                 graph.Document.Undo.Redo();
             }).OnMainThread
-            from again in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from again in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from result in IO.lift(() => Assert.Equal(18d, Assert.Single(Definition.Output<double>(graph.Component).AllItems)))
             select unit).Bracket());
 

@@ -10,6 +10,8 @@ using Grasshopper2.SpecialObjects;
 using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Solutions;
+using Rasm.Grasshopper.Tests.Components;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -171,7 +173,7 @@ public sealed class HistoryTests {
                     return (new PersistentDataAction(input, Guid.NewGuid()),
                         IO.lift(() => ignore(input.PersistentDataWeak = Garden.TreeFromList([19d]))) >> RhinoHost.CancelBeforeResume(source));
                 })).RunAsync(source.Token)).Try().Run().As()
-            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             select (cancelled, Assert.Single(Definition.Output<double>(graph.Component).AllItems), graph.Document.Undo.CentralUndoSequence.Count())).Bracket());
         Assert.True(failure.RequireFailure().Single<Error>().Is(Errors.Cancelled));
         Assert.Equal((14d, 0), (difference, history));

@@ -13,10 +13,9 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
 using Grasshopper2.Undo;
-using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
-using Rasm.Grasshopper.Ports;
+using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -157,7 +156,7 @@ internal sealed class ComponentHost {
 
     private ComponentRun Opened(Solution solution, EnvIO environment) {
         Option<PoseFrame> pose = _pose.Value.Filter(sample => sample.Holds(solution.Document));
-        (Option<AnimationFrame> frame, Option<RhinoDoc> model) = Solutions.TryContext(solution, out (RhinoDoc? Model, AnimationFrame? Frame) context)
+        (Option<AnimationFrame> frame, Option<RhinoDoc> model) = DocumentSolutions.TryContext(solution, out (RhinoDoc? Model, AnimationFrame? Frame) context)
             ? (Optional(context.Frame), Optional(context.Model))
             : Animations.NativeFrame(solution.Document).Match(
                 Some: static sample => (Some(sample.Frame), sample.Model.Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))),

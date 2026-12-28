@@ -7,9 +7,7 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Types;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
-using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
-using Rasm.Grasshopper.Types;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Parameters;
