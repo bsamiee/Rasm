@@ -71,7 +71,7 @@ public sealed record PictureAppearance {
     private static unsafe Appearance_color[] Gathered(Appearance_color[] colors) {
         Appearance_color* held = stackalloc Appearance_color[2 * appearance_most_colors];
         fixed (Appearance_color* stated = colors)
-            return new ReadOnlySpan<Appearance_color>(held, appearance_ranked(held, appearance_gathered(stated, colors.Length, held, held + appearance_most_colors))).ToArray();
+            return new ReadOnlySpan<Appearance_color>(held, appearance_gathered(stated, colors.Length, held, held + appearance_most_colors)).ToArray();
     }
 }
 

@@ -18,7 +18,6 @@ using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.FileIO;
-using static Rasm.Traversals.Effects;
 
 namespace Rasm.Grasshopper.Documents;
 

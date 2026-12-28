@@ -64,7 +64,7 @@ public sealed record MaterialMaps {
 
     public static Fin<MaterialMaps> Of(MaterialValues values, Seq<PropertyPlane> planes = default) {
         Seq<PropertyPlane> held = planes.Strict();
-        return from unique in Fault.Unless(held.Map(static plane => plane.Property).Distinct().Count == held.Count, ImagingReason.Repeated, held.Map(static plane => plane.Channel.Name))
+        return from unique in Fault.Unless(held.Map(static plane => plane.Property).Distinct().Count == held.Count, ImagingReason.Repeated, held.Map(static plane => plane.Property.Title))
                from aligned in Fault.Unless(held.Map(static plane => (plane.Window, plane.Extent)).Distinct().Count <= 1, ImagingReason.Mismatch, held.Map(static plane => plane.Window))
                from maps in held.Head.Match(
                    Some: first => Even(values, first.Extent, first.Window, new MapPlacement.Tile()).Holding(values, held),
