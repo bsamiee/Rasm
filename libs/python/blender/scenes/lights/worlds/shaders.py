@@ -94,4 +94,4 @@ def world_graph(environment: Environment) -> Outcome[Graph]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["shaders", "world_graph"]
+__all__ = ["shaders"]

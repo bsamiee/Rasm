@@ -266,4 +266,4 @@ SUN_SETTINGS: Final[Attachment[SunSetup]] = Attachment(key="sun", form=SunSetup,
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SUN_SETTINGS", "SceneSun", "SunSetup", "Timing", "place_from_settings", "sun_place", "sun_remove", "sun_sync"]
+__all__ = ["SUN_SETTINGS", "SceneSun", "sun_place", "sun_remove"]

@@ -10,6 +10,7 @@ from mathutils import Matrix
 from rasm.datablocks.rna.definitions import redeclared
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import write
 from rasm.lighting_design.rigs.emitters import Area, Point, Spot, Sun
 from rasm.lighting_design.rigs.placement import PlacedLight
 from rasm.nodes.expressions.values import Expr, Input
@@ -90,4 +91,4 @@ def apply_ies(light: bpy.types.Light, profile: str | None, namespace: str, /, *,
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["TEMPERATURE", "apply_ies", "write_light"]
+__all__ = ["write_light"]

@@ -141,4 +141,4 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Finished]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["MeshLight", "MeshLights"]
+__all__ = ["MeshLights"]

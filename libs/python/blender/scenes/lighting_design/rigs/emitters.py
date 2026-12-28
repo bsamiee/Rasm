@@ -151,4 +151,4 @@ def _panel_flux(panel: Area, half: float, /) -> float:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AmbientLight", "Angle", "AngularSize", "Area", "Card", "Emitter", "Light", "LightRole", "Point", "Radii", "Spot", "Sun"]
+__all__ = ["AmbientLight", "Angle", "AngularSize", "Area", "Card", "Emitter", "Light", "LightRole", "Point", "Spot", "Sun"]
