@@ -1,7 +1,6 @@
 """Project a set of textures into an OpenPBR or Principled surface."""
 
 from collections.abc import Callable, Iterable, Mapping
-from enum import StrEnum
 from functools import reduce
 from itertools import groupby
 from math import copysign
@@ -27,13 +26,6 @@ from rasm.textures.materials.channels import map_kinds, MapKind
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class TextureProjection(StrEnum):
-    """Image projection valued by the Texture Coordinate output it reads."""
-
-    FLAT = "UV"
-    BOX = "Object"
-
-
 class DisplacementMap(msgspec.Struct, frozen=True, kw_only=True):
     """Height map scale and map value at undisplaced surface."""
 
@@ -47,7 +39,7 @@ class Textured(Case, frozen=True, kw_only=True):
     ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="textured", persistence=Persistence.USED, single=False)
     maps: Mapping[MapKind, str] = msgspec.field(default_factory=dict)
     openpbr: bool = True
-    projection: TextureProjection = TextureProjection.FLAT
+    projection: Literal["FLAT", "BOX"] = "FLAT"
     projection_blend: Unit = 0.0
     uv_map: str = ""
     repeat: tuple[Finite, Finite] = (1.0, 1.0)
@@ -99,7 +91,7 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
         channel: Component | None = "Alpha" if member is MapKind.ALPHA and setup.opacity_channel == "Alpha" else component
         return image[channel] if channel is not None else image
 
-    if setup.projection is TextureProjection.FLAT:
+    if setup.projection == "FLAT":
         uv, _ = uv_frame(setup.uv_map)
         coordinates = uv if setup.repeat == (1.0, 1.0) else vector("MULTIPLY", uv, (*setup.repeat, 1.0))
 
@@ -112,7 +104,7 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
 
         return flat
 
-    position = Expr.of(bpy.types.ShaderNodeTexCoord, socket=setup.projection.value, socket_type=bpy.types.NodeSocketVector)
+    position = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector)
     geometry = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Normal", socket_type=bpy.types.NodeSocketVector)
     normal = shading_vector(geometry, vector_type="NORMAL", to="OBJECT")
     x, y, z = map(abs, (normal["X"], normal["Y"], normal["Z"]))
@@ -157,4 +149,4 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DisplacementMap", "TextureProjection", "Textured"]
+__all__ = ["DisplacementMap", "Textured"]

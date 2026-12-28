@@ -13,12 +13,12 @@ from rasm.addons.addon import Addon
 from rasm.addons.operators.file_browser import OpenFiles
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult, Report
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.materials.overrides import material
 from rasm.materials.slots import ACTIVE_OBJECT, assign_material
-from rasm.materials.texture_maps.sets import DisplacementMap, Textured, TextureProjection
+from rasm.materials.texture_maps.sets import DisplacementMap, Textured
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.names import label
 from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -33,7 +33,12 @@ class TextureImport(bpy.types.PropertyGroup):
 
     openpbr: Annotated[bool, bpy.props.BoolProperty(name="OpenPBR", description="Use OpenPBR shading and native map values in place of Principled BSDF", default=True)]
     projection: Annotated[
-        str, bpy.props.EnumProperty(name="Projection", items=enum_items((mode.name, label(mode.name.lower()), mode.value) for mode in TextureProjection), default=TextureProjection.FLAT.name)
+        str,
+        bpy.props.EnumProperty(
+            name="Projection",
+            items=enum_items(item for item in Descriptor.of(bpy.types.ShaderNodeTexImage, ("projection",), bpy.types.EnumProperty).prop.enum_items if item.identifier in {"FLAT", "BOX"}),
+            default="FLAT",
+        ),
     ]
     projection_blend: Annotated[float, bpy.props.FloatProperty(name="Box Blend", min=0.0, max=1.0, subtype="FACTOR")]
     uv_map: Annotated[str, bpy.props.StringProperty(name="UV Map", description="UV layer used by image sampling and tangent normals")]
@@ -50,8 +55,8 @@ class TextureImport(bpy.types.PropertyGroup):
 def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, setup: TextureImport, _addon: Addon, /) -> None:
     layout.prop(setup, "openpbr")
     layout.prop(setup, "projection")
-    match TextureProjection[setup.projection], context.active_object:
-        case TextureProjection.BOX, _:
+    match setup.projection, context.active_object:
+        case "BOX", _:
             layout.prop(setup, "projection_blend")
         case _, bpy.types.Object(data=bpy.types.Mesh() as mesh):
             layout.prop_search(setup, "uv_map", mesh, "uv_layers")
@@ -78,7 +83,7 @@ def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
         setup = msgspec.structs.replace(
             setup,
             openpbr=form.openpbr,
-            projection=TextureProjection[form.projection],
+            projection="BOX" if form.projection == "BOX" else "FLAT",
             projection_blend=form.projection_blend,
             uv_map=form.uv_map,
             repeat=(form.repeat[0], form.repeat[1]),
