@@ -295,7 +295,9 @@ internal sealed class Walk(IObjectTypeShape shape, Option<StateShape> known) : T
         Option<T> Seeded() => declared.Bind(static read => read())
             || makers.Choose(static make => make.Made(make.Arguments.Map(static _ => Option<object>.None)).ToOption()).Head;
 
-        Option<StateMember> Find(Key key) => properties.Find(key).Map(property => members.GetOrAdd(key, Open, property).Value);
+        Option<StateMember> Find(Key key) => properties.Find(key).Map(property =>
+            members.GetOrAdd<(IPropertyShape Property, Func<Key, IPropertyShape, Lazy<StateMember>> Open)>(
+                key, static (named, state) => state.Open(named, state.Property), (property, Open)).Value);
 
         Lazy<StateMember> Open(Key named, IPropertyShape property)
             => new(() => Member(named, property.Name, property.PropertyType, Some(property), makers.Bind(static make => make.Arguments).Filter(argument => argument.Reads(property))));
