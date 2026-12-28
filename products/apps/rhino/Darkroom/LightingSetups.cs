@@ -66,7 +66,7 @@ internal static class LightingSetups {
                            select kept),
         ("Random", from held in GradeCommands.Chosen(run.Document, "Reference.Distribution", LightRigDistribution.Presets, static preset => preset.Title)
                    from seed in Counted(run.Document, "Reference.Seed", int.MaxValue, 0)
-                   from kept in Added(run.Document, $"{held.Title} {seed}", held.Value.Drawn((uint)seed))
+                   from kept in Added(run.Document, string.Create(LocalText.Culture, $"{held.Title} {seed}"), held.Value.Drawn((uint)seed))
                    select kept),
         ("Import", from file in Setup(run.Document, FileChoice.Open, "Reference.Import")
                    from place in Placed(run.Document)

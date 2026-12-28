@@ -130,7 +130,7 @@ internal static class SceneLighting {
                 from after in Lights.Read(doc)
                 from focused in Focus(doc, after.Map(static light => light.Id).Find(id => !before.Contains(id)))
                 select unit)).Strict())),
-        ("Setup", static doc => LightingSetups.Offered(doc).Map(setups => setups.Filter(static row => row.Setup.Lights.Map(static lights => !lights.IsEmpty).IfFail(false))
+        ("Setup", static doc => LightingSetups.Offered(doc).Map(setups => setups.Filter(static row => row.Setup.Lights.Map(static lights => !lights.IsEmpty).IfFail(alternative: false))
             .Map(row => new Addition(row.Title, side => IO.lift(row.On(side).Lights).Bind(lights => Rigged(doc, lights))) { Terms = row.Terms, Sided = true }).Strict())),
         ("Match", static doc => LightingSetups.Offered(doc).Map(setups => setups
             .Filter(static row => row.Setup.Cards.IsEmpty && (row.Own || row.Setup.KeepsColor is not 0f || row.Setup.KeepsFill is not 0f)).Map(row => new Addition(row.Title, _ =>
