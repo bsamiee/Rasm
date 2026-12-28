@@ -74,6 +74,33 @@ package struct FieldMeasurement: Equatable, Sendable {
     }
 }
 
+@safe package final class FieldNodes: @unchecked Sendable {
+    @safe package struct List {
+        @unsafe package let first: UnsafePointer<field_node>?
+        package let count: Int
+
+        @unsafe fileprivate init(_ nodes: [field_node], in arena: RecordArena) {
+            unsafe first = arena.list(nodes).map { first in unsafe UnsafePointer(first) }
+            count = nodes.count
+        }
+    }
+
+    package let fields: List
+    package let lists: [List]
+    private let writer: RecordWriter
+
+    package init(_ lists: [[(type: UInt32, record: AuthoredRecord)]], under conditions: FieldConditions = .init(), types: FieldTypes = .shared) throws(FieldRefusal) {
+        let records = lists.flatMap { list in list.map { entry in entry.record } }
+        let order = conditions.order(of: records.flatMap(\.reads))
+        let writer = RecordWriter(numbers: AuthoredRecord.numbered(order), pictures: OrderedSet(order.flatMap { field in conditions.record(of: field).pictures } + records.flatMap(\.pictures)))
+        fields = try unsafe List(writer.nodes(of: order, under: conditions, types: types), in: writer.arena)
+        self.lists = unsafe lists.map { list in unsafe List(list.map { entry in unsafe writer.node(entry.record, type: entry.type) }, in: writer.arena) }
+        self.writer = writer
+    }
+
+    @unsafe package func picture(in slot: field_picture_slot) -> FieldPicture? { unsafe writer.picture(in: slot) }
+}
+
 package struct LoweredRecord: Equatable, Sendable {
     package let heading: Data
     package let bytes: Data
@@ -116,14 +143,7 @@ extension AuthoredRecord {
         let order = conditions.order(of: controls.map(\.following.field) + results)
         let records = order.map(conditions.record(of:))
         let writer = RecordWriter(numbers: Self.numbered(order), pictures: OrderedSet(records.flatMap(\.pictures) + pictures))
-        let nodes = try unsafe zip(order, records).map { field, record throws(FieldRefusal) in
-            switch types.number(of: record) {
-            case let type?:
-                unsafe field_node(
-                    type: type, control_count: UInt32(record.controls.count), record: writer.written(record, numbers: writer.numbers), controls: writer.arena.list(writer.controls(record.controls)))
-            case nil: throw FieldRefusal(cause: .type, field: field, reason: 0, entry: 0, part: 0)
-            }
-        }
+        let nodes = try unsafe writer.nodes(of: order, under: conditions, types: types)
         let measurements = unsafe conditions.measurements.compactMap { measurement in
             unsafe writer.numbers[measurement.field].map { number in
                 unsafe field_measurement(field: number, measure: measurement.measure, distribution: writer.arena.copy(measurement.distribution).assumingMemoryBound(to: field_distribution.self))
@@ -157,7 +177,7 @@ extension AuthoredRecord {
             isMoving: lowered.moving != 0, readsContent: lowered.content != 0 || pictures.contains { picture in picture.source == .content })
     }
 
-    private static func numbered(_ fields: OrderedSet<Field>) -> [Field: UInt32] { Dictionary(uniqueKeysWithValues: zip(fields, UInt32(1)...)) }
+    fileprivate static func numbered(_ fields: OrderedSet<Field>) -> [Field: UInt32] { Dictionary(uniqueKeysWithValues: zip(fields, UInt32(1)...)) }
 
     @unsafe private func lists(in record: UnsafeMutableRawPointer) -> [field_list] {
         unsafe members.compactMap { member in
@@ -219,6 +239,20 @@ private struct RecordWriter {
                 response: field_response(knots: rows, blend: response.blend, measure: response.measure), field: numbers[following.field] ?? 0, lane: following.lane, reach: following.reach,
                 offset: UInt32(control.offset), lanes: UInt32(control.lanes), scalar: control.scalar, rows: control.row.map { row in UInt32(row.list + 1) } ?? 0,
                 row: control.row.map { row in UInt32(row.index) } ?? 0)
+        }
+    }
+
+    @unsafe func node(_ record: AuthoredRecord, type: UInt32) -> field_node {
+        unsafe field_node(type: type, control_count: UInt32(record.controls.count), record: written(record, numbers: numbers), controls: arena.list(controls(record.controls)))
+    }
+
+    @unsafe func nodes(of order: OrderedSet<Field>, under conditions: FieldConditions, types: FieldTypes) throws(FieldRefusal) -> [field_node] {
+        try unsafe order.map { field throws(FieldRefusal) in
+            let record = conditions.record(of: field)
+            switch types.number(of: record) {
+            case let type?: return unsafe node(record, type: type)
+            case nil: throw FieldRefusal(cause: .type, field: field, reason: 0, entry: 0, part: 0)
+            }
         }
     }
 
