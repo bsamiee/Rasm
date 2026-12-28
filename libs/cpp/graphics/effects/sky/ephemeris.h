@@ -19,7 +19,7 @@ typedef struct effect_sky_place {
     float latitude PARAMETER(parameter_unit_radian, -1.5707964F, 1.5707964F, "North of the equator above 0");
     float longitude PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "East of Greenwich above 0");
     float elevation PARAMETER(parameter_unit_meter, -500.0F, 10000.0F, "Height of the ground above sea level");
-    float north PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Way north lies in the scene, turned from -z toward x");
+    float north PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Way north lies in the scene, turned from -z toward x") USUAL(-3.1415927F, 3.1415927F);
     float pressure PARAMETER(parameter_unit_pascal, 0.0F, 110000.0F, "Pressure of the air there, which lifts what stands near the horizon. 0 for none") USUAL(60000.0F, 103000.0F);
     float temperature PARAMETER(parameter_unit_kelvin, 150.0F, 350.0F, "Temperature of that air") USUAL(250.0F, 315.0F);
     float delay PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time the turning Earth has fallen behind even time. 69.2 since 2017, 10600 in the year 0") USUAL(0.0F, 100.0F);

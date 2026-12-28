@@ -26,7 +26,7 @@ typedef struct SUBJECT(age) shading_climate {
     float rain_days PARAMETER(parameter_unit_one, 0.0F, 366.0F, "Days a year that bring 1 mm or more, each taken as one storm") USUAL(10.0F, 200.0F);
     float rain_rate PARAMETER(parameter_unit_millimeter_per_hour, 0.01F, 500.0F, "Mean rate while it rains. The rain of a year over it gives the hours of rain") USUAL(0.8F, 5.0F);
     float rain_wind PARAMETER(parameter_unit_meter_per_second, 0.0F, 50.0F, "Mean speed of the wind 10 m above the ground while it rains") USUAL(1.0F, 10.0F);
-    float rain_bearing PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Where that wind comes from, clockwise from north, which decides the wall that gets wet and the side snow drifts to");
+    float rain_bearing PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Where that wind comes from, clockwise from north, which decides the wall that gets wet and the side snow drifts to") USUAL(-3.1415927F, 3.1415927F);
     float rain_constancy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far it keeps to that bearing, as the length of the mean of all its directions, 0 from every side alike") USUAL(0.2F, 0.6F);
     float sunshine PARAMETER(parameter_unit_one, 0.0F, 8784.0F, "Hours of bright sunshine in a year") USUAL(1200.0F, 3600.0F);
     float sunshine_season PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Midsummer over the mean, as a share of it");

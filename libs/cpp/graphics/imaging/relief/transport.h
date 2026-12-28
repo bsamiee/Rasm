@@ -15,7 +15,7 @@ typedef struct Relief_downslope {
 } Relief_downslope;
 
 typedef struct Relief_transport {
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn from the flow, a quarter turn following contours");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn from the flow, a quarter turn following contours") USUAL(-3.1415927F, 3.1415927F);
     float distance PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Path followed where the flow has length 1, negative to carry against it") USUAL(0.001F, 0.5F);
     float decay PARAMETER(parameter_unit_meter, 0.0F, 1.0e6F, "Distance over which a load falls to 1/e") USUAL(0.001F, 1.0F);
     uint32_t steps PARAMETER(parameter_unit_one, 1, relief_steps, "Samples along the path") USUAL(8, 32);

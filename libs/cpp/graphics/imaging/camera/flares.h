@@ -84,7 +84,7 @@ typedef struct SUBJECT(light) imaging_flare_answer {
     packed_float2 range LANES("start", "whole") PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Measures at which the answer starts and is whole, in either order") USUAL(-1.0F, 1.0F);
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on its red, green and blue light by then, 0 to fade it out") USUAL(0.0F, 2.0F);
     float size PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on its size by then") USUAL(0.0F, 4.0F);
-    float turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn it has made by then");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn it has made by then") USUAL(-3.1415927F, 3.1415927F);
 } imaging_flare_answer;
 
 typedef struct SUBJECT(light) imaging_flare_element {
@@ -116,7 +116,7 @@ typedef struct SUBJECT(light) imaging_flare_element {
         USUAL(0.0F, 8.0F);
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which a streak narrows to a point at its ends");
     float lamps PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Widths of the lamp a streak is wider by, 1 as a cylinder draws it") USUAL(0.0F, 2.0F);
-    float turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Direction of a streak or of the first spike of a star, clockwise from the right");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of a streak or of the first spike of a star, clockwise from the right") USUAL(-3.1415927F, 3.1415927F);
     uint32_t spikes MEANING("Spikes of a star, 0 for those the opening gives");
     float rays PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Rays of dust around a whole turn of a star") USUAL(0.0F, 100.0F);
     float sharpness PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Power on spikes and rays, which thins them") USUAL(0.5F, 20.0F);

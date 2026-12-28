@@ -115,7 +115,7 @@ typedef struct SUBJECT(form) effect_population_layer {
     metal_population_parameters population MEANING("Elements over the picture and the clusters more of them gather in, in short sides of it from its middle");
     population_sprite sprite MEANING("How each is drawn. The picture gives the frame, the extent and the places over it");
     float turn PARAMETER(
-        parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the elements, their clusters and the way they move about the middle of the picture. The opening of a lens stays upright");
+        parameter_unit_radian, -INFINITY, INFINITY, "Turn of the elements, their clusters and the way they move about the middle of the picture. The opening of a lens stays upright") USUAL(-3.1415927F, 3.1415927F);
     uint32_t reserved;
 } effect_population_layer;
 

@@ -33,7 +33,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_foam_role : 
 typedef struct SUBJECT(motion) simulation_ocean_swell {
     float height PARAMETER(parameter_unit_meter, 0.0F, 30.0F, "Mean height of the highest third of its waves") USUAL(0.2F, 5.0F);
     float period PARAMETER(parameter_unit_second, 0.5F, 60.0F, "Time between its crests") USUAL(6.0F, 18.0F);
-    float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Way it runs, from x toward z");
+    float heading PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Way it runs, from x toward z") USUAL(-3.1415927F, 3.1415927F);
     float spread PARAMETER(parameter_unit_radian, 0.01F, 3.1416F, "Deviation of its directions") USUAL(0.05F, 0.4F);
     float irregularity PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Deviation of its periods over their mean. Little of it gives long even sets") USUAL(0.03F, 0.15F);
 } simulation_ocean_swell;

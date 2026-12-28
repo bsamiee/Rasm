@@ -32,7 +32,7 @@ typedef struct SUBJECT(pattern) shading_symmetry {
     uint32_t turns PARAMETER(
         parameter_unit_one, 1, shading_symmetry_turns, "Turns about the origin that bring the pattern onto itself: 1, 2, 3, 4 or 6 where it repeats across a plane, any number in a rosette");
     uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 where a reflection brings it onto itself too");
-    float axis PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the line it is reflected in");
+    float axis PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the line it is reflected in") USUAL(-3.1415927F, 3.1415927F);
     packed_float2 glide PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shares of both steps of the pattern a reflection also moves it by");
     uint32_t reversing PARAMETER(parameter_unit_one, 0, 15, "Sum of the moves that change over with under, or one color with the other: 1 a turn, 2 the reflection, 4 the first step, 8 the second");
 } shading_symmetry;
