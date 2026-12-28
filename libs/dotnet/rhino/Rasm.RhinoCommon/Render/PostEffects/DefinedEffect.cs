@@ -4,10 +4,10 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
+using Foundation;
 using Metal;
 using ObjCRuntime;
 using Rasm.Editing;
-using Rasm.Metal;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
@@ -138,8 +138,17 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
            from target in use(IO.lift(() => Pipelines.Texture(write)))
            from guides in Guides(pipeline, standards, static (opened, _) => use(IO.lift(() => Pipelines.Texture(opened))))
            from buffer in Scopes.Acquired(gpu(state, frame, new(source, target, guides, custom, fills)))
-           from completed in buffer.Traverse(static held => MetalRenderer.Completed(held).Uninterrupted).As()
+           from completed in IO.lift(() => buffer.Traverse(Finished).As())
            select buffer.IsSome;
+
+    [SupportedOSPlatform("macos")]
+    private static Fin<Unit> Finished(IMTLCommandBuffer command) {
+        using NSAutoreleasePool pool = new();
+        ignore(command.Status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued ? fun(command.Commit)() : unit);
+        command.WaitUntilCompleted();
+        return Fault.Unless(command.Status is MTLCommandBufferStatus.Completed, RhinoReason.Unfinished,
+            (typeof(TSelf), command.Status, Optional(command.Error).Map(static error => error.LocalizedDescription)));
+    }
 
     private static IO<HashMap<Guid, T>> Guides<TChannel, T>(PostEffectPipeline pipeline, Seq<TChannel> channels, Func<PostEffectChannel, TChannel, IO<T>> read)
         where TChannel : RenderChannel {
@@ -287,9 +296,9 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
             Read,
             Edited.Feed,
             commit => from values in Read
-                             from next in IO.lift(values.Traverse(commit.Change).As())
-                             from written in next.Head.Traverse(value => Calls.Accepted(() => SetParameter(EffectList.StateParameter, _definition.Encoded(value)))).As()
-                             select unit);
+                      from next in IO.lift(values.Traverse(commit.Change).As())
+                      from written in next.Head.Traverse(value => Calls.Accepted(() => SetParameter(EffectList.StateParameter, _definition.Encoded(value)))).As()
+                      select unit);
 
     // --- [IDENTITY]
 

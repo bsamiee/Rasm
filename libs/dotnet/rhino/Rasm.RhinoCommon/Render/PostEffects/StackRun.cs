@@ -96,7 +96,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                Guides = toHashMap(needs.RequestedGuides.Filter(role => held.Exists(kept => kept == role))
                    .Map(role => (role, Windowed(role.Measured(new Picture.Guide(role), source, meters), source, size, Sampled(role), window)))),
            }, static (context, samples) => context with { Samples = samples })
-           select Position.Fold(started, static (entered, position) => position.Entered(entered));
+           from entered in IO.lift(Position.Fold(Fin.Succ(started), static (held, position) => held.Bind(context => position.Entered(context))))
+           select entered;
 
     private IO<HashMap<Guid, ushort>> Owned(Seq<Guid> owners)
         => owners.IsEmpty
@@ -175,7 +176,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
         IO<Option<IMTLCommandBuffer>> EncodedGraph(EffectGraph graph, Seq<GuideRole> held)
             => from renderer in Renderer.Match(Some: IO.pure, None: () => MetalRenderer.For(channels.Write.Device))
-               from buffer in renderer.Encode(frame.Position.Left(graph),
+               from left in IO.lift(frame.Position.Left(graph))
+               from buffer in renderer.Encode(left,
                    new FrameTextures(channels.Read, channels.Write, held.ToFrozenDictionary(static role => role, role => channels.Guides[role.Channel.Id])) {
                        Region = Conversions.Present(frame.Region.Size != frame.Extent, frame.Region),
                    },
