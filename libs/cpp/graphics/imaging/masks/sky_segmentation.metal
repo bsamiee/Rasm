@@ -363,7 +363,8 @@ struct Sky_mode {
     static_cast<void>(fold(Steps<sky_sweep_texels>(oriented.x == 0U ? length : 0U), 0.0F, [&](const uint step, const float carry) {
         const uint2 along(reverse ? length - 1U - step : step, oriented.y);
         const uint2 cell = across ? along : along.yx;
-        const float2 stored(mask.read(cell).r, reached.read(cell).r);
+        const float4 likely = mask.read(cell);
+        const float2 stored(likely.r, metal::is_null_texture(reached) ? likely.b : reached.read(cell).r);
         const auto [open, prior] = metal::select(float2(0.0F), stored, metal::isfinite(stored));
         const float next = metal::max(cell.y == 0U ? open : metal::min(prior, open), metal::min(carry * adjacent, open));
         output.write(float4(float3(next), 1.0F), cell);

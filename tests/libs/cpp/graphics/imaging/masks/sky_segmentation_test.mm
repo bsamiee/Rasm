@@ -2,8 +2,11 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 
 #include "metal/image.hpp"
+#include "metal/operation.hpp"
 
 extern "C" {
 #include "graphics/imaging/masks/sky_segmentation.h"
@@ -33,6 +36,21 @@ TEST_CASE("A matte tells a white sky from a white wall of the same color", "[gpu
             CHECK_THAT(key[0], Catch::Matchers::WithinAbs(expected, 1e-6));
         });
     });
+}
+
+TEST_CASE("A picture larger than the analysis gives its sky at full size", "[gpu][masks]") {
+    constexpr std::uint32_t width = 1400U;
+    constexpr std::uint32_t height = 1300U;
+    constexpr std::array sky{0.15F, 0.3F, 0.7F, 1.0F};
+    constexpr std::array ground{0.25F, 0.12F, 0.05F, 1.0F};
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{width, height};
+        const auto picture = stage.plane([=](std::uint32_t, std::uint32_t y) { return y < height / 2U ? sky : ground; });
+        const auto found = stage.picture(imaging_sky_plan, imaging_sky{.band = 0.14F, .retention = 0.5F}, imaging_sky_role_sky, {{.role = imaging_sky_role_picture, .object = picture}});
+        const auto at = [&](std::uint32_t x, std::uint32_t y) { return found[std::size_t{y} * width + x][0]; };
+        CHECK_THAT(at(700U, 300U), Catch::Matchers::WithinAbs(1.0, 1e-3));
+        CHECK_THAT(at(200U, 1000U), Catch::Matchers::WithinAbs(0.0, 1e-3));
+    }
 }
 
 }
