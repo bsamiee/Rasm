@@ -11,6 +11,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
         ${PROJECT_NAME}
         STATIC
         clock.mm
+        draws.mm
         encoding.mm
         operations.mm
         pipelines.mm
