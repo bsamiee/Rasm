@@ -14,7 +14,7 @@ import numpy
 from rasm.addons.addon import Addon
 from rasm.datablocks.ids.references import embedding_id, IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_items, EnumItem
+from rasm.datablocks.rna.enums import enum_items, EnumItem, items_or_none
 from rasm.datablocks.rna.structs import BpyStruct, property_at
 from rasm.records.faults import Outcome
 from rasm.records.iterables import reachable
@@ -23,6 +23,7 @@ from rasm.records.iterables import reachable
 
 type EnumRow = tuple[str, str, str] | tuple[str, str, str, int] | EnumItem | EnumItem[int] | None
 type UpdateCallback = Callable[[BpyStruct, bpy.types.Context], None]
+type ChoiceRow = tuple[str, str, str, int | Callable[[], int], int]
 
 
 class PropertyCallbacks[T: BpyStruct = BpyStruct](TypedDict, total=False):
@@ -200,6 +201,27 @@ def _callback_needs_hosting(callback: object, name: str, /) -> TypeGuard[Callabl
             return callable(callback)
 
 
+def shown_choice[T: BpyStruct](rows: Callable[[T], Iterable[ChoiceRow]], current: Callable[[T], str | None], pick: Callable[[T, str], object], /) -> PropertyCallbacks[T]:
+    """Return the callbacks of an enum over a choice kept elsewhere, both read and taken by the identifier of a row.
+
+    A row is an enum item whose picture can be a function, called where the enum draws and not where it is read. `current` names the row shown, none where it answers `None`.
+    `pick` runs while Blender sets the enum, so what a choice changes elsewhere goes through `scheduler.deferred`.
+    """
+
+    def items(owner: T, _context: bpy.types.Context | None) -> Iterable[EnumRow]:
+        return items_or_none(tuple((name, title, about, icon if isinstance(icon, int) else icon(), number) for name, title, about, icon, number in rows(owner)))
+
+    def shown(owner: T) -> int:
+        name = current(owner)
+        return next((number for held, *_, number in rows(owner) if held == name), 0)
+
+    def picked(owner: T, value: int) -> None:
+        for name in (held for held, *_, number in rows(owner) if number == value):
+            pick(owner, name)
+
+    return PropertyCallbacks[T](items=items, get=shown, set=picked)
+
+
 def is_stated(callbacks: object, /) -> TypeIs[Mapping[str, PropertyCallbacks[Never]]]:
     """Whether callbacks are stated by name, in place of a function or a scope that gives them."""
     return isinstance(callbacks, Mapping)
@@ -247,4 +269,4 @@ def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[IdReference[T],
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PropertyCallbacks", "UpdateCallback", "property_definitions", "reconciling", "redeclared"]
+__all__ = ["ChoiceRow", "PropertyCallbacks", "UpdateCallback", "property_definitions", "reconciling", "redeclared", "shown_choice"]

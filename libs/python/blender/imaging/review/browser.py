@@ -39,7 +39,7 @@ from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.image_editor import draw_masks, image_editors, show_image, shown_image
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.definitions import PropertyCallbacks
+from rasm.addons.settings.definitions import PropertyCallbacks, shown_choice
 from rasm.addons.theme import Color, display_color, Metrics
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.enums import enum_items, EnumItem, items_or_none
@@ -200,30 +200,25 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def browsing(self) -> Attachment[Browsing]:
         """Browser of each window manager, whose gallery picks a stored render."""
 
-        def chosen(addon: Addon) -> int:
-            return self.chosen(addon, bpy.context).map(lambda render: HISTORY[addon].item(render.key)).default_value(0)
+        def chosen(addon: Addon, _owner: Browsing) -> str | None:
+            return self.chosen(addon, bpy.context).map(lambda render: render.key.hex()).default_value(None)
 
-        def pick(addon: Addon, owner: Browsing, value: int) -> None:
-            history = HISTORY[addon]
-            owner.picked = next((render.key.hex() for render in history.stored.renders if history.item(render.key) == value), owner.picked)
-            owner.baseline = Baseline.STORED_RENDER.name
+        def pick(owner: Browsing, key: str) -> None:
+            owner.picked, owner.baseline = key, Baseline.STORED_RENDER.name
 
         def gallery(addon: Addon) -> Mapping[str, PropertyCallbacks[Browsing]]:
-            items = partial(self.listed, addon, lambda render: render.title)
-            return {"shown": PropertyCallbacks[Browsing](items=lambda _owner, _context: items(), get=lambda _owner: chosen(addon), set=partial(pick, addon))}
+            return {"shown": shown_choice(lambda _owner: self.listed(addon, lambda render: render.title), partial(chosen, addon), pick)}
 
         return Attachment(key="history", form=Browsing, owner=bpy.types.WindowManager, callbacks=gallery)
 
     @staticmethod
-    def listed(addon: Addon, name: Callable[[StoredRender], str]) -> tuple[EnumItem[int] | EnumItem, *tuple[EnumItem[int] | EnumItem, ...]]:
-        """Items of the stored renders newest first under their pictures, the `NONE` item while none is stored."""
+    def listed(addon: Addon, name: Callable[[StoredRender], str]) -> tuple[EnumItem[int], ...]:
+        """Items of the stored renders newest first under their pictures."""
         history, previews = HISTORY[addon], PREVIEWS[addon]
-        return items_or_none(
-            tuple(
-                (key, name(render), render.summary, previews.get(key).map(lambda preview: preview.icon_id).default_value(0), history.item(render.key))
-                for render in history.stored.renders
-                for key in (render.key.hex(),)
-            )
+        return tuple(
+            (key, name(render), render.summary, previews.get(key).map(lambda preview: preview.icon_id).default_value(0), history.item(render.key))
+            for render in history.stored.renders
+            for key in (render.key.hex(),)
         )
 
     def chosen(self, addon: Addon, context: bpy.types.Context) -> Outcome[StoredRender]:
@@ -556,7 +551,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             invoke=Popup.search(),
             icon="VIEWZOOM",
             options=frozenset(),
-            callbacks=lambda addon: {"render": PropertyCallbacks[Finding](items=lambda _owner, _context: self.listed(addon, lambda render: render.summary))},
+            callbacks=lambda addon: {"render": PropertyCallbacks[Finding](items=lambda _owner, _context: items_or_none(self.listed(addon, lambda render: render.summary)))},
         )
         return (
             (finding(self.find_render),),

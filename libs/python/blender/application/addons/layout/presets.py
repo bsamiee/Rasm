@@ -24,12 +24,11 @@ from rasm.addons.operators.operator import Call, Draw, Invoke, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.definitions import PropertyCallbacks
+from rasm.addons.settings.definitions import ChoiceRow, PropertyCallbacks, shown_choice
 from rasm.addons.settings.presets import file_label, Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import EnumItem, items_or_none
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
@@ -126,7 +125,7 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
         title = label(self.preset.key)
         return Menu(key=f"{self.preset.key}_presets", title=f"{title} Presets", description=f"Apply, add, or import {title.lower()} presets", items=(self, *items), search=True)
 
-    def gallery(self, tile: Callable[[Addon, bpy.types.Context | None, T], Option[int]], /) -> "PresetGallery[T]":
+    def gallery(self, tile: Callable[[Addon, bpy.types.Context, T], Option[int]], /) -> "PresetGallery[T]":
         """Returns the presets as preview icons, each under the icon `tile` returns."""
         return PresetGallery(self, tile)
 
@@ -253,7 +252,7 @@ class PresetGallery[T: msgspec.Struct]:
     """Presets as preview icons, a pick applying its preset."""
 
     presets: PresetList[T]
-    tile: Callable[[Addon, bpy.types.Context | None, T], Option[int]]
+    tile: Callable[[Addon, bpy.types.Context, T], Option[int]]
 
     @cached_property
     def _picked(self) -> Attachment[PickedPreset]:
@@ -261,16 +260,6 @@ class PresetGallery[T: msgspec.Struct]:
         definition = bpy.props.EnumProperty(name=label(key), description="Preset to apply", items=())
         form: type[PickedPreset] = type(f"Pick_{key}", (PickedPreset,), {"__doc__": f"{label(key)} preset the gallery shows", "__annotations__": {"preset": definition}})
         return Attachment(key=f"{key}_pick", form=form, owner=bpy.types.WindowManager, callbacks=self._picking)
-
-    def _items(self, addon: Addon, context: bpy.types.Context | None, /) -> tuple[EnumItem[int], ...]:
-        return tuple(
-            (stem, name, description, self.tile(addon, context, value).default_value(0), number)
-            for (stem, name, description, _, number), found, _ in self.presets.preset.entries(addon)
-            for value in found.to_option().to_list()
-        )
-
-    def _numbers(self, addon: Addon, /) -> Mapping[str, int]:
-        return {stem: number for (stem, _, _, _, number), found, _ in self.presets.preset.entries(addon) if found.is_ok()}
 
     @contextmanager
     def _picking(self, addon: Addon) -> Generator[Mapping[str, PropertyCallbacks[PickedPreset]]]:
@@ -280,17 +269,23 @@ class PresetGallery[T: msgspec.Struct]:
             answer = self.presets.preset.loaded(addon, stem).bind(partial(self.presets.apply, addon, bpy.context))
             return answer.map(lambda held: Some(title) if isinstance(held, Finished) else NOTHING)
 
-        def shown(owner: PickedPreset) -> int:
-            numbers = self._numbers(addon)
-            return numbers.get(owner.picked, next(iter(numbers.values()), 0))
+        def pictured(value: T) -> int:
+            return self.tile(addon, bpy.context, value).default_value(0)
 
-        def picked(owner: PickedPreset, value: int) -> None:
-            for stem in (stem for stem, number in self._numbers(addon).items() if number == value):
-                owner.picked = stem
-                deferred(stem)
+        def rows(_owner: PickedPreset) -> tuple[ChoiceRow, ...]:
+            entries = self.presets.preset.entries(addon)
+            return tuple((stem, name, about, partial(pictured, value), number) for (stem, name, about, _, number), found, _ in entries for value in found.to_option().to_list())
+
+        def current(owner: PickedPreset) -> str | None:
+            stems = tuple(stem for stem, *_ in rows(owner))
+            return owner.picked if owner.picked in stems else next(iter(stems), None)
+
+        def picked(owner: PickedPreset, stem: str) -> None:
+            owner.picked = stem
+            deferred(stem)
 
         with addon.scheduler.deferred(applied) as deferred:
-            yield {"preset": PropertyCallbacks(items=lambda _owner, context: items_or_none(self._items(addon, context)), get=shown, set=picked)}
+            yield {"preset": shown_choice(rows, current, picked)}
 
     def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires the presets and the pick."""
