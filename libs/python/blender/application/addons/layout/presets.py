@@ -368,7 +368,7 @@ def _noted(template: str, path: Path, /) -> Finished:
     return Finished(reports=(("INFO", bpy.app.translations.pgettext_rpt(template).format(file_label(path.stem))),))
 
 
-def _kind(preset: Preset[msgspec.Struct], /) -> object:
+def _kind[T: msgspec.Struct](preset: Preset[T], /) -> object:
     """Record type of the presets, or the function reading them."""
     return preset.decoder.type if isinstance(preset.decoder, msgspec.json.Decoder) else getattr(preset.decoder, "__code__", preset.decoder)
 

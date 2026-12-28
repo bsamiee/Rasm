@@ -4,14 +4,19 @@ import bpy
 from bpy_extras.object_utils import world_to_camera_view
 from expression import NOTHING
 from mathutils import Vector
+import msgspec
 import numpy
 import pytest
 
+from rasm.addons.addon import Addon
+from rasm.addons.panels import EditorRegion
 from rasm.blender_host.addons import Registered
+from rasm.blender_host.windows import drawn_texts, Window
 from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.writes import write
 from rasm.lights.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
-from rasm.lights.panels.lists import light_bulk, light_solo, light_unsolo
+from rasm.lights.panels.lists import light_bulk, light_solo, light_unsolo, LightList
 from rasm.lights.panels.sun import sun_place, sun_remove, SUN_SETTINGS
 from rasm.records.faults import Reason
 from rasm.render.cameras.framing import framed, widened
@@ -127,3 +132,32 @@ def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, sce
     assert len(directions) == 3
     settled(call_operator(active.name(bpy.types.Operator, sun_remove.key), {}))
     assert not any(isinstance(obj.data, bpy.types.SunLight) for obj in scene.objects)
+
+
+def test_light_list_follows_lights_added_and_removed(registered: Registered, window: Window, scene: bpy.types.Scene) -> None:
+    """The list finds the emitters again after an object joins or leaves the scene, and shows no other object."""
+    drawn: list[frozenset[str]] = []
+
+    def read(layout: bpy.types.UILayout, _context: bpy.types.Context, _data: BpyStruct, _addon: Addon) -> None:
+        drawn.append(frozenset(drawn_texts(layout)))
+
+    def linked(name: str, data: bpy.types.Light | None) -> bpy.types.Object:
+        placed = bpy.data.objects.new(name, data)
+        scene.collection.objects.link(placed)
+        return placed
+
+    def shown() -> frozenset[str]:
+        drawn.clear()
+        window.sidebar("Probe")
+        window.until(lambda: bool(drawn))
+        return drawn[-1] & {"Key", "Rim", "Crate"}
+
+    lights = LightList()
+    panel = msgspec.structs.replace(lights.panel, at=(EditorRegion(space="VIEW_3D", category="Probe"),), default_closed=False, items=(*lights.panel.items, read))
+    key, _ = linked("Key", bpy.data.lights.new("Key", "AREA")), linked("Crate", None)
+    registered((lights, panel))
+    assert shown() == {"Key"}
+    linked("Rim", bpy.data.lights.new("Rim", "SPOT"))
+    assert shown() == {"Key", "Rim"}
+    bpy.data.objects.remove(key)
+    assert shown() == {"Rim"}
