@@ -1,5 +1,3 @@
-#include "magnets.hpp"
-
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -17,7 +15,6 @@
 #include <vector>
 
 #include "holds.hpp"
-#include "inversions.hpp"
 #include "rhino/identities.h"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"

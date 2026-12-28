@@ -30,8 +30,6 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "events.hpp"
-#include "inversions.hpp"
-#include "magnets.hpp"
 #include "pointers.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"

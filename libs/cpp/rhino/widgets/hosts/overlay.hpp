@@ -19,7 +19,6 @@
 #include "rhino/identities.h"
 #include "rhino/widgets/interaction/captures.hpp"
 #include "rhino/widgets/interaction/holds.hpp"
-#include "rhino/widgets/interaction/magnets.hpp"
 #include "rhino/widgets/interaction/monitors.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
