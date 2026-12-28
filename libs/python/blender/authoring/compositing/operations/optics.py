@@ -6,8 +6,6 @@ from typing import Annotated, Final, Self
 import bpy
 from expression import Some
 import msgspec
-from rasm.rasters.camera.apertures import Aperture
-from rasm.rasters.camera.panoramas import ImagePoint
 
 from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.nodes.expressions.array_api import ExpressionNamespace, EXPRESSIONS
@@ -18,6 +16,8 @@ from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel, record_interface
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
+from rasm.rasters.camera.apertures import Aperture
+from rasm.rasters.camera.panoramas import ImagePoint
 from rasm.records.fields import Identifier
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -113,12 +113,12 @@ def tilted(uv: Expr, lens: Expr, heading: Scalar, elevation: Scalar, *, forward:
 # --- [LENS]
 
 
-def confusion(depth: Expr, f_number: Expr, meters: Expr, limit: Scalar) -> Expr:
+def confusion(depth: Expr, f_number: Scalar, meters: Scalar, limit: Scalar) -> Expr:
     """Thin-lens circle of confusion radius over the sensor's greater side at scene depths through the scene camera."""
     focal_length, sensor, distance = (camera_info(socket) for socket in ("Focal Length", "Sensor", "Focus Distance"))
-    focal = focal_length * (0.001 / meters)
+    focal = focal_length * math("DIVIDE", 0.001, meters)
     gap = abs(distance - focal)
-    radius = focal_length / math("MAXIMUM", sensor["X"], sensor["Y"]) * (focal * 0.5 / (f_number * gap)) * abs(math("DIVIDE", distance, depth) - 1.0)
+    radius = focal_length / math("MAXIMUM", sensor["X"], sensor["Y"]) * (focal * 0.5 / (gap * f_number)) * abs(math("DIVIDE", distance, depth) - 1.0)
     return switched(camera_info("Is Orthographic"), switched(equal(gap, 0.0), math("MINIMUM", radius, limit), limit), 0.0)
 
 

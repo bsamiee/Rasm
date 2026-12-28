@@ -10,16 +10,16 @@ from typing import Final, get_args, Self, TYPE_CHECKING
 import bpy
 from expression import Option, option
 import msgspec
-from rasm.rasters.arithmetic import periodic, WaveProfile
 
 from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import equal, menus, switched, where
-from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, vector, xyz
+from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
+from rasm.rasters.arithmetic import periodic, WaveProfile
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -66,19 +66,19 @@ class Bounded(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         closer = other.distance < self.distance
         return type(self)(distance=where(closer, other.distance, self.distance), width=where(closer, other.width, self.width))
 
-    def joined(self, other: Self, seam: Expr, join: Join) -> Self:
+    def joined(self, other: Self, seam: Scalar, join: Join) -> Self:
         """Joins both regions through a quadratic smooth minimum of the signed fields."""
         outer, inner, widest_op = join.value
         left, right = self.distance * outer, other.distance * inner
-        overlap = math("MAXIMUM", seam - abs(left - right), 0.0)
+        overlap = math("MAXIMUM", math("SUBTRACT", seam, abs(left - right)), 0.0)
         width = option.of_optional(widest_op).map(lambda operation: math(operation, self.width, other.width)).default_value(self.width)
-        return type(self)(distance=(math("MINIMUM", left, right) - overlap * overlap / (seam * 4.0)) * outer, width=width)
+        return type(self)(distance=(math("MINIMUM", left, right) - overlap * overlap / math("MULTIPLY", seam, 4.0)) * outer, width=width)
 
     def morphed(self, other: Self, share: Scalar) -> Self:
         """Blends this field toward the other by `share`."""
         return type(self)(distance=mixed(share, self.distance, other.distance), width=mixed(share, self.width, other.width))
 
-    def ring(self, thickness: Expr) -> Self:
+    def ring(self, thickness: Scalar) -> Self:
         """Band inside the boundary `thickness` times a quarter of the narrowest width deep."""
         half = self.width * thickness * 0.25
         return type(self)(distance=abs(self.distance + half) - half, width=half * 2.0)
@@ -89,15 +89,15 @@ class Bounded(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [ROTATION]
 
 
-def turned(frame: FrameSpace, origin: Expr, angle: Scalar) -> Expr:
+def turned(frame: FrameSpace, origin: Term, angle: Scalar) -> Expr:
     """Returns the frame position about an origin in frame fractions, turned back through angle."""
-    return rotated(frame.point - origin * frame.extent, angle, inverted=True)
+    return rotated(frame.point - vector("MULTIPLY", origin, frame.extent), angle, inverted=True)
 
 
 # --- [REGIONS]
 
 
-def box(point: Expr, width: Expr, height: Expr, roundness: Expr) -> Bounded:
+def box(point: Expr, width: Scalar, height: Scalar, roundness: Scalar) -> Bounded:
     """Rounded box of full sides, corner radius over the shorter half side."""
     narrow = math("MINIMUM", width, height)
     radius = narrow * roundness * 0.5
@@ -114,29 +114,30 @@ def stroke(point: Expr, start: Expr, end: Expr, first: Scalar, last: Scalar) -> 
     return Bounded(distance=vector("LENGTH", point - (start + vector("SCALE", chord, fraction))) - radius, width=radius * 2.0)
 
 
-def ellipse(point: Expr, width: Expr, height: Expr, exponent: Expr) -> Bounded:
+def ellipse(point: Expr, width: Scalar, height: Scalar, exponent: Scalar) -> Bounded:
     """Superellipse inside full sides, a diamond at exponent 1 and an ellipse at 2."""
     half = xyz(width, height) * 0.5
     normalized = abs(point / half)
     powers = normalized**exponent
-    level = (powers["X"] + powers["Y"]) ** (1.0 / exponent)
-    slope = vector("LENGTH", normalized ** (exponent - 1.0) / half * level ** (1.0 - exponent))
+    level = (powers["X"] + powers["Y"]) ** math("DIVIDE", 1.0, exponent)
+    slope = vector("LENGTH", normalized ** math("SUBTRACT", exponent, 1.0) / half * level ** math("SUBTRACT", 1.0, exponent))
     narrow = math("MINIMUM", width, height)
     centered = equal(vector("LENGTH", point), 0.0)
     return Bounded(distance=where(centered, narrow * -0.5, (level - 1.0) / slope), width=narrow)
 
 
-def cross(point: Expr, length: Expr, thickness: Expr, aspect: Expr, roundness: Expr) -> Bounded:
+def cross(point: Expr, length: Scalar, thickness: Scalar, aspect: Scalar, roundness: Scalar) -> Bounded:
     """Plus sign of two rounded bars, horizontal arms `aspect` times the vertical."""
-    across, up = box(point, length * aspect, length * thickness, roundness), box(point, length * thickness, length, roundness)
+    bar = math("MULTIPLY", length, thickness)
+    across, up = box(point, math("MULTIPLY", length, aspect), bar, roundness), box(point, bar, length, roundness)
     return Bounded(distance=math("MINIMUM", across.distance, up.distance), width=math("MAXIMUM", across.width, up.width))
 
 
-def triangle(point: Expr, a: Expr, b: Expr, c: Expr, roundness: Expr) -> Bounded:
+def triangle(point: Expr, a: Term, b: Term, c: Term, roundness: Scalar) -> Bounded:
     """Triangle of three vertices rounded toward its incenter by a share of the incircle radius."""
     corners = (a, b, c)
     lengths = tuple(vector("DISTANCE", corners[(index + 1) % 3], corners[(index + 2) % 3]) for index in range(3))
-    doubled_area = vector("LENGTH", vector("CROSS_PRODUCT", b - a, c - a))
+    doubled_area = vector("LENGTH", vector("CROSS_PRODUCT", vector("SUBTRACT", b, a), vector("SUBTRACT", c, a)))
     perimeter = sum(lengths[1:], lengths[0])
     weighted = tuple(vector("SCALE", corner, length) for corner, length in zip(corners, lengths))
     center = sum(weighted[1:], weighted[0]) / perimeter
@@ -154,12 +155,12 @@ def triangle(point: Expr, a: Expr, b: Expr, c: Expr, roundness: Expr) -> Bounded
     return Bounded(distance=where(sum(rest, first) % 2.0, -nearest, nearest) - incircle * roundness, width=incircle * 2.0)
 
 
-def polygon(point: Expr, radius: Expr, sides: Scalar, inset: Expr, roundness: Expr) -> Bounded:
+def polygon(point: Expr, radius: Scalar, sides: Scalar, inset: Scalar, roundness: Scalar) -> Bounded:
     """Regular polygon of `sides` outer vertices, midpoints pulled toward center into a star by `inset`."""
-    rounding = radius * roundness
-    outer = radius - rounding
+    rounding = math("MULTIPLY", radius, roundness)
+    outer = math("SUBTRACT", radius, rounding)
     sector = math("DIVIDE", pi, sides)
-    inner = outer * (1.0 - inset) * math("COSINE", sector)
+    inner = outer * math("SUBTRACT", 1.0, inset) * math("COSINE", sector)
     turn = abs(math("FLOORED_MODULO", math("ARCTAN2", point["X"], point["Y"]) + sector, sector * 2.0) - sector)
     folded_point = vector("SCALE", xyz(math("SINE", turn), math("COSINE", turn)), vector("LENGTH", point))
     tip, edge_pt = xyz(0.0, outer), vector("SCALE", xyz(math("SINE", sector), math("COSINE", sector)), inner)
@@ -168,26 +169,27 @@ def polygon(point: Expr, radius: Expr, sides: Scalar, inset: Expr, roundness: Ex
     return Bounded(distance=where(chord["X"] * (folded_point["Y"] - outer) - chord["Y"] * folded_point["X"] < 0.0, -distance, distance) - rounding, width=(inner + rounding) * 2.0)
 
 
-def heart(point: Expr, height: Expr) -> Bounded:
+def heart(point: Expr, height: Scalar) -> Bounded:
     """Heart of a tip-to-lobe height centered on the point's origin."""
     lobe = 2.0**0.5 / 4.0
     span = 0.75 + lobe
-    scale = height / span
+    scale = math("DIVIDE", height, span)
     located = point / scale + (0.0, span / 2.0, 0.0)
     folded_pt = xyz(abs(located["X"]), located["Y"])
     total = folded_pt["X"] + folded_pt["Y"]
     tip = vector("LENGTH", folded_pt - math("MAXIMUM", total, 0.0) * 0.5 * (1.0, 1.0, 0.0))
     lower = math("MINIMUM", vector("LENGTH", folded_pt - (0.0, 1.0, 0.0)), tip) * math("SIGN", folded_pt["X"] - folded_pt["Y"])
-    return Bounded(distance=where(total > 1.0, vector("LENGTH", folded_pt - (0.25, 0.75, 0.0)) - lobe, lower) * scale, width=height)
+    return Bounded(distance=where(total > 1.0, vector("LENGTH", folded_pt - (0.25, 0.75, 0.0)) - lobe, lower) * scale, width=scale * span)
 
 
-def line(point: Expr, length: Expr, thickness: Expr, start: Expr, end: Expr) -> Bounded:
+def line(point: Expr, length: Scalar, thickness: Scalar, start: Scalar, end: Scalar) -> Bounded:
     """Round-capped horizontal line drawn between two shares of a centered length."""
     first, last = xyz((math("MINIMUM", start, end) - 0.5) * length), xyz((math("MAXIMUM", start, end) - 0.5) * length)
-    return stroke(point, first, last, thickness * 0.5, thickness * 0.5)
+    radius = math("MULTIPLY", thickness, 0.5)
+    return stroke(point, first, last, radius, radius)
 
 
-def lattice(point: Expr, width: Expr, height: Expr, offset: Expr, thickness: Expr) -> tuple[Expr, Expr]:
+def lattice(point: Expr, width: Scalar, height: Scalar, offset: Scalar, thickness: Scalar) -> tuple[Expr, Expr]:
     """Returns mortar distance and integer cell coordinate of a lattice, every second course shifted by `offset` cells."""
     course = math("FLOOR", point["Y"] / height) % 2.0
     parameter = xyz((point["X"] - course * offset * width) / width, point["Y"] / height)
@@ -196,9 +198,9 @@ def lattice(point: Expr, width: Expr, height: Expr, offset: Expr, thickness: Exp
     return math("MULTIPLY_ADD", thickness, -0.5, math("MINIMUM", distances["X"], distances["Y"])), vector("FLOOR", parameter)
 
 
-def grid(point: Expr, width: Expr, height: Expr, thickness: Expr, offset: Expr) -> Bounded:
+def grid(point: Expr, width: Scalar, height: Scalar, thickness: Scalar, offset: Scalar) -> Bounded:
     """Lattice lines of a line thickness through the point's origin."""
-    return Bounded(distance=lattice(point, width, height, offset, thickness)[0], width=thickness)
+    return Bounded.of(xyz(lattice(point, width, height, offset, thickness)[0], thickness))
 
 
 def coverage(distance: Scalar, width: Option[Scalar], softness: Scalar, pixel: Scalar, growth: Scalar = 0.0) -> Expr:
@@ -211,12 +213,12 @@ def coverage(distance: Scalar, width: Option[Scalar], softness: Scalar, pixel: S
 # --- [PROFILES]
 
 
-def linear(local: Expr, length: Expr, sweep: Expr) -> Expr:
+def linear(local: Expr, length: Scalar, sweep: Scalar) -> Expr:
     """Parameter across X over `length`, swept back into chevrons along Y by `sweep`."""
     return (local["X"] - abs(local["Y"]) * sweep) / length
 
 
-def radial(local: Expr, radius: Expr, aspect: Expr) -> Expr:
+def radial(local: Expr, radius: Scalar, aspect: Scalar) -> Expr:
     """Parameter of elliptic rings reaching 1 at `radius`, horizontal radius `aspect` times the vertical."""
     return vector("LENGTH", local / xyz(aspect, 1.0)) / radius
 
@@ -226,13 +228,13 @@ def angular(local: Expr) -> Expr:
     return math("ARCTAN2", local["Y"], local["X"]) / tau
 
 
-def diamond(local: Expr, radius: Expr) -> Expr:
+def diamond(local: Expr, radius: Scalar) -> Expr:
     """Parameter of square rings standing on a corner, reaching 1 at `radius`."""
     folded_pt = abs(local)
     return (folded_pt["X"] + folded_pt["Y"]) / radius
 
 
-def rectangular(local: Expr, width: Expr, height: Expr) -> Expr:
+def rectangular(local: Expr, width: Scalar, height: Scalar) -> Expr:
     """Parameter of rectangular rings reaching 1 at half extents `width` and `height`."""
     folded_pt = abs(local / xyz(width, height))
     return math("MAXIMUM", folded_pt["X"], folded_pt["Y"])

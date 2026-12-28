@@ -18,7 +18,7 @@ from rasm.compositing.operations.coordinates import dimensions, FrameSpace, shor
 from rasm.compositing.operations.shapes import turned
 from rasm.nodes.expressions.choices import menu, switched
 from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr, math, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.terms import Expr, Input, math, Scalar, Term, vector, xyz
 from rasm.nodes.graphs.groups import build_group, grouped
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
@@ -169,15 +169,15 @@ def centered_stroke(core: Expr, width: Scalar, /) -> Expr:
 
 
 @grouped(kind=bpy.types.CompositorNodeTree, key=Some("masks_edge"))
-def edge(distance: Expr, softness: Expr) -> Mapping[Identifier, Expr]:
+def edge(distance: Expr, softness: Input[float]) -> Mapping[Identifier, Expr]:
     """Smoothstep edge over a signed distance, an inclusive step at zero softness."""
     soft = Expr(
         kind=bpy.types.ShaderNodeMapRange,
-        inputs=(("Value", distance), ("From Min", -softness), ("From Max", 0.0), ("To Min", 0.0), ("To Max", 1.0)),
+        inputs=(("Value", distance), ("From Min", math("MULTIPLY", softness, -1.0)), ("From Max", 0.0), ("To Min", 0.0), ("To Max", 1.0)),
         members={"interpolation_type": "SMOOTHSTEP", "clamp": True},
         socket="Result",
     )
-    return {KEY.key: switched(softness > 0.0, 1.0 - (distance < 0.0), soft)}
+    return {KEY.key: switched(math("GREATER_THAN", softness, 0.0), 1.0 - (distance < 0.0), soft)}
 
 
 @grouped(kind=bpy.types.CompositorNodeTree, key=Some("masks_band"))
