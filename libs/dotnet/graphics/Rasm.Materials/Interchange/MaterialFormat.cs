@@ -153,7 +153,7 @@ internal static class MaterialReading {
         (material_property.fluorescence, 3, [material_property.fluorescence, material_property.fluorescence_band], []),
         (material_property.glint_density, 0, [], [material_property.glint_roughness, material_property.coarse_glint_density]),
         (material_property.coarse_glint_density, 0, [], [material_property.coarse_glint_roughness, material_property.coarse_glint_share]),
-        (material_property.wall_depth, 0, [], material_texel.Stored.Map(static channel => channel.Property).Filter(static property => property is >= material_property.wall and <= material_property.wall_share and not material_property.wall_depth).Strict()),
+        (material_property.wall_depth, 0, [], material_texel.Stored.Map(static channel => channel.Property).Filter(static property => property is >= material_property.wall and <= material_property.wall_from and not material_property.wall_depth).Strict()),
     }.SelectMany(static row => row.Always.Map(property => (Property: property, Gate: (row.Weight, row.Lane, true))) + row.Changed.Map(property => (Property: property, Gate: (row.Weight, row.Lane, false))))
         .ToFrozenDictionary(static row => row.Property, static row => row.Gate);
 
