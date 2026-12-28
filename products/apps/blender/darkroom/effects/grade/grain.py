@@ -31,9 +31,9 @@ from rasm.nodes.expressions.textures import MapRange, WhiteNoise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Socket
+from rasm.rasters.arithmetic import gaussian
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.files.images import read_file
-from rasm.rasters.geometry.arithmetic import gaussian
 from rasm.rasters.sampling.noise import blue_noise_tile, correlated, normal_scores, stream
 from rasm.records.faults import combined, Outcome
 from rasm.records.hashes import content_hash, ContentHash
