@@ -13,6 +13,7 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -755,3 +756,19 @@ auto material_matches_read(const material_matches* matches) noexcept -> material
 auto material_matches_destroy(material_matches* _Nullable matches) noexcept -> void { const std::unique_ptr<material_matches> held{matches}; }
 
 auto material_search_destroy(material_search* _Nullable search) noexcept -> void { const std::unique_ptr<material_search> held{search}; }
+
+auto material_appearance_measure(const packed_float4* pixels, uint32_t columns, uint32_t rows, float width, Appearance_measurement* measured, const material_error* _Nullable* _Nullable error) noexcept
+    -> material_status {
+    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
+        const auto count = std::uint64_t{columns} * rows;
+        const bool held = count > 0U && count <= std::numeric_limits<std::int32_t>::max() / 4U;
+        std::vector<float> workspace(held ? appearance_workspace(columns, rows) : 0U);
+        *measured = held ? appearance_measured(pixels, columns, rows, width, workspace.data()) : Appearance_measurement{};
+        return measured->color_count > 0U ? std::expected<void, Refusal>{} : failure(Cause::invalid, std::format("a picture of {} by {} pixels has none to measure", columns, rows));
+    }));
+}
+
+auto material_appearance_compare(const Appearance_measurement* first, const Appearance_measurement* second, Appearance_comparison comparison) noexcept -> Appearance_difference {
+    std::array<float, appearance_comparison_workspace> workspace{};
+    return appearance_difference(first, second, comparison, workspace.data());
+}

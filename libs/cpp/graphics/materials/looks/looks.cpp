@@ -218,10 +218,14 @@ auto look_of(const material_library& library, const Shown& shown, const std::str
             .and_then([&] {
                 const auto name = std::format("{}{}{}.webp", shown.stage, shown.stage.empty() ? "" : ".", shown.name);
                 const auto width = domain.placement.texel * static_cast<float>(columns);
-                std::vector<float> workspace(appearance_workspace(columns, rows));
-                return stored(texels, rows, pictures / name).transform([&] {
+                Appearance_measurement seen{};
+                return done_by([&](const material_error** error) {
+                    material_appearance_measure(texels.data(), columns, rows, width, &seen, error);
+                }).and_then([&] {
+                      return stored(texels, rows, pictures / name);
+                  }).transform([&] {
                     glz::generic::object_t made{};
-                    made["appearance"] = measured(appearance_measured(texels.data(), columns, rows, width, workspace.data()));
+                    made["appearance"] = measured(seen);
                     made["picture"] = name;
                     made["extent"] = numbers(std::array{width, domain.placement.texel * static_cast<float>(rows)});
                     made["digest"] = digest;
