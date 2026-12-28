@@ -367,7 +367,7 @@ extension Collection { fileprivate var nonempty: Self? { isEmpty ? nil : self } 
 
 extension Data {
     fileprivate func number<Number: FixedWidthInteger>(at offset: Int = 0, as _: Number.Type) -> Number {
-        Number(littleEndian: withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: offset, as: Number.self) })
+        Number(littleEndian: unsafe withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: offset, as: Number.self) })
     }
 }
 

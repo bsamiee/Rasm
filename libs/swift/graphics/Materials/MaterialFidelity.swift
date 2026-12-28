@@ -94,6 +94,20 @@ struct MaterialFindings: Sendable {
         return range.lowerBound == range.upperBound ? range.lowerBound : nil
     }
 
+    func isEndless(_ property: material_property) -> Bool {
+        (0..<(channels[property].flatMap { channel in channel.isStored ? channel.lanes : nil } ?? 0)).contains { lane in
+            let range = range(property, lane: lane)
+            return max(abs(range.lowerBound), abs(range.upperBound)) == .greatestFiniteMagnitude
+        }
+    }
+
+    func reaches(_ property: material_property) -> Bool { Self.weights[property].map { gate in range(gate.weight, lane: gate.lane).upperBound > 0 } ?? true }
+
+    func statement(for delivery: MaterialDelivery?, over domain: MaterialProgram.Domain, besides others: Set<material_property> = []) -> OrderedDictionary<String, String> {
+        let lost = delivery?.outcomes(for: self).filter { outcome in outcome.rule.fidelity == .dropped }.map(\.property) ?? []
+        return OrderedDictionary(uniqueKeysWithValues: fields(over: domain, white: nil, where: others.union(lost).contains))
+    }
+
     private func varies(_ property: material_property, lanes: Int = 4) -> Bool { (0..<min(lanes, channels[property]?.lanes ?? 0)).contains { lane in constant(property, lane: lane) == nil } }
 
     private func matters(_ channel: MaterialLibrary.Channel) -> Bool {
