@@ -17,7 +17,7 @@ from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
 from rasm.compositing.operations.filters import tiled
 from rasm.compositing.operations.masks import luminance
-from rasm.compositing.operations.motion import origin
+from rasm.compositing.operations.motion import Clock, origin
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.image_data.images import read_image
@@ -31,7 +31,6 @@ from rasm.records.faults import combined, Outcome
 from rasm.records.fields import NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash, ContentHash
 
-from ..operations.motion import Clock
 from ..operations.nodes import image_node
 
 # --- [VALUES] ---------------------------------------------------------------------------

@@ -18,7 +18,7 @@ from rasm.compositing.effects.inputs import entry_input, path_key
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord
 from rasm.compositing.operations.blending import BLEND, OPACITY
-from rasm.compositing.operations.motion import origin
+from rasm.compositing.operations.motion import Clock, origin
 from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.animation.curves import Animation, Keyframes, numeric_value, sample
 from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
@@ -36,8 +36,6 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative
-
-from ..operations.motion import Clock
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -9,7 +9,7 @@ from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
 from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.compositing.operations.masks import luminance
-from rasm.compositing.operations.motion import origin
+from rasm.compositing.operations.motion import Clock, origin
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import equal, where
 from rasm.nodes.expressions.terms import Expr, Input, math, positive, vector, xyz
@@ -19,8 +19,6 @@ from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
-
-from ..operations.motion import Clock
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
