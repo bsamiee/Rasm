@@ -33,6 +33,18 @@ public sealed record SurfaceMeasures(params Seq<material_property> Properties) {
 
     public static bool ReadsNeighbors(material_property property) => SurfaceMeasure.Items.Any(measure => measure.Among && measure.Properties.Exists(held => held == property));
 
+    [Description("How far a measured value may be off, 0 for one that is exact")]
+    public float Error(material_property property) => property switch {
+        material_property.sky or material_property.visibility => Sky.error,
+        material_property.contact or material_property.contact_height => Gap,
+        material_property.rain or material_property.splash or material_property.flow => 0.001f,
+        _ => 0f,
+    };
+
+    [Description("Rain followed once over a scene, for Over to share between its bodies. None where no property asks for water")]
+    public IO<Option<MeshDrainage>> Drained(MeshScene scene)
+        => SurfaceMeasure.Water.Properties.Exists(Asks) ? scene.Drainage(Rain with { up = Up }).Map(static found => Some(found)) : IO.pure(Option<MeshDrainage>.None);
+
     [Description("Measures one body under a window of its atlas, the whole where none is given. A drainage followed once over the scene serves every window and every body")]
     public IO<MeasuredSurface> Over(MeshScene scene, int body, MeshAtlas atlas, Option<mesh_window> window = default, Option<MeshDrainage> drainage = default)
         => from known in IO.lift(Fault.Unless(Properties.ForAll(static property => SurfaceMeasure.Items.Any(measure => measure.Properties.Exists(held => held == property))),
