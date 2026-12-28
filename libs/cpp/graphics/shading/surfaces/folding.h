@@ -78,6 +78,7 @@ struct Creased_sheet {
     float beside MEANING("1 on a crease, fading over the reach of a crossing") = 0.0F;
     float crossing MEANING("1 where two creases cross, fading over that reach") = 0.0F;
     Dual<2> away MEANING("Distance to the nearest crease or crushed ridge, below 0 to its left") = INFINITY;
+    float sharpness MEANING("How sharp it is, 1 for a fold along its whole length") = 0.0F;
     Dual<2> run MEANING("Distance along it. That of a crushed ridge jumps where the ridge turns") = 0.0F;
     uint nearest MEANING("Name of it, each repeat and each crushing drawn apart, 0 for none") = 0U;
     uint count MEANING("Creases folded so far") = 0U;
@@ -181,10 +182,12 @@ struct Crease_section {
         return with<&Creased_sheet::folded, &Creased_sheet::facing>(pressed, Dual_vector<2, 2>{{{sheet.folded[0] + moved * normal.x, sheet.folded[1] + moved * normal.y}}}, sheet.facing * face);
     };
     const bool folds_over = crease.taper <= 0.0F && crease.crossing != sheet_crossing_apart;
-    return with<&Creased_sheet::height, &Creased_sheet::drawn, &Creased_sheet::away, &Creased_sheet::run, &Creased_sheet::nearest, &Creased_sheet::count>(folds_over ? turned_over() : pressed,
+    return with<&Creased_sheet::height, &Creased_sheet::drawn, &Creased_sheet::away, &Creased_sheet::sharpness, &Creased_sheet::run, &Creased_sheet::nearest, &Creased_sheet::count>(
+        folds_over ? turned_over() : pressed,
         sheet.height + rise + hidden_rise,
         sheet.drawn + safe_normalize(beside.slope) * drawn,
         select(sheet.away, beside, closer),
+        closer ? kept.value : sheet.sharpness,
         select(sheet.run, run, closer),
         closer ? branch(own, as_type<uint>(int(order))) : sheet.nearest,
         own);
@@ -237,6 +240,7 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
         float whole = 1.0F;
         float beside = 0.0F;
         Dual<2> away = INFINITY;
+        float sharpness = 0.0F;
         Dual<2> run = 0.0F;
         uint name = 0U;
     };
@@ -291,6 +295,7 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
                     held.whole * (1.0F - crushing.wear * severity * fading(blurred) * zone / blurred),
                     metal::max(held.beside, beside),
                     select(held.away, aside, stronger),
+                    stronger ? severity : held.sharpness,
                     select(held.run, Dual<2>(metal::dot(place, heading), heading), stronger),
                     stronger ? field : held.name
                 };
@@ -300,7 +305,8 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
         });
         const Creased_sheet ridged = with<&Creased_sheet::height>(sheet.worn(1.0F - found.whole, found.beside), sheet.height + composed<2>(found.height, sheet.flat));
         const auto led = [&] {
-            return with<&Creased_sheet::away, &Creased_sheet::run, &Creased_sheet::nearest>(ridged, composed<2>(found.away, sheet.flat), composed<2>(found.run, sheet.flat), found.name);
+            return with<&Creased_sheet::away, &Creased_sheet::sharpness, &Creased_sheet::run, &Creased_sheet::nearest>(
+                ridged, composed<2>(found.away, sheet.flat), found.sharpness, composed<2>(found.run, sheet.flat), found.name);
         };
         return found.beside > sheet.beside ? led() : ridged;
     };

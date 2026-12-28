@@ -3,6 +3,7 @@
 #include "crests.h"
 #include "detachment.h"
 #include "filling.h"
+#include "folding.h"
 #include "fractures.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/stated_steps.h"
@@ -18,6 +19,7 @@ MATERIAL_STAGE(material_application);
 MATERIAL_LOSS(material_chipping);
 MATERIAL_STAGE(material_crests);
 MATERIAL_STAGE(material_filling);
+MATERIAL_STAGE(material_folding);
 MATERIAL_STAGE(material_flow);
 MATERIAL_LOSS(material_fractures);
 MATERIAL_STAGE(material_imprints);
